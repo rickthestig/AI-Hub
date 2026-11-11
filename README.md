@@ -58,23 +58,6 @@ Tests use temporary data. The image includes Git so the full suite can run. The 
 
 Device keys currently access all projects; any device can publish a new version of a skill. Do not invite untrusted users. Limits include 20 MiB per file, 50 MiB per client snapshot, and 5,000 files. No native Git server, automatic merge, quota enforcement, or off-machine backup is included. Do not use this test package as your only copy of important work.
 
-## Upload to GitHub
-
-Create an empty repository, extract this package, and upload the **contents** of the extracted folder (including dotfiles). Or use Git:
-
-```sh
-git init
-git add .
-git commit -m "Initial AI Workspace Hub test package"
-git branch -M main
-git remote add origin YOUR_NEW_REPOSITORY_URL
-git push -u origin main
-```
-
-`.gitignore` excludes common secrets and generated state. Inspect `git diff --cached` before publishing. The included GitHub Actions workflow runs the server and desktop handoff tests. Open an issue with reproduction steps and sanitized logs if something fails.
-
-No open-source license is granted yet; see NOTICE.md. Third-party dependencies retain their own licenses.
-
 ## Desktop handoff and model switching
 
 The client includes modelswitch.py, cross-device handoffs, desktop launchers, incoming receiver notification/automatic modes, and Claude usage-limit hooks. See client/SETUP.md and client/DESKTOP_HANDOFF.md. Native desktop delivery requires setup on each receiving computer.
