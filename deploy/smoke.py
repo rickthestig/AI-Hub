@@ -20,6 +20,10 @@ except urllib.error.HTTPError as e: assert e.code==401
 else: raise AssertionError('Anonymous browser accepted')
 assert b'<html' in request('/ai/',web).lower()
 assert len(request('/ai/static/app.js',web))>100
+projects={p['id']:p for p in rpc('list_projects')}
+for identifier in ('builtin-ai-workspace-hub','builtin-ai-hub-agent-kit'):
+    assert identifier in projects and projects[identifier]['revision']>=1
+    assert rpc('read_file',project_id=identifier,path='README.md')['text']
 p=rpc('create_project',name='Package smoke '+secrets.token_hex(4))
 bundle=rpc('create_device_bundle',label='package smoke')
 try:
@@ -45,5 +49,10 @@ try:
         env={**os.environ,'AIHUB_CONFIG':str(root/'config.json')}
         subprocess.run(['python3',str(root/'aihub.py'),'setup','--key-file',str(root/'KEY.txt')],env=env,check=True,stdout=subprocess.DEVNULL)
         subprocess.run(['python3',str(root/'aihub.py'),'list'],env=env,check=True,stdout=subprocess.DEVNULL)
+        kit=root/'kit';kit.mkdir()
+        subprocess.run(['python3',str(root/'aihub.py'),'init','builtin-ai-hub-agent-kit'],cwd=kit,env=env,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['python3',str(root/'aihub.py'),'pull'],cwd=kit,env=env,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['python3','install_kit.py','--client','codex'],cwd=kit,env={**env,'HOME':str(root/'home')},check=True,stdout=subprocess.DEVNULL)
+        assert 'AI-HUB-KIT:BEGIN' in (root/'home/.codex/AGENTS.md').read_text()
 finally: rpc('tokens_revoke',id=bundle['id'])
 print('PASS: login/auth, UI/JS, generated bundle, actual client setup, device checkpoint/read, MCP initialize/tools and skill publish/fetch.')

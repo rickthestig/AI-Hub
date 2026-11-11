@@ -465,13 +465,92 @@ def handle_task(task,conf):
   ok,output=run_commands(commands,root)
   return ('done' if ok else 'failed'),output
  return 'skipped','Unknown task kind '+str(task['kind'])
+def receiver_options():
+ options=agent_config().get('handoffs') or {}
+ if not isinstance(options,dict) or options.get('mode','notify') not in ('notify','auto','off'): raise RuntimeError('agent.json handoffs.mode must be notify, auto or off')
+ return options
+def receiver_python():
+ executable=Path(sys.executable)
+ windowless=executable.with_name('pythonw.exe')
+ return str(windowless) if sys.platform=='win32' and windowless.exists() else str(executable)
+def receiver_argv(*args):
+ return [receiver_python(),str(Path(__file__).resolve()),'--config',str(CONFIG.resolve()),*args]
+def receiver_spawn(argv):
+ """Detached GUI helper with durable diagnostics, without a shell."""
+ logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)
+ kwargs={'stdin':subprocess.DEVNULL}
+ if sys.platform=='win32': kwargs['creationflags']=0x08000000 | 0x00000200  # CREATE_NO_WINDOW, NEW_PROCESS_GROUP
+ else: kwargs['start_new_session']=True
+ with logfile.open('a',encoding='utf-8') as output:
+  return subprocess.Popen(argv,stdout=output,stderr=output,**kwargs)
+def receiver_message(text,question=False):
+ import ctypes
+ # YES/NO question or OK error message, brought to the foreground.
+ flags=(0x00000004 | 0x00000020 if question else 0x00000010) | 0x00010000
+ return ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6
+def receive_handoff(handoff_id,ask=False):
+ """Runs on the receiving computer, outside the polling loop so a popup cannot block polling."""
+ try:
+  waiting=api('handoffs_pending')
+  handoff=next((h for h in waiting if h['id']==handoff_id),None)
+  if not handoff:
+   log('Handoff is no longer pending: '+handoff_id); return
+  if ask and not receiver_message(f"{handoff['project_name']} from {handoff['from_label']} is ready.\n\nOpen the handoff in your coding desktop app?",question=True): return
+  import modelswitch
+  if modelswitch.load_config()['launch_mode']!='desktop': raise RuntimeError('Automatic pickup requires desktop launch mode. Run modelswitch.py choose --set codex --mode desktop.')
+  argv=['pickup','--id',handoff_id,'--background']
+  preferred=receiver_options().get('agent')
+  if preferred: argv+=['--agent',preferred]
+  modelswitch.main(argv)
+  log('Desktop handoff requested: '+handoff_id+' (press Send in the app to continue)')
+ except Exception as e:
+  log('Handoff failed: '+str(e))
+  if sys.platform=='win32': receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(CONFIG.with_name('receiver.log')))
+  raise
+def announce_handoffs(seen):
+ """Notify on arrival; optionally open pickup using locally configured policy."""
+ options=receiver_options(); mode=options.get('mode','notify')
+ if mode=='off': return
+ try: waiting=api('handoffs_pending')
+ except RuntimeError as e:
+  if 'Unknown operation' in str(e): return  # older hub
+  raise
+ for h in waiting:
+  if h['id'] in seen: continue
+  text=f"{h['project_name']} from {h['from_label']} is waiting: run modelswitch.py pickup"
+  log('handoff: '+text)
+  if sys.platform=='win32' or mode=='auto':
+   argv=receiver_argv('receive','--id',h['id'])
+   if mode=='notify': argv+=['--ask']
+   receiver_spawn(argv)
+  elif shutil.which('notify-send'):
+   with contextlib.suppress(Exception): subprocess.run(['notify-send','-a','AI Hub','AI Hub handoff',text],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  seen.add(h['id'])
 def agent(once=False,interval=30):
+ """One Windows receiver per device config; repeated installs cannot duplicate popups."""
+ if sys.platform!='win32': return agent_loop(once,interval)
+ import ctypes
+ from ctypes import wintypes
+ kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+ kernel.CreateMutexW.argtypes=[ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR]
+ kernel.CreateMutexW.restype=wintypes.HANDLE
+ kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+ name='Local\\AIHubReceiver-'+hashlib.sha256(str(CONFIG.resolve()).encode()).hexdigest()[:20]
+ handle=kernel.CreateMutexW(None,False,name)
+ if not handle: raise ctypes.WinError(ctypes.get_last_error())
+ try:
+  if ctypes.get_last_error()==183: log('AI Hub receiver is already running'); return
+  return agent_loop(once,interval)
+ finally: kernel.CloseHandle(handle)
+def agent_loop(once=False,interval=30):
  """Poll the hub for tasks addressed to this device and carry them out locally: sync (pull) project updates, then run the commands this device configured."""
  try: api('device_register',info=device_info())
  except RuntimeError as e: log('Could not register this device: '+str(e))
  log(f'AI Hub agent running on {socket.gethostname()}; fingerprint {fingerprint()[:12]}')
+ announced=set()
  while True:
   try:
+   announce_handoffs(announced)
    conf=agent_config()
    for task in api('tasks_claim'):
     log(f"task {task['id']}: {task['kind']} {task['name']} {task['project']}")
@@ -479,7 +558,7 @@ def agent(once=False,interval=30):
     except Exception as e: status,output='failed',str(e)
     log(f'  -> {status}: {output.splitlines()[0] if output else ""}')
     api('tasks_report',task_id=task['id'],status=status,result=output)
-  except RuntimeError as e:
+  except (RuntimeError,OSError) as e:
    log('agent: '+str(e))
    if once: raise
   if once: return
@@ -498,25 +577,52 @@ def link(root,after_pull,actions):
  print(f"This computer is now the home of {state['project']}. Start the agent with: aihub.py agent  (or: aihub.py install agent)")
 def unlink(root):
  state=load(root/'.aihub'/'state.json'); conf=agent_config(); conf['projects'].pop(state['project'],None); save(AGENT_CONFIG,conf); api('home_release',project_id=state['project']); print('This computer is no longer the home of',state['project'])
-def install_agent():
+def install_agent(handoff_mode='notify'):
+ if sys.platform=='win32':
+  import winreg
+  argv=receiver_argv('agent','--background')
+  command=subprocess.list2cmdline(argv)
+  if len(command)>260: raise RuntimeError('Windows login command exceeds 260 characters; put the client/Python in a shorter permanent path')
+  conf=agent_config(); conf.setdefault('handoffs',{})['mode']=handoff_mode; save(AGENT_CONFIG,conf)
+  with winreg.CreateKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run') as key:
+   winreg.SetValueEx(key,'AIHubReceiver',0,winreg.REG_SZ,command)
+  process=receiver_spawn(argv)
+  print(f'Installed Windows login receiver and started it (PID {process.pid}). Mode: {handoff_mode}. Logs: {CONFIG.with_name("receiver.log")}')
+  print('Incoming handoffs will '+('open the desktop app automatically.' if handoff_mode=='auto' else 'show an Open handoff? popup.'))
+  return
  if not sys.platform.startswith('linux'): print('Run this at login:',shlex.join([sys.executable,str(Path(__file__).resolve()),'agent']),'(Task Scheduler on Windows, launchd on macOS).'); return
  unit=Path.home()/'.config'/'systemd'/'user'/'aihub-agent.service'; unit.parent.mkdir(parents=True,exist_ok=True)
  unit.write_text('[Unit]\nDescription=AI Hub agent\nAfter=network-online.target\n\n[Service]\nExecStart='+shlex.join([sys.executable,str(Path(__file__).resolve()),'agent'])+'\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n',encoding='utf-8')
  print('Wrote',unit); print('Start it with: systemctl --user daemon-reload && systemctl --user enable --now aihub-agent')
 
 def main():
- p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='cmd',required=True)
+ global CONFIG,AGENT_CONFIG
+ p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',type=Path,help='device config path (never uploaded)'); sub=p.add_subparsers(dest='cmd',required=True)
  setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
- sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
+ sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
+ ap.add_argument('--background',action='store_true')
+ rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true')
  lp=sub.add_parser('link'); lp.add_argument('--after-pull',action='append',default=[],metavar='CMD'); lp.add_argument('--action',action='append',default=[],metavar='NAME=CMD')
  pushp=sub.add_parser('push'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed')
  hp=sub.add_parser('hook'); hp.add_argument('client',choices=['claude','claude-prompt','codex','opencode']); hp.add_argument('payload',nargs='?')
  args=p.parse_args()
+ if args.config:
+  CONFIG=args.config.expanduser().resolve(); AGENT_CONFIG=CONFIG.with_name('agent.json')
+  os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
  if args.cmd=='mcp': mcp_bridge(); return
- if args.cmd=='install': install_agent() if args.client=='agent' else install(args.client); return
- if args.cmd=='agent': agent(args.once,max(5,args.interval)); return
+ if args.cmd=='install': install_agent(args.handoff_mode) if args.client=='agent' else install(args.client); return
+ if args.cmd=='receive':
+  logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)
+  with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): receive_handoff(args.id,args.ask)
+  return
+ if args.cmd=='agent':
+  if args.background:
+   logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)
+   with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): agent(args.once,max(5,args.interval))
+  else: agent(args.once,max(5,args.interval))
+  return
  if args.cmd=='whoami': print(json.dumps(device_info(),indent=2)); return
  if args.cmd=='setup':
   from urllib.parse import urlsplit

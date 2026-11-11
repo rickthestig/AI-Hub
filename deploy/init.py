@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import subprocess
 from urllib.parse import urlsplit
 
 ROOT=Path('/secrets')
@@ -31,6 +32,9 @@ def main():
     (ROOT/'nginx.conf').write_text(template.replace('__WEB_TOKEN__',token_file.read_text().strip()))
     (ROOT/'nginx.conf').chmod(0o644)
     data=Path('/data');data.mkdir(exist_ok=True);os.chown(data,1000,1000);data.chmod(0o700)
+    def as_owner():
+        os.setgid(1000); os.setuid(1000)
+    subprocess.run([sys.executable,'/app/deploy/seed.py'],check=True,env={**os.environ,'AI_DATA':'/data'},preexec_fn=as_owner)
     if '--show-login' in sys.argv:
         print('Open: '+origin+'/ai/\nUsername: admin\nPassword: '+password)
     else: print('Initialized. Show login with: docker compose run --rm init python deploy/init.py --show-login')

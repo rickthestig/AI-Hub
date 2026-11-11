@@ -17,9 +17,19 @@ python "/path/to/aihub.py" list
 
 Optionally install the hook for the app you are in: `install codex`, `install claude` or `install opencode`. Installers preserve existing settings; if one cannot, use the manual commands below and report why. Hooks are a convenience; a manual handoff must always be possible.
 
-## 2. Backup and handoff rules
+## 2. Install the built-in Agent Kit
 
-This standalone instance starts empty; no external Agent Kit project is required. Follow sections 4 and 5: save checkpoints after major changes, update AI_CONTEXT.md honestly, and save a verified handoff before context exhaustion. Install only integrations the user requests. Project names and IDs come from this instance's project list.
+Fresh instances include AI Workspace Hub and AI Hub Agent Kit as local projects. The Kit contains rules, skills, memory templates and its installer. Pull and install it using the local ID:
+
+```sh
+mkdir ai-hub-agent-kit
+cd ai-hub-agent-kit
+python "/path/to/aihub.py" init builtin-ai-hub-agent-kit
+python "/path/to/aihub.py" pull
+python install_kit.py --aihub "/path/to/aihub.py"
+```
+
+Inspect the installer before running it. Use --client codex, --client claude, --client opencode or --client copilot to select an integration. Preserve existing local edits before pulling again.
 
 ## 3. Select and resume the project
 
@@ -85,6 +95,69 @@ The hub keeps a store of reusable skills that every connected agent can use. It 
 - Republishing a name creates a new version; `skill_get(name, version=N)` pins an old one. The author shown is your device label, set by the hub.
 - Limits: 200 files, 512 KiB per file, 2 MiB per skill, text only.
 
+## 8. Optional: switch to another model when this one runs out
+`modelswitch.py` (next to `aihub.py`) backs the project up and carries on in another agent installed on the same computer.
+
+```sh
+python "/path/to/modelswitch.py" detect            # agent CLIs and local models found here (--models lists their models)
+python "/path/to/modelswitch.py" choose            # asks which to fall back to, in order (or: choose --set codex,opencode:provider/model)
+python "/path/to/modelswitch.py" install claude    # Claude Code calls it when a turn ends on a usage or billing limit
+python "/path/to/modelswitch.py" now --from codex  # switch by hand from any agent; `run AGENT` wraps one and offers a switch on exit
+python "/path/to/modelswitch.py" back              # return to the agent that ran out (normally offered by itself, see below)
+```
+
+On a switch it marks `AI_CONTEXT.md` with a `HANDOFF - MODEL LIMIT` block, pushes a checkpoint, writes `.aihub/handoff.md` (last request and the end of the previous conversation; local only, never uploaded), opens the next standalone desktop app by default, pulls, and prepares its continuation prompt. Terminal launch is available through an explicit setting. If the backup fails it says so and continues from the local files. If you are the agent that was started this way: read `.aihub/handoff.md` first, check the real files, and remove the automatic block once `AI_CONTEXT.md` is accurate. Only Claude Code reports a limit to a hook; other agents need `run` or `now`. Agents without an opening-prompt flag get the prompt on the clipboard and in `.aihub/handoff-prompt.txt`. The choice is stored in `~/.config/ai-hub/switch.json` (`"agents"` there adds or corrects a CLI's flags).
+
+**Standalone desktop app on Windows and Linux (default).** `launch_mode` defaults to `desktop`; `choose --set codex --mode desktop` explicitly saves that choice. Codex uses the documented `codex://new` deep link with an encoded absolute workspace path and initial composer text. Windows opens it through ShellExecute (`os.startfile`); Linux uses `xdg-open`. The app must be installed and registered for `codex://`; having the `codex` CLI alone is insufficient. `detect` and `status` check the desktop handler in this mode. No CLI is opened as a fallback if it is missing.
+
+The full continuation prompt is saved locally in `.aihub/handoff-prompt.txt` (or the local state handoff folder for an unenrolled directory). A short instruction pointing to that file is prefilled in the app. **Press Send in the desktop app to continue**; deep links do not submit messages automatically. CLI model/resume flags are not passed to desktop apps. Select any requested model in the app; desktop handoffs start a new chat with saved notes.
+
+Claude Code in Claude Desktop uses `claude://code/new?folder=...&q=...` with an encoded workspace and short instruction pointing to the local handoff file. Confirm Claude's folder dialog, then press Send. Detection checks its `claude://` handler. Reference: https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link
+
+Other desktop apps need their own verified launcher configured under `agents.<name>.desktop.command`: an argument array, or a map with `win32` and `linux` arrays. For example, `"desktop": {"command": {"win32": ["C:\\Program Files\\MyApp\\app.exe", "{path}"], "linux": ["/opt/myapp/app", "{path}"]}}`. Placeholders occupying an entire argument are `{path}`, `{prompt}`, and `{prompt_file}`. Use prompt arguments only if the application documents them. If neither prompt placeholder is present, the prompt is offered through clipboard/file for manual pasting. Claude Code's CLI is not a Claude desktop launcher; the built-in desktop route opens its Code composer.
+
+**Optional terminal mode.** `choose --set codex --mode terminal` restores CLI launching in visible terminal windows. Windows uses `wt.exe -w new new-tab`, or a new interactive console if Windows Terminal is unavailable. Linux uses an installed desktop terminal, even inside tmux. Terminal overrides use a JSON argument array, for example `"terminal": ["wt.exe", "-w", "new", "new-tab"]` or `"terminal": ["kitty"]`. Windows requires the array form; Linux also accepts a shell-style string or `AIHUB_TERMINAL`. Immediate launcher failure is reported and leaves low-usage flags armed.
+
+Validation from `client/`: `python -B -m unittest test_modelswitch` and `python -B -m unittest discover -s tests -v`. The Windows APIs are mocked in these tests. For the native laptop check, first run `detect` and `status`, then from a scratch folder run `python /path/to/modelswitch.py now --from claude --new-window`. Verify the standalone app opens in the right workspace with the handoff text, press Send, and confirm the receiving agent can read the saved note. This records a real switch. Recheck an already-running app and a cold start, including a project path with spaces and non-ASCII characters.
+
+Official app deep-link reference: https://learn.chatgpt.com/docs/app/commands#deep-links
+
+**Switching back.** A switch caused by a limit remembers the agent that ran out and when its limit should reset (read from the limit message when it names a time, otherwise `back_after_hours` in `switch.json`, default 5). At that time a window asks whether to return; answering yes checkpoints the stand-in's work, lists the files changed meanwhile in `.aihub/handoff.md`, and reopens the first agent (terminal mode can resume the same Claude Code conversation; desktop mode uses a new handoff chat). Let the stand-in finish its turn and close it first. `"auto_back": false` gives a notification only. The reminder is a background process and does not survive a reboot: run `modelswitch.py back` yourself then.
+
+## 9. Optional: continue on another computer (home, lab, work)
+Each computer needs this client, its own device key, and `modelswitch.py choose` done once.
+
+```sh
+python "/path/to/modelswitch.py" send --to "lab pc" --note "where I stopped, what is next"   # on the computer you are leaving; omit --to for whichever picks up first
+python "/path/to/modelswitch.py" pickup                                                       # on the computer you sit down at
+```
+
+`send` pushes a checkpoint, checks the hub has it, and leaves a handoff request (project, revision, note, optional `--agent`). `pickup` shows what is waiting (`inbox` only lists), pulls the project into its folder on that computer (the folder it already has for the project, else it asks, default `~/ai-hub-projects/PROJECT_ID`), claims the request so no other computer takes it, writes `.aihub/handoff.md` and opens an agent with a continuation prompt. It never overwrites local edits: if the pull is refused, reconcile first and the request stays waiting. A request is data only; the receiving computer chooses what runs. The portal can also send one from a project page, and `aihub.py agent` shows a desktop notification when one arrives. Agents can call the MCP tools `handoff_to_device` and `handoffs_waiting`.
+
+## Incoming handoffs: popup or automatic opening
+
+The receiving computer must run the AI Hub background receiver; keeping ChatGPT open does not poll the hub. On Windows, after importing the latest `client/aihub.py` and `client/modelswitch.py`, run this **once from the installed tooling folder**:
+
+```powershell
+python aihub.py install agent
+```
+
+This installs a per-user Windows login entry and starts the receiver immediately. Within the normal 30-second polling interval, a new handoff shows an **Open handoff?** dialog. Choose Yes to fetch the project and open the configured desktop app. Choose No to leave it pending for manual pickup. The login entry uses the permanent script/Python paths, so keep those files in place. Repeating installation is supported; a named mutex prevents duplicate Windows receivers.
+
+To open incoming handoffs without asking first:
+
+```powershell
+python aihub.py install agent --handoff-mode auto
+```
+
+This opens the desktop composer; **press Send in the app** to begin model work. Claude also asks you to confirm the workspace folder. Existing project folders are reused; a new project uses `~/ai-hub-projects/PROJECT_ID` so a hidden folder prompt cannot stall the receiver. Local edits/pending uploads still block conflicting pulls. Missing configured desktop targets leave the request pending. If launching fails after claiming, the receiver displays an error and logs the details; inspect the saved handoff before retrying manually.
+
+Local policy in `agent.json`: `"handoffs": {"mode": "notify"}` (default), `"auto"`, or `"off"`; optional `"agent": "codex"` sets a local agent preference. Existing project actions/settings are preserved. Logs: `receiver.log` next to the device config (`~/.config/ai-hub/`). The hidden receiver and popup helpers use that same config path, including custom configurations. Login entries longer than Windows' 260-character Run-key limit are rejected with instructions to shorten the permanent paths.
+
+On Linux, the existing `aihub.py agent` service uses `notify-send`; local mode `auto` opens the desktop app through the same background pickup. Install/enable the service as described above. On Windows, disable startup via Task Manager/Settings Startup Apps (AIHubReceiver), or remove the AIHubReceiver value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run. Set local handoffs.mode to off to stop handoff handling in an already-running receiver.
+
+Native Windows receiver installation/popup verification remains necessary on the laptop. The local regression suite mocks Windows APIs and covers notification acceptance/decline, automatic dispatch, duplicate suppression, config preservation, popup failures, and console-free pickup.
+
 ## Recovery
 
 - A failed upload keeps `.aihub/pending.json`; run `retry` once the network is back. Large files upload one at a time, so a retry resumes.
@@ -93,3 +166,19 @@ The hub keeps a store of reusable skills that every connected agent can use. It 
 - Hooks may save another checkpoint after a manual handoff; don't push again just to match it.
 - Native chat history and hidden reasoning are not transferred; the handoff is files, prompts, summaries and next steps.
 - To update the client, replace `aihub.py` at the same permanent path.
+
+## Switch before the limit (low-usage trigger)
+
+Claude Code shows remaining usage only to its status line command (`rate_limits.five_hour/seven_day/spend_limit`,
+`context_window.remaining_percentage`), not to hooks. `modelswitch.py install claude` therefore also installs:
+
+- `modelswitch.py statusline` as the status line. It shows e.g. `5h 60% left | 7d 90% left`, and when a watched meter
+  reaches the threshold it arms a flag (one per session and meter window). A status line you already had is kept and run inside it.
+- `modelswitch.py guard claude` on PostToolUse, UserPromptSubmit and Stop. When armed, it tells the agent to finish the
+  current unit, update AI_CONTEXT.md (`HANDOFF - USAGE LOW`), push and check status, then run
+  `modelswitch.py now --from claude --new-window --back-in <hours until reset>`. It nudges at most 3 times.
+
+Settings in switch.json: `low_percent` (default 5), `watch` (default `["five_hour","seven_day","spend_limit"]`; add `"context"`
+to also hand off on a nearly full context window). Usage data only appears after the first API response of a session and only
+for subscription (or gateway) accounts. If the agent ignores the nudge and the limit is hit, the StopFailure hook still switches.
+Uninstall: `modelswitch.py install claude --uninstall`.

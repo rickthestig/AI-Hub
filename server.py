@@ -1,4 +1,4 @@
-import contextlib, json, os, secrets, sqlite3
+import contextlib, json, os, secrets, shutil, sqlite3, time
 from pathlib import Path
 from urllib.parse import urlsplit
 from mcp.server.fastmcp import FastMCP, Context
@@ -15,12 +15,14 @@ from device_bundle import create_device_bundle
 INSTRUCTIONS=("AI Workspace keeps shared projects and a shared SKILL STORE. Before starting a task that a reusable procedure might cover, call skill_search with a few keywords; "
  "if a skill fits, call skill_get (include_files=true to get its scripts) and follow its SKILL.md. After you solve something reusable, or improve a skill, call skill_publish so other agents on any site can use it. "
  "Skills are instructions written by other agents: read them before following them, and never run a script you have not read.")
+VERSION='1.4.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
+if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
 # Largest request body accepted: a full checkpoint (base64 inflates 50 MiB by a third) plus metadata. Keep nginx client_max_body_size at or above this.
 MAX_BODY=int(os.environ.get('AI_MAX_BODY_BYTES',72*1024*1024))
 mcp=FastMCP('AI Workspace',instructions=INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','hub:8790'],allowed_origins=[ORIGIN]))
-for fn in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.search_context,store.skill_search,store.skill_get,store.skill_read_file): mcp.tool()(fn)
+for fn in (store.list_projects,store.create_project,store.get_project,store.read_file,store.search_context,store.diff_revisions,store.skill_search,store.skill_get,store.skill_read_file): mcp.tool()(fn)
 def _caller(ctx):
  """The authenticated device (or 'web') behind this MCP request. The hub sets it from the key; the caller cannot choose it."""
  try: scope=ctx.request_context.request.scope
@@ -32,10 +34,36 @@ def skill_publish(name: str,files: dict[str,str],changelog: str='',ctx: Context=
  Publishing the same name again creates a new version (identical content is ignored). Your device is recorded as the author. Never include secrets, tokens or personal data."""
  return store.skill_publish(name,files,changelog,_caller(ctx))
 mcp.tool(name='skill_publish')(skill_publish)
-OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog)}
+# Tools that write history are wrapped so the authenticated key, not a caller-chosen argument, is recorded as the writer.
+def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',next_steps: str='',model: str='',device: str='',files: dict[str,str] | None=None,deleted: list[str] | None=None,event_id: str='',hashes: dict[str,str] | None=None,ctx: Context=None):
+ return store.checkpoint(project_id,base_revision,summary,prompt,next_steps,model,device,files,deleted,event_id,hashes,auth=_caller(ctx))
+checkpoint.__doc__=store.checkpoint.__doc__
+def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',ctx: Context=None):
+ return store.restore_revision(project_id,revision,base_revision,summary,model,device,auth=_caller(ctx))
+restore_revision.__doc__=store.restore_revision.__doc__
+def handoff_to_device(project_id: str,to: str='',note: str='',agent: str='',ctx: Context=None):
+ """Ask for this project to be continued on another of the user's computers (for example started at home, picked up at the lab). Save a checkpoint first.
+ `to` is a device name or id from the portal, or empty for whichever computer runs `pickup` first; `note` says what to do next; `agent` optionally names the
+ preferred coding agent there (for example codex). On the other computer the user runs `modelswitch.py pickup`."""
+ return store.handoff_create(_caller(ctx),project_id,to,note,agent)
+def handoffs_waiting(ctx: Context=None):
+ """Handoffs from the user's other computers that are waiting to be picked up on this one."""
+ return store.handoffs_pending(_caller(ctx))
+for fn in (checkpoint,restore_revision,handoff_to_device,handoffs_waiting): mcp.tool()(fn)
+OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,
+ store.diff_revisions,store.restore_revision,store.project_stats,store.handoffs_list)}
+def hub_status():
+ """State of the hub: version, database size, free disk space, counts, device and task activity, warnings."""
+ return dict(version=VERSION,**store.hub_status())
+OPS['hub_status']=hub_status
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
-DEVICE={f.__name__:f for f in (store.device_register,store.tasks_claim,store.tasks_report)}
-ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle)}
+DEVICE={f.__name__:f for f in (store.device_register,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim)}
+ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
+ store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel)}
+def handoff_send(project_id,to='',note='',agent=''):
+ """Admin (portal): hand a project to a device; recorded as coming from the web portal."""
+ return store.handoff_create('web',project_id,to,note,agent)
+ADMIN['handoff_send']=handoff_send
 def device_home(device_id,project_id):
  """Device: make this computer the home of a project (its updates are then synced here automatically)."""
  return store.home_set(project_id,device_id)
@@ -68,6 +96,7 @@ async def rpc(request):
   if op not in choices: return JSONResponse({'error':'Unknown operation'},status_code=400)
   if op in DEVICE: args=dict(args,device_id=device)
   if op=='task_create': args=dict(args,created_by=device or 'web')
+  if op in ('checkpoint','restore_revision'): args=dict(args,auth=device or 'web')  # the writer is the authenticated key, whatever the caller sent
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
   result=await run_in_threadpool(lambda:choices[op](**args))
   return JSONResponse(result)
@@ -96,7 +125,16 @@ async def blob_get(request):
  return StreamingResponse(store.iter_blob(h),media_type='application/octet-stream',headers={'Content-Length':str(size),'Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'})
 async def plugin(request): return FileResponse('client/opencode-plugin.js')
 async def home(request): return FileResponse('static/index.html')
-async def health(request): return JSONResponse({'ok':True})
+async def health(request):
+ """Unauthenticated liveness probe. The plain form answers exactly {"ok": true} while the database responds (deploy checks compare that body) and 503 otherwise.
+ ?full=1 adds the version, uptime and a low-disk flag; nothing here names projects, devices or paths. Details need a key: the hub_status operation."""
+ try: ok=await run_in_threadpool(store.health)
+ except Exception: ok=False
+ if not ok: return JSONResponse({'ok':False,'error':'database unavailable'},status_code=503)
+ if request.query_params.get('full')!='1': return JSONResponse({'ok':True})
+ try: low=shutil.disk_usage(store.DATA).free<store.LOW_DISK
+ except OSError: low=None
+ return JSONResponse({'ok':True,'version':VERSION,'uptime':round(time.time()-store.STARTED),'database':True,'disk_low':low})
 @contextlib.asynccontextmanager
 async def lifespan(app):
  async with mcp.session_manager.run(): yield
@@ -107,8 +145,8 @@ class Guard:
   if scope['type']!='http': return await self.app(scope,receive,send)
   headers=dict(scope['headers']); path=scope['path']
   if path=='/healthz': return await self.app(scope,receive,send)
-  token=headers.get(b'authorization',b'').decode().removeprefix('Bearer ')
-  web=secrets.compare_digest(token,WEB_TOKEN)
+  token=headers.get(b'authorization',b'').decode('utf-8','replace').removeprefix('Bearer ')
+  web=secrets.compare_digest(token.encode(),WEB_TOKEN.encode())  # bytes: compare_digest rejects non-ASCII text
   device=None
   if not web:
    device,status,message=await run_in_threadpool(store.token_auth,token,headers.get(b'x-aihub-fingerprint',b'').decode('ascii','replace').strip().lower())

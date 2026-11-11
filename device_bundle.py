@@ -4,7 +4,7 @@ import store
 
 def create_device_bundle(label: str):
  """Create a revocable device token and an in-memory client ZIP; no plaintext token is saved on the server."""
- files={name:(Path(__file__).parent/'client'/name).read_bytes() for name in ('aihub.py','SETUP.md','opencode-plugin.js')}
+ files={name:(Path(__file__).parent/'client'/name).read_bytes() for name in ('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')}
  base_url=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080').rstrip('/')+'/ai'
  files={name:data.replace(b'http://localhost:8080/ai',base_url.encode()) for name,data in files.items()}
  device=store.tokens_create(label)
