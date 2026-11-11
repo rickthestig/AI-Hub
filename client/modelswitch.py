@@ -10,7 +10,8 @@ back the work up to the AI Hub and carry on in another agent/model installed on 
   modelswitch.py now [--from AGENT]    switch right now, by hand (any agent, any reason)
   modelswitch.py run AGENT [ARGS...]   run an agent; offer to switch when it exits
   modelswitch.py back                  return to the agent that ran out (offered automatically when its limit should have reset)
-  modelswitch.py send [--to DEVICE]    hand this project to another of your computers (home -> lab -> work)
+  modelswitch.py send [--to COMPUTER]  hand this project to another of your computers (hostname or pc-… id reaches every client
+                                       enrolled there; a client name or id reaches just that one; see `aihub.py computers`)
   modelswitch.py pickup                on that computer: fetch the project and open an agent on it
   modelswitch.py inbox                 list handoffs waiting for this computer
   modelswitch.py status                show the saved choice and what would run next
@@ -94,9 +95,9 @@ def load_config():
     conf.setdefault('back_after_hours', DEFAULT_BACK_HOURS)
     conf.setdefault('low_percent', DEFAULT_LOW_PERCENT)   # hand off when this much (or less) is left on a watched meter
     conf.setdefault('watch', list(DEFAULT_WATCH))          # five_hour, seven_day, spend_limit, context
-    conf.setdefault('launch_mode', 'desktop')
-    if conf['launch_mode'] not in ('desktop', 'terminal'):
-        raise RuntimeError('launch_mode must be desktop or terminal')
+    conf.setdefault('launch_mode', 'auto')  # per agent: its desktop app where one is registered, else its CLI in a terminal
+    if conf['launch_mode'] not in ('auto', 'desktop', 'terminal'):
+        raise RuntimeError('launch_mode must be auto, desktop or terminal')
     return conf
 
 
@@ -136,14 +137,41 @@ def entry_key(entry):
 # ---------------------------------------------------------------- detection
 
 def detect(conf=None):
-    """Installed targets for the chosen desktop/terminal mode."""
+    """Installed targets: (key, spec, path), each openable the way launch_kind says."""
     conf = load_config() if conf is None else conf
     found = []
     for key, spec in registry(conf).items():
-        path = desktop_available(spec) if conf.get('launch_mode', 'desktop') == 'desktop' else shutil.which(spec['bin'])
-        if path:
-            found.append((key, spec, path))
+        kind = launch_kind(conf, spec)
+        if kind:
+            found.append((key, spec, desktop_available(spec) if kind == 'desktop' else agent_bin(spec)))
     return found
+
+
+def agent_bin(spec):
+    """Full path of an agent's CLI. A login service often has a shorter PATH than the user's shell, so the usual
+    per-user install folders are checked as well."""
+    found = shutil.which(spec['bin'])
+    if found or os.sep in spec['bin']:
+        return found
+    home = Path.home()
+    for folder in (home / '.local' / 'bin', home / 'bin', home / '.opencode' / 'bin', home / '.bun' / 'bin', home / '.npm-global' / 'bin',
+                   home / '.cargo' / 'bin', home / '.local' / 'share' / 'pnpm', Path('/usr/local/bin'), Path('/opt/homebrew/bin'), Path('/snap/bin')):
+        for ext in [''] + (os.environ.get('PATHEXT', '.EXE;.CMD;.BAT').split(';') if os.name == 'nt' else []):
+            candidate = folder / (spec['bin'] + ext)
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+def launch_kind(conf, spec):
+    """How this agent is opened on this computer: 'desktop' (its app), 'terminal' (its CLI) or None (not installed).
+    launch_mode auto prefers the app and falls back to the CLI; desktop and terminal allow only that one."""
+    mode = conf.get('launch_mode', 'auto')
+    if mode in ('auto', 'desktop') and desktop_available(spec):
+        return 'desktop'
+    if mode in ('auto', 'terminal') and agent_bin(spec):
+        return 'terminal'
+    return None
 
 
 def desktop_available(spec):
@@ -260,15 +288,15 @@ def cmd_detect(args):
     conf = load_config()
     found = detect(conf)
     if args.json:
-        out = {'agents': [{'key': k, 'name': s['name'], 'path': p, 'opening_prompt': s.get('prompt') is not None,
+        out = {'agents': [{'key': k, 'name': s['name'], 'path': p, 'launch': launch_kind(conf, s), 'opening_prompt': s.get('prompt') is not None,
                            'models': list_models(s) if args.models else None} for k, s, p in found],
                'ollama_models': ollama_models()}
         print(json.dumps(out, indent=2))
         return
     print(f"{len(found)} agent(s) found for {conf['launch_mode']} launch on this computer:")
     for key, spec, path in found:
-        how = ('standalone desktop app' if conf['launch_mode'] == 'desktop' else
-               'opening prompt passed automatically' if spec.get('prompt') is not None else 'prompt is pasted (clipboard + file)')
+        how = ('standalone desktop app' if launch_kind(conf, spec) == 'desktop' else 'terminal, ' +
+               ('opening prompt passed automatically' if spec.get('prompt') is not None else 'prompt is pasted (clipboard + file)'))
         if not spec.get('verified'):
             how += '; flags not verified here'
         print(f"  {key:<13} {spec['name']:<20} {how}")
@@ -580,10 +608,33 @@ def spawn_window(conf, cwd, inner):
     return True
 
 
-def start_agent(spec, entry, prompt, root, session=''):
-    """Replace this process with the agent (or run it and return its status on Windows)."""
-    if load_config()['launch_mode'] == 'desktop':
+def start_in_window(conf, spec, entry, prompt, root):
+    """Open a terminal agent in its own terminal window: for a background caller that has no terminal to hand over."""
+    folder = root / '.aihub' if (root / '.aihub').is_dir() else STATE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    prompt_file = folder / 'handoff-prompt.txt'
+    prompt_file.write_text(prompt + '\n', encoding='utf-8')
+    # One short line as the opening prompt: no newlines or separators for a terminal launcher to misread. The full text stays in the file.
+    argv, passed = build_argv(spec, entry, f'Continue the coding task in {root}. First read {prompt_file} which contains the handoff and current request.')
+    argv[0] = agent_bin(spec) or argv[0]  # the window does not get a shell's PATH
+    if not passed:
+        to_clipboard(prompt)
+    if not spawn_window(conf, root, argv):
+        raise RuntimeError(f"No terminal window could be opened for {spec['name']}. Set \"terminal\" in {SWITCH_CONFIG} "
+                           f'to your terminal command. Continuation prompt saved in {prompt_file}.')
+    print(f"{spec['name']} opened in a terminal window." + ('' if passed else f' Paste the continuation prompt (clipboard, or {prompt_file}).'))
+    return 0
+
+
+def start_agent(spec, entry, prompt, root, session='', background=False):
+    """Open the agent's desktop app, or replace this process with its CLI (run it and return its status on Windows).
+    background: there is no terminal here, so a CLI gets a terminal window of its own."""
+    conf = load_config()
+    kind = launch_kind(conf, spec)
+    if kind == 'desktop' or (kind is None and conf['launch_mode'] == 'desktop'):
         return start_desktop(spec, entry, prompt, Path(root))
+    if background:
+        return start_in_window(conf, spec, entry, prompt, Path(root))
     argv, passed = build_argv(spec, entry, prompt, session)
     if not passed:
         prompt_file = (root / '.aihub' if (root / '.aihub').is_dir() else STATE_DIR) / 'handoff-prompt.txt'
@@ -635,8 +686,10 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
             'reason': reason, 'root': str(root), 'prompt': last_prompt(root, tail), 'last_message': last_message,
             'to_label': entry_label(entry, reg) if entry else 'an agent you choose (none configured)',
             'backup': 'not an AI Hub project: nothing backed up'}
+    # With no next agent settled, auto and terminal ask in a terminal window; only strict desktop mode refuses.
+    kind = launch_kind(conf, reg[entry['agent']]) if entry else ('desktop' if conf['launch_mode'] == 'desktop' else 'terminal')
     if dry_run:
-        argv = (reg[entry['agent']].get('desktop') if conf['launch_mode'] == 'desktop' else
+        argv = (reg[entry['agent']].get('desktop') if kind == 'desktop' else
                 build_argv(reg[entry['agent']], entry, '<continuation prompt>', '')[0]) if entry else None
         return json.dumps({'folder': str(root), 'enrolled': enrolled, 'stopped': exhausted, 'reason': reason,
                            'next': entry, 'command': argv, 'already_tried': tried,
@@ -672,7 +725,7 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
         inner += ['--entry', entry_key(entry)]
     if session and entry and entry['agent'] == exhausted:
         inner += ['--session', session]  # same CLI, other model: keep the native conversation
-    if new_window and conf['launch_mode'] == 'terminal':
+    if new_window and kind == 'terminal':
         opened = spawn_window(conf, root, inner)
         if opened:
             settle_low_flags(root)
@@ -869,7 +922,22 @@ def cmd_send(args):
         raise RuntimeError(f"The hub is at revision {remote['revision']} but this folder is at {local}: pull and reconcile before handing off")
     h = hub('handoff_create', project_id=project, to=args.to, note=args.note, agent=args.agent)
     print(f"Handoff saved: {h['project_name']} at revision {h['revision']}, for {h['to_label']}.")
+    if h.get('warning'): print(h['warning'])
     print('On that computer run:  python modelswitch.py pickup')
+
+
+def cmd_sent(args):
+    """Handoffs this client sent and what the receiving computer did with each."""
+    stamp = lambda t: time.strftime('%Y-%m-%d %H:%M', time.localtime(t or 0))
+    rows = hub('handoffs_sent')
+    if not rows:
+        print('This client has not sent any handoffs.')
+    for h in rows:
+        print(f"{h['project_name']} → {h['to_label']} ({h['status']})" + (f"  sent {stamp(h['created'])}" if h.get('created') else ''))
+        for report in h.get('reports') or []:
+            print('  ' + ' '.join(filter(None, (stamp(report['at']) if report.get('at') else '', report['label'], report['state'], report['detail']))))
+        if h['status'] == 'pending' and not h.get('reports'):
+            print('  not seen by the other computer yet')
 
 
 def cmd_inbox(args):
@@ -914,11 +982,13 @@ def cmd_pickup(args):
     elif aihub.load(root / '.aihub' / 'state.json')['project'] != project:
         raise RuntimeError(f'{root} belongs to a different AI Hub project')
     if getattr(args, 'background', False) and not args.no_launch:
-        available = {k for k, _, _ in detect(conf)}
+        available = [k for k, _, _ in detect(conf)]
         wanted = [args.agent, h.get('agent')] + [e['agent'] for e in conf['chain']]
         if not any(agent and agent in available for agent in wanted):
-            raise RuntimeError('No configured desktop app is installed for this handoff. The request remains pending; '
-                               'install/register the desktop app or configure modelswitch.py choose.')
+            if len(available) != 1:  # a single installed agent needs no choosing
+                raise RuntimeError('No configured agent is installed for this handoff. The request remains pending; '
+                                   'install/register the agent or run modelswitch.py choose. Found here: ' + (', '.join(available) or 'none'))
+            args.agent = available[0]
     print(f"Picking up {h['project_name']} from {h['from_label']} into {root}")
     aihub.pull(root)  # refuses to overwrite local edits or a pending upload: resolve those first, the handoff stays waiting
     remember(root, project)
@@ -946,7 +1016,9 @@ def cmd_pickup(args):
     info = {'intro': f"This task was started on another computer ({h['from_label']}) and handed over to this one to be continued.",
             'root': str(root), 'backup': f'project {project}, revision {revision}.'}
     print(f'\nOpening {entry_label(entry, reg)}...\n')
-    code = start_agent(reg[entry['agent']], entry, continuation_prompt(info, note, True), root)
+    global LAST_OPENED  # read by the receiver to tell the sender what was opened and how
+    LAST_OPENED = f"{entry_label(entry, reg)} ({'desktop app' if launch_kind(conf, reg[entry['agent']]) == 'desktop' else 'terminal'})"
+    code = start_agent(reg[entry['agent']], entry, continuation_prompt(info, note, True), root, background=getattr(args, 'background', False))
     if code:
         sys.exit(code)
 
@@ -1263,7 +1335,8 @@ def cmd_status(args):
     available = {k for k, _, _ in detect(conf)}
     print('Fallback order: ' + (' -> '.join(entry_label(e, reg) + ('' if e['agent'] in available else ' [NOT INSTALLED]')
                                             for e in conf['chain']) or 'not chosen yet (run: modelswitch.py choose)'))
-    print('Launch mode: ' + conf['launch_mode'] + (' (standalone app; no terminal fallback)' if conf['launch_mode'] == 'desktop' else ''))
+    print('Launch mode: ' + conf['launch_mode'] + {'desktop': ' (standalone app; no terminal fallback)', 'terminal': ' (CLI in a terminal only)',
+                                                   'auto': ' (desktop app where registered, else the CLI in a terminal)'}[conf['launch_mode']])
     print('Switches on Claude errors: ' + ', '.join(conf['switch_on']))
     settings = Path.home() / '.claude' / 'settings.json'
     hooked = settings.exists() and 'modelswitch.py' in settings.read_text(encoding='utf-8', errors='replace')
@@ -1287,7 +1360,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest='cmd', required=True)
     d = sub.add_parser('detect'); d.add_argument('--models', action='store_true'); d.add_argument('--json', action='store_true')
     c = sub.add_parser('choose'); c.add_argument('--set', metavar='AGENT[:MODEL],...')
-    c.add_argument('--mode', choices=['desktop', 'terminal'], help='desktop is the default; terminal is an explicit opt-in')
+    c.add_argument('--mode', choices=['auto', 'desktop', 'terminal'],
+                   help='auto (default): desktop app where one is registered, else the CLI in a terminal; desktop or terminal: only that')
     i = sub.add_parser('install'); i.add_argument('agent'); i.add_argument('--uninstall', action='store_true')
     h = sub.add_parser('hook'); h.add_argument('agent'); h.add_argument('--dry-run', action='store_true')
     n = sub.add_parser('now'); n.add_argument('--from', dest='from_agent', default=''); n.add_argument('--dir')
@@ -1296,6 +1370,7 @@ def main(argv=None):
     n.add_argument('--back-in', type=float, metavar='HOURS', help='offer to switch back to --from after this many hours')
     b = sub.add_parser('back'); b.add_argument('--dir'); b.add_argument('--yes', action='store_true')
     bw = sub.add_parser('back-wait'); bw.add_argument('--key', required=True)
+    sub.add_parser('sent')
     se = sub.add_parser('send'); se.add_argument('--to', default='', metavar='DEVICE'); se.add_argument('--note', default='')
     se.add_argument('--agent', default=''); se.add_argument('--dir'); se.add_argument('--from', dest='from_agent', default='')
     pk = sub.add_parser('pickup'); pk.add_argument('--id'); pk.add_argument('--dir'); pk.add_argument('--agent')
@@ -1319,7 +1394,7 @@ def main(argv=None):
             code = 1
         sys.exit(code or 0)
     {'detect': cmd_detect, 'choose': cmd_choose, 'install': cmd_install, 'hook': cmd_hook, 'now': cmd_now,
-     'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send,
+     'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send, 'sent': cmd_sent,
      'pickup': cmd_pickup, 'inbox': cmd_inbox, 'statusline': cmd_statusline, 'guard': cmd_guard}[args.cmd](args)
 
 

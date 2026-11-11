@@ -13,7 +13,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        base = Path(self.tmp.name)
+        base = Path(self.tmp.name).resolve()
         self.home = base / 'home'; self.home.mkdir()
         self.project = base / 'proj'; (self.project / '.aihub').mkdir(parents=True)
         aihub.save(self.project / '.aihub' / 'state.json', {'project': 'demo-1', 'revision': 4, 'manifest': {}})
@@ -302,6 +302,37 @@ class OtherComputer(Base):
         with mock.patch.object(ms.aihub, 'api', side_effect=RuntimeError('Unknown operation')):
             with self.assertRaisesRegex(RuntimeError, 'older than the handoff feature'):
                 ms.main(['inbox'])
+            with self.assertRaisesRegex(RuntimeError, 'older than the handoff feature'):
+                ms.main(['sent'])
+
+    def test_send_prints_the_warning_of_the_hub(self):
+        out = io.StringIO()
+        answer = {**self.HANDOFF, 'warning': 'lab pc has no receiver running: nobody will be asked there'}
+        with mock.patch.object(ms.aihub, 'api', lambda op, **a: answer), mock.patch.object(ms.aihub, 'api_opt', lambda op, opt, **a: {'revision': 5}), \
+             redirect_stdout(out):
+            ms.main(['send', '--to', 'lab pc', '--dir', str(self.project)])
+        self.assertIn('lab pc has no receiver running', out.getvalue())
+        self.assertIn('pickup', out.getvalue())
+
+    def test_sent_lists_each_handoff_with_status_and_what_the_receivers_reported(self):
+        calls = []; out = io.StringIO()
+        rows = [{**self.HANDOFF, 'status': 'pending', 'reports': [
+                    {'at': 1794000100.0, 'label': 'lab pc', 'state': 'shown', 'detail': ''},
+                    {'at': 1794000200.0, 'label': 'lab laptop', 'state': 'opened', 'detail': 'codex (desktop app)'}]},
+                {**self.HANDOFF, 'id': 'h2', 'project_name': 'Other', 'to_label': 'any computer', 'status': 'claimed', 'reports': []}]
+        def api(op, **args):
+            calls.append((op, args)); return rows
+        with mock.patch.object(ms.aihub, 'api', api), redirect_stdout(out):
+            ms.main(['sent'])
+        self.assertEqual(calls, [('handoffs_sent', {})])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 4)
+        for word in ('Demo', 'lab pc', 'pending'): self.assertIn(word, lines[0])
+        self.assertTrue(lines[1].startswith('  ') and lines[2].startswith('  '))
+        for word in ('lab pc', 'shown'): self.assertIn(word, lines[1])
+        for word in ('lab laptop', 'opened', 'codex (desktop app)'): self.assertIn(word, lines[2])
+        for word in ('Other', 'any computer', 'claimed'): self.assertIn(word, lines[3])
+        self.assertEqual(len(self.pushes), 0)  # looking is not a checkpoint
 
     def pickup(self, *argv, pull=None):
         calls = []; started = []
@@ -311,7 +342,7 @@ class OtherComputer(Base):
             state = aihub.load(root / '.aihub' / 'state.json'); state['revision'] = 9; aihub.save(root / '.aihub' / 'state.json', state)
         with mock.patch.object(ms.aihub, 'api', api), mock.patch.object(ms.aihub, 'pull', pull or fake_pull), redirect_stdout(io.StringIO()), \
              mock.patch.object(ms.sys.stdin, 'isatty', return_value=False), \
-             mock.patch.object(ms, 'start_agent', lambda spec, entry, prompt, root, session='': started.append((spec['bin'], prompt, root)) or 0):
+             mock.patch.object(ms, 'start_agent', lambda spec, entry, prompt, root, session='', background=False: started.append((spec['bin'], prompt, root)) or 0):
             ms.main(['pickup', *argv])
         return calls, started
 

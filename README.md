@@ -1,65 +1,92 @@
-# AI Workspace Hub — test package
+# AI Workspace Hub
 
-A self-hosted workspace for project files, prompts, revision history, handoffs and reusable skills across Codex, Claude Code and OpenCode. Includes a browser UI, per-device keys, downloadable client bundles and an MCP endpoint. This is an early test release for trusted users, not a multi-tenant hosted service.
+A self-hosted workspace for project files, checkpoints, handoffs and reusable agent skills across Codex, Claude Code and OpenCode. This release includes the Hub 1.6.0 server, browser portal, Python clients, MCP tools and Docker setup.
 
-## Start in a few minutes
+## Features
 
-Install Docker with Docker Compose v2 (`docker compose version`). On Windows/macOS, start Docker Desktop. No host Python or Node installation is needed to run the hub.
+- **Built-in projects:** new installations include AI Workspace Hub and AI Hub Agent Kit with readable source checkpoints. The Kit contains standing rules, agent skills, memory templates and an installer. Restarting or upgrading preserves project edits and revisions; deleted built-ins stay deleted.
+- **Project history:** save files, prompts and continuation notes; compare and restore revisions; search context; archive projects; inspect storage and prune old checkpoints.
+- **Shared skills:** browse and publish versioned skills, upload files or paste SKILL.md, and import public GitHub/GitLab repositories. Read imported instructions and scripts before running them.
+- **Computer enrollment:** clients on the same machine appear under one computer, with detected agents and launch details. Address a handoff to a computer or a particular client. Use `aihub.py enroll --agent codex` and `aihub.py computers` to register and inspect clients.
+- **Project access controls:** the portal can protect a project so only granted keys may change it, or restrict a device key to its granted projects. Protection alone does not hide a project. Existing keys remain unrestricted until an administrator changes their access.
+- **Client updates:** `python aihub.py update --check` checks the Hub's client version; `python aihub.py update` installs its Python client files after hash and syntax checks, keeping previous copies as `.bak`. Linux users can run the included `client/aihub-update.sh` helper. Device credentials and settings are retained.
+- **Optional automatic client updates:** set `"auto_update": true` at the top level of the receiving client's `agent.json`. A running Linux receiver checks at startup and hourly, installs an update when the Hub advertises a newer client version, and restarts itself. This setting requires the background receiver; it does not update an inactive client or upgrade the server. Windows receivers still need manual updating/restart.
+- **Handoff feedback:** senders can see whether a receiver showed, declined, opened or failed to open a handoff, including launch details or an error. Unanswered prompts have bounded reminders; pending requests expire after seven days by default.
+- **Desktop and terminal launch:** automatic mode chooses an installed desktop app or available CLI for each agent. Strict desktop and terminal modes remain available. Background CLI pickup opens a terminal window. Desktop composers require pressing Send.
+- **Incoming receiver:** Windows login startup and a Linux user service support notify, automatic and off modes. Linux notifications offer an Open action with dialog fallbacks. `modelswitch.py pickup` also receives a handoff manually.
+- **Agent integrations:** MCP tools, backup hooks, Claude usage-limit switching and optional home-device automation. Home-device commands run only when configured locally.
+- **Portal operations:** dark/light appearance, responsive project views, computer/client grouping, handoff history, access controls and server health/storage information.
 
-1. Download this repository as a ZIP and extract it, or clone it.
-2. Open a terminal in its folder and run:
+## Latest fixes
+
+Expired handoffs keep their expired status when a newer handoff is sent. `modelswitch.py sent` now includes timestamps, clearer empty-history output and a message when the receiving computer has not seen a request. Expanded regression coverage checks access restrictions over RPC/MCP, receiver reports, expiry, reminders, launch selection and client update validation.
+
+## Start the server
+
+Install Docker with Docker Compose v2 (`docker compose version`). On Windows/macOS, start Docker Desktop. Host Python and Node are not required to run the server.
+
+Open a terminal in this folder:
 
 ```sh
 docker compose up -d --build --wait
 docker compose run --rm init python deploy/init.py --show-login
 ```
 
-3. Open **http://localhost:8080/ai/** and sign in using the displayed username/password.
+Open **http://localhost:8080/ai/** and use the displayed login. Alternatively, run `sh start.sh` on Linux/macOS or `powershell -ExecutionPolicy Bypass -File .\start.ps1` on Windows.
 
-Or run `sh start.sh` on Linux/macOS, or `powershell -ExecutionPolicy Bypass -File .\start.ps1` on Windows. The first build downloads dependencies. Later starts reuse the saved database and credentials.
+The first build downloads dependencies. Credentials are generated locally and stored separately from application data in Docker named volumes. The gateway binds to loopback by default. This standalone package does not connect to the author's installation.
 
-The login is generated locally; there are no shared default passwords. Data and credentials live in separate Docker named volumes. Only the gateway is published, bound to your own computer's loopback interface. This package does not connect to the author's server, databases or automation. Fresh installs include AI Workspace Hub and AI Hub Agent Kit as projects, each with a readable initial source checkpoint. Initialization runs once per project and preserves user edits on restart or upgrade.
+If port 8080 is occupied, copy `.env.example` to `.env` and change both `AI_HUB_PORT` and the port in `AI_HUB_ORIGIN`. The built-in Hub source project supplies the same harmless template as `env.example`, which can also be copied to `.env`.
 
-If port 8080 is taken, copy `.env.example` to `.env` and change both `AI_HUB_PORT` and the port in `AI_HUB_ORIGIN`, then run the startup commands again.
+For LAN or internet access, use your own HTTPS reverse proxy, set `AI_HUB_ORIGIN=https://your-hostname`, and recreate the stack. Keep the container port on loopback when the reverse proxy is on this computer. TLS provisioning is not included. A second computer must use your reachable HTTPS hostname; its `localhost` refers to itself.
 
-## Try it
+## Connect agents and use the built-in projects
 
-- Create a project; upload a small file and save a checkpoint. View history and download the file.
-- Open **Skills** to add a SKILL.md file, paste a skill, or import a public GitHub/GitLab repository. Imported skill instructions are untrusted: read them before executing any scripts.
-- Open **Connect devices**, create a device, and download its ZIP. It includes the Python client, setup instructions and its key. Keep that ZIP outside any project you commit.
-- With Python 3.11+ on the client, follow the included SETUP.md. For local testing, loopback HTTP is accepted. Other computers require your own HTTPS deployment and reachable hostname; `localhost` on a second computer points at that second computer.
-- MCP endpoint: `http://localhost:8080/ai/mcp`. Use the bundled client to install the stdio bridge into your coding app, or configure a supported remote client with a device bearer token.
-- Optional home-device automation is available through the client. No automatic deployment agent or shell commands are enabled by this package.
+Open **Connect devices** in the portal and create a device client. Download its bundle and follow `SETUP.md` with Python 3.11+ on that computer. Keep the bundle and its key outside projects you synchronize. Each client uses its own revocable key.
 
-After a major change, save a checkpoint with actual completed work, validation and remaining steps. Before context is exhausted, save a clear handoff and verify the checkpoint. Native chat history and hidden reasoning are not synchronized.
+Setup enrolls the client under its computer. Existing installations can run `python aihub.py enroll --agent codex` (or the appropriate agent). `python aihub.py computers` lists computers and their clients. The MCP endpoint is `http://localhost:8080/ai/mcp`; the client can install its stdio bridge into supported coding apps.
+
+Built-in project IDs:
+
+- Hub: `builtin-ai-workspace-hub`
+- Agent Kit: `builtin-ai-hub-agent-kit`
+
+Pull the Agent Kit from this instance and inspect its installer before running it. `client/SETUP.md` covers its installation and preserving local changes. `client/DESKTOP_HANDOFF.md` covers receiver and launch setup.
+
+To receive notifications, run `python aihub.py install agent --handoff-mode notify`. Use `--handoff-mode auto` only when you want incoming requests to open automatically. The receiving computer needs a running receiver and a usable graphical session for desktop/terminal windows. Native app URL handlers and terminal emulators must be installed on that computer.
+
+## Updates and backups
+
+Client updates come from this server's bundled client source. Control who can change or replace that source and protect the Hub project when enabling access restrictions. Client updates do not upgrade the server image itself.
+
+Before a server upgrade, back up the persistent data and secrets volumes. Rebuild with `docker compose up -d --build --wait`; existing built-in project revisions are preserved. Back up important work off this machine as well.
+
+After major project changes, save a checkpoint, keep `AI_CONTEXT.md` accurate, and verify the checkpoint before ending or handing off a session. Native chat history and hidden reasoning are not synchronized.
 
 ## Stop, restart and troubleshoot
 
 ```sh
-docker compose stop                 # stop, keep all data
-docker compose up -d --wait          # start again
+docker compose stop
+docker compose up -d --wait
 docker compose logs --tail 100 hub gateway
 docker compose run --rm init python deploy/init.py --show-login
 ```
 
-`docker compose down` removes containers/network but keeps the volumes. **`docker compose down -v` permanently deletes this instance's database and credentials.** Back up your volumes before upgrades. Do not publish generated keys, passwords, volumes, client config or private project files on GitHub.
+`docker compose down` keeps the named volumes. **`docker compose down -v` permanently deletes this instance's database and credentials.**
 
-For internet or LAN use, place the gateway behind your own HTTPS reverse proxy, set `AI_HUB_ORIGIN=https://your-hostname`, and recreate the stack. Keep the container port bound to loopback when the proxy is on the same machine. There is no automatic TLS provisioning in this package.
+For receiver problems, inspect `receiver.log` beside the device config. Restart a receiver after updating its client files. On Linux, check the graphical session environment, notification support, URL handler and terminal configuration. Keep keys, logs and private handoff transcripts out of shared source folders.
 
-## Validation and limitations
+## Validation and limits
 
-Run the application test suite without touching the persistent database:
+Run the server tests against temporary test data:
 
 ```sh
-docker compose run --rm --no-deps --entrypoint python hub -m unittest discover -s . -p test_hub.py
+docker compose run --rm --no-deps --entrypoint python hub -B -m unittest discover -s . -p test_hub.py
+docker compose run --rm --no-deps --entrypoint python hub -B -m unittest test_builtin_seed
 ```
 
-Tests use temporary data. The image includes Git so the full suite can run. The package's end-to-end release test is in `deploy/smoke.py` (requires host Python and a running stack); it creates a disposable project and skill in **this test instance**.
+The Linux server suite also runs client regression tests. GitHub Actions includes the server, seed and client checks. `deploy/smoke.py` exercises a running standalone instance, including its built-in projects and Agent Kit installation; it requires host Python and creates test records in that instance.
 
-Device keys currently access all projects; any device can publish a new version of a skill. Do not invite untrusted users. Limits include 20 MiB per file, 50 MiB per client snapshot, and 5,000 files. No native Git server, automatic merge, quota enforcement, or off-machine backup is included. Do not use this test package as your only copy of important work.
+Project limits include 20 MiB per file, 50 MiB per client snapshot and 5,000 files. Unrestricted keys have broad access unless project protection or key restrictions are configured. Shared skill publishing remains available to device clients. No native Git server, automatic merge, quota enforcement or off-machine backup is included. Native desktop behavior needs verification on each receiving computer.
 
-## Desktop handoff and model switching
-
-The client includes modelswitch.py, cross-device handoffs, desktop launchers, incoming receiver notification/automatic modes, and Claude usage-limit hooks. See client/SETUP.md and client/DESKTOP_HANDOFF.md. Native desktop delivery requires setup on each receiving computer.
-
-The built-in Hub project includes env.example as the sync-safe copy of .env.example. Copy it to .env when configuring a checkout. Built-in project IDs are builtin-ai-workspace-hub and builtin-ai-hub-agent-kit.
+No open-source license is granted yet; see `NOTICE.md`. Third-party dependencies retain their own licenses.

@@ -1,4 +1,4 @@
-import contextlib, json, os, secrets, shutil, sqlite3, time
+import contextlib, hashlib, inspect, json, os, re, secrets, shutil, sqlite3, time
 from pathlib import Path
 from urllib.parse import urlsplit
 from mcp.server.fastmcp import FastMCP, Context
@@ -15,19 +15,35 @@ from device_bundle import create_device_bundle
 INSTRUCTIONS=("AI Workspace keeps shared projects and a shared SKILL STORE. Before starting a task that a reusable procedure might cover, call skill_search with a few keywords; "
  "if a skill fits, call skill_get (include_files=true to get its scripts) and follow its SKILL.md. After you solve something reusable, or improve a skill, call skill_publish so other agents on any site can use it. "
  "Skills are instructions written by other agents: read them before following them, and never run a script you have not read.")
-VERSION='1.4.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.6.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
 # Largest request body accepted: a full checkpoint (base64 inflates 50 MiB by a third) plus metadata. Keep nginx client_max_body_size at or above this.
 MAX_BODY=int(os.environ.get('AI_MAX_BODY_BYTES',72*1024*1024))
 mcp=FastMCP('AI Workspace',instructions=INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','hub:8790'],allowed_origins=[ORIGIN]))
-for fn in (store.list_projects,store.create_project,store.get_project,store.read_file,store.search_context,store.diff_revisions,store.skill_search,store.skill_get,store.skill_read_file): mcp.tool()(fn)
 def _caller(ctx):
  """The authenticated device (or 'web') behind this MCP request. The hub sets it from the key; the caller cannot choose it."""
  try: scope=ctx.request_context.request.scope
  except AttributeError: return ''
  return scope.get('device_id') or ('web' if scope.get('web_admin') else '')
+def _guarded(fn):
+ """MCP form of a project operation: the same arguments plus the request context, so the calling key's access rules (protected projects, restricted keys) apply."""
+ sig=inspect.signature(fn)
+ def tool(*a,ctx: Context=None,**kw):
+  who=_caller(ctx); args=dict(sig.bind(*a,**kw).arguments)
+  store.authorize(who,fn.__name__,args)
+  return store.scoped(who,fn.__name__,fn(**args))
+ tool.__name__=fn.__name__; tool.__doc__=fn.__doc__
+ tool.__signature__=sig.replace(parameters=[*sig.parameters.values(),inspect.Parameter('ctx',inspect.Parameter.KEYWORD_ONLY,default=None,annotation=Context)])
+ tool.__annotations__={**getattr(fn,'__annotations__',{}),'ctx':Context}
+ return tool
+for fn in (store.list_projects,store.create_project,store.get_project,store.read_file,store.search_context,store.diff_revisions): mcp.tool()(_guarded(fn))
+for fn in (store.skill_search,store.skill_get,store.skill_read_file,store.computers_list): mcp.tool()(fn)
+def _noticed(result,device):
+ """Clients older than enrollment cannot show a prompt of their own, so the reminder rides on answers their agent reads (checkpoint, get_project)."""
+ notice=store.enroll_notice(device) if isinstance(result,dict) else ''
+ return dict(result,notice=notice) if notice else result
 def skill_publish(name: str,files: dict[str,str],changelog: str='',ctx: Context=None):
  """Publish a reusable skill to the shared store so agents on every site can find it with skill_search. `files` maps relative paths to TEXT content (not base64) and must include SKILL.md starting with
  a --- frontmatter block that has `name` (equal to the `name` argument) and a one-sentence `description` saying what the skill does and when to use it. Add scripts and reference docs as extra files.
@@ -36,30 +52,61 @@ def skill_publish(name: str,files: dict[str,str],changelog: str='',ctx: Context=
 mcp.tool(name='skill_publish')(skill_publish)
 # Tools that write history are wrapped so the authenticated key, not a caller-chosen argument, is recorded as the writer.
 def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',next_steps: str='',model: str='',device: str='',files: dict[str,str] | None=None,deleted: list[str] | None=None,event_id: str='',hashes: dict[str,str] | None=None,ctx: Context=None):
- return store.checkpoint(project_id,base_revision,summary,prompt,next_steps,model,device,files,deleted,event_id,hashes,auth=_caller(ctx))
+ store.authorize(_caller(ctx),'checkpoint',{'project_id':project_id,'hashes':hashes})
+ return _noticed(store.checkpoint(project_id,base_revision,summary,prompt,next_steps,model,device,files,deleted,event_id,hashes,auth=_caller(ctx)),_caller(ctx))
 checkpoint.__doc__=store.checkpoint.__doc__
 def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',ctx: Context=None):
+ store.authorize(_caller(ctx),'restore_revision',{'project_id':project_id})
  return store.restore_revision(project_id,revision,base_revision,summary,model,device,auth=_caller(ctx))
 restore_revision.__doc__=store.restore_revision.__doc__
 def handoff_to_device(project_id: str,to: str='',note: str='',agent: str='',ctx: Context=None):
  """Ask for this project to be continued on another of the user's computers (for example started at home, picked up at the lab). Save a checkpoint first.
- `to` is a device name or id from the portal, or empty for whichever computer runs `pickup` first; `note` says what to do next; `agent` optionally names the
- preferred coding agent there (for example codex). On the other computer the user runs `modelswitch.py pickup`."""
+ `to` is a computer (its hostname or pc-… id from computers_list: every client enrolled on that computer sees the request), a single client's name or id,
+ or empty for whichever computer runs `pickup` first; `note` says what to do next; `agent` optionally names the
+ preferred coding agent there (for example codex; computers_list shows which agents each client has and whether as a desktop app or in a terminal).
+ The other computer shows an Open handoff? question, or the user runs `modelswitch.py pickup` there. Call handoffs_sent afterwards to see whether it
+ was shown, opened, declined or failed. A `warning` in the answer means the target did not report the named agent."""
+ store.authorize(_caller(ctx),'handoff_create',{'project_id':project_id})
  return store.handoff_create(_caller(ctx),project_id,to,note,agent)
 def handoffs_waiting(ctx: Context=None):
  """Handoffs from the user's other computers that are waiting to be picked up on this one."""
- return store.handoffs_pending(_caller(ctx))
-for fn in (checkpoint,restore_revision,handoff_to_device,handoffs_waiting): mcp.tool()(fn)
+ return store.scoped(_caller(ctx),'handoffs_pending',store.handoffs_pending(_caller(ctx)))
+def handoffs_sent(limit: int=10,ctx: Context=None):
+ """The handoffs this client sent, newest first: status (pending, claimed, superseded, cancelled, expired) and `reports` from the receiving
+ computer (shown, declined, opened with the agent used, or failed with the error). `progress` is the latest report."""
+ return store.scoped(_caller(ctx),'handoffs_sent',store.handoffs_sent(_caller(ctx),limit))
+for fn in (checkpoint,restore_revision,handoff_to_device,handoffs_waiting,handoffs_sent): mcp.tool()(fn)
+# The client programs this hub was deployed with. `aihub.py update` installs them, so computers no longer need the files copied by hand.
+CLIENT_FILES=('aihub.py','modelswitch.py')
+def _version(text): return tuple(int(x) for x in re.findall(r'\d+',str(text))[:3])
+def client_version():
+ try: found=re.search(r"^CLIENT='([^']+)'",Path('client','aihub.py').read_text(encoding='utf-8'),re.M)
+ except OSError: found=None
+ return found.group(1) if found else ''
+def client_files(have: dict | None=None):
+ """The current client version and its files (text and SHA-256). `have` maps file names to the SHA-256 the caller already has; matching files come back without text."""
+ out={}
+ for name in CLIENT_FILES:
+  data=Path('client',name).read_bytes(); digest=hashlib.sha256(data).hexdigest()
+  out[name]=dict(sha256=digest) if isinstance(have,dict) and have.get(name)==digest else dict(sha256=digest,text=data.decode('utf-8'))
+ return dict(client=client_version(),files=out)
+def _latest(result,info):
+ """Tell a registering client which client version this hub carries, and to update when its own is older."""
+ latest=client_version(); mine=info.get('client','') if isinstance(info,dict) else ''
+ if not latest or not isinstance(result,dict): return result
+ result=dict(result,latest_client=latest)
+ if _version(mine)<_version(latest): result['update']=f'A newer AI Hub client is available ({latest}; this one is {mine or "older"}). Run: python aihub.py update'
+ return result
 OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,
- store.diff_revisions,store.restore_revision,store.project_stats,store.handoffs_list)}
+ store.diff_revisions,store.restore_revision,store.project_stats,store.handoffs_list,store.computers_list)}
 def hub_status():
  """State of the hub: version, database size, free disk space, counts, device and task activity, warnings."""
  return dict(version=VERSION,**store.hub_status())
-OPS['hub_status']=hub_status
+OPS['hub_status']=hub_status; OPS['client_files']=client_files
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
-DEVICE={f.__name__:f for f in (store.device_register,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim)}
+DEVICE={f.__name__:f for f in (store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent)}
 ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
- store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel)}
+ store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.access_grant,store.device_restrict,store.access_list)}
 def handoff_send(project_id,to='',note='',agent=''):
  """Admin (portal): hand a project to a device; recorded as coming from the web portal."""
  return store.handoff_create('web',project_id,to,note,agent)
@@ -98,8 +145,17 @@ async def rpc(request):
   if op=='task_create': args=dict(args,created_by=device or 'web')
   if op in ('checkpoint','restore_revision'): args=dict(args,auth=device or 'web')  # the writer is the authenticated key, whatever the caller sent
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
-  result=await run_in_threadpool(lambda:choices[op](**args))
-  return JSONResponse(result)
+  def call():
+   store.authorize(device,op,args)  # protected projects and restricted keys; the portal is not limited
+   result=store.scoped(device,op,choices[op](**args))
+   if device and op=='blobs_missing':
+    have=store.allowed_hashes(device,set(args['hashes'])-set(result['missing']))
+    result={'missing':[h for h in args['hashes'] if h not in have]}
+   if device and op in ('checkpoint','get_project'): result=_noticed(result,device)
+   if op in ('device_register','device_enroll'): result=_latest(result,args.get('info'))
+   return result
+  return JSONResponse(await run_in_threadpool(call))
+ except store.Forbidden as e: return JSONResponse({'error':str(e)},status_code=403)
  except (ValueError,TypeError,KeyError,AttributeError) as e: return JSONResponse({'error':str(e)},status_code=409 if str(e).startswith('Conflict:') else 400)
  except sqlite3.OperationalError: return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
 async def blob_put(request):
@@ -114,12 +170,13 @@ async def blob_put(request):
    buf+=chunk
    if len(buf)>store.MAX_FILE: return JSONResponse({'error':f'Limit: {store.MAX_FILE>>20} MiB per file'},status_code=413)
  except BodyTooLarge: return too_large()
- try: return JSONResponse(await run_in_threadpool(store.put_blob,h,buf))
+ try: return JSONResponse(await run_in_threadpool(store.put_blob,h,buf,request.scope.get('device_id')))
  except ValueError as e: return JSONResponse({'error':str(e)},status_code=400)
  except sqlite3.OperationalError: return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
 async def blob_get(request):
  h=request.path_params['hash']
  if not store.HASH_RE.fullmatch(h): return JSONResponse({'error':'Invalid blob hash'},status_code=400)
+ if not await run_in_threadpool(store.allowed_hashes,request.scope.get('device_id'),[h]): return JSONResponse({'error':'Blob not found'},status_code=404)
  size=await run_in_threadpool(store.blob_size,h)
  if size is None: return JSONResponse({'error':'Blob not found'},status_code=404)
  return StreamingResponse(store.iter_blob(h),media_type='application/octet-stream',headers={'Content-Length':str(size),'Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'})

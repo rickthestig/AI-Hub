@@ -275,18 +275,31 @@ function renderDetail(){
 async function connections(){
   view('connections');
   if(!$('tokens').children.length||$('tokens').querySelector('.skel'))$('tokens').replaceChildren(...skelRows(2));
-  const list=await api('tokens_list');
+  const [all,computers]=await Promise.all([api('tokens_list'),api('computers_list')]);
   $('tokens').replaceChildren();
+  // Clients are listed under their computer: keys that presented the same signature belong to one computer.
+  const byId=Object.fromEntries(all.map(t=>[t.id,t])),list=[];
+  for(const pc of computers){
+    const members=pc.clients.map(c=>byId[c.id]).filter(Boolean);
+    if(pc.id){const head=el('div',undefined,'computer-head');head.append(el('strong',pc.name),' ',el('small',`${pc.id} · ${members.length} client${members.length===1?'':'s'}`,'muted'));members[0].groupHead=head}
+    list.push(...members);
+  }
+  for(const t of all)if(!list.includes(t))list.push(t);
   for(const t of list){
+    if(t.groupHead)$('tokens').append(t.groupHead);
     const row=el('div',undefined,'token-row');
     const b=el('button','Revoke','danger-ghost sm');b.type='button';
     b.onclick=run(async()=>{if(!confirm('Revoke access for '+t.label+'?'))return;await api('tokens_revoke',{id:t.id});await connections()});
     const info=el('span',undefined,'row-info');
-    const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.bound?'bound':'not bound',t.bound?'success':'neutral'));
-    info.append(head,el('small',[t.info.hostname||'not yet connected',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted'));
+    const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.enrolled?'enrolled':t.bound?'needs enrollment':'not bound',t.enrolled?'success':t.bound?'warn':'neutral'));
+    if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
+    const agents=[...new Set([t.info.agent,t.info.agents].filter(Boolean).join(',').split(',').filter(Boolean))];
+    info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted'));
     const actions=el('span',undefined,'row-actions');
     if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});actions.append(u)}
-    actions.append(b);
+    const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
+    restrict.onclick=run(async()=>{await api('device_restrict',{id:t.id,restricted:!t.restricted});await connections()});
+    actions.append(restrict,b);
     row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
   }
@@ -703,6 +716,9 @@ function handoffRow(h,showProject){
   if(h.claimed_label)bits.push('picked up by '+h.claimed_label);
   if(bits.length)meta.append(' · '+bits.join(' · '));
   info.append(meta);
+  for(const report of h.reports||[]){
+    info.append(el('small',[report.label,report.state,report.detail].filter(Boolean).join(' · '),'muted'));
+  }
   if(h.note)info.append(el('small',h.note,'note'));
   row.append(icon('handoff','row-ico'),info);
   if(h.status==='pending'){
@@ -730,18 +746,37 @@ async function refreshHandoffs(){
 async function renderHandoffForm(){
   const sel=$('handoff-device');
   const keep=sel.value;
-  const devices=await api('devices_list');
+  const [computers,access]=await Promise.all([api('computers_list'),api('access_list',{project_id:current.id})]);
+  const box=$('project-access');
+  box.replaceChildren();
+  function toggle(label,checked,save){
+    const input=document.createElement('input');input.type='checkbox';input.checked=checked;
+    input.onchange=run(async()=>{input.disabled=true;try{await save(input.checked)}catch(e){input.checked=!input.checked;throw e}finally{input.disabled=false}});
+    const row=el('label');row.append(input,' '+label);box.append(row);
+  }
+  const project=current.id;
+  toggle('Protect this project',access.protected.includes(project),protectedValue=>api('project_protect',{project_id:project,protected:protectedValue}));
+  for(const pc of computers)for(const c of pc.clients){
+    toggle('Grant access to '+c.label,access.grants.some(g=>g.device===c.id),granted=>api('access_grant',{project_id:project,device_id:c.id,granted}));
+  }
   sel.replaceChildren(new Option('Any device',''));
-  for(const d of devices)sel.append(new Option(d.label+(d.hostname?' ('+d.hostname+')':''),d.id));
+  // A computer reaches every client enrolled under its signature; a single client can still be picked beneath it.
+  for(const pc of computers){
+    if(!pc.id){for(const c of pc.clients)sel.append(new Option(c.label+' (not bound to a computer yet)',c.id));continue}
+    const group=document.createElement('optgroup');group.label=pc.name;
+    group.append(new Option(`${pc.name} — whole computer (${pc.clients.length} client${pc.clients.length===1?'':'s'})`,pc.id));
+    for(const c of pc.clients)group.append(new Option('only '+c.label+(c.agents.length?' ('+c.agents.map(a=>c.launch?.[a]?a+' ('+c.launch[a]+')':a).join(', ')+')':''),c.id));
+    sel.append(group);
+  }
   if([...sel.options].some(o=>o.value===keep))sel.value=keep;
   await refreshHandoffs();
 }
 $('handoff-send').onclick=busyHandler($('handoff-send'),async()=>{
   if(!current.revision)throw Error('Nothing to hand off yet: save a checkpoint first.');
-  await api('handoff_send',{project_id:current.id,to:$('handoff-device').value,note:$('handoff-note').value,agent:$('handoff-agent').value.trim()});
+  const sent=await api('handoff_send',{project_id:current.id,to:$('handoff-device').value,note:$('handoff-note').value,agent:$('handoff-agent').value.trim()});
   $('handoff-note').value='';
   await refreshHandoffs();
-  notice('Handoff sent. On the receiving computer run: python modelswitch.py pickup');
+  notice(sent.warning||'Handoff sent. On the receiving computer run: python modelswitch.py pickup');
 });
 
 async function renderDetailExtras(){

@@ -23,6 +23,7 @@
       "builtin/agent-kit/rules/ai-hub-rules.md": "builtin/agent-kit/rules/ai-hub-rules.md",
       "client/DESKTOP_HANDOFF.md": "client/DESKTOP_HANDOFF.md",
       "client/SETUP.md": "client/SETUP.md",
+      "client/aihub-update.sh": "client/aihub-update.sh",
       "client/aihub.py": "client/aihub.py",
       "client/modelswitch.py": "client/modelswitch.py",
       "client/opencode-plugin.js": "client/opencode-plugin.js",

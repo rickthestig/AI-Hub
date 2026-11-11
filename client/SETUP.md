@@ -15,6 +15,15 @@ python "/path/to/aihub.py" setup --key-file "/path/to/KEY.txt"
 python "/path/to/aihub.py" list
 ```
 
+`setup` also **enrolls** this client under its computer. The computer is identified by its signature (a hash of the operating system's machine id, sent with every request), so every client set up on the same computer — one key for Claude, another for Codex — is listed under that one computer in the portal, with the agents found there, and a handoff sent to the computer reaches all of them. A client set up before enrollment existed is asked to enroll the next time you run `list`, `pull`, `push` or `status`; answer yes, or run it yourself:
+
+```sh
+python "/path/to/aihub.py" enroll                 # add --agent codex|claude|opencode to say which agent this key serves
+python "/path/to/aihub.py" computers              # computers, their clients and agents: the names `send --to` accepts
+```
+
+If a hub answer contains a `notice` about enrollment, this computer runs an older `aihub.py`: replace `aihub.py` and `modelswitch.py` with the current ones (new device ZIP, or `client/` of the AI Workspace Hub project), then run `enroll`. Existing keys and settings are kept.
+
 Optionally install the hook for the app you are in: `install codex`, `install claude` or `install opencode`. Installers preserve existing settings; if one cannot, use the manual commands below and report why. Hooks are a convenience; a manual handoff must always be possible.
 
 ## 2. Install the built-in Agent Kit
@@ -108,7 +117,9 @@ python "/path/to/modelswitch.py" back              # return to the agent that ra
 
 On a switch it marks `AI_CONTEXT.md` with a `HANDOFF - MODEL LIMIT` block, pushes a checkpoint, writes `.aihub/handoff.md` (last request and the end of the previous conversation; local only, never uploaded), opens the next standalone desktop app by default, pulls, and prepares its continuation prompt. Terminal launch is available through an explicit setting. If the backup fails it says so and continues from the local files. If you are the agent that was started this way: read `.aihub/handoff.md` first, check the real files, and remove the automatic block once `AI_CONTEXT.md` is accurate. Only Claude Code reports a limit to a hook; other agents need `run` or `now`. Agents without an opening-prompt flag get the prompt on the clipboard and in `.aihub/handoff-prompt.txt`. The choice is stored in `~/.config/ai-hub/switch.json` (`"agents"` there adds or corrects a CLI's flags).
 
-**Standalone desktop app on Windows and Linux (default).** `launch_mode` defaults to `desktop`; `choose --set codex --mode desktop` explicitly saves that choice. Codex uses the documented `codex://new` deep link with an encoded absolute workspace path and initial composer text. Windows opens it through ShellExecute (`os.startfile`); Linux uses `xdg-open`. The app must be installed and registered for `codex://`; having the `codex` CLI alone is insufficient. `detect` and `status` check the desktop handler in this mode. No CLI is opened as a fallback if it is missing.
+**Launch mode `auto` (default).** Each agent is opened the way it is installed on that computer: its desktop app where a URL handler is registered (Codex as `chatgpt.desktop` on Linux, Claude Desktop), otherwise its CLI in a terminal window (Codex CLI, OpenCode and the other terminal-only agents). `detect` shows which applies; `detect --json` reports it as `launch`. An incoming handoff accepted from the popup opens a terminal agent in a new terminal window with a one-line prompt pointing at `.aihub/handoff-prompt.txt`. The CLI is looked for on `PATH` and in the usual per-user folders (`~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin`, `~/.npm-global/bin`, `/snap/bin`, ...), because a login service has a shorter `PATH`. If nothing is chosen and exactly one agent is installed, a background pickup uses it. `--mode desktop` and `--mode terminal` allow only that one way.
+
+**Standalone desktop app on Windows and Linux.** `choose --set codex --mode desktop` makes the app mandatory; the rest of this paragraph describes that strict mode. Codex uses the documented `codex://new` deep link with an encoded absolute workspace path and initial composer text. Windows opens it through ShellExecute (`os.startfile`); Linux uses `xdg-open`. The app must be installed and registered for `codex://`; having the `codex` CLI alone is insufficient. `detect` and `status` check the desktop handler in this mode. No CLI is opened as a fallback if it is missing.
 
 The full continuation prompt is saved locally in `.aihub/handoff-prompt.txt` (or the local state handoff folder for an unenrolled directory). A short instruction pointing to that file is prefilled in the app. **Press Send in the desktop app to continue**; deep links do not submit messages automatically. CLI model/resume flags are not passed to desktop apps. Select any requested model in the app; desktop handoffs start a new chat with saved notes.
 
@@ -132,6 +143,8 @@ python "/path/to/modelswitch.py" send --to "lab pc" --note "where I stopped, wha
 python "/path/to/modelswitch.py" pickup                                                       # on the computer you sit down at
 ```
 
+`--to` takes a computer (its hostname or `pc-…` id from `aihub.py computers`): every client enrolled on that computer sees the request and the first to pick it up takes it. A client's own name or id addresses only that client.
+
 `send` pushes a checkpoint, checks the hub has it, and leaves a handoff request (project, revision, note, optional `--agent`). `pickup` shows what is waiting (`inbox` only lists), pulls the project into its folder on that computer (the folder it already has for the project, else it asks, default `~/ai-hub-projects/PROJECT_ID`), claims the request so no other computer takes it, writes `.aihub/handoff.md` and opens an agent with a continuation prompt. It never overwrites local edits: if the pull is refused, reconcile first and the request stays waiting. A request is data only; the receiving computer chooses what runs. The portal can also send one from a project page, and `aihub.py agent` shows a desktop notification when one arrives. Agents can call the MCP tools `handoff_to_device` and `handoffs_waiting`.
 
 ## Incoming handoffs: popup or automatic opening
@@ -154,7 +167,7 @@ This opens the desktop composer; **press Send in the app** to begin model work. 
 
 Local policy in `agent.json`: `"handoffs": {"mode": "notify"}` (default), `"auto"`, or `"off"`; optional `"agent": "codex"` sets a local agent preference. Existing project actions/settings are preserved. Logs: `receiver.log` next to the device config (`~/.config/ai-hub/`). The hidden receiver and popup helpers use that same config path, including custom configurations. Login entries longer than Windows' 260-character Run-key limit are rejected with instructions to shorten the permanent paths.
 
-On Linux, the existing `aihub.py agent` service uses `notify-send`; local mode `auto` opens the desktop app through the same background pickup. Install/enable the service as described above. On Windows, disable startup via Task Manager/Settings Startup Apps (AIHubReceiver), or remove the AIHubReceiver value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run. Set local handoffs.mode to off to stop handoff handling in an already-running receiver.
+On Linux, the `aihub.py agent` service shows an **Open handoff?** notification with an Open button (`notify-send` with actions, libnotify 0.7.10+; otherwise a `zenity` or `kdialog` question). Open fetches the project and opens the configured desktop app through `xdg-open`, so the app must have registered its URL scheme (`xdg-mime query default x-scheme-handler/codex` names it); failures appear as a notification and in `receiver.log`. `aihub.py install agent --handoff-mode auto` saves the mode on Linux too and opens without asking. A service that started before the graphical session borrows `DISPLAY`/`WAYLAND_DISPLAY` from `systemctl --user show-environment`. Install/enable the service as described above; restart it after updating the client. On Windows, disable startup via Task Manager/Settings Startup Apps (AIHubReceiver), or remove the AIHubReceiver value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run. Set local handoffs.mode to off to stop handoff handling in an already-running receiver.
 
 Native Windows receiver installation/popup verification remains necessary on the laptop. The local regression suite mocks Windows APIs and covers notification acceptance/decline, automatic dispatch, duplicate suppression, config preservation, popup failures, and console-free pickup.
 
@@ -182,3 +195,9 @@ Settings in switch.json: `low_percent` (default 5), `watch` (default `["five_hou
 to also hand off on a nearly full context window). Usage data only appears after the first API response of a session and only
 for subscription (or gateway) accounts. If the agent ignores the nudge and the limit is hit, the StopFailure hook still switches.
 Uninstall: `modelswitch.py install claude --uninstall`.
+
+## Update after a hub release
+
+Once the installed client supports update, copy client/aihub-update.sh to your home directory. Run bash ~/aihub-update.sh --check to check the installed files, or bash ~/aihub-update.sh to install. Set AIHUB_CLIENT_DIR if the service uses a different directory. For older clients copy both Python client files from this release once, then enroll. On Windows run python aihub.py update from the installation folder and restart the receiver.
+
+In the project's handoff tab, grant writer keys before selecting Protect this project. Connections can limit a key to its granted projects. The sender can inspect receiver reports in Recent handoffs or with python modelswitch.py sent. Desktop agents are marked desktop and CLI agents terminal after enrollment. Unanswered prompts repeat after 10 minutes up to three times by default. Set remind_minutes and reminders under handoffs in agent.json to change that schedule.

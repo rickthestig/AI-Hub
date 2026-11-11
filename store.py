@@ -34,7 +34,9 @@ with connect() as c:
  if 'created' not in [r[1] for r in c.execute('PRAGMA table_info(blobs)')]: c.execute('ALTER TABLE blobs ADD COLUMN created REAL')
  # Device identity: the SHA-256 fingerprint a device presents is bound to its token on first use. Old rows stay NULL (unbound) so existing devices keep working until they upgrade.
  have=[r[1] for r in c.execute('PRAGMA table_info(tokens)')]
- for col,kind in (('fingerprint','TEXT'),('info','TEXT'),('last_seen','REAL')):
+ # enrolled: when this key's client enrolled its computer (device_enroll). NULL = a client older than enrollment, or one that has not enrolled yet.
+ # restricted: when an admin limited this key to the projects granted to it (NULL = every project, as before).
+ for col,kind in (('fingerprint','TEXT'),('info','TEXT'),('last_seen','REAL'),('enrolled','REAL'),('restricted','REAL')):
   if col not in have: c.execute(f'ALTER TABLE tokens ADD COLUMN {col} {kind}')
  # homes: which device owns a project's working copy. tasks: work the hub queues for a device; it runs only what that device's own agent.json allows.
  c.executescript('''
@@ -55,6 +57,15 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS pruned(project TEXT NOT NULL,revision INTEGER NOT NULL,created REAL NOT NULL,summary TEXT NOT NULL,model TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(project,revision));
  CREATE TABLE IF NOT EXISTS handoffs(id TEXT PRIMARY KEY,project TEXT NOT NULL,revision INTEGER NOT NULL,from_device TEXT NOT NULL,to_device TEXT NOT NULL,note TEXT NOT NULL,agent TEXT NOT NULL,created REAL NOT NULL,status TEXT NOT NULL,claimed_by TEXT,claimed REAL);
  CREATE INDEX IF NOT EXISTS handoffs_status ON handoffs(status,to_device);
+ ''')
+ # Access: protected = projects only granted keys (and the portal) may change. grants = (project, key) pairs: the writers of a protected project and
+ # the projects a restricted key may use. handoff_reports = what the receiving computer did with a handoff (shown, declined, opened, failed).
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS protected(project TEXT PRIMARY KEY,since REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS staged_by(device TEXT, hash TEXT, PRIMARY KEY(device,hash));
+ CREATE TABLE IF NOT EXISTS grants(project TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(project,device));
+ CREATE TABLE IF NOT EXISTS handoff_reports(handoff TEXT NOT NULL,at REAL NOT NULL,device TEXT NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS handoff_reports_handoff ON handoff_reports(handoff,at);
  ''')
 STARTED=time.time()
 
@@ -83,9 +94,10 @@ def list_projects():
  """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, and one line about the latest checkpoint."""
  with connect() as c:
   out=[]
+  guarded={r[0] for r in c.execute('SELECT project FROM protected')}
   for r in c.execute('SELECT p.*,f.archived AS flag,k.metadata AS meta FROM projects p LEFT JOIN project_flags f ON f.project=p.id LEFT JOIN checkpoints k ON k.project=p.id AND k.revision=p.revision ORDER BY p.updated DESC'):
    meta=json.loads(r['meta']) if r['meta'] else {}
-   out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),
+   out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),protected=r['id'] in guarded,
     last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''))))
   return out
 
@@ -152,12 +164,14 @@ def blobs_missing(hashes: list[str]):
    part=hashes[i:i+500]; have.update(r[0] for r in c.execute('SELECT hash FROM blobs WHERE hash IN (%s)'%','.join('?'*len(part)),part))
  return {'missing':[h for h in hashes if h not in have]}
 
-def put_blob(h: str,data):
+def put_blob(h: str,data,device_id=None):
  """Store one file's raw bytes under its SHA-256 (staged upload). It joins a project only when a checkpoint references it."""
  _check_hash(h)
  if len(data)>MAX_FILE: raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file')
  if hashlib.sha256(data).hexdigest()!=h: raise ValueError('Blob content does not match its hash')
- with connect() as c: stored=c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time())).rowcount==1
+ with connect() as c:
+  if device_id and _restricted(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))
+  stored=c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time())).rowcount==1
  return {'hash':h,'size':len(data),'stored':stored}
 
 def blob_size(h):
@@ -360,9 +374,85 @@ def project_delete(project_id: str,confirm: str=''):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); project(c,project_id); hashes=set()
   for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
-  for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
+  c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
+  for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
   c.execute('DELETE FROM projects WHERE id=?',(project_id,))
   return {'deleted':True,'bytes':_drop_blobs(c,_unreferenced(c,hashes),True)}
+
+# ---- Access: protected projects and restricted keys ------------------------------------------------------------------------------------------
+# Default (nothing configured): every key reads and writes every project, as before. Two independent limits an admin can set in the portal:
+#  - a PROTECTED project can be changed (checkpoint, restore, queue a task) only by the portal and by keys granted to it; everyone can still read it;
+#  - a RESTRICTED key sees and uses only the projects granted to it, and cannot create projects.
+# Blobs stay addressed by content hash alone: a restricted key that already knows a file's SHA-256 can fetch it.
+class Forbidden(PermissionError): pass
+WRITES=('checkpoint','restore_revision','task_create')  # what changes a project or makes its home device run something
+def _admin(device_id): return not device_id or device_id=='web'
+def _restricted(c,device_id):
+ r=c.execute('SELECT restricted FROM tokens WHERE id=?',(device_id,)).fetchone()
+ return bool(r and r['restricted'])
+def _granted(c,device_id): return {r[0] for r in c.execute('SELECT project FROM grants WHERE device=?',(device_id,))}
+def allowed_hashes(device_id,hashes):
+ with connect() as c:
+  if not device_id or not _restricted(c,device_id): return set(hashes)
+  wanted=set(hashes); found=set()
+  for row in c.execute('SELECT manifest FROM checkpoints JOIN grants USING(project) WHERE grants.device=?',(device_id,)):
+   found.update(wanted.intersection(json.loads(row[0]).values()))
+  found.update(wanted.intersection(row[0] for row in c.execute('SELECT hash FROM staged_by WHERE device=?',(device_id,))))
+  return found
+
+def authorize(device_id,op,args):
+ """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
+ if _admin(device_id): return
+ pid=args.get('project_id') if isinstance(args,dict) else None
+ with connect() as c:
+  limited=_restricted(c,device_id)
+  if not limited and not (pid and op in WRITES): return
+  mine=_granted(c,device_id)
+  if limited:
+   if op in ('handoff_claim','handoff_report','tasks_report'):
+    table,field=('tasks','task_id') if op=='tasks_report' else ('handoffs','handoff_id')
+    row=c.execute(f'SELECT project FROM {table} WHERE id=?',(args.get(field),)).fetchone()
+    if row: pid=row[0]
+   if op=='checkpoint' and args.get('hashes'):
+    hashes=set(args['hashes'].values())
+    if hashes!=allowed_hashes(device_id,hashes): raise Forbidden('Upload the referenced files before saving')
+   if op=='create_project': raise Forbidden('This key is restricted to its granted projects and cannot create projects')
+   if pid and pid not in mine: raise Forbidden('This key has no access to that project')
+  if pid and op in WRITES and pid not in mine and c.execute('SELECT 1 FROM protected WHERE project=?',(pid,)).fetchone():
+   raise Forbidden('This project is protected: only keys granted to it in the portal can change it')
+def scoped(device_id,op,result):
+ """Drop what a restricted key may not see from a list answer (projects, search hits, tasks, handoffs, homes)."""
+ if _admin(device_id) or not isinstance(result,list): return result
+ with connect() as c:
+  if not _restricted(c,device_id): return result
+  mine=_granted(c,device_id)
+ key='id' if op=='list_projects' else 'project'
+ return [r for r in result if not isinstance(r,dict) or key not in r or r[key] in mine]
+def project_protect(project_id: str,protected: bool=True):
+ """Admin: protect a project (only the portal and keys granted to it can change it) or lift the protection. Reading is not affected."""
+ with connect() as c:
+  project(c,project_id)
+  if protected: c.execute('INSERT OR IGNORE INTO protected VALUES(?,?)',(project_id,time.time()))
+  else: c.execute('DELETE FROM protected WHERE project=?',(project_id,))
+ return {'protected':bool(protected)}
+def access_grant(project_id: str,device_id: str,granted: bool=True):
+ """Admin: let a key write a protected project / use it while restricted, or take that away."""
+ with connect() as c:
+  project(c,project_id); _device(c,device_id)
+  if granted: c.execute('INSERT OR IGNORE INTO grants VALUES(?,?)',(project_id,device_id))
+  else: c.execute('DELETE FROM grants WHERE project=? AND device=?',(project_id,device_id))
+ return {'granted':bool(granted)}
+def device_restrict(id: str,restricted: bool=True):
+ """Admin: limit a key to the projects granted to it (it then sees no others and cannot create any), or lift the limit."""
+ with connect() as c:
+  if c.execute('UPDATE tokens SET restricted=? WHERE id=?',(time.time() if restricted else None,id)).rowcount!=1: raise ValueError('Device not found')
+ return {'restricted':bool(restricted)}
+def access_list(project_id: str=''):
+ """Admin: protected projects, restricted keys and every grant (optionally for one project)."""
+ with connect() as c:
+  return dict(protected=[r[0] for r in c.execute('SELECT project FROM protected ORDER BY project')],
+   restricted=[r[0] for r in c.execute('SELECT id FROM tokens WHERE restricted IS NOT NULL ORDER BY label')],
+   grants=[dict(project=r['project'],device=r['device'],label=_label(c,r['device'])) for r in c.execute("SELECT project,device FROM grants WHERE ?='' OR project=? ORDER BY project,device",(project_id,project_id)).fetchall()])
 
 def project_stats(project_id: str):
  """Size of a project: revisions kept and pruned, files and bytes in the latest revision, and bytes of all stored file versions its history uses."""
@@ -416,7 +506,8 @@ def tokens_list():
  with connect() as c:
   homes={}
   for r in c.execute('SELECT device,project FROM homes'): homes.setdefault(r['device'],[]).append(r['project'])
-  return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[])) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC')]
+  return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[]),
+   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id']))) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
 def tokens_create(label):
  if not isinstance(label,str) or not label.strip() or len(label)>100: raise ValueError('Device name required')
  token='aih_'+secrets.token_urlsafe(40); id=secrets.token_hex(8)
@@ -424,7 +515,7 @@ def tokens_create(label):
  return dict(id=id,token=token,label=label)
 def tokens_revoke(id):
  with connect() as c:
-  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running')",(id,))
+  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running')",(id,))
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
@@ -451,15 +542,68 @@ def token_valid(token): return token_auth(token)[0] is not None
 def device_unbind(id):
  """Admin: forget a device's fingerprint so the key can be bound to a replacement computer."""
  with connect() as c:
-  if c.execute('UPDATE tokens SET fingerprint=NULL WHERE id=?',(id,)).rowcount!=1: raise ValueError('Device not found')
+  if c.execute('UPDATE tokens SET fingerprint=NULL,enrolled=NULL WHERE id=?',(id,)).rowcount!=1: raise ValueError('Device not found')  # the replacement computer enrolls again
  return {'unbound':True}
-def device_register(device_id,info):
- """Device: describe this computer (hostname, platform, ...). Shown in the portal; never used for authorization."""
+# ---- Computers: one signature per computer, any number of client keys under it ------------------------------------------------------------
+# The signature is the fingerprint a client presents (a hash of the operating system's machine id), so every client on one computer presents
+# the same one. Keys that share it are that computer's clients. Only the first 12 hex digits ever leave the hub, as the computer id "pc-…".
+ENROLL_NOTICE=('This AI Hub client is not enrolled, so the hub cannot tell which computer it runs on or which agents are there. '
+ 'Update aihub.py and modelswitch.py from the hub (a new device ZIP, or the client/ folder of the AI Workspace Hub project), then run: python aihub.py enroll')
+def _pc(fingerprint): return 'pc-'+fingerprint[:12] if fingerprint else ''
+def _info_ok(info):
  if not isinstance(info,dict) or len(info)>20 or any(not isinstance(k,str) or not isinstance(v,str) or len(k)>40 or len(v)>200 for k,v in info.items()): raise ValueError('Invalid device info')
+def _pc_clients(c,pc):
+ return c.execute("SELECT id,label,info,last_seen,enrolled FROM tokens WHERE fingerprint IS NOT NULL AND 'pc-'||substr(fingerprint,1,12)=? ORDER BY label",(pc,)).fetchall()
+def _pc_name(rows,pc):
+ """A computer is called by the hostname its most recently seen client reported."""
+ named=sorted((r for r in rows if _info(r['info']).get('hostname')),key=lambda r:r['last_seen'] or 0,reverse=True)
+ return _info(named[0]['info'])['hostname'] if named else pc
+def _client(r):
+ info=_info(r['info'])
+ # `agents` arrives as "codex:desktop,opencode:terminal" from clients that know how each agent opens there; older ones send bare names.
+ pairs=[a.partition(':') for a in info.get('agents','').split(',') if a]
+ return dict(id=r['id'],label=r['label'],agent=info.get('agent',''),agents=[p[0] for p in pairs],launch={p[0]:p[2] for p in pairs if p[2]},client=info.get('client',''),hostname=info.get('hostname',''),last_seen=r['last_seen'],enrolled=bool(r['enrolled']))
+def device_register(device_id,info):
+ """Device: describe this computer (hostname, platform, ...). Shown in the portal; never used for authorization.
+ Clients older than enrollment call only this; the answer carries `notice` until the key's client has enrolled (device_enroll)."""
+ _info_ok(info)
  with connect() as c:
-  if c.execute('UPDATE tokens SET info=?,last_seen=? WHERE id=?',(json.dumps(info),time.time(),device_id)).rowcount!=1: raise ValueError('Device not found')
+  r=c.execute('SELECT label,fingerprint,info,enrolled FROM tokens WHERE id=?',(device_id,)).fetchone()
+  if not r: raise ValueError('Device not found')
+  info={**{k:v for k,v in _info(r['info']).items() if k in ('agent','agents')},**info}  # a plain re-registration keeps what enrollment recorded
+  c.execute('UPDATE tokens SET info=?,last_seen=? WHERE id=?',(json.dumps(info),time.time(),device_id))
+ out=dict(id=device_id,label=r['label'],bound=bool(r['fingerprint']),enrolled=bool(r['enrolled']))
+ if not r['enrolled']: out['notice']=ENROLL_NOTICE
+ return out
+def device_enroll(device_id,info):
+ """Device: enroll this client under its computer. The computer is the signature the request carried; every key enrolled with the same
+ signature is listed as one of that computer's clients, and a handoff sent to the computer reaches all of them. `info` describes the client
+ (hostname, client version, `agent` = the integrations this key serves, `agents` = the agent apps found on the computer). Returns the computer and its clients."""
+ _info_ok(info)
+ with connect() as c:
   r=c.execute('SELECT label,fingerprint FROM tokens WHERE id=?',(device_id,)).fetchone()
- return dict(id=device_id,label=r['label'],bound=bool(r['fingerprint']))
+  if not r: raise ValueError('Device not found')
+  if not r['fingerprint']: raise ValueError('Enrollment needs the computer signature: update the AI Hub client')
+  now=time.time(); c.execute('UPDATE tokens SET info=?,last_seen=?,enrolled=? WHERE id=?',(json.dumps(info),now,now,device_id))
+  pc=_pc(r['fingerprint']); rows=_pc_clients(c,pc)
+  return dict(id=device_id,label=r['label'],bound=True,enrolled=True,computer=dict(id=pc,name=_pc_name(rows,pc),clients=[_client(x) for x in rows]))
+def enroll_notice(device_id):
+ """The reminder shown to a device key whose client has not enrolled; empty for enrolled keys and for the portal."""
+ if not device_id or device_id=='web': return ''
+ with connect() as c: r=c.execute('SELECT enrolled FROM tokens WHERE id=?',(device_id,)).fetchone()
+ return ENROLL_NOTICE if r and not r['enrolled'] else ''
+def computers_list():
+ """Computers a handoff can be sent to, each with its clients (the device keys enrolled or bound under its signature): id `pc-…`, name (hostname),
+ last contact, and per client its key id, name, agents and whether it has enrolled. A key not yet bound to any computer is listed alone with an empty id.
+ No credentials or full signatures."""
+ with connect() as c:
+  groups={}
+  for r in c.execute('SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens ORDER BY label'): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
+  out=[]
+  for key,rows in groups.items():
+   pc='' if key.startswith('key:') else _pc(key)
+   out.append(dict(id=pc,name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[_client(r) for r in rows]))
+ return sorted(out,key=lambda g:(not g['id'],g['name'].casefold()))
 def devices_list():
  """Devices a task can target: id, name, host and last contact. No credentials or fingerprints."""
  with connect() as c: return [dict(id=r['id'],label=r['label'],last_seen=r['last_seen'],hostname=_info(r['info']).get('hostname','')) for r in c.execute('SELECT id,label,last_seen,info FROM tokens ORDER BY label')]
@@ -503,7 +647,7 @@ def tasks_claim(device_id,limit=5):
   c.execute('BEGIN IMMEDIATE')
   c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?",(device_id,now-CLAIM_TTL))
   c.execute("DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<?",(now-14*86400,))
-  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' ORDER BY created LIMIT ?",(device_id,limit))]
+  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
   for r in rows: c.execute("UPDATE tasks SET status='running',claimed=? WHERE id=?",(now,r['id'])); r['status']='running'
  return rows
 def tasks_report(device_id,task_id,status,result=''):
@@ -517,38 +661,95 @@ def tasks_list(project_id: str='',target: str='',limit: int=50):
 
 # ---- Handoffs: continue a project on another computer ---------------------------------------------------------------------------------
 def _handoff(c,r):
- d=dict(r); d['from_label']='Web portal' if d['from_device']=='web' else _label(c,d['from_device']); d['to_label']=_label(c,d['to_device']) if d['to_device'] else 'any device'
+ d=dict(r); d['from_label']='Web portal' if d['from_device']=='web' else _label(c,d['from_device'])
+ if d['status']=='pending' and d['created']<time.time()-HANDOFF_DAYS*86400: d['status']='expired'
+ if d['to_device'].startswith('pc-'):
+  rows=_pc_clients(c,d['to_device']); d['to_label']=_pc_name(rows,d['to_device'])+(f' (computer, {len(rows)} clients)' if len(rows)!=1 else ' (computer)')
+ else: d['to_label']=_label(c,d['to_device']) if d['to_device'] else 'any device'
  d['claimed_label']=_label(c,d['claimed_by']) if d['claimed_by'] else ''
+ # What the receiving side did with it, oldest first: shown / declined / opened / failed, with the client that reported it.
+ d['reports']=[dict(at=x['at'],device=x['device'],label=_label(c,x['device']),state=x['state'],detail=x['detail'])
+  for x in c.execute('SELECT * FROM handoff_reports WHERE handoff=? ORDER BY at',(d['id'],)).fetchall()]
+ d['progress']=d['reports'][-1]['state'] if d['reports'] else ''
  name=c.execute('SELECT name FROM projects WHERE id=?',(d['project'],)).fetchone(); d['project_name']=name[0] if name else d['project']
  return d
+def _own_pc(c,device_id):
+ r=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(device_id,)).fetchone()
+ return _pc(r[0]) if r else ''
+def _handoff_target(c,to,device_id):
+ """Resolve `to`: a client key id, a computer id (pc-…), a client name, or a computer's hostname. A computer target is stored as its pc id and
+ reaches every client enrolled under that signature. Several keys with one name are fine when they are all clients of one computer."""
+ to=to.strip()
+ if not to: return ''
+ if c.execute('SELECT 1 FROM tokens WHERE id=?',(to,)).fetchone(): target=to
+ elif to.lower().startswith('pc-') and _pc_clients(c,to.lower()): target=to.lower()
+ else:
+  rows=c.execute('SELECT id,fingerprint FROM tokens WHERE lower(label)=lower(?)',(to,)).fetchall()
+  if len(rows)==1: target=rows[0]['id']
+  elif rows:
+   if not rows[0]['fingerprint'] or len({r['fingerprint'] for r in rows})!=1: raise ValueError('Several devices have that name: use the device id')
+   target=_pc(rows[0]['fingerprint'])
+  else:
+   pcs={_pc(r['fingerprint']) for r in c.execute('SELECT fingerprint,info FROM tokens WHERE fingerprint IS NOT NULL') if _info(r['info']).get('hostname','').casefold()==to.casefold()}
+   if len(pcs)!=1: raise ValueError('No device with that id or name' if not pcs else 'Several computers have that name: use the computer id')
+   target=pcs.pop()
+ if target==device_id or (target.startswith('pc-') and target==_own_pc(c,device_id)): raise ValueError('That is this computer')
+ return target
 def handoff_create(device_id,project_id,to='',note='',agent=''):
- """Device: ask for a project to be continued on another computer. `to` is a device id or name, or empty for whichever computer picks it up first.
+ """Device: ask for a project to be continued on another computer. `to` is a computer (its pc-… id or hostname: every client enrolled on it sees the
+ request, whichever picks it up first takes it), one client (device id or name), or empty for whichever computer picks it up first.
  The request holds the project, its current revision, a note and an optional preferred agent name. It is data: the receiving computer's own
  `pickup` command decides what to open. A newer request for the same project replaces an unclaimed older one."""
  if not isinstance(note,str) or len(note)>4000: raise ValueError('The note is limited to 4000 characters')
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
  if not isinstance(to,str): raise ValueError('Invalid target device')
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); target=''
+  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
   if not p['revision']: raise ValueError('Nothing to hand off: the project has no checkpoint yet')
-  if to.strip():
-   rows=c.execute('SELECT id FROM tokens WHERE id=? OR lower(label)=lower(?)',(to.strip(),to.strip())).fetchall()
-   if len(rows)!=1: raise ValueError('No device with that id or name' if not rows else 'Several devices have that name: use the device id')
-   target=rows[0][0]
-   if target==device_id: raise ValueError('That is this computer')
+  target=_handoff_target(c,to,device_id)
   now=time.time(); id=secrets.token_hex(8)
+  _handoffs_tidy(c,now)  # first, so a request that already ran out is recorded as expired, not as superseded
   c.execute("UPDATE handoffs SET status='superseded' WHERE project=? AND status='pending'",(project_id,))
-  c.execute("DELETE FROM handoffs WHERE status!='pending' AND created<?",(now-30*86400,))
   c.execute("INSERT INTO handoffs VALUES(?,?,?,?,?,?,?,?,'pending',NULL,NULL)",(id,project_id,p['revision'],device_id,target,note,agent,now))
-  return _handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(id,)).fetchone())
+  out=_handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(id,)).fetchone())
+  if agent and target:  # a hint, not a refusal: the receiving computer's own configuration decides what opens
+   rows=_pc_clients(c,target) if target.startswith('pc-') else c.execute('SELECT id,label,info,last_seen,enrolled FROM tokens WHERE id=?',(target,)).fetchall()
+   known=[a for r in rows for a in _client(r)['agents']]
+   if known and agent not in known: out['warning']=f"{out['to_label']} did not report {agent} as installed (it has: {', '.join(sorted(set(known)))})"
+  return out
+HANDOFF_DAYS=float(os.environ.get('AI_HANDOFF_DAYS',7))  # an unanswered handoff stops waiting after this long
+HANDOFF_STATES=('shown','declined','opened','failed')
+def _handoffs_tidy(c,now):
+ c.execute("UPDATE handoffs SET status='expired' WHERE status='pending' AND created<?",(now-HANDOFF_DAYS*86400,))
+ c.execute("DELETE FROM handoffs WHERE status!='pending' AND created<?",(now-30*86400,))
+ c.execute('DELETE FROM handoff_reports WHERE handoff NOT IN (SELECT id FROM handoffs)')
 def handoffs_pending(device_id):
- """Device: handoffs waiting for this computer (addressed to it, or to any device), newest first. Its own requests are left out."""
- with connect() as c: return [_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE status='pending' AND to_device IN ('',?) AND from_device!=? ORDER BY created DESC",(device_id,device_id)).fetchall()]
+ """Device: handoffs waiting for this client (addressed to it, to its computer, or to any device), newest first. Its own requests are left out.
+ `my_state` is the last thing this client reported about each one (empty if nothing), so its receiver knows whether to ask again."""
+ with connect() as c:  # read-only: every receiver polls this; expired rows are skipped here and marked by the next handoff_create
+  out=[_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=? ORDER BY created DESC",(time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).fetchall()]
+  for d in out: d['my_state']=next((x['state'] for x in reversed(d['reports']) if x['device']==device_id),'')
+  return out
+def handoff_report(device_id,handoff_id,state,detail=''):
+ """Device: tell the sender what happened to a handoff on this computer: shown (the question is on screen), declined, opened (with the agent and
+ how it was opened) or failed (with the error). Only a client the handoff was addressed to, or the one that claimed it, can report."""
+ if state not in HANDOFF_STATES: raise ValueError('state must be one of: '+', '.join(HANDOFF_STATES))
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  r=c.execute('SELECT to_device,from_device,claimed_by FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
+  if not r or r['from_device']==device_id or not (r['claimed_by']==device_id or r['to_device'] in ('',device_id,_own_pc(c,device_id) or device_id)): raise ValueError('No such handoff for this computer')
+  c.execute('INSERT INTO handoff_reports VALUES(?,?,?,?,?)',(handoff_id,time.time(),device_id,state,_cut(str(detail),500)))
+  c.execute('DELETE FROM handoff_reports WHERE handoff=? AND at NOT IN (SELECT at FROM handoff_reports WHERE handoff=? ORDER BY at DESC LIMIT 20)',(handoff_id,handoff_id))
+ return {'reported':True}
+def handoffs_sent(device_id,limit=10):
+ """Device: the handoffs this client sent, newest first, each with its status (pending, claimed, superseded, cancelled, expired) and the reports
+ from the receiving computer."""
+ with connect() as c: return [_handoff(c,r) for r in c.execute('SELECT * FROM handoffs WHERE from_device=? ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]
 def handoff_claim(device_id,handoff_id):
  """Device: take a pending handoff so no other computer picks it up as well."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  if c.execute("UPDATE handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=? AND status='pending' AND to_device IN ('',?) AND from_device!=?",(device_id,time.time(),handoff_id,device_id,device_id)).rowcount!=1: raise ValueError('That handoff is no longer waiting for this computer')
+  if c.execute("UPDATE handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=? AND status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=?",(device_id,time.time(),handoff_id,time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).rowcount!=1: raise ValueError('That handoff is no longer waiting for this computer')
   return _handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(handoff_id,)).fetchone())
 def handoffs_list(project_id: str='',limit: int=30):
  """Recent handoffs between computers (pending, claimed, superseded or cancelled), newest first."""

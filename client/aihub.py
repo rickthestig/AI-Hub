@@ -41,7 +41,79 @@ def fingerprint():
 def device_info():
  try: user=getpass.getuser()
  except (KeyError,OSError): user=str(os.getuid()) if hasattr(os,'getuid') else 'unknown'
- return {'hostname':socket.gethostname(),'platform':platform.platform()[:150],'arch':platform.machine(),'user':user,'client':'aihub-1.2','fingerprint':fingerprint()[:12]}
+ return {'hostname':socket.gethostname(),'platform':platform.platform()[:150],'arch':platform.machine(),'user':user,'client':CLIENT,'fingerprint':fingerprint()[:12]}
+CLIENT='aihub-1.4'
+ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
+def detected_agents():
+ """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
+ and as what. Best effort: empty without modelswitch.py."""
+ try:
+  sys.path.insert(0,str(Path(__file__).resolve().parent))
+  import modelswitch
+  conf=modelswitch.load_config()
+  return sorted({k+':'+(modelswitch.launch_kind(conf,spec) or 'terminal') for k,spec,_ in modelswitch.detect(conf)})
+ except Exception: return []
+ finally:
+  with contextlib.suppress(ValueError): sys.path.remove(str(Path(__file__).resolve().parent))
+def enroll(agent=''):
+ """Enroll this client under its computer. The computer is its signature (the fingerprint sent with every request); every client enrolled with the same
+ signature appears under that computer on the hub, and a handoff sent to the computer reaches all of them."""
+ cfg=load(CONFIG); served=sorted(set(cfg.get('integrations',[]))|({agent} if agent else set()))
+ info=device_info(); info['agents']=','.join(detected_agents())[:200]; info['agent']=','.join(served)[:200]
+ try: r=api('device_enroll',info=info)
+ except RuntimeError as e:
+  if 'Unknown operation' not in str(e): raise
+  r=api('device_register',info=device_info()); print('Device registered:',r['label'],'(this hub is older than computer enrollment; enroll again after it is updated)'); return r
+ cfg=load(CONFIG); cfg['enrolled']=ENROLL_REV
+ if served: cfg['integrations']=served
+ save(CONFIG,cfg)
+ pc=r['computer']; others=[c['label'] for c in pc['clients'] if c['id']!=r['id']]
+ print(f"Enrolled {r['label']} on computer {pc['name']} ({pc['id']})"+(f"; agents here: {info['agents']}" if info['agents'] else ''))
+ print('Other clients on this computer: '+', '.join(others) if others else 'This is the first client enrolled on this computer.')
+ if r.get('update'): print(r['update'])
+ return r
+UPDATE_FILES=('aihub.py','modelswitch.py')
+def update(check=False,restart=True):
+ """Install the client programs the hub carries next to this one. Each file is verified against the hub's SHA-256 and must compile before it
+ replaces the old one, which is kept as <name>.bak. Returns True when something was (or, with check, would be) replaced.
+ The hub's copy comes from the hub project itself: whoever can change that project decides what runs here, so protect it in the portal."""
+ here=Path(__file__).resolve().parent
+ try: r=api('client_files',have={n:sha256_file(here/n) for n in UPDATE_FILES if (here/n).exists()})
+ except RuntimeError as e:
+  if 'Unknown operation' in str(e): raise RuntimeError('This hub is older than client updates: copy client/aihub.py and client/modelswitch.py from the hub project by hand') from e
+  raise
+ new={n:f for n,f in r['files'].items() if n in UPDATE_FILES and 'text' in f}  # never a file name the hub made up
+ if not new: print('AI Hub client is up to date ('+(r.get('client') or CLIENT)+')'); return False
+ if check: print('Update available ('+(r.get('client') or 'newer')+'): '+', '.join(sorted(new))+'. Run: aihub.py update'); return True
+ staged={}
+ for name,f in new.items():
+  data=f['text'].encode('utf-8')
+  if hashlib.sha256(data).hexdigest()!=f['sha256']: raise RuntimeError(name+' arrived damaged; nothing was changed')
+  try: compile(f['text'],name,'exec')
+  except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
+  staged[name]=data
+ for name,data in staged.items():
+  target=here/name; tmp=target.with_name(name+'.new'); tmp.write_bytes(data)
+  if target.exists():
+   shutil.copy2(target,target.with_name(name+'.bak'))
+   if os.name!='nt': tmp.chmod(target.stat().st_mode & 0o777)
+  os.replace(tmp,target)
+ print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(staged))+' (previous files kept as .bak)')
+ if restart:
+  # The new code tells the hub its version and how each agent opens here; a running receiver keeps the old code until restarted.
+  with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here/'aihub.py'),'--config',str(CONFIG),'enroll'],timeout=120)
+  if sys.platform.startswith('linux') and shutil.which('systemctl'):
+   with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run(['systemctl','--user','try-restart','aihub-agent.service'],timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  elif sys.platform=='win32': print('Restart the receiver to use it: sign out and in, or end its pythonw process and run: aihub.py install agent')
+ return True
+def enroll_prompt():
+ """Clients set up before computer enrollment (or by an older aihub.py) are asked to enroll once; nothing is blocked if they do not."""
+ try:
+  if load(CONFIG).get('enrolled',0)>=ENROLL_REV: return
+  if sys.stdin and sys.stdin.isatty() and sys.stderr.isatty():
+   if input('This AI Hub client is not enrolled under its computer yet (the hub uses that to show which agents are where and to hand off to the whole computer). Enroll now? [Y/n] ').strip().lower() in ('','y','yes'): enroll()
+  else: log('AI Hub: this client is not enrolled under its computer yet. Run: python '+str(Path(__file__).resolve())+' enroll')
+ except Exception as e: log('AI Hub: enrollment skipped: '+str(e))
 def auth_headers(cfg): return {'Authorization':'Bearer '+cfg['token'],'User-Agent':USER_AGENT,'X-AIHub-Fingerprint':fingerprint()}
 def sha256_file(path):
  h=hashlib.sha256()
@@ -418,6 +490,8 @@ def install(which):
   source=source.replace("process.env.AIHUB_CLIENT",json.dumps(script)).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(python))
   plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
  print('Installed integration for',which,'— restart the app. Only enrolled projects will sync.')
+ try: enroll(which)  # record on the hub that this agent runs on this computer through this client
+ except Exception as e: log('Not enrolled on the hub yet ('+str(e)+'); run: aihub.py enroll --agent '+which)
 
 def agent_config():
  try: conf=load(AGENT_CONFIG)
@@ -483,49 +557,93 @@ def receiver_spawn(argv):
  else: kwargs['start_new_session']=True
  with logfile.open('a',encoding='utf-8') as output:
   return subprocess.Popen(argv,stdout=output,stderr=output,**kwargs)
+def receiver_gui_env():
+ """A systemd user service (lingering) can start before the graphical session: borrow that session's display variables so dialogs and xdg-open reach the desktop."""
+ if not sys.platform.startswith('linux') or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY') or not shutil.which('systemctl'): return
+ with contextlib.suppress(OSError,subprocess.SubprocessError):
+  r=subprocess.run(['systemctl','--user','show-environment'],capture_output=True,text=True,timeout=5,stdin=subprocess.DEVNULL)
+  for line in r.stdout.splitlines():
+   key,sep,value=line.partition('=')
+   if sep and key in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_CURRENT_DESKTOP','XDG_SESSION_TYPE','DBUS_SESSION_BUS_ADDRESS') and key not in os.environ: os.environ[key]=value
 def receiver_message(text,question=False):
- import ctypes
- # YES/NO question or OK error message, brought to the foreground.
- flags=(0x00000004 | 0x00000020 if question else 0x00000010) | 0x00010000
- return ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6
+ """YES/NO question or an error message, shown on the desktop. A question answers True (yes), False (no) or None (dismissed, timed out, or no way
+ to ask here): only a real no stops the receiver asking again."""
+ if sys.platform=='win32':
+  import ctypes
+  flags=(0x00000004 | 0x00000020 if question else 0x00000010) | 0x00010000  # foreground
+  return ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6
+ run=lambda argv,wait: subprocess.run(argv,capture_output=True,text=True,timeout=wait,stdin=subprocess.DEVNULL)
+ if not question:
+  with contextlib.suppress(OSError,subprocess.SubprocessError):
+   if shutil.which('notify-send'): run(['notify-send','-a','AI Hub','-u','critical','AI Hub handoff',text],10)
+  return False
+ # A notification with an Open button where the notification service supports actions, else a dialog.
+ tools=((['notify-send','-a','AI Hub','-u','critical','--wait','--action=open=Open','--action=later=Not now','AI Hub handoff',text],lambda r:{'open':True,'later':False}.get(r.stdout.strip())),
+        (['zenity','--question','--no-markup','--title=AI Hub handoff','--text='+text],lambda r:True),
+        (['kdialog','--title','AI Hub handoff','--yesno',text],lambda r:True))
+ for argv,answer in tools:
+  if not shutil.which(argv[0]): continue
+  try: r=run(argv,900)
+  except subprocess.TimeoutExpired: return None
+  except OSError: continue
+  if r.returncode==0: return answer(r)
+  if argv[0]!='notify-send': return False  # declined; an old notify-send without --action falls through to a dialog
+ log('No way to ask on this desktop (notify-send with actions, zenity or kdialog). Run: modelswitch.py pickup')
+ return None
+def handoff_report(handoff_id,state,detail=''):
+ """Tell the sender what happened here (shown, declined, opened, failed). Never allowed to break the receiver: an older hub has no such operation."""
+ with contextlib.suppress(Exception): api('handoff_report',_retries=False,_timeout=20,handoff_id=handoff_id,state=state,detail=str(detail)[:500])
 def receive_handoff(handoff_id,ask=False):
  """Runs on the receiving computer, outside the polling loop so a popup cannot block polling."""
  try:
+  receiver_gui_env()
   waiting=api('handoffs_pending')
   handoff=next((h for h in waiting if h['id']==handoff_id),None)
   if not handoff:
    log('Handoff is no longer pending: '+handoff_id); return
-  if ask and not receiver_message(f"{handoff['project_name']} from {handoff['from_label']} is ready.\n\nOpen the handoff in your coding desktop app?",question=True): return
+  if ask:
+   handoff_report(handoff_id,'shown')
+   answer=receiver_message(f"{handoff['project_name']} from {handoff['from_label']} is ready.\n\nOpen the handoff in your coding agent?",question=True)
+   if not answer:
+    if answer is False: handoff_report(handoff_id,'declined')  # no answer at all is asked again later
+    return
   import modelswitch
-  if modelswitch.load_config()['launch_mode']!='desktop': raise RuntimeError('Automatic pickup requires desktop launch mode. Run modelswitch.py choose --set codex --mode desktop.')
   argv=['pickup','--id',handoff_id,'--background']
   preferred=receiver_options().get('agent')
   if preferred: argv+=['--agent',preferred]
   modelswitch.main(argv)
-  log('Desktop handoff requested: '+handoff_id+' (press Send in the app to continue)')
+  handoff_report(handoff_id,'opened',getattr(modelswitch,'LAST_OPENED',''))
+  log('Handoff opened: '+handoff_id+' (a desktop app waits for Send)')
  except Exception as e:
   log('Handoff failed: '+str(e))
-  if sys.platform=='win32': receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(CONFIG.with_name('receiver.log')))
+  handoff_report(handoff_id,'failed',str(e))
+  if sys.platform=='win32' or sys.platform.startswith('linux'): receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(CONFIG.with_name('receiver.log')))
   raise
 def announce_handoffs(seen):
- """Notify on arrival; optionally open pickup using locally configured policy."""
+ """Ask on arrival (or open, in auto mode). `seen` maps handoff id -> {at, count, proc}. A question nobody answered is asked again every
+ handoffs.remind_minutes (default 10), up to handoffs.reminders more times (default 3); a No, a failure or an open is final."""
  options=receiver_options(); mode=options.get('mode','notify')
  if mode=='off': return
  try: waiting=api('handoffs_pending')
  except RuntimeError as e:
   if 'Unknown operation' in str(e): return  # older hub
   raise
+ remind=float(options.get('remind_minutes',10))*60; repeats=int(options.get('reminders',3)); now=time.time()
  for h in waiting:
-  if h['id'] in seen: continue
+  if h.get('my_state') in ('declined','failed','opened'): continue
+  last=seen.get(h['id'])
+  if last:
+   if mode!='notify' or h.get('my_state','declined') in ('declined','failed','opened'): continue  # an older hub reports no state: ask once
+   if last['count']>repeats or now-last['at']<remind: continue
+   if last['proc'] is not None and last['proc'].poll() is None: continue  # that question is still on screen
   text=f"{h['project_name']} from {h['from_label']} is waiting: run modelswitch.py pickup"
-  log('handoff: '+text)
-  if sys.platform=='win32' or mode=='auto':
+  log('handoff: '+text); proc=None
+  if sys.platform=='win32' or sys.platform.startswith('linux') or mode=='auto':
+   # Windows and Linux ask "Open handoff?" in a detached helper; accepting runs the pickup.
    argv=receiver_argv('receive','--id',h['id'])
    if mode=='notify': argv+=['--ask']
-   receiver_spawn(argv)
-  elif shutil.which('notify-send'):
-   with contextlib.suppress(Exception): subprocess.run(['notify-send','-a','AI Hub','AI Hub handoff',text],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-  seen.add(h['id'])
+   proc=receiver_spawn(argv)
+  seen[h['id']]={'at':now,'count':(last['count'] if last else 0)+1,'proc':proc}
 def agent(once=False,interval=30):
  """One Windows receiver per device config; repeated installs cannot duplicate popups."""
  if sys.platform!='win32': return agent_loop(once,interval)
@@ -544,12 +662,23 @@ def agent(once=False,interval=30):
  finally: kernel.CloseHandle(handle)
 def agent_loop(once=False,interval=30):
  """Poll the hub for tasks addressed to this device and carry them out locally: sync (pull) project updates, then run the commands this device configured."""
- try: api('device_register',info=device_info())
- except RuntimeError as e: log('Could not register this device: '+str(e))
- log(f'AI Hub agent running on {socket.gethostname()}; fingerprint {fingerprint()[:12]}')
- announced=set()
+ def checkin():
+  """Register, and learn whether the hub carries a newer client. agent.json "auto_update": true installs it and restarts this agent (not on Windows)."""
+  try:
+   r=api('device_register',info=device_info())
+   if r.get('notice'): log('AI Hub: this client is not enrolled under its computer yet. Run: aihub.py enroll')
+   if r.get('update'):
+    log('AI Hub: '+r['update'])
+    if agent_config().get('auto_update') is True and sys.platform!='win32' and not once and update(restart=False):
+     log('AI Hub: client updated; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
+  except (RuntimeError,OSError) as e: log('Could not register this device: '+str(e))
+  return time.time()
+ checked=checkin()
+ log(f'AI Hub agent running on {socket.gethostname()}; computer pc-{fingerprint()[:12]}')
+ announced={}
  while True:
   try:
+   if time.time()-checked>3600: checked=checkin()
    announce_handoffs(announced)
    conf=agent_config()
    for task in api('tasks_claim'):
@@ -591,6 +720,8 @@ def install_agent(handoff_mode='notify'):
   print('Incoming handoffs will '+('open the desktop app automatically.' if handoff_mode=='auto' else 'show an Open handoff? popup.'))
   return
  if not sys.platform.startswith('linux'): print('Run this at login:',shlex.join([sys.executable,str(Path(__file__).resolve()),'agent']),'(Task Scheduler on Windows, launchd on macOS).'); return
+ conf=agent_config(); conf.setdefault('handoffs',{})['mode']=handoff_mode; save(AGENT_CONFIG,conf)
+ print('Incoming handoffs will '+('open the desktop app automatically.' if handoff_mode=='auto' else 'show an Open handoff? notification.'))
  unit=Path.home()/'.config'/'systemd'/'user'/'aihub-agent.service'; unit.parent.mkdir(parents=True,exist_ok=True)
  unit.write_text('[Unit]\nDescription=AI Hub agent\nAfter=network-online.target\n\n[Service]\nExecStart='+shlex.join([sys.executable,str(Path(__file__).resolve()),'agent'])+'\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n',encoding='utf-8')
  print('Wrote',unit); print('Start it with: systemctl --user daemon-reload && systemctl --user enable --now aihub-agent')
@@ -598,7 +729,10 @@ def install_agent(handoff_mode='notify'):
 def main():
  global CONFIG,AGENT_CONFIG
  p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',type=Path,help='device config path (never uploaded)'); sub=p.add_subparsers(dest='cmd',required=True)
- setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt')
+ setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt'); setup.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
+ ep=sub.add_parser('enroll',help='enroll this client under its computer on the hub'); ep.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
+ sub.add_parser('computers',help='list computers and their clients (handoff targets)')
+ up=sub.add_parser('update',help='install the client version the hub carries (aihub.py, modelswitch.py)'); up.add_argument('--check',action='store_true',help='only say whether an update is available')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
  sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
@@ -623,7 +757,16 @@ def main():
    with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): agent(args.once,max(5,args.interval))
   else: agent(args.once,max(5,args.interval))
   return
- if args.cmd=='whoami': print(json.dumps(device_info(),indent=2)); return
+ if args.cmd=='whoami': print(json.dumps({**device_info(),'computer':'pc-'+fingerprint()[:12],'enrolled':load(CONFIG).get('enrolled',0)>=ENROLL_REV},indent=2)); return
+ if args.cmd=='enroll': enroll(args.agent); return
+ if args.cmd=='update': update(args.check); return
+ if args.cmd=='computers':
+  for pc in api('computers_list'):
+   print(f"{pc['name']}  {pc['id'] or '(not bound to a computer yet)'}")
+   for c in pc['clients']:
+    how=c.get('launch') or {}; names=[a+(f" ({'app' if how[a]=='desktop' else 'terminal'})" if a in how else '') for a in c['agents']] or ([c['agent']] if c['agent'] else [])
+    print(f"    {c['label']}  {c['id']}  "+('agents: '+', '.join(names) if names else 'agents unknown')+('' if c['enrolled'] else '  [not enrolled]'))
+  return
  if args.cmd=='setup':
   from urllib.parse import urlsplit
   endpoint=urlsplit(args.url)
@@ -631,9 +774,10 @@ def main():
   token=Path(args.key_file).read_text(encoding='utf-8').strip() if args.key_file else getpass.getpass('Device token from the web portal: ').strip()
   if not token.startswith('aih_') or any(c.isspace() for c in token): raise RuntimeError('Invalid device token')
   save(CONFIG,{'url':args.url,'token':token}); print('Connection saved')
-  try: print('Device registered:',api('device_register',info=device_info())['label'])  # first contact also binds the key to this computer
-  except RuntimeError as e: print('Not registered yet (older hub or no connection):',e)
+  try: enroll(args.agent)  # first contact binds the key to this computer's signature and lists the client under it
+  except RuntimeError as e: print('Not enrolled yet (no connection?):',e,'- run `aihub.py enroll` later')
   return
+ if args.cmd in ('list','init','pull','push','status','link'): enroll_prompt()
  if args.cmd=='list': print(json.dumps(api('list_projects'),indent=2)); return
  if args.cmd=='hook': hook(args.client,json.loads(args.payload or sys.stdin.read())); return
  if args.cmd=='init':

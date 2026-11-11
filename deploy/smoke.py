@@ -49,10 +49,12 @@ try:
         env={**os.environ,'AIHUB_CONFIG':str(root/'config.json')}
         subprocess.run(['python3',str(root/'aihub.py'),'setup','--key-file',str(root/'KEY.txt')],env=env,check=True,stdout=subprocess.DEVNULL)
         subprocess.run(['python3',str(root/'aihub.py'),'list'],env=env,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['python3',str(root/'aihub.py'),'computers'],env=env,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['python3',str(root/'aihub.py'),'update','--check'],env=env,check=True,stdout=subprocess.DEVNULL)
         kit=root/'kit';kit.mkdir()
         subprocess.run(['python3',str(root/'aihub.py'),'init','builtin-ai-hub-agent-kit'],cwd=kit,env=env,check=True,stdout=subprocess.DEVNULL)
         subprocess.run(['python3',str(root/'aihub.py'),'pull'],cwd=kit,env=env,check=True,stdout=subprocess.DEVNULL)
         subprocess.run(['python3','install_kit.py','--client','codex'],cwd=kit,env={**env,'HOME':str(root/'home')},check=True,stdout=subprocess.DEVNULL)
         assert 'AI-HUB-KIT:BEGIN' in (root/'home/.codex/AGENTS.md').read_text()
 finally: rpc('tokens_revoke',id=bundle['id'])
-print('PASS: login/auth, UI/JS, generated bundle, actual client setup, device checkpoint/read, MCP initialize/tools and skill publish/fetch.')
+print('PASS: login/auth, UI/JS, generated bundle, actual client setup/enrollment/update check, built-in projects/Kit install, device checkpoint/read, MCP initialize/tools and skill publish/fetch.')
