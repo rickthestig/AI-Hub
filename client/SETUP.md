@@ -171,6 +171,14 @@ On Linux, the `aihub.py agent` service shows an **Open handoff?** notification w
 
 Native Windows receiver installation/popup verification remains necessary on the laptop. The local regression suite mocks Windows APIs and covers notification acceptance/decline, automatic dispatch, duplicate suppression, config preservation, popup failures, and console-free pickup.
 
+## Merging, unattended handoffs, overflow and notices (client aihub-1.5)
+
+- **Two computers changed the project.** `python aihub.py push --summary "..."` now merges the hub's newer work into your folder first when the edits do not overlap, then saves. `python aihub.py sync` does only the merge. If both sides changed the same lines, nothing is touched and the files are listed: settle them by hand, then push. `--no-merge` restores the old refusal.
+- **Unattended handoffs.** In a project folder on the receiving computer: `python aihub.py headless on` (undo with `off`). Handoffs for that project then run without a question: the agent does the task, the result is pushed, and the sender sees `running` / `done` / `failed` in `python modelswitch.py sent`. The receiver (`aihub.py agent`) must be running, and the agent's command-line program must be installed there. An unattended agent edits files without asking: mark only projects where that is acceptable.
+- **Overflow (set on the server only).** `python modelswitch.py overflow --to OTHER-COMPUTER` sends a task on when every model on this computer is out of usage; `--off` removes it. On the computer that receives it: `python modelswitch.py handoff-model opencode "mistral large 4" "deepseek 4.1 flash"` chooses the OpenCode models to try, in order.
+- **Notices.** The receiver shows one desktop notice when the hub has been unreachable for five minutes and one when it is back, and shows each hub alert (failed backup, low disk space, silent home device) once. Turn off with `"alerts": {"mode": "off"}` in `agent.json`.
+- **Modes from the portal.** Connect devices has two dropdowns per client (incoming handoffs; how agents open). The client applies a change within about ten minutes; "computer decides" leaves the local setting alone.
+
 ## Recovery
 
 - A failed upload keeps `.aihub/pending.json`; run `retry` once the network is back. Large files upload one at a time, so a retry resumes.

@@ -57,4 +57,8 @@ try:
         subprocess.run(['python3','install_kit.py','--client','codex'],cwd=kit,env={**env,'HOME':str(root/'home')},check=True,stdout=subprocess.DEVNULL)
         assert 'AI-HUB-KIT:BEGIN' in (root/'home/.codex/AGENTS.md').read_text()
 finally: rpc('tokens_revoke',id=bundle['id'])
-print('PASS: login/auth, UI/JS, generated bundle, actual client setup/enrollment/update check, built-in projects/Kit install, device checkpoint/read, MCP initialize/tools and skill publish/fetch.')
+backup=rpc('backup_now')
+assert backup['kept']>=1
+assert any(b['name']==backup['name'] and b['bytes']>0 for b in rpc('backups_list'))
+assert rpc('hub_status')['backup']['last_ok']>0
+print('PASS: login/auth, UI/JS, generated bundle, actual client setup/enrollment/update check, built-in projects/Kit install, device checkpoint/read, MCP initialize/tools, skill publish/fetch and verified database backup.')

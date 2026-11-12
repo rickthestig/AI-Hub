@@ -1,6 +1,6 @@
 """Tests for modelswitch.py. No network, no real agents: the hub push, the terminal and PATH are faked.
 Run: python3 -m unittest client/test_modelswitch.py   (or from client/: python3 -m unittest test_modelswitch)"""
-import io, json, os, shlex, sys, tempfile, unittest
+import io, json, os, shlex, sys, tempfile, time, unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -140,6 +140,22 @@ class Handoff(Base):
         state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
         self.hook(payload)  # the fallback ran out as well: go one further, not back to the same one
         self.assertEqual(self.windows[1][-1], 'opencode:')
+
+    def test_when_every_model_was_tried_the_task_goes_to_the_overflow_computer(self):
+        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'CRINGEUS', 'agent': 'opencode'}})
+        payload = {'cwd': str(self.project), 'error': 'rate_limit'}
+        self.hook(payload)  # Claude out -> Codex
+        state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
+        sent = []
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: sent.append((op, kw)) or {'to_label': 'CRINGEUS (computer)'}):
+            with mock.patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))), redirect_stderr(io.StringIO()) as err:
+                ms.main(['hook', 'codex'])  # Codex out too: nothing left on the list
+        self.assertIn('sent to CRINGEUS', err.getvalue()); self.assertEqual(len(self.windows), 1)  # no second window here
+        op, kw = sent[-1]; self.assertEqual((op, kw['to'], kw['agent']), ('handoff_create', 'CRINGEUS', 'opencode')); self.assertIn('out of usage', kw['note'])
+        self.assertEqual(len(self.pushes), 2)  # the work was backed up before it was sent on
+        # Without an overflow computer the list simply starts again, as before.
+        self.chain('codex'); state = aihub.load(ms.STATE_FILE); state[key] = {**state[key], 'at': time.time() - 120, 'tried': ['codex:']}; aihub.save(ms.STATE_FILE, state)
+        self.hook(payload); self.assertEqual(len(self.windows), 2)
 
     def test_context_block_is_replaced_not_stacked(self):
         self.chain('codex')

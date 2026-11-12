@@ -316,7 +316,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .row-title strong{color:var(--text);font-size:14px;overflow-wrap:anywhere}
 .row-info small{font-size:12.5px;color:var(--muted)}
 .row-info .note{color:var(--text-2);background:var(--sunken);border-left:2px solid var(--line-3);padding:4px 10px;margin-top:4px;border-radius:0 var(--r-xs) var(--r-xs) 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.row-actions{display:flex;gap:6px;flex:none}
+.row-actions{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end;max-width:60%}
+.mode-select{max-width:210px;font-size:12.5px;padding:4px 6px}
+.backup-line{display:flex;gap:10px;align-items:center;margin-top:8px}
 #new-token{border:1px solid var(--accent-line);background:var(--accent-soft);padding:var(--s4);border-radius:var(--r-md);margin-top:var(--s5);display:grid;gap:var(--s2);justify-items:start}
 #new-token p{margin:0;color:var(--text-2)}
 #token-value{font-family:var(--mono);font-size:12.5px;min-height:70px}

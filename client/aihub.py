@@ -41,8 +41,13 @@ def fingerprint():
 def device_info():
  try: user=getpass.getuser()
  except (KeyError,OSError): user=str(os.getuid()) if hasattr(os,'getuid') else 'unknown'
- return {'hostname':socket.gethostname(),'platform':platform.platform()[:150],'arch':platform.machine(),'user':user,'client':CLIENT,'fingerprint':fingerprint()[:12]}
-CLIENT='aihub-1.4'
+ info={'hostname':socket.gethostname(),'platform':platform.platform()[:150],'arch':platform.machine(),'user':user,'client':CLIENT,'fingerprint':fingerprint()[:12]}
+ with contextlib.suppress(Exception):  # the modes in force here, so the portal shows what the computer really does
+  handoffs=load(AGENT_CONFIG).get('handoffs') if AGENT_CONFIG.exists() else None
+  info['handoff_mode']=str((handoffs or {}).get('mode','notify'))[:20]
+  switch=CONFIG.with_name('switch.json'); info['launch_mode']=str((load(switch) if switch.exists() else {}).get('launch_mode','auto'))[:20]
+ return info
+CLIENT='aihub-1.5'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -370,6 +375,77 @@ def finish_pending(root,state):
  state.update(revision=result['revision'],manifest=record['manifest']); save(root/'.aihub'/'state.json',state); pending.unlink()
  print('Saved checkpoint',result['revision'])
 
+def merge3(base,local,remote):
+ """Three-way merge of text, line by line. Returns (merged, clean): clean is False when both sides changed the same lines (or inserted at
+ the same place) differently, and then `merged` is None. Changes in different parts of a file are combined."""
+ import difflib
+ b,l,r=(t.splitlines(keepends=True) for t in (base,local,remote))
+ def hunks(other):
+  return [(i1,i2,other[j1:j2]) for tag,i1,i2,j1,j2 in difflib.SequenceMatcher(None,b,other,autojunk=False).get_opcodes() if tag!='equal']
+ mine,theirs=hunks(l),hunks(r)
+ for a1,a2,ax in mine:
+  for b1,b2,bx in theirs:
+   if (a1,a2,ax)==(b1,b2,bx): continue  # the same edit on both sides
+   if (a1<b2 and b1<a2) or (a1==a2 and b1<=a1<=b2) or (b1==b2 and a1<=b1<=a2): return None,False
+ out=[]; at=0
+ for i1,i2,lines in sorted({(i1,i2,tuple(x)) for i1,i2,x in mine+theirs}):
+  out+=b[at:i1]; out+=lines; at=i2
+ return ''.join(out+b[at:]),True
+MERGE_LIMIT=2*1024*1024  # files larger than this, or not UTF-8 text, are never merged: both sides changing one is a conflict to settle by hand
+def sync(root):
+ """Bring the hub's newer work into this folder WITHOUT losing local edits (pull refuses when there are any). Per file: only the hub changed it ->
+ take the hub's; only this folder changed it -> keep it; both changed it -> merge the text if the edits do not overlap. Any real conflict stops
+ before a single file is touched. Afterwards the folder is based on the hub's revision and `push` saves the combined result."""
+ with Lock(root):
+  if (root/'.aihub'/'pending.json').exists(): raise RuntimeError('Pending checkpoint exists. Retry or reconcile it before syncing.')
+  state=load(root/'.aihub'/'state.json'); remote=api_opt('get_project',{'history':False},project_id=state['project'])
+  if remote['revision']==state['revision']: print('Already at revision',state['revision']); return
+  local=scan(root); base=state['manifest']; theirs=remote['manifest']
+  names=set(base)|set(theirs)|set(local)
+  if len({n.casefold() for n in names})!=len(names): raise RuntimeError('Case-colliding filenames cannot be synchronized across Windows/Linux')
+  stage=root/'.aihub'/'staging'; shutil.rmtree(stage,ignore_errors=True); stage.mkdir(parents=True)
+  try:
+   caps={'blob':True}; take={}; drop=[]; merged=[]; conflicts=[]
+   def text_of(name,h,revision,tag):
+    dest=stage/(tag+'-'+hashlib.sha256(name.encode()).hexdigest()[:16]); fetch_file(state['project'],name,h,revision,dest,caps)
+    if dest.stat().st_size>MERGE_LIMIT: raise ValueError('too large to merge')
+    return dest.read_bytes().decode('utf-8')
+   for i,name in enumerate(sorted(names)):
+    b,l,r=base.get(name),local.get(name),theirs.get(name)
+    if l==r or r==b: continue  # same on both sides, or the hub did not touch it: this folder's version stands
+    if l==b:  # only the hub changed it
+     if r is None: drop.append(name)
+     else: dest=stage/str(i); fetch_file(state['project'],name,r,remote['revision'],dest,caps); take[name]=dest
+     continue
+    if b is None or l is None or r is None: conflicts.append(name+(' (deleted on one side, changed on the other)' if b else ' (added on both sides)')); continue
+    try:
+     path=local_path(root,name)
+     if path.stat().st_size>MERGE_LIMIT: raise ValueError('too large to merge')
+     text,clean=merge3(text_of(name,b,state['revision'],'base'),path.read_bytes().decode('utf-8'),text_of(name,r,remote['revision'],'hub'))
+    except (ValueError,RuntimeError) as e: conflicts.append(f'{name} ({e if isinstance(e,ValueError) and "too large" in str(e) else "not mergeable text, or its earlier version is no longer on the hub"})'); continue
+    if not clean: conflicts.append(name+' (both sides changed the same lines)'); continue
+    dest=stage/str(i); dest.write_bytes(text.encode('utf-8')); take[name]=dest; merged.append(name)
+   if conflicts: raise RuntimeError('Cannot combine the hub\'s revision '+str(remote['revision'])+' with this folder; nothing was changed. Settle these by hand (the hub\'s versions: get_project / read_file), then push:\n  '+'\n  '.join(conflicts))
+   for name,h in local.items():  # nothing may have changed while downloading
+    if sha256_file(local_path(root,name))!=h: raise RuntimeError('File changed during sync: '+name)
+   for name,dest in take.items():
+    p=local_path(root,name); p.parent.mkdir(parents=True,exist_ok=True); os.replace(dest,p)
+   for name in drop:
+    p=local_path(root,name)
+    if p.exists(): p.unlink()
+  finally: shutil.rmtree(stage,ignore_errors=True)
+  state.update(revision=remote['revision'],manifest=theirs); save(root/'.aihub'/'state.json',state)
+  print(f"Synced to revision {remote['revision']}: {len(take)-len(merged)} file(s) taken from the hub, {len(merged)} merged, {len(drop)} removed"+(' ('+', '.join(merged)+')' if merged else ''))
+def push_merging(root,*a,**kw):
+ """push, and when the hub has moved on meanwhile: combine its newer work with this folder (sync) and push the result."""
+ try: return push(root,*a,**kw)
+ except RuntimeError as e:
+  if 'Conflict:' not in str(e): raise
+  pending=root/'.aihub'/'pending.json'
+  if pending.exists(): pending.unlink()  # that checkpoint was refused as a whole; it is rebuilt from the files after the merge
+  log('The hub has newer work than this folder: merging it in before saving')
+ sync(root); return push(root,*a,**kw)
+
 def fetch_file(project,name,h,revision,dest,caps):
  """Download one file into `dest`: raw streaming from the blob endpoint, or the JSON read_file call on an older hub."""
  if caps['blob']:
@@ -593,7 +669,7 @@ def receiver_message(text,question=False):
 def handoff_report(handoff_id,state,detail=''):
  """Tell the sender what happened here (shown, declined, opened, failed). Never allowed to break the receiver: an older hub has no such operation."""
  with contextlib.suppress(Exception): api('handoff_report',_retries=False,_timeout=20,handoff_id=handoff_id,state=state,detail=str(detail)[:500])
-def receive_handoff(handoff_id,ask=False):
+def receive_handoff(handoff_id,ask=False,headless=False):
  """Runs on the receiving computer, outside the polling loop so a popup cannot block polling."""
  try:
   receiver_gui_env()
@@ -608,16 +684,18 @@ def receive_handoff(handoff_id,ask=False):
     if answer is False: handoff_report(handoff_id,'declined')  # no answer at all is asked again later
     return
   import modelswitch
-  argv=['pickup','--id',handoff_id,'--background']
+  argv=['pickup','--id',handoff_id,'--headless' if headless else '--background']
   preferred=receiver_options().get('agent')
   if preferred: argv+=['--agent',preferred]
   modelswitch.main(argv)
+  if headless: log('Unattended handoff finished: '+handoff_id); return  # the run reported running/done itself
   handoff_report(handoff_id,'opened',getattr(modelswitch,'LAST_OPENED',''))
   log('Handoff opened: '+handoff_id+' (a desktop app waits for Send)')
  except Exception as e:
   log('Handoff failed: '+str(e))
   handoff_report(handoff_id,'failed',str(e))
-  if sys.platform=='win32' or sys.platform.startswith('linux'): receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(CONFIG.with_name('receiver.log')))
+  if headless: receiver_notice('An unattended handoff did not finish:\n\n'+str(e)[:400])
+  elif sys.platform=='win32' or sys.platform.startswith('linux'): receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(CONFIG.with_name('receiver.log')))
   raise
 def announce_handoffs(seen):
  """Ask on arrival (or open, in auto mode). `seen` maps handoff id -> {at, count, proc}. A question nobody answered is asked again every
@@ -629,9 +707,17 @@ def announce_handoffs(seen):
   if 'Unknown operation' in str(e): return  # older hub
   raise
  remind=float(options.get('remind_minutes',10))*60; repeats=int(options.get('reminders',3)); now=time.time()
+ projects=agent_config()['projects']
  for h in waiting:
-  if h.get('my_state') in ('declined','failed','opened'): continue
+  if h.get('my_state') in ('declined','failed','opened','running','done'): continue
   last=seen.get(h['id'])
+  entry=projects.get(h.get('project')); entry=entry if isinstance(entry,dict) else {}
+  if entry.get('headless') is True:
+   # This computer marked the project for unattended runs (aihub.py link --headless): no question, the agent runs the task and reports back.
+   if not last:
+    log(f"handoff: {h['project_name']} from {h['from_label']}: running unattended")
+    seen[h['id']]={'at':now,'count':1,'proc':receiver_spawn(receiver_argv('receive','--id',h['id'],'--headless'))}
+   continue
   if last:
    if mode!='notify' or h.get('my_state','declined') in ('declined','failed','opened'): continue  # an older hub reports no state: ask once
    if last['count']>repeats or now-last['at']<remind: continue
@@ -671,15 +757,20 @@ def agent_loop(once=False,interval=30):
     log('AI Hub: '+r['update'])
     if agent_config().get('auto_update') is True and sys.platform!='win32' and not once and update(restart=False):
      log('AI Hub: client updated; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
+   if isinstance(r.get('modes'),dict):
+    for change in apply_modes(r['modes']): log('AI Hub: set from the portal: '+change)
   except (RuntimeError,OSError) as e: log('Could not register this device: '+str(e))
   return time.time()
  checked=checkin()
  log(f'AI Hub agent running on {socket.gethostname()}; computer pc-{fingerprint()[:12]}')
- announced={}
+ announced={}; down=None; told=False; alerts_at=0
  while True:
   try:
-   if time.time()-checked>3600: checked=checkin()
+   if time.time()-checked>600: checked=checkin()  # also how a mode chosen in the portal arrives
    announce_handoffs(announced)
+   if not once and time.time()-alerts_at>300: alerts_at=time.time(); show_alerts()
+   if told: receiver_notice('AI Hub is reachable again.')
+   down=None; told=False
    conf=agent_config()
    for task in api('tasks_claim'):
     log(f"task {task['id']}: {task['kind']} {task['name']} {task['project']}")
@@ -690,8 +781,47 @@ def agent_loop(once=False,interval=30):
   except (RuntimeError,OSError) as e:
    log('agent: '+str(e))
    if once: raise
+   # Tell the person at this computer once when the hub stays unreachable, and once when it is back.
+   down=down or time.time(); options=alert_options()
+   if not told and options.get('mode','notify')!='off' and time.time()-down>=float(options.get('down_minutes',5))*60:
+    told=True; receiver_notice('AI Hub cannot be reached since '+time.strftime('%H:%M',time.localtime(down))+'.\n\n'+str(e)[:300])
   if once: return
   time.sleep(interval)
+def alert_options():
+ options=agent_config().get('alerts') or {}
+ return options if isinstance(options,dict) else {}
+def receiver_notice(text):
+ """A plain desktop note that never blocks the polling loop: a detached helper on Windows (its message box waits for OK), a notification on Linux."""
+ with contextlib.suppress(Exception):
+  if sys.platform=='win32': receiver_spawn(receiver_argv('notice','--text',text))
+  else: receiver_gui_env(); receiver_message(text)
+def show_alerts():
+ """Show each hub alert (failed backup, low disk space, a silent home device, failed tasks) once on this computer. agent.json "alerts": {"mode": "off"} disables."""
+ if alert_options().get('mode','notify')=='off': return
+ try: current=api('alerts_pending',_retries=False,_timeout=20)
+ except RuntimeError as e:
+  if 'Unknown operation' in str(e): return  # older hub
+  raise
+ path=CONFIG.with_name('alerts-seen.json')
+ try: seen=set(load(path))
+ except (FileNotFoundError,ValueError,TypeError): seen=set()
+ current=[a for a in current if isinstance(a,dict) and a.get('id') and a.get('text')]; ids={a['id'] for a in current}
+ for a in current:
+  if a['id'] not in seen: log('hub alert: '+a['text']); receiver_notice('AI Hub: '+a['text'])
+ if ids!=seen: save(path,sorted(ids))  # an alert that cleared and comes back is shown again
+def apply_modes(modes):
+ """Apply what the portal chose for this client to its own files: handoffs (notify/auto/off) in agent.json, launch (auto/desktop/terminal) in
+ switch.json. Only these fixed values are accepted; anything else from the hub is ignored. Returns what changed."""
+ changed=[]
+ if modes.get('handoffs') in ('notify','auto','off'):
+  conf=agent_config(); current=conf.get('handoffs') if isinstance(conf.get('handoffs'),dict) else {}
+  if current.get('mode','notify')!=modes['handoffs']: conf['handoffs']={**current,'mode':modes['handoffs']}; save(AGENT_CONFIG,conf); changed.append('incoming handoffs: '+modes['handoffs'])
+ if modes.get('launch') in ('auto','desktop','terminal'):
+  path=CONFIG.with_name('switch.json')
+  try: sw=load(path)
+  except (FileNotFoundError,ValueError): sw={}
+  if isinstance(sw,dict) and sw.get('launch_mode','auto')!=modes['launch']: sw['launch_mode']=modes['launch']; save(path,sw); changed.append('agents open as: '+modes['launch'])
+ return changed
 def link(root,after_pull,actions):
  """Make this computer the home of the enrolled project: updates are synced here, and the commands given here run afterwards."""
  state=load(root/'.aihub'/'state.json'); conf=agent_config(); entry=conf['projects'].setdefault(state['project'],{})
@@ -704,6 +834,15 @@ def link(root,after_pull,actions):
  save(AGENT_CONFIG,conf)
  api('device_register',info=device_info()); api('home_claim',project_id=state['project'])
  print(f"This computer is now the home of {state['project']}. Start the agent with: aihub.py agent  (or: aihub.py install agent)")
+def headless_set(root,on):
+ """Mark the project in this folder for unattended handoffs on this computer, or unmark it. Local policy only: a sender cannot ask for it, and
+ it does not make this computer the project's home."""
+ state=load(root/'.aihub'/'state.json'); conf=agent_config(); entry=conf['projects'].setdefault(state['project'],{})
+ entry.setdefault('dir',str(root))
+ if on: entry['headless']=True
+ else: entry.pop('headless',None)
+ save(AGENT_CONFIG,conf)
+ print(f"Handoffs for {state['project']} "+('now run unattended on this computer, in '+entry['dir']+'. The agent (aihub.py agent) must be running.' if on else 'ask before opening again.'))
 def unlink(root):
  state=load(root/'.aihub'/'state.json'); conf=agent_config(); conf['projects'].pop(state['project'],None); save(AGENT_CONFIG,conf); api('home_release',project_id=state['project']); print('This computer is no longer the home of',state['project'])
 def install_agent(handoff_mode='notify'):
@@ -737,9 +876,12 @@ def main():
  sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
  ap.add_argument('--background',action='store_true')
- rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true')
+ rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true'); rp.add_argument('--headless',action='store_true')
  lp=sub.add_parser('link'); lp.add_argument('--after-pull',action='append',default=[],metavar='CMD'); lp.add_argument('--action',action='append',default=[],metavar='NAME=CMD')
- pushp=sub.add_parser('push'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed')
+ hl=sub.add_parser('headless',help='in a project folder: handoffs for this project run unattended on this computer (no question; the agent does the task, saves and reports)'); hl.add_argument('state',choices=['on','off'])
+ pushp=sub.add_parser('push'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed'); pushp.add_argument('--no-merge',action='store_true',help='fail when the hub has newer work instead of merging it in')
+ sub.add_parser('sync',help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
+ np=sub.add_parser('notice'); np.add_argument('--text',required=True)
  hp=sub.add_parser('hook'); hp.add_argument('client',choices=['claude','claude-prompt','codex','opencode']); hp.add_argument('payload',nargs='?')
  args=p.parse_args()
  if args.config:
@@ -747,9 +889,10 @@ def main():
   os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
  if args.cmd=='mcp': mcp_bridge(); return
  if args.cmd=='install': install_agent(args.handoff_mode) if args.client=='agent' else install(args.client); return
+ if args.cmd=='notice': receiver_message(args.text); return
  if args.cmd=='receive':
   logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)
-  with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): receive_handoff(args.id,args.ask)
+  with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): receive_handoff(args.id,args.ask,args.headless)
   return
  if args.cmd=='agent':
   if args.background:
@@ -777,7 +920,7 @@ def main():
   try: enroll(args.agent)  # first contact binds the key to this computer's signature and lists the client under it
   except RuntimeError as e: print('Not enrolled yet (no connection?):',e,'- run `aihub.py enroll` later')
   return
- if args.cmd in ('list','init','pull','push','status','link'): enroll_prompt()
+ if args.cmd in ('list','init','pull','push','sync','status','link'): enroll_prompt()
  if args.cmd=='list': print(json.dumps(api('list_projects'),indent=2)); return
  if args.cmd=='hook': hook(args.client,json.loads(args.payload or sys.stdin.read())); return
  if args.cmd=='init':
@@ -788,9 +931,11 @@ def main():
   print('Enrolled',project['id']); print('Run pull to retrieve existing work, or push --summary "Initial import" for a new project.'); return
  root=root_at()
  if args.cmd=='pull': pull(root)
+ if args.cmd=='sync': sync(root)
  if args.cmd=='link': link(root,args.after_pull,args.action)
+ if args.cmd=='headless': headless_set(root,args.state=='on')
  if args.cmd=='unlink': unlink(root)
- if args.cmd=='push': push(root,args.summary,args.prompt,args.next_steps,allow_empty=args.allow_empty)
+ if args.cmd=='push': (push if args.no_merge else push_merging)(root,args.summary,args.prompt,args.next_steps,allow_empty=args.allow_empty)
  if args.cmd=='retry':
   with Lock(root): finish_pending(root,load(root/'.aihub'/'state.json'))
  if args.cmd=='status':

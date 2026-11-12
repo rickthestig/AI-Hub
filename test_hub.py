@@ -5,8 +5,11 @@ os.environ['AI_DATA']=_tmp
 os.environ['AIHUB_CONFIG']=str(Path(_tmp)/'client-config.json'); Path(os.environ['AIHUB_CONFIG']).write_text(json.dumps({'url':'http://unused.invalid','token':'aih_unused'}))
 os.environ['WEB_TOKEN_FILE']=str(Path(_tmp)/'web-token'); Path(os.environ['WEB_TOKEN_FILE']).write_text('web-secret')
 os.environ['PUBLIC_ORIGIN']='https://hub.test'
+os.environ['AI_BACKGROUND']='0'  # no scheduled backups or alert bookkeeping behind the tests' back
 import store
 spec=importlib.util.spec_from_file_location('client',Path(__file__).parent/'client'/'aihub.py'); client=importlib.util.module_from_spec(spec); spec.loader.exec_module(client)
+# The suite runs the real agent loop. It must never open a real "Open handoff?" dialog, notification or helper process on the computer running the tests.
+client.receiver_spawn=lambda argv: None; client.receiver_message=lambda text,question=False: None
 client.RETRY_DELAYS=(0.01,0.01,0.01)
 def encoded(s): return base64.b64encode(s.encode()).decode()
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -1334,6 +1337,135 @@ class AgentLaunchTests(unittest.TestCase):
   self.assertNotIn('warning',store.handoff_create(s,p,b,'','claude')); self.assertIn('warning',store.handoff_create(s,p,b,'','opencode'))
   self.assertNotIn('warning',store.handoff_create(s,p,e,'','claude')); self.assertNotIn('warning',store.handoff_create(s,p,'','','claude'))  # nothing reported, or no target: nothing to compare with
   self.assertNotIn('warning',json.dumps(store.handoffs_list(p)))
+
+# ---- Client: combine newer work on the hub with local edits (sync, and push merging on a conflict) ----
+class SyncMergeTests:
+ def write(self,root,name,text): (root/name).parent.mkdir(parents=True,exist_ok=True); (root/name).write_bytes(text.encode())
+ def start(self,files):
+  for n,t in files.items(): self.write(self.a,n,t)
+  client.push(self.a,'base'); client.pull(self.b)
+ def test_merge3_combines_separate_edits_and_refuses_overlapping_ones(self):
+  base='one\ntwo\nthree\nfour\nfive\n'
+  self.assertEqual(client.merge3(base,'ONE\ntwo\nthree\nfour\nfive\n','one\ntwo\nthree\nfour\nFIVE\nsix\n'),('ONE\ntwo\nthree\nfour\nFIVE\nsix\n',True))
+  self.assertEqual(client.merge3(base,'one\ntwo\nX\nfour\nfive\n','one\ntwo\nX\nfour\nfive\n'),('one\ntwo\nX\nfour\nfive\n',True))  # the same edit twice
+  self.assertEqual(client.merge3(base,base,'one\nfive\n'),('one\nfive\n',True)); self.assertEqual(client.merge3(base,'one\nfive\n',base),('one\nfive\n',True))
+  self.assertEqual(client.merge3(base,'one\ntwo\nA\nfour\nfive\n','one\ntwo\nB\nfour\nfive\n'),(None,False))
+  self.assertEqual(client.merge3(base,'one\nnew\ntwo\nthree\nfour\nfive\n','one\nother\ntwo\nthree\nfour\nfive\n'),(None,False))  # inserted at the same place
+  self.assertEqual(client.merge3(base,'one\nthree\nfour\nfive\n','one\nTWO\nthree\nfour\nfive\n'),(None,False))  # deleted here, changed there
+  self.assertEqual(client.merge3('a\r\nb\r\n','A\r\nb\r\n','a\r\nb\r\nc\r\n'),('A\r\nb\r\nc\r\n',True))  # line endings are kept
+ def test_push_merges_newer_hub_work_into_local_edits(self):
+  self.start({'code.py':'a=1\nb=2\nc=3\nd=4\n','keep.txt':'same','gone.txt':'old','theirs.txt':'v1'})
+  self.write(self.a,'code.py','a=1\nb=2\nc=3\nd=40\n'); self.write(self.a,'theirs.txt','v2'); (self.a/'gone.txt').unlink(); self.write(self.a,'added.txt','from a'); client.push(self.a,'from a')
+  self.write(self.b,'code.py','a=10\nb=2\nc=3\nd=4\n'); self.write(self.b,'mine.txt','from b')
+  with self.assertRaisesRegex(RuntimeError,'Local edits would be overwritten'): client.pull(self.b)
+  with self.assertRaisesRegex(RuntimeError,'Conflict'): client.push(self.b,'plain push still refuses')
+  (self.b/'.aihub'/'pending.json').unlink()
+  client.push_merging(self.b,'from b')
+  self.assertEqual((self.b/'code.py').read_text(),'a=10\nb=2\nc=3\nd=40\n'); self.assertEqual((self.b/'theirs.txt').read_text(),'v2'); self.assertFalse((self.b/'gone.txt').exists()); self.assertEqual((self.b/'added.txt').read_text(),'from a')
+  got=store.get_project(self.project); self.assertEqual((got['revision'],got['checkpoint']['summary']),(3,'from b'))
+  self.assertEqual(base64.b64decode(store.read_file(self.project,'code.py')['content_base64']).decode(),'a=10\nb=2\nc=3\nd=40\n'); self.assertEqual(set(got['manifest']),{'code.py','keep.txt','theirs.txt','added.txt','mine.txt'})
+  client.pull(self.a); self.assertEqual((self.a/'mine.txt').read_text(),'from b')
+ def test_sync_stops_on_a_real_conflict_without_touching_anything(self):
+  self.start({'code.py':'a=1\nb=2\n','bin.dat':'x','del.txt':'d','other.txt':'o'})
+  self.write(self.a,'code.py','a=5\nb=2\n'); (self.a/'bin.dat').write_bytes(b'\xff\xfe\x00A'); self.write(self.a,'del.txt','changed'); self.write(self.a,'other.txt','o2'); self.write(self.a,'both.txt','a'); client.push(self.a,'from a')
+  self.write(self.b,'code.py','a=6\nb=2\n'); (self.b/'bin.dat').write_bytes(b'\xff\xfe\x00B'); (self.b/'del.txt').unlink(); self.write(self.b,'both.txt','b')
+  before={p.relative_to(self.b).as_posix():p.read_bytes() for p in self.b.rglob('*') if p.is_file() and '.aihub' not in p.parts}
+  with self.assertRaises(RuntimeError) as failed: client.sync(self.b)
+  text=str(failed.exception)
+  for name in ('code.py (both sides changed the same lines)','bin.dat (not mergeable text','del.txt (deleted on one side','both.txt (added on both sides)'): self.assertIn(name,text)
+  self.assertNotIn('other.txt',text)
+  self.assertEqual({p.relative_to(self.b).as_posix():p.read_bytes() for p in self.b.rglob('*') if p.is_file() and '.aihub' not in p.parts},before)
+  self.assertEqual(client.load(self.b/'.aihub'/'state.json')['revision'],1); self.assertFalse((self.b/'.aihub'/'staging').exists()); self.assertFalse((self.b/'.aihub'/'sync.lock').exists())
+  with self.assertRaisesRegex(RuntimeError,'nothing was changed'): client.push_merging(self.b,'cannot')
+  self.assertFalse((self.b/'.aihub'/'pending.json').exists())
+ def test_sync_without_local_edits_is_a_pull_and_is_idempotent(self):
+  self.start({'x.txt':'1'}); self.write(self.a,'x.txt','2'); client.push(self.a,'two')
+  client.sync(self.b); self.assertEqual((self.b/'x.txt').read_text(),'2'); client.sync(self.b)
+  self.assertEqual(client.load(self.b/'.aihub'/'state.json')['revision'],2); client.push(self.b,'nothing')
+  self.assertEqual(store.get_project(self.project)['revision'],2)
+for _n,_f in list(vars(SyncMergeTests).items()):
+ if callable(_f) and not _n.startswith('__'): setattr(EndToEnd,_n,_f)
+
+# ---- Backups, alerts and per-computer modes (hub 1.7.0) ----
+class BackupAlertModeTests(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  from starlette.testclient import TestClient
+  import server
+  cls.server=server; cls.http=TestClient(server.app); cls.web={'Authorization':'Bearer web-secret','X-AI-Request':'1','Origin':'https://hub.test'}
+ def setUp(self):
+  self.dir=Path(tempfile.mkdtemp()); self.saved=store.BACKUP_DIR,store.BACKUP_KEEP,store.BACKUP_HOURS,store.SILENT_MINUTES,store.STARTED
+  store.BACKUP_DIR=self.dir; self.clear()
+ def tearDown(self):
+  store.BACKUP_DIR,store.BACKUP_KEEP,store.BACKUP_HOURS,store.SILENT_MINUTES,store.STARTED=self.saved; self.clear()
+ def clear(self):
+  with store.connect() as c: c.execute("DELETE FROM meta WHERE key LIKE 'backup%' OR key LIKE 'alert:%'")
+ def rpc(self,headers,op,**args): return self.http.post('/api/rpc',json={'op':op,'args':args},headers=headers)
+ def ids(self): return {a['id'] for a in store.alerts()}
+ def test_backup_is_a_restorable_copy_and_old_ones_are_pruned(self):
+  p=store.create_project('backup '+tag())['id']; save(p,{'a.txt':'kept'})
+  made=store.backup_now(); copy=self.dir/made['name']; self.assertTrue(store.BACKUP_RE.fullmatch(made['name']))
+  self.assertEqual([f.name for f in self.dir.iterdir()],[made['name']])  # no partial file and no -wal beside it
+  c=sqlite3.connect(copy)
+  try: self.assertEqual(c.execute('PRAGMA integrity_check').fetchone()[0],'ok'); self.assertEqual(c.execute('SELECT revision FROM projects WHERE id=?',(p,)).fetchone()[0],1)
+  finally: c.close()
+  state=store.hub_status()['backup']; self.assertEqual((state['count'],state['last_error']),(1,'')); self.assertGreater(state['last_ok'],0); self.assertGreater(state['bytes'],0)
+  store.BACKUP_KEEP=2
+  for stamp in ('20200101-000000','20200102-000000','20200103-000000'): (self.dir/f'hub-{stamp}.sqlite3').write_bytes(copy.read_bytes())
+  (self.dir/'notes.txt').write_text('mine')
+  store.backup_now(); names=[b['name'] for b in store.backups_list()]
+  self.assertEqual(len(names),2); self.assertNotIn('hub-20200101-000000.sqlite3',names); self.assertTrue((self.dir/'notes.txt').exists())  # only its own files are pruned
+ def test_failed_backup_is_recorded_and_raises_an_alert_until_one_succeeds(self):
+  with unittest.mock.patch.object(store,'_backup_check',side_effect=ValueError('the copy failed the integrity check')):
+   with self.assertRaisesRegex(ValueError,'Backup failed: the copy failed'): store.backup_now()
+  self.assertEqual(list(self.dir.iterdir()),[]); self.assertIn('backup-failed',self.ids())
+  self.assertIn('integrity check',' '.join(store.hub_status()['warnings']))
+  store.backup_now(); self.assertNotIn('backup-failed',self.ids())
+ def test_schedule_and_overdue_alert(self):
+  store.BACKUP_HOURS=24; self.assertTrue(store.backup_due()); store.backup_now(); self.assertFalse(store.backup_due())
+  with store.connect() as c: store._meta_set(c,'backup_ok',time.time()-49*3600); store._meta_set(c,'backup_attempt',time.time()-49*3600)
+  store.STARTED=time.time()-50*3600; self.assertTrue(store.backup_due()); self.assertIn('backup-stale',self.ids())
+  store.BACKUP_HOURS=0; self.assertFalse(store.backup_due()); self.assertNotIn('backup-stale',self.ids())  # schedule off: no nagging
+ def test_backups_are_admin_only_and_never_downloadable(self):
+  t=store.tokens_create('bk-'+tag()); h={'Authorization':'Bearer '+t['token']}
+  for op in ('backup_now','backups_list','device_mode_set'): self.assertEqual(self.rpc(h,op).json()['error'],'Unknown operation')
+  made=self.rpc(self.web,'backup_now'); self.assertEqual(made.status_code,200,made.text)
+  listed=self.rpc(self.web,'backups_list').json(); self.assertEqual(set(listed[0]),{'name','bytes','created'})
+  self.assertEqual(self.http.get('/backups/'+listed[0]['name'],headers=self.web).status_code,404)
+ def test_silent_home_device_alert_and_tick_reports_changes_once(self):
+  p=store.create_project('home '+tag())['id']; save(p,{'a.txt':'1'}); t=store.tokens_create('home-'+tag()); store.home_set(p,t['id'])
+  store.SILENT_MINUTES=15; store.STARTED=time.time()-3600; store.BACKUP_HOURS=0
+  key='home-silent:'+t['id']; self.assertIn(key,self.ids())  # never seen
+  lines=store.alerts_tick(); self.assertTrue(any(t['label'] in l for l in lines)); self.assertEqual([l for l in store.alerts_tick() if t['label'] in l or key in l],[])  # told once
+  since=next(a['since'] for a in store.alerts() if a['id']==key); time.sleep(0.01); self.assertEqual(next(a['since'] for a in store.alerts() if a['id']==key),since)
+  with store.connect() as c: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(time.time(),t['id']))
+  self.assertNotIn(key,self.ids()); self.assertIn('Resolved: '+key,store.alerts_tick())
+  store.STARTED=time.time();
+  with store.connect() as c: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(time.time()-7200,t['id']))
+  self.assertNotIn(key,self.ids())  # just restarted: give devices time to check in
+  store.tokens_revoke(t['id'])
+ def test_receivers_get_alerts_but_restricted_keys_do_not(self):
+  t=store.tokens_create('al-'+tag()); h={'Authorization':'Bearer '+t['token']}
+  with unittest.mock.patch.object(store,'LOW_DISK',1<<62):
+   got=self.rpc(h,'alerts_pending').json(); self.assertIn('disk-low',[a['id'] for a in got]); self.assertEqual(set(got[0]),{'id','level','text','since'})
+   store.device_restrict(t['id']); self.assertEqual(self.rpc(h,'alerts_pending').json(),[])
+  self.assertEqual(self.rpc(self.web,'alerts_pending').json()['error'],'Unknown operation')
+ def test_portal_sets_a_mode_and_the_client_receives_it_at_check_in(self):
+  t=store.tokens_create('mode-'+tag()); h={'Authorization':'Bearer '+t['token']}; info={'hostname':'pc','client':'aihub-9.9'}
+  self.assertNotIn('modes',self.rpc(h,'device_register',info=info).json())
+  self.assertEqual(self.rpc(self.web,'device_mode_set',id=t['id'],handoffs='auto',launch='terminal').json(),{'handoffs':'auto','launch':'terminal'})
+  self.assertEqual(self.rpc(h,'device_register',info=info).json()['modes'],{'handoffs':'auto','launch':'terminal'})
+  self.assertEqual(next(x for x in store.tokens_list() if x['id']==t['id'])['modes'],{'handoffs':'auto','launch':'terminal'})
+  self.assertEqual(self.rpc(self.web,'device_mode_set',id=t['id'],handoffs='',launch='desktop').json(),{'launch':'desktop'})  # empty: left to the computer
+  self.assertEqual(self.rpc(self.web,'device_mode_set',id=t['id'],handoffs='loud').status_code,400)
+  self.assertEqual(self.rpc(self.web,'device_mode_set',id='nope',launch='auto').status_code,400)
+  store.tokens_revoke(t['id'])
+  with store.connect() as c: self.assertIsNone(c.execute('SELECT 1 FROM client_modes WHERE device=?',(t['id'],)).fetchone())
+ def test_headless_report_states_are_accepted(self):
+  p=store.create_project('hl '+tag())['id']; save(p,{'a.txt':'1'}); a=store.tokens_create('hla-'+tag())['id']; b=store.tokens_create('hlb-'+tag())['id']
+  h=store.handoff_create(a,p,to=b); store.handoff_claim(b,h['id'])
+  for state in ('running','done'): store.handoff_report(b,h['id'],state,'codex')
+  self.assertEqual(store.handoffs_sent(a)[0]['progress'],'done')
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux client deployment checks')
 class LinuxClientTests(unittest.TestCase):

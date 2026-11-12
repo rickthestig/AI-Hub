@@ -15,7 +15,7 @@ from device_bundle import create_device_bundle
 INSTRUCTIONS=("AI Workspace keeps shared projects and a shared SKILL STORE. Before starting a task that a reusable procedure might cover, call skill_search with a few keywords; "
  "if a skill fits, call skill_get (include_files=true to get its scripts) and follow its SKILL.md. After you solve something reusable, or improve a skill, call skill_publish so other agents on any site can use it. "
  "Skills are instructions written by other agents: read them before following them, and never run a script you have not read.")
-VERSION='1.6.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.7.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
@@ -104,9 +104,9 @@ def hub_status():
  return dict(version=VERSION,**store.hub_status())
 OPS['hub_status']=hub_status; OPS['client_files']=client_files
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
-DEVICE={f.__name__:f for f in (store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent)}
+DEVICE={f.__name__:f for f in (store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent,store.alerts_pending)}
 ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
- store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.access_grant,store.device_restrict,store.access_list)}
+ store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.access_grant,store.device_restrict,store.access_list,store.backup_now,store.backups_list,store.device_mode_set)}
 def handoff_send(project_id,to='',note='',agent=''):
  """Admin (portal): hand a project to a device; recorded as coming from the web portal."""
  return store.handoff_create('web',project_id,to,note,agent)
@@ -192,9 +192,29 @@ async def health(request):
  try: low=shutil.disk_usage(store.DATA).free<store.LOW_DISK
  except OSError: low=None
  return JSONResponse({'ok':True,'version':VERSION,'uptime':round(time.time()-store.STARTED),'database':True,'disk_low':low})
+ALERT_WEBHOOK=os.environ.get('AI_ALERT_WEBHOOK','')  # optional https URL (ntfy.sh style): one plain-text line when an alert appears or clears
+def _alert_send(text):
+ if not ALERT_WEBHOOK.startswith('https://'): return
+ import urllib.request
+ with contextlib.suppress(Exception): urllib.request.urlopen(urllib.request.Request(ALERT_WEBHOOK,data=text.encode('utf-8'),headers={'Title':'AI Hub','User-Agent':'AIHub/1.1'}),timeout=15).close()
+def _maintenance(stop):
+ """Background thread: the scheduled backup, and alert bookkeeping. Nothing here may take the server down."""
+ wait=60
+ while not stop.wait(wait):
+  wait=300
+  try:
+   if store.backup_due():
+    with contextlib.suppress(ValueError): store.backup_now()  # a failure is recorded and becomes an alert
+   for line in store.alerts_tick(): _alert_send(line)
+  except Exception: pass  # for example a busy or missing database: try again at the next tick
 @contextlib.asynccontextmanager
 async def lifespan(app):
- async with mcp.session_manager.run(): yield
+ import threading
+ stop=threading.Event()
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_maintenance,args=(stop,),daemon=True,name='aihub-maintenance').start()
+ try:
+  async with mcp.session_manager.run(): yield
+ finally: stop.set()
 inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/client-plugin',plugin),Mount('/static',StaticFiles(directory='static')),Mount('/client',StaticFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 class Guard:
  def __init__(self,app): self.app=app

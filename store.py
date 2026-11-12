@@ -66,6 +66,8 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS grants(project TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(project,device));
  CREATE TABLE IF NOT EXISTS handoff_reports(handoff TEXT NOT NULL,at REAL NOT NULL,device TEXT NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS handoff_reports_handoff ON handoff_reports(handoff,at);
+ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS client_modes(device TEXT PRIMARY KEY,handoffs TEXT NOT NULL,launch TEXT NOT NULL,updated REAL NOT NULL);
  ''')
 STARTED=time.time()
 
@@ -478,9 +480,117 @@ def hub_status():
    devices=one('SELECT count(*) FROM tokens'),devices_seen_24h=one('SELECT count(*) FROM tokens WHERE last_seen>?',now-86400),
    tasks_pending=one("SELECT count(*) FROM tasks WHERE status IN ('pending','running')"),tasks_failed_7d=one("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",now-7*86400),
    handoffs_pending=one("SELECT count(*) FROM handoffs WHERE status='pending'"),skills=one('SELECT count(*) FROM skills'))
- out['warnings']=[w for w in (f'Low disk space: {free>>20} MiB free' if free<LOW_DISK else '',
-  f"{out['tasks_failed_7d']} device task(s) failed in the last 7 days" if out['tasks_failed_7d'] else '') if w]
+  out['backup']=_backup_state(c)
+ out['alerts']=alerts(); out['warnings']=[a['text'] for a in out['alerts']]  # warnings: the same list as plain text, for older portals and clients
  return out
+
+# ---- Backups: a verified copy of the database on a schedule -----------------------------------------------------------------------------
+# AI_BACKUP_DIR (default <data>/backups; point it at another disk), AI_BACKUP_HOURS (default 24, 0 = no schedule), AI_BACKUP_KEEP (default 7).
+# A backup holds every project and the hashes of the device keys: it is never served over HTTP.
+BACKUP_DIR=Path(os.environ.get('AI_BACKUP_DIR') or DATA/'backups'); BACKUP_HOURS=float(os.environ.get('AI_BACKUP_HOURS',24)); BACKUP_KEEP=max(1,int(os.environ.get('AI_BACKUP_KEEP',7)))
+BACKUP_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3')
+def _meta(c,key,default=''):
+ r=c.execute('SELECT value FROM meta WHERE key=?',(key,)).fetchone()
+ return r[0] if r else default
+def _meta_set(c,key,value): c.execute('INSERT INTO meta VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,str(value)))
+def backups_list():
+ """Admin: the verified backups kept, newest first: file name, size and time. Contents and paths are never returned."""
+ try: files=sorted((f for f in BACKUP_DIR.iterdir() if BACKUP_RE.fullmatch(f.name)),key=lambda f:f.name,reverse=True)
+ except OSError: return []
+ return [dict(name=f.name,bytes=f.stat().st_size,created=f.stat().st_mtime) for f in files]
+def _backup_state(c):
+ kept=backups_list()
+ return dict(enabled=BACKUP_HOURS>0,hours=BACKUP_HOURS,last_ok=float(_meta(c,'backup_ok','0')),last_attempt=float(_meta(c,'backup_attempt','0')),last_error=_meta(c,'backup_error'),count=len(kept),bytes=sum(b['bytes'] for b in kept))
+def _backup_check(path,live):
+ """The restore check: the copy must open on its own, pass SQLite's integrity check and hold at least what the live database held when the copy began."""
+ c=sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)
+ try:
+  if c.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('the copy failed the integrity check')
+  got=tuple(c.execute('SELECT (SELECT count(*) FROM projects),(SELECT count(*) FROM checkpoints)').fetchone())
+  if got[0]<live[0] or got[1]<live[1]: raise ValueError(f'the copy is incomplete ({got[0]} projects, {got[1]} checkpoints; expected at least {live[0]}, {live[1]})')
+ finally: c.close()
+def backup_now():
+ """Admin: copy the database now, check that the copy can be restored, and keep the newest AI_BACKUP_KEEP copies. Also run on a schedule."""
+ now=time.time(); error=''; name=''
+ try:
+  BACKUP_DIR.mkdir(parents=True,exist_ok=True)
+  size=sum(f.stat().st_size for f in (DB,DB.with_name(DB.name+'-wal')) if f.exists())
+  if shutil.disk_usage(BACKUP_DIR).free<2*size: raise OSError('not enough free disk space for a backup')
+  tmp=BACKUP_DIR/('.partial-'+secrets.token_hex(4))
+  try:
+   src=sqlite3.connect(DB,timeout=30); dst=sqlite3.connect(tmp)
+   try:
+    live=tuple(src.execute('SELECT (SELECT count(*) FROM projects),(SELECT count(*) FROM checkpoints)').fetchone())
+    src.backup(dst); dst.execute('PRAGMA journal_mode=DELETE'); dst.commit()  # one self-contained file, no -wal beside it
+   finally: dst.close(); src.close()
+   _backup_check(tmp,live)
+   name=time.strftime('hub-%Y%m%d-%H%M%S.sqlite3',time.gmtime(now)); os.replace(tmp,BACKUP_DIR/name)
+  finally:
+   if tmp.exists(): tmp.unlink()
+  for old in backups_list()[BACKUP_KEEP:]: (BACKUP_DIR/old['name']).unlink()
+ except (OSError,sqlite3.Error,ValueError) as e: error=(str(e) or type(e).__name__)[:300]
+ with connect() as c:
+  _meta_set(c,'backup_attempt',now); _meta_set(c,'backup_error',error)
+  if not error: _meta_set(c,'backup_ok',now)
+ if error: raise ValueError('Backup failed: '+error)
+ return dict(name=name,kept=len(backups_list()))
+def backup_due():
+ if BACKUP_HOURS<=0: return False
+ with connect() as c: return time.time()-max(float(_meta(c,'backup_ok','0')),float(_meta(c,'backup_attempt','0')))>BACKUP_HOURS*3600
+
+# ---- Alerts: what needs the owner's attention ---------------------------------------------------------------------------------------------
+SILENT_MINUTES=float(os.environ.get('AI_SILENT_MINUTES',15))  # a home device (it polls every few seconds) quiet for this long is reported; 0 = never
+def alerts():
+ """What needs attention now, each {id, level, text, since}: low disk space, a failed or overdue backup, failed device tasks, a home device that
+ stopped polling. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
+ now=time.time(); out=[]; add=lambda id,level,text: out.append(dict(id=id,level=level,text=text))
+ free=shutil.disk_usage(DATA).free
+ if free<LOW_DISK: add('disk-low','error',f'Low disk space: {free>>20} MiB free')
+ with connect() as c:
+  b=_backup_state(c)
+  if b['enabled']:
+   if b['last_error'] and b['last_attempt']>=b['last_ok']: add('backup-failed','error','The last database backup failed: '+b['last_error'])
+   elif now-max(b['last_ok'],STARTED)>2*BACKUP_HOURS*3600: add('backup-stale','warn','No database backup has succeeded for '+str(round((now-max(b['last_ok'],STARTED))/3600))+' hours')
+  failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
+  if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
+  if SILENT_MINUTES>0:
+   for r in c.execute('SELECT DISTINCT t.id,t.label,t.last_seen FROM tokens t JOIN homes h ON h.device=t.id').fetchall():
+    if now-(r['last_seen'] or 0)>SILENT_MINUTES*60 and now-STARTED>SILENT_MINUTES*60:  # after a restart, give it time to check in first
+     add('home-silent:'+r['id'],'error',f"Home device {r['label']} has not contacted the hub for "+(f"{round((now-r['last_seen'])/60)} minutes" if r['last_seen'] else 'a long time'))
+  began={r[0][6:]:float(r[1]) for r in c.execute("SELECT key,value FROM meta WHERE key LIKE 'alert:%'")}
+ for a in out: a['since']=began.get(a['id'],now)
+ return out
+def alerts_tick():
+ """Background: remember when each alert began. Returns the lines to send out: one per alert that appeared, one per alert that cleared."""
+ current={a['id']:a for a in alerts()}
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  known={r[0][6:] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'alert:%'")}
+  for id in current.keys()-known: _meta_set(c,'alert:'+id,time.time())
+  for id in known-current.keys(): c.execute('DELETE FROM meta WHERE key=?',('alert:'+id,))
+ return [current[id]['text'] for id in sorted(current.keys()-known)]+['Resolved: '+id for id in sorted(known-current.keys())]
+def alerts_pending(device_id):
+ """Device: the hub's current alerts, for this computer's receiver to show as a desktop notification. A restricted key gets none."""
+ with connect() as c:
+  if _restricted(c,device_id): return []
+ return alerts()
+
+# ---- Modes: how a computer treats incoming handoffs and opens agents, chosen in the portal ------------------------------------------------
+# The portal stores a wish; the client applies it to its own agent.json / switch.json at its next check-in. Only these fixed choices travel:
+# the hub still never sends commands.
+MODES=dict(handoffs=('notify','auto','off'),launch=('auto','desktop','terminal'))
+def _modes(c,device_id):
+ r=c.execute('SELECT handoffs,launch FROM client_modes WHERE device=?',(device_id,)).fetchone()
+ return {k:r[k] for k in MODES if r and r[k]}
+def device_mode_set(id: str,handoffs: str='',launch: str=''):
+ """Admin: choose how a client treats incoming handoffs (notify = ask, auto = open at once, off) and how it opens agents (auto = desktop app
+ where there is one, else terminal; desktop; terminal). An empty value leaves that setting to the computer."""
+ for key,value in (('handoffs',handoffs),('launch',launch)):
+  if value and value not in MODES[key]: raise ValueError(f'{key} must be one of: '+', '.join(MODES[key]))
+ with connect() as c:
+  _device(c,id)
+  c.execute('INSERT INTO client_modes VALUES(?,?,?,?) ON CONFLICT(device) DO UPDATE SET handoffs=excluded.handoffs,launch=excluded.launch,updated=excluded.updated',(id,handoffs,launch,time.time()))
+  return _modes(c,id)
 
 def search_context(query: str,project_id: str='',limit: int=50):
  """Search the summary, prompt and handoff notes of saved checkpoints (the 2000 most recent, or of one project if project_id is given). Every word of
@@ -507,7 +617,7 @@ def tokens_list():
   homes={}
   for r in c.execute('SELECT device,project FROM homes'): homes.setdefault(r['device'],[]).append(r['project'])
   return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[]),
-   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id']))) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
+   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id'])),modes=_modes(c,r['id'])) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
 def tokens_create(label):
  if not isinstance(label,str) or not label.strip() or len(label)>100: raise ValueError('Device name required')
  token='aih_'+secrets.token_urlsafe(40); id=secrets.token_hex(8)
@@ -515,7 +625,7 @@ def tokens_create(label):
  return dict(id=id,token=token,label=label)
 def tokens_revoke(id):
  with connect() as c:
-  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running')",(id,))
+  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running')",(id,))
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
@@ -572,8 +682,10 @@ def device_register(device_id,info):
   if not r: raise ValueError('Device not found')
   info={**{k:v for k,v in _info(r['info']).items() if k in ('agent','agents')},**info}  # a plain re-registration keeps what enrollment recorded
   c.execute('UPDATE tokens SET info=?,last_seen=? WHERE id=?',(json.dumps(info),time.time(),device_id))
+  modes=_modes(c,device_id)
  out=dict(id=device_id,label=r['label'],bound=bool(r['fingerprint']),enrolled=bool(r['enrolled']))
  if not r['enrolled']: out['notice']=ENROLL_NOTICE
+ if modes: out['modes']=modes  # chosen in the portal; the client applies them to its own configuration
  return out
 def device_enroll(device_id,info):
  """Device: enroll this client under its computer. The computer is the signature the request carried; every key enrolled with the same
@@ -718,7 +830,7 @@ def handoff_create(device_id,project_id,to='',note='',agent=''):
    if known and agent not in known: out['warning']=f"{out['to_label']} did not report {agent} as installed (it has: {', '.join(sorted(set(known)))})"
   return out
 HANDOFF_DAYS=float(os.environ.get('AI_HANDOFF_DAYS',7))  # an unanswered handoff stops waiting after this long
-HANDOFF_STATES=('shown','declined','opened','failed')
+HANDOFF_STATES=('shown','declined','opened','failed','running','done')  # running/done: an unattended (headless) run on the receiving computer
 def _handoffs_tidy(c,now):
  c.execute("UPDATE handoffs SET status='expired' WHERE status='pending' AND created<?",(now-HANDOFF_DAYS*86400,))
  c.execute("DELETE FROM handoffs WHERE status!='pending' AND created<?",(now-30*86400,))

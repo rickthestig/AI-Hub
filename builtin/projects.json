@@ -32,6 +32,7 @@
       "client/tests/test_modelswitch_desktop.py": "client/tests/test_modelswitch_desktop.py",
       "client/tests/test_modelswitch_low_usage.py": "client/tests/test_modelswitch_low_usage.py",
       "client/tests/test_modelswitch_windows.py": "client/tests/test_modelswitch_windows.py",
+      "client/tests/test_unattended.py": "client/tests/test_unattended.py",
       "compose.yaml": "compose.yaml",
       "deploy/init.py": "deploy/init.py",
       "deploy/nginx.conf.template": "deploy/nginx.conf.template",

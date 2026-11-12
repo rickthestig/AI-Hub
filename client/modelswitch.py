@@ -19,7 +19,7 @@ back the work up to the AI Hub and carry on in another agent/model installed on 
 Python 3.10+, standard library only. Lives next to aihub.py and reuses its connection.
 Nothing here reads or uploads keys. The transcript excerpt stays in .aihub/ (never uploaded).
 """
-import argparse, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import urlencode, quote as urlquote
 
@@ -46,11 +46,13 @@ CASCADE_WINDOW = 6 * 3600  # within this window each new failure moves one step 
 AGENTS = {
     'claude':       dict(name='Claude Code', bin='claude', prompt=['{prompt}'], model=['--model', '{model}'],
                          models=['opus', 'sonnet', 'haiku'], resume=['--resume', '{session}'],
-                         desktop={'scheme': 'claude'}, verified=True),
+                         desktop={'scheme': 'claude'}, headless=['-p', '{prompt}', '--permission-mode', 'acceptEdits'], verified=True),
     'codex':        dict(name='Codex', bin='codex', prompt=['{prompt}'], model=['-m', '{model}'],
-                         desktop={'scheme': 'codex'}, verified=True),
+                         desktop={'scheme': 'codex'}, headless=['exec', '--full-auto', '{prompt}'], verified=True),
+    # `headless` runs the agent once without a person (unattended handoffs). The opencode form was checked against `opencode run --help`;
+    # the claude and codex forms were not checked on a computer that has those CLIs: override under agents.<name>.headless if they differ.
     'opencode':     dict(name='OpenCode', bin='opencode', prompt=['--prompt', '{prompt}'], model=['-m', '{model}'],
-                         list=['opencode', 'models'], verified=True),
+                         list=['opencode', 'models'], headless=['run', '--auto', '{prompt}'], verified=True),
     'copilot':      dict(name='GitHub Copilot CLI', bin='copilot', prompt=['-i', '{prompt}'], model=['--model', '{model}'], verified=True),
     'agy':          dict(name='Antigravity', bin='agy', prompt=['-i', '{prompt}'], model=['--model', '{model}'],
                          list=['agy', 'models'], verified=True),
@@ -676,7 +678,11 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
             aihub.save(SWITCH_CONFIG, conf)
         tried = []
     entry = pick_next(conf, exhausted, set(tried), available)
-    if not entry and tried:  # everything was tried within the window: start the list again rather than give up
+    # Every model on the list was tried within the window. With "overflow" set (see cmd_overflow) and a project the other computer can
+    # fetch, the task goes there; otherwise start the list again rather than give up.
+    overflow = conf.get('overflow') if isinstance(conf.get('overflow'), dict) else {}
+    send_on = bool(not entry and tried and overflow.get('to') and enrolled and not ask)
+    if not entry and tried and not send_on:
         tried = []
         entry = pick_next(conf, exhausted, set(), available)
 
@@ -692,8 +698,23 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
         argv = (reg[entry['agent']].get('desktop') if kind == 'desktop' else
                 build_argv(reg[entry['agent']], entry, '<continuation prompt>', '')[0]) if entry else None
         return json.dumps({'folder': str(root), 'enrolled': enrolled, 'stopped': exhausted, 'reason': reason,
-                           'next': entry, 'command': argv, 'already_tried': tried,
+                           'next': entry, 'command': argv, 'already_tried': tried, 'overflow_to': overflow.get('to') if send_on else None,
                            'would_push': enrolled, 'new_window': new_window, 'launch_mode': conf['launch_mode']}, indent=2)
+
+    if send_on:
+        mark_context(root, info)
+        ok, info['backup'] = backup(root, info)
+        write_note(root / '.aihub', info, tail)
+        say('AI Hub: ' + info['backup'])
+        if not ok:
+            raise RuntimeError('Every model here was tried, and the backup before sending the task on failed: ' + info['backup'])
+        sent = send_overflow(conf, aihub.load(root / '.aihub' / 'state.json')['project'], f"{info['from_label']} ran out ({reason}).\n\n" + (info['prompt'] or ''))
+        state[key] = {'at': now, 'root': str(root), 'from': exhausted, 'reason': reason, 'backup_ok': ok, 'tried': [], 'note': str(root / '.aihub' / 'handoff.md')}
+        aihub.save(STATE_FILE, state)
+        settle_low_flags(root)
+        text = f"Every model on this computer is out. The task was sent to {sent['to_label']} to continue in {overflow.get('agent', 'opencode')}."
+        notify('AI Hub: model switch', text)
+        return text
 
     if conf['launch_mode'] == 'desktop' and not entry:
         raise RuntimeError('No configured fallback desktop app is installed. Run modelswitch.py detect; '
@@ -926,6 +947,145 @@ def cmd_send(args):
     print('On that computer run:  python modelswitch.py pickup')
 
 
+def send_overflow(conf, project, why):
+    """All models on this computer are out of usage: hand the project to the computer named under "overflow" in switch.json, to continue
+    in the agent named there (opencode by default). Which model it uses is that computer's choice (its "handoff_models")."""
+    overflow = conf.get('overflow') or {}
+    note = (f'Sent on automatically by {socket.gethostname()}: every model there is out of usage.\n\n' + why)[:3900]
+    return hub('handoff_create', project_id=project, to=overflow['to'], note=note, agent=overflow.get('agent', 'opencode'))
+
+
+def resolve_model(spec, hints):
+    """The first hint that names a model this agent offers: its exact id, else an id containing every word of the hint (the shortest wins),
+    so "mistral large 4" finds mistral/mistral-large-4. Empty when none matches or the agent cannot list its models."""
+    models = list_models(spec) or []
+    for hint in hints:
+        if hint in models:
+            return hint
+        words = str(hint).lower().split()
+        found = sorted((m for m in models if words and all(w in m.lower() for w in words)), key=len)
+        if found:
+            return found[0]
+    return ''
+
+
+def cmd_overflow(args):
+    """Where a task goes when every model on this computer is out of usage (set it only on the computer that should send work away)."""
+    conf = load_config()
+    if args.off:
+        conf.pop('overflow', None)
+    elif args.to:
+        conf['overflow'] = {'to': args.to, 'agent': args.agent or 'opencode'}
+    aihub.save(SWITCH_CONFIG, conf)
+    o = conf.get('overflow')
+    print(f"When every model here is out, tasks are sent to {o['to']} to continue in {o['agent']}." if o else 'No overflow computer is set: the fallback list starts again.')
+
+
+def cmd_handoff_model(args):
+    """Which model an agent uses for handoffs that arrive here without one, in order of preference; names may be loose ("mistral large 4")."""
+    conf = load_config()
+    reg = registry(conf)
+    if args.agent not in reg:
+        raise RuntimeError('Unknown agent: ' + args.agent)
+    table = conf.setdefault('handoff_models', {})
+    if args.models:
+        table[args.agent] = args.models
+    else:
+        table.pop(args.agent, None)
+    aihub.save(SWITCH_CONFIG, conf)
+    if args.models:
+        found = resolve_model(reg[args.agent], args.models)
+        print(f"Handoffs opened in {reg[args.agent]['name']} here use: " + ', then '.join(args.models) + (f'  (now: {found})' if found else '  (none of these is offered right now)'))
+    else:
+        print(f"Handoffs opened in {reg[args.agent]['name']} here use its default model.")
+
+
+# Signs in an agent's output that it stopped because the account is out of usage (not because the task failed).
+OUT_OF_USAGE = re.compile(r'rate.?limit|usage limit|quota|billing|insufficient (credit|balance|funds)|out of credit|limit reached|too many requests|\b429\b', re.I)
+
+
+class OutOfUsage(RuntimeError):
+    pass
+
+
+def headless_argv(spec, entry, prompt):
+    """Command line that runs an agent once without a person: its "headless" template with the prompt, the model flag after a leading subcommand."""
+    template = spec.get('headless')
+    if not template or not agent_bin(spec):
+        return None
+    model = [a.replace('{model}', entry['model']) for a in spec['model']] if entry.get('model') and spec.get('model') else []
+    lead = 0 if template[0].startswith('-') else 1
+    rest = [a.replace('{prompt}', prompt) for a in template]
+    return [agent_bin(spec)] + rest[:lead] + model + rest[lead:]
+
+
+def run_headless(conf, reg, root, handoff_id, entries, prompt):
+    """Run the task with the first agent that works. Returns (entry, output). Raises OutOfUsage when every one of them is out of usage, and
+    RuntimeError when one fails for another reason (the next is not tried: the task itself may be the problem)."""
+    log_path = root / '.aihub' / f'headless-{handoff_id}.log'
+    minutes = float(conf.get('headless_minutes', 60))
+    out = []
+    for entry in entries:
+        label = entry_label(entry, reg)
+        argv = headless_argv(reg[entry['agent']], entry, prompt)
+        aihub.handoff_report(handoff_id, 'running', label)
+        try:
+            r = subprocess.run(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60)
+            output, code = r.stdout or '', r.returncode
+        except subprocess.TimeoutExpired as e:
+            output, code = (e.stdout.decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else e.stdout or ''), f'stopped after {minutes:g} minutes'
+        except OSError as e:
+            output, code = str(e), 'could not start'
+        with log_path.open('a', encoding='utf-8') as f:
+            f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{output}\n")
+        if code == 0:
+            return entry, output
+        if isinstance(code, int) and OUT_OF_USAGE.search(output[-4000:]):
+            out.append(label)
+            continue
+        raise RuntimeError(f"{label} {'ended with status ' + str(code) if isinstance(code, int) else code}. Log: {log_path}\n{output[-400:].strip()}")
+    raise OutOfUsage('Every model here is out of usage (' + ', '.join(out) + ')')
+
+
+def headless_pickup(conf, reg, root, h, project, revision, note, args):
+    """The unattended form of a pickup: run the task with an agent's non-interactive mode, save the result, tell the sender."""
+    hints = conf.get('handoff_models') if isinstance(conf.get('handoff_models'), dict) else {}
+    entries = []
+    for agent in [args.agent, h.get('agent')] + [e['agent'] for e in conf['chain']]:
+        if not agent or agent not in reg or any(e['agent'] == agent for e in entries) or not headless_argv(reg[agent], {'agent': agent}, ''):
+            continue
+        saved = next((e['model'] for e in conf['chain'] if e['agent'] == agent and e.get('model')), '')
+        models = [m for m in dict.fromkeys(resolve_model(reg[agent], [hint]) for hint in hints.get(agent, [])) if m] or [saved]
+        entries += [{'agent': agent, 'model': m} for m in models]
+    if not entries:
+        raise RuntimeError('No agent here can run unattended: none of the wanted agents has a command-line program with a "headless" command '
+                           '(claude, codex and opencode have one built in; add agents.<name>.headless in switch.json for others).')
+    info = {'intro': f"This task was started on another computer ({h['from_label']}) and handed over to this one to be continued.",
+            'root': str(root), 'backup': f'project {project}, revision {revision}.'}
+    prompt = continuation_prompt(info, note, True) + ('\n\nYou are running unattended: nobody can answer questions. Do the task described in the note, '
+                                                      'keep AI_CONTEXT.md current, and stop when it is done or when you are blocked, saying which.')
+    try:
+        entry, output = run_headless(conf, reg, root, h['id'], entries, prompt)
+    except OutOfUsage as e:
+        if not (conf.get('overflow') or {}).get('to'):
+            raise
+        with contextlib.suppress(Exception):
+            aihub.push_merging(root, f"Partial work from an unattended run on {socket.gethostname()} (out of usage)", h['note'], model='headless')
+        sent = send_overflow(conf, project, h['note'])
+        raise RuntimeError(f"{e}. Sent on to {sent['to_label']}.") from e
+    label = entry_label(entry, reg)
+    tail = ' '.join(output.split())[-300:]
+    try:
+        aihub.push_merging(root, f"Unattended handoff run by {label} on {socket.gethostname()}: {tail[-150:] or 'finished'}", h['note'], model=entry['agent'],
+                           event_id='headless-' + h['id'])
+    except Exception as e:
+        raise RuntimeError(f'{label} finished, but saving the result failed, so the work is only in {root}: {e}') from e
+    saved = aihub.load(root / '.aihub' / 'state.json')['revision']
+    aihub.handoff_report(h['id'], 'done', f"{label}; saved as revision {saved}. {tail}")
+    print(f'Unattended run finished with {label}; project is at revision {saved}.')
+
+
 def cmd_sent(args):
     """Handoffs this client sent and what the receiving computer did with each."""
     stamp = lambda t: time.strftime('%Y-%m-%d %H:%M', time.localtime(t or 0))
@@ -981,7 +1141,9 @@ def cmd_pickup(args):
         aihub.save(root / '.aihub' / 'state.json', {'project': project, 'revision': 0, 'manifest': {}})
     elif aihub.load(root / '.aihub' / 'state.json')['project'] != project:
         raise RuntimeError(f'{root} belongs to a different AI Hub project')
-    if getattr(args, 'background', False) and not args.no_launch:
+    if getattr(args, 'headless', False):
+        args.background = True  # never prompts; which agents can run unattended is settled after the fetch
+    elif getattr(args, 'background', False) and not args.no_launch:
         available = [k for k, _, _ in detect(conf)]
         wanted = [args.agent, h.get('agent')] + [e['agent'] for e in conf['chain']]
         if not any(agent and agent in available for agent in wanted):
@@ -1003,6 +1165,8 @@ def cmd_pickup(args):
     if args.no_launch:
         print(f'Fetched revision {revision}. Notes: {note}')
         return
+    if getattr(args, 'headless', False):
+        return headless_pickup(conf, reg, root, h, project, revision, note, args)
     wanted = [args.agent, h.get('agent')] + [e['agent'] for e in conf['chain']]
     available = {k for k, _, _ in detect(conf)}
     agent = next((a for a in wanted if a and a in available), None)
@@ -1013,6 +1177,9 @@ def cmd_pickup(args):
         if getattr(args, 'background', False) or not (sys.stdin and sys.stdin.isatty()):
             raise RuntimeError(f'Fetched revision {revision}, but no agent is chosen: run modelswitch.py choose, or pickup --agent NAME')
         entry = ask_chain(conf)[0]
+    hints = (conf.get('handoff_models') or {}).get(entry['agent']) if isinstance(conf.get('handoff_models'), dict) else None
+    if hints and not entry.get('model'):  # this computer's preferred model for handoffs arriving without one
+        entry = dict(entry, model=resolve_model(reg[entry['agent']], hints))
     info = {'intro': f"This task was started on another computer ({h['from_label']}) and handed over to this one to be continued.",
             'root': str(root), 'backup': f'project {project}, revision {revision}.'}
     print(f'\nOpening {entry_label(entry, reg)}...\n')
@@ -1376,6 +1543,11 @@ def main(argv=None):
     pk = sub.add_parser('pickup'); pk.add_argument('--id'); pk.add_argument('--dir'); pk.add_argument('--agent')
     pk.add_argument('--no-launch', action='store_true')
     pk.add_argument('--background', action='store_true', help='use the known/default project folder without prompting')
+    pk.add_argument('--headless', action='store_true', help='run the task unattended with the agent\'s non-interactive mode, save the result and report it')
+    ov = sub.add_parser('overflow', help='where tasks go when every model on this computer is out of usage')
+    ov.add_argument('--to', metavar='COMPUTER'); ov.add_argument('--agent', default='opencode'); ov.add_argument('--off', action='store_true')
+    hm = sub.add_parser('handoff-model', help='preferred models of an agent for handoffs arriving here, e.g. handoff-model opencode "mistral large 4" "deepseek 4.1 flash"')
+    hm.add_argument('agent'); hm.add_argument('models', nargs='*')
     sub.add_parser('inbox')
     r = sub.add_parser('run'); r.add_argument('agent'); r.add_argument('args', nargs=argparse.REMAINDER)
     la = sub.add_parser('launch'); la.add_argument('--dir', required=True); la.add_argument('--from', dest='from_agent', default='')
@@ -1394,7 +1566,7 @@ def main(argv=None):
             code = 1
         sys.exit(code or 0)
     {'detect': cmd_detect, 'choose': cmd_choose, 'install': cmd_install, 'hook': cmd_hook, 'now': cmd_now,
-     'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send, 'sent': cmd_sent,
+     'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send, 'sent': cmd_sent, 'overflow': cmd_overflow, 'handoff-model': cmd_handoff_model,
      'pickup': cmd_pickup, 'inbox': cmd_inbox, 'statusline': cmd_statusline, 'guard': cmd_guard}[args.cmd](args)
 
 

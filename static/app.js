@@ -299,6 +299,16 @@ async function connections(){
     if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});actions.append(u)}
     const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
     restrict.onclick=run(async()=>{await api('device_restrict',{id:t.id,restricted:!t.restricted});await connections()});
+    // Mode per client, chosen here and applied by the client at its next check-in (about every ten minutes). "computer decides" sends nothing.
+    const modes=t.modes||{},wish=(key,label,options,actual)=>{
+      const s=el('select',undefined,'sm mode-select');s.title=label+(actual?' (now on that computer: '+actual+')':'');
+      for(const [value,text] of options){const o=el('option',text);o.value=value;if((modes[key]||'')===value)o.selected=true;s.append(o)}
+      s.onchange=run(async()=>{await api('device_mode_set',{id:t.id,handoffs:key==='handoffs'?s.value:modes.handoffs||'',launch:key==='launch'?s.value:modes.launch||''});await connections()});
+      return s;
+    };
+    actions.append(
+      wish('handoffs','Incoming handoffs',[['','Handoffs: computer decides'],['notify','Handoffs: ask first'],['auto','Handoffs: open automatically'],['off','Handoffs: off']],t.info.handoff_mode),
+      wish('launch','How agents open',[['','Agents: computer decides'],['auto','Agents: app, else terminal'],['desktop','Agents: desktop app only'],['terminal','Agents: terminal only']],t.info.launch_mode));
     actions.append(restrict,b);
     row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
@@ -814,10 +824,18 @@ async function statusPage(){
     stat('pending handoffs',s.handoffs_pending,s.handoffs_pending?'info':''),
     stat('skills',s.skills)
   );
+  const bk=s.backup;
+  if(bk)$('status-grid').append(stat('last backup',bk.last_ok?ago(bk.last_ok):'never',bk.last_error?'bad':bk.last_ok?'':'warn',{count:false,sub:bk.enabled?`${bk.count} kept · ${fmtBytes(bk.bytes)} · every ${bk.hours} h`:`${bk.count} kept · schedule off`}));
   const warn=$('status-warnings');
   warn.replaceChildren();
   for(const w of s.warnings||[]){const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b)}
-  warn.hidden=!(s.warnings&&s.warnings.length);
+  if(bk){
+    // Backups: a verified copy of the database, made on a schedule; this makes one now.
+    const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored';
+    now.onclick=run(async()=>{await api('backup_now');await statusPage()});
+    const line=el('div',undefined,'backup-line');line.append(now,el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
+  }
+  warn.hidden=!(bk||(s.warnings&&s.warnings.length));
   renderTasks(tasks,devices);
   const hb=$('status-handoffs');
   hb.replaceChildren();

@@ -1,6 +1,6 @@
 # AI Workspace Hub
 
-A self-hosted workspace for project files, checkpoints, handoffs and reusable agent skills across Codex, Claude Code and OpenCode. This release includes the Hub 1.6.0 server, browser portal, Python clients, MCP tools and Docker setup.
+A self-hosted workspace for project files, checkpoints, handoffs and reusable agent skills across Codex, Claude Code and OpenCode. This release includes the Hub 1.7.0 server, browser portal, Python clients, MCP tools and Docker setup.
 
 ## Features
 
@@ -10,16 +10,23 @@ A self-hosted workspace for project files, checkpoints, handoffs and reusable ag
 - **Computer enrollment:** clients on the same machine appear under one computer, with detected agents and launch details. Address a handoff to a computer or a particular client. Use `aihub.py enroll --agent codex` and `aihub.py computers` to register and inspect clients.
 - **Project access controls:** the portal can protect a project so only granted keys may change it, or restrict a device key to its granted projects. Protection alone does not hide a project. Existing keys remain unrestricted until an administrator changes their access.
 - **Client updates:** `python aihub.py update --check` checks the Hub's client version; `python aihub.py update` installs its Python client files after hash and syntax checks, keeping previous copies as `.bak`. Linux users can run the included `client/aihub-update.sh` helper. Device credentials and settings are retained.
-- **Optional automatic client updates:** set `"auto_update": true` at the top level of the receiving client's `agent.json`. A running Linux receiver checks at startup and hourly, installs an update when the Hub advertises a newer client version, and restarts itself. This setting requires the background receiver; it does not update an inactive client or upgrade the server. Windows receivers still need manual updating/restart.
+- **Optional automatic client updates:** set `"auto_update": true` at the top level of the receiving client's `agent.json`. A running Linux receiver checks at startup and every ten minutes, installs an update when the Hub advertises a newer client version, and restarts itself. This setting requires the background receiver; it does not update an inactive client or upgrade the server. Windows receivers still need manual updating/restart.
 - **Handoff feedback:** senders can see whether a receiver showed, declined, opened or failed to open a handoff, including launch details or an error. Unanswered prompts have bounded reminders; pending requests expire after seven days by default.
 - **Desktop and terminal launch:** automatic mode chooses an installed desktop app or available CLI for each agent. Strict desktop and terminal modes remain available. Background CLI pickup opens a terminal window. Desktop composers require pressing Send.
 - **Incoming receiver:** Windows login startup and a Linux user service support notify, automatic and off modes. Linux notifications offer an Open action with dialog fallbacks. `modelswitch.py pickup` also receives a handoff manually.
 - **Agent integrations:** MCP tools, backup hooks, Claude usage-limit switching and optional home-device automation. Home-device commands run only when configured locally.
 - **Portal operations:** dark/light appearance, responsive project views, computer/client grouping, handoff history, access controls and server health/storage information.
 
-## Latest fixes
+## New in 1.7.0
 
-Expired handoffs keep their expired status when a newer handoff is sent. `modelswitch.py sent` now includes timestamps, clearer empty-history output and a message when the receiving computer has not seen a request. Expanded regression coverage checks access restrictions over RPC/MCP, receiver reports, expiry, reminders, launch selection and client update validation.
+- **Verified database backups:** the server takes scheduled SQLite backups and checks their integrity and project/checkpoint contents. Status shows the latest backup and offers Back up now. Defaults: every 24 hours, seven copies, stored under `/data/backups`. These copies share the database's disk; use a separately mounted backup location for protection against disk loss. `AI_BACKUP_HOURS=0` disables scheduling; `AI_BACKUP_KEEP` controls retention.
+- **Operational alerts:** low disk space, failed/overdue backups, failed device tasks and silent home clients appear in the portal. Receivers show alerts and hub-down/back notices. An optional HTTPS webhook uses `AI_ALERT_WEBHOOK`.
+- **Client modes from the portal:** choose notify/auto/off for incoming handoffs and auto/desktop/terminal for launching each client. Receivers apply those fixed modes at their next check-in, every ten minutes.
+- **Conflict merging:** `python aihub.py sync` merges newer Hub work with local edits when changes do not overlap. A conflicting push can merge automatically; `--no-merge` retains strict refusal. Overlapping, binary and deletion conflicts stop for manual resolution before changing files.
+- **Optional unattended handoffs:** `python aihub.py headless on` enables non-interactive runs for the current project on this receiver. The sender sees running/done/failed reports. This is a local opt-in that permits agent file edits; the receiver and an appropriate CLI must be installed. Use `off` to disable it. Verify the CLI command on the receiving computer before relying on unattended execution.
+- **Overflow routing:** configure `modelswitch.py overflow --to COMPUTER` to hand off when all local fallback agents run out of usage. The receiving computer selects its own models with `modelswitch.py handoff-model`. Configuration is optional; no overflow target or unattended project is enabled by this package.
+
+Expired handoffs retain their expired status when replaced. Sent history includes timestamps and clear receiver feedback. The expanded tests cover access restrictions, reminders, update validation, merging and unattended execution. Native unattended agent commands still require validation on each target computer.
 
 ## Start the server
 
@@ -87,6 +94,6 @@ docker compose run --rm --no-deps --entrypoint python hub -B -m unittest test_bu
 
 The Linux server suite also runs client regression tests. GitHub Actions includes the server, seed and client checks. `deploy/smoke.py` exercises a running standalone instance, including its built-in projects and Agent Kit installation; it requires host Python and creates test records in that instance.
 
-Project limits include 20 MiB per file, 50 MiB per client snapshot and 5,000 files. Unrestricted keys have broad access unless project protection or key restrictions are configured. Shared skill publishing remains available to device clients. No native Git server, automatic merge, quota enforcement or off-machine backup is included. Native desktop behavior needs verification on each receiving computer.
+Project limits include 20 MiB per file, 50 MiB per client snapshot and 5,000 files. Unrestricted keys have broad access unless project protection or key restrictions are configured. Shared skill publishing remains available to device clients. No native Git server, quota enforcement or automatic off-machine backup is included. Non-overlapping text merging is supported; unresolved conflicts require manual edits. Native desktop behavior needs verification on each receiving computer.
 
 No open-source license is granted yet; see `NOTICE.md`. Third-party dependencies retain their own licenses.
