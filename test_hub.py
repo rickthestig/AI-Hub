@@ -35,7 +35,7 @@ class StoreTests(unittest.TestCase):
   t=store.tokens_create('test'); self.assertTrue(store.token_valid(t['token'])); self.assertNotIn('token',store.tokens_list()[0]); store.tokens_revoke(t['id']); self.assertFalse(store.token_valid(t['token']))
  def test_client_roundtrip_and_conflicts(self):
   def fake_request(cfg,data,timeout,length=None): body=json.loads(data.read() if hasattr(data,'read') else data); return getattr(store,body['op'])(**body['args'])
-  saved=client.api,client._request,client.fetch_file; client.api=lambda op,**args:getattr(store,op)(**args); client._request=fake_request
+  saved=client.api,client._request,client.fetch_file; client.api=lambda op,**args:getattr(store,op)(**{k:v for k,v in args.items() if not k.startswith('_')}); client._request=fake_request
   try:
    p=store.create_project('Client')['id']; roots=[]
    for _ in range(2):
@@ -51,6 +51,23 @@ class StoreTests(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'Conflict'): client.push(b,'conflicting')
    self.assertTrue((b/'.aihub'/'pending.json').exists())
   finally: client.api,client._request,client.fetch_file=saved
+ def test_scan_and_rule_for_a_project_without_file_limit(self):
+  p=store.create_project('ClientRule')['id']
+  root=client.Path(tempfile.mkdtemp()); client.save(root/'.aihub'/'state.json',{'project':p,'revision':0,'manifest':{}})
+  real=client.api; client.api=lambda op,**kw:getattr(store,op)(**{k:v for k,v in kw.items() if not k.startswith('_')})
+  try:
+   self.assertFalse(client.project_rule(root))
+   store.project_limit(p,True); self.assertTrue(client.project_rule(root))
+   old=client.MAX_FILE; client.MAX_FILE=100
+   try:
+    (root/'big.bin').write_bytes(b'z'*200)
+    with self.assertRaisesRegex(RuntimeError,'limit'): client.scan(root)
+    self.assertIn('big.bin',client.scan(root,True))  # the exempt project scans the same tree
+   finally: client.MAX_FILE=old
+   def unknown(op,**kw): raise RuntimeError('Unknown operation')
+   client.api=unknown; self.assertFalse(client.project_rule(root))  # an older hub: the default limits apply
+   self.assertFalse(client.project_rule(root,offline=True))
+  finally: client.api=real
  def test_non_git_dotnet_build_outputs_excluded(self):
   root=client.Path(tempfile.mkdtemp())
   for name in ['src/App/App.csproj','src/App/Program.cs','src/App/bin/Release/App.dll','src/App/obj/project.assets.json','artifacts/App.msix','.vs/state','bin/tool.py']:
@@ -92,7 +109,9 @@ class StoreTests(unittest.TestCase):
  def test_path_traversal_and_symlinks(self):
   for p in ['../outside','/absolute','a/../b','a\\b','.git/config','.env','a/id_rsa']:
    with self.assertRaises(ValueError): store.clean_path(p)
-  r=client.Path(tempfile.mkdtemp()); (r/'link').symlink_to('/tmp',target_is_directory=True)
+  r=client.Path(tempfile.mkdtemp())
+  try: (r/'link').symlink_to(tempfile.gettempdir(),target_is_directory=True)
+  except OSError: self.skipTest('creating symlinks needs a privilege this account lacks (Windows without developer mode)')
   with self.assertRaises(RuntimeError): client.local_path(r,'link/data')
 
 class LargeFileStoreTests(unittest.TestCase):
@@ -121,6 +140,28 @@ class LargeFileStoreTests(unittest.TestCase):
   big=b'q'*900; store.put_blob(sha(big),big); big2=b'r'*900; store.put_blob(sha(big2),big2)
   with self.assertRaisesRegex(ValueError,'Limit'): store.checkpoint(p,0,'x',hashes={'a':sha(big),'b':sha(big2)})  # hashed content counts toward the checkpoint limit
   self.assertEqual(store.checkpoint(p,0,'ok',hashes={'a':sha(big)})['revision'],1)
+ def test_no_file_limit_is_a_per_project_rule(self):
+  p=store.create_project('NoLimit')['id']; q=store.create_project('Limited')['id']
+  store.MAX_FILE=1000; store.MAX_CHECKPOINT=1500
+  self.assertEqual(store.project_rule(p),{'no_file_limit':False}); self.assertEqual(store.upload_limit(p),1000)
+  self.assertEqual(store.project_limit(p),{'no_file_limit':True}); self.assertEqual(store.project_rule(p),{'no_file_limit':True})
+  self.assertEqual(store.upload_limit(p),None); self.assertEqual(store.upload_limit(q),1000); self.assertEqual(store.upload_limit(''),1000)
+  big=b'z'*1001
+  with self.assertRaisesRegex(ValueError,'Limit'): store.checkpoint(q,0,'x',files={'a':base64.b64encode(big).decode()})  # without the rule the default limits stay
+  self.assertEqual(store.checkpoint(p,0,'big',files={'a':base64.b64encode(big).decode()})['revision'],1)  # the exempt project saves the same file
+  big2=b'q'*2000
+  spool=client.Path(tempfile.mkdtemp())/'spool'; spool.write_bytes(big2)  # a closed file: Windows cannot reopen an open NamedTemporaryFile
+  self.assertEqual(store.put_blob_file(sha(big2),spool)['stored'],True)
+  with self.assertRaisesRegex(ValueError,'does not match'): store.put_blob_file(sha(b'other'),spool)
+  real=store.MAX_BLOB; store.MAX_BLOB=1999
+  try:
+   with self.assertRaisesRegex(ValueError,'largest single file'): store.put_blob_file(sha(big2),spool)  # the database's own ceiling holds even when exempt
+  finally: store.MAX_BLOB=real
+  self.assertIsNone(store.blob_size(sha(b'other')))  # a mismatching spooled upload stored nothing
+  self.assertEqual(store.checkpoint(p,1,'by hash',hashes={'b.bin':sha(big2)})['revision'],2)  # over both default caps: fine while exempt
+  self.assertEqual(b''.join(store.iter_blob(sha(big2))),big2)
+  self.assertEqual(store.project_limit(p,False),{'no_file_limit':False})
+  with self.assertRaisesRegex(ValueError,'Limit'): store.checkpoint(p,2,'x',hashes={'c.bin':sha(big2)})  # rule lifted: the limits apply again
  def test_failed_checkpoint_stores_nothing(self):
   p=store.create_project('Atomic')['id']; good=b'good bytes'
   with self.assertRaises(ValueError): store.checkpoint(p,0,'x',files={'good':base64.b64encode(good).decode(),'bad':'not base64!!'})
@@ -151,6 +192,50 @@ class ServerTests(unittest.TestCase):
   cls.server=server; cls.http=TestClient(server.app); cls.token=store.tokens_create('server-test')['token']; cls.auth={'Authorization':'Bearer '+cls.token}
   cls.web={'Authorization':'Bearer web-secret'}; cls.web_post={**cls.web,'X-AI-Request':'1','Origin':'https://hub.test'}
  def rpc(self,op,**args): return self.http.post('/api/rpc',json={'op':op,'args':args},headers=self.auth)
+ def test_archive_and_content_search_follow_selected_revision(self):
+  import io,zipfile
+  p=store.create_project('Archive search')['id']
+  store.checkpoint(p,0,'one',files={'a/file.py':encoded('amber maple')})
+  hit=self.rpc('search_files',project_id=p,query='amber').json()[0]
+  self.assertEqual((hit['path'],hit['revision']),('a/file.py',1))
+  store.checkpoint(p,1,'two',files={'a/file.py':encoded('green')})
+  self.assertEqual(self.rpc('search_files',project_id=p,query='amber').json(),[])
+  url=f'/api/project/{p}/1/zip'
+  self.assertEqual(self.http.get(url,headers=self.auth).status_code,403)
+  with zipfile.ZipFile(io.BytesIO(self.http.get(url,headers=self.web).content)) as z:
+   self.assertEqual(z.read('a/file.py'),b'amber maple')
+
+ def test_key_policy_covers_rpc_and_blob_and_expires(self):
+  k=store.tokens_create('limited'); headers={'Authorization':'Bearer '+k['token']}
+  store.key_policy(k['id'],True,False)
+  data=b'blocked'
+  self.assertEqual(self.http.put('/api/blob/'+sha(data),content=data,headers=headers).status_code,403)
+  self.assertEqual(self.http.post('/api/rpc',headers=headers,json={'op':'create_project','args':{'name':'blocked'}}).status_code,403)
+  store.key_policy(k['id'],False,False)
+  with self.assertRaises(store.Forbidden): store.authorize(k['id'],'skill_publish',{})
+  store.key_policy(k['id'],False,True,time.time()-1)
+  self.assertEqual(store.token_auth(k['token'])[1],401)
+
+ def test_weekly_retention_preserves_nonconsecutive_anchors(self):
+  p=store.create_project('Retention weeks')['id']
+  for rev in range(36): store.checkpoint(p,rev,'save',files={'f':encoded(str(rev))})
+  base=4*86400
+  with store.connect() as c:
+   for rev in range(1,37): c.execute('UPDATE checkpoints SET created=? WHERE project=? AND revision=?',(base+(rev//3)*604800,p,rev))
+  store.retention_set(p,True); store.retention_tick()
+  kept=[r['revision'] for r in store.get_project(p,history_limit=100)['history'] if not r.get('pruned')]
+  self.assertEqual(set(kept),{2,5,6,*range(7,37)})
+  self.assertEqual(store.read_file(p,'f',2)['text'],'1')
+
+ def test_project_memory_audit_usage(self):
+  p=store.create_project('Memory')['id']
+  self.rpc('memory_save',project_id=p,name='choice',body='Use SQLite')
+  self.assertEqual(self.rpc('memory_search',project_id=p,query='sqlite').json()[0]['name'],'choice')
+  self.http.post('/api/rpc',headers=self.web_post,json={'op':'project_protect','args':{'project_id':p}})
+  self.assertTrue(any(r['target']==p and r['operation']=='project_protect' for r in store.audit_list()))
+  self.assertEqual(self.rpc('usage_report',agent='codex',resets=None).status_code,200)
+  self.assertTrue(any(r['agent']=='codex' for r in store.usage_list()))
+
  def test_blob_upload_checkpoint_download(self):
   data=os.urandom(500000); h=sha(data)
   r=self.http.put('/api/blob/'+h,content=data,headers=self.auth); self.assertEqual(r.status_code,200); self.assertTrue(r.json()['stored'])
@@ -165,6 +250,61 @@ class ServerTests(unittest.TestCase):
   old=store.MAX_FILE; store.MAX_FILE=100
   try: r=self.http.put('/api/blob/'+sha(b'x'*200),content=b'x'*200,headers=self.auth); self.assertEqual(r.status_code,413); self.assertIn('Limit',r.json()['error'])
   finally: store.MAX_FILE=old
+ def test_project_without_file_limit_stages_oversized_blobs(self):
+  p=self.http.post('/api/rpc',json={'op':'create_project','args':{'name':'unlimited'}},headers=self.web_post).json()['id']
+  q=self.http.post('/api/rpc',json={'op':'create_project','args':{'name':'limited'}},headers=self.web_post).json()['id']
+  self.assertEqual(self.rpc('project_limit',project_id=p,no_file_limit=True).status_code,400)  # the rule is admin-only; a device key cannot set it
+  self.assertEqual(self.http.post('/api/rpc',json={'op':'project_limit','args':{'project_id':p,'no_file_limit':True}},headers=self.web_post).status_code,200)
+  self.assertEqual(self.rpc('project_rule',project_id=p).json(),{'no_file_limit':True})  # every key can read the rule
+  self.assertEqual([r['id'] for r in self.rpc('list_projects').json() if r['no_file_limit']],[p])
+  old=store.MAX_FILE; store.MAX_FILE=100
+  try:
+   data=b'x'*200
+   self.assertEqual(self.http.put('/api/blob/'+sha(data),content=data,headers=self.auth).status_code,413)  # no project named: the default cap
+   self.assertEqual(self.http.put('/api/blob/'+sha(data)+'?project='+q,content=data,headers=self.auth).status_code,413)  # a project without the rule keeps the cap
+   r=self.http.put('/api/blob/'+sha(data)+'?project='+p,content=data,headers=self.auth)
+   self.assertEqual(r.status_code,200); self.assertTrue(r.json()['stored'])
+   self.assertEqual(self.rpc('checkpoint',project_id=p,base_revision=0,summary='s',hashes={'big.bin':sha(data)}).json()['revision'],1)
+   real=store.MAX_BLOB; store.MAX_BLOB=150  # the database's largest single value still applies to an exempt project
+   try:
+    r=self.http.put('/api/blob/'+sha(b'y'*200)+'?project='+p,content=b'y'*200,headers=self.auth)
+    self.assertEqual(r.status_code,413); self.assertIn('in parts',r.json()['error'])
+   finally: store.MAX_BLOB=real
+   self.assertEqual([f.name for f in store.DATA.glob('upload-*')],[])  # no spooled upload is left behind
+   self.assertEqual(self.http.post('/api/rpc',json={'op':'project_delete','args':{'project_id':q,'confirm':q}},headers=self.web_post).status_code,200)
+  finally: store.MAX_FILE=old
+ def test_large_file_goes_up_in_parts_over_http(self):
+  p=self.http.post('/api/rpc',json={'op':'create_project','args':{'name':'parts http'}},headers=self.web_post).json()['id']
+  data=os.urandom(2500); h=sha(data); pieces=[data[i:i+1000] for i in range(0,len(data),1000)]
+  url=lambda seq,extra='': f'/api/blob/{h}?project={p}&parts=3&part={seq}{extra}'
+  self.assertEqual(self.http.put(url(0),content=pieces[0],headers=self.auth).status_code,400)  # not an exempt project: no uploads in parts
+  self.http.post('/api/rpc',json={'op':'project_limit','args':{'project_id':p,'no_file_limit':True}},headers=self.web_post)
+  self.assertEqual(self.http.put(url(0,'&sha='+sha(b'wrong')),content=pieces[0],headers=self.auth).status_code,400)  # the part's own hash is checked
+  for seq in (0,2): self.assertEqual(self.http.put(url(seq,'&sha='+sha(pieces[seq])),content=pieces[seq],headers=self.auth).status_code,200)
+  self.assertEqual(self.rpc('blob_parts',hash=h).json(),{'complete':False,'parts':3,'have':[0,2]})  # what an interrupted upload asks before resuming
+  self.assertEqual(self.rpc('blobs_missing',hashes=[h]).json(),{'missing':[h]})  # unfinished: not a stored file yet
+  self.assertEqual(self.rpc('blob_finish',hash=h).status_code,400)  # a part is missing
+  self.assertEqual(self.http.put(url(1),content=pieces[1],headers=self.auth).status_code,200)
+  self.assertEqual(self.rpc('blob_finish',hash=h).json(),{'hash':h,'size':2500,'complete':True})
+  self.assertEqual(self.rpc('blobs_missing',hashes=[h]).json(),{'missing':[]})
+  self.assertEqual(self.rpc('checkpoint',project_id=p,base_revision=0,summary='big',hashes={'big.bin':h,'note.txt':sha(b'')} if False else {'big.bin':h}).json()['revision'],1)
+  g=self.http.get('/api/blob/'+h,headers=self.auth); self.assertEqual(g.content,data); self.assertEqual(g.headers['content-length'],'2500')
+  z=self.http.get(f'/api/project/{p}/1/zip',headers=self.web); self.assertEqual(z.status_code,200)
+  import zipfile,io as _io
+  self.assertEqual(zipfile.ZipFile(_io.BytesIO(z.content)).read('big.bin'),data)  # the ZIP download reads a file stored in parts
+  r=self.rpc('read_file',project_id=p,path='big.bin'); self.assertEqual(r.status_code,400); self.assertIn('stored in parts',r.json()['error'])
+  self.http.post('/api/rpc',json={'op':'project_limit','args':{'project_id':p,'no_file_limit':False}},headers=self.web_post)  # other tests list the exempt projects
+ def test_unlimited_project_blob_passes_the_body_cap(self):
+  p=self.http.post('/api/rpc',json={'op':'create_project','args':{'name':'unlimited body'}},headers=self.web_post).json()['id']
+  self.http.post('/api/rpc',json={'op':'project_limit','args':{'project_id':p,'no_file_limit':True}},headers=self.web_post)
+  old_body,old_file=self.server.MAX_BODY,store.MAX_FILE; self.server.MAX_BODY=150; store.MAX_FILE=100
+  try:
+   data=b'y'*200
+   self.assertEqual(self.http.put('/api/blob/'+sha(data),content=data,headers=self.auth).status_code,413)  # the general body cap refuses first
+   r=self.http.put('/api/blob/'+sha(data)+'?project='+p,content=data,headers=self.auth)
+   self.assertEqual(r.status_code,200); self.assertEqual(r.json()['size'],200)  # the exempt project's upload passes and is spooled, not buffered
+   self.assertEqual(b''.join(store.iter_blob(sha(data))),data)
+  finally: self.server.MAX_BODY=old_body; store.MAX_FILE=old_file
  def test_oversized_request_gets_413_not_500(self):
   old=self.server.MAX_BODY; self.server.MAX_BODY=500
   try: r=self.http.post('/api/rpc',content=b'{"op":"list_projects","args":{},"pad":"'+b'x'*1000+b'"}',headers={**self.auth,'Content-Type':'application/json'})
@@ -232,11 +372,11 @@ class EndToEnd(unittest.TestCase):
   self.assertIn(('POST','/api/rpc'),self.log)
  def test_interrupted_push_resumes_without_resending_finished_files(self):
   data=self.files(); real=client._put_blob; seen=[]
-  def flaky(cfg,path,h,timeout):
+  def flaky(cfg,path,h,timeout,project=''):
    seen.append(path.name)
    if len(seen)==2: raise client.TransientError('connection reset')  # second large file fails every time it is tried
    if len(seen)>2 and path.name==seen[1]: raise client.TransientError('connection reset')
-   return real(cfg,path,h,timeout)
+   return real(cfg,path,h,timeout,project)
   client._put_blob=flaky
   try:
    with self.assertRaises(RuntimeError): client.push(self.a,'will fail')
@@ -255,9 +395,9 @@ class EndToEnd(unittest.TestCase):
   self.assertEqual(len(self.calls('PUT','/api/blob/')),1)
  def test_file_edited_between_scan_and_upload_is_rejected(self):
   self.files(); real=client._put_blob; edited=[]
-  def edit_then_send(cfg,path,h,timeout):
+  def edit_then_send(cfg,path,h,timeout,project=''):
    if not edited: edited.append(1); path.write_bytes(os.urandom(2*1024*1024))
-   return real(cfg,path,h,timeout)
+   return real(cfg,path,h,timeout,project)
   client._put_blob=edit_then_send
   try:
    with self.assertRaisesRegex(RuntimeError,'File changed during push'): client.push(self.a,'racy')
@@ -395,6 +535,22 @@ class DeviceServerTests(unittest.TestCase):
   if fp: h['X-AIHub-Fingerprint']=fp
   return t['id'],h
  def rpc(self,headers,op,**args): return self.http.post('/api/rpc',json={'op':op,'args':args},headers=headers)
+ def test_portal_update_request_queues_one_update_task_per_recent_enrolled_client(self):
+  fp=sha(os.urandom(6)); a,ha=self.device('upd-a',fp); b,hb=self.device('upd-b',fp); stale,hs=self.device('upd-stale',sha(os.urandom(6))); loose,_=self.device('upd-loose')
+  for d,h in ((a,ha),(b,hb),(stale,hs)): self.rpc(h,'device_enroll',info={'hostname':'box'})
+  store.device_restrict(b,True)
+  with store.connect() as c: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(time.time()-40*86400,stale))
+  self.assertEqual(self.rpc(ha,'update_request',include_kit=True).status_code,400)  # devices cannot ask every computer to update
+  r=self.http.post('/api/rpc',json={'op':'update_request','args':{'include_kit':True}},headers=self.web_post); self.assertEqual(r.status_code,200)
+  targets={t['target']:t for t in store.tasks_list(limit=200) if t['kind']=='update' and t['status']=='pending'}
+  self.assertIn(a,targets); self.assertNotIn(b,targets); self.assertNotIn(stale,targets); self.assertNotIn(loose,targets)  # restricted, not seen for 30 days, never enrolled
+  self.assertEqual((targets[a]['project'],targets[a]['name']),('','kit'))
+  self.http.post('/api/rpc',json={'op':'update_request','args':{'include_kit':True}},headers=self.web_post)
+  self.assertEqual(len([t for t in store.tasks_list(target=a) if t['kind']=='update' and t['status']=='pending']),1)  # a pending request is reused
+  claimed=self.rpc(ha,'tasks_claim').json(); self.assertIn(('update','kit',''),[(t['kind'],t['name'],t['project']) for t in claimed])
+  self.assertEqual(self.http.post('/api/rpc',json={'op':'update_request','args':{'include_kit':'yes'}},headers=self.web_post).status_code,400)
+  latest=self.rpc(ha,'client_latest').json()['client']; self.assertTrue(latest.startswith('aihub-'))
+  self.assertEqual(self.http.post('/api/rpc',json={'op':'hub_status','args':{}},headers=self.web_post).json()['client'],latest)
  def test_http_fingerprint_rules(self):
   fp=sha(b'http-a'); _,h=self.device('a',fp); self.assertEqual(self.rpc(h,'list_projects').status_code,200)
   self.assertEqual(self.rpc({'Authorization':h['Authorization']},'list_projects').status_code,403)  # stolen key, no fingerprint
@@ -1466,6 +1622,240 @@ class BackupAlertModeTests(unittest.TestCase):
   h=store.handoff_create(a,p,to=b); store.handoff_claim(b,h['id'])
   for state in ('running','done'): store.handoff_report(b,h['id'],state,'codex')
   self.assertEqual(store.handoffs_sent(a)[0]['progress'],'done')
+
+class PartsStoreTests(unittest.TestCase):
+ def put(self,data,size=1000,skip=()):
+  h=sha(data); pieces=[data[i:i+size] for i in range(0,len(data),size)]
+  for seq,piece in enumerate(pieces):
+   if seq not in skip: store.blob_part_put(h,seq,len(pieces),piece)
+  return h
+ def test_parts_are_validated_and_a_wrong_whole_file_is_discarded(self):
+  h=sha(b'expected')
+  for seq,parts in ((-1,2),(2,2),(0,0),(True,2),(0,store.MAX_PARTS+1)):
+   with self.assertRaises(ValueError): store.blob_part_put(h,seq,parts,b'x')
+  with self.assertRaisesRegex(ValueError,'1 byte'): store.blob_part_put(h,0,1,b'')
+  with self.assertRaisesRegex(ValueError,'Parts are missing'): store.blob_finish(None,h)
+  store.blob_part_put(h,0,1,b'something else')
+  with self.assertRaisesRegex(ValueError,'does not match'): store.blob_finish(None,h)
+  self.assertEqual(store.blob_parts(h),{'complete':False,'parts':0,'have':[]})  # nothing of the bad upload is kept
+  self.assertIsNone(store.blob_size(h))
+ def test_a_changed_part_count_starts_over_and_a_finished_file_is_final(self):
+  data=os.urandom(3000); h=self.put(data,skip=(1,))
+  self.assertEqual(store.blob_parts(h)['have'],[0,2])
+  store.blob_part_put(h,0,2,data[:1500])  # the sender now uses another part size
+  self.assertEqual(store.blob_parts(h),{'complete':False,'parts':2,'have':[0]})
+  store.blob_part_put(h,1,2,data[1500:])
+  self.assertEqual(store.blob_finish(None,h)['size'],3000)
+  self.assertEqual(store.blob_part_put(h,0,2,b'late'),{'hash':h,'complete':True})  # nothing can be added to a finished file
+  self.assertEqual(store.blob_finish(None,h),{'hash':h,'complete':True})
+  self.assertEqual(b''.join(store.iter_blob(h,chunk=700)),data)
+ def test_a_file_in_parts_is_versioned_measured_pruned_and_collected(self):
+  p=store.create_project('parts '+tag())['id']; store.project_limit(p)
+  data=os.urandom(5000); h=self.put(data)
+  with self.assertRaisesRegex(ValueError,'not uploaded yet'): store.checkpoint(p,0,'early',hashes={'big.bin':h})  # unfinished
+  store.blob_finish(None,h)
+  self.assertEqual(store.checkpoint(p,0,'big',hashes={'big.bin':h},files={'a.txt':enc('one')})['revision'],1)
+  self.assertEqual(store.project_stats(p)['bytes_current'],5003)
+  self.assertEqual(store.diff_revisions(p,0,1,path='big.bin')['file']['binary'],True)
+  self.assertEqual(store.checkpoint(p,1,'gone',deleted=['big.bin'])['revision'],2)
+  self.assertEqual(store.checkpoints_prune(p,keep_last=1,dry_run=True)['bytes'],5000)
+  store.checkpoints_prune(p,keep_last=1,dry_run=False)
+  self.assertFalse(present(h)); self.assertEqual(store.blob_parts(h)['have'],[])  # the parts went with the pruned revision
+  stale=self.put(os.urandom(2000),skip=(1,))  # an upload that was never finished
+  with store.connect() as c: c.execute('UPDATE big_blobs SET created=created-30*86400 WHERE hash=?',(stale,))
+  before=store.gc_blobs(dry_run=True)
+  self.assertGreaterEqual(before['bytes'],1000); self.assertEqual(store.blob_parts(stale)['have'],[0])
+  store.gc_blobs(dry_run=False)
+  self.assertEqual(store.blob_parts(stale),{'complete':False,'parts':0,'have':[]})
+  store.project_limit(p,False)  # other tests list the exempt projects
+ def test_project_delete_frees_a_file_in_parts(self):
+  p=store.create_project('parts del '+tag())['id']; store.project_limit(p)
+  h=self.put(os.urandom(2500)); store.blob_finish(None,h); store.checkpoint(p,0,'big',hashes={'x.bin':h})
+  self.assertEqual(store.project_delete(p,p)['bytes'],2500); self.assertFalse(present(h))
+ def test_client_uploads_in_parts_and_resumes(self):
+  from unittest.mock import patch
+  data=os.urandom(2300); h=sha(data); path=client.Path(tempfile.mkdtemp())/'big.bin'; path.write_bytes(data); sent=[]
+  def fake_open(req,timeout):
+   q=dict(client.urllib.parse.parse_qsl(client.urllib.parse.urlsplit(req.full_url).query)); sent.append(int(q['part']))
+   self.assertEqual(req.get_method(),'PUT'); self.assertEqual(q['project'],'demo')
+   return store.blob_part_put(h,int(q['part']),int(q['parts']),req.data,None,q['sha'])
+  def fake_api(op,**kw):
+   kw={k:v for k,v in kw.items() if not k.startswith('_')}
+   return store.blob_finish(None,**kw) if op=='blob_finish' else getattr(store,op)(**kw)
+  cfg={'url':'http://hub.test','token':'t'}
+  with patch.object(client,'PART_SIZE',1000),patch.object(client,'_open',fake_open),patch.object(client,'api',fake_api),patch.object(client,'fingerprint',return_value='f'*64):
+   store.blob_part_put(h,1,3,data[1000:2000])  # an earlier, interrupted attempt left the middle part
+   self.assertTrue(client._put_parts(cfg,path,h,'demo','big.bin'))
+   self.assertEqual(sent,[0,2])  # only the missing parts travel
+   self.assertEqual(b''.join(store.iter_blob(h)),data)
+   self.assertTrue(client._put_parts(cfg,path,h,'demo','big.bin')); self.assertEqual(sent,[0,2])  # already complete: nothing is sent
+   with patch.object(client,'api',side_effect=RuntimeError('Unknown operation')): self.assertFalse(client._put_parts(cfg,path,sha(b'other'),'demo'))  # older hub
+ def test_read_only_key_still_registers_and_receives(self):
+  key=store.tokens_create('reader '+tag())['id']; store.key_policy(key,True,True)
+  for op in ('device_register','device_enroll','usage_report','tasks_claim','handoff_claim','blob_parts','get_project'): store.authorize(key,op,{})
+  for op in ('checkpoint','blob_put','blob_finish','memory_save','handoff_create','skill_publish'):
+   with self.assertRaises(store.Forbidden): store.authorize(key,op,{})
+
+# ---- Hub-wide memories (1.11.0) ----------------------------------------------------------------------------------------------------------
+class MemoryStoreTests(unittest.TestCase):
+ def test_project_and_hub_wide_scopes(self):
+  p=store.create_project('Mem scope '+tag())['id']; other=store.create_project('Mem other '+tag())['id']; n='pref-'+tag()
+  store.memory_save(p,'build','Run make test')
+  store.memory_save('',n,'User prefers tabs',hub_wide=True,author='web')
+  rows=store.memory_search(p)
+  self.assertIn(('build',False,p),[(r['name'],r['hub_wide'],r['project_id']) for r in rows])
+  self.assertIn((n,True,''),[(r['name'],r['hub_wide'],r['project_id']) for r in rows])
+  self.assertNotIn('project',rows[0])  # scoped() keys on `project`: hub-wide rows must survive it for a restricted key
+  self.assertIn(n,[r['name'] for r in store.memory_search(other)])  # every project sees the hub-wide memory
+  self.assertNotIn('build',[r['name'] for r in store.memory_search(other)])  # but not another project's
+  self.assertEqual([r['name'] for r in store.memory_search('',n)],[n])  # no project: hub-wide only
+  self.assertEqual(store.memory_search(p,'TABS')[0]['name'],n)  # case-insensitive substring
+  store.memory_save('',n,'User prefers spaces',hub_wide=True); self.assertEqual(store.memory_search('',n)[0]['body'],'User prefers spaces')  # same name replaces
+ def test_scope_must_be_explicit(self):
+  with self.assertRaisesRegex(ValueError,'hub_wide=true'): store.memory_save('','x','y')  # an empty project id never silently means hub-wide
+  p=store.create_project('Mem both '+tag())['id']
+  with self.assertRaisesRegex(ValueError,'not both'): store.memory_save(p,'x','y',hub_wide=True)
+  with self.assertRaises(ValueError): store.memory_save('','x','y',hub_wide='yes')
+  with self.assertRaises(ValueError): store.memory_save('','','y',hub_wide=True)
+  with self.assertRaises(ValueError): store.memory_save('','x','z'*12001,hub_wide=True)
+  with self.assertRaisesRegex(ValueError,'not found'): store.memory_delete('','missing-'+tag(),hub_wide=True)
+ def test_delete_catalog_and_project_deletion(self):
+  p=store.create_project('Mem del '+tag())['id']; n='keep-'+tag()
+  store.memory_save(p,'gone','soon'); store.memory_save('',n,'stays',hub_wide=True)
+  cat=store.memory_catalog()
+  self.assertIn((n,True,''),[(r['name'],r['hub_wide'],r['project_id']) for r in cat])
+  self.assertTrue(any(r['project_id']==p and r['project_name'].startswith('Mem del') for r in cat))
+  store.project_delete(p,confirm=p)
+  self.assertFalse(any(r['project_id']==p for r in store.memory_catalog()))  # project memories go with the project
+  self.assertIn(n,[r['name'] for r in store.memory_search('',n)])  # hub-wide ones stay
+  store.memory_delete('',n,hub_wide=True); self.assertEqual(store.memory_search('',n),[])
+ def test_permissions(self):
+  p=store.create_project('Mem perm '+tag())['id']
+  hub={'project_id':'','name':'n','body':'b','hub_wide':True}; proj={'project_id':p,'name':'n','body':'b'}
+  plain=store.tokens_create('mem plain '+tag())['id']
+  for op in store.MEMORY_OPS: store.authorize(plain,op,hub)  # default keys may publish
+  reader=store.tokens_create('mem reader '+tag())['id']; store.key_policy(reader,True,True)
+  nopub=store.tokens_create('mem nopub '+tag())['id']; store.key_policy(nopub,False,False)
+  limited=store.tokens_create('mem limited '+tag())['id']; store.device_restrict(limited,True); store.access_grant(p,limited,True)
+  for key in (reader,nopub,limited):
+   for op in store.MEMORY_OPS:
+    with self.subTest(key=key,op=op), self.assertRaises(store.Forbidden): store.authorize(key,op,hub)
+  store.authorize(nopub,'memory_save',proj)  # without publishing, project memories still work
+  store.authorize(limited,'memory_save',proj); store.authorize(limited,'memory_search',{'project_id':p})
+  store.memory_save('','shared-'+tag(),'visible',hub_wide=True)
+  rows=store.scoped(limited,'memory_search',store.memory_search(p)); self.assertTrue(any(r['hub_wide'] for r in rows))  # a restricted key still reads hub-wide
+  with self.assertRaises(store.Forbidden): store.authorize(reader,'memory_save',proj)
+  store.authorize(reader,'memory_search',{'project_id':p})
+  store.project_protect(p,True)
+  try:
+   with self.assertRaises(store.Forbidden): store.authorize(plain,'memory_delete',{'project_id':p,'name':'n'})  # protected project: delete is a write
+   store.authorize(plain,'memory_save',hub)  # protection of one project does not touch hub-wide memories
+  finally: store.project_protect(p,False)
+class MemoryServerTests(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  from starlette.testclient import TestClient
+  import server
+  cls.http=TestClient(server.app); cls.key=store.tokens_create('mem-site '+tag()); cls.h={'Authorization':'Bearer '+cls.key['token']}
+  cls.web_post={'Authorization':'Bearer web-secret','X-AI-Request':'1','Origin':'https://hub.test'}
+ def rpc(self,headers,op,**args): return self.http.post('/api/rpc',json={'op':op,'args':args},headers=headers)
+ def test_rpc_author_catalog_and_admin_only(self):
+  n='rpc-mem-'+tag()
+  r=self.rpc(self.h,'memory_save',project_id='',name=n,body='hello',hub_wide=True,author='forged'); self.assertEqual(r.status_code,200,r.text)
+  row=self.rpc(self.h,'memory_search',query=n).json()[0]; self.assertEqual((row['author'],row['hub_wide']),(self.key['label'],True))  # the key, not the caller
+  self.assertEqual(self.rpc(self.h,'memory_catalog').status_code,400)  # admin-only
+  cat=self.http.post('/api/rpc',json={'op':'memory_catalog','args':{}},headers=self.web_post); self.assertEqual(cat.status_code,200)
+  self.assertIn(n,[m['name'] for m in cat.json()])
+  self.assertFalse(any(a['operation']=='memory_catalog' for a in store.audit_list()))  # viewing the tab is not an audited change
+  r=self.http.post('/api/rpc',json={'op':'memory_save','args':{'project_id':'','name':n,'body':'edited','hub_wide':True}},headers=self.web_post); self.assertEqual(r.status_code,200,r.text)
+  self.assertEqual(self.rpc(self.h,'memory_search',query=n).json()[0]['author'],'web')
+  self.assertEqual(self.rpc(self.h,'memory_save',project_id='',name='x',body='y').status_code,400)  # scope must be explicit
+  self.assertEqual(self.rpc(self.h,'memory_delete',project_id='',name=n,hub_wide=True).status_code,200)
+  self.assertEqual(self.rpc(self.h,'memory_search',query=n).json(),[])
+ def test_no_publish_key_refused_over_http(self):
+  k=store.tokens_create('mem-nopub '+tag()); store.key_policy(k['id'],False,False); h={'Authorization':'Bearer '+k['token']}
+  self.assertEqual(self.rpc(h,'memory_save',project_id='',name='x',body='y',hub_wide=True).status_code,403)
+class MemoryMcpTests:
+ """Memory tools over the real /mcp endpoint (mixed into EndToEnd like SkillMcpTests)."""
+ def test_mcp_memory_tools(self):
+  key=store.tokens_create('mem-mcp '+tag()); h=self.mcp_headers(key['token'])
+  tools=self.mcp(h,'tools/list').json()['result']['tools']; names={t['name'] for t in tools}
+  self.assertTrue({'memory_save','memory_search','memory_delete'}<=names); self.assertNotIn('memory_catalog',names)
+  schema=[t for t in tools if t['name']=='memory_save'][0]['inputSchema']['properties']
+  self.assertIn('hub_wide',schema); self.assertNotIn('author',schema)  # the author cannot be set by the caller
+  n='mcp-mem-'+tag()
+  self.assertFalse(self.call(h,'memory_save',project_id='',name=n,body='over mcp',hub_wide=True).get('isError'))
+  found=json.dumps(self.call(h,'memory_search',project_id='',query=n)); self.assertIn('over mcp',found); self.assertIn(key['label'],found)
+  self.assertTrue(self.call(h,'memory_save',project_id='',name=n,body='x').get('isError'))  # no silent hub-wide write
+  self.assertFalse(self.call(h,'memory_delete',project_id='',name=n,hub_wide=True).get('isError'))
+  r=self.mcp(h,'initialize',{'protocolVersion':'2025-03-26','capabilities':{},'clientInfo':{'name':'t','version':'1'}}); self.assertIn('hub_wide',r.json()['result']['instructions'])
+for _n,_f in list(vars(MemoryMcpTests).items()):
+ if callable(_f) and not _n.startswith('__'): setattr(EndToEnd,_n,_f)
+
+# ---- File sizes and storage totals (1.12.0) -----------------------------------------------------------------------------------------------
+class FileStorageTests(unittest.TestCase):
+ def test_file_sizes_per_revision_and_parts(self):
+  p=store.create_project('Sizes '+tag())['id']; store.project_limit(p); self.addCleanup(store.project_limit,p,False)
+  store.checkpoint(p,0,'one',files={'a.txt':encoded('hello'),'img/x.png':base64.b64encode(bytes([0x89])+b'PNG'+bytes(95)).decode()})
+  data=os.urandom(3000); h=sha(data)
+  for seq in range(3): store.blob_part_put(h,seq,3,data[seq*1000:(seq+1)*1000])
+  store.blob_finish(None,h)
+  store.checkpoint(p,1,'two',files={'a.txt':encoded('hello world')},hashes={'big.bin':h})
+  self.assertEqual(store.file_sizes(p,1),{'revision':1,'sizes':{'a.txt':5,'img/x.png':99},'parts_only':[]})
+  latest=store.file_sizes(p)
+  self.assertEqual((latest['revision'],latest['sizes']['a.txt'],latest['sizes']['big.bin']),(2,11,3000))
+  self.assertEqual(latest['parts_only'],['big.bin'])  # read_file cannot return it: the portal offers a download instead
+  with self.assertRaises(ValueError): store.file_sizes(p,9)
+ def test_hub_status_counts_file_storage(self):
+  before=store.hub_status()
+  for k in ('file_bytes','file_bytes_latest','files_latest','upload_bytes'): self.assertIsInstance(before[k],int)
+  p=store.create_project('Storage '+tag())['id']; store.project_limit(p); self.addCleanup(store.project_limit,p,False)
+  body=os.urandom(4000); store.checkpoint(p,0,'one',files={'f.bin':base64.b64encode(body).decode()})
+  mid=store.hub_status()
+  self.assertEqual(mid['file_bytes']-before['file_bytes'],4000); self.assertEqual(mid['blobs']-before['blobs'],1)
+  self.assertEqual(mid['file_bytes_latest']-before['file_bytes_latest'],4000); self.assertEqual(mid['files_latest']-before['files_latest'],1)
+  store.checkpoint(p,1,'two',files={'f.bin':encoded('small')})  # the old version stays stored, the latest revisions shrink
+  after=store.hub_status()
+  self.assertEqual(after['file_bytes']-mid['file_bytes'],5); self.assertEqual(after['file_bytes_latest']-mid['file_bytes_latest'],5-4000)
+  data=os.urandom(2500); h=sha(data)
+  store.blob_part_put(h,0,2,data[:1250])  # an unfinished upload counts separately
+  self.assertEqual(store.hub_status()['upload_bytes']-after['upload_bytes'],1250)
+  store.blob_part_put(h,1,2,data[1250:]); store.blob_finish(None,h)
+  done=store.hub_status()
+  self.assertEqual((done['file_bytes']-after['file_bytes'],done['blobs']-after['blobs'],done['upload_bytes']-after['upload_bytes']),(2500,1,0))  # parts files count
+ def test_file_sizes_access(self):
+  p=store.create_project('Sizes access '+tag())['id']; other=store.create_project('Sizes other '+tag())['id']
+  reader=store.tokens_create('sizes reader '+tag())['id']; store.key_policy(reader,True,True); store.authorize(reader,'file_sizes',{'project_id':p}); store.authorize(reader,'search_files',{})  # READ_OPS is one space-separated string: a missing space once merged two names
+  limited=store.tokens_create('sizes limited '+tag())['id']; store.device_restrict(limited,True); store.access_grant(p,limited,True)
+  store.authorize(limited,'file_sizes',{'project_id':p})
+  with self.assertRaises(store.Forbidden): store.authorize(limited,'file_sizes',{'project_id':other})
+class FileStorageServerTests(unittest.TestCase):
+ def test_file_sizes_over_http_and_status(self):
+  from starlette.testclient import TestClient
+  import server
+  http=TestClient(server.app); h={'Authorization':'Bearer '+store.tokens_create('sizes http '+tag())['token']}
+  p=store.create_project('Sizes http '+tag())['id']; store.checkpoint(p,0,'one',files={'doc.md':encoded('# hi')})
+  r=http.post('/api/rpc',json={'op':'file_sizes','args':{'project_id':p}},headers=h); self.assertEqual(r.status_code,200,r.text); self.assertEqual(r.json()['sizes'],{'doc.md':4})
+  s=http.post('/api/rpc',json={'op':'hub_status','args':{}},headers=h).json(); self.assertEqual(s['version'],server.VERSION); self.assertGreaterEqual(s['file_bytes'],4)
+
+import shutil as _shutil
+@unittest.skipUnless(_shutil.which('node'), 'node is not installed')
+class PortalSyntaxTests(unittest.TestCase):
+ def test_highlighter_languages_roundtrip_and_speed(self):
+  import subprocess
+  root=Path(__file__).resolve().parent
+  r=subprocess.run(['node',str(root/'portal_tests'/'syntax_test.js'),str(root/'static'/'app.js')],capture_output=True,text=True,timeout=120)
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+
+class PortalLayoutTests(unittest.TestCase):
+ """Every portal view in headless Chromium (portal_tests/layout_check.py). Skipped where Playwright or a Chromium is missing, or with AIHUB_SKIP_LAYOUT=1."""
+ def test_portal_views_have_no_layout_problems(self):
+  import subprocess
+  if os.environ.get('AIHUB_SKIP_LAYOUT')=='1': self.skipTest('AIHUB_SKIP_LAYOUT=1')
+  root=Path(__file__).resolve().parent
+  r=subprocess.run([sys.executable,str(root/'portal_tests'/'layout_check.py')],capture_output=True,text=True,timeout=900)
+  if r.returncode==2: self.skipTest(r.stdout.strip())
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux client deployment checks')
 class LinuxClientTests(unittest.TestCase):

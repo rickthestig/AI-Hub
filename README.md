@@ -1,6 +1,6 @@
-# AI Workspace Hub
+# AI Workspace Hub — standalone release 2.1.0
 
-A self-hosted workspace for project files, checkpoints, handoffs and reusable agent skills across Codex, Claude Code and OpenCode. This release includes the Hub 1.7.0 server, browser portal, Python clients, MCP tools and Docker setup.
+A self-hosted workspace for project files, checkpoints, handoffs and reusable agent skills across Codex, Claude Code and OpenCode. This standalone package release includes the Hub 1.14.0 server and aihub-1.11 clients from source revision 69, together with the browser portal, MCP tools and Docker setup.
 
 ## Features
 
@@ -17,7 +17,29 @@ A self-hosted workspace for project files, checkpoints, handoffs and reusable ag
 - **Agent integrations:** MCP tools, backup hooks, Claude usage-limit switching and optional home-device automation. Home-device commands run only when configured locally.
 - **Portal operations:** dark/light appearance, responsive project views, computer/client grouping, handoff history, access controls and server health/storage information.
 
-## New in 1.7.0
+## New in standalone 2.1.0
+
+- **File previews and sizes:** inspect text, code and supported images from the Files tab or search results. Search matches are highlighted; large, multipart and unsupported files provide download links. Status separates stored file versions, latest files and unfinished uploads.
+- **Expanded syntax highlighting:** Python, JavaScript/TypeScript, JSON, CSS, HTML/XML/SVG, PowerShell and Bash, with extension/shebang detection and dark/light colours. Preview text is rendered as text nodes.
+- **Update computers from the portal:** Connect devices can queue client updates for eligible enrolled clients, optionally including the Agent Kit. Version indicators show clients behind the server. A running compatible receiver is required; local `remote_update: false` refuses these requests.
+- **Agent Kit updates:** `python aihub.py update` also refreshes the local Kit, preserving local edits by refusing conflicting pulls. `--no-kit`, `--kit-only` and `--check` let you control the update. Agent folders are remembered automatically. Background auto-update remains client-only unless a queued update explicitly includes the Kit.
+- **Browser regression checks:** bundled `portal_tests/layout_check.py` checks 40 desktop/mobile and dark/light views; `portal_tests/syntax_test.js` tests language tokenization. The layout check needs Playwright and Chromium, separate from the server runtime.
+
+## Included since standalone 2.0.0
+
+The package version is separate from the upstream server and client versions. The 2.0.0 baseline gathered all changes since the previous 1.7.0 package.
+
+- **Shared memories:** save and search project facts and hub-wide preferences through MCP. The portal Memories tab supports browsing, scope filtering, adding, editing and deleting memories. The built-in Agent Kit includes memory workflow rules and the Windows Claude memory-folder fix.
+- **File-content search:** SQLite full-text search indexes current UTF-8 files up to 512 KiB. Checkpoints, restores and deletions keep the index current.
+- **Large resumable uploads:** projects explicitly exempted from file-size limits can upload large files in 32 MiB parts with aihub-1.9, resume missing parts after interruption, and verify the complete file hash. Downloads, revision ZIPs and storage reclamation support multipart files. Disk-space safeguards reject uploads that cannot fit.
+- **Key permissions and activity:** administrators can set read-only access, skill-publishing permission and optional UTC expiry, and inspect recent successful administrative operations. Read-only clients can enroll and receive work while remaining unable to modify projects.
+- **Optional retention:** enable per-project pruning to retain the latest 30 checkpoints plus one per older UTC week. Retention is off until configured.
+- **Portal improvements:** download a selected revision as a ZIP, view basic code highlighting and reported agent usage/reset estimates. The flat mint theme is restored; search controls and mobile layouts are corrected and redundant panels removed.
+- **Handoff fixes:** switch-back prompts are suppressed when the original agent has already resumed. Handoff webhook events supplement existing feedback and alerts. Every client key that should receive targeted handoffs needs its own running receiver using that key's configuration.
+- **Optional Git mirror:** `deploy/git_mirror.py` mirrors retained checkpoints, including multipart files, to a dedicated private bare repository. No destination, credentials or schedule are preconfigured; inspect its command-line help and source before enabling it.
+- **Portability fixes:** corrected quoted Windows commands and UTF-8 handling, upload size errors, temporary upload cleanup and stale project/key records.
+
+## Included operational features
 
 - **Verified database backups:** the server takes scheduled SQLite backups and checks their integrity and project/checkpoint contents. Status shows the latest backup and offers Back up now. Defaults: every 24 hours, seven copies, stored under `/data/backups`. These copies share the database's disk; use a separately mounted backup location for protection against disk loss. `AI_BACKUP_HOURS=0` disables scheduling; `AI_BACKUP_KEEP` controls retention.
 - **Operational alerts:** low disk space, failed/overdue backups, failed device tasks and silent home clients appear in the portal. Receivers show alerts and hub-down/back notices. An optional HTTPS webhook uses `AI_ALERT_WEBHOOK`.
@@ -26,7 +48,7 @@ A self-hosted workspace for project files, checkpoints, handoffs and reusable ag
 - **Optional unattended handoffs:** `python aihub.py headless on` enables non-interactive runs for the current project on this receiver. The sender sees running/done/failed reports. This is a local opt-in that permits agent file edits; the receiver and an appropriate CLI must be installed. Use `off` to disable it. Verify the CLI command on the receiving computer before relying on unattended execution.
 - **Overflow routing:** configure `modelswitch.py overflow --to COMPUTER` to hand off when all local fallback agents run out of usage. The receiving computer selects its own models with `modelswitch.py handoff-model`. Configuration is optional; no overflow target or unattended project is enabled by this package.
 
-Expired handoffs retain their expired status when replaced. Sent history includes timestamps and clear receiver feedback. The expanded tests cover access restrictions, reminders, update validation, merging and unattended execution. Native unattended agent commands still require validation on each target computer.
+Expired handoffs retain their expired status when replaced. Sent history includes timestamps and clear receiver feedback. The expanded tests cover access restrictions, reminders, update validation, merging and unattended execution. Native unattended agent commands still require validation on each target computer. Check the installed CLI help: some Codex versions use `exec --approve-for-me` instead of the bundled `--full-auto` default. Set the supported command in local `switch.json` under `agents.codex.headless`, preserving `{prompt}`, and enable unattended mode only for the intended project.
 
 ## Start the server
 
@@ -92,8 +114,8 @@ docker compose run --rm --no-deps --entrypoint python hub -B -m unittest discove
 docker compose run --rm --no-deps --entrypoint python hub -B -m unittest test_builtin_seed
 ```
 
-The Linux server suite also runs client regression tests. GitHub Actions includes the server, seed and client checks. `deploy/smoke.py` exercises a running standalone instance, including its built-in projects and Agent Kit installation; it requires host Python and creates test records in that instance.
+The Linux server suite also runs client regression tests. GitHub Actions includes the server, seed and client checks. `portal_tests/layout_check.py` runs with the server requirements, Playwright and Chromium installed; run `node portal_tests/syntax_test.js static/app.js` for tokenizer coverage. `deploy/smoke.py` exercises a running standalone instance, including its built-in projects and Agent Kit installation; it requires host Python and creates test records in that instance.
 
-Project limits include 20 MiB per file, 50 MiB per client snapshot and 5,000 files. Unrestricted keys have broad access unless project protection or key restrictions are configured. Shared skill publishing remains available to device clients. No native Git server, quota enforcement or automatic off-machine backup is included. Non-overlapping text merging is supported; unresolved conflicts require manual edits. Native desktop behavior needs verification on each receiving computer.
+Default project limits are 20 MiB per file, 50 MiB per client snapshot and 5,000 files. Administrators can exempt individual projects from the file and snapshot size limits; the file-count limit remains. Unrestricted keys have broad access unless project protection or key restrictions are configured. Skill publishing follows key permissions. No native Git server, disk quota enforcement or automatic off-machine backup is included. Non-overlapping text merging is supported; unresolved conflicts require manual edits. Native desktop behavior needs verification on each receiving computer.
 
 No open-source license is granted yet; see `NOTICE.md`. Third-party dependencies retain their own licenses.

@@ -366,6 +366,166 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'hub unreachable'): aihub.update()
 
 
+class UpdateKitTests(unittest.TestCase):
+    """update_kit() pulls the Agent Kit project and runs its installer. Home, config and the kit folder all point into a temporary folder."""
+    KIT = {'id': 'builtin-ai-hub-agent-kit', 'name': 'AI Hub Agent Kit', 'revision': 16, 'archived': False}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name).resolve()
+        self.kit_home = self.home / 'ai-hub-agent-kit'
+        self.out = io.StringIO()
+        self.pulled = []
+        def fake_pull(root):
+            self.pulled.append(root)
+            (root / 'install_kit.py').write_text('print(1)\n')
+            state = aihub.load(root / '.aihub' / 'state.json'); state['revision'] = self.KIT['revision']; aihub.save(root / '.aihub' / 'state.json', state)
+        started = []
+        for p in (patch.object(aihub.Path, 'home', return_value=self.home),
+                  patch.object(aihub, 'KIT_HOME', self.kit_home),
+                  patch.object(aihub, 'CONFIG', self.home / 'cfg' / 'config.json'),
+                  patch.object(aihub, 'AGENT_CONFIG', self.home / 'cfg' / 'agent.json'),
+                  patch.object(aihub, 'pull', side_effect=fake_pull),
+                  patch.object(aihub.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'write /x/CLAUDE.md\nskip codex (not detected)\n', ''))):
+            started.append(p.start()); self.addCleanup(p.stop)
+        self.pull_mock, self.run_mock = started[-2], started[-1]
+        redirect = contextlib.redirect_stdout(self.out); redirect.__enter__(); self.addCleanup(redirect.__exit__, None, None, None)
+
+    def projects(self, **kit):
+        return patch.object(aihub, 'api', return_value=[{'id': 'other-1', 'name': 'Other', 'revision': 3}, dict(self.KIT, **kit)])
+
+    def enrol(self, folder, revision):
+        aihub.save(folder / '.aihub' / 'state.json', {'project': self.KIT['id'], 'revision': revision, 'manifest': {}})
+
+    def test_first_run_downloads_into_home_installs_from_home_and_remembers_the_folder(self):
+        with self.projects():
+            self.assertTrue(aihub.update_kit())
+        self.assertEqual(self.pulled, [self.kit_home])
+        cmd, kw = self.run_mock.call_args.args[0], self.run_mock.call_args.kwargs
+        self.assertEqual(cmd[1:], [str(self.kit_home / 'install_kit.py')])  # no --aihub: hooks are left alone
+        self.assertEqual(kw['cwd'], str(self.home))
+        self.assertEqual(aihub.load(self.home / 'cfg' / 'projects.json'), {self.KIT['id']: str(self.kit_home)})
+        self.assertIn('Agent Kit installed: /x/CLAUDE.md', self.out.getvalue())
+
+    def test_existing_folder_under_projects_is_found_and_updated(self):
+        folder = self.home / 'Projects' / 'ai-hub-agent-kit'; self.enrol(folder, 9)
+        with self.projects():
+            self.assertTrue(aihub.update_kit())
+        self.assertEqual(self.pulled, [folder])
+        self.assertFalse(self.kit_home.exists())
+
+    def test_up_to_date_does_nothing(self):
+        self.enrol(self.kit_home, 16)
+        with self.projects():
+            self.assertFalse(aihub.update_kit())
+        self.pull_mock.assert_not_called(); self.run_mock.assert_not_called()
+        self.assertIn('up to date (revision 16', self.out.getvalue())
+
+    def test_check_reports_without_changing_anything(self):
+        with self.projects():
+            self.assertTrue(aihub.update_kit(check=True))
+        self.pull_mock.assert_not_called(); self.run_mock.assert_not_called()
+        self.assertFalse(self.kit_home.exists())
+        self.assertIn('revision 0 -> 16', self.out.getvalue())
+
+    def test_local_edits_stop_the_update_and_the_installer(self):
+        self.enrol(self.kit_home, 9)
+        self.pull_mock.side_effect = RuntimeError('Local edits would be overwritten: rules/ai-hub-rules.md')
+        with self.projects():
+            self.assertFalse(aihub.update_kit())
+        self.run_mock.assert_not_called()
+        self.assertIn('not updated (Local edits', self.out.getvalue())
+
+    def test_unrelated_folder_in_the_way_is_left_alone(self):
+        self.kit_home.mkdir(); (self.kit_home / 'mine.txt').write_text('x')
+        with self.projects():
+            self.assertFalse(aihub.update_kit())
+        self.pull_mock.assert_not_called(); self.run_mock.assert_not_called()
+        self.assertFalse((self.kit_home / '.aihub').exists())
+
+    def test_missing_or_archived_kit_is_reported(self):
+        with self.projects(archived=True):
+            self.assertFalse(aihub.update_kit())
+        self.assertIn('not on this hub', self.out.getvalue())
+
+    def test_failed_installer_is_reported(self):
+        self.run_mock.return_value = subprocess.CompletedProcess([], 1, '', 'Traceback: boom')
+        with self.projects():
+            self.assertTrue(aihub.update_kit())
+        self.assertIn('installer failed (exit 1)', self.out.getvalue())
+        self.assertIn('boom', self.out.getvalue())
+
+
+class UpdateTaskTests(unittest.TestCase):
+    """An 'update' task from the portal: client update, optional Agent Kit step in the new program, restart flag, local opt-out."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        p = patch.object(aihub, 'CONFIG', Path(self.tmp.name) / 'config.json'); p.start(); self.addCleanup(p.stop)
+
+    def task(self, name=''):
+        return {'id': 't1', 'kind': 'update', 'name': name, 'project': '', 'revision': None}
+
+    def test_client_only_sets_restart_when_replaced(self):
+        task = self.task()
+        with patch.object(aihub, 'update', side_effect=lambda restart: print('Updated to aihub-9.9') or True) as up, \
+             patch.object(aihub.subprocess, 'run') as run:
+            self.assertEqual(aihub.handle_task(task, {'projects': {}}), ('done', 'Updated to aihub-9.9'))
+        up.assert_called_once_with(restart=False); run.assert_not_called()
+        self.assertTrue(task['restart'])
+
+    def test_kit_step_runs_in_the_new_program_and_up_to_date_needs_no_restart(self):
+        task = self.task('kit')
+        done = subprocess.CompletedProcess([], 0, 'Agent Kit is up to date (revision 16)\n', '')
+        with patch.object(aihub, 'update', return_value=False), patch.object(aihub.subprocess, 'run', return_value=done) as run:
+            status, output = aihub.handle_task(task, {'projects': {}})
+        self.assertEqual(status, 'done'); self.assertIn('Agent Kit is up to date', output)
+        self.assertEqual(run.call_args.args[0][1:], [str(Path(aihub.__file__).resolve()), '--config', str(aihub.CONFIG), 'update', '--kit-only'])
+        self.assertFalse(task['restart'])
+
+    def test_failed_kit_step_fails_the_task(self):
+        with patch.object(aihub, 'update', return_value=False), \
+             patch.object(aihub.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'boom')):
+            self.assertEqual(aihub.handle_task(self.task('kit'), {'projects': {}})[0], 'failed')
+
+    def test_computer_can_refuse_remote_updates(self):
+        with patch.object(aihub, 'update') as up:
+            status, output = aihub.handle_task(self.task('kit'), {'projects': {}, 'remote_update': False})
+        self.assertEqual(status, 'skipped'); self.assertIn('remote_update', output); up.assert_not_called()
+
+
+class RememberFolderTests(unittest.TestCase):
+    """remember_folder() keeps projects.json pointing at the folder each project was last used in."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        p = patch.object(aihub, 'CONFIG', self.base / 'cfg' / 'config.json'); p.start(); self.addCleanup(p.stop)
+        self.known = self.base / 'cfg' / 'projects.json'
+
+    def folder(self, name, project):
+        root = self.base / name; aihub.save(root / '.aihub' / 'state.json', {'project': project, 'revision': 1, 'manifest': {}}); return root
+
+    def test_records_and_moves_with_the_last_folder_used(self):
+        a, b, c = self.folder('a', 'p1'), self.folder('b', 'p1'), self.folder('c', 'p2')
+        aihub.remember_folder(a); aihub.remember_folder(c)
+        self.assertEqual(aihub.load(self.known), {'p1': str(a), 'p2': str(c)})
+        aihub.remember_folder(b)
+        self.assertEqual(aihub.load(self.known), {'p1': str(b), 'p2': str(c)})
+
+    def test_never_fails_the_command(self):
+        aihub.remember_folder(self.base / 'not-enrolled')  # no state.json
+        self.assertFalse(self.known.exists())
+        self.known.parent.mkdir(parents=True); self.known.write_text('not json')
+        aihub.remember_folder(self.folder('a', 'p1'))  # unreadable registry: left alone, no exception
+        self.assertEqual(self.known.read_text(), 'not json')
+
+    def test_hook_remembers_the_folder_it_runs_in(self):
+        root = self.folder('proj', 'p9')
+        aihub.hook('claude-prompt', {'cwd': str(root), 'prompt': 'hi'})
+        self.assertEqual(aihub.load(self.known), {'p9': str(root)})
+
+
 class ReportTests(unittest.TestCase):
     def receive(self, answer=None, pickup=None, ask=True):
         """Run receive_handoff with everything faked; the (state, detail) reports sent to the hub are kept in self.reports."""

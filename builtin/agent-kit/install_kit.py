@@ -31,10 +31,16 @@ def copy_tree(src: Path, dst: Path, remove=False):
 
 def memory_dir(arg):
     if arg: return Path(arg)
-    slug = str(Path.cwd()).replace('/', '-')
+    # Claude Code names a project's folder after its path with every character other than a letter or digit turned into '-'
+    # (C:\Users\me\x -> C--Users-me-x, /home/me/.x -> -home-me--x). Replacing only '/' left a Windows path absolute,
+    # so the memory files landed inside the kit folder itself.
+    slug = re.sub(r'[^A-Za-z0-9]', '-', str(Path.cwd()))
     return HOME / '.claude' / 'projects' / slug / 'memory'
 
 def install_memory(mdir: Path, remove=False):
+    target = mdir.resolve()
+    if not remove and (target == HERE or HERE in target.parents):
+        raise SystemExit(f'Refusing to write Claude memory files into the kit folder ({mdir}); pass --memory-dir')
     index = mdir / 'MEMORY.md'
     lines = index.read_text(encoding='utf-8').splitlines() if index.exists() else []
     for f in sorted((HERE / 'claude' / 'memory').glob('*.md')):

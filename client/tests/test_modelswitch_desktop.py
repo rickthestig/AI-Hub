@@ -36,7 +36,7 @@ class DesktopTests(unittest.TestCase):
             query = parse_qs(parsed.query)
             self.assertEqual(query['path'], [str(self.root)])
             files = list((self.root / 'state').rglob('handoff-prompt.txt'))
-            self.assertEqual(files[0].read_text(), prompt + '\n')
+            self.assertEqual(files[0].read_text(encoding='utf-8'), prompt + '\n')
             self.assertIn(str(files[0]), query['prompt'][0])
             self.assertLess(len(argv[1]), 2000)
 

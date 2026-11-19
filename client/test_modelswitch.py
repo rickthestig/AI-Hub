@@ -259,6 +259,25 @@ class SwitchBack(Base):
         ms.main(['back-wait', '--key', key])
         self.assertEqual(self.windows, [])
 
+    def test_waiter_does_not_ask_when_the_agent_already_continued_by_itself(self):
+        self.chain('codex')
+        transcript = self.home / 'session.jsonl'; transcript.write_text('{}\n', encoding='utf-8')
+        self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'transcript_path': str(transcript)})
+        state = aihub.load(ms.STATE_FILE); key = next(iter(state))
+        self.assertEqual(state[key]['origin']['transcript'], str(transcript))
+        self.windows.clear()
+        # The limit reset and the app resumed its own conversation: its transcript was written around the reset time.
+        state[key]['origin']['back_at'] = time.time() - 1; aihub.save(ms.STATE_FILE, state)
+        ms.main(['back-wait', '--key', key])
+        self.assertEqual(self.windows, [])                              # no "switch back?" window
+        self.assertNotIn('origin', aihub.load(ms.STATE_FILE)[key])      # and nothing left to switch back to
+        # A transcript that has been quiet since the limit hit still gets the question.
+        self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'transcript_path': str(transcript)})
+        state = aihub.load(ms.STATE_FILE); os.utime(transcript, (1000, 1000))
+        state[key]['origin']['back_at'] = time.time() - 1; aihub.save(ms.STATE_FILE, state); self.windows.clear()
+        ms.main(['back-wait', '--key', key])
+        self.assertEqual(self.windows[0][2:], ['back', '--dir', str(self.project)])
+
     def test_back_saves_the_stand_in_work_and_reopens_the_same_conversation(self):
         self.chain('codex')
         self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'session_id': 's1'})

@@ -701,6 +701,11 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
                            'next': entry, 'command': argv, 'already_tried': tried, 'overflow_to': overflow.get('to') if send_on else None,
                            'would_push': enrolled, 'new_window': new_window, 'launch_mode': conf['launch_mode']}, indent=2)
 
+    if enrolled and exhausted and (reason=='rate_limit' or reason.endswith('% left')):
+        resets = now + back_hours * 3600 if back_hours is not None else parse_reset(f'{details} {last_message}', now)
+        with contextlib.suppress(RuntimeError, OSError):
+            aihub.api('usage_report', agent=exhausted, resets=resets, _retries=False, _timeout=2)
+
     if send_on:
         mark_context(root, info)
         ok, info['backup'] = backup(root, info)
@@ -733,7 +738,7 @@ def switch(cwd, exhausted, reason, last_message='', transcript='', session='', n
     if not origin and exhausted and (new_window or back_hours is not None):
         back_at = (now + back_hours * 3600) if back_hours is not None else (
             parse_reset(f'{details}\n{last_message}', now) or now + float(conf['back_after_hours']) * 3600)
-        origin = {'agent': exhausted, 'session': session, 'back_at': back_at, 'since': now,
+        origin = {'agent': exhausted, 'session': session, 'back_at': back_at, 'since': now, 'transcript': str(transcript or ''),
                   'revision': aihub.load(root / '.aihub' / 'state.json')['revision'] if enrolled else None}
     if origin:
         state[key]['origin'] = origin
@@ -808,6 +813,20 @@ def cmd_back_wait(args):
         time.sleep(min(wait, 60))  # short naps: a changed or cancelled plan is noticed, and suspend does not overshoot by hours
     conf = load_config()
     name = registry(conf).get(origin['agent'], {}).get('name', origin['agent'])
+    # Some apps (the Claude desktop app) continue their own conversation by themselves once the limit resets. Its transcript then shows fresh
+    # activity around the reset time: the agent is already back, so asking "switch back?" would only invite a second copy of it.
+    try:
+        resumed = bool(origin.get('transcript')) and os.path.getmtime(origin['transcript']) >= origin['back_at'] - 300
+    except OSError:
+        resumed = False
+    if resumed:
+        state = load_state()
+        if (state.get(args.key) or {}).get('origin'):
+            state[args.key].pop('origin'); state[args.key]['tried'] = []; state[args.key]['at'] = 0
+            aihub.save(STATE_FILE, state)
+        notify('AI Hub: model switch', f"{name} continued by itself in {Path(record['root']).name} after its limit reset. "
+               'No switch back is needed; close the stand-in agent if it is still open there.')
+        return
     inner = [sys.executable, str(Path(__file__).resolve()), 'back', '--dir', record['root']]
     opened = bool(conf.get('auto_back')) and spawn_window(conf, record['root'], inner)
     notify('AI Hub: switch back?', f"{name} should be available again for {Path(record['root']).name}. "
