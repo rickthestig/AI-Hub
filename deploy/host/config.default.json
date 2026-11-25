@@ -1,0 +1,13 @@
+{
+  "_about": "Defaults for host.py (the hub without Docker). Copy any key you want to change into config.json next to this file; it is merged over these.",
+  "host": "127.0.0.1",
+  "port": 8790,
+  "origin": "",
+  "_origin": "Address people type in the browser. Empty = http://localhost:<port>. Set it when the hub is reached by another name, e.g. https://hub.example.com (put your own HTTPS proxy in front).",
+  "data_dir": "~/.ai-hub/data",
+  "secrets_dir": "~/.ai-hub/secrets",
+  "backup_hours": 24,
+  "backup_keep": 7,
+  "alert_webhook": "",
+  "log_level": "warning"
+}

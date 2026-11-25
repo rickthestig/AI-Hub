@@ -24,6 +24,7 @@ services:
       AI_BACKUP_KEEP: ${AI_BACKUP_KEEP:-7}
       AI_ALERT_WEBHOOK: ${AI_ALERT_WEBHOOK:-}
       WEB_TOKEN_FILE: /secrets/web-token
+      AI_SETUP_CODE_FILE: /secrets/setup-code
       PUBLIC_ORIGIN: ${AI_HUB_ORIGIN:-http://localhost:8080}
     volumes:
       - data:/data

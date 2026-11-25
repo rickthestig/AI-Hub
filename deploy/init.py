@@ -1,6 +1,7 @@
-"""Initialize a standalone test instance; credentials persist in a private volume."""
-import base64
-import hashlib
+"""Initialize a standalone test instance; credentials persist in a private volume.
+There is no default login: the first step in the browser is creating your own sign-in, which needs the setup code made here.
+  python deploy/init.py --show-login   also print where to go and the setup code
+  python deploy/init.py --new-code     replace the setup code (it only works until your sign-in exists)"""
 import os
 from pathlib import Path
 import secrets
@@ -9,6 +10,11 @@ import subprocess
 from urllib.parse import urlsplit
 
 ROOT=Path('/secrets')
+ALPHABET='ABCDEFGHJKMNPQRSTUVWXYZ23456789'   # no 0/O or 1/I/L to confuse
+
+def new_code(path):
+    code=''.join(secrets.choice(ALPHABET) for _ in range(20))   # about 99 bits
+    path.write_text('-'.join(code[i:i+5] for i in range(0,20,5))+'\n'); path.chmod(0o444)
 
 def main():
     os.umask(0o077)
@@ -19,24 +25,19 @@ def main():
         raise SystemExit('AI_HUB_ORIGIN must be an http(s) origin with no path or credentials')
     if url.scheme=='http' and url.hostname not in ('localhost','127.0.0.1','::1'):
         raise SystemExit('Use HTTPS for non-loopback access')
-    password_file=ROOT/'admin-password'
-    if not password_file.exists(): password_file.write_text(secrets.token_urlsafe(32))
-    password=password_file.read_text().strip()
     token_file=ROOT/'web-token'
     if not token_file.exists(): token_file.write_text(secrets.token_urlsafe(48))
     token_file.chmod(0o444)
-    # Random 256-bit password; nginx supports the RFC 2307 SHA format.
-    digest=base64.b64encode(hashlib.sha1(password.encode()).digest()).decode()
-    (ROOT/'htpasswd').write_text('admin:{SHA}'+digest+'\n'); (ROOT/'htpasswd').chmod(0o444)
-    template=Path('/app/deploy/nginx.conf.template').read_text()
-    (ROOT/'nginx.conf').write_text(template.replace('__WEB_TOKEN__',token_file.read_text().strip()))
+    code_file=ROOT/'setup-code'
+    if not code_file.exists() or '--new-code' in sys.argv: new_code(code_file)
+    (ROOT/'nginx.conf').write_text(Path('/app/deploy/nginx.conf.template').read_text())
     (ROOT/'nginx.conf').chmod(0o644)
     data=Path('/data');data.mkdir(exist_ok=True);os.chown(data,1000,1000);data.chmod(0o700)
     def as_owner():
         os.setgid(1000); os.setuid(1000)
     subprocess.run([sys.executable,'/app/deploy/seed.py'],check=True,env={**os.environ,'AI_DATA':'/data'},preexec_fn=as_owner)
-    if '--show-login' in sys.argv:
-        print('Open: '+origin+'/ai/\nUsername: admin\nPassword: '+password)
-    else: print('Initialized. Show login with: docker compose run --rm init python deploy/init.py --show-login')
+    if '--show-login' in sys.argv or '--new-code' in sys.argv:
+        print('Open: '+origin+'/ai/\nCreate your sign-in there with this setup code: '+code_file.read_text().strip()+'\nThe code only works until your sign-in exists. After that, just sign in.')
+    else: print('Initialized. Show the setup code with: docker compose run --rm init python deploy/init.py --show-login')
 
 if __name__=='__main__': main()

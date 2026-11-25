@@ -1,0 +1,67 @@
+"""Listing, creating and reading projects and their files."""
+import base64, json, re, secrets, time
+from hubstore.db import connect
+from hubstore.formats import _brief, _cut, clean_path
+from hubstore.lookups import _manifest, project
+
+def list_projects():
+ """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, and one line about the latest checkpoint."""
+ with connect() as c:
+  out=[]
+  guarded={r[0] for r in c.execute('SELECT project FROM protected')}
+  unbounded={r[0] for r in c.execute('SELECT project FROM project_limits')}
+  for r in c.execute('SELECT p.*,f.archived AS flag,k.metadata AS meta FROM projects p LEFT JOIN project_flags f ON f.project=p.id LEFT JOIN checkpoints k ON k.project=p.id AND k.revision=p.revision ORDER BY p.updated DESC'):
+   meta=json.loads(r['meta']) if r['meta'] else {}
+   out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),protected=r['id'] in guarded,no_file_limit=r['id'] in unbounded,
+    last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''))))
+  return out
+def create_project(name: str, description: str=''):
+ """Create a shared project and return its identifier."""
+ if not isinstance(name,str) or not name.strip() or len(name)>120: raise ValueError('Name required (up to 120 characters)')
+ p=re.sub('[^a-z0-9]+','-',name.lower()).strip('-')[:60] or 'project'
+ p+='-'+secrets.token_hex(3)
+ with connect() as c:
+  c.execute('INSERT INTO projects VALUES(?,?,?,0,?)',(p,name,description[:10000],time.time()))
+  return project(c,p)
+def get_project(project_id: str, revision: int | None=None, history: bool=True, history_limit: int=20, full_history: bool=False):
+ """Read project state, the current (or a historical) file manifest, and the saved handoff context in `checkpoint`. `history` is a summary list: the newest
+ history_limit revisions (default 20, up to 500) with a one-line summary, model and device each. Pass full_history=true for every checkpoint's complete prompt
+ and notes (large), or history=false to skip the list. Revisions that were pruned appear with pruned=true and only their summary."""
+ with connect() as c:
+  p=project(c,project_id)
+  rev=p['revision'] if revision is None else int(revision)
+  r=c.execute('SELECT * FROM checkpoints WHERE project=? AND revision=?',(project_id,rev)).fetchone()
+  if rev and not r:
+   if c.execute('SELECT 1 FROM pruned WHERE project=? AND revision=?',(project_id,rev)).fetchone(): raise ValueError('Revision was pruned: only its summary is kept')
+   raise ValueError('Revision not found')
+  p.update(selected_revision=rev,manifest=json.loads(r['manifest']) if r else {},checkpoint=json.loads(r['metadata']) if r else {})
+  p['archived']=bool(c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone())
+  p['no_file_limit']=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
+  p['history_total']=c.execute('SELECT count(*) FROM checkpoints WHERE project=?',(project_id,)).fetchone()[0]
+  p['pruned_total']=c.execute('SELECT count(*) FROM pruned WHERE project=?',(project_id,)).fetchone()[0]
+  p['history']=[]
+  if history:
+   limit=max(1,min(int(history_limit),500))
+   for x in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT ?',(project_id,limit)):
+    meta=json.loads(x['metadata']); p['history'].append(dict(revision=x['revision'],created=x['created'],metadata=meta if full_history else _brief(meta)))
+   for x in c.execute('SELECT * FROM pruned WHERE project=? ORDER BY revision DESC LIMIT ?',(project_id,limit-len(p['history']))):
+    p['history'].append(dict(revision=x['revision'],created=x['created'],pruned=True,metadata=dict(summary=x['summary'],model=x['model'],device=x['device'],event_id='')))
+  return p
+def read_file(project_id: str,path: str,revision: int | None=None,include_text: bool=True,include_base64: bool=True):
+ """Retrieve a versioned file as text and base64 bytes. For a text file pass include_base64=false to get only `text` (half the size);
+ pass include_text=false to get only the bytes. A binary file always returns base64."""
+ with connect() as c:
+  p=project(c,project_id); path=clean_path(path)
+  rev=p['revision'] if revision is None else int(revision)
+  h=_manifest(c,project_id,rev).get(path)  # manifest only: get_project would also load the history; says so if the revision was pruned
+  if not h: raise ValueError('File not found')
+  row=c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
+  if not row: raise ValueError('This file is stored in parts and is too large to read here: pull the project with the sync client, or download it')
+  data=bytes(row[0])
+ text=None
+ if include_text:
+  try: text=data.decode('utf-8')
+  except UnicodeDecodeError: pass
+ out=dict(path=path,hash=h,size=len(data),text=text)
+ if include_base64 or text is None: out['content_base64']=base64.b64encode(data).decode()
+ return out

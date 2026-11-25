@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """AI Workspace client. Python 3.10+, standard library only."""
-import argparse, base64, contextlib, fnmatch, getpass, hashlib, http.client, io, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, urllib.error, urllib.parse
+import argparse, base64, contextlib, fnmatch, getpass, hashlib, http.client, io, json, os, platform, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, urllib.error, urllib.parse
 from pathlib import Path
 CONFIG=Path(os.environ['AIHUB_CONFIG']) if os.environ.get('AIHUB_CONFIG') else Path.home()/'.config'/'ai-hub'/'config.json'
 AGENT_CONFIG=CONFIG.with_name('agent.json')  # per-device: which local folder and commands each project may use. The hub never supplies either.
@@ -47,7 +47,7 @@ def device_info():
   info['handoff_mode']=str((handoffs or {}).get('mode','notify'))[:20]
   switch=CONFIG.with_name('switch.json'); info['launch_mode']=str((load(switch) if switch.exists() else {}).get('launch_mode','auto'))[:20]
  return info
-CLIENT='aihub-1.11'
+CLIENT='aihub-1.13'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -78,16 +78,64 @@ def enroll(agent=''):
  if r.get('update'): print(r['update'])
  return r
 UPDATE_FILES=('aihub.py','modelswitch.py')
+PACKAGE_DIR='aihubclient'  # modules of a split client; clients before aihub-1.12 ignore them, so the flat files must keep working without them
+KEEP_VERSIONS=3  # replaced versions kept under .client-versions/<version>/ for `update --rollback`
+def package_name_ok(name):
+ """A file the hub may deliver next to aihub.py: aihubclient/<...>.py with a plain relative path (no .., no absolute or odd parts)."""
+ parts=name.split('/')
+ return len(parts)>1 and parts[0]==PACKAGE_DIR and name.endswith('.py') and all(p and p not in ('.','..') and ':' not in p and chr(92) not in p for p in parts)
+def local_client_files(here):
+ """name -> SHA-256 of the client files installed next to this program (the flat files and any package modules)."""
+ found={n:sha256_file(here/n) for n in UPDATE_FILES if (here/n).exists()}
+ for f in sorted((here/PACKAGE_DIR).rglob('*.py')) if (here/PACKAGE_DIR).is_dir() else []: found[f.relative_to(here).as_posix()]=sha256_file(f)
+ return found
+def installed_version(here):
+ try: found=re.search(r"^CLIENT='([^']+)'",(here/'aihub.py').read_text(encoding='utf-8'),re.M)
+ except OSError: found=None
+ return found.group(1) if found else 'unknown'
+def save_version(here,files):
+ """Copy the files about to be replaced to .client-versions/<installed version>/ (same relative paths) and drop all but the newest KEEP_VERSIONS."""
+ root=here/'.client-versions'; dest=root/re.sub(r'[^A-Za-z0-9._-]','_',installed_version(here))
+ for name in files:
+  if (here/name).exists(): (dest/name).parent.mkdir(parents=True,exist_ok=True); shutil.copy2(here/name,dest/name)
+ if not dest.exists(): return
+ os.utime(dest)
+ for old in sorted((d for d in root.iterdir() if d.is_dir()),key=lambda d:d.stat().st_mtime,reverse=True)[KEEP_VERSIONS:]: shutil.rmtree(old,ignore_errors=True)
+def client_versions(here):
+ root=here/'.client-versions'
+ return [d.name for d in sorted(root.iterdir(),key=lambda d:d.stat().st_mtime,reverse=True) if d.is_dir()] if root.is_dir() else []
+def install_files(here,staged):
+ """Write staged {name: bytes} next to this program, each through a .new file, keeping the old one as <name>.bak."""
+ for name,data in staged.items():
+  target=here/name; target.parent.mkdir(parents=True,exist_ok=True); tmp=target.with_name(target.name+'.new'); tmp.write_bytes(data)
+  if target.exists():
+   shutil.copy2(target,target.with_name(target.name+'.bak'))
+   if os.name!='nt': tmp.chmod(target.stat().st_mode & 0o777)
+  os.replace(tmp,target)
+def rollback(version=''):
+ """Put back the files of a version saved by `update` (the newest when none is named). The replaced files are saved first, so a rollback can be undone."""
+ here=Path(__file__).resolve().parent; versions=client_versions(here)
+ if not versions: raise RuntimeError('No earlier client version is saved here')
+ version=version or versions[0]
+ if version not in versions: raise RuntimeError('Saved versions: '+', '.join(versions)+'; there is no '+version)
+ src=here/'.client-versions'/version; staged={f.relative_to(src).as_posix():f.read_bytes() for f in src.rglob('*') if f.is_file()}
+ for name,data in staged.items():
+  if name not in UPDATE_FILES and not package_name_ok(name): raise RuntimeError('Saved version holds an unexpected file: '+name)
+  try: compile(data.decode('utf-8'),name,'exec')
+  except (SyntaxError,UnicodeDecodeError) as e: raise RuntimeError(f'{name} in saved version {version} does not compile ({e}); nothing was changed') from e
+ save_version(here,list(staged)); install_files(here,staged)
+ print('Rolled back to '+version+': '+', '.join(sorted(staged))); return True
 def update(check=False,restart=True):
- """Install the client programs the hub carries next to this one. Each file is verified against the hub's SHA-256 and must compile before it
- replaces the old one, which is kept as <name>.bak. Returns True when something was (or, with check, would be) replaced.
+ """Install the client programs the hub carries next to this one (aihub.py, modelswitch.py and, once the client is split, the aihubclient/ modules).
+ Each file is verified against the hub's SHA-256 and must compile before anything is replaced; the old files are kept as <name>.bak and in
+ .client-versions/<version>/ (newest 3 versions, see `update --rollback`). Returns True when something was (or, with check, would be) replaced.
  The hub's copy comes from the hub project itself: whoever can change that project decides what runs here, so protect it in the portal."""
  here=Path(__file__).resolve().parent
- try: r=api('client_files',have={n:sha256_file(here/n) for n in UPDATE_FILES if (here/n).exists()})
+ try: r=api('client_files',have=local_client_files(here))
  except RuntimeError as e:
   if 'Unknown operation' in str(e): raise RuntimeError('This hub is older than client updates: copy client/aihub.py and client/modelswitch.py from the hub project by hand') from e
   raise
- new={n:f for n,f in r['files'].items() if n in UPDATE_FILES and 'text' in f}  # never a file name the hub made up
+ new={n:f for n,f in r['files'].items() if (n in UPDATE_FILES or package_name_ok(n)) and 'text' in f}  # never a file name the hub made up
  if not new: print('AI Hub client is up to date ('+(r.get('client') or CLIENT)+')'); return False
  if check: print('Update available ('+(r.get('client') or 'newer')+'): '+', '.join(sorted(new))+'. Run: aihub.py update'); return True
  staged={}
@@ -97,13 +145,8 @@ def update(check=False,restart=True):
   try: compile(f['text'],name,'exec')
   except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
   staged[name]=data
- for name,data in staged.items():
-  target=here/name; tmp=target.with_name(name+'.new'); tmp.write_bytes(data)
-  if target.exists():
-   shutil.copy2(target,target.with_name(name+'.bak'))
-   if os.name!='nt': tmp.chmod(target.stat().st_mode & 0o777)
-  os.replace(tmp,target)
- print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(staged))+' (previous files kept as .bak)')
+ save_version(here,list(staged)); install_files(here,staged)
+ print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(staged))+' (previous files kept as .bak and in .client-versions/; `update --rollback` restores them)')
  if restart:
   # The new code tells the hub its version and how each agent opens here; a running receiver keeps the old code until restarted.
   with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here/'aihub.py'),'--config',str(CONFIG),'enroll'],timeout=120)
@@ -243,6 +286,39 @@ def _retrying(call,label):
   except TransientError as e:
    if attempt==len(RETRY_DELAYS): raise RuntimeError(f'{label} failed after {attempt+1} attempts: {e}') from e
    log(f'{label} failed ({e}); retrying in {RETRY_DELAYS[attempt]}s ({attempt+1}/{len(RETRY_DELAYS)})'); time.sleep(RETRY_DELAYS[attempt])
+SIGNIN_WAIT=900  # longest wait for approval in the portal; the hub's codes expire sooner (10 minutes)
+def _signin_post(url,path,body):
+ """POST JSON to the hub's device sign-in endpoint (no key yet). Returns (HTTP status, JSON answer)."""
+ req=urllib.request.Request(url.rstrip('/')+'/oauth/device/'+path,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','User-Agent':USER_AGENT})
+ try:
+  with urllib.request.urlopen(req,timeout=30) as r: return r.status,json.load(r)
+ except urllib.error.HTTPError as e:
+  try: data=json.load(e)
+  except Exception: data={}
+  e.close(); return e.code,(data if isinstance(data,dict) else {})
+ except (urllib.error.URLError,socket.timeout,TimeoutError,ConnectionError,http.client.HTTPException) as e: raise TransientError('network error: '+str(e)) from e
+def device_signin(url):
+ """Device sign-in (hub 1.18): ask the hub for this computer's own key. Shows a short code to enter in the portal (Connect devices, Approve a
+ new computer), waits for the approval and returns the hub's answer {access_token, device_id, label, mode}. The key comes already bound to this
+ computer's signature. Returns None when the hub is older than device sign-in (the caller then asks for a key from the portal)."""
+ if not CONFIG.exists(): save(CONFIG,{'url':url})   # machine_id() keeps its fallback seed in this file, and the new key is bound to that seed
+ fp=fingerprint(); status,start=_signin_post(url,'code',{'info':device_info(),'fingerprint':fp})
+ if status in (401,404,405): return None
+ if status!=200 or 'device_code' not in start: raise RuntimeError('Device sign-in failed: '+str(start.get('error_description') or start.get('error') or f'HTTP {status}'))
+ print('To connect this computer, open the AI Hub portal at '+url.rstrip('/')+'/ and go to Connect devices, Approve a new computer.')
+ print('Enter this code there:\n\n    '+str(start['user_code'])+'\n')
+ print(f"The portal shows the computer asking. Approve only if it says {socket.gethostname()} ({'pc-'+fp[:12]}).")
+ print('Waiting for approval (Ctrl+C to stop)...',flush=True)
+ interval=max(1,int(start.get('interval',5))); deadline=time.time()+min(float(start.get('expires_in',600)),SIGNIN_WAIT)
+ while time.time()<deadline:
+  time.sleep(interval)
+  try: status,r=_signin_post(url,'token',{'device_code':start['device_code'],'fingerprint':fp})
+  except TransientError: continue
+  if status==200 and str(r.get('access_token','')).startswith('aih_'): return r
+  if r.get('error')=='authorization_pending': continue
+  if r.get('error')=='slow_down': interval+=5; continue
+  raise RuntimeError('Device sign-in stopped: '+str(r.get('error_description') or r.get('error') or f'HTTP {status}'))
+ raise RuntimeError('The code expired before it was approved: run setup again')
 def api(op,_retries=True,_timeout=60,**args):
  cfg=load(CONFIG); body=json.dumps({'op':op,'args':args}).encode()
  if not _retries:
@@ -979,14 +1055,15 @@ def install_agent(handoff_mode='notify'):
  unit.write_text('[Unit]\nDescription=AI Hub agent\nAfter=network-online.target\n\n[Service]\nExecStart='+shlex.join([sys.executable,str(Path(__file__).resolve()),'agent'])+'\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n',encoding='utf-8')
  print('Wrote',unit); print('Start it with: systemctl --user daemon-reload && systemctl --user enable --now aihub-agent')
 
-def main():
- global CONFIG,AGENT_CONFIG
+def build_parser():
+ """The command line: one verb and its few options (the settings themselves live in the device config files)."""
  p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',type=Path,help='device config path (never uploaded)'); sub=p.add_subparsers(dest='cmd',required=True)
- setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt'); setup.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
+ setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt'); setup.add_argument('--paste',action='store_true',help='type a key from the portal instead of approving this computer in the portal'); setup.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
  ep=sub.add_parser('enroll',help='enroll this client under its computer on the hub'); ep.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
  sub.add_parser('computers',help='list computers and their clients (handoff targets)')
  up=sub.add_parser('update',help='install the client version the hub carries (aihub.py, modelswitch.py), then pull and reinstall the Agent Kit'); up.add_argument('--check',action='store_true',help='only say whether an update is available')
  up.add_argument('--no-kit',action='store_true',help='update the client only, not the Agent Kit'); up.add_argument('--kit-only',action='store_true',help='update the Agent Kit only')
+ up.add_argument('--versions',action='store_true',help='list the client versions saved by earlier updates'); up.add_argument('--rollback',nargs='?',const='',metavar='VERSION',help='put back a saved client version (the newest when none is named)')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
  sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
@@ -998,7 +1075,10 @@ def main():
  sub.add_parser('sync',help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
  np=sub.add_parser('notice'); np.add_argument('--text',required=True)
  hp=sub.add_parser('hook'); hp.add_argument('client',choices=['claude','claude-prompt','codex','opencode']); hp.add_argument('payload',nargs='?')
- args=p.parse_args()
+ return p
+def main():
+ global CONFIG,AGENT_CONFIG
+ args=build_parser().parse_args()
  if args.config:
   CONFIG=args.config.expanduser().resolve(); AGENT_CONFIG=CONFIG.with_name('agent.json')
   os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
@@ -1017,6 +1097,8 @@ def main():
   return
  if args.cmd=='whoami': print(json.dumps({**device_info(),'computer':'pc-'+fingerprint()[:12],'enrolled':load(CONFIG).get('enrolled',0)>=ENROLL_REV},indent=2)); return
  if args.cmd=='enroll': enroll(args.agent); return
+ if args.cmd=='update' and args.versions: print('\n'.join(client_versions(Path(__file__).resolve().parent)) or 'No earlier client version is saved here'); return
+ if args.cmd=='update' and args.rollback is not None: rollback(args.rollback); return
  if args.cmd=='update':
   if not args.kit_only and update(args.check) and not args.check and not args.no_kit:
    # The client was just replaced: the kit step runs in the new program, so it follows the newest kit logic.
@@ -1034,9 +1116,15 @@ def main():
   from urllib.parse import urlsplit
   endpoint=urlsplit(args.url)
   if endpoint.username or endpoint.password or endpoint.scheme not in ('http','https') or (endpoint.scheme=='http' and endpoint.hostname not in ('localhost','127.0.0.1','::1')): raise RuntimeError('HTTPS is required except for loopback testing')
-  token=Path(args.key_file).read_text(encoding='utf-8').strip() if args.key_file else getpass.getpass('Device token from the web portal: ').strip()
+  got=None if args.key_file or args.paste else device_signin(args.url)   # no key given: this computer asks the hub for its own
+  if got: token=got['access_token']; print(f"Approved as {got.get('label','this computer')} ({got.get('mode','write')} access)")
+  else:
+   if not (args.key_file or args.paste): print('This hub does not offer device sign-in yet: create a key in the portal (Connect devices) and paste it.')
+   token=Path(args.key_file).read_text(encoding='utf-8').strip() if args.key_file else getpass.getpass('Device token from the web portal: ').strip()
   if not token.startswith('aih_') or any(c.isspace() for c in token): raise RuntimeError('Invalid device token')
-  save(CONFIG,{'url':args.url,'token':token}); print('Connection saved')
+  cfg={'url':args.url,'token':token}
+  if got and load(CONFIG).get('device_seed'): cfg['device_seed']=load(CONFIG)['device_seed']   # the signature the new key is bound to
+  save(CONFIG,cfg); print('Connection saved')
   try: enroll(args.agent)  # first contact binds the key to this computer's signature and lists the client under it
   except RuntimeError as e: print('Not enrolled yet (no connection?):',e,'- run `aihub.py enroll` later')
   return

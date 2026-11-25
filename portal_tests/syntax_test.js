@@ -1,8 +1,10 @@
-// Portal syntax highlighter tests: node portal_tests/syntax_test.js static/app.js (run by test_hub.py when node is installed).
+// Portal syntax highlighter tests: node portal_tests/syntax_test.js static/js/highlight.js (run by test_hub.py when node is installed).
+// Also accepts an older single-file static/app.js, where the highlighter ends where codeInto() begins.
 const fs=require('fs');
 const src=fs.readFileSync(process.argv[2],'utf8');
 const s=src.indexOf('/* ---- Syntax highlighting'),e=src.indexOf('function codeInto(pre,name,text){');
-const block=src.slice(s,e);
+if(s<0)throw Error('No syntax highlighter in '+process.argv[2]);
+const block=src.slice(s,e<0?undefined:e);
 const ctx=`function el(tag,text,cls){return {tag,text,cls,kids:[],append(...x){this.kids.push(...x)}}}
 function fileExt(name){const m=/\\.([A-Za-z0-9]+)$/.exec(name);return m?m[1].toLowerCase():''}
 ${block}

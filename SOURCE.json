@@ -1,8 +1,5 @@
 {
-  "source_revision": 69,
-  "edition": "standalone",
-  "package_version": "2.1.0",
-  "upstream_server_version": "1.14.0",
-  "client_version": "aihub-1.11",
+  "source_revision": 118,
+  "edition": "standalone-test",
   "license": "not granted"
 }

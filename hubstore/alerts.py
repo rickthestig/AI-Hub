@@ -1,0 +1,41 @@
+"""What needs the owner's attention (silent home devices, low disk, failing backups)."""
+import shutil, time
+from hubstore.backups import _backup_state, _meta_set
+from hubstore.db import connect
+from hubstore.lookups import _restricted
+from hubstore.settings import BACKUP_HOURS, DATA, LOW_DISK, SILENT_MINUTES, STARTED
+
+def alerts():
+ """What needs attention now, each {id, level, text, since}: low disk space, a failed or overdue backup, failed device tasks, a home device that
+ stopped polling. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
+ now=time.time(); out=[]; add=lambda id,level,text: out.append(dict(id=id,level=level,text=text))
+ free=shutil.disk_usage(DATA).free
+ if free<LOW_DISK: add('disk-low','error',f'Low disk space: {free>>20} MiB free')
+ with connect() as c:
+  b=_backup_state(c)
+  if b['enabled']:
+   if b['last_error'] and b['last_attempt']>=b['last_ok']: add('backup-failed','error','The last database backup failed: '+b['last_error'])
+   elif now-max(b['last_ok'],STARTED)>2*BACKUP_HOURS*3600: add('backup-stale','warn','No database backup has succeeded for '+str(round((now-max(b['last_ok'],STARTED))/3600))+' hours')
+  failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
+  if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
+  if SILENT_MINUTES>0:
+   for r in c.execute('SELECT DISTINCT t.id,t.label,t.last_seen FROM tokens t JOIN homes h ON h.device=t.id').fetchall():
+    if now-(r['last_seen'] or 0)>SILENT_MINUTES*60 and now-STARTED>SILENT_MINUTES*60:  # after a restart, give it time to check in first
+     add('home-silent:'+r['id'],'error',f"Home device {r['label']} has not contacted the hub for "+(f"{round((now-r['last_seen'])/60)} minutes" if r['last_seen'] else 'a long time'))
+  began={r[0][6:]:float(r[1]) for r in c.execute("SELECT key,value FROM meta WHERE key LIKE 'alert:%'")}
+ for a in out: a['since']=began.get(a['id'],now)
+ return out
+def alerts_tick():
+ """Background: remember when each alert began. Returns the lines to send out: one per alert that appeared, one per alert that cleared."""
+ current={a['id']:a for a in alerts()}
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  known={r[0][6:] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'alert:%'")}
+  for id in current.keys()-known: _meta_set(c,'alert:'+id,time.time())
+  for id in known-current.keys(): c.execute('DELETE FROM meta WHERE key=?',('alert:'+id,))
+ return [current[id]['text'] for id in sorted(current.keys()-known)]+['Resolved: '+id for id in sorted(known-current.keys())]
+def alerts_pending(device_id):
+ """Device: the hub's current alerts, for this computer's receiver to show as a desktop notification. A restricted key gets none."""
+ with connect() as c:
+  if _restricted(c,device_id): return []
+ return alerts()

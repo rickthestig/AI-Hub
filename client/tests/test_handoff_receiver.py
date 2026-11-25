@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -281,7 +282,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(Path(aihub.__file__).resolve().parent, self.here)  # the guard this whole class relies on
 
     def files(self):
-        return {p.name: p.read_bytes().decode('utf-8') for p in sorted(self.here.iterdir())}
+        return {p.name: p.read_bytes().decode('utf-8') for p in sorted(self.here.iterdir()) if p.is_file()}
 
     def test_installs_verified_files_keeps_bak_and_sends_own_hashes(self):
         answer = {'client': 'aihub-9.9', 'files': {'aihub.py': hub_file('NEW = 1\n'), 'modelswitch.py': {'sha256': 'same'}}}
@@ -342,6 +343,55 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(sorted(self.files()), ['aihub.py', 'aihub.py.bak', 'modelswitch.py'])
         self.assertFalse((self.here.parent / 'escape.py').exists())
 
+    def test_package_modules_install_and_hash_into_the_request(self):
+        (self.here / 'aihubclient').mkdir(); (self.here / 'aihubclient' / 'a.py').write_bytes(b'A = 1\n')
+        answer = {'files': {'aihubclient/a.py': hub_file('A = 2\n'), 'aihubclient/sub/b.py': hub_file('B = 1\n')}}
+        with patch.object(aihub, 'api', return_value=answer) as api:
+            self.assertTrue(aihub.update(restart=False))
+        self.assertEqual(api.call_args.kwargs['have']['aihubclient/a.py'], hashlib.sha256(b'A = 1\n').hexdigest())
+        self.assertEqual((self.here / 'aihubclient' / 'a.py').read_text(), 'A = 2\n')
+        self.assertEqual((self.here / 'aihubclient' / 'sub' / 'b.py').read_text(), 'B = 1\n')
+        self.assertEqual((self.here / '.client-versions' / 'unknown' / 'aihubclient' / 'a.py').read_text(), 'A = 1\n')
+
+    def test_package_names_must_be_plain_relative_python_files(self):
+        for bad in ('aihubclient/../x.py', 'aihubclient//x.py', '/aihubclient/x.py', 'aihubclient/x.txt', 'aihubclient', 'other/x.py', 'aihubclient/C:/x.py', 'aihubclient'+chr(92)+'x.py'):
+            self.assertFalse(aihub.package_name_ok(bad), bad)
+        self.assertTrue(aihub.package_name_ok('aihubclient/sub/x.py'))
+        before = self.files()
+        with patch.object(aihub, 'api', return_value={'files': {'aihubclient/../escape.py': hub_file('X = 1\n')}}):
+            self.assertFalse(aihub.update())
+        self.assertEqual(self.files(), before)
+
+    def test_update_saves_the_old_version_and_rollback_restores_it(self):
+        (self.here / 'aihub.py').write_bytes(b"CLIENT='aihub-1.0'\nOLD = 1\n")
+        with patch.object(aihub, 'api', return_value={'files': {'aihub.py': hub_file("CLIENT='aihub-2.0'\nNEW = 1\n")}}):
+            self.assertTrue(aihub.update(restart=False))
+        self.assertEqual(aihub.client_versions(self.here), ['aihub-1.0'])
+        aihub.rollback()
+        self.assertEqual((self.here / 'aihub.py').read_text(), "CLIENT='aihub-1.0'\nOLD = 1\n")
+        self.assertEqual(aihub.client_versions(self.here), ['aihub-2.0', 'aihub-1.0'])  # the rollback itself can be undone
+        with self.assertRaisesRegex(RuntimeError, 'there is no aihub-9'):
+            aihub.rollback('aihub-9')
+
+    def test_rollback_without_saved_versions_and_with_a_bad_saved_file(self):
+        with self.assertRaisesRegex(RuntimeError, 'No earlier client version'):
+            aihub.rollback()
+        saved = self.here / '.client-versions' / 'v1'; saved.mkdir(parents=True); (saved / 'aihub.py').write_text('def broken(:\n')
+        with self.assertRaisesRegex(RuntimeError, 'does not compile'):
+            aihub.rollback('v1')
+        (saved / 'aihub.py').unlink(); (saved / 'evil.py').write_text('X = 1\n')
+        with self.assertRaisesRegex(RuntimeError, 'unexpected file'):
+            aihub.rollback('v1')
+        self.assertEqual(self.files()['aihub.py'], 'OLD = 1\n')
+
+    def test_only_the_newest_three_versions_are_kept(self):
+        for i in range(5):
+            (self.here / 'aihub.py').write_bytes(f"CLIENT='aihub-1.{i}'\n".encode())
+            with patch.object(aihub, 'api', return_value={'files': {'aihub.py': hub_file(f"CLIENT='aihub-1.{i + 1}'\n")}}):
+                aihub.update(restart=False)
+            os.utime(self.here / '.client-versions' / f'aihub-1.{i}', (1000 + i, 1000 + i))
+        self.assertEqual(aihub.client_versions(self.here), ['aihub-1.4', 'aihub-1.3', 'aihub-1.2'])
+
     def test_up_to_date_returns_false(self):
         before = self.files()
         answer = {'client': 'aihub-1.4', 'files': {'aihub.py': {'sha256': 'a'}, 'modelswitch.py': {'sha256': 'b'}}}
@@ -368,7 +418,7 @@ class UpdateTests(unittest.TestCase):
 
 class UpdateKitTests(unittest.TestCase):
     """update_kit() pulls the Agent Kit project and runs its installer. Home, config and the kit folder all point into a temporary folder."""
-    KIT = {'id': 'builtin-ai-hub-agent-kit', 'name': 'AI Hub Agent Kit', 'revision': 16, 'archived': False}
+    KIT = {'id': 'ai-hub-agent-kit-test01', 'name': 'AI Hub Agent Kit', 'revision': 16, 'archived': False}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)

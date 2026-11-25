@@ -1,0 +1,62 @@
+"""Client keys: create, revoke, authenticate, list, policy."""
+import hashlib, secrets, sqlite3, time
+from hubstore.db import connect
+from hubstore.formats import _info, _pc
+from hubstore.lookups import _granted, _modes
+from hubstore.settings import HASH_RE, REQUIRE_FINGERPRINT
+
+def _hash_token(token): return hashlib.sha256(token.encode()).hexdigest()
+def tokens_list():
+ with connect() as c:
+  homes={}
+  for r in c.execute('SELECT device,project FROM homes'): homes.setdefault(r['device'],[]).append(r['project'])
+  return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],read_only=bool(r['read_only']),can_publish=not bool(r['no_publish']),expires=r['expires'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[]),
+   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id'])),modes=_modes(c,r['id'])) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
+def key_policy(id: str, read_only: bool, can_publish: bool, expires: float | None=None):
+ if not isinstance(read_only,bool) or not isinstance(can_publish,bool): raise ValueError('Expected boolean permissions')
+ if expires is not None and not 0<float(expires)<253402300800: raise ValueError('Invalid expiry')
+ with connect() as c:
+  if id.startswith('oc_'): rows=c.execute('UPDATE tokens SET read_only=?,no_publish=? WHERE id=?',(read_only,not can_publish,id)).rowcount   # an approved app's expiry is its short access lifetime, renewed by the hub: never set or cleared here
+  else: rows=c.execute('UPDATE tokens SET read_only=?,no_publish=?,expires=? WHERE id=?',(read_only,not can_publish,expires,id)).rowcount
+  if not rows: raise ValueError('Unknown key')
+ return {'saved':True}
+def tokens_create(label):
+ if not isinstance(label,str) or not label.strip() or len(label)>100: raise ValueError('Device name required')
+ token='aih_'+secrets.token_urlsafe(40); id=secrets.token_hex(8)
+ with connect() as c: c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(id,label,_hash_token(token),time.time()))
+ return dict(id=id,token=token,label=label)
+def tokens_revoke(id):
+ with connect() as c: tokens_revoke_in(c,id)
+ return {'revoked':True}
+def tokens_revoke_in(c,id):
+ """Delete a key and everything that points at it, inside the caller's transaction."""
+ c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running')",(id,))
+ return {'revoked':True}
+def token_auth(token,fingerprint=''):
+ """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
+ An unbound token binds to the first fingerprint presented (trust on first use). A bound token needs that exact fingerprint on every request;
+ this is a client-asserted identifier, not hardware attestation: anyone with both the token and fingerprint can impersonate the device. Tokens issued before fingerprints existed work unbound unless AI_REQUIRE_FINGERPRINT=1."""
+ if fingerprint and not HASH_RE.fullmatch(fingerprint): return None,400,'Invalid device fingerprint'
+ now=time.time()
+ with connect() as c:
+  r=c.execute('SELECT id,fingerprint,last_seen FROM tokens WHERE hash=? AND (expires IS NULL OR expires>?)',(_hash_token(token),now)).fetchone()
+  if not r: return None,401,'Authentication required'
+  if r['id'].startswith('oc_'): pass  # OAuth connector (Claude Duet and similar): a cloud service with no computer to fingerprint; the Guard limits it to /mcp
+  elif r['fingerprint']:
+   if not secrets.compare_digest(fingerprint,r['fingerprint']): return None,403,'Device fingerprint mismatch: this key belongs to another computer'
+  elif fingerprint:
+   c.execute('BEGIN IMMEDIATE')
+   if c.execute('UPDATE tokens SET fingerprint=? WHERE id=? AND fingerprint IS NULL',(fingerprint,r['id'])).rowcount!=1:
+    cur=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(r['id'],)).fetchone()
+    if not cur or cur[0]!=fingerprint: return None,403,'Device fingerprint mismatch: this key belongs to another computer'
+  elif REQUIRE_FINGERPRINT: return None,403,'Device fingerprint required: update the AI Hub client'
+  if r['last_seen'] is None or now-r['last_seen']>60:
+   try: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,r['id']))
+   except sqlite3.OperationalError: pass  # liveness is advisory; never fail a request over it
+  return r['id'],None,None
+def token_valid(token): return token_auth(token)[0] is not None
+def device_unbind(id):
+ """Admin: forget a device's fingerprint so the key can be bound to a replacement computer."""
+ with connect() as c:
+  if c.execute('UPDATE tokens SET fingerprint=NULL,enrolled=NULL WHERE id=?',(id,)).rowcount!=1: raise ValueError('Device not found')  # the replacement computer enrolls again
+ return {'unbound':True}

@@ -3,6 +3,8 @@ events { worker_connections 1024; }
 http {
   include /etc/nginx/mime.types;
   access_log off;
+  # No Basic login and no injected key: the hub protects the portal itself, first with first-run setup, then with your own sign-in.
+  # X-Real-IP is overwritten with the real client address, because the hub's sign-in lockouts key on it.
   server {
     listen 8080;
     server_name _;
@@ -11,10 +13,23 @@ http {
     location = / { return 302 /ai/; }
     location = /ai { return 302 /ai/; }
     location = /healthz { proxy_pass http://hub:8790/healthz; }
+    location = /.well-known/oauth-authorization-server/ai {
+      proxy_pass http://hub:8790/.well-known/oauth-authorization-server;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization "";
+    }
+    location = /.well-known/oauth-protected-resource/ai/mcp {
+      proxy_pass http://hub:8790/.well-known/oauth-protected-resource;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization "";
+    }
     location = /ai/mcp {
       proxy_pass http://hub:8790/mcp;
       proxy_http_version 1.1;
       proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
       proxy_set_header Authorization $http_authorization;
       proxy_buffering off;
     }
@@ -22,14 +37,13 @@ http {
       rewrite ^/ai/remote/(.*)$ /api/$1 break;
       proxy_pass http://hub:8790;
       proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
       proxy_set_header Authorization $http_authorization;
     }
     location /ai/ {
-      auth_basic "AI Workspace test instance";
-      auth_basic_user_file /secrets/htpasswd;
       proxy_pass http://hub:8790/;
       proxy_set_header Host $http_host;
-      proxy_set_header Authorization "Bearer __WEB_TOKEN__";
+      proxy_set_header X-Real-IP $remote_addr;
     }
   }
 }

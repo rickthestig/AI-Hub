@@ -1,0 +1,83 @@
+"""Computers and their client keys: register, enroll, list, home devices, update requests."""
+import json, time
+from hubstore.db import connect
+from hubstore.formats import _info, _pc
+from hubstore.lookups import _client, _device, _modes, _pc_clients, _pc_name, project
+from hubstore.settings import UPDATE_SEEN_DAYS
+from hubstore.tasks import _queue
+
+# The signature is the fingerprint a client presents (a hash of the operating system's machine id), so every client on one computer presents
+# the same one. Keys that share it are that computer's clients. Only the first 12 hex digits ever leave the hub, as the computer id "pc-…".
+ENROLL_NOTICE=('This AI Hub client is not enrolled, so the hub cannot tell which computer it runs on or which agents are there. '
+ 'Update aihub.py and modelswitch.py from the hub (a new device ZIP, or the client/ folder of the AI Workspace Hub project), then run: python aihub.py enroll')
+def _info_ok(info):
+ if not isinstance(info,dict) or len(info)>20 or any(not isinstance(k,str) or not isinstance(v,str) or len(k)>40 or len(v)>200 for k,v in info.items()): raise ValueError('Invalid device info')
+def device_register(device_id,info):
+ """Device: describe this computer (hostname, platform, ...). Shown in the portal; never used for authorization.
+ Clients older than enrollment call only this; the answer carries `notice` until the key's client has enrolled (device_enroll)."""
+ _info_ok(info)
+ with connect() as c:
+  r=c.execute('SELECT label,fingerprint,info,enrolled FROM tokens WHERE id=?',(device_id,)).fetchone()
+  if not r: raise ValueError('Device not found')
+  info={**{k:v for k,v in _info(r['info']).items() if k in ('agent','agents')},**info}  # a plain re-registration keeps what enrollment recorded
+  c.execute('UPDATE tokens SET info=?,last_seen=? WHERE id=?',(json.dumps(info),time.time(),device_id))
+  modes=_modes(c,device_id)
+ out=dict(id=device_id,label=r['label'],bound=bool(r['fingerprint']),enrolled=bool(r['enrolled']))
+ if not r['enrolled']: out['notice']=ENROLL_NOTICE
+ if modes: out['modes']=modes  # chosen in the portal; the client applies them to its own configuration
+ return out
+def device_enroll(device_id,info):
+ """Device: enroll this client under its computer. The computer is the signature the request carried; every key enrolled with the same
+ signature is listed as one of that computer's clients, and a handoff sent to the computer reaches all of them. `info` describes the client
+ (hostname, client version, `agent` = the integrations this key serves, `agents` = the agent apps found on the computer). Returns the computer and its clients."""
+ _info_ok(info)
+ with connect() as c:
+  r=c.execute('SELECT label,fingerprint FROM tokens WHERE id=?',(device_id,)).fetchone()
+  if not r: raise ValueError('Device not found')
+  if not r['fingerprint']: raise ValueError('Enrollment needs the computer signature: update the AI Hub client')
+  now=time.time(); c.execute('UPDATE tokens SET info=?,last_seen=?,enrolled=? WHERE id=?',(json.dumps(info),now,now,device_id))
+  pc=_pc(r['fingerprint']); rows=_pc_clients(c,pc)
+  return dict(id=device_id,label=r['label'],bound=True,enrolled=True,computer=dict(id=pc,name=_pc_name(rows,pc),clients=[_client(x) for x in rows]))
+def enroll_notice(device_id):
+ """The reminder shown to a device key whose client has not enrolled; empty for enrolled keys and for the portal."""
+ if not device_id or device_id=='web': return ''
+ with connect() as c: r=c.execute('SELECT enrolled FROM tokens WHERE id=?',(device_id,)).fetchone()
+ return ENROLL_NOTICE if r and not r['enrolled'] else ''
+def computers_list():
+ """Computers a handoff can be sent to, each with its clients (the device keys enrolled or bound under its signature): id `pc-…`, name (hostname),
+ last contact, and per client its key id, name, agents and whether it has enrolled. A key not yet bound to any computer is listed alone with an empty id.
+ No credentials or full signatures."""
+ with connect() as c:
+  groups={}
+  for r in c.execute('SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens ORDER BY label'): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
+  out=[]
+  for key,rows in groups.items():
+   pc='' if key.startswith('key:') else _pc(key)
+   out.append(dict(id=pc,name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[_client(r) for r in rows]))
+ return sorted(out,key=lambda g:(not g['id'],g['name'].casefold()))
+def devices_list():
+ """Devices a task can target: id, name, host and last contact. No credentials or fingerprints."""
+ with connect() as c: return [dict(id=r['id'],label=r['label'],last_seen=r['last_seen'],hostname=_info(r['info']).get('hostname','')) for r in c.execute('SELECT id,label,last_seen,info FROM tokens ORDER BY label')]
+def home_set(project_id,device_id):
+ """Make a device the home of a project: when the project changes, the hub queues a sync task for that device."""
+ with connect() as c:
+  project(c,project_id); _device(c,device_id)
+  c.execute('INSERT OR IGNORE INTO homes VALUES(?,?)',(project_id,device_id))
+  rev=c.execute('SELECT revision FROM projects WHERE id=?',(project_id,)).fetchone()[0]
+  if rev: _queue(c,project_id,device_id,'sync','',rev,'home')  # bring a new home up to date
+ return {'home':True}
+def home_unset(project_id,device_id):
+ with connect() as c: c.execute('DELETE FROM homes WHERE project=? AND device=?',(project_id,device_id)); c.execute("DELETE FROM tasks WHERE project=? AND target=? AND status='pending'",(project_id,device_id))
+ return {'home':False}
+def homes_list(project_id: str=''):
+ with connect() as c: return [dict(r) for r in c.execute('SELECT project,device FROM homes WHERE ?=\'\' OR project=? ORDER BY project',(project_id,project_id))]
+def update_request(include_kit: bool=False, created_by: str='web'):
+ """Portal: ask the computers to install the client this hub carries (with include_kit, also to pull the Agent Kit and rerun its installer).
+ One 'update' task (project '', name 'kit' or '') is queued per enrolled, unrestricted key seen in the last 30 days; a pending one is reused.
+ The receiver carries it out (an up-to-date client reports so); a computer can refuse with agent.json "remote_update": false. Older clients skip it."""
+ if not isinstance(include_kit,bool): raise ValueError('include_kit must be true or false')
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  rows=c.execute('SELECT id FROM tokens WHERE fingerprint IS NOT NULL AND enrolled IS NOT NULL AND restricted IS NULL AND last_seen>=? ORDER BY label',(time.time()-UPDATE_SEEN_DAYS*86400,)).fetchall()
+  for r in rows: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
+ return {'queued':len(rows)}

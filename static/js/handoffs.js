@@ -1,0 +1,85 @@
+/* Project detail: handoffs. */
+/* ---- Project detail: handoffs ---- */
+function handoffRow(h,showProject){
+  const row=el('div',undefined,'token-row');
+  const info=el('span',undefined,'row-info');
+  const title=(showProject?h.project_name+' · ':'')+`revision ${h.revision} → ${h.to_label}`;
+  const head=el('span',undefined,'row-title');head.append(el('strong',title),' ',pill(h.status));
+  info.append(head);
+  const meta=el('small',undefined,'muted');
+  meta.append(`from ${h.from_label} · `,timeEl(h.created));
+  const bits=[];
+  if(h.agent)bits.push('agent '+h.agent);
+  if(h.claimed_label)bits.push('picked up by '+h.claimed_label);
+  if(bits.length)meta.append(' · '+bits.join(' · '));
+  info.append(meta);
+  for(const report of h.reports||[]){
+    info.append(el('small',[report.label,report.state,report.detail].filter(Boolean).join(' · '),'muted'));
+  }
+  if(h.note)info.append(el('small',h.note,'note'));
+  row.append(icon('handoff','row-ico'),info);
+  if(h.status==='pending'){
+    const c=el('button','Cancel','sm');c.type='button';
+    c.onclick=busyHandler(c,async()=>{
+      if(!confirm('Cancel this pending handoff?'))return;
+      await api('handoff_cancel',{handoff_id:h.id});
+      if(!$('status-view').hidden)await statusPage();
+      else await refreshHandoffs();
+    });
+    const a=el('span',undefined,'row-actions');a.append(c);
+    row.append(a);
+  }
+  return row;
+}
+async function refreshHandoffs(){
+  const rows=await api('handoffs_list',{project_id:current.id,limit:10});
+  const box=$('handoff-list');
+  box.replaceChildren();
+  for(const h of rows)box.append(handoffRow(h,false));
+  if(!rows.length)box.append(emptyState('ill-inbox','No handoffs for this project yet.','Send one to continue on another computer.',true));
+  const pending=rows.filter(h=>h.status==='pending').length;
+  setCount('count-handoff',pending,pending>0);
+}
+async function renderHandoffForm(){
+  const sel=$('handoff-device');
+  const keep=sel.value;
+  const [computers,access,rule]=await Promise.all([api('computers_list'),api('access_list',{project_id:current.id}),api('project_rule',{project_id:current.id})]);
+  const box=$('project-access');
+  box.replaceChildren();
+  function toggle(label,checked,save){
+    const input=document.createElement('input');input.type='checkbox';input.checked=checked;
+    input.onchange=run(async()=>{input.disabled=true;try{await save(input.checked)}catch(e){input.checked=!input.checked;throw e}finally{input.disabled=false}});
+    const row=el('label');row.append(input,' '+label);box.append(row);
+  }
+  const project=current.id;
+  toggle('Automatic retention (latest 30 revisions plus one per older week)',access.retention,enabled=>api('retention_set',{project_id:project,enabled}));
+  toggle('Protect this project',access.protected.includes(project),protectedValue=>api('project_protect',{project_id:project,protected:protectedValue}));
+  toggle('No file size limit (per-project rule; others keep the default)',rule.no_file_limit,noLimit=>api('project_limit',{project_id:project,no_file_limit:noLimit}));
+  for(const pc of computers)for(const c of pc.clients){
+    toggle('Grant access to '+c.label,access.grants.some(g=>g.device===c.id),granted=>api('access_grant',{project_id:project,device_id:c.id,granted}));
+  }
+  sel.replaceChildren(new Option('Any device',''));
+  // A computer reaches every client enrolled under its signature; a single client can still be picked beneath it.
+  for(const pc of computers){
+    if(!pc.id){for(const c of pc.clients)sel.append(new Option(c.label+' (not bound to a computer yet)',c.id));continue}
+    const group=document.createElement('optgroup');group.label=pc.name;
+    group.append(new Option(`${pc.name} — whole computer (${pc.clients.length} client${pc.clients.length===1?'':'s'})`,pc.id));
+    for(const c of pc.clients)group.append(new Option('only '+c.label+(c.agents.length?' ('+c.agents.map(a=>c.launch?.[a]?a+' ('+c.launch[a]+')':a).join(', ')+')':''),c.id));
+    sel.append(group);
+  }
+  if([...sel.options].some(o=>o.value===keep))sel.value=keep;
+  await refreshHandoffs();
+}
+$('handoff-send').onclick=busyHandler($('handoff-send'),async()=>{
+  if(!current.revision)throw Error('Nothing to hand off yet: save a checkpoint first.');
+  const sent=await api('handoff_send',{project_id:current.id,to:$('handoff-device').value,note:$('handoff-note').value,agent:$('handoff-agent').value.trim()});
+  $('handoff-note').value='';
+  await refreshHandoffs();
+  notice(sent.warning||'Handoff sent. On the receiving computer run: python modelswitch.py pickup');
+});
+async function renderDetailExtras(){
+  renderHistory();
+  renderProjectActions();
+  resetPrune();
+  await Promise.all([renderStats(),renderHandoffForm()]);
+}

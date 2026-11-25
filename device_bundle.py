@@ -1,12 +1,17 @@
-import base64, io, re, zipfile, os
+import base64, io, os, re, zipfile
 from pathlib import Path
 import store
 
+# The hub URL written into client/aihub.py (the setup default) and client/SETUP.md. A bundle swaps it for the address of the hub that made it,
+# so a standalone hub (deploy/standalone) hands out clients that point at itself. release/build_package.py rewrites these two lines by exact text.
+CLIENT_DEFAULT='http://localhost:8080/ai'
+ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
+def hub_url(): return ORIGIN.rstrip('/')+os.environ.get('PUBLIC_PREFIX','/ai').rstrip('/')
+
 def create_device_bundle(label: str):
  """Create a revocable device token and an in-memory client ZIP; no plaintext token is saved on the server."""
- files={name:(Path(__file__).parent/'client'/name).read_bytes() for name in ('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')}
- base_url=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080').rstrip('/')+'/ai'
- files={name:data.replace(b'http://localhost:8080/ai',base_url.encode()) for name,data in files.items()}
+ base_url=hub_url()
+ files={name:(Path(__file__).parent/'client'/name).read_bytes().replace(CLIENT_DEFAULT.encode(),base_url.encode()) for name in ('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')}
  device=store.tokens_create(label)
  try:
   output=io.BytesIO()

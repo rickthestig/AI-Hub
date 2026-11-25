@@ -1,0 +1,29 @@
+"""Shared test setup. Import this before anything imports store: it points AI_DATA, the client config and the web token at a temporary folder."""
+from pathlib import Path as _Path
+ROOT=_Path(__file__).resolve().parent.parent  # the repository root (test_hub.py's folder)
+import os, socket, tempfile, unittest, unittest.mock, base64, concurrent.futures, sys, importlib.util, json, hashlib, sqlite3, threading, time
+from pathlib import Path
+_tmp=tempfile.mkdtemp()
+os.environ['AI_DATA']=_tmp
+os.environ['AIHUB_CONFIG']=str(Path(_tmp)/'client-config.json'); Path(os.environ['AIHUB_CONFIG']).write_text(json.dumps({'url':'http://unused.invalid','token':'aih_unused'}))
+os.environ['WEB_TOKEN_FILE']=str(Path(_tmp)/'web-token'); Path(os.environ['WEB_TOKEN_FILE']).write_text('web-secret')
+os.environ['PUBLIC_ORIGIN']='https://hub.test'
+os.environ['AI_SETUP_CODE_FILE']=str(Path(_tmp)/'no-setup-code')  # like the SWAG install: no first-run setup unless a test writes this file
+os.environ['AI_BACKGROUND']='0'  # no scheduled backups or alert bookkeeping behind the tests' back
+import store
+spec=importlib.util.spec_from_file_location('client',ROOT/'client'/'aihub.py'); client=importlib.util.module_from_spec(spec); spec.loader.exec_module(client)
+# The suite runs the real agent loop. It must never open a real "Open handoff?" dialog, notification or helper process on the computer running the tests.
+client.receiver_spawn=lambda argv: None; client.receiver_message=lambda text,question=False: None
+client.RETRY_DELAYS=(0.01,0.01,0.01)
+def encoded(s): return base64.b64encode(s.encode()).decode()
+def sha(b): return hashlib.sha256(b).hexdigest()
+def tag(): return os.urandom(4).hex()  # unique per call: every test shares one database
+def enc(v): return base64.b64encode(v if isinstance(v,bytes) else v.encode()).decode()
+def save(p,files=None,summary='step',**kw):
+ """Checkpoint on top of the project's current revision; files maps path -> str or bytes."""
+ rev=store.get_project(p,history=False)['revision']
+ return store.checkpoint(p,rev,summary,files={k:enc(v) for k,v in (files or {}).items()},**kw)
+def age(p,revs,days):
+ """Make checkpoints look older without sleeping."""
+ with store.connect() as c: c.executemany('UPDATE checkpoints SET created=created-? WHERE project=? AND revision=?',[(days*86400,p,r) for r in revs])
+def present(h): return store.blobs_missing([h])['missing']==[]

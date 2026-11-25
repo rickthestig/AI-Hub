@@ -3,8 +3,8 @@ import base64, io, json, os, secrets, subprocess, tempfile, urllib.request, urll
 from pathlib import Path
 
 base=os.environ.get('AI_HUB_TEST_URL','http://localhost:8080').rstrip('/')
-password=subprocess.check_output(['docker','compose','exec','-T','gateway','cat','/secrets/admin-password'],text=True).strip()
-web='Basic '+base64.b64encode(('admin:'+password).encode()).decode()
+# The server's own web token, sent through the gateway. The hub accepts it there only until your sign-in exists, so run this on a fresh instance.
+web='Bearer '+subprocess.check_output(['docker','compose','exec','-T','gateway','cat','/secrets/web-token'],text=True).strip()
 
 def request(path,auth=None,payload=None):
     headers={'User-Agent':'AIHub-package-test','Origin':base,'X-AI-Request':'1','Accept':'application/json, text/event-stream'}
@@ -16,8 +16,11 @@ def request(path,auth=None,payload=None):
 def rpc(op,**args): return json.loads(request('/ai/api/rpc',web,{'op':op,'args':args}))
 assert json.loads(request('/healthz'))=={'ok':True}
 try: request('/ai/')
-except urllib.error.HTTPError as e: assert e.code==401
+except urllib.error.HTTPError as e:
+    assert e.code==401
+    if b'/ai/oauth/setup' not in e.read(): raise SystemExit('This instance already has a sign-in: run the smoke test on a fresh instance (before first-run setup).')
 else: raise AssertionError('Anonymous browser accepted')
+assert b'setup/app.js' in request('/ai/oauth/setup')   # first-run setup is the first page, and it needs the setup code
 assert b'<html' in request('/ai/',web).lower()
 assert len(request('/ai/static/app.js',web))>100
 projects={p['id']:p for p in rpc('list_projects')}

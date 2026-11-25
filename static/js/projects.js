@@ -1,0 +1,96 @@
+/* Projects list, create project, navigation, search and the '/' shortcut. */
+/* ---- Create project, navigation ---- */
+$('new-project').onclick=()=>openDialog($('project-dialog'));
+$('cancel-project').onclick=()=>shut($('project-dialog'));
+$('create-form').onsubmit=run(async()=>{const p=await api('create_project',{name:$('name').value,description:$('description').value});shut($('project-dialog'));$('create-form').reset();await refresh();await openProject(p.id)});
+$('projects-tab').onclick=run(async()=>{view('projects');await refresh()});
+$('back').onclick=$('projects-tab').onclick;
+$('refresh').onclick=run(refresh);
+$('connections-tab').onclick=run(connections);
+$('checkpoint-form').onsubmit=run(()=>withBusy($('checkpoint-form').querySelector('button'),async()=>{await api('checkpoint',{project_id:current.id,base_revision:current.selected_revision,summary:$('summary').value,prompt:$('prompt').value,next_steps:$('next-steps').value,device:'Web browser',model:'Manual'});$('checkpoint-form').reset();await openProject(current.id);notice('Checkpoint saved.')}));
+async function sha256(buffer){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))].map(b=>b.toString(16).padStart(2,'0')).join('')}
+$('upload').onchange=run(async()=>{const hashes={};let total=0;const picked=[...$('upload').files];try{for(const f of picked){total+=f.size;if(f.size>20*1024*1024||total>50*1024*1024)throw Error('Limit: 20 MiB per file, 50 MiB per upload.')}let n=0;for(const f of picked){notice(`Uploading ${++n} of ${picked.length}: ${f.name}`);const bytes=await f.arrayBuffer(),h=await sha256(bytes);const r=await fetch('api/blob/'+h,{method:'PUT',headers:{'Content-Type':'application/octet-stream','X-AI-Request':'1'},body:bytes});if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Upload failed for '+f.name);hashes[f.name]=h}if(picked.length){await api('checkpoint',{project_id:current.id,base_revision:current.selected_revision,summary:'Uploaded '+Object.keys(hashes).join(', '),hashes,device:'Web browser'});await openProject(current.id);notice('Files uploaded and versioned.')}}finally{$('upload').value=''}});
+/* ---- Projects list ---- */
+let showArchived=false;
+function renderProjects(animate){
+  const list=$('project-list');
+  list.replaceChildren();
+  const archivedCount=projects.filter(p=>p.archived).length;
+  const toggle=$('toggle-archived');
+  toggle.hidden=!archivedCount;
+  toggle.textContent=(showArchived?'Hide archived (':'Show archived (')+archivedCount+')';
+  toggle.setAttribute('aria-pressed',String(showArchived));
+  const shown=projects.filter(p=>showArchived||!p.archived);
+  const cards=[];
+  for(const p of shown){
+    const card=el('button',undefined,'card'+(p.archived?' is-archived':''));card.type='button';
+    const top=el('div',undefined,'card-top');
+    const badges=el('span',undefined,'badges');
+    if(p.archived)badges.append(pill('archived'));
+    badges.append(el('span','Revision '+p.revision,'badge'));
+    top.append(icon('project','card-ico'),badges);
+    card.append(top,el('h2',p.name),el('p',p.description||'Ready for files, prompts, and your next idea.'));
+    const last=p.last||{};
+    if(last.summary){
+      const who=[last.model,last.device].filter(Boolean).join(' · ');
+      card.append(el('small','Latest: '+last.summary+(who?' ('+who+')':''),'latest'));
+    }
+    const foot=el('small',undefined,'card-foot');foot.append(timeEl(p.updated,'','Updated '));
+    card.append(foot);
+    card.onclick=run(()=>openProject(p.id));
+    cards.push(card);
+  }
+  list.append(...cards);
+  if(animate)reveal(cards);
+  if(!shown.length){
+    if(projects.length)list.append(emptyState('ill-projects','Everything is archived.','Use "Show archived" to see archived projects.'));
+    else list.append(emptyState('ill-projects','Your next session starts here.','Create a project, connect a device, and keep your progress between assistants.'));
+  }
+}
+$('toggle-archived').onclick=()=>{showArchived=!showArchived;renderProjects(true)};
+/* ---- Search ---- */
+$('search-button').onclick=busyHandler($('search-button'),async()=>{
+  const q=$('search').value.trim();
+  const results=$('search-results');
+  results.replaceChildren();
+  if(!q)return;
+  results.append(...skelRows(2,'skel-row slim'));
+  let rows;
+  try{rows=await api($('search-kind').value,{query:q})}catch(e){results.replaceChildren();throw e}
+  results.replaceChildren();
+  const hits=[],words=searchWords(q);
+  for(const r of rows){
+    const name=projects.find(p=>p.id===r.project)?.name||r.project;
+    const b=el('button',undefined,'file hit');b.type='button';
+    const line=el('span',undefined,'hit-title');
+    if(r.path){
+      line.append(icon('file','hit-ico'),el('strong',r.path),el('span',` · ${name} · revision ${r.revision}`));
+    }else line.append(el('strong',name),el('span',` · Revision ${r.revision} · ${(r.metadata?.summary||'').slice(0,120)}`));
+    b.append(line);
+    if(r.snippet){
+      // Preview of the match: the excerpt with the query words highlighted (text nodes only).
+      const ex=el(r.path?'pre':'small',r.snippet.trim(),r.path?'hit-excerpt':'muted');if(r.path)codeInto(ex,r.path,r.snippet.trim());markWords(ex,words);b.append(ex);
+    }
+    if(r.path){
+      b.title='Preview this file';
+      b.onclick=run(async()=>{
+        const [p,s]=await Promise.all([api('get_project',{project_id:r.project,revision:r.revision,history:false}),api('file_sizes',{project_id:r.project,revision:r.revision}).catch(()=>({sizes:{},parts_only:[]}))]);
+        if(!p.manifest[r.path])throw Error('That file is no longer in revision '+r.revision+'.');
+        await openFileDialog({project_id:r.project,revision:r.revision,path:r.path,hash:p.manifest[r.path],size:s.sizes?.[r.path],parts:(s.parts_only||[]).includes(r.path)},words,true);
+      });
+    }else b.onclick=run(()=>openProject(r.project,r.revision));
+    hits.push(b);
+  }
+  if(hits.length){results.append(el('p',`${hits.length} match(es)`,'results-note'),...hits);reveal(hits)}
+  if(!rows.length)results.append(emptyState('ill-search','No matches.','Try another word from a summary, prompt or file.',true));
+});
+$('search').onkeydown=e=>{if(e.key==='Enter')$('search-button').click()};
+/* ---- Keyboard shortcuts: "/" focuses the visible search or filter field ---- */
+document.addEventListener('keydown',e=>{
+  if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;
+  const t=e.target;
+  if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+  if(document.querySelector('dialog[open]'))return;
+  const field=currentView==='projects'?$('search'):currentView==='skills'?$('skill-filter'):currentView==='memories'?$('memory-filter'):null;
+  if(field){e.preventDefault();field.focus();field.select()}
+});
