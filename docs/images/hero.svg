@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="t d">
+<title id="t">AI Workspace Hub</title>
+<desc id="d">A self-hosted hub in the middle, with a laptop, a desktop, a home server and a connected app around it. Saved work flows from each computer to the hub and on to the next.</desc>
+<style>
+.bg{fill:#0e1014}.wash{fill:url(#wash)}.dot{fill:#262c35}
+.card{fill:#171b21;stroke:#363e4a;stroke-width:1.2}.hub{fill:#1d222a;stroke:#a7e8c3;stroke-width:1.6}
+.t{fill:#e9eef4;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.m{fill:#98a4b4}.a{fill:#a7e8c3}.ink{fill:#a7e8c3}
+.eyebrow{font-size:13px;letter-spacing:.14em;font-weight:600}
+.h{font-size:50px;font-weight:700;letter-spacing:-.02em}.s{font-size:19px}.n{font-size:15px;font-weight:600}.ns{font-size:12.5px}
+.link{stroke:#363e4a;stroke-width:1.6;fill:none}.flow{fill:#a7e8c3}
+.mark{fill:none;stroke:#0f2a1c;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.markbg{fill:#a7e8c3}
+.ring{fill:none;stroke:#a7e8c3;stroke-width:1.4;opacity:0;transform-origin:960px 160px;animation:ring 3.2s cubic-bezier(.22,1,.36,1) infinite}
+.ring2{animation-delay:1.6s}
+@keyframes ring{0%{opacity:.55;transform:scale(1)}100%{opacity:0;transform:scale(1.55)}}
+@media (prefers-color-scheme: light){
+.bg{fill:#f5f6f8}.dot{fill:#dfe3e9}.card{fill:#fff;stroke:#cdd3dc}.hub{fill:#fff;stroke:#1e7a4c}
+.t{fill:#14181e}.m{fill:#555f6c}.a,.ink{fill:#17683f}.link{stroke:#cdd3dc}.flow{fill:#1e7a4c}
+.mark{stroke:#fff}.markbg{fill:#1e7a4c}.ring{stroke:#1e7a4c}.w1{stop-color:#1e7a4c}}
+@media (prefers-reduced-motion: reduce){.ring{animation:none}.flow{display:none}}
+</style>
+<defs>
+<radialGradient id="wash" cx="78%" cy="30%" r="60%"><stop class="w1" offset="0" stop-color="#a7e8c3" stop-opacity=".10"/><stop offset="1" stop-color="#a7e8c3" stop-opacity="0"/></radialGradient>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle class="dot" cx="2" cy="2" r="1.1"/></pattern>
+<path id="p1" d="M852 93 C 880 93, 880 130, 900 135"/>
+<path id="p2" d="M852 228 C 880 228, 880 190, 900 185"/>
+<path id="p3" d="M1068 93 C 1040 93, 1040 130, 1020 135"/>
+<path id="p4" d="M1068 228 C 1040 228, 1040 190, 1020 185"/>
+</defs>
+<rect class="bg" width="1280" height="320" rx="18"/>
+<rect width="1280" height="320" rx="18" fill="url(#grid)" opacity=".7"/>
+<rect class="wash" width="1280" height="320" rx="18"/>
+
+<text class="t a eyebrow" x="64" y="92">SELF-HOSTED · RUNS IN DOCKER · YOUR SERVER</text>
+<text class="t h" x="62" y="152">AI Workspace Hub</text>
+<text class="t m s" x="64" y="194">One place for your AI agents' projects, skills and memories.</text>
+<text class="t m s" x="64" y="222">Save on one computer, pick it up on another.</text>
+
+<g class="links">
+<use href="#p1" class="link"/><use href="#p2" class="link"/><use href="#p3" class="link"/><use href="#p4" class="link"/>
+</g>
+<g>
+<circle class="flow" r="4"><animateMotion dur="2.8s" begin="0s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#p1"/></animateMotion></circle>
+<circle class="flow" r="4"><animateMotion dur="2.8s" begin="-1.4s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p2"/></animateMotion></circle>
+<circle class="flow" r="4"><animateMotion dur="3.4s" begin="-.7s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#p3"/></animateMotion></circle>
+<circle class="flow" r="4"><animateMotion dur="3.4s" begin="-2.1s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p4"/></animateMotion></circle>
+</g>
+
+<circle class="ring" cx="960" cy="160" r="66"/><circle class="ring ring2" cx="960" cy="160" r="66"/>
+<rect class="hub" x="900" y="100" width="120" height="120" rx="24"/>
+<rect class="markbg" x="940" y="122" width="40" height="40" rx="11"/>
+<path class="mark" d="M953 149 967 135M956 135h11v11"/>
+<text class="t n" x="960" y="196" text-anchor="middle">hub</text>
+<text class="t m ns" x="960" y="246" text-anchor="middle">projects · skills · memories</text>
+
+<g>
+<rect class="card" x="702" y="70" width="150" height="46" rx="11"/><text class="t n" x="718" y="90">laptop</text><text class="t m ns" x="718" y="107">Claude Code</text>
+<rect class="card" x="702" y="205" width="150" height="46" rx="11"/><text class="t n" x="718" y="225">desktop</text><text class="t m ns" x="718" y="242">Codex</text>
+<rect class="card" x="1068" y="70" width="150" height="46" rx="11"/><text class="t n" x="1084" y="90">home server</text><text class="t m ns" x="1084" y="107">OpenCode</text>
+<rect class="card" x="1068" y="205" width="150" height="46" rx="11"/><text class="t n" x="1084" y="225">an app</text><text class="t m ns" x="1084" y="242">MCP over OAuth</text>
+</g>
+</svg>

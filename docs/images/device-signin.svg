@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-labelledby="t d">
+<title id="t">Connecting a new computer with a code</title>
+<desc id="d">Three steps. On the new computer, python aihub.py setup shows a code such as BCDF-GHJK. In the portal, under Connect devices, you enter the code, check that it names that computer, and approve it. The computer then receives its own key, bound to it, with nothing to copy.</desc>
+<style>
+.bg{fill:#0e1014}.panel{fill:#171b21;stroke:#363e4a;stroke-width:1.2}.term{fill:#0b0d10}
+.t{fill:#e9eef4;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}.m{fill:#98a4b4}.a{fill:#a7e8c3}.w{fill:#f1c66e}
+.mono{font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Menlo,Consolas,monospace}
+.h{font-size:12.5px;font-weight:600;letter-spacing:.12em}.n{font-size:16px;font-weight:600}.s{font-size:13.5px}.c{font-size:13px}
+.track{fill:none;stroke:#363e4a;stroke-width:1.6;stroke-dasharray:2 6}.pkt{fill:#a7e8c3}
+.pill{fill:#252b35}.okpill{fill:#a7e8c3;fill-opacity:.16;stroke:#a7e8c3;stroke-opacity:.5}.waitpill{fill:#f1c66e;fill-opacity:.14;stroke:#f1c66e;stroke-opacity:.5}
+.glow{fill:none;stroke:#a7e8c3;stroke-width:2;opacity:0;animation:glow 9s infinite}
+.g2{animation-delay:3s}.g3{animation-delay:6s}
+@keyframes glow{0%,2%{opacity:0}6%,30%{opacity:1}36%,100%{opacity:0}}
+.late{opacity:0;animation:late 9s infinite}.early{animation:early 9s infinite}
+@keyframes late{0%,66%{opacity:0}70%,97%{opacity:1}100%{opacity:0}}
+@keyframes early{0%,66%{opacity:1}70%,97%{opacity:0}100%{opacity:1}}
+.type{animation:type 9s steps(1) infinite}.o1{opacity:0;animation:o1 9s infinite}.o3{opacity:0;animation:o3 9s infinite}
+@keyframes o1{0%,8%{opacity:0}11%,97%{opacity:1}100%{opacity:0}}
+@keyframes o3{0%,72%{opacity:0}75%,97%{opacity:1}100%{opacity:0}}
+@media (prefers-color-scheme: light){
+.bg{fill:#f5f6f8}.panel{fill:#fff;stroke:#cdd3dc}.term{fill:#f2f4f7}.t{fill:#14181e}.m{fill:#555f6c}.a{fill:#17683f}.w{fill:#8a5600}
+.track{stroke:#b3bbc7}.pkt{fill:#1e7a4c}.pill{fill:#e9edf2}.okpill{fill:#1e7a4c;stroke:#1e7a4c}.waitpill{fill:#8a5600;stroke:#8a5600}.glow{stroke:#1e7a4c}}
+@media (prefers-reduced-motion: reduce){.glow,.late,.early,.o1,.o3{animation:none}.o1,.o3,.late{opacity:1}.early{opacity:0}.pkt{display:none}}
+</style>
+<defs><path id="trk" d="M380 160 H430 M770 160 H820"/><path id="mv" d="M380 160 H430 L770 160 H820"/></defs>
+<rect class="bg" width="1200" height="300" rx="18"/>
+<text class="t m h" x="40" y="48">1 · NEW COMPUTER</text><text class="t m h" x="430" y="48">2 · PORTAL · CONNECT DEVICES</text><text class="t m h" x="820" y="48">3 · NEW COMPUTER</text>
+<rect class="panel" x="40" y="66" width="340" height="190" rx="13"/><rect class="glow" x="40" y="66" width="340" height="190" rx="13"/>
+<text class="t n" x="60" y="96">Run setup</text>
+<rect class="term" x="60" y="112" width="300" height="92" rx="8"/>
+<text class="t mono c" x="74" y="138"><tspan class="a">$</tspan> python aihub.py setup</text>
+<text class="t mono c m o1" x="74" y="164">Enter this code there:</text>
+<text class="t mono a o1" x="90" y="190" font-size="20" font-weight="700" letter-spacing="2">BCDF-GHJK</text>
+<text class="t m s" x="60" y="232">The code works once, for 10 minutes.</text>
+
+<rect class="panel" x="430" y="66" width="340" height="190" rx="13"/><rect class="glow g2" x="430" y="66" width="340" height="190" rx="13"/>
+<text class="t n" x="450" y="96">Approve a new computer</text>
+<rect class="term" x="450" y="112" width="140" height="34" rx="8"/><text class="t mono c" x="464" y="134">BCDF-GHJK</text>
+<text class="t s" x="450" y="176">new-laptop</text><text class="t m s" x="450" y="196">Windows 11 · pc-c73e625cc60b</text>
+<g class="early"><rect class="pill" x="450" y="210" width="92" height="30" rx="15"/><text class="t c" x="496" y="229" text-anchor="middle">Approve</text></g>
+<g class="late"><rect class="okpill" x="450" y="210" width="92" height="30" rx="15"/><text class="t a c" x="496" y="229" text-anchor="middle">Approved</text></g>
+
+<rect class="panel" x="820" y="66" width="340" height="190" rx="13"/><rect class="glow g3" x="820" y="66" width="340" height="190" rx="13"/>
+<text class="t n" x="840" y="96">Ready</text>
+<rect class="term" x="840" y="112" width="300" height="92" rx="8"/>
+<text class="t mono c m o3" x="854" y="138">Approved as new-laptop</text>
+<text class="t mono c m o3" x="854" y="158">(write access)</text>
+<text class="t mono c o3" x="854" y="186"><tspan class="a">$</tspan> python aihub.py list</text>
+<text class="t m s" x="840" y="232">Its own key, bound to it. Nothing to copy.</text>
+<path class="track" d="M380 160 H430"/><path class="track" d="M770 160 H820"/>
+<circle class="pkt" r="5"><animateMotion dur="9s" repeatCount="indefinite" path="M380 160 H430 M770 160 H820" keyPoints="0;0;0.5;0.5;1;1" keyTimes="0;0.25;0.33;0.58;0.66;1" calcMode="linear"/><animate attributeName="opacity" dur="9s" repeatCount="indefinite" values="0;0;1;1;0;0;1;1;0;0" keyTimes="0;0.24;0.25;0.33;0.34;0.57;0.58;0.66;0.67;1"/></circle>
+</svg>

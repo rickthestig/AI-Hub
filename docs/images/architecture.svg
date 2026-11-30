@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-labelledby="t d">
+<title id="t">How AI Workspace Hub fits together</title>
+<desc id="d">Your computers run the aihub.py client and their AI agents. They talk to the hub through its gateway: pull, push, sync, handoffs and MCP tools. Inside Docker Compose, an nginx gateway sits in front of the hub app, which serves the portal, the API and MCP, and keeps everything in SQLite with verified backups. Your browser opens the portal, and apps such as Claude connect to MCP over OAuth.</desc>
+<style>
+.bg{fill:#0e1014}.card{fill:#171b21;stroke:#363e4a;stroke-width:1.2}.zone{fill:#121519;stroke:#a7e8c3;stroke-width:1.2;stroke-dasharray:5 5}
+.inner{fill:#1d222a;stroke:#363e4a;stroke-width:1.2}.chip{fill:#252b35}.achip{fill:#a7e8c3;fill-opacity:.14;stroke:#a7e8c3;stroke-opacity:.45}
+.t{fill:#e9eef4;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}.m{fill:#98a4b4}.a{fill:#a7e8c3}
+.mono{font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Menlo,Consolas,monospace}
+.h{font-size:13px;font-weight:600;letter-spacing:.12em}.n{font-size:16px;font-weight:600}.s{font-size:13px}.c{font-size:12px}
+.wire{fill:none;stroke:#4a5361;stroke-width:1.6}.live{fill:none;stroke:#a7e8c3;stroke-width:1.8;stroke-dasharray:3 9;animation:run 1.4s linear infinite}
+.head{fill:#4a5361}
+@keyframes run{to{stroke-dashoffset:-24}}
+@media (prefers-color-scheme: light){
+.bg{fill:#f5f6f8}.card{fill:#fff;stroke:#cdd3dc}.zone{fill:#eef3f0;stroke:#1e7a4c}.inner{fill:#fff;stroke:#cdd3dc}.chip{fill:#e9edf2}
+.achip{fill:#1e7a4c;fill-opacity:.08;stroke:#1e7a4c;stroke-opacity:.4}.t{fill:#14181e}.m{fill:#555f6c}.a{fill:#17683f}.wire{stroke:#b3bbc7}.live{stroke:#1e7a4c}.head{fill:#b3bbc7}}
+@media (prefers-reduced-motion: reduce){.live{animation:none}}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker></defs>
+<rect class="bg" width="1200" height="600" rx="18"/>
+
+<!-- computers -->
+<text class="t m h" x="40" y="56">YOUR COMPUTERS</text>
+<g>
+<rect class="card" x="40" y="74" width="300" height="128" rx="13"/>
+<text class="t n" x="60" y="104">Laptop</text>
+<rect class="chip" x="60" y="118" width="98" height="26" rx="13"/><text class="t c" x="109" y="135" text-anchor="middle">Claude Code</text>
+<rect class="chip" x="166" y="118" width="64" height="26" rx="13"/><text class="t c" x="198" y="135" text-anchor="middle">Codex</text>
+<text class="t m c mono" x="60" y="178">aihub.py · modelswitch.py</text>
+
+<rect class="card" x="40" y="222" width="300" height="128" rx="13"/>
+<text class="t n" x="60" y="252">Desktop</text>
+<rect class="chip" x="60" y="266" width="98" height="26" rx="13"/><text class="t c" x="109" y="283" text-anchor="middle">Claude Code</text>
+<rect class="chip" x="166" y="266" width="84" height="26" rx="13"/><text class="t c" x="208" y="283" text-anchor="middle">OpenCode</text>
+<text class="t m c mono" x="60" y="326">aihub.py · modelswitch.py</text>
+
+<rect class="card" x="40" y="370" width="300" height="128" rx="13"/>
+<text class="t n" x="60" y="400">Home server</text>
+<rect class="chip" x="60" y="414" width="64" height="26" rx="13"/><text class="t c" x="92" y="431" text-anchor="middle">Codex</text>
+<rect class="chip" x="132" y="414" width="128" height="26" rx="13"/><text class="t c" x="196" y="431" text-anchor="middle">unattended runs</text>
+<text class="t m c mono" x="60" y="474">aihub.py agent</text>
+<text class="t m s" x="40" y="528">Each computer has its own key, bound to it.</text>
+<text class="t m s" x="40" y="548">Pull, push, sync and handoffs go through the gateway.</text>
+<text class="t m s" x="40" y="568">Agents use the hub's MCP tools via aihub.py mcp.</text>
+</g>
+
+<!-- hub -->
+<rect class="zone" x="430" y="40" width="340" height="520" rx="16"/>
+<text class="t a h" x="452" y="70">AI WORKSPACE HUB · DOCKER</text>
+<rect class="inner" x="452" y="88" width="296" height="64" rx="11"/>
+<text class="t n" x="472" y="116">Gateway</text><text class="t m s" x="472" y="137">nginx, port 8080 on this machine</text>
+<rect class="inner" x="452" y="182" width="296" height="150" rx="11"/>
+<text class="t n" x="472" y="210">Hub app</text><text class="t m s" x="472" y="231">read-only container, no root</text>
+<rect class="achip" x="472" y="248" width="76" height="28" rx="14"/><text class="t a c" x="510" y="266" text-anchor="middle">Portal</text>
+<rect class="achip" x="556" y="248" width="60" height="28" rx="14"/><text class="t a c" x="586" y="266" text-anchor="middle">API</text>
+<rect class="achip" x="624" y="248" width="60" height="28" rx="14"/><text class="t a c" x="654" y="266" text-anchor="middle">MCP</text>
+<text class="t m s" x="472" y="308">sign-in, keys, alerts, updates</text>
+<rect class="inner" x="452" y="362" width="296" height="96" rx="11"/>
+<text class="t n" x="472" y="390">SQLite store</text>
+<text class="t m s" x="472" y="412">projects and every saved revision,</text>
+<text class="t m s" x="472" y="431">skills, memories, handoffs, tasks</text>
+<rect class="inner" x="452" y="476" width="296" height="64" rx="11"/>
+<text class="t n" x="472" y="504">Backups</text><text class="t m s" x="472" y="525">checked copies, daily by default</text>
+<path class="wire" d="M600 152v28" marker-end="url(#ar)"/><path class="wire" d="M600 332v28" marker-end="url(#ar)"/><path class="wire" d="M600 458v16" marker-end="url(#ar)"/>
+
+<!-- right side -->
+<text class="t m h" x="860" y="56">YOU AND YOUR APPS</text>
+<rect class="card" x="860" y="74" width="300" height="128" rx="13"/>
+<text class="t n" x="880" y="104">Your browser</text>
+<text class="t m s" x="880" y="128">The portal: projects, history, skills,</text>
+<text class="t m s" x="880" y="147">memories, computers and status.</text>
+<text class="t m s" x="880" y="178">Passkey, or password and code.</text>
+<rect class="card" x="860" y="222" width="300" height="128" rx="13"/>
+<text class="t n" x="880" y="252">Apps</text>
+<text class="t m s" x="880" y="276">Claude and other MCP apps that</text>
+<text class="t m s" x="880" y="295">cannot hold a device key.</text>
+<text class="t m s" x="880" y="326">OAuth, approved in the portal.</text>
+<rect class="card" x="860" y="370" width="300" height="128" rx="13"/>
+<text class="t n" x="880" y="400">Alerts (optional)</text>
+<text class="t m s" x="880" y="424">A webhook for low disk, failed</text>
+<text class="t m s" x="880" y="443">backups, tasks and handoffs.</text>
+<text class="t m c mono" x="880" y="474">AI_ALERT_WEBHOOK</text>
+
+<!-- wires -->
+<path class="wire" d="M340 138 C 390 138, 390 120, 450 120" marker-end="url(#ar)"/>
+<path class="wire" d="M340 286 C 395 286, 395 120, 450 120" marker-end="url(#ar)"/>
+<path class="wire" d="M340 434 C 400 434, 400 120, 450 120" marker-end="url(#ar)"/>
+<path class="live" d="M340 138 C 390 138, 390 120, 450 120"/><path class="live" d="M340 286 C 395 286, 395 120, 450 120"/><path class="live" d="M340 434 C 400 434, 400 120, 450 120"/>
+<path class="wire" d="M860 138 C 810 138, 810 120, 750 120" marker-end="url(#ar)"/>
+<path class="wire" d="M860 286 C 805 286, 805 120, 750 120" marker-end="url(#ar)"/>
+<path class="wire" d="M770 260 C 815 260, 815 434, 858 434" stroke-dasharray="4 5" marker-end="url(#ar)"/>
+<path class="live" d="M860 138 C 810 138, 810 120, 750 120"/><path class="live" d="M860 286 C 805 286, 805 120, 750 120"/>
+</svg>
