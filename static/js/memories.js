@@ -29,10 +29,28 @@ function renderMemories(animate){
   if(animate)reveal(cards);
   if(!shown.length)list.append(memoryList.length?emptyState('ill-search','No memories match.','Try a shorter word, another scope, or clear the filter.'):emptyState('ill-skills','No memories yet.','Add one above, or let agents save them with memory_save.'));
 }
+// "Memories at a glance": counts by scope and the newest one. Missing on the saved classic page, which keeps its old panel.
+function renderMemorySummary(){
+  const box=$('memory-summary');if(!box)return;
+  const hub=memoryList.filter(m=>m.hub_wide),per=new Map();
+  for(const m of memoryList)if(!m.hub_wide)per.set(m.project_id,(per.get(m.project_id)||0)+1);
+  const top=[...per.entries()].sort((a,b)=>b[1]-a[1])[0],newest=[...memoryList].sort((a,b)=>(b.updated||0)-(a.updated||0))[0];
+  const name=id=>(memoryList.find(m=>m.project_id===id)||{}).project_name||projects.find(p=>p.id===id)?.name||id;
+  const grid=el('div',undefined,'stats');
+  grid.append(stat('memories',memoryList.length,'',{scope:'mem:'}),stat('hub-wide',hub.length,'',{scope:'mem:',sub:'read on every project'}),
+    stat('projects with memories',per.size,'',{scope:'mem:',sub:top?`most: ${name(top[0])} (${top[1]})`:''}));
+  const lines=[grid];
+  if(newest){
+    const b=el('button',undefined,'ghost sm memory-newest');b.type='button';
+    b.append(el('span','Newest: ','muted'),el('strong',newest.name),el('span',' · '+memoryScope(newest)+' · '+ago(newest.updated),'muted'));
+    b.onclick=()=>showMemory(newest);lines.push(b);
+  }
+  box.replaceChildren(...lines);
+}
 async function memories(){
   view('memories');if(!memoryList.length)$('memory-list').replaceChildren(...skelCards(4));
   const [rows,ps]=await Promise.all([api('memory_catalog'),projects.length?projects:api('list_projects')]);
-  projects=ps;memoryList=rows;fillScopeSelects();renderMemories(true);
+  projects=ps;memoryList=rows;fillScopeSelects();renderMemories(true);renderMemorySummary();
 }
 function showMemory(m){
   openMemory=m;

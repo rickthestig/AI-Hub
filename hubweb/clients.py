@@ -6,21 +6,22 @@ import store
 
 # The client programs this hub was deployed with. `aihub.py update` installs them, so computers no longer need the files copied by hand.
 CLIENT_FILES=('aihub.py','modelswitch.py')
+CLIENT_DIR=Path('client')  # where they are, relative to the hub's folder; tests point it at a temporary copy (the deploy gate mounts the source read-only)
 def _version(text): return tuple(int(x) for x in re.findall(r'\d+',str(text))[:3])
 def client_version():
- try: found=re.search(r"^CLIENT='([^']+)'",Path('client','aihub.py').read_text(encoding='utf-8'),re.M)
+ try: found=re.search(r"^CLIENT='([^']+)'",(CLIENT_DIR/'aihub.py').read_text(encoding='utf-8'),re.M)
  except OSError: found=None
  return found.group(1) if found else ''
 PACKAGE_DIR='aihubclient'  # modules of a split client (client/aihubclient/**/*.py), delivered by aihub-1.12 and later; older clients ignore these names
 def package_files():
  """Relative names (aihubclient/x.py) of the client package modules this hub carries; none until the client is split."""
- root=Path('client',PACKAGE_DIR)
- return sorted(f.relative_to('client').as_posix() for f in root.rglob('*.py')) if root.is_dir() else []
+ root=CLIENT_DIR/PACKAGE_DIR
+ return sorted(f.relative_to(CLIENT_DIR).as_posix() for f in root.rglob('*.py')) if root.is_dir() else []
 def client_files(have: dict | None=None):
  """The current client version and its files (text and SHA-256). `have` maps file names to the SHA-256 the caller already has; matching files come back without text."""
  out={}
  for name in (*CLIENT_FILES,*package_files()):
-  data=Path('client',name).read_bytes(); digest=hashlib.sha256(data).hexdigest()
+  data=(CLIENT_DIR/name).read_bytes(); digest=hashlib.sha256(data).hexdigest()
   out[name]=dict(sha256=digest) if isinstance(have,dict) and have.get(name)==digest else dict(sha256=digest,text=data.decode('utf-8'))
  return dict(client=client_version(),files=out)
 def client_latest():

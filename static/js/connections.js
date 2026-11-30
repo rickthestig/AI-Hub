@@ -1,6 +1,7 @@
 /* Connections: computers, clients, update requests. */
 /* ---- Connections ---- */
 let latestClient='';
+const openSettings=new Set();   // computers whose Settings line is open; kept while the page is open
 function olderVersion(mine,latest){const n=v=>(String(v).match(/\d+/g)||[]).slice(0,3).map(Number);const a=n(mine),b=n(latest);for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)<(b[i]||0)}return false}
 $('update-all').onclick=busyHandler($('update-all'),async()=>{
   const kit=$('update-kit').checked;
@@ -48,10 +49,10 @@ async function connections(){
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
     const agents=[...new Set([t.info.agent,t.info.agents].filter(Boolean).join(',').split(',').filter(Boolean))];
     info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted'));
-    const actions=el('span',undefined,'row-actions');
-    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});actions.append(u)}
-    const policy=policyButton(t);
-    actions.append(policy);
+    // Revoke and a Settings button stay on the row; the rarely used controls sit on a line of their own under it.
+    const actions=el('span',undefined,'row-actions'),more=el('span',undefined,'row-actions row-settings');
+    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});more.append(u)}
+    more.append(policyButton(t));
     const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
     restrict.onclick=run(async()=>{await api('device_restrict',{id:t.id,restricted:!t.restricted});await connections()});
     // Mode per client, chosen here and applied by the client at its next check-in (about every ten minutes). "computer decides" sends nothing.
@@ -61,14 +62,21 @@ async function connections(){
       s.onchange=run(async()=>{await api('device_mode_set',{id:t.id,handoffs:key==='handoffs'?s.value:modes.handoffs||'',launch:key==='launch'?s.value:modes.launch||''});await connections()});
       return s;
     };
-    actions.append(
+    more.append(
       wish('handoffs','Incoming handoffs',[['','Handoffs: computer decides'],['notify','Handoffs: ask first'],['auto','Handoffs: open automatically'],['off','Handoffs: off']],t.info.handoff_mode),
       wish('launch','How agents open',[['','Agents: computer decides'],['auto','Agents: app, else terminal'],['desktop','Agents: desktop app only'],['terminal','Agents: terminal only']],t.info.launch_mode));
-    actions.append(restrict,b);
-    row.append(icon('device','row-ico'),info,actions);
+    more.append(restrict);
+    const gear=el('button','Settings','sm');gear.type='button';
+    const paint=()=>{const open=openSettings.has(t.id);more.hidden=!open;gear.setAttribute('aria-expanded',String(open));gear.title=open?'Hide this key\'s settings':'Permissions, handoffs, how agents open, project limits'};
+    gear.onclick=()=>{if(openSettings.has(t.id))openSettings.delete(t.id);else openSettings.add(t.id);paint()};
+    paint();
+    const set=[t.read_only?'read-only':t.can_publish?'can publish':'',t.restricted?'limited to granted projects':'',modes.handoffs?'handoffs: '+({notify:'ask first',auto:'open automatically',off:'off'}[modes.handoffs]||modes.handoffs):'',modes.launch?'agents: '+({auto:'app, else terminal',desktop:'desktop app only',terminal:'terminal only'}[modes.launch]||modes.launch):''].filter(Boolean);
+    if(set.length)info.append(el('small',set.join(' · '),'muted row-set'));
+    actions.append(gear,b);
+    row.append(icon('device','row-ico'),info,actions,more);
     $('tokens').append(row);
   }
-  if(!list.length)$('tokens').append(emptyState('ill-inbox','No devices yet.','Create one above to download its ZIP.',true));
+  if(!list.length)$('tokens').append(emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
   await Promise.all([connectors(),signinWaiting()]);
 }
 function windowText(p){return p.register_window?'Open for '+Math.ceil(p.register_window/60)+' more minute(s).':'Closed.'}
@@ -90,6 +98,7 @@ async function connectors(){
     actions.append(policyButton(a,false),restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
   }
   if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in Claude Duet and approve it.',true));
+  fold(box,{keep:2,noun:'apps'});
 }
 $('window-open').onclick=run(async()=>{const p=await api('connector_window_open');$('window-state').textContent=windowText(p);notice('New apps may register for the next 10 minutes.')});
 $('window-close').onclick=run(async()=>{const p=await api('connector_window_close');$('window-state').textContent=windowText(p)});

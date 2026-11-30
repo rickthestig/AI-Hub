@@ -4,6 +4,9 @@ import html
 OPEN='''<h1>Set up AI Hub</h1><p>First, create the sign-in that protects this hub. Nothing else opens until you do.</p>
 <section id="s-code"><label for="setup-code">Setup code</label><input id="setup-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40">
 <p><small>Your install printed it when it started. Lost it? The hub's README says how to show it again on the server.</small></p><button id="code-go" type="button">Continue</button></section>
+<section id="s-look" hidden><p>Choose how the portal looks. You can switch later with <b>Look</b> at the bottom of the portal's sidebar.</p>
+<button id="look-animated" type="button">Animations and graphs</button><p><small>A live map of your computers, health graphs and short explainer videos.</small></p>
+<button id="look-classic" class="alt" type="button">Classic</button><p><small>The plain portal from before the animations.</small></p></section>
 <section id="s-pick" hidden><p>Choose how you will sign in. You can add the other way later under <b>Connect devices</b>.</p>
 <label for="key-name">Passkey name</label><input id="key-name" maxlength="80" value="My passkey"><button id="key-add" type="button">Create a passkey</button>
 <hr><p>Or use a password and an authenticator app</p>
@@ -20,11 +23,12 @@ const say=(t,bad)=>{msg.textContent=t;msg.className=bad?'err':''};
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));
 async function post(step,body){const r=await fetch('setup/'+step,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,code})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error_description||'Setup failed');return d}
-const show=id=>['s-code','s-pick','s-totp'].forEach(s=>$(s).hidden=s!==id);
+const show=id=>['s-code','s-look','s-pick','s-totp'].forEach(s=>$(s).hidden=s!==id);
 const busy=on=>document.querySelectorAll('button').forEach(b=>b.disabled=on);
 const run=f=>async()=>{busy(true);say('');try{await f()}catch(x){say(x.name==='NotAllowedError'?'Passkey creation was cancelled.':x.message,true)}busy(false)};
 const done=d=>{if(!d.done)return;say('Your sign-in is ready. Now sign in with it once...');setTimeout(()=>location.assign(d.redirect),1500)};
-$('code-go').onclick=run(async()=>{code=$('setup-code').value.trim();await post('check',{});show('s-pick')});
+$('code-go').onclick=run(async()=>{code=$('setup-code').value.trim();await post('check',{});show('s-look')});
+['animated','classic'].forEach(look=>$('look-'+look).onclick=run(async()=>{await post('look',{look});show('s-pick')}));
 $('key-add').onclick=run(async()=>{
  const o=await post('passkey_options',{});
  const c=await navigator.credentials.create({publicKey:{challenge:unb64u(o.challenge),rp:{id:o.rp_id,name:o.rp_name},user:{id:unb64u(o.user_id),name:'operator',displayName:'AI Hub operator'},

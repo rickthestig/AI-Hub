@@ -49,3 +49,25 @@ function stat(label,value,cls,opts={}){
   if(opts.sub)box.append(el('span',opts.sub,'stat-sub'));
   return box;
 }
+/* ---- Long lists: show the first few rows and a button for the rest. The choice is kept per list while the page is open.
+   rows: the rows to fold (default: the box's children); pin(row): rows always shown (a failed task, the open revision). ---- */
+const foldOpen=new Set();
+function fold(box,{keep=2,rows,noun='items',key,pin}={}){
+  if(!box)return;
+  if(box._foldBtn){box._foldBtn.remove();box._foldBtn=null}
+  const list=rows||[...box.children];
+  const extra=list.filter((r,i)=>i>=keep&&!(pin&&pin(r)));
+  if(extra.length<2){for(const r of extra)r.hidden=false;return}   // one more row is shorter than a button
+  const k=key||box.id;
+  const btn=el('button',undefined,'fold-toggle ghost sm');btn.type='button';
+  const paint=()=>{
+    const open=foldOpen.has(k);
+    for(const r of extra)r.hidden=!open;
+    btn.textContent=open?'Show fewer':`Show all ${list.length} ${noun}`;
+    btn.setAttribute('aria-expanded',String(open));
+  };
+  btn.onclick=()=>{if(foldOpen.has(k))foldOpen.delete(k);else foldOpen.add(k);paint()};
+  paint();
+  box.after(btn);
+  box._foldBtn=btn;
+}

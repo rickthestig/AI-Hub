@@ -33,7 +33,10 @@ def _password(password): lc.password_set(password); return lc.totp_begin()   # t
 def _totp(totp): lc.totp_confirm(totp); return _finish()
 def _passkey_add(label,credential_id,client_data_json,attestation_object='',public_key=''):
  lc.passkey_add(label,credential_id,client_data_json,public_key,attestation_object); return _finish()
-STEPS={'check':lambda: dict(ok=True),'password':_password,'totp':_totp,'passkey_options':lc.passkey_options,'passkey_add':_passkey_add}
+def _look(look):
+ from hubweb import portal_look
+ return portal_look.portal_look_set(look)
+STEPS={'check':lambda: dict(ok=True),'look':_look,'password':_password,'totp':_totp,'passkey_options':lc.passkey_options,'passkey_add':_passkey_add}
 def run(step,code,ip,args):
  """One setup step for the page: the code is checked every time, so nothing is remembered between steps."""
  if step not in STEPS: raise ValueError('Unknown setup step')

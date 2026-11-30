@@ -84,6 +84,7 @@ async def rpc(request):
 
 async def plugin(request): return FileResponse('client/opencode-plugin.js')
 async def home(request): return FileResponse('static/index.html')
+async def classic(request): return FileResponse('static/classic.html')   # the saved pre-animation portal (hubweb/portal_look.py)
 async def health(request):
  """Unauthenticated liveness probe. The plain form answers exactly {"ok": true} while the database responds (deploy checks compare that body) and 503 otherwise.
  ?full=1 adds the version, uptime and a low-disk flag; nothing here names projects, devices or paths. Details need a key: the hub_status operation."""
@@ -106,7 +107,7 @@ async def lifespan(app):
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,Mount('/static',StaticFiles(directory='static')),Mount('/client',StaticFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route('/classic',classic),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,Mount('/static',StaticFiles(directory='static')),Mount('/client',StaticFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
 class Guard:
  """Every request passes here first: who is calling (portal token or client key), whether it may use this path and method, and the body cap."""

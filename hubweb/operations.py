@@ -7,6 +7,7 @@ from hubweb.clients import client_files, client_latest
 from hubweb.device_signin import OPS as SIGNIN_OPS
 from hubweb.login_creds import OPS as LOGIN_OPS
 from hubweb.portal_login import OPS as PORTAL_OPS
+from hubweb.portal_look import OPS as LOOK_OPS
 
 OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.memory_search,store.memory_save,store.memory_delete,store.file_sizes,store.search_files,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,
  store.diff_revisions,store.restore_revision,store.project_stats,store.project_rule,store.handoffs_list,store.computers_list,store.blob_parts)}
@@ -16,12 +17,13 @@ DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.device
 ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
  store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.project_limit,store.access_grant,store.device_restrict,store.access_list,store.backup_now,store.backups_list,store.device_mode_set,store.key_policy,store.audit_list,store.usage_list,store.retention_set,store.memory_catalog,store.update_request)}
 # Portal reads that are not written to the admin audit log.
-UNAUDITED=('audit_list','usage_list','tokens_list','access_list','backups_list','memory_catalog','connectors_list','portal_status','login_status','device_code_lookup','device_codes_waiting')
+UNAUDITED=('audit_list','usage_list','tokens_list','access_list','backups_list','memory_catalog','connectors_list','portal_status','login_status','device_code_lookup','device_codes_waiting','portal_look')
 def handoff_send(project_id,to='',note='',agent=''):
  """Admin (portal): hand a project to a device; recorded as coming from the web portal."""
  return store.handoff_create('web',project_id,to,note,agent)
 ADMIN['handoff_send']=handoff_send
 ADMIN.update(LOGIN_OPS); ADMIN.update(PORTAL_OPS)  # connector sign-in setup (password + TOTP, passkeys): the portal only
+ADMIN.update(LOOK_OPS)  # portal look: animated or classic (hubweb/portal_look.py)
 ADMIN.update(SIGNIN_OPS)  # device sign-in: look up, approve (fresh sign-in, portal_login.STEPUP) or deny a computer that asked for its own key
 def device_home(device_id,project_id):
  """Device: make this computer the home of a project (its updates are then synced here automatically)."""

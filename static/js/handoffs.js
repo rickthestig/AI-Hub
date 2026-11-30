@@ -37,6 +37,7 @@ async function refreshHandoffs(){
   box.replaceChildren();
   for(const h of rows)box.append(handoffRow(h,false));
   if(!rows.length)box.append(emptyState('ill-inbox','No handoffs for this project yet.','Send one to continue on another computer.',true));
+  fold(box,{keep:2,noun:'handoffs',key:'handoff-list'});
   const pending=rows.filter(h=>h.status==='pending').length;
   setCount('count-handoff',pending,pending>0);
 }

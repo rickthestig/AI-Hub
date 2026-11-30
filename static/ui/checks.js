@@ -1,0 +1,120 @@
+/* Status: "Checks", one line per thing worth knowing about the hub right now (backup, disk, computers, client versions,
+   device tasks, handoffs, agent limits), each with what to do about it; then saves per day over 14 days by computer count.
+   Built from the reads the Status page already makes (hub_status, usage_list) plus computers_list and client_latest. */
+(() => {
+const {$, el, button, plural, ago, bytes, cachedRead, onApi, getProjects, savesSince, perDay, barChart, growBars, isOnline, lastSeen} = window.AIHubUI;
+const DAYS = 14;
+let box, list, chartBox, status = null, usage = [], seq = 0;
+
+function older(mine, latest) {
+  const n = v => (String(v).match(/\d+/g) || []).slice(0, 3).map(Number), a = n(mine), b = n(latest);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
+}
+const goTo = id => () => { const b = $(id); if (b) b.click(); };
+const scrollTo = id => () => { const n = $(id); if (n) n.scrollIntoView({behavior: 'smooth', block: 'start'}); };
+
+function row(kind, title, detail, action) {
+  const r = el('li', 'check check-' + kind);
+  const dot = el('i', 'check-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const words = el('span', 'check-words');
+  words.append(el('strong', '', title));
+  if (detail) words.append(el('small', 'muted', detail));
+  r.append(dot, words);
+  if (action) { const b = button(action[0], 'sm'); b.onclick = action[1]; r.append(b); }
+  const word = {ok: 'OK', warn: 'Worth a look', bad: 'Needs action'}[kind];
+  r.setAttribute('aria-label', `${word}: ${title}${detail ? '. ' + detail : ''}`);
+  return r;
+}
+
+function checks(s, pcs, latest) {
+  const out = [], now = Date.now() / 1000;
+  const bk = s.backup;
+  if (bk) {
+    const age = bk.last_ok ? now - bk.last_ok : Infinity, every = (bk.hours || 24) * 3600;
+    if (bk.last_error) out.push(['bad', 'The last backup failed', String(bk.last_error), ['Back up now', () => { const b = document.querySelector('#status-warnings .backup-line button'); if (b) b.click(); }]]);
+    else if (!bk.enabled) out.push(['warn', 'Scheduled backups are off', `${plural(bk.count || 0, 'backup')} kept`]);
+    else if (age > 2 * every) out.push(['warn', bk.last_ok ? `Last backup ${ago(bk.last_ok)}` : 'No backup yet', `Scheduled every ${bk.hours} h`]);
+    else out.push(['ok', `Backed up ${ago(bk.last_ok)}`, `${plural(bk.count || 0, 'backup')} kept · ${bytes(bk.bytes || 0)} · every ${bk.hours} h`]);
+  }
+  if (typeof s.free_bytes === 'number') {
+    const gib = s.free_bytes / 2 ** 30;
+    out.push([gib < 2 ? 'bad' : gib < 10 ? 'warn' : 'ok', `${bytes(s.free_bytes)} free on the hub's disk`, gib < 10 ? 'Prune old revisions or clean up unreferenced files below.' : '']);
+  }
+  const real = pcs.filter(p => p && p.id);
+  if (real.length) {
+    const off = real.filter(p => now - lastSeen(p) > 86400), on = real.filter(isOnline);
+    out.push([off.length ? 'warn' : 'ok', `${on.length} of ${plural(real.length, 'computer')} online now`,
+      off.length ? `Not seen for over a day: ${off.map(p => `${p.name} (${ago(lastSeen(p))})`).join(', ')}` : 'Every computer checked in within the last day.', ['Computers', goTo('connections-tab')]]);
+    if (latest) {
+      const behind = [];
+      for (const p of real) for (const c of p.clients || []) if (c.client && older(c.client, latest)) behind.push(`${c.label || p.name} (${c.client})`);
+      if (behind.length) out.push(['warn', `${plural(behind.length, 'client')} behind ${latest}`, behind.join(', '), ['Update', goTo('connections-tab')]]);
+      else out.push(['ok', `Every client is on ${latest}`, '']);
+    }
+  }
+  if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} failed in the last 7 days`, 'The failed rows are marked in Recent device tasks.', ['Show', scrollTo('task-list')]]);
+  if (s.tasks_pending) out.push(['warn', `${plural(s.tasks_pending, 'device task')} waiting for a computer`, '', ['Show', scrollTo('task-list')]]);
+  if (s.handoffs_pending) out.push(['warn', `${plural(s.handoffs_pending, 'handoff')} not picked up yet`, 'The receiving computer picks it up when it next checks in.', ['Show', scrollTo('status-handoffs')]]);
+  for (const u of usage) {
+    if (u.resets && u.resets > now) out.push(['warn', `${u.agent} on ${u.label} hit its usage limit`, `Expected to reset ${new Date(u.resets * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}`]);
+  }
+  for (const w of s.warnings || []) out.push(['warn', String(w), '']);
+  // Problems first, then the rest in the order above.
+  const rank = {bad: 0, warn: 1, ok: 2};
+  return out.map((c, i) => [c, i]).sort((a, b) => rank[a[0][0]] - rank[b[0][0]] || a[1] - b[1]).map(x => x[0]);
+}
+
+async function drawChart() {
+  const mine = seq;
+  const list = await savesSince(Date.now() / 1000 - DAYS * 86400, getProjects()).catch(() => []);
+  if (mine !== seq) return;
+  const counts = perDay(list, DAYS), total = counts.reduce((a, b) => a + b, 0);
+  const days = [];
+  for (let i = 0; i < DAYS; i++) { const d = new Date(); d.setDate(d.getDate() - (DAYS - 1 - i)); days.push(d); }
+  const {pic, bars} = barChart(counts, {height: 64, title: (v, i) => `${days[i].toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}: ${plural(v, 'save')}`});
+  pic.setAttribute('aria-label', `Saves per day over the last ${DAYS} days: ${counts.join(', ')}`);
+  const axis = el('div', 'ui-axis');
+  axis.setAttribute('aria-hidden', 'true');
+  axis.append(el('span', '', days[0].toLocaleDateString([], {month: 'short', day: 'numeric'})), el('span', '', 'today'));
+  const busiest = Math.max(...counts);
+  chartBox.replaceChildren(el('p', 'ui-chart-title', `${plural(total, 'save')} in the last ${DAYS} days${busiest > 1 ? ` · busiest day ${busiest}` : ''}`), pic, axis);
+  growBars(bars);
+}
+
+async function load() {
+  const mine = ++seq;
+  if (!status) return;
+  const [pcs, latest] = await Promise.all([cachedRead('computers_list').catch(() => []), cachedRead('client_latest', {}, 300e3).catch(() => ({}))]);
+  if (mine !== seq) return;
+  list.replaceChildren(...checks(status, Array.isArray(pcs) ? pcs : [], (latest && latest.client) || status.client || '').map(c => row(...c)));
+  box.hidden = false;
+  drawChart().catch(() => {});
+}
+
+function startChecks() {
+  const grid = $('status-grid');
+  if (!grid) return;
+  box = el('section', 'checks-wrap');
+  box.id = 'hub-checks';
+  box.hidden = true;
+  const head = el('div', 'checks-cols');
+  const left = el('article', 'panel ui-panel');
+  left.append(el('h3', '', 'Checks'));
+  list = el('ul', 'checks');
+  left.append(list);
+  const right = el('article', 'panel ui-panel');
+  right.append(el('h3', '', 'Saves per day'));
+  chartBox = el('div', 'ui-chart');
+  right.append(chartBox);
+  head.append(left, right);
+  box.append(head);
+  grid.after(box);
+  onApi((op, _a, r) => {
+    if (op === 'usage_list' && Array.isArray(r)) usage = r;
+    if (op === 'hub_status' && r && document.body.dataset.view === 'status') { status = r; load().catch(e => console.warn('[ui] checks', e)); }
+  });
+}
+window.AIHubUI.startChecks = startChecks;
+})();

@@ -48,16 +48,24 @@ function renderProjects(animate){
   }
 }
 $('toggle-archived').onclick=()=>{showArchived=!showArchived;renderProjects(true)};
-/* ---- Search ---- */
-$('search-button').onclick=busyHandler($('search-button'),async()=>{
-  const q=$('search').value.trim();
-  const results=$('search-results');
-  results.replaceChildren();
-  if(!q)return;
-  results.append(...skelRows(2,'skel-row slim'));
+/* ---- Search: results follow the box as you type (after a short pause), and an empty box clears them ---- */
+let searchSeq=0,searchTimer=0,searchShown='';
+function clearSearch(){clearTimeout(searchTimer);++searchSeq;searchShown='';$('search-results').replaceChildren()}
+async function runSearch(live){
+  clearTimeout(searchTimer);
+  const q=$('search').value.trim(),kind=$('search-kind').value,results=$('search-results'),mine=++searchSeq;
+  if(!q)return clearSearch();
+  const key=kind+'\n'+q;
+  if(!results.children.length)results.append(...skelRows(2,'skel-row slim'));
   let rows;
-  try{rows=await api($('search-kind').value,{query:q})}catch(e){results.replaceChildren();throw e}
-  results.replaceChildren();
+  try{rows=await api(kind,{query:q})}
+  catch(e){
+    if(mine!==searchSeq)return;
+    results.replaceChildren();
+    if(!live)throw e;
+    results.append(el('p','Cannot search for that yet: '+e.message,'results-note'));return;   // typing: no pop-up for a half-typed query
+  }
+  if(mine!==searchSeq)return;   // a newer search (or a cleared box) came after this one
   const hits=[],words=searchWords(q);
   for(const r of rows){
     const name=projects.find(p=>p.id===r.project)?.name||r.project;
@@ -81,10 +89,22 @@ $('search-button').onclick=busyHandler($('search-button'),async()=>{
     }else b.onclick=run(()=>openProject(r.project,r.revision));
     hits.push(b);
   }
-  if(hits.length){results.append(el('p',`${hits.length} match(es)`,'results-note'),...hits);reveal(hits)}
+  const fresh=!searchShown;   // animate only when results first appear, not on every key
+  searchShown=key;
+  results.replaceChildren();
+  if(hits.length){results.append(el('p',`${hits.length} match(es)`,'results-note'),...hits);if(fresh)reveal(hits)}
   if(!rows.length)results.append(emptyState('ill-search','No matches.','Try another word from a summary, prompt or file.',true));
-});
-$('search').onkeydown=e=>{if(e.key==='Enter')$('search-button').click()};
+}
+$('search-button').onclick=busyHandler($('search-button'),()=>runSearch(false));
+$('search').oninput=()=>{
+  clearTimeout(searchTimer);
+  const q=$('search').value.trim();
+  if(!q)return clearSearch();
+  if(q.length<2)return;
+  searchTimer=setTimeout(run(()=>runSearch(true)),300);
+};
+$('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click()}};
+$('search-kind').onchange=run(()=>$('search').value.trim()?runSearch(true):undefined);
 /* ---- Keyboard shortcuts: "/" focuses the visible search or filter field ---- */
 document.addEventListener('keydown',e=>{
   if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;

@@ -46,6 +46,7 @@ function renderHistory(){
     n.append(meta);
     box.append(n);
   }
+  fold(box,{keep:3,noun:'revisions',pin:r=>r.classList.contains('selected')});
 }
 /* ---- Diff dialog ---- */
 let diffState=null;

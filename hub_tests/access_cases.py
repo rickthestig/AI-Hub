@@ -83,17 +83,19 @@ class AccessServerTests(unittest.TestCase):
   self.assertEqual(self.ok(self.rpc(hb,'handoffs_sent',device_id=a)),[])
   for op in ('handoffs_sent','handoff_report'): self.assertEqual(self.rpc(self.web,op,handoff_id=h,state='shown').json()['error'],'Unknown operation')  # the browser is not a device
  def test_client_files_carry_package_modules_when_the_client_is_split(self):
-  did,label,h=self.device(sha(os.urandom(6))); folder=ROOT/'client'/'aihubclient'; made=not folder.exists(); sub=folder/'sub'; sub.mkdir(parents=True,exist_ok=True)
-  try:
+  import shutil, tempfile, unittest.mock as um
+  from hubweb import clients
+  did,label,h=self.device(sha(os.urandom(6)))
+  with tempfile.TemporaryDirectory() as tmp:  # a copy of client/, so the test never writes into the source tree (the deploy gate mounts it read-only)
+   folder=Path(tmp)/'aihubclient'; sub=folder/'sub'; sub.mkdir(parents=True)
+   for name in clients.CLIENT_FILES: shutil.copyfile(ROOT/'client'/name,Path(tmp)/name)
    (folder/'zz_test.py').write_bytes(b'X = 1\n'); (sub/'zz_sub.py').write_bytes(b'Y = 2\n'); (sub/'notes.txt').write_bytes(b'not code')
-   files=self.ok(self.rpc(h,'client_files'))['files']
-   self.assertEqual(sorted(n for n in files if n.startswith('aihubclient/')),['aihubclient/sub/zz_sub.py','aihubclient/zz_test.py'])
-   self.assertEqual(files['aihubclient/zz_test.py']['text'],'X = 1\n'); self.assertEqual(files['aihubclient/zz_test.py']['sha256'],sha(b'X = 1\n'))
-   again=self.ok(self.rpc(h,'client_files',have={'aihubclient/zz_test.py':sha(b'X = 1\n')}))['files']; self.assertEqual(again['aihubclient/zz_test.py'],{'sha256':sha(b'X = 1\n')})
-  finally:
-   for f in (folder/'zz_test.py',sub/'zz_sub.py',sub/'notes.txt'): f.unlink(missing_ok=True)
-   sub.rmdir()
-   if made: folder.rmdir()
+   with um.patch.object(clients,'CLIENT_DIR',Path(tmp)):
+    files=self.ok(self.rpc(h,'client_files'))['files']
+    self.assertEqual(sorted(n for n in files if n.startswith('aihubclient/')),['aihubclient/sub/zz_sub.py','aihubclient/zz_test.py'])
+    self.assertEqual(files['aihubclient/zz_test.py']['text'],'X = 1\n'); self.assertEqual(files['aihubclient/zz_test.py']['sha256'],sha(b'X = 1\n'))
+    again=self.ok(self.rpc(h,'client_files',have={'aihubclient/zz_test.py':sha(b'X = 1\n')}))['files']; self.assertEqual(again['aihubclient/zz_test.py'],{'sha256':sha(b'X = 1\n')})
+  self.assertFalse((ROOT/'client'/'aihubclient').exists())
  def test_client_files_and_the_update_hint(self):
   here=ROOT/'client'; did,label,h=self.device(sha(os.urandom(6))); digest={n:sha((here/n).read_bytes()) for n in ('aihub.py','modelswitch.py')}
   got=self.ok(self.rpc(h,'client_files')); self.assertEqual((got['client'],self.server.client_version()),(client.CLIENT,client.CLIENT)); self.assertEqual(set(got['files']),set(digest))

@@ -26,6 +26,7 @@ from hub_tests.memory_cases import *  # noqa: F401,F403
 from hub_tests.portal_cases import *  # noqa: F401,F403
 from hub_tests.oauth_cases import *  # noqa: F401,F403
 from hub_tests.first_run_cases import *  # noqa: F401,F403
+from hub_tests.look_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_client_cases import *  # noqa: F401,F403
 from hub_tests.host_cases import *  # noqa: F401,F403

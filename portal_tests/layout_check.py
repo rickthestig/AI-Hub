@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Portal layout check: start a disposable hub with sample data, open every view in headless Chromium and fail on what tests cannot see.
 
-Checked at 1400 px and 390 px, in dark and light: page and console errors, failed requests, sideways scrolling, form controls squeezed below a
+Checked at 2560 px (wide), 1400 px and 390 px, in dark and light: page and console errors, failed requests, sideways scrolling, form controls squeezed below a
 usable width or pushed off screen, and overlapping controls in a row. Screenshots of every view go to --out (default: a temporary folder).
 
 Needs the hub's requirements plus Playwright (`pip install playwright`) and a Chromium: either Playwright's own (`playwright install chromium`)
@@ -12,7 +12,7 @@ import argparse, hashlib, json, os, shutil, socket, sys, tempfile, threading, ti
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WIDTHS = (1400, 390)
+WIDTHS = (2560, 1400, 390)
 SCHEMES = ('dark', 'light')
 VIEWS = ('projects', 'connections', 'skills', 'memories', 'status')
 DETAIL_TABS = ('overview', 'files', 'history', 'storage', 'handoff')
@@ -154,6 +154,17 @@ def run(out, chromium):
     return problems
 
 
+def report(out, head, lines):
+    """Keep the result where a deploy can still find it: problems.txt next to the screenshots, and the start of it on stderr, because
+    callers may keep only the end of the output (the eg-server deploy's task result keeps its last 8000 characters)."""
+    try: (out / 'problems.txt').write_text('\n'.join([head, *('  ' + l for l in lines)]) + '\n', encoding='utf-8')
+    except OSError as e: print(f'(could not write {out / "problems.txt"}: {e})', file=sys.stderr)
+    if lines:
+        shown = lines[:40]
+        print('\n'.join([head, *('  ' + l for l in shown)] + ([f'  ... and {len(lines) - len(shown)} more in {out / "problems.txt"}'] if len(lines) > len(shown) else [])),
+              file=sys.stderr, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', type=Path, help='folder for the screenshots (default: a new temporary folder)')
@@ -168,15 +179,20 @@ def main():
     except Exception as e:
         if 'Executable doesn' in str(e) or 'executable' in str(e).lower() and 'chromium' in str(e).lower():
             print('Portal layout check cannot run here: no Chromium (install one, or run: playwright install chromium)'); return 2
+        import traceback
+        report(out, 'Portal layout check CRASHED:', traceback.format_exc().splitlines())
         raise
     views = len(WIDTHS) * len(SCHEMES) * (len(VIEWS) + len(DETAIL_TABS))
     if problems:
-        print(f'Portal layout check FAILED: {len(problems)} problem(s) in {views} views. Screenshots: {out}')
+        head = f'Portal layout check FAILED: {len(problems)} problem(s) in {views} views. Screenshots: {out}'
+        print(head)
         for p in problems: print('  ' + p)
+        report(out, head, problems)
         return 1
-    print(f'Portal layout check passed: {views} views, no problems. Screenshots: {out}')
+    head = f'Portal layout check passed: {views} views, no problems. Screenshots: {out}'
+    print(head)
+    report(out, head, [])
     return 0
-
 
 if __name__ == '__main__':
     sys.exit(main())

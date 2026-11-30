@@ -420,7 +420,7 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
 .dl-head,.dl-meta{color:var(--faint)}
 
 /* ==== Theme toggle ==== */
-#theme-toggle{margin-left:6px;color:var(--muted)}
+#theme-toggle,#look-toggle{margin-left:6px;color:var(--muted)}
 
 /* ==== Responsive ==== */
 @media (max-width:1100px){.columns{grid-template-columns:minmax(0,1fr)}}
@@ -516,3 +516,52 @@ mark.hl{background:var(--accent-soft);color:var(--text);border-radius:3px;paddin
 .update-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
 label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 .small-note{font-size:var(--fs-sm);margin:var(--s2) 0 var(--s3)}
+
+/* Long lists show their first rows; this button shows the rest (helpers.js fold). */
+.fold-toggle{margin-top:var(--s2)}
+.fold-toggle[aria-expanded=true]{color:var(--muted)}
+
+/* Connect devices. A computer's row keeps Settings and Revoke; its other controls open on a line of their own under it. */
+#tokens>.token-row{flex-wrap:wrap}
+#tokens>.token-row>.row-info{flex:1 1 0}
+#tokens>.token-row>.row-settings{flex:1 0 100%;max-width:none;justify-content:flex-start;padding-left:46px}
+.row-info small.row-set{color:var(--text-2)}
+.add-steps{margin:var(--s3) 0 var(--s4);padding-left:22px;display:flex;flex-direction:column;gap:var(--s4);font-size:var(--fs-sm);color:var(--text-2)}
+.add-steps>li{padding-left:4px}
+.add-steps>li::marker{color:var(--muted);font-weight:600}
+.add-steps>li>strong{color:var(--text)}
+.add-steps .update-row,.add-steps form{margin-top:var(--s2)}
+.add-steps pre{margin:var(--s2) 0 0;padding:10px 14px}
+.add-steps label{margin:0 0 var(--s2)}
+#add-computer details+details{margin-top:var(--s2)}
+.apps-title{margin:var(--s5) 0 var(--s2)}
+
+/* Memories at a glance. */
+.memory-newest{max-width:100%;white-space:normal;text-align:left;justify-content:flex-start;flex-wrap:wrap;margin-top:var(--s2)}
+
+@media (max-width:760px){
+  #tokens>.token-row>.row-settings{padding-left:0}
+}
+
+/* Wide screens: use the width instead of leaving a band of empty space, and scale the type up on very wide ones. */
+@media (min-width:1800px){
+  main{max-width:none}
+  .toolbar{max-width:960px}
+  #search-results{max-width:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));align-items:start}
+  #search-results:empty{display:none}
+  #search-results>.results-note,#search-results>.empty{grid-column:1/-1}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+}
+@media (min-width:2300px){
+  :root{--fs-xs:13px;--fs-sm:14px;--fs-base:16px;--fs-md:18px;--fs-lg:22px}
+  aside{width:280px}
+  main{margin-left:280px;padding-left:72px;padding-right:72px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(360px,1fr))}
+  .stat strong{font-size:24px}
+}
+@media (min-width:3200px){
+  :root{--fs-xs:14px;--fs-sm:15px;--fs-base:17px;--fs-md:19px;--fs-lg:24px}
+  aside{width:300px}
+  main{margin-left:300px;padding-left:88px;padding-right:88px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
+}

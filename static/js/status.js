@@ -4,7 +4,9 @@ async function statusPage(){
   view('status');
   const [audit,usage]=await Promise.all([api('audit_list'),api('usage_list')]);
   $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():''))):[el('p','No limits reported yet.')]));
+  fold($('usage-list'),{keep:2,noun:'limits'});
   $('audit-list').replaceChildren(...audit.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
+  fold($('audit-list'),{keep:3,noun:'entries'});
   if(!$('status-grid').children.length){
     $('status-grid').replaceChildren(...skelStats(12));
     $('status-handoffs').replaceChildren(...skelRows(2));$('task-list').replaceChildren(...skelRows(3));
@@ -49,12 +51,14 @@ async function statusPage(){
   hb.replaceChildren();
   for(const h of handoffs)hb.append(handoffRow(h,true));
   if(!handoffs.length)hb.append(emptyState('ill-inbox','No handoffs yet.','',true));
+  fold(hb,{keep:2,noun:'handoffs'});
 }
 function renderTasks(tasks,devices){
   const labels=Object.fromEntries(devices.map(d=>[d.id,d.label]));
   const names=Object.fromEntries(projects.map(p=>[p.id,p.name]));
   const box=$('task-list');
   box.replaceChildren();
+  fold(box,{rows:[]});   // takes away the old Show all button
   if(!tasks.length){box.append(emptyState('ill-inbox','No device tasks yet.','Sync and other requests sent to your computers appear here.',true));return}
   const wrap=el('div',undefined,'table-wrap');
   const table=el('table',undefined,'tasks');
@@ -81,6 +85,7 @@ function renderTasks(tasks,devices){
   table.append(thead,body);
   wrap.append(table);
   box.append(wrap);
+  fold(box,{keep:2,rows:[...body.children],noun:'device tasks',pin:r=>r.classList.contains('bad')});
 }
 let gcPreview=null;
 $('gc-preview').onclick=busyHandler($('gc-preview'),async()=>{

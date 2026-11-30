@@ -1,0 +1,172 @@
+/* "Jump to": Ctrl+K (⌘K on a Mac), or the button at the bottom of the sidebar. One box to reach a view, a project, a skill or a common
+   action by typing part of its name. It only moves around the portal and opens its own dialogs; it never saves anything. */
+(() => {
+const U = window.AIHubUI, {$, el, cachedRead} = U;
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+const VIEWS = [['projects', 'Projects'], ['connections', 'Connect devices'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
+const MAX = 40;
+let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [];
+const call = fn => (typeof run === 'function' ? run(fn) : fn)();
+const tab = name => () => { const b = $(name + '-tab'); if (b) b.click(); };
+const focusLater = id => setTimeout(() => { const f = $(id); if (f) { f.focus(); if (f.select) f.select(); } }, 60);
+
+function actions() {
+  const out = VIEWS.map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
+  out.push(
+    {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }},
+    {group: 'Actions', label: 'Search checkpoint notes and files', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }},
+    {group: 'Actions', label: 'Approve a computer\'s code', hint: 'Action', run: () => { tab('connections')(); focusLater('signin-code'); }},
+    {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }},
+    {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }},
+    {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }},
+  );
+  const ps = U.getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
+  for (const p of ps)
+    out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0),
+      run: () => call(() => openProject(p.id))});
+  for (const name of skillNames)
+    out.push({group: 'Skills', label: name, hint: 'Skill', run: () => call(async () => { tab('skills')(); await showSkill(name); })});
+  return out;
+}
+
+/** 0 for no match; higher is better. A substring beats letters in order; earlier and at a word start beats later. */
+function score(label, q) {
+  const s = label.toLowerCase();
+  const at = s.indexOf(q);
+  if (at >= 0) return 1000 - at * 4 - (s.length - q.length) * 0.1 + (at === 0 || /[\s\-_/.]/.test(s[at - 1]) ? 50 : 0);
+  let i = 0, gaps = 0, last = -1;
+  for (const ch of q) {
+    const j = s.indexOf(ch, i);
+    if (j < 0) return 0;
+    if (last >= 0) gaps += j - last - 1;
+    last = j; i = j + 1;
+  }
+  return Math.max(1, 400 - gaps * 6 - s.length * 0.2);
+}
+
+function results(q) {
+  const all = actions();
+  q = q.trim().toLowerCase();
+  if (!q) {
+    const recent = all.filter(a => a.group === 'Projects').slice(0, 6);
+    return [...all.filter(a => a.group === 'Go to' || a.group === 'Actions'), ...recent];
+  }
+  const order = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};
+  return all.map(a => ({a, s: score(a.label, q)})).filter(x => x.s > 0)
+    .sort((x, y) => (y.s - x.s) || (order[x.a.group] - order[y.a.group])).slice(0, MAX).map(x => x.a);
+}
+
+function paint() {
+  shown = results(input.value);
+  if (active >= shown.length) active = Math.max(0, shown.length - 1);
+  list.replaceChildren();
+  // Group in a stable order, keeping the best match first within each group.
+  const groups = [];
+  for (const a of shown) { let g = groups.find(x => x.name === a.group); if (!g) groups.push(g = {name: a.group, items: []}); g.items.push(a); }
+  const flat = [];
+  for (const g of groups) {
+    list.append(el('li', 'cmdk-group', g.name));
+    list.lastChild.setAttribute('role', 'presentation');
+    for (const a of g.items) {
+      const i = flat.length;
+      flat.push(a);
+      const li = el('li', 'cmdk-item');
+      li.id = 'cmdk-opt-' + i;
+      li.setAttribute('role', 'option');
+      li.append(el('span', 'cmdk-label', a.label), el('span', 'cmdk-hint', a.hint || ''));
+      li.onmousemove = () => { if (active !== i) { active = i; mark(); } };
+      li.onclick = () => choose(i);
+      list.append(li);
+    }
+  }
+  shown = flat;
+  if (!shown.length) { const none = el('li', 'cmdk-none', 'Nothing matches "' + input.value.trim() + '".'); none.setAttribute('role', 'presentation'); list.append(none); }
+  mark();
+}
+function mark() {
+  for (const li of list.querySelectorAll('.cmdk-item')) li.setAttribute('aria-selected', String(li.id === 'cmdk-opt-' + active));
+  const cur = $('cmdk-opt-' + active);
+  if (cur) { input.setAttribute('aria-activedescendant', cur.id); cur.scrollIntoView({block: 'nearest'}); }
+  else input.removeAttribute('aria-activedescendant');
+}
+function choose(i) {
+  const a = shown[i];
+  if (!a) return;
+  dlg.close();
+  try { a.run(); } catch (e) { console.warn('[ui] jump to', e); }
+}
+
+function build() {
+  dlg = el('dialog', 'cmdk');
+  dlg.id = 'cmdk';
+  dlg.setAttribute('aria-label', 'Jump to');
+  const box = el('div', 'cmdk-box');
+  input = el('input', 'cmdk-input');
+  input.type = 'text';
+  input.placeholder = 'Jump to a view, project, skill or action…';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-expanded', 'true');
+  input.setAttribute('aria-controls', 'cmdk-list');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-label', 'Jump to');
+  list = el('ul', 'cmdk-list');
+  list.id = 'cmdk-list';
+  list.setAttribute('role', 'listbox');
+  const foot = el('p', 'cmdk-foot');
+  foot.append(el('kbd', '', '↑'), el('kbd', '', '↓'), ' to move · ', el('kbd', '', 'Enter'), ' to open · ', el('kbd', '', 'Esc'), ' to close');
+  box.append(input, list, foot);
+  dlg.append(box);
+  input.oninput = () => { active = 0; paint(); };
+  input.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (shown.length) { active = (active + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; mark(); }
+    } else if (e.key === 'Enter') { e.preventDefault(); choose(active); }
+  };
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });   // a click on the backdrop closes it
+  document.body.append(dlg);
+}
+function loadSkills() {
+  if (typeof skillList !== 'undefined' && Array.isArray(skillList) && skillList.length) { skillNames = skillList.map(s => String(s.name)); return; }
+  cachedRead('skill_catalog', {}, 60e3).then(r => {
+    skillNames = (Array.isArray(r) ? r : (r && Array.isArray(r.skills) ? r.skills : [])).map(s => String(s.name || '')).filter(Boolean);
+    if (dlg && dlg.open) paint();
+  }).catch(() => {});
+}
+function open() {
+  if (!dlg) build();
+  if (dlg.open) return;
+  if (document.querySelector('dialog[open]')) return;   // never over another dialog
+  loadSkills();
+  input.value = '';
+  active = 0;
+  paint();
+  dlg.showModal();
+  input.focus();
+}
+
+function startCommandPalette() {
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      if (dlg && dlg.open) { e.preventDefault(); dlg.close(); return; }
+      if (document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      open();
+    }
+  });
+  const side = document.querySelector('.aside-bottom');
+  if (side && !$('cmdk-open')) {
+    const b = el('button', 'cmdk-open');
+    b.id = 'cmdk-open';
+    b.type = 'button';
+    b.setAttribute('aria-keyshortcuts', MAC ? 'Meta+K' : 'Control+K');
+    b.append(el('span', '', 'Jump to…'), el('kbd', '', MAC ? '⌘K' : 'Ctrl K'));
+    b.onclick = open;
+    side.prepend(b);
+  }
+}
+U.startCommandPalette = startCommandPalette;
+U.openCommandPalette = open;
+})();

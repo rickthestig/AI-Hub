@@ -1,0 +1,120 @@
+/* Projects: "Right now", one row of live facts above the project cards. Saves today and this week (with a 14-day bar chart),
+   which computers are online, what is waiting for you, and the latest save. Reads: list_projects (the portal's own list),
+   computers_list, hub_status, device_codes_waiting and the projects' save history. Every line that needs you opens the page to act on. */
+(() => {
+const {$, el, button, plural, ago, cachedRead, onApi, onView, getProjects, savesSince, perDay, barChart, growBars, isOnline, lastSeen, play} = window.AIHubUI;
+const DAYS = 14;
+let box, tiles, seq = 0, grown = false;
+
+function tile(cls, label) {
+  const t = el('section', 'glance-tile ' + cls);
+  t.append(el('h4', 'glance-label', label));
+  return t;
+}
+function go(fn) { return () => { try { fn(); } catch (e) { /* the portal shows its own error */ } }; }
+const openView = id => go(() => { const b = $(id); if (b) b.click(); });
+
+function savesTile(list) {
+  const t = tile('glance-saves', 'Saves');
+  const counts = perDay(list, DAYS), today = counts[DAYS - 1], week = counts.slice(-7).reduce((a, b) => a + b, 0);
+  const big = el('p', 'glance-big');
+  big.append(el('strong', '', String(today)), el('span', 'muted', ' today'));
+  const days = [];
+  for (let i = 0; i < DAYS; i++) { const d = new Date(); d.setDate(d.getDate() - (DAYS - 1 - i)); days.push(d); }
+  const {pic, bars} = barChart(counts, {height: 40, title: (v, i) => `${days[i].toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}: ${plural(v, 'save')}`});
+  pic.setAttribute('aria-label', `Saves per day over the last ${DAYS} days: ${counts.join(', ')}`);
+  t.append(big, pic, el('p', 'glance-sub muted', `${plural(week, 'save')} in the last 7 days`));
+  if (!grown) { grown = true; growBars(bars); }
+  return t;
+}
+function computersTile(pcs) {
+  const t = tile('glance-pcs', 'Computers');
+  const real = pcs.filter(p => p && p.id);
+  const on = real.filter(isOnline).length;
+  const big = el('p', 'glance-big');
+  big.append(el('strong', '', `${on} of ${real.length}`), el('span', 'muted', ' online'));
+  const list = el('ul', 'glance-list');
+  for (const pc of [...real].sort((a, b) => lastSeen(b) - lastSeen(a)).slice(0, 4)) {
+    const li = el('li', isOnline(pc) ? 'is-on' : '');
+    li.append(el('i', 'glance-dot'), el('span', 'glance-name', String(pc.name || 'Computer')), el('span', 'muted', isOnline(pc) ? 'online' : ago(lastSeen(pc))));
+    list.append(li);
+  }
+  if (real.length > 4) list.append(el('li', 'muted', `and ${real.length - 4} more`));
+  if (!real.length) list.append(el('li', 'muted', 'No computers yet.'));
+  const more = button('Manage computers', 'ghost sm glance-go');
+  more.onclick = openView('connections-tab');
+  t.append(big, list, more);
+  return t;
+}
+function waitingTile(status, codes) {
+  const t = tile('glance-wait', 'Waiting for you');
+  const items = [];
+  if (codes.length) items.push([`${plural(codes.length, 'computer')} waiting for sign-in approval`, 'Approve', openView('connections-tab')]);
+  if (status.handoffs_pending) items.push([`${plural(status.handoffs_pending, 'handoff')} not picked up yet`, 'Status', openView('status-tab')]);
+  if (status.tasks_failed_7d) items.push([`${plural(status.tasks_failed_7d, 'device task')} failed this week`, 'Status', openView('status-tab')]);
+  const bk = status.backup;
+  if (bk && (bk.last_error || (bk.enabled && (!bk.last_ok || Date.now() / 1000 - bk.last_ok > 2 * 3600 * (bk.hours || 24))))) items.push([bk.last_error ? 'The last backup failed' : 'No recent backup', 'Status', openView('status-tab')]);
+  for (const w of (status.warnings || []).slice(0, 2)) items.push([String(w), 'Status', openView('status-tab')]);
+  const big = el('p', 'glance-big');
+  big.append(el('strong', '', String(items.length)), el('span', 'muted', items.length === 1 ? ' item' : ' items'));
+  t.append(big);
+  if (!items.length) { t.classList.add('is-clear'); t.append(el('p', 'glance-sub muted', 'Nothing needs you right now.')); return t; }
+  const list = el('ul', 'glance-list glance-todo');
+  for (const [text, label, fn] of items.slice(0, 4)) {
+    const li = el('li');
+    const b = button(label, 'sm');
+    b.onclick = fn;
+    li.append(el('span', 'glance-text', text), b);
+    list.append(li);
+  }
+  t.append(list);
+  return t;
+}
+function latestTile(list) {
+  const t = tile('glance-last', 'Latest save');
+  const p = [...getProjects()].filter(x => x.revision > 0).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  if (!p) { t.append(el('p', 'glance-sub muted', 'No saves yet.')); return t; }
+  const last = p.last || {}, s = list.find(x => x.project === p.id && x.revision === p.revision);
+  const open = button('', 'glance-open');
+  open.append(el('strong', 'glance-name', String(p.name)), el('span', 'glance-summary', String(last.summary || (s && s.summary) || 'No summary')));
+  open.title = 'Open ' + p.name;
+  open.onclick = go(() => openProject(p.id));
+  const who = [last.device || (s && s.device), last.model].filter(Boolean).join(' · ');
+  t.append(open, el('p', 'glance-sub muted', `Revision ${p.revision} · ${ago(p.updated)}${who ? ' · ' + who : ''}`));
+  return t;
+}
+
+async function load() {
+  const mine = ++seq;
+  const since = Date.now() / 1000 - DAYS * 86400;
+  const [pcs, status, codes, list] = await Promise.all([
+    cachedRead('computers_list').catch(() => []),
+    cachedRead('hub_status').catch(() => ({})),
+    cachedRead('device_codes_waiting').catch(() => []),
+    savesSince(since, getProjects()).catch(() => []),
+  ]);
+  if (mine !== seq || !box) return;
+  const next = [savesTile(list), computersTile(Array.isArray(pcs) ? pcs : []), waitingTile(status || {}, Array.isArray(codes) ? codes : []), latestTile(list)];
+  const first = !tiles.children.length;
+  tiles.replaceChildren(...next);
+  box.hidden = false;
+  if (first) next.forEach((n, i) => play(n, [{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'none'}], {duration: 320, delay: i * 50, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards'}));
+}
+
+function startGlance() {
+  const anchor = $('search-results');
+  if (!anchor) return;
+  box = el('section', 'glance');
+  box.id = 'glance';
+  box.setAttribute('aria-label', 'Right now');
+  box.hidden = true;
+  tiles = el('div', 'glance-grid');
+  box.append(tiles);
+  anchor.after(box);
+  const again = () => load().catch(e => console.warn('[ui] right now', e));
+  onView('projects', again);
+  // A fresh project list (Refresh, a save, a new project) refreshes the facts.
+  onApi(op => { if (op === 'list_projects' && document.body.dataset.view === 'projects') again(); });
+}
+window.AIHubUI.startGlance = startGlance;
+})();
