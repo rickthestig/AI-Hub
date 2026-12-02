@@ -222,7 +222,7 @@ class ReceiverTests(unittest.TestCase):
         cli = lambda spec: '/usr/bin/' + spec['bin']
         with patch.object(modelswitch, 'desktop_available', side_effect=lambda spec: 'chatgpt.desktop' if spec['bin'] == 'codex' else None), \
              patch.object(modelswitch, 'agent_bin', side_effect=cli):
-            self.assertEqual(modelswitch.launch_kind({}, codex), 'desktop')            # eg-server: the app
+            self.assertEqual(modelswitch.launch_kind({}, codex), 'desktop')            # the home server: the app
             self.assertEqual(modelswitch.launch_kind({}, opencode), 'terminal')        # always a terminal agent
             self.assertEqual(modelswitch.launch_kind({'launch_mode': 'terminal'}, codex), 'terminal')
             self.assertIsNone(modelswitch.launch_kind({'launch_mode': 'desktop'}, opencode))
@@ -275,6 +275,8 @@ class UpdateTests(unittest.TestCase):
         started = []
         for p in (patch.object(aihub, '__file__', str(self.here / 'aihub.py')),
                   patch.object(aihub, 'CONFIG', self.here / 'config.json'),
+                  patch.object(aihub, 'AGENT_CONFIG', self.here / 'agent.json'),   # never the real computer's pin
+                  patch.object(aihub, 'machine_id', lambda: 'test-machine'),   # test containers have no /etc/machine-id
                   patch.object(aihub.subprocess, 'run')):
             started.append(p.start()); self.addCleanup(p.stop)
         self.run_mock = started[-1]
@@ -409,6 +411,37 @@ class UpdateTests(unittest.TestCase):
         self.assertIn('Update available (aihub-9.9): aihub.py', self.out.getvalue())
         self.run_mock.assert_not_called()
 
+    def test_a_pinned_computer_keeps_its_client_until_unpinned(self):
+        (self.here / 'aihub.py').write_bytes(b"CLIENT='aihub-1.0'\nOLD = 1\n")
+        newer = {'client': 'aihub-2.0', 'files': {'aihub.py': hub_file("CLIENT='aihub-2.0'\nNEW = 1\n")}}
+        with patch.object(aihub, 'api', return_value={}) as api:
+            self.assertEqual(aihub.pin_client(), 'aihub-1.0')
+        self.assertEqual(aihub.load(aihub.AGENT_CONFIG)['pin_client'], 'aihub-1.0')
+        self.assertEqual(api.call_args.args, ('device_register',)); self.assertEqual(api.call_args.kwargs['info']['client_pin'], 'aihub-1.0')   # the hub hears at once
+        self.assertEqual(aihub.device_info()['client_pin'], 'aihub-1.0')
+        before = self.files()
+        with patch.object(aihub, 'api', return_value=newer):
+            self.assertFalse(aihub.update(restart=False)); self.assertFalse(aihub.update(check=True))
+        self.assertEqual(self.files(), before); self.assertIn('stays on aihub-1.0', self.out.getvalue())
+        with patch.object(aihub, 'api', return_value={}):
+            self.assertTrue(aihub.unpin_client())
+        self.assertNotIn('client_pin', aihub.device_info())
+        with patch.object(aihub, 'api', return_value=newer):
+            self.assertTrue(aihub.update(restart=False))
+        self.assertIn('NEW = 1', self.files()['aihub.py'])
+
+    def test_pin_to_a_saved_version_puts_it_back_first(self):
+        (self.here / 'aihub.py').write_bytes(b"CLIENT='aihub-1.0'\nOLD = 1\n")
+        with patch.object(aihub, 'api', return_value={'files': {'aihub.py': hub_file("CLIENT='aihub-2.0'\nNEW = 1\n")}}):
+            aihub.update(restart=False)
+        with patch.object(aihub, 'api', return_value={}):
+            with self.assertRaisesRegex(RuntimeError, 'no saved aihub-0.9'): aihub.pin_client('aihub-0.9')
+            with self.assertRaisesRegex(RuntimeError, 'looks like'): aihub.pin_client('../x')
+            self.assertEqual(aihub.pin_client('aihub-1.0'), 'aihub-1.0')
+        self.assertEqual(self.files()['aihub.py'], "CLIENT='aihub-1.0'\nOLD = 1\n")
+        self.assertEqual(aihub.client_pin(), 'aihub-1.0')
+        aihub.save(aihub.AGENT_CONFIG, {'projects': {}, 'pin_client': 'bad value!'}); self.assertEqual(aihub.client_pin(), '')   # an odd value is no pin
+
     def test_older_hub_is_explained_and_other_errors_pass_through(self):
         with patch.object(aihub, 'api', side_effect=RuntimeError('Unknown operation')):
             with self.assertRaisesRegex(RuntimeError, 'older than client updates'): aihub.update()
@@ -512,6 +545,7 @@ class UpdateTaskTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         p = patch.object(aihub, 'CONFIG', Path(self.tmp.name) / 'config.json'); p.start(); self.addCleanup(p.stop)
+        p = patch.object(aihub, 'AGENT_CONFIG', Path(self.tmp.name) / 'agent.json'); p.start(); self.addCleanup(p.stop)
 
     def task(self, name=''):
         return {'id': 't1', 'kind': 'update', 'name': name, 'project': '', 'revision': None}
@@ -537,6 +571,16 @@ class UpdateTaskTests(unittest.TestCase):
         with patch.object(aihub, 'update', return_value=False), \
              patch.object(aihub.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'boom')):
             self.assertEqual(aihub.handle_task(self.task('kit'), {'projects': {}})[0], 'failed')
+
+    def test_a_pinned_computer_skips_the_client_but_runs_the_kit_step(self):
+        aihub.save(aihub.AGENT_CONFIG, {'projects': {}, 'pin_client': 'aihub-1.0'})
+        done = subprocess.CompletedProcess([], 0, 'Agent Kit is up to date (revision 16)\n', '')
+        with patch.object(aihub, 'update') as up, patch.object(aihub.subprocess, 'run', return_value=done) as run:
+            status, output = aihub.handle_task(self.task(), {'projects': {}})
+            self.assertEqual(status, 'skipped'); self.assertIn('stays on aihub-1.0', output); run.assert_not_called()
+            task = self.task('kit'); status, output = aihub.handle_task(task, {'projects': {}})
+        self.assertEqual(status, 'done'); self.assertIn('kept at aihub-1.0', output); self.assertIn('Agent Kit is up to date', output)
+        up.assert_not_called(); self.assertNotIn('restart', task)
 
     def test_computer_can_refuse_remote_updates(self):
         with patch.object(aihub, 'update') as up:

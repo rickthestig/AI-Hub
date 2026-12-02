@@ -44,7 +44,7 @@ async function refreshHandoffs(){
 async function renderHandoffForm(){
   const sel=$('handoff-device');
   const keep=sel.value;
-  const [computers,access,rule]=await Promise.all([api('computers_list'),api('access_list',{project_id:current.id}),api('project_rule',{project_id:current.id})]);
+  const [computers,access,rule,settings]=await Promise.all([api('computers_list'),api('access_list',{project_id:current.id}),api('project_rule',{project_id:current.id}),api('access_settings')]);
   const box=$('project-access');
   box.replaceChildren();
   function toggle(label,checked,save){
@@ -56,6 +56,11 @@ async function renderHandoffForm(){
   toggle('Automatic retention (latest 30 revisions plus one per older week)',access.retention,enabled=>api('retention_set',{project_id:project,enabled}));
   toggle('Protect this project',access.protected.includes(project),protectedValue=>api('project_protect',{project_id:project,protected:protectedValue}));
   toggle('No file size limit (per-project rule; others keep the default)',rule.no_file_limit,noLimit=>api('project_limit',{project_id:project,no_file_limit:noLimit}));
+  // How saves reach this project's home computers: the hub-wide Access setting, or this project's own choice (connections.js has the choices).
+  const hubDeploy=(DEPLOY_CHOICES.find(([v])=>v===settings.deploys)||['',settings.deploys])[1].toLowerCase();
+  const deployRow=el('label','Saves reach home computers ');
+  deployRow.append(choiceSelect([['','Hub setting ('+hubDeploy+')'],...DEPLOY_CHOICES],settings.deploy_rules[project]||'',async mode=>{await api('deploy_rule_set',{project_id:project,mode});await renderHandoffForm()}));
+  box.append(deployRow);
   for(const pc of computers)for(const c of pc.clients){
     toggle('Grant access to '+c.label,access.grants.some(g=>g.device===c.id),granted=>api('access_grant',{project_id:project,device_id:c.id,granted}));
   }
@@ -82,5 +87,7 @@ async function renderDetailExtras(){
   renderHistory();
   renderProjectActions();
   resetPrune();
-  await Promise.all([renderStats(),renderHandoffForm()]);
+  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null]);
 }
+// Project state panel (static/js/state.js), loaded from here so the portal pages need no change.
+{const s=document.createElement('script');s.src=new URL('state.js',document.currentScript.src).href;document.head.append(s)}

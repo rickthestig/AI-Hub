@@ -1,4 +1,4 @@
-/* Connections: computers, clients, update requests. */
+/* Connections: computers, clients, update requests, access settings. */
 /* ---- Connections ---- */
 let latestClient='';
 const openSettings=new Set();   // computers whose Settings line is open; kept while the page is open
@@ -7,7 +7,8 @@ $('update-all').onclick=busyHandler($('update-all'),async()=>{
   const kit=$('update-kit').checked;
   if(!confirm('Ask every enrolled computer to install the client this hub carries'+(kit?' and update the Agent Kit':'')+'?'))return;
   const r=await api('update_request',{include_kit:kit});
-  notice(r.queued?`Update requested on ${r.queued} client${r.queued===1?'':'s'}. Progress shows under Status → Recent device tasks.`:'No enrolled computers were seen in the last 30 days.');
+  const kept=r.pinned?` ${r.pinned} pinned client${r.pinned===1?' keeps its':'s keep their'} version${kit?' (the Agent Kit still updates)':''}.`:'';
+  notice((r.queued?`Update requested on ${r.queued} client${r.queued===1?'':'s'}. Progress shows under Status → Recent device tasks.`:r.pinned?'Nothing to update.':'No enrolled computers were seen in the last 30 days.')+kept);
 });
 function policyButton(t,withExpiry=true){   // withExpiry=false for approved apps: their access expiry is managed by the hub
   const policy=el('button','Key permissions','sm');
@@ -45,7 +46,8 @@ async function connections(){
     b.onclick=run(async()=>{if(!confirm('Revoke access for '+t.label+'?'))return;await api('tokens_revoke',{id:t.id});await connections()});
     const info=el('span',undefined,'row-info');
     const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.enrolled?'enrolled':t.bound?'needs enrollment':'not bound',t.enrolled?'success':t.bound?'warn':'neutral'));
-    if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
+    if(t.info.client_pin){const u=pill('pinned','neutral');u.title='This computer stays on '+t.info.client_pin+(latestClient?' (the hub carries '+latestClient+')':'')+'. On that computer: aihub.py update --unpin';head.append(' ',u)}
+    else if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
     const agents=[...new Set([t.info.agent,t.info.agents].filter(Boolean).join(',').split(',').filter(Boolean))];
     info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted'));
@@ -72,12 +74,13 @@ async function connections(){
     paint();
     const set=[t.read_only?'read-only':t.can_publish?'can publish':'',t.restricted?'limited to granted projects':'',modes.handoffs?'handoffs: '+({notify:'ask first',auto:'open automatically',off:'off'}[modes.handoffs]||modes.handoffs):'',modes.launch?'agents: '+({auto:'app, else terminal',desktop:'desktop app only',terminal:'terminal only'}[modes.launch]||modes.launch):''].filter(Boolean);
     if(set.length)info.append(el('small',set.join(' · '),'muted row-set'));
+    if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connections()});actions.append(w)}
     actions.append(gear,b);
     row.append(icon('device','row-ico'),info,actions,more);
     $('tokens').append(row);
   }
   if(!list.length)$('tokens').append(emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
-  await Promise.all([connectors(),signinWaiting()]);
+  await Promise.all([connectors(),signinWaiting(),$('security-access')?null:accessSettings()]);   // with the Settings page, Security loads them
 }
 function windowText(p){return p.register_window?'Open for '+Math.ceil(p.register_window/60)+' more minute(s).':'Closed.'}
 async function connectors(){
@@ -102,3 +105,75 @@ async function connectors(){
 }
 $('window-open').onclick=run(async()=>{const p=await api('connector_window_open');$('window-state').textContent=windowText(p);notice('New apps may register for the next 10 minutes.')});
 $('window-close').onclick=run(async()=>{const p=await api('connector_window_close');$('window-state').textContent=windowText(p)});
+/* ---- Access settings: the owner's choices for new keys and apps, signatures, idle keys, new projects, skills, deploys, and who may send work to
+   each computer (hubstore/policy.py, hubstore/inbox.py). Built here, under Your computers, so the page markup stays as it is. ---- */
+const KEY_START=[['full','Full access (read, write, publish)'],['write','Read and write, no publishing'],['read','Read-only']];
+const KEY_SCOPE=[['all','All projects'],['granted','Only projects granted to them']];
+const DEPLOY_CHOICES=[['auto','At once'],['approve','After I approve each one'],['granted','At once from keys granted to the project, others after I approve']];
+const ACCESS_CHOICES={new_keys:['Keys you create start with',KEY_START],new_keys_scope:['Projects new keys reach',KEY_SCOPE],
+  connectors:['Newly approved apps start with',KEY_START],connectors_scope:['Projects new apps reach',KEY_SCOPE],
+  connector_sending:['Apps may hand work to computers',[['allow','Yes'],['block','No']]],
+  skill_publish:['Who publishes skills',[['anyone','Any key allowed to publish'],['first','Only the key that first published each skill'],['portal','Only this portal']]],
+  deploys:['Saves reach home computers',DEPLOY_CHOICES]};
+const ACCESS_FLAGS={require_fingerprint:'Require device signatures: a key works only on the computer that first used it',
+  protect_new_projects:'Protect new projects: only the key that created one, keys granted to it and this portal change it'};
+function choiceSelect(options,value,onchange){
+  const s=el('select',undefined,'sm');
+  for(const [v,t] of options){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}
+  s.onchange=run(()=>onchange(s.value));
+  return s;
+}
+function accessPanel(){
+  let p=$('access-panel');
+  if(!p){
+    p=el('article',undefined,'panel');p.id='access-panel';
+    const home=$('security-access');   // Settings, Security (static/js/settings-page.js); a page without it keeps them on Connect devices
+    if(home)home.append(p);else($('tokens').closest('.columns')||$('tokens').closest('article')).after(p);   // the animated and the classic portal
+  }
+  return p;
+}
+async function accessSettings(){
+  const [s,held,rules,computers,apps]=await Promise.all([api('access_settings'),api('deploys_held'),api('inbox_list'),api('computers_list'),api('connectors_list')]);
+  const box=accessPanel();
+  box.replaceChildren(el('h2','Access settings'),el('p','Who may read, change and deploy your code, and who may send work to each computer. The defaults are how the hub always worked. Changing one asks you to confirm your sign-in.','muted small-note'));
+  const save=async change=>{try{await api('access_settings_set',{settings:change})}finally{await accessSettings()}};
+  for(const [key,[label,options]] of Object.entries(ACCESS_CHOICES)){const row=el('label',label+' ');row.append(choiceSelect(options,s[key],v=>save({[key]:v})));box.append(row)}
+  for(const [key,label] of Object.entries(ACCESS_FLAGS)){
+    const input=document.createElement('input');input.type='checkbox';input.checked=!!s[key];input.disabled=s.forced.includes(key);
+    input.onchange=run(()=>save({[key]:input.checked}));
+    const row=el('label');row.append(input,' '+label+(input.disabled?' (set by the server)':''));box.append(row);
+  }
+  const idle=document.createElement('input');idle.type='number';idle.min='0';idle.max='3650';idle.value=String(s.idle_key_days);
+  idle.onchange=run(()=>save({idle_key_days:Number(idle.value)||0}));
+  const idleRow=el('label','Pause computer keys unused for this many days (0: never) ');idleRow.append(idle);box.append(idleRow);
+  box.append(el('h3','Deploys waiting for approval'),heldDeploys(held),el('h3','Who may send work'),inboxRules(rules,computers,apps));
+}
+function heldDeploys(held){
+  const list=el('div',undefined,'rows');
+  for(const d of held){
+    const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
+    info.append(el('strong',`${d.project_name} → ${d.target_label}`),el('small',[`revision ${d.revision}`,d.summary.slice(0,140),d.saved_by?'saved by '+d.saved_by:'',d.kind==='run'?'runs '+d.name:'',ago(d.created)].filter(Boolean).join(' · '),'muted'));
+    const ok=el('button','Approve','sm'),no=el('button','Decline','danger-ghost sm');ok.type=no.type='button';
+    ok.onclick=run(async()=>{if(!confirm(`Let ${d.target_label} ${d.kind==='run'?'run '+d.name+' on':'pull'} revision ${d.revision} of ${d.project_name}? Its own after-pull steps run there.`))return;await api('deploy_approve',{id:d.id,revision:d.revision});await accessSettings()});
+    no.onclick=run(async()=>{await api('deploy_reject',{id:d.id});await accessSettings()});
+    actions.append(ok,no);row.append(info,actions);list.append(row);
+  }
+  if(!held.length)list.append(el('p','Nothing is waiting.','muted small-note'));
+  return list;
+}
+function inboxRules(rules,computers,apps){
+  const list=el('div',undefined,'rows'),byId=Object.fromEntries(rules.map(r=>[r.id,r]));
+  const appIds=[...new Map(apps.map(a=>{const label=a.name.startsWith('Connector: ')?a.name:'Connector: '+a.name;return ['label:'+label.toLowerCase(),a.name]})).entries()];
+  const receivers=[...computers.filter(pc=>pc.id).map(pc=>[pc.id,pc.name+' (computer)',true]),...appIds.map(([id,name])=>[id,name+' (app)',false])];
+  for(const [id,name,computer] of receivers){
+    const rule=byId[id]||{mode:'anyone',allowed:[]},row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
+    const names=document.createElement('input');names.placeholder='Names or ids, comma separated';names.value=rule.allowed.join(', ');names.hidden=rule.mode!=='listed';
+    const saveRule=async mode=>{try{await api('inbox_set',{id,mode,allowed:names.value.split(',').map(x=>x.trim()).filter(Boolean)})}finally{await accessSettings()}};
+    names.onchange=run(()=>saveRule('listed'));
+    info.append(el('strong',name));
+    actions.append(choiceSelect([['anyone','Anyone may send'],['own',computer?'Only its own clients and this portal':'Only this portal'],['listed','This portal and the senders listed']],rule.mode,saveRule),names);
+    row.append(info,actions);list.append(row);
+  }
+  if(!receivers.length)list.append(el('p','No computers or apps yet.','muted small-note'));
+  return list;
+}

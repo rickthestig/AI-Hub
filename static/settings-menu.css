@@ -1,0 +1,25 @@
+/* The Settings menu's last two items (static/index.html, static/classic.html): a line, then the link to the Sign-in and passkeys page.
+   They match the menu's buttons, whose rules portal_tests/palette_contrast.py writes into palettes.css. */
+#settings-menu>a{display:flex;width:100%;justify-content:flex-start;margin:0;color:var(--text-2);white-space:normal;text-align:left}
+#settings-menu>a:hover{color:var(--text)}
+#settings-menu>hr{width:auto;margin:4px 2px;border:0;border-top:1px solid var(--line)}
+/* Settings pages and tabs (static/js/settings-page.js): the hub's Settings page (General, Security, Projects), a project's Settings tab, and the
+   tab bars over Connect devices and Skills. A tab bar is the project tabs' bar (.subnav-wrap); a panel under another tab is .tab-off. */
+.tab-off{display:none!important}
+.view.has-tabs>.tab-first{margin-top:0!important}
+.columns.one-col{grid-template-columns:minmax(0,1fr)}
+button.link-button{display:inline;border:0;background:none;padding:0;min-height:0;font:inherit;font-weight:500;color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px;white-space:normal;text-align:left;vertical-align:baseline;border-radius:2px}
+button.link-button:hover{background:none;border-color:transparent;color:var(--text)}
+button.link-button:active:not(:disabled){transform:none}
+.moved-note{margin-top:var(--s3)}
+#security-access:empty{display:none}
+#security-access{margin-top:var(--s5)}
+#security-access+.panel{margin-top:var(--s5)}
+.settings-mirrors{flex-wrap:wrap}
+#settings-identity-summary p{margin:0 0 var(--s2)}
+#project-danger .actions{margin-top:var(--s3)}
+.nav-phone{display:none}
+@media (max-width:760px){.nav-list .nav-phone{display:flex}}
+/* Phones: a tab bar with more tabs than fit (the project's six) wraps to a second row instead of running off the window; the selected
+   tab is underlined on its own, because the sliding underline only follows one row. */
+@media (max-width:760px){.subnav{flex-wrap:wrap}.subnav .subnav-indicator{display:none}.subnav [role=tab][aria-selected=true]{box-shadow:inset 0 -2px 0 var(--accent)}}

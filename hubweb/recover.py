@@ -1,7 +1,9 @@
-"""Server-side switch for portal sign-in, for when the portal itself cannot be reached to change it. Run inside the container:
-  docker exec ai-hub python -m hubweb.recover --enable-portal   turn portal sign-in ON (refuses unless a factor is enrolled AND someone signed in at /oauth/portal in the last 15 minutes)
-  docker exec ai-hub python -m hubweb.recover                   OFF: portal sign-in off, every browser signed out, lockouts cleared, registration window closed
-  docker exec ai-hub python -m hubweb.recover --reset-factors   as above, and delete every passkey, the password and the authenticator (enroll again afterwards)"""
+"""Server-side switch for portal sign-in, for when the portal itself cannot be reached to change it. Run it where the hub runs: with Docker,
+inside the hub's container (docker exec <container> python -m hubweb.recover ...; `docker ps` shows its name, which differs per install);
+without Docker, from the hub's folder with AI_DATA set to its data folder.
+  python -m hubweb.recover --enable-portal   turn portal sign-in ON (refuses unless a factor is enrolled AND someone signed in at /oauth/portal in the last 15 minutes)
+  python -m hubweb.recover                   OFF: portal sign-in off, every browser signed out, lockouts cleared, registration window closed
+  python -m hubweb.recover --reset-factors   as above, and delete every passkey, the password and the authenticator (enroll again afterwards)"""
 import sys, time
 import store
 from hubweb import first_run, login_creds as lc, portal_login

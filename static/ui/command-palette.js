@@ -8,7 +8,8 @@ const MAX = 40;
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [];
 const call = fn => (typeof run === 'function' ? run(fn) : fn)();
 const tab = name => () => { const b = $(name + '-tab'); if (b) b.click(); };
-const focusLater = id => setTimeout(() => { const f = $(id); if (f) { f.focus(); if (f.select) f.select(); } }, 60);
+const focusLater = id => setTimeout(() => { const f = $(id); if (f) { if (window.revealIn) window.revealIn(f); f.focus(); if (f.select) f.select(); } }, 60);
+const settings = tab => () => { if (window.openHubSettings) window.openHubSettings(tab); };   // static/js/settings-page.js
 
 function actions() {
   const out = VIEWS.map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
@@ -19,6 +20,13 @@ function actions() {
     {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }},
     {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }},
     {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }},
+    {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')},
+    {group: 'Actions', label: 'Security settings: access, deploy approval, who may send work', hint: 'Settings', run: settings('security')},
+    {group: 'Actions', label: 'Portal audit log', hint: 'Settings', run: settings('security')},
+    {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')},
+    {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Page', run: () => location.assign('static/login-setup.html')},
+    {group: 'Actions', label: 'Add a passkey', hint: 'Page', run: () => location.assign('static/login-setup.html#passkeys')},
+    {group: 'Actions', label: 'Set up or change the password', hint: 'Page', run: () => location.assign('static/login-setup.html#password')},
   );
   const ps = U.getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
   for (const p of ps)

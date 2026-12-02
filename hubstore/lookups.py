@@ -35,7 +35,7 @@ def _client(r):
  info=_info(r['info'])
  # `agents` arrives as "codex:desktop,opencode:terminal" from clients that know how each agent opens there; older ones send bare names.
  pairs=[a.partition(':') for a in info.get('agents','').split(',') if a]
- return dict(id=r['id'],label=r['label'],agent=info.get('agent',''),agents=[p[0] for p in pairs],launch={p[0]:p[2] for p in pairs if p[2]},client=info.get('client',''),hostname=info.get('hostname',''),last_seen=r['last_seen'],enrolled=bool(r['enrolled']))
+ return dict(id=r['id'],label=r['label'],agent=info.get('agent',''),agents=[p[0] for p in pairs],launch={p[0]:p[2] for p in pairs if p[2]},client=info.get('client',''),client_pin=str(info.get('client_pin',''))[:40],hostname=info.get('hostname',''),last_seen=r['last_seen'],enrolled=bool(r['enrolled']))
 def _device(c,device_id):
  if not c.execute('SELECT 1 FROM tokens WHERE id=?',(device_id,)).fetchone(): raise ValueError('Device not found')
 def _label(c,author):

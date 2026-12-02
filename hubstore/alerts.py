@@ -3,11 +3,12 @@ import shutil, time
 from hubstore.backups import _backup_state, _meta_set
 from hubstore.db import connect
 from hubstore.lookups import _restricted
+from hubstore.offsite import offsite_alerts
 from hubstore.settings import BACKUP_HOURS, DATA, LOW_DISK, SILENT_MINUTES, STARTED
 
 def alerts():
  """What needs attention now, each {id, level, text, since}: low disk space, a failed or overdue backup, failed device tasks, a home device that
- stopped polling. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
+ stopped polling, deploys waiting for approval. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
  now=time.time(); out=[]; add=lambda id,level,text: out.append(dict(id=id,level=level,text=text))
  free=shutil.disk_usage(DATA).free
  if free<LOW_DISK: add('disk-low','error',f'Low disk space: {free>>20} MiB free')
@@ -16,8 +17,11 @@ def alerts():
   if b['enabled']:
    if b['last_error'] and b['last_attempt']>=b['last_ok']: add('backup-failed','error','The last database backup failed: '+b['last_error'])
    elif now-max(b['last_ok'],STARTED)>2*BACKUP_HOURS*3600: add('backup-stale','warn','No database backup has succeeded for '+str(round((now-max(b['last_ok'],STARTED))/3600))+' hours')
+  for a in offsite_alerts(c,now): add(*a)   # off-disk copies: failed, overdue, drill failed, not fetched, recovery key not written down
   failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
+  held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
+  if held: add('deploys-held','warn',f'{held} deploy(s) to home computers wait for your approval in the portal (Connections, Access settings)')
   if SILENT_MINUTES>0:
    for r in c.execute('SELECT DISTINCT t.id,t.label,t.last_seen FROM tokens t JOIN homes h ON h.device=t.id').fetchall():
     if now-(r['last_seen'] or 0)>SILENT_MINUTES*60 and now-STARTED>SILENT_MINUTES*60:  # after a restart, give it time to check in first

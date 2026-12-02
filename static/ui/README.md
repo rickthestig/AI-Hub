@@ -31,14 +31,20 @@ that fails leaves the rest and the portal as they are.
 | `ui.css` | | The layer's styles |
 | `extras.css` | | Styles for Jump to, project sort and pins, skill families and the client version line (loaded after `ui.css`) |
 
-Colour themes are not part of this layer: `static/app.js` adds the Colours button and `static/palettes.css` on both pages, Animated and
-Classic. A theme sets `data-palette` on `<html>`; app.js also sets `data-scheme` (dark or light, from the Theme switch or the system), and
-palettes.css has one block per palette and scheme. `portal_tests/palette_contrast.py` writes palettes.css and checks every text and accent
-pair (text 7:1, muted, accent text and button text 4.5:1); run it after changing a palette.
+Colour themes and textures are not part of this layer. Both pages, Animated and Classic, link `static/palettes.css` in the head and
+load `static/js/theme-boot.js` right after the stylesheets; that blocking script sets `data-theme`, `data-scheme` (dark or light, from
+the Theme switch or the system), `data-palette`, `data-texture` (a texture id or `none`) and `data-texture-strength` (subtle or bold) on
+`<html>` from localStorage before the first paint, so nothing flashes on reload. The texture layer, `<div class="hub-texture">`, is
+static markup first in `<body>`. `static/app.js` adds the Colours button and dialog, updates the attributes, and runs the Settings
+menu at the bottom of the sidebar, which holds Theme, Colours, Look and Motion (the Motion switch from `core.js` lands in it). palettes.css has one
+block per palette and scheme, and one rule per texture; any texture goes with any palette. The texture shows on the fixed layer at
+z-index -1 behind the page, so it shows only where the page background does: keep panels on their own surfaces, and don't give a
+full-page wrapper its own background. `portal_tests/palette_contrast.py` writes palettes.css and checks every text and accent pair
+(text 7:1, muted, accent text and button text 4.5:1, and text over the texture); run it after changing a palette or texture.
 
 Rules the page's Content-Security-Policy sets: no `<style>` elements or `style` attributes from script and no inline script. Set
 styles through CSSOM (`el.style.x = ...`, `setProperty`) or classes; animate with CSS or the Web Animations API. The Motion switch
-in the sidebar (and the system's reduced-motion setting) stops the movement; the panels and graphs stay.
+in the sidebar's Settings menu (and the system's reduced-motion setting) stops the movement; the panels and graphs stay.
 
 Portal scripts share one global scope, and `/classic` loads the same `static/js/` files with its older markup, so a change there has to
 work on both pages (same element ids, and nothing that assumes a panel only the Animated page has).

@@ -1,0 +1,127 @@
+"""The agents on this computer: completion hooks that report and back up work (`aihub.py hook`), the MCP bridge, and `aihub.py install
+codex|claude|opencode`.
+
+Moved out of aihub.py when the client was split (client aihub-1.17.0). Every function takes `hub`, the running aihub
+program, and reads its settings and helpers through it (hub.CONFIG, hub.api, ...): those are the live values, so tests can
+patch them on aihub. aihub.py keeps a function under each of these names that loads this module and passes itself.
+"""
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+def report_status(hub,root,agent,state,session='',task='',changed_only=False):
+ """Tell the hub what an agent in this enrolled folder is doing: working, asking or stopped, and the task (first 200 characters of the prompt).
+ Best effort: one quick try, never prints (Claude adds a UserPromptSubmit hook's output to the conversation), never fails the hook.
+ changed_only: only correct an earlier report of this session, and only when the state differs (PostToolUse fires on every tool call)."""
+ with contextlib.suppress(Exception):
+  session=session if re.fullmatch(r'[\w.:-]{1,128}',session or '') else ''
+  seen_path=root/'.aihub'/'agent-status.json'; key=agent+':'+session
+  try: seen=hub.load(seen_path)
+  except (OSError,ValueError): seen={}
+  if changed_only and seen.get(key,state)==state: return   # same state, or a session that never reported a prompt: nothing to correct
+  hub.api('agent_status_report',_retries=False,_timeout=3,agent=agent,state=state,session=session,project_id=hub.load(root/'.aihub'/'state.json')['project'],folder=root.name,task=' '.join(str(task).split())[:200])
+  seen.pop(key,None); seen[key]=state; hub.save(seen_path,dict(list(seen.items())[-50:]))
+def agent_of(hub,payload,default):
+ """The agent a hook speaks for: `agent` in the payload (the Agent Kit plugin runs the claude hooks for Codex too), else the hook's own."""
+ a=payload.get('agent')
+ return a if isinstance(a,str) and re.fullmatch(r'[A-Za-z0-9._-]{1,64}',a) else default
+def status_hook(hub,client,root,payload,session):
+ if client=='claude-notify':
+  kind=payload.get('notification_type') or ('permission_prompt' if 'permission' in str(payload.get('message','')).lower() else '')
+  if kind in hub.ASKING: hub.report_status(root,hub.agent_of(payload,'claude'),'asking',session)
+ elif client=='claude-tool':
+  hub.report_status(root,hub.agent_of(payload,'claude'),'working',session,changed_only=True)   # back to work after an approval
+  tool_input=payload.get('tool_input') if isinstance(payload.get('tool_input'),dict) else {}
+  if payload.get('tool_name')=='Skill' and isinstance(tool_input.get('skill'),str) and hub.skills_module(): hub.skills_module().used(hub,tool_input['skill'])   # only skills the hub sync installed
+ elif payload.get('state') in ('working','asking','stopped'): hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
+def hook(hub,client,payload):
+ try: root=hub.root_at(payload.get('cwd') or payload.get('directory'))
+ except RuntimeError: return
+ hub.remember_folder(root)
+ session=str(payload.get('session_id') or payload.get('thread-id') or payload.get('session') or '')
+ if client in hub.STATUS_HOOKS: hub.status_hook(client,root,payload,session); return
+ if client=='claude-prompt':
+  prompt=payload.get('prompt','')
+  hub.save(root/'.aihub'/'prompt.json',{'prompt':prompt})
+  # Claude Code also sends its own notices (<task-notification>, <system-reminder>, ...) as prompts: still working, but keep the last real task.
+  hub.report_status(root,hub.agent_of(payload,'claude'),'working',session,'' if re.match(r'\s*<[a-z][\w-]*>',prompt) else prompt); return
+ prompt=payload.get('prompt','')
+ if client=='codex':
+  prompt='\n'.join(payload.get('input-messages',[])); summary=payload.get('last-assistant-message','')
+ else:
+  summary=payload.get('last_assistant_message','')
+  if not prompt and (root/'.aihub'/'prompt.json').exists(): prompt=hub.load(root/'.aihub'/'prompt.json').get('prompt','')
+ hub.report_status(root,hub.agent_of(payload,client),'stopped',session,prompt if client=='codex' else '',changed_only=client=='opencode')   # before the push: a slow push must not hide it
+ if not summary: summary='Agent finished; inspect project files for changes.'
+ next_steps=''
+ context=root/'AI_CONTEXT.md'
+ if context.exists() and not context.is_symlink(): next_steps=context.read_text(encoding='utf-8')[:100000]
+ hub.push(root,summary[:200000],prompt[:200000],next_steps,payload.get('model',client),str(payload.get('turn-id') or payload.get('event_id') or ''))
+def mcp_bridge(hub):
+ protocol='2025-11-25'
+ for line in sys.stdin:
+  try:
+   message=json.loads(line)
+   if message.get('method')=='initialize': protocol=message.get('params',{}).get('protocolVersion',protocol)
+   cfg=hub.load(hub.CONFIG)  # re-read each request: a re-paired key or new URL applies without restarting the bridge
+   req=urllib.request.Request(cfg['url'].rstrip('/')+'/mcp',data=json.dumps(message).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocol,**hub.auth_headers(cfg)})
+   with urllib.request.urlopen(req,timeout=300) as r:
+    raw=r.read()
+    if raw:
+     response=json.loads(raw)
+     print(json.dumps(response),flush=True)
+  except Exception as e:
+   print('AI Workspace MCP: '+str(e),file=sys.stderr)
+   if isinstance(locals().get('message'),dict) and 'id' in message:
+    print(json.dumps({'jsonrpc':'2.0','id':message['id'],'error':{'code':-32603,'message':str(e)}}),flush=True)
+def install(hub,which):
+ import shutil, shlex
+ script=str(Path(hub.__file__).resolve()); python=sys.executable
+ def backup(path):
+  if path.exists(): shutil.copy2(path,path.with_name(path.name+'.aihub-backup-'+str(time.time_ns())))
+ def quoted_command(parts):
+  # Claude's command hooks run in a shell; forward slashes work on Windows too.
+  if os.name=='nt': return ' '.join('"'+p.replace('\\','/')+'"' for p in parts)
+  return shlex.join(parts)
+ if which=='claude':
+  path=Path.home()/'.claude'/'settings.json'; cfg=hub.load(path) if path.exists() else {}; backup(path)
+  # Prompt and Stop also push (long timeout); Notification (asking) and PostToolUse (working again after an approval) only report status.
+  for event,mode,timeout in [('UserPromptSubmit','claude-prompt',hub.HOOK_TIMEOUT),('Stop','claude',hub.HOOK_TIMEOUT),('Notification','claude-notify',30),('PostToolUse','claude-tool',30)]:
+   command=quoted_command([python,script,'hook',mode]); entries=cfg.setdefault('hooks',{}).setdefault(event,[])
+   if not any(command==h.get('command') for entry in entries for h in entry.get('hooks',[])):
+    entries.append({'hooks':[{'type':'command','command':command,'timeout':timeout}]})
+  hub.save(path,cfg)
+  r=subprocess.run(['claude','mcp','add','--transport','stdio','--scope','user','ai-workspace','--',python,script,'mcp'],capture_output=True,text=True)
+  if r.returncode and 'already exists' not in (r.stdout+r.stderr): raise RuntimeError('claude mcp add failed: '+(r.stderr or r.stdout).strip())  # re-running install is safe
+ elif which=='codex':
+  path=Path.home()/'.codex'/'config.toml'; raw=path.read_text() if path.exists() else ''
+  import tomllib
+  cfg=tomllib.loads(raw)
+  command=[python,script,'hook','codex']
+  if cfg.get('notify') and cfg['notify']!=command: raise RuntimeError('Existing Codex notify command found; preserve it and chain the AI Workspace hook manually. No changes made.')
+  backup(path)
+  if not cfg.get('notify'):
+   path.parent.mkdir(parents=True,exist_ok=True); path.write_text('notify = '+json.dumps(command)+'\n'+raw,encoding='utf-8')
+  subprocess.run(['codex','mcp','add','ai-workspace','--',python,script,'mcp'],check=True)
+ elif which=='opencode':
+  path=Path.home()/'.config'/'opencode'/'opencode.json'
+  if path.with_suffix('.jsonc').exists() and not path.exists():
+   # JSONC may hold comments; never create a second config or rewrite it. The plugin below does not need the MCP entry.
+   print('Found opencode.jsonc: not editing it. To add the MCP tools, add under "mcp": "ai-workspace": {"type":"local","command":'+json.dumps([python,script,'mcp'])+',"enabled":true}')
+  else:
+   cfg=hub.load(path) if path.exists() else {}; backup(path)
+   cfg.setdefault('mcp',{})['ai-workspace']={'type':'local','command':[python,script,'mcp'],'enabled':True}; hub.save(path,cfg)
+  plugin=Path.home()/'.config'/'opencode'/'plugins'/'ai-workspace.js'; backup(plugin)
+  with urllib.request.urlopen(urllib.request.Request(hub.load(hub.CONFIG)['url'].rstrip('/')+'/remote/client-plugin',headers=hub.auth_headers(hub.load(hub.CONFIG))),timeout=30) as r: source=r.read().decode()
+  source=source.replace("process.env.AIHUB_CLIENT",json.dumps(script)).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(python))
+  plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
+ print('Installed integration for',which,'— restart the app. Only enrolled projects will sync.')
+ try: hub.enroll(which)  # record on the hub that this agent runs on this computer through this client
+ except Exception as e: hub.log('Not enrolled on the hub yet ('+str(e)+'); run: aihub.py enroll --agent '+which)

@@ -136,6 +136,18 @@ class DeviceServerTests(unittest.TestCase):
   self.assertEqual(self.http.post('/api/rpc',json={'op':'update_request','args':{'include_kit':'yes'}},headers=self.web_post).status_code,400)
   latest=self.rpc(ha,'client_latest').json()['client']; self.assertTrue(latest.startswith('aihub-'))
   self.assertEqual(self.http.post('/api/rpc',json={'op':'hub_status','args':{}},headers=self.web_post).json()['client'],latest)
+ def test_a_pinned_client_gets_no_update_notice_and_keeps_its_version(self):
+  fp=sha(os.urandom(6)); a,ha=self.device('pin-a',fp); b,hb=self.device('pin-b',fp)
+  pinned=self.rpc(ha,'device_enroll',info={'hostname':'pinbox','client':'aihub-1.2','client_pin':'aihub-1.2'}).json()
+  self.assertTrue(pinned['latest_client'].startswith('aihub-')); self.assertNotIn('update',pinned)   # its owner chose to stay
+  self.assertIn('update',self.rpc(hb,'device_enroll',info={'hostname':'pinbox','client':'aihub-1.2'}).json())
+  self.assertNotIn('update',self.rpc(ha,'device_register',info={'hostname':'pinbox','client':'aihub-1.2','client_pin':'aihub-1.2'}).json())
+  [pc]=[p for p in store.computers_list() if any(c['id']==a for c in p['clients'])]
+  self.assertEqual({c['id']:c['client_pin'] for c in pc['clients']},{a:'aihub-1.2',b:''})
+  queue=lambda kit: self.http.post('/api/rpc',json={'op':'update_request','args':{'include_kit':kit}},headers=self.web_post).json()
+  pending=lambda: {t['target']:t['name'] for t in store.tasks_list(limit=500) if t['kind']=='update' and t['status']=='pending' and t['target'] in (a,b)}
+  self.assertGreaterEqual(queue(False)['pinned'],1); self.assertEqual(pending(),{b:''})   # the client alone: the pinned one is left out
+  queue(True); self.assertEqual(pending().get(a),'kit')   # with the Agent Kit it gets the task, keeps its client and runs the kit step
  def test_http_fingerprint_rules(self):
   fp=sha(b'http-a'); _,h=self.device('a',fp); self.assertEqual(self.rpc(h,'list_projects').status_code,200)
   self.assertEqual(self.rpc({'Authorization':h['Authorization']},'list_projects').status_code,403)  # stolen key, no fingerprint

@@ -1,0 +1,30 @@
+/* Sign-in and passkeys page (static/login-setup.html). Its colours, texture and Theme come from style.css, palettes.css and
+   js/theme-boot.js like the portal's; this file only lays the page out (the CSP blocks style attributes). */
+.login-setup{max-width:44rem;margin:0 auto;padding:24px 16px}
+.login-setup>.panel{margin-bottom:var(--s4)}
+.login-setup>.panel+.panel{margin-top:0}
+.ls-top{display:flex;justify-content:space-between;align-items:center;gap:var(--s2)}
+.ls-lead{margin-bottom:var(--s4)}
+.ls-banner{align-items:center;justify-content:space-between;flex-wrap:wrap}
+#note{margin:0 0 var(--s4);font-size:var(--fs-sm)}
+#note:empty{display:none}
+#note.ok{color:var(--success)}
+#note.err{color:var(--danger)}
+.login-setup .panel>p:last-child,.login-setup .add-steps>li>p:last-child{margin-bottom:0}
+.login-setup .add-steps>li>p{margin:var(--s1) 0 var(--s2)}
+.login-setup .add-steps .actions{margin-top:var(--s2)}
+.login-setup .rows{margin:var(--s2) 0 var(--s3)}
+.ls-add{display:flex;align-items:flex-end;gap:var(--s2);flex-wrap:wrap}
+.ls-add>label{flex:1 1 220px;margin:0}
+.ls-add>button{flex:none}
+.ls-pw{max-width:24rem}
+.ls-pw>label{margin:0 0 var(--s2)}
+.ls-totp{display:flex;gap:var(--s4);align-items:flex-start;flex-wrap:wrap;margin-top:var(--s3)}
+.ls-totp-text{flex:1 1 16rem;min-width:0}
+.ls-totp-text>p:first-child{margin-top:0}
+.ls-qr{flex:none;width:184px;line-height:0;border-radius:var(--r-md);overflow:hidden;border:1px solid var(--line)}
+.ls-qr svg{display:block;width:100%;height:auto}
+.ls-key{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.ls-key code{font-size:14px;letter-spacing:.04em;user-select:all}
+#totp-form{max-width:16rem;margin-top:var(--s3)}
+#totp-form>label{margin:0 0 var(--s2)}

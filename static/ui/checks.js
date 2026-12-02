@@ -48,10 +48,14 @@ function checks(s, pcs, latest) {
     out.push([off.length ? 'warn' : 'ok', `${on.length} of ${plural(real.length, 'computer')} online now`,
       off.length ? `Not seen for over a day: ${off.map(p => `${p.name} (${ago(lastSeen(p))})`).join(', ')}` : 'Every computer checked in within the last day.', ['Computers', goTo('connections-tab')]]);
     if (latest) {
-      const behind = [];
-      for (const p of real) for (const c of p.clients || []) if (c.client && older(c.client, latest)) behind.push(`${c.label || p.name} (${c.client})`);
-      if (behind.length) out.push(['warn', `${plural(behind.length, 'client')} behind ${latest}`, behind.join(', '), ['Update', goTo('connections-tab')]]);
-      else out.push(['ok', `Every client is on ${latest}`, '']);
+      const behind = [], pinned = [];
+      for (const p of real) for (const c of p.clients || []) {
+        if (c.client_pin) pinned.push(`${c.label || p.name} (${c.client_pin})`);   // its owner chose to stay on that version
+        else if (c.client && older(c.client, latest)) behind.push(`${c.label || p.name} (${c.client})`);
+      }
+      const kept = pinned.length ? `Pinned: ${pinned.join(', ')}` : '';
+      if (behind.length) out.push(['warn', `${plural(behind.length, 'client')} behind ${latest}`, [behind.join(', '), kept].filter(Boolean).join('. '), ['Update', goTo('connections-tab')]]);
+      else out.push(['ok', pinned.length ? `Every client is on ${latest} or pinned` : `Every client is on ${latest}`, kept]);
     }
   }
   if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} failed in the last 7 days`, 'The failed rows are marked in Recent device tasks.', ['Show', scrollTo('task-list')]]);

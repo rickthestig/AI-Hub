@@ -2,11 +2,9 @@
 /* ---- Status tab ---- */
 async function statusPage(){
   view('status');
-  const [audit,usage]=await Promise.all([api('audit_list'),api('usage_list')]);
+  const usage=await api('usage_list');   // the portal audit log is on Settings, Security (static/js/settings-page.js)
   $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():''))):[el('p','No limits reported yet.')]));
   fold($('usage-list'),{keep:2,noun:'limits'});
-  $('audit-list').replaceChildren(...audit.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
-  fold($('audit-list'),{keep:3,noun:'entries'});
   if(!$('status-grid').children.length){
     $('status-grid').replaceChildren(...skelStats(12));
     $('status-handoffs').replaceChildren(...skelRows(2));$('task-list').replaceChildren(...skelRows(3));
@@ -36,6 +34,8 @@ async function statusPage(){
   );
   const bk=s.backup;
   if(bk)$('status-grid').append(stat('last backup',bk.last_ok?ago(bk.last_ok):'never',bk.last_error?'bad':bk.last_ok?'':'warn',{count:false,sub:bk.enabled?`${bk.count} kept · ${fmtBytes(bk.bytes)} · every ${bk.hours} h`:`${bk.count} kept · schedule off`}));
+  const off=s.offsite;   // hub 1.26: off-disk copies (offsite.js shows the panel)
+  if(off)$('status-grid').append(stat('off-disk copies',!off.enabled?'off':off.last_ok?ago(off.last_ok):'never',off.last_error?'bad':off.enabled&&(!off.last_ok||!off.key_saved)?'warn':'',{count:false,sub:off.enabled?`${off.places} place${off.places===1?'':'s'}`+(off.key_saved?'':' · recovery key not saved'):off.places?`${off.places} place${off.places===1?'':'s'} set up`:'no places yet'}));
   const warn=$('status-warnings');
   warn.replaceChildren();
   for(const w of s.warnings||[]){const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b)}
@@ -52,6 +52,20 @@ async function statusPage(){
   for(const h of handoffs)hb.append(handoffRow(h,true));
   if(!handoffs.length)hb.append(emptyState('ill-inbox','No handoffs yet.','',true));
   fold(hb,{keep:2,noun:'handoffs'});
+  if(typeof offsiteRefresh==='function')await offsiteRefresh(true);
+}
+// The whole output of a finished device task (hub 1.21: deploy_log keeps it, secrets stripped) in place of the 300-character tail.
+function fullLogButton(id,pre){
+  const b=el('button','Full log','sm ghost');b.type='button';
+  b.onclick=async()=>{
+    b.disabled=true;
+    try{
+      const log=await api('deploy_log',{task_id:id,limit:200000});
+      pre.textContent=(log.offset?`… showing the last ${log.text.length.toLocaleString()} of ${log.stored.toLocaleString()} characters\n`:'')+log.text;
+      b.remove();
+    }catch(e){notice(e.message,true);b.disabled=false}
+  };
+  return b;
 }
 function renderTasks(tasks,devices){
   const labels=Object.fromEntries(devices.map(d=>[d.id,d.label]));
@@ -74,7 +88,9 @@ function renderTasks(tasks,devices){
     if(result){
       const d=el('details');
       const tail=result.length>300?'…'+result.slice(-300):result;
-      d.append(el('summary',tail.split('\n').filter(Boolean).pop()?.slice(0,60)||'result'),el('pre',tail));
+      const pre=el('pre',tail);
+      d.append(el('summary',tail.split('\n').filter(Boolean).pop()?.slice(0,60)||'result'),pre);
+      if(t.status!=='pending'&&t.status!=='running')d.append(fullLogButton(t.id,pre));
       cell.append(d);
     }
     const st=el('td');st.append(pill(t.status));
@@ -106,3 +122,5 @@ $('gc-run').onclick=busyHandler($('gc-run'),async()=>{
 });
 $('status-tab').onclick=run(statusPage);
 $('status-refresh').onclick=busyHandler($('status-refresh'),statusPage);
+// Off-disk copies (hub 1.26): its own script, loaded here so both looks have it.
+{const s=document.createElement('script');s.src=new URL('offsite.js',document.currentScript.src).href;document.head.append(s)}

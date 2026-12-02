@@ -20,8 +20,12 @@ STARTED=time.time()
 MAX_DIFF_FILE=512*1024; MAX_DIFF_TEXT=200000
 LOW_DISK=int(os.environ.get('AI_LOW_DISK_BYTES',2*1024**3))
 # AI_BACKUP_DIR (default <data>/backups; point it at another disk), AI_BACKUP_HOURS (default 24, 0 = no schedule), AI_BACKUP_KEEP (default 7).
-# A backup holds every project and the hashes of the device keys: it is never served over HTTP.
+# A backup holds every project and the hashes of the device keys: it is never served over HTTP. Only an encrypted off-disk copy is, and only to
+# the one computer the owner picked for it (hubstore/offsite.py).
 BACKUP_DIR=Path(os.environ.get('AI_BACKUP_DIR') or DATA/'backups'); BACKUP_HOURS=float(os.environ.get('AI_BACKUP_HOURS',24)); BACKUP_KEEP=max(1,int(os.environ.get('AI_BACKUP_KEEP',7)))
+# AI_BACKUP_COPY_DIRS: folders (comma-separated) the owner may pick in the portal for off-disk copies, such as a second disk mounted into the
+# container. Empty by default, so the portal cannot write copies anywhere until whoever runs the server mounts and names a folder.
+COPY_DIRS=tuple(Path(p.strip()) for p in os.environ.get('AI_BACKUP_COPY_DIRS','').split(',') if p.strip())
 SILENT_MINUTES=float(os.environ.get('AI_SILENT_MINUTES',15))  # a home device (it polls every few seconds) quiet for this long is reported; 0 = never
 UPDATE_SEEN_DAYS=30
 HANDOFF_DAYS=float(os.environ.get('AI_HANDOFF_DAYS',7))  # an unanswered handoff stops waiting after this long

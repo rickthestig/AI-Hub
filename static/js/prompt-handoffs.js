@@ -1,0 +1,114 @@
+/* Prompt handoffs on Connect devices: hand a task (a prompt alone, no project) to a computer or a connected app, and read its answer here.
+   The portal sends as "Web portal". A computer with client aihub-1.15 or newer asks the person there (or runs it unattended where that computer
+   allows it); an app such as Claude Duet sees it when it checks its AI Hub handoffs. The list refreshes every 20 s while this view shows.
+   Both looks load this script. */
+const PROMPT_PILL={pending:'warn',claimed:'info',answered:'success',failed:'danger',declined:'neutral',cancelled:'neutral',expired:'neutral'};
+const PROMPT_STATUS={pending:'waiting',claimed:'working',answered:'answered',failed:'failed',declined:'declined',cancelled:'withdrawn',expired:'expired'};
+function promptPanel(){
+  let box=$('prompt-handoffs');
+  if(box)return box;
+  box=el('article',undefined,'panel');box.id='prompt-handoffs';box.hidden=true;   // shown once the hub answers (an older hub has no prompt handoffs)
+  box.append(el('h2','Hand a task to a computer or app'),
+    el('p','A prompt alone, no project needed. A computer asks the person there first (client aihub-1.15 or newer); an app such as Claude Duet sees it when it checks its AI Hub handoffs. The answer comes back to this list.','muted small-note'));
+  const form=document.createElement('form');form.id='prompt-form';
+  const pair=el('div',undefined,'field-pair');
+  const to=document.createElement('select');to.id='prompt-to';
+  const agent=document.createElement('input');agent.id='prompt-agent';agent.maxLength=64;agent.placeholder='any';agent.autocomplete='off';agent.spellcheck=false;
+  const needs=document.createElement('input');needs.id='prompt-needs';needs.maxLength=300;needs.placeholder='none';needs.autocomplete='off';needs.spellcheck=false;
+  const l1=el('label','Send to');l1.append(to);
+  const l2=el('label','Agent there (optional)');l2.append(agent);
+  const l4=el('label','Needs tags (optional)');l4.append(needs);l4.hidden=true;   // Auto: only computers the owner tagged so take it
+  to.onchange=()=>{l4.hidden=to.value!=='auto'};
+  pair.append(l1,l2,l4);
+  const text=document.createElement('textarea');text.id='prompt-text';text.required=true;text.maxLength=20000;text.placeholder='What should it do, and what should it answer with?';
+  const l3=el('label','Task');l3.append(text);
+  const send=el('button','Send task','primary');
+  form.append(pair,l3,send);
+  const list=el('div',undefined,'rows');list.id='prompt-list';
+  box.append(form,list);
+  form.onsubmit=busyHandler(send,async()=>{
+    const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
+    const made=await api('prompt_handoff_send',{prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim()});
+    text.value='';
+    notice(made.warning||made.note||'Task sent to '+made.to_label+'.');
+    await promptRefresh();
+  });
+  const apps=$('apps-panel');   // the classic look has no Apps panel: the end of the Connections view
+  if(apps&&apps.closest('.columns'))apps.closest('.columns').after(box);else $('connections-view').append(box);
+  return box;
+}
+function promptTargets(computers){
+  const sel=$('prompt-to'),keep=sel.value;
+  sel.replaceChildren(new Option('Any computer or app',''),new Option('Auto: the hub picks (task inbox and routing)','auto'));
+  const apps=new Set();
+  for(const pc of computers){
+    if(!pc.id){
+      for(const c of pc.clients){if(c.id.startsWith('oc_'))apps.add(c.label);else sel.append(new Option(c.label+' (not bound to a computer yet)',c.id))}
+      continue;
+    }
+    const group=document.createElement('optgroup');group.label=pc.name;
+    group.append(new Option(`${pc.name} (whole computer)`,pc.id));
+    for(const c of pc.clients)group.append(new Option('only '+c.label,c.id));
+    sel.append(group);
+  }
+  if(apps.size){
+    const group=document.createElement('optgroup');group.label='Apps';
+    // Every approval of an app makes a new key with the same name: sending to the name reaches whichever of them checks first.
+    for(const name of [...apps].sort())group.append(new Option(name.replace(/^Connector: /,''),name));
+    sel.append(group);
+  }
+  if([...sel.options].some(o=>o.value===keep))sel.value=keep;
+  $('prompt-needs').parentElement.hidden=sel.value!=='auto';
+}
+function promptAnswer(h){
+  const text=el('p',h.reply||'','note');text.style.whiteSpace='pre-wrap';text.style.overflowWrap='anywhere';
+  const box=document.createElement('details');box.append(el('summary',h.status==='failed'?'Why it failed':'Answer'),text);
+  if(h.reply_length>(h.reply||'').length){
+    let loaded=false;
+    box.ontoggle=run(async()=>{if(!box.open||loaded)return;loaded=true;text.textContent=(await api('prompt_handoff_read',{id:h.id})).reply||''});
+  }
+  return box;
+}
+function promptRow(h){
+  const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
+  head.append(el('strong','→ '+h.to_label),' ',pill(PROMPT_STATUS[h.status]||h.status,PROMPT_PILL[h.status]));
+  const meta=el('small',undefined,'muted');meta.append(`from ${h.from_label} · `,timeEl(h.created));
+  const bits=[];
+  if(h.routine)bits.push('routine '+h.routine);
+  if(h.agent)bits.push('agent '+h.agent);
+  if(h.claimed_label)bits.push((h.status==='declined'?'declined by ':'taken by ')+h.claimed_label);
+  if(h.progress&&(h.status==='pending'||h.status==='claimed'))bits.push(h.progress==='shown'?'asking the person there':'running'+(h.detail?': '+h.detail:''));
+  if(bits.length)meta.append(' · '+bits.join(' · '));
+  const task=el('small',h.prompt,'muted');task.style.overflowWrap='anywhere';
+  info.append(head,meta,task);
+  if(h.reply)info.append(promptAnswer(h));
+  row.append(icon('handoff','row-ico'),info);
+  if(h.status==='pending'||h.status==='claimed'){
+    const c=el('button','Withdraw','sm');c.type='button';
+    c.onclick=busyHandler(c,async()=>{if(!confirm('Withdraw this task?'))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await promptRefresh()});
+    const a=el('span',undefined,'row-actions');a.append(c);row.append(a);
+  }
+  return row;
+}
+let promptBusy=false;
+async function promptRefresh(full){
+  if(promptBusy||document.hidden||currentView!=='connections')return;
+  promptBusy=true;
+  try{
+    const box=promptPanel();
+    const [rows,computers]=await Promise.all([api('prompt_handoffs_list',{limit:20}),full||!$('prompt-to').options.length?api('computers_list'):null]);
+    if(computers)promptTargets(computers);
+    const list=$('prompt-list'),open=new Set([...list.querySelectorAll('details[open]')].map(d=>d.closest('[data-id]')?.dataset.id));
+    list.replaceChildren(...rows.map(h=>{const r=promptRow(h);r.dataset.id=h.id;if(open.has(h.id)){const d=r.querySelector('details');if(d)d.open=true}return r}));
+    if(!rows.length)list.append(emptyState('ill-inbox','No tasks sent yet.','Write one above: the answer shows up here.',true));
+    fold(list,{keep:4,noun:'tasks',key:'prompt-list'});
+    box.hidden=false;
+  }catch(e){/* an older hub has no prompt handoffs: show nothing */}
+  finally{promptBusy=false}
+}
+setInterval(()=>promptRefresh(false),20000);
+document.addEventListener('visibilitychange',()=>promptRefresh(false));
+new MutationObserver(()=>promptRefresh(true)).observe(document.body,{attributes:true,attributeFilter:['data-view']});
+// Task inbox and routing, and routines and saved prompts, have their own scripts beside this one; loading them from here gives both looks
+// the panels without a change to either page.
+for(const f of ['task-inbox.js','routines.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;document.head.append(s)}

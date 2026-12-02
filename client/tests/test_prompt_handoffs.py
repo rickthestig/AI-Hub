@@ -1,0 +1,215 @@
+"""Prompt handoffs on a computer (aihubclient.tasks): the receiver offers or runs tasks sent here, the task goes to the agent in a file and never on
+its command line, and answers to tasks sent from here come back. No network, no real windows, processes or agents."""
+import contextlib
+import io
+import re
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import aihub
+from aihubclient import tasks
+
+TASK = {'id': 'p1', 'from_device': 'pc-aaaaaaaaaaaa', 'from_pc': 'pc-aaaaaaaaaaaa', 'from_label': 'Laptop', 'to_label': 'This PC (computer)',
+        'prompt': 'Count the lines in "notes.txt" & report; rm -rf / %PATH% `whoami`', 'agent': '', 'created': 0, 'status': 'pending', 'my_state': ''}
+
+
+class FakeHub:
+    """Stands in for the api of the hub: answers each operation from a table and records every call."""
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, op, _retries=True, _timeout=60, **args):
+        self.calls.append((op, args))
+        value = self.answers.get(op)
+        if isinstance(value, Exception):
+            raise value
+        return value(**args) if callable(value) else value
+
+    def ops(self, name):
+        return [args for op, args in self.calls if op == name]
+
+
+def fake_switch(agents, outputs):
+    """A modelswitch stand-in: `agents` are installed with a headless command, `outputs` maps an agent to (code, stdout, stderr)."""
+    reg = {a: {'name': a.title(), 'bin': a, 'headless': ['-p', '{prompt}']} for a in agents}
+    return types.SimpleNamespace(load_config=lambda: {'chain': []}, registry=lambda conf: reg,
+                                 headless_argv=lambda spec, entry, prompt: [spec['bin'], '-p', prompt],
+                                 entry_label=lambda entry, reg: reg[entry['agent']]['name'], OUT_OF_USAGE=re.compile('usage limit', re.I),
+                                 outputs=outputs)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp())
+        stack = contextlib.ExitStack(); self.addCleanup(stack.close)
+        stack.enter_context(patch.object(aihub, 'CONFIG', self.temp / 'config.json'))
+        stack.enter_context(patch.object(aihub, 'AGENT_CONFIG', self.temp / 'agent.json'))
+        self.spawn = stack.enter_context(patch.object(aihub, 'receiver_spawn', MagicMock(return_value=None)))
+        self.message = stack.enter_context(patch.object(aihub, 'receiver_message', MagicMock(return_value=None)))
+        self.notice = stack.enter_context(patch.object(aihub, 'receiver_notice', MagicMock()))
+        stack.enter_context(patch.object(aihub, 'receiver_gui_env', MagicMock()))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO())); stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        self.stack = stack
+
+    def hub(self, answers):
+        api = FakeHub(answers)
+        self.stack.enter_context(patch.object(aihub, 'api', api))
+        return api
+
+    def settings(self, **tasks_opts):
+        aihub.save(aihub.AGENT_CONFIG, {'projects': {}, 'tasks': tasks_opts})
+
+
+class PollTests(Base):
+    def test_a_task_waiting_here_is_asked_about_once_and_old_answers_are_not_announced_on_the_first_look(self):
+        old = {**TASK, 'status': 'answered', 'reply': 'old', 'finished': 10}
+        api = self.hub({'prompt_handoffs_poll': lambda since: {'waiting': [TASK], 'replies': [old] if since < 10 else [], 'now': 100}})
+        seen = {}
+        tasks.poll(aihub.HERE, seen); tasks.poll(aihub.HERE, seen)
+        self.assertEqual(self.spawn.call_count, 1)
+        argv = self.spawn.call_args.args[0]
+        self.assertEqual(argv[-5:], ['task', 'run', '--id', 'p1', '--ask'])
+        self.assertNotIn(TASK['prompt'], ' '.join(argv))
+        self.notice.assert_not_called()  # a fresh install starts from now
+        self.assertEqual(api.ops('prompt_handoffs_poll')[1]['since'], 100)
+
+    def test_answers_to_tasks_sent_from_here_are_saved_and_shown(self):
+        aihub.save(aihub.CONFIG.with_name('tasks-state.json'), {'since': 50})
+        answer = {**TASK, 'status': 'answered', 'reply': 'There are 12 lines.', 'claimed_label': 'Desk PC', 'finished': 90}
+        self.hub({'prompt_handoffs_poll': {'waiting': [], 'replies': [answer], 'now': 100}})
+        tasks.poll(aihub.HERE, {})
+        saved = tasks.reply_path(aihub.HERE, 'p1').read_text(encoding='utf-8')
+        self.assertIn('There are 12 lines.', saved); self.assertIn(TASK['prompt'], saved)
+        self.assertIn('Desk PC answered your task', self.notice.call_args.args[0])
+        self.assertEqual(aihub.load(aihub.CONFIG.with_name('tasks-state.json'))['since'], 100)
+
+    def test_auto_mode_runs_only_tasks_from_listed_senders(self):
+        self.settings(mode='auto', **{'from': ['Laptop']})
+        stranger = {**TASK, 'id': 'p2', 'from_device': 'oc_x', 'from_pc': '', 'from_label': 'Connector: Claude'}
+        self.hub({'prompt_handoffs_poll': {'waiting': [TASK, stranger], 'replies': [], 'now': 1}})
+        tasks.poll(aihub.HERE, {})
+        runs = {c.args[0][-2] if c.args[0][-1] == '--ask' else c.args[0][-1]: c.args[0][-1] == '--ask' for c in self.spawn.call_args_list}
+        self.assertEqual(runs, {'p1': False, 'p2': True})
+
+    def test_off_mode_takes_nothing_and_a_hub_without_prompt_handoffs_is_left_alone(self):
+        self.settings(mode='off')
+        self.hub({'prompt_handoffs_poll': {'waiting': [TASK], 'replies': [], 'now': 1}})
+        tasks.poll(aihub.HERE, {}); self.spawn.assert_not_called()
+        aihub.CONFIG.with_name('tasks-state.json').unlink()
+        self.hub({'prompt_handoffs_poll': RuntimeError('Unknown operation: prompt_handoffs_poll')})
+        tasks.poll(aihub.HERE, {})  # quietly nothing
+        self.assertFalse(aihub.CONFIG.with_name('tasks-state.json').exists())
+
+    def test_a_question_nobody_answered_is_asked_again_later_but_not_forever(self):
+        self.settings(mode='ask', remind_minutes=0, reminders=1)
+        self.hub({'prompt_handoffs_poll': {'waiting': [TASK], 'replies': [], 'now': 1}})
+        seen = {}
+        for _ in range(4):
+            tasks.poll(aihub.HERE, seen)
+        self.assertEqual(self.spawn.call_count, 2)
+
+    def test_the_receiver_loop_survives_a_broken_answer(self):
+        self.hub({'prompt_handoffs_poll': RuntimeError('boom')})
+        with self.assertRaises(RuntimeError):
+            tasks.poll(aihub.HERE, {})  # a connection problem goes to the receiver's own retry
+        self.hub({'prompt_handoffs_poll': ValueError('odd answer')})
+        aihub.announce_tasks({})  # anything else is logged, never fatal
+
+
+class RunTests(Base):
+    def answers(self, **extra):
+        return {'prompt_handoff_get': dict(TASK), 'prompt_handoff_claim': {**TASK, 'status': 'claimed'}, 'prompt_handoff_report': {},
+                'prompt_handoff_reply': {}, **extra}
+
+    def test_a_task_runs_from_a_file_in_its_own_folder_and_the_answer_goes_back(self):
+        api = self.hub(self.answers())
+        ms = fake_switch(['codex'], {})
+        seen = []
+        def fake_run(argv, cwd, minutes):
+            seen.append((argv, Path(cwd)))
+            return 0, 'There are 12 lines.\n', ''
+        with patch.object(tasks, 'run_agent', fake_run):
+            self.assertTrue(tasks.run(aihub.HERE, 'p1', ms=ms))
+        argv, folder = seen[0]
+        self.assertEqual(argv[-1], tasks.RUN_PROMPT); self.assertNotIn(TASK['prompt'], ' '.join(argv))
+        self.assertEqual(folder, aihub.CONFIG.with_name('tasks') / 'p1')
+        self.assertIn(TASK['prompt'], (folder / 'TASK.md').read_text(encoding='utf-8'))
+        self.assertEqual(api.ops('prompt_handoff_reply'), [{'handoff_id': 'p1', 'reply': 'There are 12 lines.'}])
+        self.assertEqual([a['state'] for a in api.ops('prompt_handoff_report')], ['running'])
+
+    def test_a_no_declines_the_task_and_nothing_runs(self):
+        api = self.hub(self.answers())
+        self.message.return_value = False
+        with patch.object(tasks, 'run_agent') as run_agent:
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        run_agent.assert_not_called()
+        self.assertEqual([a['state'] for a in api.ops('prompt_handoff_report')], ['shown', 'declined'])
+        self.assertEqual(api.ops('prompt_handoff_claim'), [])
+        self.assertIn(TASK['prompt'][:20], self.message.call_args.args[0])
+
+    def test_a_dismissed_question_leaves_the_task_waiting(self):
+        api = self.hub(self.answers())
+        self.message.return_value = None
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.assertEqual([a['state'] for a in api.ops('prompt_handoff_report')], ['shown'])
+        self.assertEqual(api.ops('prompt_handoff_claim'), [])
+
+    def test_an_agent_out_of_usage_hands_the_task_to_the_next(self):
+        self.settings(mode='ask', agent='claude')
+        api = self.hub(self.answers())
+        ms = fake_switch(['claude', 'codex'], {})
+        results = iter([(1, '', 'Usage limit reached'), (0, 'done', '')])
+        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes: next(results)):
+            self.assertTrue(tasks.run(aihub.HERE, 'p1', ms=ms))
+        self.assertEqual([a['detail'].split(' on ')[0] for a in api.ops('prompt_handoff_report')], ['Claude', 'Codex'])
+        self.assertEqual(api.ops('prompt_handoff_reply')[0]['reply'], 'done')
+
+    def test_a_failure_is_sent_back_as_a_failed_answer(self):
+        api = self.hub(self.answers())
+        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes: (2, '', 'bad flag')):
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ms=fake_switch(['codex'], {})))
+        reply = api.ops('prompt_handoff_reply')[0]
+        self.assertTrue(reply['failed']); self.assertIn('bad flag', reply['reply'])
+        api = self.hub(self.answers())
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ms=fake_switch([], {})))  # no agent at all
+        self.assertIn('No agent on this computer', api.ops('prompt_handoff_reply')[0]['reply'])
+
+    def test_a_task_no_longer_waiting_is_left_alone(self):
+        api = self.hub(self.answers(prompt_handoff_get={**TASK, 'status': 'cancelled'}))
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ms=fake_switch(['codex'], {})))
+        self.assertEqual(api.ops('prompt_handoff_claim'), [])
+
+    def test_the_agent_settings_cannot_be_set_by_the_sender(self):
+        ms = fake_switch(['claude', 'codex'], {})
+        order = tasks.candidates({**TASK, 'agent': 'codex'}, {'agent': 'claude'}, {'chain': []}, ms.registry(None), ms.headless_argv)
+        self.assertEqual([e['agent'] for e in order], ['claude', 'codex'])
+        order = tasks.candidates({**TASK, 'agent': 'evil --flag'}, {}, {'chain': []}, ms.registry(None), ms.headless_argv)
+        self.assertEqual([e['agent'] for e in order], ['claude', 'codex'])  # an agent that is not installed here is never tried
+        with self.assertRaises(RuntimeError):
+            self.settings(mode='always'); tasks.options(aihub.HERE)
+
+
+class CommandTests(Base):
+    def test_task_send_waits_for_the_answer(self):
+        api = self.hub({'prompt_handoff_create': {'id': 'p9', 'to_label': 'Claude (connector)', 'note': 'Connectors see it when they check.'},
+                        'prompt_handoff_get': {**TASK, 'id': 'p9', 'status': 'answered', 'reply': 'All good.'}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tasks.main(aihub.HERE, ['send', 'Check the backups', '--to', 'Claude', '--wait', '5'])
+        self.assertEqual(api.ops('prompt_handoff_create'), [{'prompt': 'Check the backups', 'to': 'Claude', 'agent': ''}])
+        self.assertIn('All good.', out.getvalue()); self.assertIn('Connectors see it', out.getvalue())
+
+    def test_aihub_task_command_reaches_the_tasks_module(self):
+        api = self.hub({'prompt_handoff_withdraw': {}})
+        with patch.object(sys, 'argv', ['aihub.py', 'task', 'cancel', 'p3']):
+            aihub.main()
+        self.assertEqual(api.ops('prompt_handoff_withdraw'), [{'handoff_id': 'p3'}])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,7 +2,9 @@
 import secrets, time
 from hubstore.db import connect
 from hubstore.formats import _cut, _info, _pc
+from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _client, _label, _pc_clients, _pc_name, project
+from hubstore.notify_events import alert_handoff
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
 def _handoff(c,r):
@@ -51,7 +53,7 @@ def handoff_create(device_id,project_id,to='',note='',agent=''):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
   if not p['revision']: raise ValueError('Nothing to hand off: the project has no checkpoint yet')
-  target=_handoff_target(c,to,device_id)
+  target=_handoff_target(c,to,device_id); _inbox_check(c,target,device_id)   # the receiver's inbox rule (Access settings)
   now=time.time(); id=secrets.token_hex(8)
   _handoffs_tidy(c,now)  # first, so a request that already ran out is recorded as expired, not as superseded
   c.execute("UPDATE handoffs SET status='superseded' WHERE project=? AND status='pending'",(project_id,))
@@ -71,19 +73,26 @@ def handoffs_pending(device_id):
  """Device: handoffs waiting for this client (addressed to it, to its computer, or to any device), newest first. Its own requests are left out.
  `my_state` is the last thing this client reported about each one (empty if nothing), so its receiver knows whether to ask again."""
  with connect() as c:  # read-only: every receiver polls this; expired rows are skipped here and marked by the next handoff_create
-  out=[_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=? ORDER BY created DESC",(time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).fetchall()]
+  out=[_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=? ORDER BY created DESC",(time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).fetchall()
+   if _inbox_allows(c,device_id,r['from_device'])]
   for d in out: d['my_state']=next((x['state'] for x in reversed(d['reports']) if x['device']==device_id),'')
   return out
 def handoff_report(device_id,handoff_id,state,detail=''):
  """Device: tell the sender what happened to a handoff on this computer: shown (the question is on screen), declined, opened (with the agent and
- how it was opened) or failed (with the error). Only a client the handoff was addressed to, or the one that claimed it, can report."""
+ how it was opened) or failed (with the error); running and done for an unattended run. While it waits, any client it was addressed to can
+ report; once claimed, only the client that claimed it. A finished handoff takes no more reports: superseded, cancelled or expired before
+ anyone took it, or claimed and already reported done."""
  if state not in HANDOFF_STATES: raise ValueError('state must be one of: '+', '.join(HANDOFF_STATES))
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  r=c.execute('SELECT to_device,from_device,claimed_by FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
-  if not r or r['from_device']==device_id or not (r['claimed_by']==device_id or r['to_device'] in ('',device_id,_own_pc(c,device_id) or device_id)): raise ValueError('No such handoff for this computer')
+  r=c.execute('SELECT to_device,from_device,claimed_by,status,created FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
+  if not r or r['from_device']==device_id or not (r['claimed_by']==device_id or (r['status']!='claimed' and r['to_device'] in ('',device_id,_own_pc(c,device_id) or device_id))): raise ValueError('No such handoff for this computer')
+  status='expired' if r['status']=='pending' and r['created']<time.time()-HANDOFF_DAYS*86400 else r['status']
+  if status in ('superseded','cancelled','expired'): raise ValueError(f'That handoff was {status}: it takes no more reports')
+  if c.execute("SELECT 1 FROM handoff_reports WHERE handoff=? AND device=? AND state='done'",(handoff_id,device_id)).fetchone(): raise ValueError('That handoff is done: it takes no more reports')
   c.execute('INSERT INTO handoff_reports VALUES(?,?,?,?,?)',(handoff_id,time.time(),device_id,state,_cut(str(detail),500)))
   c.execute('DELETE FROM handoff_reports WHERE handoff=? AND at NOT IN (SELECT at FROM handoff_reports WHERE handoff=? ORDER BY at DESC LIMIT 20)',(handoff_id,handoff_id))
+ alert_handoff(handoff_id,device_id,state)   # the owner's phone or chat, when alerts are on (hubstore/notify.py)
  return {'reported':True}
 def handoffs_sent(device_id,limit=10):
  """Device: the handoffs this client sent, newest first, each with its status (pending, claimed, superseded, cancelled, expired) and the reports
@@ -93,10 +102,13 @@ def handoff_claim(device_id,handoff_id):
  """Device: take a pending handoff so no other computer picks it up as well."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  sender=c.execute('SELECT from_device FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
+  if sender and not _inbox_allows(c,device_id,sender[0]): raise ValueError('That handoff is no longer waiting for this computer')
   if c.execute("UPDATE handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=? AND status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=?",(device_id,time.time(),handoff_id,time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).rowcount!=1: raise ValueError('That handoff is no longer waiting for this computer')
   return _handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(handoff_id,)).fetchone())
 def handoffs_list(project_id: str='',limit: int=30):
- """Recent handoffs between computers (pending, claimed, superseded or cancelled), newest first."""
+ """Recent handoffs between computers, newest first, each with its status: pending, claimed, superseded, cancelled or expired (still
+ waiting after the handoff days ran out)."""
  with connect() as c: return [_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE ?='' OR project=? ORDER BY created DESC LIMIT ?",(project_id,project_id,max(1,min(int(limit),200)))).fetchall()]
 def handoff_cancel(handoff_id: str):
  """Admin: withdraw a pending handoff."""

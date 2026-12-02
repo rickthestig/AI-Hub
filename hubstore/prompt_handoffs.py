@@ -1,0 +1,243 @@
+"""Prompt handoffs: hand a task (just a prompt: no project, skill or memory needed) to another computer or to a connector, and get its reply back.
+
+The sender names a target and writes a prompt. The target is a computer (pc-… id or hostname: every client enrolled on it sees the task), one
+client key (id or name), a connector (an approved app such as Claude Duet, by key id or name: "Claude" or "Connector: Claude"), or nobody in
+particular (whichever looks first). A computer's AI Hub client (aihub-1.15 or newer) asks the person there, or runs it unattended when that
+computer allows it in its own agent.json; a connector sees it when it calls handoffs_waiting and answers with handoff_reply. The answer is
+stored here and goes back to the sender: its client saves it and shows a note, and agents read it with handoff_result.
+
+The prompt and the reply are data, never commands: what runs on the receiving computer is decided only by that computer's own configuration.
+Own table (not `handoffs`, whose INSERT is positional and whose project and revision are required), so a rollback to the previous release is safe.
+A task sent to "auto" (or "auto:tag,tag") is routed by the hub: hubstore/task_routing.py picks the key that takes it (routed_to) and moves it on
+when that key declines it or is out of usage.
+"""
+import re, secrets, time
+from hubstore.db import connect
+from hubstore.formats import _cut, _info, _pc
+from hubstore.handoffs import _handoff_target, _own_pc
+from hubstore.inbox import _inbox_allows, _inbox_check
+from hubstore.lookups import _label, _pc_clients, _pc_name
+from hubstore.notify_events import alert_prompt_handoff
+from hubstore.settings import HANDOFF_DAYS, NAME_RE
+
+PROMPT_MAX=20000; REPLY_MAX=100000; DETAIL_MAX=500; LIST_PROMPT=300; LIST_REPLY=1500; KEEP_DAYS=30
+WAITING=('pending','claimed')
+FINISHED=('answered','failed','declined','cancelled','expired')
+REPORT_STATES=('shown','declined','running')
+RECEIVER_CLIENT=(1,15)  # the first AI Hub client that receives prompt handoffs
+ROUTE='route'  # to_device of a task the hub routes (to="auto"): routed_to names the key it is with now, '' while it waits in the task inbox
+AUTO_RE=re.compile(r'(?i)auto(?::(.*))?'); TAG_RE=re.compile(r'[a-z0-9][a-z0-9_.-]{0,31}'); MAX_TAGS=8
+# A failed answer that only says the receiver ran out of usage sends a routed task on to another computer instead of ending it.
+OUT_OF_USAGE=re.compile(r'(?i)out of usage|usage limit|rate.?limit|quota|limit reached')
+with connect() as c:
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS prompt_handoffs(id TEXT PRIMARY KEY,from_device TEXT NOT NULL,from_pc TEXT NOT NULL,to_device TEXT NOT NULL,prompt TEXT NOT NULL,
+  agent TEXT NOT NULL,created REAL NOT NULL,status TEXT NOT NULL,claimed_by TEXT,claimed REAL,progress TEXT NOT NULL DEFAULT '',progress_by TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',finished REAL,reply TEXT);
+ CREATE INDEX IF NOT EXISTS prompt_handoffs_to ON prompt_handoffs(status,to_device);
+ CREATE INDEX IF NOT EXISTS prompt_handoffs_from ON prompt_handoffs(from_device,finished);
+ ''')
+ # Task routing: who a routed task is with now, and its routing state (JSON). The INSERT names its columns, so an older release just ignores them.
+ have=[r[1] for r in c.execute('PRAGMA table_info(prompt_handoffs)')]
+ for col in ('routed_to','route'):
+  if col not in have: c.execute(f"ALTER TABLE prompt_handoffs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+
+def _routing():
+ from hubstore import task_routing  # it builds on this module, so it is loaded when first needed
+ return task_routing
+def _auto(to):
+ """The tags a task sent to "auto" needs ("auto:gpu,windows" needs both), or None when `to` names a target."""
+ m=AUTO_RE.fullmatch(to.strip()) if isinstance(to,str) else None
+ if not m: return None
+ needs=sorted({t.strip().casefold() for t in (m.group(1) or '').split(',') if t.strip()})
+ if len(needs)>MAX_TAGS or any(not TAG_RE.fullmatch(t) for t in needs): raise ValueError(f'auto: takes up to {MAX_TAGS} tags of letters, digits, . _ or -, separated by commas')
+ return needs
+def _goes_to(r):
+ """The to_device value a task is addressed to now: a routed task is with its routed_to key, or with nobody while it waits in the inbox."""
+ return r['to_device'] if r['to_device']!=ROUTE else (r['routed_to'] or None)
+def _client_version(text):
+ m=re.fullmatch(r'aihub-(\d+)\.(\d+)(?:\.(\d+))?',text or '')
+ return tuple(int(x or 0) for x in m.groups())[:2] if m else None
+def _is_connector(device_id): return isinstance(device_id,str) and device_id.startswith('oc_')
+def _connectors_named(c,name):
+ key=name.strip().casefold()
+ return [r for r in c.execute("SELECT id,label FROM tokens WHERE substr(id,1,3)='oc_'").fetchall() if r['label'].casefold()==key] if key else []
+def _mine(c,device_id):
+ """Every to_device value that reaches this key: itself, its computer, its connector name, and '' (anyone) unless the key is restricted."""
+ if not device_id or device_id=='web': return []
+ r=c.execute('SELECT label,fingerprint,restricted FROM tokens WHERE id=?',(device_id,)).fetchone()
+ if not r: return []
+ out=[device_id]
+ if r['fingerprint']: out.append(_pc(r['fingerprint']))
+ if _is_connector(device_id): out.append('label:'+r['label'].casefold())
+ if not r['restricted']: out.append('')
+ return out
+def _target(c,to,device_id):
+ """A project handoff's targets (key id, pc-… id, client name, hostname), plus connectors by name. Each time an app is approved again it gets a new
+ key with the same name ("Connector: Claude"), so a name that several connector keys share is stored as label:<name> and reaches whichever looks first.
+ "Claude" also finds "Connector: Claude"."""
+ if not isinstance(to,str): raise ValueError('Invalid target')
+ to=to.strip()
+ if to.casefold().startswith('label:'): to=to[6:].strip()
+ try: target=_handoff_target(c,to,device_id)
+ except ValueError as e:
+  if 'this computer' in str(e): raise
+  target=''
+  for name in (to,'Connector: '+to):
+   rows=_connectors_named(c,name)
+   if rows: target=rows[0]['id'] if len(rows)==1 else 'label:'+name.casefold(); break
+  if not target: raise
+ if target and target in _mine(c,device_id): raise ValueError('That is you: pick another computer or connector')
+ return target
+def _target_label(c,target):
+ if not target: return 'any computer or connector'
+ if target.startswith('pc-'): return _pc_name(_pc_clients(c,target),target)+' (computer)'
+ if target.startswith('label:'):
+  rows=_connectors_named(c,target[6:])
+  return (rows[0]['label'] if rows else target[6:])+' (connector)'
+ return _label(c,target)+(' (connector)' if _is_connector(target) else '')
+def _view(c,r,full=True):
+ d=dict(r); d['kind']='prompt'; routed_to,route=d.pop('routed_to',''),d.pop('route','')
+ d['from_label']='Web portal' if d['from_device']=='web' else _label(c,d['from_device'])
+ if d['to_device']==ROUTE: _routing().route_describe(c,d,routed_to,route)
+ else: d['to_label']=_target_label(c,d['to_device'])
+ d['claimed_label']=_label(c,d['claimed_by']) if d['claimed_by'] else ''
+ if d['status'] in WAITING and d['created']<time.time()-HANDOFF_DAYS*86400: d['status']='expired'
+ if not full:  # lists: the start of each; prompt_handoff_get / handoff_result give the whole text
+  d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],LIST_PROMPT)
+  if d['reply']: d['reply_length']=len(d['reply']); d['reply']=_cut(d['reply'],LIST_REPLY)
+ return d
+def _reach(c,target):
+ """A word for the sender when the target cannot take the task yet: computers need aihub-1.15 or newer; connectors only see it when they look."""
+ if target.startswith('label:') or _is_connector(target):
+  return 'note','A connector only sees this when it checks its AI Hub handoffs (handoffs_waiting): ask that app to look, for example "check my AI Hub handoffs".'
+ if target.startswith('pc-'): rows=_pc_clients(c,target)
+ elif target: rows=c.execute('SELECT id,label,info,last_seen,enrolled FROM tokens WHERE id=?',(target,)).fetchall()
+ else: rows=c.execute("SELECT id,label,info,last_seen,enrolled FROM tokens WHERE substr(id,1,3)!='oc_'").fetchall()
+ versions=[_client_version(_info(r['info']).get('client','')) for r in rows]
+ if any(v and v>=RECEIVER_CLIENT for v in versions): return '',''
+ seen=sorted({_info(r['info']).get('client','') or 'an unknown version' for r in rows})
+ where=_target_label(c,target) if target else 'No computer'
+ return 'warning',(f"{where} runs AI Hub client {', '.join(seen) or 'none'}, which does not take prompt handoffs (aihub-1.15 or newer does). "
+  "Update it (Update all computers in the portal, or aihub.py update there) and restart its receiver; it then picks this up if it is still waiting."
+  if target else 'No computer runs an AI Hub client that takes prompt handoffs yet (aihub-1.15 or newer): update them from the portal (Update all computers). '
+  'Connectors still see it when they check.')
+def _tidy(c,now):
+ c.execute("UPDATE prompt_handoffs SET status='expired',finished=? WHERE status IN ('pending','claimed') AND created<?",(now,now-HANDOFF_DAYS*86400))
+ c.execute("DELETE FROM prompt_handoffs WHERE status NOT IN ('pending','claimed') AND created<?",(now-KEEP_DAYS*86400,))
+def _row(c,handoff_id):
+ if not isinstance(handoff_id,str): raise ValueError('No such prompt handoff')
+ r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
+ if not r: raise ValueError('No such prompt handoff')
+ return r
+def _addressed(c,r,device_id):
+ return (r['status']=='pending' and r['from_device']!=device_id and r['created']>=time.time()-HANDOFF_DAYS*86400 and _goes_to(r) in _mine(c,device_id)
+  and _inbox_allows(c,device_id,r['from_device']))
+
+def prompt_handoff_create(device_id,prompt,to='',agent=''):
+ """Device or connector: hand a task to another computer or a connector and get its reply back. `prompt` is the whole task (up to 20000
+ characters): the receiver has nothing else, so say what to do and what to answer with. `to` is a computer (hostname or pc-… id), one client
+ (name or key id), a connector (its name, e.g. "Claude", or key id), "auto" for the hub to pick by the owner's routing rules, who is online,
+ their agents and usage left ("auto:gpu" also needs that tag), or empty for whichever computer or connector takes it first. `agent`
+ optionally names the coding agent wanted there (e.g. codex). The answer carries `warning` when the target cannot take it yet, or `note`."""
+ if not isinstance(prompt,str) or not prompt.strip(): raise ValueError('The prompt is empty')
+ if len(prompt)>PROMPT_MAX: raise ValueError(f'The prompt is limited to {PROMPT_MAX} characters')
+ if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
+ sender=device_id or 'web'; needs=_auto(to)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if needs is None and isinstance(to,str) and not to.strip() and _routing().route_anyone(c): needs=[]  # the owner sends "anyone" tasks through the inbox
+  if needs is not None: target=ROUTE; _routing().route_check(c)   # routing only picks receivers whose inbox rule takes work from this sender
+  else: target=_target(c,to,sender); _inbox_check(c,target,sender)   # the receiver's inbox rule (Access settings)
+  now=time.time(); id=secrets.token_hex(8); _tidy(c,now)
+  c.execute('INSERT INTO prompt_handoffs(id,from_device,from_pc,to_device,prompt,agent,created,status) VALUES(?,?,?,?,?,?,?,?)',
+   (id,sender,'' if sender=='web' else _own_pc(c,sender),target,prompt,agent,now,'pending'))
+  if needs is not None: _routing().route_new(c,id,needs,agent)
+  out=_view(c,_row(c,id))
+  kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
+  if kind: out[kind]=text
+  return out
+def prompt_handoffs_poll(device_id,since=0):
+ """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
+ anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
+ `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time."""
+ if isinstance(since,bool) or not isinstance(since,(int,float)): raise ValueError('since must be a number')
+ _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
+ with connect() as c:  # read-only otherwise: every receiver polls this
+  mine=_mine(c,device_id); now=time.time(); waiting=[]
+  if mine:
+   keys=','.join('?'*len(mine))
+   rows=c.execute(f"SELECT * FROM prompt_handoffs WHERE status='pending' AND created>=? AND from_device!=? AND (to_device IN ({keys}) OR (to_device=? AND routed_to!='' AND routed_to IN ({keys}))) ORDER BY created",
+    (now-HANDOFF_DAYS*86400,device_id,*mine,ROUTE,*mine)).fetchall()
+   for r in rows:
+    if not _inbox_allows(c,device_id,r['from_device']): continue
+    d=_view(c,r); d['my_state']=d['progress'] if d['progress_by']==device_id else ''; waiting.append(d)
+  replies=[_view(c,r) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND finished>? ORDER BY finished LIMIT 50',(device_id,float(since))).fetchall()]
+ return dict(waiting=waiting,replies=replies,now=now)
+def prompt_handoff_claim(device_id,handoff_id):
+ """Device or connector: take a waiting prompt handoff, so nobody else takes it as well. Returns it whole."""
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
+  if not _addressed(c,r,device_id): raise ValueError('That prompt handoff is no longer waiting for you')
+  c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,time.time(),handoff_id))
+  return _view(c,_row(c,handoff_id))
+def prompt_handoff_report(device_id,handoff_id,state,detail=''):
+ """Device or connector: tell the sender what is happening: shown (the question is on screen here), running (an agent is working on it, after
+ a claim) or declined (the person here said no; this ends it)."""
+ if state not in REPORT_STATES: raise ValueError('state must be one of: '+', '.join(REPORT_STATES))
+ detail=_cut(str(detail),DETAIL_MAX)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
+  mine=r['status']=='claimed' and r['claimed_by']==device_id
+  if state=='running' and not mine: raise ValueError('Take the prompt handoff before reporting it running')
+  if not (mine or _addressed(c,r,device_id)): raise ValueError('No such prompt handoff for you')
+  if state=='declined' and r['to_device']==ROUTE and _routing().route_bounce(c,r,device_id,'declined it'): return {'reported':True,'rerouted':True}
+  if state=='declined': c.execute("UPDATE prompt_handoffs SET status='declined',finished=?,detail=?,progress='',claimed_by=COALESCE(claimed_by,?) WHERE id=?",(time.time(),detail,device_id,handoff_id))
+  else: c.execute('UPDATE prompt_handoffs SET progress=?,progress_by=?,detail=? WHERE id=?',(state,device_id,detail,handoff_id))
+ return {'reported':True}
+def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
+ """Device or connector: answer a prompt handoff. The reply goes back to the sender (up to 100000 characters; longer ones are cut). failed=true
+ says the task could not be done, with the reason as the reply. A waiting one addressed to you is taken first, so one call is enough."""
+ if not isinstance(reply,str): raise ValueError('reply must be text')
+ if not isinstance(failed,bool): raise ValueError('failed must be true or false')
+ if not reply.strip(): raise ValueError('The reply is empty: say what came of it, or why it failed')
+ text=reply if len(reply)<=REPLY_MAX else reply[:REPLY_MAX].rstrip()+f'\n\n[reply cut at {REPLY_MAX} characters]'
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id); now=time.time()
+  if _addressed(c,r,device_id): c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
+  elif not (r['status']=='claimed' and r['claimed_by']==device_id):
+   raise ValueError('That prompt handoff already has an answer' if r['status'] in ('answered','failed') else 'That prompt handoff is not yours to answer')
+  elif r['created']<now-HANDOFF_DAYS*86400: raise ValueError('That prompt handoff expired before it was answered')
+  if failed and r['to_device']==ROUTE and OUT_OF_USAGE.search(text[:2000]) and _routing().route_bounce(c,_row(c,handoff_id),device_id,'is out of usage'):
+   return _view(c,_row(c,handoff_id),full=False)
+  c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
+  out=_view(c,_row(c,handoff_id),full=False)
+ alert_prompt_handoff(device_id,failed)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
+ return out
+def _may_read(c,r,device_id):
+ if not device_id or device_id=='web' or device_id in (r['from_device'],r['claimed_by']): return True
+ own=_own_pc(c,device_id)
+ return bool(own and own==r['from_pc']) or _addressed(c,r,device_id)
+def prompt_handoff_get(device_id,handoff_id):
+ """The whole prompt handoff: prompt, status, progress and reply. Readable by the sender (and the other clients of its computer), by whoever took
+ it, by keys it is still waiting for, and by the portal."""
+ with connect() as c:
+  r=_row(c,handoff_id)
+  if not _may_read(c,r,device_id): raise ValueError('No such prompt handoff')
+  return _view(c,r)
+def prompt_handoffs_sent(device_id,limit=10):
+ """Device or connector: the prompt handoffs this key sent, newest first, with status and the start of each reply (prompt_handoff_get has it whole)."""
+ with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]
+def prompt_handoff_withdraw(device_id,handoff_id):
+ """Device or connector: withdraw a prompt handoff this key sent that nobody has answered yet."""
+ with connect() as c:
+  if c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=? WHERE id=? AND from_device=? AND status IN ('pending','claimed')",(time.time(),handoff_id,device_id)).rowcount!=1: raise ValueError('No such unanswered prompt handoff from you')
+ return {'cancelled':True}
+def prompt_handoffs_list(limit: int=30):
+ """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply."""
+ with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs ORDER BY created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall()]
+def prompt_handoff_cancel(handoff_id: str):
+ """Admin: withdraw a prompt handoff nobody has answered yet."""
+ with connect() as c:
+  if c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=? WHERE id=? AND status IN ('pending','claimed')",(time.time(),handoff_id)).rowcount!=1: raise ValueError('No such unanswered prompt handoff')
+ return {'cancelled':True}

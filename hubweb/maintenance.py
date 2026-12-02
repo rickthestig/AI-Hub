@@ -1,4 +1,4 @@
-"""Background work: scheduled backups, retention, alert bookkeeping, and the optional alert webhook."""
+"""Background work: scheduled backups and their off-disk copies, retention, alert bookkeeping, and the optional alert webhook."""
 import contextlib, os
 
 import store
@@ -16,6 +16,14 @@ def _maintenance(stop):
   try:
    if store.backup_due():
     with contextlib.suppress(ValueError): store.backup_now()  # a failure is recorded and becomes an alert
+   if store.offsite_due(): store.offsite_run()  # off-disk copies, when the owner turned them on (hubstore/offsite.py); errors are recorded
    store.retention_tick()
-   for line in store.alerts_tick(): _alert_send(line)
+   for line in store.alerts_tick():
+    _alert_send(line); store.alert_hub(line)   # the env webhook, and the owner's own alert destinations (hubstore/notify.py)
   except Exception: pass  # for example a busy or missing database: try again at the next tick
+ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
+def _routines(stop):
+ """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""
+ while not stop.wait(ROUTINE_TICK):
+  try: store.routines_tick()
+  except Exception: pass  # a busy database: the routine is still due at the next look

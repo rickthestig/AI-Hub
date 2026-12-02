@@ -1,0 +1,233 @@
+"""Living project state (1.22.0): each project has a short STATE PAGE (what is true now), a HISTORY ARCHIVE (dated entries, newest first) and a
+PENDING NOTES folder where agents that cannot send the whole state page or archive leave a note. The hub merges the notes into the archive
+(adding a line for each to the state page's "recent" block) on demand (project_notes_merge), right after a save (merge "on_save"), or once the
+project's home computer reports that it applied the revision, e.g. deployed it (merge "on_deploy"). project_state(project_id) is the one call
+that reads it all: the state page, unmerged notes, the newest saves, stale memories and the settings. brief_me reads it through its "living" source (pending notes, matching history entries, stale
+memories, and the state page when it is not AI_CONTEXT.md, which brief_me pins anyway); agents can also call project_state.
+
+Settings live in their own table, per project, with a row for project "*" holding the defaults for every other project (portal: a project's
+State card, and Settings > Project state defaults). Merging is off until the owner (or a key that may change the project) turns it on, so
+projects saved before 1.22.0 behave as they did."""
+import json, re, time, hashlib
+from hubstore.db import connect
+from hubstore.formats import _cut, clean_path
+from hubstore.lookups import _manifest, project
+from hubstore.memory import memory_stale, _fresh, _stale_days
+from hubstore.briefing import register_source, rank
+from hubstore.revisions import _commit
+
+with connect() as c:
+ c.execute('CREATE TABLE IF NOT EXISTS project_state_settings(project TEXT PRIMARY KEY,settings TEXT NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL)')
+DEFAULTS=dict(state_file='AI_CONTEXT.md',archive_file='docs/history.md',notes_dir='docs/pending',merge='off',recent=10,state_limit=8000)
+MERGE_MODES=('off','on_save','on_deploy')
+HISTORY_MARK='<!-- aihub:history -->'  # new archive entries go right after this line (at the top when it is missing)
+RECENT_OPEN,RECENT_CLOSE='<!-- aihub:recent -->','<!-- /aihub:recent -->'  # the state page's list of recent changes, kept by the merge
+MAX_TEXT=20000  # characters of the state page returned by project_state
+MAX_NOTES=50  # notes merged in one go
+def _valid(settings):
+ out={}
+ for k,v in settings.items():
+  if k not in DEFAULTS: raise ValueError('Unknown setting: '+k+'. Settings: '+', '.join(DEFAULTS))
+  if k in ('state_file','archive_file'):
+   v=clean_path(v)
+   if not v.lower().endswith(('.md','.txt')): raise ValueError(k+' must be a .md or .txt file')
+  elif k=='notes_dir': v=clean_path(str(v).strip().rstrip('/'))
+  elif k=='merge':
+   if v not in MERGE_MODES: raise ValueError('merge must be one of: '+', '.join(MERGE_MODES))
+  elif not isinstance(v,int) or isinstance(v,bool) or not (0<=v<=50 if k=='recent' else 500<=v<=200000): raise ValueError('recent must be 0 to 50 and state_limit 500 to 200000')
+  out[k]=v
+ if 'state_file' in out and out.get('state_file')==out.get('archive_file'): raise ValueError('The state page and the archive must be different files')
+ return out
+def _settings(c,project_id):
+ """Effective settings of a project: the code defaults, then the hub-wide defaults ("*"), then the project's own."""
+ out=dict(DEFAULTS)
+ for key in ('*',project_id):
+  r=c.execute('SELECT settings FROM project_state_settings WHERE project=?',(key,)).fetchone()
+  if r: out.update(json.loads(r[0]))
+ return out
+def _store_settings(project_id,changes,by):
+ changes={k:v for k,v in changes.items() if v is not None}
+ _valid(changes)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if project_id!='*': project(c,project_id)
+  r=c.execute('SELECT settings FROM project_state_settings WHERE project=?',(project_id,)).fetchone()
+  merged={**(json.loads(r[0]) if r else {}),**changes}
+  eff={**DEFAULTS,**merged} if project_id=='*' else {**_settings(c,project_id),**changes}
+  if eff['state_file']==eff['archive_file']: raise ValueError('The state page and the archive must be different files')
+  c.execute('INSERT INTO project_state_settings VALUES(?,?,?,?) ON CONFLICT(project) DO UPDATE SET settings=excluded.settings,updated=excluded.updated,by=excluded.by',(project_id,json.dumps(merged),time.time(),str(by or 'web')[:64]))
+  return {'project_id':project_id,'settings':eff}
+def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,by: str=''):
+ """Set how a project keeps its living state (only the arguments given change). state_file: the short page saying what is true now (default
+ AI_CONTEXT.md). archive_file: the dated history, newest first (default docs/history.md). notes_dir: where agents leave notes to merge (default
+ docs/pending). merge: off (only project_notes_merge merges), on_save (right after a save that leaves notes there) or on_deploy (once the
+ project's home computer reports it applied the revision, e.g. deployed it). recent: lines kept in the state page's recent block.
+ state_limit: bytes after which project_state flags the state page as too long."""
+ return _store_settings(project_id,dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit),by)
+def project_state_defaults(state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None):
+ """Admin (portal): the defaults for every project without settings of its own (same settings as project_state_configure)."""
+ return _store_settings('*',dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit),'web')
+def project_state_defaults_get():
+ """Admin (portal Settings, Projects): the defaults for every project without settings of its own, as project_state_defaults leaves them. Only reads."""
+ with connect() as c:
+  r=c.execute("SELECT settings FROM project_state_settings WHERE project='*'").fetchone()
+ return {'project_id':'*','settings':{**DEFAULTS,**(json.loads(r[0]) if r else {})}}
+def _text(c,h):
+ """A stored file as text; None when it is binary or stored in parts."""
+ if not h: return None
+ r=c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
+ if not r or r[0] is None: return None
+ try: return bytes(r[0]).decode('utf-8')
+ except UnicodeDecodeError: return None
+def _notes(cfg,manifest):
+ prefix=cfg['notes_dir'].rstrip('/')+'/'
+ return sorted(p for p in manifest if p.startswith(prefix) and p.lower().endswith(('.md','.txt')))
+def _title(text,path):
+ first=next((l for l in text.splitlines() if l.strip()),'')
+ title=first.lstrip('#').strip() if first.startswith('#') else path.rsplit('/',1)[-1].rsplit('.',1)[0].replace('-',' ')
+ return _cut(re.sub(r'\s*\((?:pending|to be merged)[^)]*\)','',title,flags=re.I).strip() or path,160)
+def _short(title):
+ """A note's title for the state page's recent block: without the " - YYYY-MM-DD (who)" ending (the line has its own date), at most 70 characters."""
+ return _cut(re.sub(r'\s+[-–—]\s+\d{4}-\d{2}-\d{2}\b.*$','',title).strip() or title,70)
+def _clean_heading(text):
+ lines=text.strip('\n').split('\n')
+ if lines and lines[0].startswith('#'): lines[0]=re.sub(r'\s*\((?:pending|to be merged)[^)]*\)','',lines[0],flags=re.I).rstrip()
+ return '\n'.join(lines).strip()
+def _added(c,project_id,paths,revision):
+ """When each note path first appeared (the created time of the oldest revision in the unbroken run that holds it), looking back 300 revisions."""
+ first={p:None for p in paths}; open_=set(paths)
+ for r in c.execute('SELECT revision,created,manifest FROM checkpoints WHERE project=? AND revision<=? ORDER BY revision DESC LIMIT 300',(project_id,revision)):
+  m=json.loads(r['manifest'])
+  for p in list(open_):
+   if p in m: first[p]=r['created']
+   else: open_.discard(p)
+  if not open_: break
+ return {p:(t or time.time()) for p,t in first.items()}
+def _with_recent(page,lines,keep):
+ if RECENT_OPEN not in page or RECENT_CLOSE not in page: return page
+ head,rest=page.split(RECENT_OPEN,1); body,tail=rest.split(RECENT_CLOSE,1)
+ old=[l for l in body.splitlines() if l.strip().startswith('- ')]
+ kept=(lines+old)[:keep]
+ return head+RECENT_OPEN+'\n'+''.join(l+'\n' for l in kept)+RECENT_CLOSE+tail
+def _merged_archive(archive,entries,name,state_file):
+ block='\n\n---\n\n'.join(entries)
+ if archive is None:
+  return f'# History: {name}\n\nNewest first. The hub merges pending notes here (project_notes_merge); what is true now is in {state_file}.\n\n{HISTORY_MARK}\n\n{block}\n'
+ if HISTORY_MARK in archive:
+  head,rest=archive.split(HISTORY_MARK,1); rest=rest.lstrip('\n')
+  return head+HISTORY_MARK+'\n\n'+block+('\n\n---\n\n'+rest if rest.strip() else '\n')
+ return block+'\n\n---\n\n'+archive
+def _put(c,text):
+ data=text.encode('utf-8'); h=hashlib.sha256(data).hexdigest()
+ c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time()))
+ return h
+PARTS=re.compile(r'\bpart (\d+) of (\d+)\b',re.I)
+def _mid_save(c,project_id,revision):
+ """Does the save at `revision` say it is "part N of M" with N below M? Then more parts follow, and an automatic merge waits for the last one,
+ so it never puts a revision between someone's parts (their next part would be refused as a conflict)."""
+ r=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(project_id,revision)).fetchone()
+ m=PARTS.search(json.loads(r['metadata']).get('summary','') if r else '')
+ return bool(m) and int(m.group(1))<int(m.group(2))
+def _merge(c,project_id,revision,by,auto=False):
+ """Inside a transaction: merge the notes of `revision` into a new revision on top of it. Only when `revision` is still the newest, so a save
+ that came in since is never overtaken, and, for an automatic merge (auto), not while a multi-part save is under way.
+ Returns {'merged': [paths], 'revision': new or None, ...}."""
+ p=project(c,project_id); cfg=_settings(c,project_id)
+ if p['revision']!=revision: return {'merged':[],'revision':None,'skipped':f"revision {revision} is no longer the newest ({p['revision']})"}
+ if auto and _mid_save(c,project_id,revision): return {'merged':[],'revision':None,'skipped':'a save in several parts is under way'}
+ manifest=_manifest(c,project_id,revision); found=[]
+ for path in _notes(cfg,manifest)[:MAX_NOTES]:
+  text=_text(c,manifest[path])
+  if text is not None and text.strip(): found.append((path,text))
+ if not found: return {'merged':[],'revision':None}
+ added=_added(c,project_id,[p for p,_ in found],revision)
+ found.sort(key=lambda n:(-added[n[0]],n[0]))  # newest first, like the archive
+ archive=_text(c,manifest.get(cfg['archive_file'])) if cfg['archive_file'] in manifest else None
+ if cfg['archive_file'] in manifest and archive is None: return {'merged':[],'revision':None,'skipped':'the archive is not a text file the hub can edit'}
+ new=dict(manifest)
+ for path,_ in found: new.pop(path)
+ new[cfg['archive_file']]=_put(c,_merged_archive(archive,[_clean_heading(t) for _,t in found],p['name'],cfg['state_file']))
+ titles=[_title(t,path) for path,t in found]
+ page=_text(c,manifest.get(cfg['state_file'])) if cfg['state_file'] in manifest else None
+ if page is not None and cfg['recent']:
+  lines=[f"- {time.strftime('%Y-%m-%d',time.gmtime(added[path]))}: {_short(title)} (in {cfg['archive_file']})" for (path,_),title in zip(found,titles)]
+  updated=_with_recent(page,lines,cfg['recent'])
+  if updated!=page: new[cfg['state_file']]=_put(c,updated)
+ summary=_cut(f"Merged {len(found)} pending note{'s' if len(found)!=1 else ''} into {cfg['archive_file']}: "+'; '.join(titles),1000)
+ meta=dict(summary=summary,prompt='',next_steps=f"The state page is {cfg['state_file']}; history is in {cfg['archive_file']}.",model='',device='AI Hub',event_id=f'notes-merge-{revision}')
+ _commit(c,project_id,revision+1,meta,new,by)
+ return {'merged':[path for path,_ in found],'revision':revision+1,'archive':cfg['archive_file'],'titles':titles}
+def project_notes_merge(project_id: str,by: str=''):
+ """Merge the project's pending notes (the .md files in its notes folder, docs/pending by default) into its history archive now, newest first,
+ add a line for each to the state page's recent block (between <!-- aihub:recent --> and <!-- /aihub:recent -->, when the page has it),
+ and remove the notes, as one new revision. Does nothing when there are no notes."""
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  return _merge(c,project_id,project(c,project_id)['revision'],by)
+def state_after_save(project_id,revision,by=''):
+ """After a save: merge its notes when the project's merge setting is on_save. Never fails the save it follows."""
+ try:
+  with connect() as c:
+   if _settings(c,project_id)['merge']!='on_save': return None
+   c.execute('BEGIN IMMEDIATE')
+   return _merge(c,project_id,revision,by,auto=True)
+ except Exception: return None
+def state_after_sync(device_id,task_id):
+ """After a home computer reports a sync task done (it pulled the revision and its after-pull commands, such as a deploy, succeeded): merge that
+ revision's notes when the project's merge setting is on_deploy. Never fails the report it follows."""
+ try:
+  with connect() as c:
+   t=c.execute("SELECT project,kind,revision,target,status FROM tasks WHERE id=?",(task_id,)).fetchone()
+   if not t or t['kind']!='sync' or t['status']!='done' or t['target']!=device_id or not t['revision']: return None
+   if _settings(c,t['project'])['merge']!='on_deploy': return None
+   c.execute('BEGIN IMMEDIATE')
+   return _merge(c,t['project'],t['revision'],'',auto=True)
+ except Exception: return None
+def project_state(project_id: str):
+ """The project's living state in one call, for an agent starting work or a "brief me" summary: `state` is the short state page (what is true
+ now; `too_long` when it outgrew state_limit), `notes` the pending notes not merged into the history archive yet, `latest` the newest save's
+ summary and next steps, `recent` the five saves before it, `memories` the project's and hub-wide memories nobody saved, found or reviewed for
+ stale_days, and `settings` where the page, archive and notes live and when notes merge. Read the archive with read_file when history matters."""
+ with connect() as c:
+  p=project(c,project_id); cfg=_settings(c,project_id); m=_manifest(c,project_id,p['revision'])
+  page=_text(c,m.get(cfg['state_file'])) if cfg['state_file'] in m else None
+  size=len(page.encode()) if page is not None else 0
+  notes=[]
+  for path in _notes(cfg,m):
+   t=_text(c,m[path]); notes.append(dict(path=path,title=_title(t,path) if t else path,bytes=len(t.encode()) if t else None))
+  rows=[dict(revision=r['revision'],created=r['created'],**json.loads(r['metadata'])) for r in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 6',(project_id,))]
+ latest=rows[0] if rows else {}
+ out=dict(project_id=project_id,name=p['name'],revision=p['revision'],updated=p['updated'],settings=cfg,
+  state=dict(file=cfg['state_file'],exists=page is not None,bytes=size,limit=cfg['state_limit'],too_long=size>cfg['state_limit'],truncated=bool(page) and len(page)>MAX_TEXT,text=(page or '')[:MAX_TEXT]),
+  archive=dict(file=cfg['archive_file'],exists=cfg['archive_file'] in m),notes=notes,
+  latest=dict(revision=latest.get('revision'),created=latest.get('created'),summary=_cut(latest.get('summary',''),2000),next_steps=_cut(latest.get('next_steps',''),2000),device=latest.get('device',''),auth=latest.get('auth','')) if latest else None,
+  recent=[dict(revision=r['revision'],created=r['created'],summary=_cut(r.get('summary',''),300)) for r in rows[1:]])
+ out['memories']=memory_stale(project_id)
+ return out
+# brief_me's "living" source: what brief_me's own state source (latest save, AI_CONTEXT.md) does not already give. Pending notes (news not merged
+# into the archive yet) rank above other matches; archive entries count only when they match the task; stale memories are general context.
+def _archive_entries(text):
+ body=text.split(HISTORY_MARK,1)[1] if HISTORY_MARK in text else text
+ return [e.strip() for e in re.split(r'\n-{3,}\s*\n',body) if e.strip()]
+def _living(c,project_id,q,item_max):
+ if not project_id: return []
+ cfg=_settings(c,project_id); m=_manifest(c,project_id,project(c,project_id)['revision']); items=[]
+ if cfg['state_file']!='AI_CONTEXT.md':   # brief_me's state source already pins AI_CONTEXT.md
+  page=_text(c,m.get(cfg['state_file']))
+  if page: items.append(dict(title=f"{cfg['state_file']} (the state page: what is true now)",text=page,ref='read_file '+cfg['state_file'],score=1,pinned=True))
+ notes=[(path,t) for path in _notes(cfg,m)[:MAX_NOTES] for t in [_text(c,m[path])] if t]
+ for (path,t),s in sorted(zip(notes,rank(q,[(_title(t,path),t) for path,t in notes])),key=lambda x:-x[1]):
+  items.append(dict(title='Not merged yet: '+_title(t,path),text=_clean_heading(t),ref='read_file '+path,score=round(s+0.5,3)))
+ archive=_text(c,m.get(cfg['archive_file'])) if q else None
+ if archive:
+  entries=_archive_entries(archive)
+  hits=sorted(((e,s) for e,s in zip(entries,rank(q,[(_title(e,cfg['archive_file']),e) for e in entries])) if s>0),key=lambda x:-x[1])[:10]
+  items+=[dict(title='History: '+_title(e,cfg['archive_file']),text=_clean_heading(e),ref='read_file '+cfg['archive_file'],score=round(s,3)) for e,s in hits]
+ rows=[dict(name=r['name'],updated=r['updated'],hub_wide=False,project_id=project_id) for r in c.execute('SELECT name,updated FROM memories WHERE project=?',(project_id,))]
+ rows+=[dict(name=r['name'],updated=r['updated'],hub_wide=True,project_id='') for r in c.execute('SELECT name,updated FROM hub_memories')]
+ days=_stale_days(c); stale=sorted((r for r in _fresh(c,rows,days) if r['stale']),key=lambda r:r['touched'])
+ if stale:
+  names=', '.join(r['name']+(' (hub-wide)' if r['hub_wide'] else '') for r in stale[:20])+(f' and {len(stale)-20} more' if len(stale)>20 else '')
+  items.append(dict(title=f"Memories not touched in {days} days",text=f"Check before relying on them, then mark them reviewed or delete them: {names}.",ref='memory_stale',score=0))
+ return items
+register_source('living','Living project state',0.2,_living,before='memories')

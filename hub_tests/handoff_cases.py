@@ -130,6 +130,17 @@ class HandoffReportTests(unittest.TestCase):
  def test_an_expired_handoff_replaced_in_its_own_project_stays_expired(self):
   h=store.handoff_create(self.a,self.p,self.b)['id']; self.age(h,store.HANDOFF_DAYS+1); new=store.handoff_create(self.a,self.p,self.b)['id']
   self.assertEqual({x['id']:x['status'] for x in store.handoffs_list(self.p)},{h:'expired',new:'pending'}); self.assertEqual([x['id'] for x in store.handoffs_pending(self.b) if x['project']==self.p],[new])
+ def test_a_finished_handoff_takes_no_more_reports(self):
+  for finish,status in ((lambda h:store.handoff_cancel(h),'cancelled'),(lambda h:store.handoff_create(self.a,self.p,self.b),'superseded'),(lambda h:self.age(h,store.HANDOFF_DAYS+1),'expired')):
+   h=store.handoff_create(self.a,self.p,self.b)['id']; store.handoff_report(self.b,h,'shown'); finish(h)
+   with self.assertRaisesRegex(ValueError,f'was {status}: it takes no more reports',msg=status): store.handoff_report(self.b,h,'declined')
+   self.assertEqual([r['state'] for r in store.handoffs_sent(self.a)[[x['id'] for x in store.handoffs_sent(self.a,50)].index(h)]['reports']],['shown'])
+  h=store.handoff_create(self.a,self.p)['id']; store.handoff_report(self.c,h,'shown'); store.handoff_claim(self.b,h)
+  with self.assertRaisesRegex(ValueError,'No such handoff'): store.handoff_report(self.c,h,'declined')   # once claimed, only the claimer reports
+  for state in ('running','done'): store.handoff_report(self.b,h,state,'codex')
+  with self.assertRaisesRegex(ValueError,'is done: it takes no more reports'): store.handoff_report(self.b,h,'failed')
+  self.assertEqual(store.handoffs_sent(self.a)[0]['progress'],'done')
+  self.assertIn('expired',store.handoffs_list.__doc__)
 class AgentLaunchTests(unittest.TestCase):
  def client(self,label,machine,info):
   t=store.tokens_create(label); store.token_auth(t['token'],sha(machine)); return t['id'],store.device_enroll(t['id'],info)

@@ -67,7 +67,7 @@ class OAuthFlow(unittest.TestCase):
   client,t=self.full_grant(); auth={'Authorization':'Bearer '+t['access_token']}
   self.assertTrue(t['access_token'].startswith('aio_')); self.assertEqual(t['token_type'],'Bearer')
   init=dict(jsonrpc='2.0',id=1,method='initialize',params=dict(protocolVersion='2025-03-26',capabilities={},clientInfo=dict(name='t',version='1')))
-  r=self.http.post('/mcp',json=init,headers={**auth,'Accept':'application/json, text/event-stream','Host':'localhost:8790'}); self.assertNotIn(r.status_code,(401,403),r.text)   # past the Guard and into the MCP app
+  r=self.http.post('/mcp',json=init,headers={**auth,'Accept':'application/json, text/event-stream','Host':urllib.parse.urlsplit(lc.ORIGIN).netloc}); self.assertNotIn(r.status_code,(401,403),r.text)   # past the Guard and into the MCP app
   self.assertEqual(self.http.post('/api/rpc',json=dict(op='list_projects',args={}),headers=auth).status_code,403)
   self.assertEqual(self.http.get('/api/blob/'+'0'*64,headers=auth).status_code,403)
   keys=[k for k in store.tokens_list() if k['id'].startswith('oc_')]; self.assertEqual(keys[0]['label'],'Connector: Claude Duet')

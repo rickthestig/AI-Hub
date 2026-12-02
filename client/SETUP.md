@@ -188,6 +188,23 @@ Native Windows receiver installation/popup verification remains necessary on the
 - **Notices.** The receiver shows one desktop notice when the hub has been unreachable for five minutes and one when it is back, and shows each hub alert (failed backup, low disk space, silent home device) once. Turn off with `"alerts": {"mode": "off"}` in `agent.json`.
 - **Modes from the portal.** Connect devices has two dropdowns per client (incoming handoffs; how agents open). The client applies a change within about ten minutes; "computer decides" leaves the local setting alone.
 
+## Quick tasks: a prompt alone, answered and sent back (client aihub-1.15)
+
+A task needs no project, skill or memory: it is a prompt sent to another computer or a connected app (Claude Duet and other connectors), and the answer comes back to the sender.
+
+```
+python aihub.py task send "Check the backup log and tell me if last night's run failed" --to the home server --wait 600
+python aihub.py task list          # sent from here, and waiting here
+python aihub.py task show ID       # the whole answer
+python aihub.py task cancel ID     # withdraw one with no answer yet
+```
+
+`--to` takes a hostname, a pc-… id, a client name or a connector name such as `Claude`; empty means any computer or app. Answers to tasks sent from here are saved in `~/.config/ai-hub/replies/<id>.md` and shown in a notice by the receiver. The portal (Connect devices) and the MCP tools `handoff_prompt` / `handoff_result` send and read them too; an app answers with `handoffs_waiting`, `handoff_take` and `handoff_reply`.
+
+On the receiving computer the receiver (`aihub.py agent`, restarted after updating) asks first by default. Settings in `agent.json`:
+`"tasks": {"mode": "ask" | "auto" | "off", "agent": "codex", "from": ["pc-…", "Laptop"], "minutes": 30}`.
+`auto` runs a task without asking only when its sender is listed in `from` (computer id, client or connector name, key id, or `"*"`); other senders are still asked. A computer with nobody at the screen needs `auto` with a `from` list. The task runs with the agent's non-interactive command (claude -p, codex exec, opencode run) in its own folder `~/.config/ai-hub/tasks/<id>/`, never in a project folder; the prompt is written to `TASK.md` there, never put on the command line. The agent's final message is the answer. A task is data: the receiving computer decides what runs.
+
 ## Recovery
 
 - A failed upload keeps `.aihub/pending.json`; run `retry` once the network is back. Large files upload one at a time, so a retry resumes.

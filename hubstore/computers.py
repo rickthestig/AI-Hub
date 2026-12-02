@@ -67,17 +67,21 @@ def home_set(project_id,device_id):
   if rev: _queue(c,project_id,device_id,'sync','',rev,'home')  # bring a new home up to date
  return {'home':True}
 def home_unset(project_id,device_id):
- with connect() as c: c.execute('DELETE FROM homes WHERE project=? AND device=?',(project_id,device_id)); c.execute("DELETE FROM tasks WHERE project=? AND target=? AND status='pending'",(project_id,device_id))
+ with connect() as c: c.execute('DELETE FROM homes WHERE project=? AND device=?',(project_id,device_id)); c.execute("DELETE FROM tasks WHERE project=? AND target=? AND status IN ('pending','held')",(project_id,device_id))
  return {'home':False}
 def homes_list(project_id: str=''):
  with connect() as c: return [dict(r) for r in c.execute('SELECT project,device FROM homes WHERE ?=\'\' OR project=? ORDER BY project',(project_id,project_id))]
 def update_request(include_kit: bool=False, created_by: str='web'):
  """Portal: ask the computers to install the client this hub carries (with include_kit, also to pull the Agent Kit and rerun its installer).
  One 'update' task (project '', name 'kit' or '') is queued per enrolled, unrestricted key seen in the last 30 days; a pending one is reused.
- The receiver carries it out (an up-to-date client reports so); a computer can refuse with agent.json "remote_update": false. Older clients skip it."""
+ The receiver carries it out (an up-to-date client reports so); a computer can refuse with agent.json "remote_update": false. Older clients skip it.
+ A client pinned to its version (`aihub.py update --pin`, reported as client_pin) is left out without the Agent Kit; with include_kit it gets
+ the task too, and keeps its client while the kit updates. `pinned` counts the clients that keep their version."""
  if not isinstance(include_kit,bool): raise ValueError('include_kit must be true or false')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  rows=c.execute('SELECT id FROM tokens WHERE fingerprint IS NOT NULL AND enrolled IS NOT NULL AND restricted IS NULL AND last_seen>=? ORDER BY label',(time.time()-UPDATE_SEEN_DAYS*86400,)).fetchall()
-  for r in rows: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
- return {'queued':len(rows)}
+  rows=c.execute('SELECT id,info FROM tokens WHERE fingerprint IS NOT NULL AND enrolled IS NOT NULL AND restricted IS NULL AND last_seen>=? ORDER BY label',(time.time()-UPDATE_SEEN_DAYS*86400,)).fetchall()
+  pinned=[r for r in rows if _info(r['info']).get('client_pin')]
+  queued=[r for r in rows if include_kit or r not in pinned]
+  for r in queued: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
+ return {'queued':len(queued),'pinned':len(pinned)}

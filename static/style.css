@@ -565,3 +565,51 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
   main{margin-left:300px;padding-left:88px;padding-right:88px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
 }
+
+/* Agents now (static/js/agents-now.js): one row per agent session, grouped by computer. The dot carries the state: working = a slow
+   ripple (state indication, transform/opacity only), asking = a steady amber ring, stopped = grey, stale = hollow. */
+.now-panel{--now-c:var(--neutral)}
+.panel+.now-panel,.now-panel+.panel{margin-top:var(--s5)}
+#projects-view .now-panel{margin:0 0 var(--s5)}
+.now-summary{margin:2px 0 0}
+.now-list{display:grid;gap:2px;margin-top:var(--s3);min-width:0}
+.now-computer{display:flex;align-items:center;gap:8px;margin:var(--s3) 0 2px;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);min-width:0}
+.now-computer:first-child{margin-top:0}
+.now-computer span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.now-ico{width:14px;height:14px;flex:none}
+.now-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:var(--s3);padding:10px 12px;border-radius:var(--r-md);min-width:0;transition:background-color var(--d2) var(--ease-out)}
+.now-row:hover{background:var(--surface-2)}
+.now-row.is-working{--now-c:var(--success)}.now-row.is-asking{--now-c:var(--warn)}.now-row.is-stopped{--now-c:var(--neutral)}.now-row.is-stale{--now-c:var(--faint)}
+.now-dot{position:relative;width:10px;height:10px;margin-top:5px;border-radius:50%;background:var(--now-c);transition:background-color var(--d3) var(--ease-out),box-shadow var(--d3) var(--ease-out)}
+.is-asking .now-dot{box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 22%,transparent)}
+.is-stale .now-dot{background:transparent;box-shadow:inset 0 0 0 2px var(--faint)}
+.is-working .now-dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--success);opacity:.45;animation:now-ripple 1.8s linear infinite}
+@keyframes now-ripple{from{transform:scale(1);opacity:.45}to{transform:scale(2.6);opacity:0}}
+.now-main{display:grid;gap:2px;min-width:0}
+.now-top{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
+.now-agent{font-weight:600;text-transform:capitalize}
+.now-client{font-size:var(--fs-xs)}
+.now-project{min-height:0;padding:0;border:0;background:none;font-size:var(--fs-sm);color:var(--accent-ink);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.now-project:hover{background:none;text-decoration:underline;text-underline-offset:3px}
+.now-task{margin:0;font-size:var(--fs-sm);color:var(--text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.now-compact .now-task{-webkit-line-clamp:1}
+/* On the Projects front page the panel sits under the "Right now" tiles and matches them: small caps label, tile padding, denser rows. */
+.now-compact{padding:var(--s4);border-radius:var(--r-md)}
+.now-compact h2{margin:0;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.now-compact .now-summary{font-size:var(--fs-sm);color:var(--text-2)}
+.now-compact .now-list{margin-top:var(--s2)}
+.now-compact .now-row{padding:6px 8px;gap:var(--s2) var(--s3)}
+.now-compact .now-dot{margin-top:6px}
+.now-compact .now-side{grid-auto-flow:column;align-items:center;gap:8px}
+.now-compact .now-computer{margin-top:var(--s2)}
+.now-side{display:grid;justify-items:end;gap:4px;font-size:var(--fs-xs);color:var(--muted);white-space:nowrap}
+.now-side .pill{--c:var(--now-c)}
+.now-empty{margin:var(--s2) 0 0}
+.now-changed{animation:now-flash .9s var(--ease-out)}
+@keyframes now-flash{from{background:var(--accent-soft)}}
+@media (max-width:560px){
+  .now-row{grid-template-columns:auto minmax(0,1fr);padding:10px 8px}
+  .now-side{grid-column:2;justify-items:start;grid-auto-flow:column;justify-content:start;align-items:center;gap:8px}
+}
+@media (prefers-reduced-motion:reduce){.is-working .now-dot::after{animation:none;opacity:0}}
+.now-more{justify-self:start;margin:2px 0 0 4px}

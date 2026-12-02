@@ -3,7 +3,7 @@ An approved connector becomes an ordinary hub key (a `tokens` row with an `oc_` 
 device. Its access token is short-lived and rotated through a refresh token. New tables only, so a rollback to the previous release is safe."""
 import hashlib, json, os, secrets, time, urllib.parse
 import store
-ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
+ORIGIN=store.ORIGIN   # PUBLIC_ORIGIN, or the default address (hubstore/identity.py)
 PREFIX=os.environ.get('PUBLIC_PREFIX','/ai').rstrip('/')
 ISSUER=ORIGIN+PREFIX
 RESOURCE=ISSUER+'/mcp'
@@ -30,12 +30,12 @@ def redirect_allowed(uri):
  if parts.fragment: return False
  if uri in CALLBACKS or uri in _extra_callbacks(): return True
  return parts.scheme=='http' and (parts.hostname in LOOPBACK or (parts.netloc.startswith('[::1]')))
-def metadata_protected_resource(): return dict(resource=RESOURCE,authorization_servers=[ISSUER],bearer_methods_supported=['header'],scopes_supported=['hub'],resource_name='AI Hub')
+def metadata_protected_resource(): return dict(resource=RESOURCE,authorization_servers=[ISSUER],bearer_methods_supported=['header'],scopes_supported=['hub'],resource_name=store.hub_name())
 def metadata_authorization_server():
  return dict(issuer=ISSUER,authorization_endpoint=ISSUER+'/oauth/authorize',token_endpoint=ISSUER+'/oauth/token',registration_endpoint=ISSUER+'/oauth/register',
   response_types_supported=['code'],grant_types_supported=['authorization_code','refresh_token'],code_challenge_methods_supported=['S256'],
   token_endpoint_auth_methods_supported=['none','client_secret_post','client_secret_basic'],scopes_supported=['hub'])
-# ---- clients (RFC 7591) ------------------------------------------------------------------------------------------------------------------
+# ---- clients (RFC 7591) ---------------------------------------------------------------------------------------------------------------
 def register_client(meta):
  uris=meta.get('redirect_uris') if isinstance(meta,dict) else None
  if not isinstance(uris,list) or not 1<=len(uris)<=5 or not all(redirect_allowed(u) for u in uris): raise OAuthError('invalid_redirect_uri','Redirect URIs must be Claude callbacks or loopback addresses')
@@ -138,6 +138,7 @@ def exchange_code(client,code,redirect_uri,verifier,resource=''):
   if resource and resource.rstrip('/') not in (RESOURCE,ISSUER): raise OAuthError('invalid_target','Unknown resource')
   token_id='oc_'+secrets.token_hex(8)
   c.execute('INSERT INTO tokens(id,label,hash,created,expires) VALUES(?,?,?,?,?)',(token_id,('Connector: '+client['name'])[:100],_h(secrets.token_urlsafe(8)),time.time(),time.time()+ACCESS_SECONDS))
+  store._new_key(c,token_id,connector=True)   # the owner's starting permissions for apps (Access settings)
   body,refresh=_tokens(c,token_id)
   c.execute('INSERT INTO oauth_grants VALUES(?,?,?,NULL,?,?,?)',(token_id,client['client_id'],_h(refresh),time.time()+REFRESH_SECONDS,row['resource'],time.time()))
  return body

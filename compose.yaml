@@ -22,6 +22,7 @@ services:
       AI_DATA: /data
       AI_BACKUP_HOURS: ${AI_BACKUP_HOURS:-24}
       AI_BACKUP_KEEP: ${AI_BACKUP_KEEP:-7}
+      AI_BACKUP_COPY_DIRS: ${AI_BACKUP_COPY_DIRS:-}   # folders offered for off-disk copies (see .env.example)
       AI_ALERT_WEBHOOK: ${AI_ALERT_WEBHOOK:-}
       WEB_TOKEN_FILE: /secrets/web-token
       AI_SETUP_CODE_FILE: /secrets/setup-code
@@ -29,6 +30,7 @@ services:
     volumes:
       - data:/data
       - secrets:/secrets:ro
+      # - /mnt/other-disk/ai-hub-copies:/offsite   # a second disk for off-disk copies; then set AI_BACKUP_COPY_DIRS=/offsite
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

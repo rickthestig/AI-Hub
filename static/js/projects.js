@@ -112,5 +112,5 @@ document.addEventListener('keydown',e=>{
   if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
   if(document.querySelector('dialog[open]'))return;
   const field=currentView==='projects'?$('search'):currentView==='skills'?$('skill-filter'):currentView==='memories'?$('memory-filter'):null;
-  if(field){e.preventDefault();field.focus();field.select()}
+  if(field){e.preventDefault();if(typeof revealIn==='function')revealIn(field);field.focus();field.select()}   // a view tab may hide it
 });

@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Alerts and notifications · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><link rel="stylesheet" href="alerts.css"><script src="js/theme-boot.js"></script><link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="manifest" href="../manifest.webmanifest" crossorigin="use-credentials"><meta name="theme-color" content="#1e7a4c"></head><body>
+<div class="hub-texture" aria-hidden="true"><i></i></div>
+<main class="login-setup">
+<nav class="ls-top" aria-label="Page"><a class="button ghost sm" href="../">&larr; Back to the portal</a></nav>
+<h1>Alerts and notifications</h1>
+<p class="muted ls-lead">Get a short alert on your phone, on this computer or in a Discord or Slack channel when a handoff you sent finishes, an agent is waiting for your answer, a deploy fails or the hub raises an alert. Alerts are <b>off</b> until you turn them on here. They carry names and states only, never a prompt, a reply or a file.</p>
+<div id="stepup" class="banner banner-warn ls-banner" hidden><span>Adding a place for alerts needs a recent sign-in. Confirm it is you, and you come straight back here.</span><a id="stepup-link" class="button primary sm" href="../oauth/portal?stepup=1">Confirm it is you</a></div>
+<p id="note" role="status" aria-live="polite"></p>
+
+<section id="switch" class="panel" aria-labelledby="sw-h"><span class="eyebrow">ON OR OFF</span><h2 id="sw-h">Alerts from this hub</h2>
+<div class="actions start"><span id="state" class="pill pill-neutral">&hellip;</span><button id="turn-on" class="primary" type="button" hidden>Turn alerts on</button><button id="turn-off" class="danger-ghost" type="button" hidden>Turn alerts off</button><button id="test-all" class="ghost" type="button" hidden>Send a test to all</button></div>
+<p id="state-help" class="muted"></p>
+<details class="al-more"><summary>Contact address for push services</summary><p class="muted">Phone and browser push services may write to this address if this hub's alerts ever cause them trouble. Leave it empty to give them the hub's own address.</p>
+<form id="contact-form" class="ls-add"><label>Address <span class="muted">(mailto:you@example.com or https://…)</span><input id="contact" maxlength="200" autocomplete="off" spellcheck="false"></label><button type="submit">Save</button></form></details></section>
+
+<section id="device" class="panel" aria-labelledby="dev-h"><span class="eyebrow">THIS DEVICE</span><h2 id="dev-h">Alerts on this phone or computer</h2>
+<p id="dev-state" class="muted">&hellip;</p>
+<p id="dev-ios" class="banner banner-warn" hidden>On an iPhone or iPad, alerts work only in the installed app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, open the app from your home screen, and come back to this page from <b>Settings</b>.</p>
+<form id="dev-form" class="ls-add"><label>Name <span class="muted">(optional)</span><input id="dev-name" maxlength="60" autocomplete="off" spellcheck="false"></label><button id="dev-add" class="primary" type="submit">Get alerts on this device</button></form>
+<div class="actions start"><button id="dev-stop" class="danger-ghost" type="button" hidden>Stop alerts on this device</button></div></section>
+
+<section id="chat" class="panel" aria-labelledby="chat-h"><span class="eyebrow">DISCORD OR SLACK</span><h2 id="chat-h">Alerts in a chat channel</h2>
+<p class="muted">Make a webhook in the channel, then paste its address here. In Discord: the channel's <b>Edit Channel</b>, <b>Integrations</b>, <b>Webhooks</b>, <b>New Webhook</b>, <b>Copy Webhook URL</b>. In Slack: an app with <b>Incoming Webhooks</b> turned on, then <b>Add New Webhook</b>. The address works like a password for that channel, so after you add it the hub shows only its last four characters.</p>
+<form id="hook-form" class="al-hook"><label>App<select id="hook-kind"><option value="discord">Discord</option><option value="slack">Slack</option></select></label><label class="al-wide">Webhook address<input id="hook-url" type="url" maxlength="2000" autocomplete="off" spellcheck="false" required></label><label>Name <span class="muted">(optional)</span><input id="hook-name" maxlength="60" autocomplete="off" spellcheck="false"></label><button class="primary" type="submit">Add the channel</button></form></section>
+
+<section id="targets" class="panel" aria-labelledby="t-h"><span class="eyebrow">WHERE ALERTS GO</span><h2 id="t-h">Your alert destinations</h2>
+<p class="muted">Tick the alerts each one gets. One that fails five times in a row is paused until you turn it back on.</p>
+<div id="list" class="rows"></div></section>
+
+<section id="install" class="panel" aria-labelledby="in-h"><span class="eyebrow">APP</span><h2 id="in-h">Install the portal as an app</h2>
+<p class="muted">The portal can open in its own window, with its own icon on your home screen or desktop. In Chrome or Edge, use the install button in the address bar or below. On an iPhone or iPad, use <b>Share</b>, then <b>Add to Home Screen</b>.</p>
+<div class="actions start"><button id="install-btn" class="primary" type="button" hidden>Install AI Hub</button><span id="install-state" class="muted"></span></div></section>
+</main><script src="alerts.js" defer></script></body></html>

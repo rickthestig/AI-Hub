@@ -1,6 +1,7 @@
 """Scheduled, verified copies of the database."""
 import os, re, secrets, shutil, sqlite3, time
 from hubstore.db import connect
+from hubstore.formats import file_size
 from hubstore.settings import BACKUP_DIR, BACKUP_HOURS, BACKUP_KEEP, DB
 
 BACKUP_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3')
@@ -29,7 +30,7 @@ def backup_now():
  now=time.time(); error=''; name=''
  try:
   BACKUP_DIR.mkdir(parents=True,exist_ok=True)
-  size=sum(f.stat().st_size for f in (DB,DB.with_name(DB.name+'-wal')) if f.exists())
+  size=sum(file_size(f) for f in (DB,DB.with_name(DB.name+'-wal')))
   if shutil.disk_usage(BACKUP_DIR).free<2*size: raise OSError('not enough free disk space for a backup')
   tmp=BACKUP_DIR/('.partial-'+secrets.token_hex(4))
   try:

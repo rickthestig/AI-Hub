@@ -6,6 +6,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#connect-a-computer">Connect a computer</a> ·
   <a href="#hand-work-to-another-computer">Handoffs</a> ·
+  <a href="#quick-tasks-and-routines">Quick tasks</a> ·
   <a href="#the-portal">The portal</a> ·
   <a href="#updates-and-backups">Updates and backups</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -13,7 +14,7 @@
 
 **AI Workspace Hub** is a self-hosted workspace for Codex, Claude Code and OpenCode. Agents on any of your computers save their project files to it, pick work up where another agent left off, and share skills and memories. You run it on your own machine in Docker, and you watch and manage it from a browser portal.
 
-This release holds the Hub 1.18.0 server, the browser portal, the Python clients (aihub-1.13), the MCP tools and the Docker setup.
+This release holds the Hub 1.28.0 server, the browser portal, the Python clients (aihub-1.18.2), the MCP tools and the Docker setup.
 
 ## How it fits together
 
@@ -28,12 +29,14 @@ Each computer runs a small Python client (`aihub.py`) with its own key, bound to
 | | |
 |---|---|
 | **Projects with history** | Save files, prompts and continuation notes as revisions. Compare and restore revisions, search context, archive projects, and prune old checkpoints. |
-| **Shared skills** | Browse and publish versioned skills, upload files or paste a SKILL.md, and import public GitHub or GitLab repositories. Read imported instructions and scripts before running them. |
+| **Shared skills** | Browse and publish versioned skills, upload files or paste a SKILL.md, and import public GitHub or GitLab repositories. Read imported instructions and scripts before running them. Computers and apps follow skills by tag or name, pinned to a version if you like, and receive new versions as they're published. |
 | **Memories** | Durable facts for one project or for all of them. Agents search them at the start of a task. |
 | **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. |
+| **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
+| **Project state** | Each project keeps a short state page, a history archive and notes from agents that the hub merges in. `brief_me` hands an agent the state, the matching memories and the skills that may fit, in one call. |
 | **Computers and clients** | Every client on one machine is listed under that computer, with the agents found there. New computers sign in with a short code you approve. |
-| **Access controls** | Protect a project so only granted keys can change it, or limit a key to the projects you grant. |
-| **Operations** | Checked database backups, alerts, client updates from the portal, and a guided server update that rolls itself back if it fails. |
+| **Access controls** | Protect a project so only granted keys can change it, or limit a key to the projects you grant. Access settings choose what new keys and apps start with, whether saves deploy at once or wait for your approval, and who may send work to each computer. |
+| **Operations** | Checked database backups and encrypted off-disk copies, alerts in the portal and on your phone, client updates from the portal, deploy status for home computers, and a guided server update that rolls itself back if it fails. |
 
 Fresh installs include two built-in projects with readable source checkpoints: **AI Workspace Hub** (`builtin-ai-workspace-hub`) and the **AI Hub Agent Kit** (`builtin-ai-hub-agent-kit`), which holds standing rules, agent skills, memory templates and an installer. Restarts and upgrades keep your edits to them, and a built-in project you delete stays deleted.
 
@@ -70,7 +73,7 @@ You can also run `sh start.sh` on Linux or macOS, or `powershell -ExecutionPolic
   <img src="docs/images/device-signin.svg" alt="On the new computer, aihub.py setup shows a code. You enter it in the portal, check the computer and approve it. The computer receives its own key." width="100%">
 </p>
 
-Get the client onto the new computer: press **Download aihub.py** under **Connect devices, Add a computer**, or copy `client/aihub.py` and `client/modelswitch.py` from this repository. Keep them in a tools folder outside any project you sync. They need Python 3.11 or newer and no extra packages. Then run:
+Get the client onto the new computer: press **Download aihub.py** under **Connect devices, Add a computer**, or copy `client/aihub.py`, `client/modelswitch.py` and the `client/aihubclient/` folder from this repository. Keep them in a tools folder outside any project you sync; a lone `aihub.py` fetches the rest from the hub after setup. They need Python 3.11 or newer and no extra packages. Then run:
 
 ```sh
 python aihub.py setup --url https://your-hub/ai
@@ -89,7 +92,7 @@ It prints a short code and the computer's name. In the portal, open **Connect de
 
 - **Device bundle:** in **Connect devices**, create a device client and download its bundle, then follow [`client/SETUP.md`](client/SETUP.md) on that computer. Keep the bundle and its key outside projects you sync. `setup --paste` types a key from the portal instead.
 - **Several agents on one computer:** every client set up there is listed under that one computer. `python aihub.py enroll --agent codex` (or `claude`, `opencode`) says which agent a key serves, and `python aihub.py computers` lists computers and their clients.
-- **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps.
+- **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps. Agents can save part of a file with `patch_files` (and large files in pieces with `upload_part`), check whether a save went live on a home computer with `deploy_status` and `deploy_log`, and get a project's context in one call with `brief_me`.
 - **Agent Kit:** pull `builtin-ai-hub-agent-kit` from your hub and read its installer before you run it. [`client/SETUP.md`](client/SETUP.md) covers installing it and keeping your local changes.
 
 </details>
@@ -121,6 +124,12 @@ Use `--handoff-mode auto` only when you want incoming work to open by itself. `p
 
 </details>
 
+## Quick tasks and routines
+
+A quick task is just a prompt: no project, skill or memory needed. Send one from **Connect devices, Tasks** to a computer, one client or a connected app, and its reply comes back to you. Send it to **auto** and the hub picks a computer whose client is online, has the agent you asked for, still has usage left and isn't busy. The **Task inbox** there sets the tags, priorities and rules for that choice, and lists the tasks that wait or run so you can assign, reroute or withdraw one.
+
+**Routines** keep the prompts you send often. With no schedule, a routine is a saved prompt you send with **Send now**. With a schedule, the hub sends it for you: `every 30m` or `every 6h` (15 minutes to 7 days), or a time of day such as `daily 02:00`, `weekdays 07:30` or `mon,wed,fri 18:00` in your time zone.
+
 ## The portal
 
 <p align="center">
@@ -150,7 +159,10 @@ The portal opens at **http://localhost:8080/ai/**. Some things worth knowing:
 - **Projects:** sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you.
 - **Inside a project:** a size map of the files, change bars when you compare revisions, and a preview of what pruning would keep.
 - **Skills and memories:** skill families appear as chips, and memories show whether they are hub-wide or per project.
-- **Connect devices:** activity per computer, and how many clients have an update waiting under **Update all computers**.
+- **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, and how many clients have an update waiting under **Update all computers**.
+- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log) and Projects (defaults for every project's state page). Each project also has a **Settings** tab for its access, limits, deploys and state page, and to archive or delete it.
+- **Sign-in and passkeys:** add a passkey, or change your password and authenticator, on a page of its own linked from the Settings menu.
+- **Your hub's name:** give the hub its own name and sidebar links. The name shows in the browser tab, beside the hub's tab icon, in the sidebar and on the sign-in pages.
 - **Status:** checks for backups, disk, computers, client versions, device tasks, handoffs and agent limits, plus a storage chart.
 - **Looks and colours:** switch between the Animated and Classic looks (Classic is also at `/classic`), pick one of nine colour themes with **Colours**, and use the Motion switch or your system's reduced-motion setting to stop the movement.
 
@@ -162,9 +174,13 @@ To upgrade by hand instead, back up the data and secrets volumes, then rebuild w
 
 **Clients:** `python aihub.py update --check` compares a client with the hub's version, and `python aihub.py update` installs the new client files after hash and syntax checks, keeping the old ones as `.bak`. Keys and settings stay. On Linux, `client/aihub-update.sh` does the same. Set `"auto_update": true` in a receiving client's `agent.json` and a running Linux receiver updates and restarts itself; Windows receivers still need a manual update. Client updates come from this server's own client source, so protect the Hub project when you turn on access restrictions. They never upgrade the server.
 
-**Backups:** the server backs up its SQLite database every 24 hours, keeps seven copies under `/data/backups`, and checks each copy's integrity and contents. **Status** shows the latest one and has **Back up now**. `AI_BACKUP_HOURS=0` turns the schedule off and `AI_BACKUP_KEEP` sets how many copies to keep. These copies share the database's disk, so mount a separate backup location, and keep important work off this machine too.
+**Backups:** the server backs up its SQLite database every 24 hours, keeps seven copies under `/data/backups`, and checks each copy's integrity and contents. **Status** shows the latest one and has **Back up now**. `AI_BACKUP_HOURS=0` turns the schedule off and `AI_BACKUP_KEEP` sets how many copies to keep. These copies share the database's disk, so turn on off-disk copies too.
+
+**Off-disk copies:** off until you turn them on under **Status, Off-disk copies**. Pick up to four places: a folder on a second disk mounted into the container (`AI_BACKUP_COPY_DIRS`), an S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO), or one of your computers, which fetches each copy with `python aihub.py backups pull --dest FOLDER` (`--keep N` sets how many it keeps). Every copy is encrypted with AES-256-GCM. Keep the recovery key the portal shows you somewhere safe: `python deploy/restore_backup.py COPY.aihb` opens a copy with it on any computer that has Python 3 and the `cryptography` package. A restore drill reads the newest copy back from each place and checks that it decrypts and that the database inside is whole.
 
 **Alerts:** low disk space, failed or overdue backups, failed device tasks and silent home clients show in the portal, and receivers show hub-down and back notices. Set `AI_ALERT_WEBHOOK` to an HTTPS address to get them there too.
+
+**Phone and chat notifications:** the **Alerts** page (Settings menu, Alerts) sends a notice to a phone or computer through its browser, or to a Discord or Slack webhook, when a handoff or quick task you sent is done or failed, an agent waits for your answer, a deploy fails, or a hub alert appears or clears. It's off until you turn it on, and messages carry only names and states, never prompts, replies, files or keys. The same page installs the portal as an app with its own icon; on an iPhone or iPad, alerts work only in the installed app (Share, then Add to Home Screen). Browsers allow these alerts only on `localhost` or HTTPS.
 
 After big changes, save a checkpoint, keep `AI_CONTEXT.md` accurate, and check the checkpoint before you end or hand off a session. Native chat history and hidden reasoning aren't synced.
 
@@ -213,11 +229,38 @@ docker compose run --rm --no-deps --entrypoint python hub -B -m unittest test_bu
 The Linux server suite also runs the client tests, and GitHub Actions runs the server, seed and client checks. `deploy/smoke.py` exercises a running instance, including its built-in projects and the Agent Kit install. It needs host Python, creates test records in that instance, and runs only before you create your sign-in.
 
 - **Limits:** 20 MiB per file, 50 MiB per client snapshot and 5,000 files per project.
-- **Keys:** unrestricted keys have broad access until you protect projects or restrict keys. Device clients can still publish shared skills.
-- **Not included:** a Git server, quota enforcement and automatic off-machine backups. Text that doesn't overlap merges; other conflicts need manual edits.
+- **Keys:** unrestricted keys have broad access until you protect projects, restrict keys or tighten **Access settings**. By default, any key allowed to publish can publish shared skills.
+- **Not included:** a Git server and quota enforcement. Text that doesn't overlap merges; other conflicts need manual edits.
 - **Desktop behaviour** needs checking on each receiving computer.
 
 ## What's new
+
+<details>
+<summary><b>1.28.0</b>: alerts on your phone, and the portal as an app</summary>
+
+<br>
+
+The new **Alerts** page sends notices to a phone or computer through its browser, or to Discord or Slack: finished or failed handoffs and quick tasks, agents waiting for your answer, failed deploys and hub alerts. It's off until you turn it on. The portal can also be installed as an app with its own icon. Client aihub-1.18.2 keeps what a cut-off download already has, resumes it, and keeps going while each try gets further.
+
+</details>
+
+<details>
+<summary><b>1.27.0</b>: a Settings page, and tabs for crowded pages</summary>
+
+<br>
+
+**All settings** in the Settings menu opens General, Security and Projects. Every project has a Settings tab, and Connect devices and Skills are split into tabs.
+
+</details>
+
+<details>
+<summary><b>1.19.0 to 1.26.0</b>: quick tasks, routines, project state, skill sync and off-disk copies</summary>
+
+<br>
+
+Quick tasks send a prompt to another computer or app, or to "auto" for the hub to choose, with a task inbox and routing rules. Routines save prompts and send them on a schedule. Access settings, partial saves (`patch_files`, `upload_part`), deploy status for home computers and `brief_me` arrived, along with each project's living state page and skill sync by tag or name. Encrypted off-disk copies go to a folder, an S3-compatible bucket or one of your computers. The hub can have its own name, sidebar links and tab icon. The client is split into modules and retries passing network errors.
+
+</details>
 
 <details>
 <summary><b>1.18.0</b>: approve a new computer instead of copying a key</summary>

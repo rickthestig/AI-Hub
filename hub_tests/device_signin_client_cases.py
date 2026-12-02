@@ -39,3 +39,14 @@ class DeviceSignInClient(unittest.TestCase):
  def test_an_older_hub_falls_back_to_a_pasted_key(self):
   self.missing=True
   self.assertIsNone(client.device_signin('https://hub.test/ai'))
+ def test_setup_with_a_key_file_keeps_this_computers_signature_seed(self):
+  # Without an operating-system id, machine_id() keeps a random seed in the config file: setup with a key from the portal must keep it too,
+  # or the computer's signature changes and its keys stop matching it.
+  key=self.cfg.with_name('KEY.txt'); key.write_text('aih_'+'k'*40+'\n',encoding='utf-8')
+  def setup():
+   with unittest.mock.patch.object(sys,'argv',['aihub.py','setup','--url','https://hub.test/ai','--key-file',str(key)]), \
+        unittest.mock.patch.object(client,'enroll',lambda agent='': None), contextlib.redirect_stdout(io.StringIO()): client.main()
+   return client.load(self.cfg)
+  client.save(self.cfg,{'url':'https://old.test/ai','token':'aih_old','device_seed':'seed-1'})
+  self.assertEqual(setup(),{'url':'https://hub.test/ai','token':'aih_'+'k'*40,'device_seed':'seed-1'})
+  self.cfg.unlink(); self.assertEqual(setup(),{'url':'https://hub.test/ai','token':'aih_'+'k'*40})   # a first setup has no seed to keep yet

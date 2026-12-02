@@ -42,7 +42,7 @@ async def metadata(request):
 async def register(request):
  try:
   meta=await _json_any(request)
-  if not await run_in_threadpool(portal_login.take_registration): raise o.OAuthError('access_denied','New connectors can be added only while you have opened a registration window in the portal (Connect devices, Set up connector sign-in)',403)
+  if not await run_in_threadpool(portal_login.take_registration): raise o.OAuthError('access_denied','New connectors can be added only while you have opened a registration window in the portal (Connect devices, Apps, Allow a new app)',403)
   return JSONResponse(await run_in_threadpool(o.register_client,meta),status_code=201,headers=NOSTORE)
  except o.OAuthError as e: return _err(e)
 async def _json_any(request):   # registration comes from the connector's servers, not our page: no Origin rule

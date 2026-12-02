@@ -27,9 +27,9 @@ function messageText(m) {
   return m.text;
 }
 
-function runHook(payload) {
+function runHook(payload, mode = 'opencode') {
   return new Promise((resolve, reject) => {
-    const proc = spawn(process.env.AIHUB_PYTHON || 'python3', [process.env.AIHUB_CLIENT, 'hook', 'opencode'], { stdio: ['pipe', 'ignore', 'pipe'] });
+    const proc = spawn(process.env.AIHUB_PYTHON || 'python3', [process.env.AIHUB_CLIENT, 'hook', mode], { stdio: ['pipe', 'ignore', 'pipe'] });
     let error = '';
     const timer = setTimeout(() => { proc.kill(); reject(new Error('hook timed out')); }, HOOK_TIMEOUT_MS);
     proc.stderr.on('data', (b) => { error += b; });
@@ -62,6 +62,31 @@ function makeOnIdle({ directory, readMessages, log }) {
   };
 }
 
+// Live status for the hub's "Agents now" panel: working / asking / stopped per session. Fire and forget, outside the push queue,
+// only when a session's state changes; the client reports only for enrolled folders. A working report carries the latest prompt.
+const STATUS_OF = {
+  'session.execution.started': 'working', 'permission.asked': 'asking', 'permission.updated': 'asking', 'permission.replied': 'working',
+  'session.idle': 'stopped', 'session.execution.succeeded': 'stopped', 'session.execution.failed': 'stopped', 'session.execution.interrupted': 'stopped',
+};
+function statusOf(event) {
+  if (event?.type === 'session.status') { const s = event.properties?.status?.type; return s === 'busy' ? 'working' : s === 'idle' ? 'stopped' : ''; }
+  return STATUS_OF[event?.type] || '';
+}
+function makeOnStatus({ directory, readMessages, log }) {
+  const last = new Map();   // sessionID -> last reported state
+  return async (event) => {
+    const state = statusOf(event);
+    const session = event?.data?.sessionID || event?.properties?.sessionID || event?.properties?.info?.sessionID || '';
+    if (!state || !session || last.get(session) === state) return;
+    last.set(session, state); if (last.size > 200) last.delete(last.keys().next().value);
+    let prompt = '';
+    if (state === 'working' && event.type !== 'permission.replied') {
+      try { const m = await readMessages(session); prompt = messageText([...m].reverse().find((x) => roleOf(x) === 'user')); } catch {}
+    }
+    runHook({ cwd: directory, session, state, prompt: prompt.slice(0, 400) }, 'opencode-status').catch((e) => log('warn', 'status report skipped: ' + (e?.message || e)));
+  };
+}
+
 // OpenCode 1.x loads the named AIHub export (function returning hooks) and emits session.idle.
 // OpenCode 2.x loads the default export, which must be a plain object with an id and setup(ctx) (a function
 // default is rejected: 'Expected object'), and never emits session.idle: it emits session.execution.succeeded /
@@ -88,8 +113,10 @@ export async function AIHub({ client, directory }) {
     throw new Error('could not read session messages: ' + (last?.message || JSON.stringify(last) || 'unknown'));
   };
   const onIdle = makeOnIdle({ directory, readMessages, log });
+  const onStatus = makeOnStatus({ directory, readMessages, log });
   return {
     event: async ({ event }) => {
+      if (process.env.AIHUB_CLIENT) void onStatus(event).catch(() => {});
       if (!V1_IDLE.has(event?.type)) return;
       if (!process.env.AIHUB_CLIENT) { await log('error', 'AIHUB_CLIENT is not set; run "aihub.py install opencode"'); return; }
       await onIdle(event);
@@ -106,8 +133,10 @@ function v2Setup(ctx) {
     return await ctx.session.context({ sessionID });   // [{type:'user'|'assistant'|'idle', id, text|content, model}, ...]
   };
   const onIdle = makeOnIdle({ directory, readMessages, log });
+  const onStatus = makeOnStatus({ directory, readMessages, log });
   void (async () => {
     for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+      if (process.env.AIHUB_CLIENT) void onStatus(event).catch(() => {});
       if (!V2_DONE.has(event?.type) && !V1_IDLE.has(event?.type)) continue;
       if (!process.env.AIHUB_CLIENT) { log('error', 'AIHUB_CLIENT is not set; run "aihub.py install opencode"'); continue; }
       await onIdle(event);

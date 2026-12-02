@@ -1,0 +1,12 @@
+/* Alerts and notifications page (static/alerts.html). It reuses the Sign-in and passkeys page's layout (login-setup.css); this file only adds
+   the chat webhook form and the event ticks of each destination (the CSP blocks style attributes). */
+.al-more{margin-top:var(--s3)}
+.al-more>summary{cursor:pointer;color:var(--text-2)}
+.al-hook{display:flex;align-items:flex-end;gap:var(--s2);flex-wrap:wrap}
+.al-hook>label{flex:0 1 12rem;margin:0}
+.al-hook>label.al-wide{flex:1 1 18rem}
+.al-hook>button{flex:none}
+.al-events{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s1)}
+.al-events>label{display:flex;align-items:center;gap:6px;margin:0;font-size:var(--fs-sm);color:var(--text-2)}
+.al-events input{width:auto;margin:0}
+.al-bad{color:var(--danger)}

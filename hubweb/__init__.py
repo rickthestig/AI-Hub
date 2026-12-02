@@ -3,6 +3,7 @@
   bodies       request bodies read with a size limit, the 413 answer
   clients      client programs this hub carries (`aihub.py update`), version notices
   mcp_tools    MCP tools agents call; register(mcp) adds them
+  mcp_work     the 1.21 tools: patch_files, upload_part, deploy_status, deploy_log, memory_find, brief_me (added by mcp_tools.register)
   operations   what /api/rpc may call: OPS (any key), DEVICE (client keys), ADMIN (portal)
   uploads      raw file upload and download by SHA-256 (/api/blob/{hash})
   archive      ZIP download of one project revision

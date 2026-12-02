@@ -14,7 +14,7 @@ def client_version():
  return found.group(1) if found else ''
 PACKAGE_DIR='aihubclient'  # modules of a split client (client/aihubclient/**/*.py), delivered by aihub-1.12 and later; older clients ignore these names
 def package_files():
- """Relative names (aihubclient/x.py) of the client package modules this hub carries; none until the client is split."""
+ """Relative names (aihubclient/x.py) of the client package modules this hub carries (aihubclient/tasks.py: prompt handoffs, since aihub-1.15)."""
  root=CLIENT_DIR/PACKAGE_DIR
  return sorted(f.relative_to(CLIENT_DIR).as_posix() for f in root.rglob('*.py')) if root.is_dir() else []
 def client_files(have: dict | None=None):
@@ -28,11 +28,12 @@ def client_latest():
  """The client version this hub carries (what `aihub.py update` installs)."""
  return {'client':client_version()}
 def _latest(result,info):
- """Tell a registering client which client version this hub carries, and to update when its own is older."""
+ """Tell a registering client which client version this hub carries, and to update when its own is older. A computer pinned to its version
+ (agent.json "pin_client", `aihub.py update --pin`) gets no such notice: its owner chose to stay."""
  latest=client_version(); mine=info.get('client','') if isinstance(info,dict) else ''
  if not latest or not isinstance(result,dict): return result
  result=dict(result,latest_client=latest)
- if _version(mine)<_version(latest): result['update']=f'A newer AI Hub client is available ({latest}; this one is {mine or "older"}). Run: python aihub.py update'
+ if _version(mine)<_version(latest) and not info.get('client_pin'): result['update']=f'A newer AI Hub client is available ({latest}; this one is {mine or "older"}). Run: python aihub.py update'
  return result
 def _noticed(result,device):
  """Clients older than enrollment cannot show a prompt of their own, so the reminder rides on answers their agent reads (checkpoint, get_project)."""

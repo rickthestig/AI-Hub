@@ -1,0 +1,101 @@
+"""patch_files: save a new revision that changes PART of some files (exact replacements or unified diffs) instead of resending them whole.
+Same rules as checkpoint: the base revision must still be the latest (two saves can never overlap or undo each other), sizes and paths are checked
+the same way, and home devices are told about the new revision."""
+import difflib, hashlib, json, time
+from hubstore.blobs import _check_hash, _sizes
+from hubstore.db import connect
+from hubstore.formats import clean_path
+from hubstore.lookups import project
+from hubstore.revisions import _check_manifest, _commit, _duplicate
+from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES
+from hubstore.textpatch import PatchError, apply_diff, replace
+
+MAX_EDITS=500; MAX_PREVIEW=60000
+KINDS=(('old','replace'),('diff','diff'),('content','content'),('hash','hash'),('delete','delete'))
+def _kind(i,edit):
+ if not isinstance(edit,dict): raise ValueError(f'Edit {i}: each edit is an object with a path')
+ clean_path(edit.get('path'))
+ found=[name for key,name in KINDS if key in edit]
+ if len(found)!=1: raise ValueError(f"Edit {i} ({edit.get('path')}): give exactly one of old (with new), diff, content, hash or delete")
+ kind=found[0]
+ if kind=='replace' and 'new' not in edit: raise ValueError(f"Edit {i} ({edit['path']}): old needs new (\"\" deletes the text)")
+ if kind=='content' and not isinstance(edit['content'],str): raise ValueError(f"Edit {i} ({edit['path']}): content is the whole file as text")
+ if kind=='hash': _check_hash(edit['hash'])
+ if kind=='delete' and edit['delete'] is not True: raise ValueError(f"Edit {i} ({edit['path']}): delete must be true")
+ return kind
+def _text(c,h,path):
+ """The current text of a stored file. Binary files and files stored in parts cannot be patched."""
+ row=c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
+ if not row: raise ValueError(f'{path}: stored in parts (too large to patch); replace it with upload_part and a hash edit')
+ data=bytes(row[0])
+ try:
+  if b'\x00' in data: raise UnicodeDecodeError('utf-8',b'',0,1,'NUL byte')
+  return data.decode('utf-8')
+ except UnicodeDecodeError: raise ValueError(f'{path}: not a UTF-8 text file; send it whole (content, or upload_part and a hash edit)') from None
+def _apply(c,manifest,edits):
+ """Apply every edit in order to a copy of the manifest. Returns (manifest, {path: new text}, {path: what was done})."""
+ manifest=dict(manifest); texts={}; done={}
+ for i,edit in enumerate(edits,1):
+  kind=_kind(i,edit); path=edit['path']
+  try:
+   if kind=='delete':
+    if path not in manifest: raise ValueError(f'{path}: not in this revision, nothing to delete')
+    manifest.pop(path); texts.pop(path,None); done[path]='deleted'; continue
+   if kind=='hash':
+    manifest[path]=edit['hash']; texts.pop(path,None); done[path]='replaced (uploaded file)'; continue
+   if kind=='content':
+    texts[path]=edit['content']; done.setdefault(path,'written' if path in manifest else 'added'); continue
+   if path not in texts:
+    if path not in manifest: raise ValueError(f'{path}: not in this revision; add it with content')
+    texts[path]=_text(c,manifest[path],path)
+   if kind=='replace': texts[path],n=replace(texts[path],edit['old'],edit['new'],edit.get('all',False)); what=f'{n} replacement(s)'
+   else: texts[path],n=apply_diff(texts[path],edit['diff']); what=f'{n} hunk(s)'
+   done[path]=what if path not in done else done[path]+', '+what
+  except PatchError as e: raise ValueError(f'Edit {i} ({path}): {e}') from None
+ return manifest,texts,done
+def _preview(c,old_manifest,texts,limit=MAX_PREVIEW):
+ """Unified diff of the text changes, for dry_run (cut at `limit` characters)."""
+ out=[]
+ for path in sorted(texts):
+  try: before=_text(c,old_manifest[path],path) if path in old_manifest else ''
+  except ValueError: before=''   # a binary file rewritten as text: show only the new text
+  out+=difflib.unified_diff(before.splitlines(True),texts[path].splitlines(True),'a/'+path,'b/'+path)
+  if out and not out[-1].endswith('\n'): out.append('\n')
+ text=''.join(out)
+ return text if len(text)<=limit else text[:limit]+f'\n… diff cut at {limit} characters'
+def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict],prompt: str='',next_steps: str='',model: str='',device: str='',event_id: str='',dry_run: bool=False,auth: str=''):
+ """Save a new revision that changes only PART of some files, so a small change is not resent whole. Get the current revision first (get_project);
+ the save is refused when the project moved on since base_revision, so saves never overlap. `edits` is a list applied in order, each with a `path` and one of:
+ {"old": exact text, "new": replacement} (old must occur once; add "all": true to replace every one), {"diff": unified diff of this file (diff -u /
+ git diff format)}, {"content": the whole file as text} (new or rewritten text file), {"hash": SHA-256 of a file sent with upload_part} (large or
+ binary file), {"delete": true}. Several edits may change the same file. dry_run=true checks every edit and returns the resulting diff without saving.
+ Text files must be UTF-8. Returns the new revision and what changed in each file."""
+ if not isinstance(summary,str) or not summary.strip(): raise ValueError('A summary is required')
+ if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
+ if not isinstance(edits,list) or not edits or len(edits)>MAX_EDITS: raise ValueError(f'edits must list 1 to {MAX_EDITS} edits')
+ metadata=dict(summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=device,event_id=event_id)
+ if any(not isinstance(v,str) or len(v)>200000 for v in metadata.values()): raise ValueError('Invalid checkpoint text')
+ with connect() as c:
+  unlimited=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
+  if not dry_run: c.execute('BEGIN IMMEDIATE')
+  p=project(c,project_id)
+  dup=None if dry_run else _duplicate(c,project_id,event_id)
+  if dup: return dup
+  if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; read the files again at that revision and redo the edits")
+  old=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,base_revision)).fetchone()
+  manifest,texts,done=_apply(c,_load(old),edits)
+  data={path:text.encode('utf-8') for path,text in texts.items()}
+  uploaded={path:h for path,h in manifest.items() if path in done and path not in data and done[path].startswith('replaced')}
+  sizes=_sizes(c,uploaded.values())
+  missing=sorted(path for path,h in uploaded.items() if h not in sizes)
+  if missing: raise ValueError('Files not uploaded yet (finish upload_part first): '+', '.join(missing[:20]))
+  total=sum(len(b) for b in data.values())+sum(sizes[h] for h in set(uploaded.values()))
+  if not unlimited and (any(len(b)>MAX_FILE for b in data.values()) or total>MAX_CHECKPOINT): raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
+  for path,b in data.items(): manifest[path]=hashlib.sha256(b).hexdigest()
+  _check_manifest(manifest)
+  if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')
+  if dry_run: return {'dry_run':True,'would_be_revision':base_revision+1,'files':len(manifest),'changed':done,'diff':_preview(c,_load(old),texts)}
+  for path,b in data.items(): c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(manifest[path],b,time.time()))
+  rev=base_revision+1; _commit(c,project_id,rev,metadata,manifest,auth)
+ return {'revision':rev,'files':len(manifest),'changed':done,'hashes':{path:manifest[path] for path in done if path in manifest}}
+def _load(row): return json.loads(row[0]) if row else {}

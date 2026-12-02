@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 import sqlite3
 import store
 from hubweb import webauthn_cose
-ORIGIN=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080')
+ORIGIN=store.ORIGIN   # PUBLIC_ORIGIN, or the default address (hubstore/identity.py)
 RP_ID=urllib.parse.urlparse(ORIGIN).hostname
 MAX_FAILS,MAX_FAILS_ALL,FAIL_WINDOW=5,30,600   # five wrong answers from one address, or thirty from anywhere, lock password sign-in for ten minutes (passkeys cannot be guessed and are never locked)
 class Locked(Exception): pass
@@ -65,8 +65,8 @@ def totp_begin():
  """Start enrolling an authenticator app: returns the secret and an otpauth:// URI. It counts only after totp_confirm."""
  secret=base64.b32encode(secrets.token_bytes(20)).decode().rstrip('=')
  _put('totp',dict(secret=secret,active=False,last_step=0))
- label=urllib.parse.quote(f'AI Hub ({RP_ID})')
- return dict(secret=secret,uri=f'otpauth://totp/{label}?secret={secret}&issuer=AI%20Hub&digits=6&period=30')
+ name=store.hub_name(); label=urllib.parse.quote(f'{name} ({RP_ID})')   # what the authenticator app lists this code under
+ return dict(secret=secret,uri=f'otpauth://totp/{label}?secret={secret}&issuer={urllib.parse.quote(name)}&digits=6&period=30')
 def _totp_take(code,activate=False):
  """True when `code` is the current (±1 step) code and its step was not used before; a used step is burned so a shoulder-surfed code is worthless."""
  code=str(code or '').strip().replace(' ','')
@@ -112,7 +112,7 @@ def _client_data(raw,kind,challenge):
 def passkey_options():
  """Admin: a fresh challenge for registering a passkey in the portal's browser."""
  challenge=b64u(secrets.token_bytes(32)); _put('reg_challenge',dict(c=challenge,exp=time.time()+300))
- return dict(challenge=challenge,rp_id=RP_ID,rp_name='AI Hub',user_id=b64u(b'ai-hub-operator'))
+ return dict(challenge=challenge,rp_id=RP_ID,rp_name=store.hub_name(),user_id=b64u(b'ai-hub-operator'))
 def passkey_add(label: str,credential_id: str,client_data_json: str,public_key: str='',attestation_object: str=''):
  """Admin: store a passkey the browser just created. The key is read from `attestation_object` (every provider returns it); `public_key` (SPKI from getPublicKey(), which some password managers lack) is only a cross-check."""
  if not isinstance(label,str) or not label.strip() or len(label)>80: raise ValueError('Passkey name required')

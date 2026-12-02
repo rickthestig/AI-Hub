@@ -1,5 +1,5 @@
 /* Styles for the layer's navigation pieces (static/ui/extras.css), added by static/js/look.js after ui.css: Jump to (command-palette.js),
-   project sort and pins (project-order.js), skill families (skill-groups.js) and the client version line (client-versions.js).
+   project sort and pins (project-order.js), skill families (skill-groups.js), skill purpose tags (static/js/skills.js) and the client version line (client-versions.js).
    Plain CSS in its own file, for the same Content-Security-Policy reason as ui.css. */
 
 /* ---- Sidebar: the Jump to button and the small switches under it ---- */
@@ -44,6 +44,12 @@ label.order-sort{display:inline-flex;align-items:center;gap:8px;margin:0;color:v
 .skill-groups .chip{gap:6px}
 .chip-n{font-size:11px;font-weight:650;color:var(--faint);font-variant-numeric:tabular-nums}
 .chip[aria-pressed=true] .chip-n{color:var(--accent-ink)}
+
+/* ---- Skills: purpose tags (the chips and labels come from static/js/skills.js) ---- */
+.skill-tags{gap:6px}
+.skill-tags .chip{gap:6px}
+.skill-tags>.muted{margin-right:4px;font-size:12.5px}
+.card small.card-tags{margin:calc(-1 * var(--s1)) 0 var(--s2);color:var(--text-2)}
 
 /* ---- Connect devices: client versions ---- */
 .client-versions{display:flex;align-items:baseline;gap:8px;margin:var(--s3) 0 0;color:var(--text-2)}

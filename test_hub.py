@@ -13,6 +13,7 @@ from hub_tests.end_to_end_cases import *  # noqa: F401,F403
 from hub_tests.device_cases import *  # noqa: F401,F403
 from hub_tests.skill_fixtures import *  # noqa: F401,F403
 from hub_tests.skill_cases import *  # noqa: F401,F403
+from hub_tests.skill_tag_cases import *  # noqa: F401,F403
 from hub_tests.skill_import_cases import *  # noqa: F401,F403
 from hub_tests.history_cases import *  # noqa: F401,F403
 from hub_tests.lifecycle_cases import *  # noqa: F401,F403
@@ -27,12 +28,29 @@ from hub_tests.portal_cases import *  # noqa: F401,F403
 from hub_tests.oauth_cases import *  # noqa: F401,F403
 from hub_tests.first_run_cases import *  # noqa: F401,F403
 from hub_tests.look_cases import *  # noqa: F401,F403
+from hub_tests.package_cases import *  # noqa: F401,F403
+from hub_tests.icon_cases import *  # noqa: F401,F403
+from hub_tests.agent_status_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_client_cases import *  # noqa: F401,F403
 from hub_tests.host_cases import *  # noqa: F401,F403
+from hub_tests.prompt_handoff_cases import *  # noqa: F401,F403
+from hub_tests.patch_cases import *  # noqa: F401,F403
+from hub_tests.deploy_cases import *  # noqa: F401,F403
+from hub_tests.brief_cases import *  # noqa: F401,F403
+from hub_tests.policy_cases import *  # noqa: F401,F403
+from hub_tests.sending_rules_cases import *  # noqa: F401,F403
+from hub_tests.task_inbox_cases import *  # noqa: F401,F403
+from hub_tests.skill_sync_cases import *  # noqa: F401,F403
+from hub_tests.project_state_cases import *  # noqa: F401,F403
+from hub_tests.identity_cases import *  # noqa: F401,F403
+from hub_tests.routine_cases import *  # noqa: F401,F403
+from hub_tests.offsite_cases import *  # noqa: F401,F403
+from hub_tests.settings_page_cases import *  # noqa: F401,F403
+from hub_tests.notify_cases import *  # noqa: F401,F403
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
-for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests):  # noqa: F405
+for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests):  # noqa: F405
     for _n, _f in list(vars(_mixin).items()):
         if callable(_f) and not _n.startswith('__'): setattr(EndToEnd, _n, _f)  # noqa: F405
 

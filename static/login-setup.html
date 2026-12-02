@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Sign-in and passkeys · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><script src="js/theme-boot.js"></script><link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="apple-touch-icon.png"></head><body>
+<div class="hub-texture" aria-hidden="true"><i></i></div>
+<main class="login-setup">
+<nav class="ls-top" aria-label="Page"><a class="button ghost sm" href="../">&larr; Back to the portal</a><button id="signout" class="ghost sm" type="button" hidden>Sign out</button></nav>
+<h1>Sign-in and passkeys</h1>
+<p class="muted ls-lead">Choose how you prove it is you: when you sign in to this portal, and when you approve an app such as Claude Duet. Add a <b>passkey</b>, a <b>password with an authenticator app</b>, or both. Either one is enough on its own.</p>
+<div id="stepup" class="banner banner-warn ls-banner" hidden><span>Changes on this page need a recent sign-in. Confirm it is you, and you come straight back here.</span><a id="stepup-link" class="button primary sm" href="../oauth/portal?stepup=1">Confirm it is you</a></div>
+<p id="note" role="status" aria-live="polite"></p>
+
+<section class="panel" aria-labelledby="sum-h"><span class="eyebrow">AT A GLANCE</span><h2 id="sum-h">Your ways to sign in</h2>
+<div class="stats"><div id="sum-keys-box" class="stat text"><strong id="sum-keys">&hellip;</strong><small class="muted">Passkeys</small></div><div id="sum-pw-box" class="stat text"><strong id="sum-pw">&hellip;</strong><small class="muted">Password and code</small></div><div id="sum-portal-box" class="stat text"><strong id="sum-portal">&hellip;</strong><small class="muted">Portal sign-in</small></div></div>
+<p id="sum-empty" class="banner banner-warn" hidden>Nothing is set up yet, so no app can be approved and the portal cannot ask for a sign-in. Add a passkey or a password to start.</p>
+<div class="actions start"><a class="button primary" href="#passkeys">Add a passkey</a><a id="jump-pw" class="button" href="#password">Set up a password</a></div></section>
+
+<section id="passkeys" class="panel" aria-labelledby="keys-h"><span class="eyebrow">PASSKEYS</span><h2 id="keys-h">Passkeys</h2>
+<p class="muted">A passkey signs you in with this device's fingerprint, face or PIN, or with your password manager. It cannot be guessed or phished. Add one on each computer or phone you use.</p>
+<div id="keys" class="rows"></div>
+<form id="key-form" class="ls-add"><label>Name <span class="muted">(optional)</span><input id="key-name" maxlength="80" autocomplete="off" spellcheck="false"></label><button id="key-add" class="primary" type="submit">Add a passkey on this device</button></form>
+<p id="key-warn" class="banner banner-warn" hidden></p></section>
+
+<section id="password" class="panel" aria-labelledby="pw-h"><span class="eyebrow">PASSWORD AND AUTHENTICATOR</span><h2 id="pw-h">Password and authenticator app</h2>
+<p class="muted">This way asks for a password and a six-digit code from an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator, 1Password or Authy. It works once both steps are done.</p>
+<p><span id="pw-pill" class="pill pill-neutral">Not set up</span></p>
+<ol class="add-steps">
+<li><strong id="pw-title">Choose a password</strong> <span id="pw-done" class="pill pill-success" hidden>Done</span>
+<form id="pw-form" class="ls-pw"><label>New password <span class="muted">(12 characters or more)</span><input id="pw" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Type it again<input id="pw2" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><button id="pw-save" class="primary" type="submit">Save password</button></form></li>
+<li><strong>Connect your authenticator app</strong> <span id="totp-done" class="pill pill-success" hidden>Done</span>
+<p id="totp-state" class="muted"></p>
+<div class="actions start"><button id="totp-begin" type="button">Show the code to scan</button></div>
+<div id="totp-secret" class="ls-totp" hidden>
+<div id="qr" class="ls-qr"></div>
+<div class="ls-totp-text"><p class="muted">In the app, add an account and scan this code. Can't scan? Choose to enter a setup key instead and type:</p>
+<p class="ls-key"><code id="secret"></code> <button id="secret-copy" class="ghost sm" type="button">Copy key</button></p>
+<p class="small-note muted">Using this phone? <a id="uri" href="#">Open it in your authenticator app</a>.</p>
+<form id="totp-form"><label>Six-digit code from the app<input id="totp-code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required></label><button class="primary" type="submit">Confirm code</button></form></div></div></li>
+</ol>
+<div class="actions start"><button id="totp-remove" class="danger-ghost" type="button" hidden>Remove password sign-in</button></div></section>
+
+<section id="portal" class="panel" aria-labelledby="portal-h"><span class="eyebrow">PORTAL SIGN-IN</span><h2 id="portal-h">Ask for this sign-in to open the portal</h2>
+<p><span id="portal-pill" class="pill pill-neutral">&hellip;</span> <span id="portal-state" class="muted"></span></p>
+<div id="portal-how"><p class="muted">The portal can ask for your passkey or password itself, instead of the login your web server or proxy shows now. Turn it on in this order:</p>
+<ol class="add-steps"><li>Add a passkey or a password above.</li><li>Press <b>Test sign-in</b> and sign in. You come back to this page.</li><li>Press <b>Require sign-in</b>.</li><li>Only then remove the old login from your web server or proxy.</li></ol></div>
+<div class="actions start"><a id="test-signin" class="button" href="../oauth/portal">Test sign-in</a><button id="portal-on" class="primary" type="button" hidden>Require sign-in</button><button id="portal-off" class="danger-ghost" type="button" hidden>Turn it off</button></div>
+<p class="small-note muted">Locked out? On the server, run <code>docker exec &lt;container&gt; python -m hubweb.recover</code> with the hub's container name from <code>docker ps</code>. Without Docker, run <code>python -m hubweb.recover</code> in the hub's folder with <code>AI_DATA</code> set to its data folder. It turns portal sign-in off and signs every browser out.</p></section>
+
+<section id="apps" class="panel" aria-labelledby="apps-h"><span class="eyebrow">APPS</span><h2 id="apps-h">Connect an app such as Claude Duet</h2>
+<ol class="add-steps">
+<li><strong>Allow a new app for 10 minutes</strong><p class="muted">Apps can register only while this window is open, three at most.</p><div class="actions start"><span id="window-state" class="pill pill-neutral">Closed</span><button id="window-open" type="button">Allow a new app</button><button id="window-close" class="ghost" type="button" hidden>Close now</button></div></li>
+<li><strong>Add this address in the app</strong><p class="muted">In Claude: Settings, Connectors, Add custom connector.</p><p class="ls-key"><code id="url"></code> <button id="url-copy" class="ghost sm" type="button">Copy</button></p></li>
+<li><strong>Approve it</strong><p class="muted">The app opens a sign-in page: use your passkey or password. Approved apps are listed under Connect devices, Apps, where you can limit or remove them.</p></li>
+</ol></section>
+</main><script src="qr-code.js" defer></script><script src="login-setup.js" defer></script></body></html>

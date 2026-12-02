@@ -150,3 +150,32 @@ class ServerTests(unittest.TestCase):
   try: r=self.rpc('list_projects')
   finally: self.server.OPS['list_projects']=orig
   self.assertEqual(r.status_code,503); self.assertEqual(r.headers['retry-after'],'2')
+ def test_portal_pages_and_scripts_are_revalidated_so_a_deploy_shows_at_once(self):
+  for path in ('/','/classic'):
+   r=self.http.get(path,headers=self.web)
+   self.assertEqual(r.status_code,200); self.assertEqual(r.headers['cache-control'],'no-cache')
+  first=self.http.get('/static/app.js',headers=self.web)
+  self.assertEqual(first.status_code,200); self.assertEqual(first.headers['cache-control'],'no-cache')
+  again=self.http.get('/static/app.js',headers={**self.web,'If-None-Match':first.headers['etag']})
+  self.assertEqual(again.status_code,304); self.assertEqual(again.headers['cache-control'],'no-cache')
+  self.assertEqual(self.http.get('/client/aihub.py',headers=self.web).headers['cache-control'],'no-cache')
+ def test_large_bodies_wait_for_room_in_the_memory_budget(self):
+  import asyncio
+  from hubweb.bodies import BodyBudget
+  b=BodyBudget(100,10,0.3)
+  self.assertEqual([b.size('5',50),b.size('60',50),b.size('60',None),b.size('',50,True),b.size('',50),BodyBudget(0,10).size('60',50)],[0,50,0,50,0,0])
+  async def run():
+   self.assertTrue(await b.acquire(60)); self.assertTrue(await b.acquire(40))   # 100 fits exactly
+   started=time.monotonic(); self.assertFalse(await b.acquire(1)); self.assertGreaterEqual(time.monotonic()-started,0.25)   # full: the wait runs out
+   waiter=asyncio.ensure_future(b.acquire(60)); await asyncio.sleep(0.1); self.assertFalse(waiter.done())
+   b.release(60); self.assertTrue(await waiter); b.release(40); b.release(60)
+   self.assertTrue(await b.acquire(500)); b.release(500)   # larger than the whole budget: runs alone
+   self.assertEqual((b.used,b.running,len(b.queue)),(0,0,0))
+  asyncio.run(run())
+  saved=self.server.BODIES; self.server.BODIES=BodyBudget(1,1,0.2)
+  try:
+   asyncio.run(self.server.BODIES.acquire(1))   # another large upload is being stored
+   r=self.rpc('list_projects'); self.assertEqual((r.status_code,r.headers['retry-after']),(503,'5')); self.assertIn('busy',r.json()['error'])
+   self.server.BODIES.release(1); self.assertEqual(self.rpc('list_projects').status_code,200)
+   self.assertEqual((self.server.BODIES.used,self.server.BODIES.running),(0,0))   # released when the request ended
+  finally: self.server.BODIES=saved

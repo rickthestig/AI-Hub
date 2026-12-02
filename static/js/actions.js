@@ -5,6 +5,7 @@ function renderProjectActions(){
   $('restore-revision').hidden=!historical;
   $('compare-latest').hidden=!historical;
   $('archive-project').textContent=current.archived?'Unarchive':'Archive';
+  const again=$('settings-archive');if(again)again.textContent=$('archive-project').textContent;   // the project's Settings tab
   $('archived-badge').hidden=!current.archived;
   const banner=$('historical-banner');
   banner.hidden=!historical;

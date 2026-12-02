@@ -20,3 +20,8 @@ def _info(raw):
  try: return json.loads(raw) if raw else {}
  except ValueError: return {}
 def _pc(fingerprint): return 'pc-'+fingerprint[:12] if fingerprint else ''
+def file_size(path):
+ """Bytes of a file that may vanish at any moment: SQLite deletes the -wal file when the last connection closes, so a check-then-stat raced
+ with other requests and answered 500 in hub_status (the cause of the intermittent portal layout-gate failures, e.g. r124)."""
+ try: return path.stat().st_size
+ except FileNotFoundError: return 0

@@ -1,17 +1,48 @@
-/* Skills: list, view, delete, and adding skills from git, a folder, files or a pasted SKILL.md. */
+/* Skills: list, view, delete, and adding skills from git, a folder, files or a pasted SKILL.md. The Purpose chips under the filter box keep
+   only skills with one purpose tag (web, security, ...); typing tag:security in the filter box does the same. The sort menu orders the library
+   by name, newest or most used, and "Who gets which skills" sets which computers and apps follow which skills (synced by their clients). */
 /* ---- Skills ---- */
-let skillList=[],openSkill=null;
+let skillList=[],openSkill=null,skillTagList=[],skillTag='';
 function skillKb(n){return n<1024?n+' B':(n/1024).toFixed(1)+' KiB'}
+function tagLabel(id){const t=skillTagList.find(x=>x.id===id);return t?t.label:id}
+function tagId(word){const t=skillTagList.find(x=>x.id===word||x.label.toLowerCase()===word);return t?t.id:word}
+function skillQuery(){
+  const text=[],tags=skillTag?[skillTag]:[];
+  for(const w of $('skill-filter').value.trim().toLowerCase().split(/\s+/)){if(w.startsWith('tag:'))tags.push(...w.slice(4).split(',').filter(Boolean).map(tagId));else if(w)text.push(w)}
+  return{text:text.join(' '),tags};
+}
+function renderSkillTags(){
+  if(skillTag&&!skillTagList.some(t=>t.id===skillTag))skillTag='';
+  let row=$('skill-tags');
+  if(!row){
+    row=el('div',undefined,'actions start skill-tags');row.id='skill-tags';row.setAttribute('role','group');row.setAttribute('aria-label','Filter skills by purpose');row.style.marginTop='var(--s3)';
+    $('skill-filter').closest('.toolbar').append(row);
+  }
+  const chip=(id,label,n,title)=>{
+    const b=el('button',undefined,'chip');b.type='button';b.title=title;b.setAttribute('aria-pressed',String(skillTag===id));
+    b.append(el('span',label),el('span',String(n),'chip-n'));
+    b.onclick=()=>{skillTag=id;renderSkillTags();renderSkills(false)};
+    return b;
+  };
+  row.replaceChildren(el('span','Purpose','muted'),chip('','All',skillList.length,'Show every skill'),...skillTagList.map(t=>chip(t.id,t.label,t.skills,`Show the ${t.skills} skills for ${t.label}`)));
+  row.hidden=!skillTagList.length;
+}
 function renderSkills(animate){
-  const q=$('skill-filter').value.trim().toLowerCase(),list=$('skill-list');list.replaceChildren();
-  const shown=skillList.filter(s=>!q||(s.name+' '+s.description).toLowerCase().includes(q));
+  const q=skillQuery(),list=$('skill-list');list.replaceChildren();
+  const shown=skillList.filter(s=>(!q.text||(s.name+' '+s.description).toLowerCase().includes(q.text))&&q.tags.every(t=>(s.tags||[]).includes(t)));
+  const sort=$('skill-sort').value;
+  shown.sort(sort==='newest'?(a,b)=>(b.updated||0)-(a.updated||0):sort==='uses'?(a,b)=>(b.uses||0)-(a.uses||0)||(b.last_used||0)-(a.last_used||0)||a.name.localeCompare(b.name):(a,b)=>a.name.localeCompare(b.name));
   $('skill-count').textContent=shown.length===skillList.length?skillList.length+' skills':shown.length+' of '+skillList.length;
   const cards=[];
   for(const s of shown){
     const card=el('button',undefined,'card');card.type='button';
     const top=el('div',undefined,'card-top');top.append(icon('skill','card-ico'),el('span','v'+s.version,'badge'));
     const meta=el('small',undefined,'card-foot');meta.append(s.author+' · ',timeEl(s.updated),' · '+skillKb(s.bytes));
-    card.append(top,el('h2',s.name),el('p',s.description.length>220?s.description.slice(0,220)+'…':s.description),meta);
+    if(s.uses)meta.append(` · opened ${s.uses} time${s.uses===1?'':'s'}`);
+    if(s.installed)meta.append(` · synced to ${s.installed}`);
+    card.append(top,el('h2',s.name),el('p',s.description.length>220?s.description.slice(0,220)+'…':s.description));
+    if(s.tags&&s.tags.length)card.append(el('small',s.tags.map(tagLabel).join(' · '),'card-tags muted'));
+    card.append(meta);
     card.onclick=run(()=>showSkill(s.name));
     cards.push(card);
   }
@@ -19,11 +50,81 @@ function renderSkills(animate){
   if(animate)reveal(cards);
   if(!shown.length)list.append(skillList.length?emptyState('ill-search','No skills match that filter.','Try a shorter word or clear the filter.'):emptyState('ill-skills','No skills yet.','Import some above from a git repository, a folder or a pasted SKILL.md.'));
 }
-async function skills(){view('skills');if(!skillList.length)$('skill-list').replaceChildren(...skelCards(4));skillList=await api('skill_catalog');renderSkills(true)}
+async function skills(){view('skills');if(!skillList.length)$('skill-list').replaceChildren(...skelCards(4));[skillList,skillTagList]=await Promise.all([api('skill_catalog'),api('skill_tags_list')]);renderSkillTags();renderSkills(true);await renderSkillSubs()}
+{
+  const s=document.createElement('select');s.id='skill-sort';s.setAttribute('aria-label','Sort skills');
+  for(const [v,t] of [['name','A to Z'],['newest','Newest first'],['uses','Most used']]){const o=el('option',t);o.value=v;s.append(o)}
+  s.onchange=()=>renderSkills(false);
+  $('skill-count').before(s);
+}
+/* ---- Who gets which skills: follows by everyone, a computer or one key, of a purpose tag or one skill (optionally held at a version).
+   A computer's client installs what it follows into its agents' skill folders when it checks in (aihub.py skills). ---- */
+function subsPanel(){
+  let p=$('skill-subs-panel');if(p)return p;
+  p=el('article',undefined,'panel');p.id='skill-subs-panel';
+  const field=(label,ctl)=>{const l=el('label',label);l.append(ctl);return l};
+  const select=id=>{const s=document.createElement('select');s.id=id;return s};
+  const who=select('sub-who'),kind=select('sub-kind'),which=select('sub-value'),pin=document.createElement('input');
+  for(const [v,t] of [['tag','Every skill with a purpose'],['skill','One skill']]){const o=el('option',t);o.value=v;kind.append(o)}
+  pin.id='sub-pin';pin.type='number';pin.min='1';pin.placeholder='Latest';
+  const pair1=el('div',undefined,'field-pair'),pair2=el('div',undefined,'field-pair');
+  pair1.append(field('Who',who),field('Follows',kind));pair2.append(field('Which',which),field('Hold at version (optional)',pin));
+  const form=el('form');form.id='skill-sub-form';
+  const add=el('button','Add','primary');add.type='submit';
+  form.append(pair1,pair2,add);
+  const list=el('div',undefined,'rows');list.id='skill-subs';
+  const self=document.createElement('input');self.type='checkbox';self.id='skill-subs-self';
+  const selfLabel=el('label',undefined,'inline');selfLabel.append(self,' Computers and apps may change what they follow themselves');
+  p.append(el('span','SYNC / FOLLOW','eyebrow'),el('h3','Who gets which skills'),
+    el('p','A computer\'s client installs the skills it follows into its agents\' skill folders when it checks in, and updates them when a new version is published. Hold a skill at a version to keep it there.','muted small-note'),
+    list,form,selfLabel);
+  kind.onchange=fillSubWhich;
+  form.onsubmit=busyHandler(add,async()=>{
+    const k=kind.value,value=which.value,v=parseInt(pin.value||'0',10)||0;
+    if(!value)throw Error(k==='tag'?'No skills have a purpose tag yet.':'No skills yet.');
+    await api('skill_subscribe',{subscriber:who.value,kind:k,value,pin:v});
+    pin.value='';notice('Added. It reaches that computer the next time its client checks in.');await renderSkillSubs();
+  });
+  self.onchange=run(async()=>{self.disabled=true;try{await api('skill_subscriptions_setting',{self_service:self.checked})}catch(e){self.checked=!self.checked;throw e}finally{self.disabled=false}});
+  document.querySelector('#skills-view > .columns').after(p);   // under the two Add panels, above Newest skills and the library
+  return p;
+}
+function fillOptions(s,opts){const was=s.value;s.replaceChildren();for(const [v,t] of opts){const o=el('option',t);o.value=v;s.append(o)}if(opts.some(o=>o[0]===was))s.value=was}
+function fillSubWhich(){
+  const tag=$('sub-kind').value==='tag';
+  fillOptions($('sub-value'),tag?skillTagList.map(t=>[t.id,`${t.label} (${t.skills})`]):skillList.map(s=>[s.name,s.name]).sort((a,b)=>a[1].localeCompare(b[1])));
+  $('sub-pin').disabled=tag;if(tag)$('sub-pin').value='';
+}
+function fillSubWho(computers){
+  const opts=[['*','Every computer and app']];
+  for(const pc of computers){
+    if(pc.id)opts.push([pc.id,pc.name+' (every agent on it)']);
+    for(const c of pc.clients)opts.push([c.id,pc.id?`${c.label} on ${pc.name}`:c.label+(c.id.startsWith('oc_')?' (app)':'')]);
+  }
+  fillOptions($('sub-who'),opts);
+}
+async function renderSkillSubs(){
+  subsPanel();
+  const [subs,computers]=await Promise.all([api('skill_subscriptions'),api('computers_list')]);
+  fillSubWho(computers);fillSubWhich();$('skill-subs-self').checked=subs.self_service;
+  const box=$('skill-subs');box.replaceChildren();
+  for(const s of subs.subscriptions){
+    const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
+    head.append(el('strong',s.who),' follows ',s.kind==='tag'?'every '+tagLabel(s.value)+' skill':el('strong',s.value));
+    if(s.pin)head.append(' ',pill('held at v'+s.pin,'info'));
+    if(s.missing)head.append(' ',pill('skill deleted','warn'));
+    info.append(head,el('small',`added ${ago(s.created)} ${s.by==='web'?'in the portal':'by '+s.by}`,'muted'));
+    const actions=el('span',undefined,'row-actions'),stop=el('button','Stop','danger-ghost sm');stop.type='button';
+    stop.onclick=busyHandler(stop,async()=>{await api('skill_unsubscribe',{subscriber:s.subscriber,kind:s.kind,value:s.value});notice('Stopped. Synced copies are removed at the next check-in.');await renderSkillSubs()});
+    actions.append(stop);row.append(icon('skill','row-ico'),info,actions);box.append(row);
+  }
+  if(!subs.subscriptions.length)box.append(emptyState('ill-skills','Nothing is followed yet.','Add a follow below: every computer, one computer or one app, by purpose or by skill.',true));
+  fold(box,{keep:4,noun:'follows'});
+}
 async function showSkill(name){
   openSkill=await api('skill_get',{name});
   $('skill-title').textContent=openSkill.name+' · v'+openSkill.version;
-  $('skill-meta').textContent=`${openSkill.author} · ${date(openSkill.created)}${openSkill.changelog?' · '+openSkill.changelog:''}`;
+  $('skill-meta').textContent=`${openSkill.author} · ${date(openSkill.created)}${openSkill.changelog?' · '+openSkill.changelog:''}${openSkill.tags&&openSkill.tags.length?' · Purpose: '+openSkill.tags.map(tagLabel).join(', '):''}`;
   $('skill-md').textContent=openSkill.skill_md;
   const files=$('skill-files-list');files.replaceChildren();
   for(const f of openSkill.files){

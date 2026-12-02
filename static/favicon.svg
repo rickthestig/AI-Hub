@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<style>.t{fill:#1e7a4c}.g{fill:#fff;stroke:#fff}@media (prefers-color-scheme:dark){.t{fill:#a7e8c3}.g{fill:#0f2a1c;stroke:#0f2a1c}}</style>
+<rect class="t" width="32" height="32" rx="8"/>
+<g class="g" stroke-width="2.4" stroke-linecap="round">
+<path fill="none" d="M16 18.4V8.9M16 18.4l8.2 4.7M16 18.4l-8.2 4.7"/>
+<circle stroke="none" cx="16" cy="18.4" r="4"/>
+<circle stroke="none" cx="16" cy="8.9" r="3.2"/>
+<circle stroke="none" cx="24.2" cy="23.1" r="3.2"/>
+<circle stroke="none" cx="7.8" cy="23.1" r="3.2"/>
+</g>
+</svg>

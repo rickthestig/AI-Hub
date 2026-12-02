@@ -2,6 +2,7 @@
 import base64, difflib, hashlib, json, time
 from hubstore.blobs import _b64_size, _check_hash, _drop_blobs, _sizes, _unreferenced
 from hubstore.db import connect
+from hubstore.deploys import _forget
 from hubstore.formats import _cut, clean_path
 from hubstore.lookups import _manifest, project
 from hubstore.search import _index_files
@@ -27,9 +28,8 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
  for path in deleted: clean_path(path)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
-  if event_id:
-   for r in c.execute('SELECT revision,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 100',(project_id,)):
-    if json.loads(r['metadata']).get('event_id')==event_id: return {'revision':r['revision'],'duplicate':True}
+  dup=_duplicate(c,project_id,event_id)
+  if dup: return dup
   if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; pull and reconcile before saving")
   old=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,base_revision)).fetchone()
   manifest=json.loads(old[0]) if old else {}
@@ -43,15 +43,24 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
   while files:  # one file at a time: each base64 string is released as soon as it is stored
    path,encoded=files.popitem(); data=base64.b64decode(encoded,validate=True); del encoded
    h=hashlib.sha256(data).hexdigest(); c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time())); manifest[path]=h; del data
-  names=set()
-  for path in manifest:
-   if path.casefold() in names: raise ValueError('Case-colliding file paths are not supported')
-   names.add(path.casefold())
-  for path in names:
-   if any('/'.join(path.split('/')[:i]) in names for i in range(1,len(path.split('/')))): raise ValueError('A file cannot also be a directory')
-  if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')
+  _check_manifest(manifest)
   rev=base_revision+1; _commit(c,project_id,rev,metadata,manifest,auth)
  return {'revision':rev,'files':len(manifest)}
+def _duplicate(c,project_id,event_id):
+ """The earlier answer when a checkpoint with this event_id was already saved (a client retrying after a lost reply), else None."""
+ if event_id:
+  for r in c.execute('SELECT revision,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 100',(project_id,)):
+   if json.loads(r['metadata']).get('event_id')==event_id: return {'revision':r['revision'],'duplicate':True}
+ return None
+def _check_manifest(manifest):
+ """Refuse a file list the sync clients cannot write back: paths that differ only in case, a file that is also a directory, too many files."""
+ names=set()
+ for path in manifest:
+  if path.casefold() in names: raise ValueError('Case-colliding file paths are not supported')
+  names.add(path.casefold())
+ for path in names:
+  if any('/'.join(path.split('/')[:i]) in names for i in range(1,len(path.split('/')))): raise ValueError('A file cannot also be a directory')
+ if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')
 def _commit(c,project_id,rev,metadata,manifest,auth=''):
  """Write one checkpoint row inside the caller's transaction. `auth` is the key that was authenticated (set by the server, never by the caller):
  its device name is recorded next to the free-text `device` the client reported, so history shows who really wrote a revision."""
@@ -62,7 +71,7 @@ def _commit(c,project_id,rev,metadata,manifest,auth=''):
  c.execute('INSERT INTO checkpoints VALUES(?,?,?,?,?)',(project_id,rev,now,json.dumps(metadata),json.dumps(manifest)))
  c.execute('UPDATE projects SET revision=?,updated=? WHERE id=?',(rev,now,project_id))
  _index_files(c,project_id,rev,manifest)
- for (home,) in c.execute('SELECT device FROM homes WHERE project=?',(project_id,)).fetchall(): _queue(c,project_id,home,'sync','',rev,'checkpoint')  # home devices apply the update themselves
+ for (home,) in c.execute('SELECT device FROM homes WHERE project=?',(project_id,)).fetchall(): _queue(c,project_id,home,'sync','',rev,'checkpoint',auth)  # home devices apply the update themselves (held when the deploy setting says so)
 def diff_revisions(project_id: str,a: int,b: int | None=None,path: str='',context: int=3):
  """Compare two revisions of a project (b defaults to the latest; a=0 is the empty project). Returns the paths added, removed and changed going from a to b.
  Pass `path` to also get a unified text diff of that one file."""
@@ -155,5 +164,5 @@ def project_delete(project_id: str,confirm: str=''):
   for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
   c.execute('DELETE FROM search_files WHERE project=?',(project_id,))
   c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
-  c.execute('DELETE FROM projects WHERE id=?',(project_id,))
+  c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record
   return {'deleted':True,'bytes':_drop_blobs(c,_unreferenced(c,hashes),True)}

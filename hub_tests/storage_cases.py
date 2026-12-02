@@ -70,7 +70,7 @@ class PartsStoreTests(unittest.TestCase):
    with patch.object(client,'api',side_effect=RuntimeError('Unknown operation')): self.assertFalse(client._put_parts(cfg,path,sha(b'other'),'demo'))  # older hub
  def test_read_only_key_still_registers_and_receives(self):
   key=store.tokens_create('reader '+tag())['id']; store.key_policy(key,True,True)
-  for op in ('device_register','device_enroll','usage_report','tasks_claim','handoff_claim','blob_parts','get_project'): store.authorize(key,op,{})
+  for op in ('device_register','device_enroll','usage_report','agent_status_report','tasks_claim','handoff_claim','blob_parts','get_project'): store.authorize(key,op,{})
   for op in ('checkpoint','blob_put','blob_finish','memory_save','handoff_create','skill_publish'):
    with self.assertRaises(store.Forbidden): store.authorize(key,op,{})
 class FileStorageTests(unittest.TestCase):
@@ -117,3 +117,48 @@ class FileStorageServerTests(unittest.TestCase):
   p=store.create_project('Sizes http '+tag())['id']; store.checkpoint(p,0,'one',files={'doc.md':encoded('# hi')})
   r=http.post('/api/rpc',json={'op':'file_sizes','args':{'project_id':p}},headers=h); self.assertEqual(r.status_code,200,r.text); self.assertEqual(r.json()['sizes'],{'doc.md':4})
   s=http.post('/api/rpc',json={'op':'hub_status','args':{}},headers=h).json(); self.assertEqual(s['version'],server.VERSION); self.assertGreaterEqual(s['file_bytes'],4)
+class BlobRangeTests(unittest.TestCase):
+ """A download cut short resumes with `Range: bytes=N-` (client aihub-1.18.1) instead of starting the whole file again."""
+ @classmethod
+ def setUpClass(cls):
+  from starlette.testclient import TestClient
+  import server
+  cls.http=TestClient(server.app); cls.auth={'Authorization':'Bearer '+store.tokens_create('range '+tag())['token']}
+ def parts(self,data,size):
+  h=sha(data); pieces=[data[i:i+size] for i in range(0,len(data),size)]
+  for seq,piece in enumerate(pieces): store.blob_part_put(h,seq,len(pieces),piece)
+  store.blob_finish(None,h); return h
+ def test_iter_blob_starts_at_any_byte_of_one_row_or_of_parts(self):
+  data=os.urandom(5000); one=sha(data); store.put_blob(one,data); split=self.parts(os.urandom(5000),1000); split_data=b''.join(store.iter_blob(split))
+  for h,whole in ((one,data),(split,split_data)):
+   for start in (0,1,999,1000,1001,2500,4999,5000):
+    self.assertEqual(b''.join(store.iter_blob(h,chunk=700,start=start)),whole[start:],(h==split,start))
+ def test_blob_get_answers_a_range_with_the_rest_of_the_file(self):
+  one=os.urandom(4000); store.put_blob(sha(one),one)
+  for h in (sha(one),self.parts(os.urandom(4000),1500)):
+   whole=b''.join(store.iter_blob(h))
+   g=self.http.get('/api/blob/'+h,headers=self.auth); self.assertEqual((g.status_code,g.content),(200,whole)); self.assertEqual(g.headers['accept-ranges'],'bytes')
+   r=self.http.get('/api/blob/'+h,headers={**self.auth,'Range':'bytes=1700-'})
+   self.assertEqual(r.status_code,206); self.assertEqual(r.content,whole[1700:])
+   self.assertEqual(r.headers['content-range'],'bytes 1700-3999/4000'); self.assertEqual(r.headers['content-length'],'2300')
+   past=self.http.get('/api/blob/'+h,headers={**self.auth,'Range':'bytes=4000-'})
+   self.assertEqual(past.status_code,416); self.assertEqual(past.headers['content-range'],'bytes */4000')
+   for other in ('bytes=0-99','bytes=-100','bytes=10-20,30-','items=5-','bytes=0-'):  # forms a resuming client never sends: the whole file
+    o=self.http.get('/api/blob/'+h,headers={**self.auth,'Range':other}); self.assertEqual((o.status_code,o.content),(200,whole),other)
+ def test_client_resumes_a_cut_download_from_the_hub(self):
+  import io, urllib.error
+  from unittest.mock import patch
+  data=os.urandom(6000); h=self.parts(data,2500); dest=client.Path(tempfile.mkdtemp())/'big.bin'; part=dest.with_name('big.bin.part')
+  part.write_bytes(data[:3100]); asked=[]
+  def via_hub(req,timeout):  # the client's own request, answered by the real server
+   wanted=req.get_header('Range'); asked.append(wanted)
+   r=self.http.get('/api/blob/'+h,headers={**self.auth,**({'Range':wanted} if wanted else {})})
+   if r.status_code>=400: raise urllib.error.HTTPError(req.full_url,r.status_code,'',r.headers,io.BytesIO(r.content))
+   answer=io.BytesIO(r.content); answer.status=r.status_code; answer.headers=r.headers
+   return answer
+  with patch.object(client.urllib.request,'urlopen',via_hub),patch.object(client,'fingerprint',return_value='f'*64):
+   client._download({'url':'http://hub.test','token':'t'},h,dest)
+   self.assertEqual(asked,['bytes=3100-']); self.assertEqual(dest.read_bytes(),data); self.assertFalse(part.exists())
+   part.write_bytes(data); dest.unlink()  # a part that already holds the whole file: the hub answers 416 and the part is used
+   client._download({'url':'http://hub.test','token':'t'},h,dest)
+   self.assertEqual(asked[-1],'bytes=6000-'); self.assertEqual(dest.read_bytes(),data); self.assertFalse(part.exists())

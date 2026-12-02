@@ -17,37 +17,64 @@
   system.addEventListener('change',scheme);
   apply();
 }
-/* ---- Colours: the accent and a light tint of the surfaces, from static/palettes.css (kept in this browser only; works with every theme) ---- */
+/* ---- Colours: the accent and a light tint of the surfaces, from static/palettes.css (kept in this browser only; works with every theme),
+   and an optional texture behind the page in the palette's colours (any texture with any palette; none by default). The page itself links
+   palettes.css and holds the .hub-texture layer, and static/js/theme-boot.js sets the saved choices before the page is drawn. ---- */
 {
-  const PALETTES=[['default','Default'],['violet','Violet Daybreak'],['peach','Peach Sunrise'],['sakura','Sakura Pond'],['lagoon','Lagoon Morning'],['sunflower','Sunflower Noon'],['bamboo','Bamboo Light'],['camellia','Camellia Dusk'],['orchid','Orchid Twilight'],['star','Star River']];
-  const root=document.documentElement,css=document.createElement('link');
-  css.rel='stylesheet';css.href='static/palettes.css';document.head.append(css);
-  let pick='default';
-  try{pick=localStorage.getItem('aihub-palette')||'default'}catch(e){}
-  if(!PALETTES.some(([k])=>k===pick))pick='default';
+  const GROUPS=[['Gradients',[['default','Default'],['violet','Violet Daybreak'],['peach','Peach Sunrise'],['sakura','Sakura Pond'],['lagoon','Lagoon Morning'],['sunflower','Sunflower Noon'],['bamboo','Bamboo Light'],['camellia','Camellia Dusk'],['orchid','Orchid Twilight'],['star','Star River']]],
+    ['More gradients',[['indigo','Indigo Hour'],['cedar','Cedar Smoke'],['moonhaze','Moon Haze'],['kyoto','Kyoto Dusk'],['harbor','Harbor Dawn'],['moss','Moss Light'],['yuzu','Yuzu Grove'],['aurora','Aurora Field'],['sage','Sage Horizon'],['kelp','Kelp Forest'],['lowtide','Low Tide'],['fuji','Fuji Morning'],['snow','Snow Country'],['lantern','Lantern Dusk'],['tottori','Tottori Dunes'],['autumn','Autumn Ridge'],['persimmon','Persimmon Haze'],['plumember','Plum Ember'],['shrine','Shrine Gate'],['redhorizon','Red Horizon']]]];
+  // Texture ids and names: the same list, in the same order, as EFFECTS in portal_tests/palette_contrast.py.
+  const TEXTURES=[['none','None'],['hatching','Hatching'],['flow','Flow lines'],['grain','Film grain'],['digits','Digits'],['rings','Rings'],['engraving','Engraving'],['triangles','Triangles'],['led','LED dots'],['hexdots','Hex dots'],['fluted','Fluted glass'],['waves','Waves'],['contours','Contours'],['ascii','ASCII'],['braille','Braille'],['mezzotint','Mezzotint'],['diamonds','Diamonds'],['bayer','Bayer dither'],['pixels','Pixel dither'],['scanlines','Scanlines'],['halftone','Halftone']];
+  const STRENGTHS=[['subtle','Subtle'],['bold','Bold']],PALETTES=GROUPS.flatMap(([,list])=>list),root=document.documentElement;
+  // Pages without them (an older copy of a portal page) still get the stylesheet and the layer, a moment later.
+  if(!document.querySelector('link[href$="palettes.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='static/palettes.css';document.head.append(css)}
+  if(!document.querySelector('.hub-texture')){const layer=document.createElement('div');layer.className='hub-texture';layer.setAttribute('aria-hidden','true');layer.append(document.createElement('i'));document.body.prepend(layer)}
+  const read=(key,list,fallback)=>{let v=fallback;try{v=localStorage.getItem(key)||fallback}catch(e){}return list.some(([k])=>k===v)?v:fallback};
+  const save=(key,v)=>{try{localStorage.setItem(key,v)}catch(e){}};
+  let pick=read('aihub-palette',PALETTES,'default'),tex=read('aihub-texture',TEXTURES,'none'),strength=read('aihub-texture-strength',STRENGTHS,'subtle');
   const btn=document.createElement('button');btn.id='palette-toggle';btn.type='button';btn.className='ghost sm';
   let dlg=null;
-  const label=()=>PALETTES.find(([k])=>k===pick)[1];
+  const name=(list,k)=>list.find(([x])=>x===k)[1];
   const apply=()=>{
     if(pick==='default')delete root.dataset.palette;else root.dataset.palette=pick;
-    btn.textContent='Colours · '+label();
-    btn.setAttribute('aria-label','Colours: '+label()+'. Activate to choose another.');
-    if(dlg)for(const b of dlg.querySelectorAll('.palette-pick'))b.setAttribute('aria-pressed',String(b.dataset.palette===pick));
+    root.dataset.texture=tex;root.dataset.textureStrength=strength;
+    btn.textContent='Colours · '+name(PALETTES,pick);
+    btn.setAttribute('aria-label','Colours: '+name(PALETTES,pick)+(tex==='none'?'':', texture '+name(TEXTURES,tex)+' ('+strength+')')+'. Activate to choose another.');
+    if(dlg){
+      for(const b of dlg.querySelectorAll('.palette-pick'))b.setAttribute('aria-pressed',String(b.dataset.palette===pick));
+      for(const b of dlg.querySelectorAll('.texture-pick'))b.setAttribute('aria-pressed',String(b.dataset.texture===tex));
+      for(const b of dlg.querySelectorAll('.strength-row button'))b.setAttribute('aria-pressed',String(b.dataset.strength===strength));
+      dlg.querySelector('.strength-row').hidden=tex==='none';
+    }
+  };
+  const picker=(cls,key,k,label,swatch,set)=>{
+    const b=el('button',undefined,cls);b.type='button';b.dataset[key]=k;
+    b.append(el('span',undefined,swatch),el('span',label));
+    b.onclick=()=>{set(k);apply()};
+    return b;
   };
   const open=()=>{
     if(!dlg){
       dlg=document.createElement('dialog');dlg.id='palette-dialog';dlg.setAttribute('aria-labelledby','palette-title');
       const h=el('h2','Colours');h.id='palette-title';
-      const grid=el('div',undefined,'palette-grid');grid.setAttribute('role','group');grid.setAttribute('aria-label','Colour themes');
-      for(const [k,name] of PALETTES){
-        const b=el('button',undefined,'palette-pick');b.type='button';b.dataset.palette=k;
-        b.append(el('span',undefined,'pal-swatch pal-'+k),el('span',name));
-        b.onclick=()=>{pick=k;try{localStorage.setItem('aihub-palette',k)}catch(e){}apply()};
-        grid.append(b);
+      const grid=el('div',undefined,'palette-grid');grid.setAttribute('role','group');grid.setAttribute('aria-label','Colour themes and textures');
+      for(const [group,list] of GROUPS){
+        grid.append(el('h3',group,'palette-group'));
+        for(const [k,label] of list)grid.append(picker('palette-pick','palette',k,label,'pal-swatch pal-'+k,v=>{pick=v;save('aihub-palette',v)}));
       }
+      const texHead=el('h3','Texture','palette-group');texHead.id='texture-label';grid.append(texHead);
+      const row=el('div',undefined,'strength-row');row.setAttribute('role','group');row.setAttribute('aria-labelledby','strength-label');
+      const rowLabel=el('span','Strength');rowLabel.id='strength-label';row.append(rowLabel);
+      for(const [k,label] of STRENGTHS){
+        const b=el('button',label,'chip');b.type='button';b.dataset.strength=k;
+        b.onclick=()=>{strength=k;save('aihub-texture-strength',k);apply()};
+        row.append(b);
+      }
+      grid.append(row);
+      for(const [k,label] of TEXTURES)grid.append(picker('texture-pick','texture',k,label,'tex-swatch tex-'+k,v=>{tex=v;save('aihub-texture',v)}));
       const actions=el('div',undefined,'actions'),close=el('button','Done','primary');close.type='button';close.onclick=()=>dlg.close();
       actions.append(close);
-      dlg.append(h,el('p','Kept in this browser only. Each one works with the Auto, Dark and Light themes.','muted small-note'),grid,actions);
+      dlg.append(h,el('p','Kept in this browser only. Every colour theme works with the Auto, Dark and Light themes, and any texture goes with any colour theme.','muted small-note'),grid,actions);
       dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
       document.body.append(dlg);
     }
@@ -59,6 +86,35 @@
   $('theme-toggle').after(btn);
   apply();
   window.aihubColours={open};
+}
+/* ---- Settings: one button at the bottom of the sidebar that opens a small menu holding All settings (the Settings page, static/js/settings-page.js),
+   Theme, Colours, Look, Motion and Name and links (static/js/hub-identity.js), then the links to the Sign-in and passkeys page
+   (static/login-setup.html) and the Alerts page (static/alerts.html), so the switches don't pile up there. The page holds the button, the menu and Theme (and Look); Colours (above) and Motion
+   (static/ui/core.js) put themselves after Theme, so they land in the menu too. Jump to stays outside it. ---- */
+{
+  const toggle=$('settings-toggle'),menu=$('settings-menu'),wrap=toggle&&toggle.closest('.settings');
+  if(toggle&&menu&&wrap){
+    const ORDER=['settings-all','theme-toggle','palette-toggle','look-toggle','motion-toggle','identity-toggle','settings-sep','signin-link','alerts-link'];
+    const show=on=>{menu.hidden=!on;toggle.setAttribute('aria-expanded',String(on))};
+    toggle.onclick=()=>{
+      if(!menu.hidden){show(false);return}
+      for(const id of ORDER){const b=$(id);if(b&&b.parentNode===menu)menu.append(b)}
+      show(true);
+    };
+    wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){e.preventDefault();show(false);toggle.focus()}});
+    wrap.addEventListener('focusout',e=>{if(e.relatedTarget&&!wrap.contains(e.relatedTarget))show(false)});
+    document.addEventListener('click',e=>{
+      if(menu.hidden)return;
+      // Colours opens its own dialog, so the menu closes behind it; Theme and Motion keep it open to try each choice.
+      if(e.target.closest('#palette-toggle')||!wrap.contains(e.target))show(false);
+    });
+    // The Colours dialog hands focus back to the button that opened it, which is now hidden in the closed menu: use Settings instead.
+    document.addEventListener('close',e=>{
+      if(e.target.id!=='palette-dialog')return;
+      const at=document.activeElement;
+      if((!at||at===document.body||menu.contains(at))&&toggle.offsetParent)toggle.focus();
+    },true);
+  }
 }
 moveNavIndicator();
 run(refresh)();

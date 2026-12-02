@@ -53,6 +53,7 @@ def _issue(c,r):
  """Create the approved computer's key inside the caller's transaction: bound to its signature from the start, with the permissions chosen."""
  token='aih_'+secrets.token_urlsafe(40); key_id=secrets.token_hex(8); read_only,no_publish=MODES[r['mode']]
  c.execute('INSERT INTO tokens(id,label,hash,created,fingerprint,read_only,no_publish) VALUES(?,?,?,?,?,?,?)',(key_id,r['label'],_hash_token(token),time.time(),r['fingerprint'],read_only,no_publish))
+ store._new_key(c,key_id,chosen=True)   # permissions were chosen at approval; the owner's project scope still applies (Access settings)
  c.execute("UPDATE device_requests SET state='done' WHERE device_hash=?",(r['device_hash'],))
  return dict(access_token=token,token_type='Bearer',device_id=key_id,label=r['label'],mode=r['mode'])
 def poll(device_code,fingerprint):
@@ -96,13 +97,14 @@ def device_code_approve(user_code: str, name: str='', mode: str='write'):
   c.execute('BEGIN IMMEDIATE'); r=_waiting(c,user_code)
   label=' '.join(str(name or '').split())[:100] or r['name']
   c.execute("UPDATE device_requests SET state='approved',label=?,mode=?,approved=?,expires=MAX(expires,?) WHERE device_hash=?",(label,mode,now,now+PICKUP_SECONDS,r['device_hash']))
- return dict(approved=True,name=label,mode=mode,computer=_pc(r['fingerprint']))
+ pc=_pc(r['fingerprint'])   # the id of the computer acted on: the result's `id`, so an agent can check which one it was and the audit log names it
+ return dict(approved=True,id=pc,name=label,mode=mode,computer=pc)
 def device_code_deny(user_code: str):
  """Admin (portal): refuse the computer showing this code. It stops waiting at its next poll."""
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_waiting(c,user_code)
   c.execute("UPDATE device_requests SET state='denied' WHERE device_hash=?",(r['device_hash'],))
- return dict(denied=True,computer=_pc(r['fingerprint']))
+ pc=_pc(r['fingerprint']); return dict(denied=True,id=pc,computer=pc)
 def device_codes_waiting():
  """Admin (portal): computers waiting for approval, without their codes (the code is read off the computer's own screen)."""
  with store.connect() as c:

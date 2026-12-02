@@ -95,9 +95,11 @@ class AccessServerTests(unittest.TestCase):
     self.assertEqual(sorted(n for n in files if n.startswith('aihubclient/')),['aihubclient/sub/zz_sub.py','aihubclient/zz_test.py'])
     self.assertEqual(files['aihubclient/zz_test.py']['text'],'X = 1\n'); self.assertEqual(files['aihubclient/zz_test.py']['sha256'],sha(b'X = 1\n'))
     again=self.ok(self.rpc(h,'client_files',have={'aihubclient/zz_test.py':sha(b'X = 1\n')}))['files']; self.assertEqual(again['aihubclient/zz_test.py'],{'sha256':sha(b'X = 1\n')})
-  self.assertFalse((ROOT/'client'/'aihubclient').exists())
+  self.assertFalse((ROOT/'client'/'aihubclient'/'zz_test.py').exists())  # the real package (aihubclient/tasks.py) is untouched; nothing was written into the source tree
  def test_client_files_and_the_update_hint(self):
-  here=ROOT/'client'; did,label,h=self.device(sha(os.urandom(6))); digest={n:sha((here/n).read_bytes()) for n in ('aihub.py','modelswitch.py')}
+  from hubweb import clients
+  here=ROOT/'client'; did,label,h=self.device(sha(os.urandom(6))); digest={n:sha((here/n).read_bytes()) for n in ('aihub.py','modelswitch.py',*clients.package_files())}
+  self.assertIn('aihubclient/tasks.py',digest)  # the package modules go out with the two programs
   got=self.ok(self.rpc(h,'client_files')); self.assertEqual((got['client'],self.server.client_version()),(client.CLIENT,client.CLIENT)); self.assertEqual(set(got['files']),set(digest))
   for n,f in got['files'].items(): self.assertEqual((f['sha256'],sha(f['text'].encode())),(digest[n],digest[n]),n)
   part=self.ok(self.rpc(h,'client_files',have={'aihub.py':digest['aihub.py'],'modelswitch.py':'0'*64}))['files']

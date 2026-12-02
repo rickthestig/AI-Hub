@@ -1,9 +1,34 @@
-"""The shared skill store: publish, search, fetch, delete."""
+"""The shared skill store: publish, search, fetch, delete. Every skill also carries purpose tags (hubstore/skill_tags.py)."""
 import json, re, time
 from hubstore.db import connect
 from hubstore.formats import clean_path
 from hubstore.lookups import _label
+from hubstore.policy import _publish_check
 from hubstore.settings import MAX_SKILL_BYTES, MAX_SKILL_FILE, MAX_SKILL_FILES, NAME_RE
+from hubstore.skill_tags import _save_tags, skill_tag_id, skill_tags_for
+
+# Usage (1.22.0), in their own tables so a rollback ignores them. skill_usage counts, per skill and caller (a key id, 'web' for the portal), how often
+# it was fetched (get), one of its files read (file), delivered by a sync (install) or reported used by an agent (used). skill_installs is what each
+# caller said it holds at its last sync (hubstore/skill_subs.py). The portal and skill_search(sort='uses') read them.
+USE_KINDS=('get','file','install','used')
+with connect() as c:
+ c.executescript('''CREATE TABLE IF NOT EXISTS skill_usage(name TEXT NOT NULL,caller TEXT NOT NULL,kind TEXT NOT NULL,uses INTEGER NOT NULL,first REAL NOT NULL,last REAL NOT NULL,version INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(name,caller,kind));
+ CREATE TABLE IF NOT EXISTS skill_installs(caller TEXT NOT NULL,name TEXT NOT NULL,version INTEGER NOT NULL,at REAL NOT NULL,PRIMARY KEY(caller,name));''')
+def _use(c,name,caller,kind,version=0):
+ now=time.time()
+ c.execute('INSERT INTO skill_usage VALUES(?,?,?,1,?,?,?) ON CONFLICT(name,caller,kind) DO UPDATE SET uses=uses+1,last=excluded.last,version=excluded.version',(name,str(caller or 'web')[:64],kind,now,now,int(version or 0)))
+def skill_use_record(caller,name,kind,version=0):
+ """Count one use of a skill (called by the MCP tools after skill_get and skill_read_file). Never fails the call it follows."""
+ if kind not in USE_KINDS: return
+ try:
+  with connect() as c: _use(c,name,caller,kind,version)
+ except Exception: pass
+def _usage(c):
+ """{skill: (uses, last used, computers or apps holding it)}: uses counts fetches, file reads and reported uses, not sync deliveries."""
+ out={r['name']:[r['n'],r['last'],0] for r in c.execute("SELECT name,sum(uses) AS n,max(last) AS last FROM skill_usage WHERE kind!='install' GROUP BY name")}
+ for r in c.execute('SELECT name,count(*) AS n FROM skill_installs GROUP BY name'): out.setdefault(r['name'],[0,None,0])[2]=r['n']
+ return out
+SORTS=('','newest','uses','name')
 
 def _frontmatter(text):
  """Name and description from a SKILL.md header (--- key: value ---). Tolerates quotes and folded/indented descriptions; no YAML dependency."""
@@ -40,7 +65,7 @@ def _skill_files(files):
  if 'SKILL.md' not in files: raise ValueError('A skill needs a SKILL.md at its top level')
  return files
 def skill_publish(name: str,files: dict[str,str],changelog: str='',author: str=''):
- """Publish a skill (or a new version of one). Validates SKILL.md, stores the files, returns the new version. Identical content is not stored twice."""
+ """Publish a skill (or a new version of one). Validates SKILL.md, stores the files, returns the new version and its purpose tags. Identical content is not stored twice."""
  _skill_name(name); _skill_files(files)
  fm_name,description=_frontmatter(files['SKILL.md'])
  if fm_name!=name: raise ValueError(f"SKILL.md frontmatter name '{fm_name}' must equal the skill name '{name}'")
@@ -48,7 +73,8 @@ def skill_publish(name: str,files: dict[str,str],changelog: str='',author: str='
  if not isinstance(author,str) or not author: raise ValueError('Cannot determine who is publishing')
  blob=json.dumps(files,sort_keys=True)
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); cur=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone(); version=1
+  c.execute('BEGIN IMMEDIATE'); _publish_check(c,name,author)   # the owner's skill-publishing setting (Access settings)
+  cur=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone(); version=1
   if cur:
    last=c.execute('SELECT files FROM skill_versions WHERE name=? AND version=?',(name,cur[0])).fetchone()
    if last and last[0]==blob: return {'name':name,'version':cur[0],'unchanged':True}
@@ -56,23 +82,44 @@ def skill_publish(name: str,files: dict[str,str],changelog: str='',author: str='
   now=time.time()
   c.execute('INSERT INTO skill_versions VALUES(?,?,?,?,?,?,?)',(name,version,now,author,changelog,description,blob))
   c.execute('INSERT INTO skills VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET description=excluded.description,latest=excluded.latest,updated=excluded.updated',(name,description,version,now))
- return {'name':name,'version':version,'files':len(files)}
-def skill_search(query: str='',limit: int=20):
- """Find skills. Every word in `query` must appear in the skill's name, description or SKILL.md; name and description matches rank first. An empty query lists the newest skills."""
- words=[w for w in str(query).casefold().split() if w]; limit=max(1,min(int(limit),100)); hits=[]
+  tags=skill_tags_for(name,description,files); _save_tags(c,name,tags)
+ return {'name':name,'version':version,'files':len(files),'tags':tags}
+def _tags(r):
+ return json.loads(r['tags']) if r['tags'] else []
+def skill_search(query: str='',limit: int=20,tag: str='',offset: int=0,sort: str=''):
+ """Find skills. Every word in `query` must appear in the skill's name, description or SKILL.md; name and description matches rank first. An empty query lists the newest skills.
+ Each skill carries purpose tags: web, design, animation, graphics, mobile, security, agents, data, science, research, writing, testing, code, devops, hub,
+ planning, hardware (or other). `tag` keeps only skills with that tag (several, comma separated, must all match); `tag:security` inside `query` works the same.
+ Results come in pages of `limit` (at most 100): pass offset=previous offset+limit for the next page; a page shorter than `limit` is the last.
+ `sort`: newest, uses (most used first: fetched, read or reported used by agents) or name; empty means best match, then newest. Each row has `uses`."""
+ if sort not in SORTS: raise ValueError('sort must be one of: newest, uses, name (or empty for best match)')
+ if not isinstance(offset,int) or isinstance(offset,bool) or offset<0: raise ValueError('offset must be a whole number, 0 or more')
+ words=[]; wanted=[t for t in str(tag or '').split(',') if t.strip()]
+ for w in str(query).split():
+  if w.casefold().startswith('tag:'): wanted+=[t for t in w[4:].split(',') if t]
+  else: words.append(w.casefold())
+ wanted={skill_tag_id(t) for t in wanted}; limit=max(1,min(int(limit),100)); hits=[]
  with connect() as c:
-  for r in c.execute('SELECT s.name,s.description,s.latest,s.updated,v.author,v.files FROM skills s JOIN skill_versions v ON v.name=s.name AND v.version=s.latest ORDER BY s.updated DESC'):
+  usage=_usage(c)
+  for r in c.execute('SELECT s.name,s.description,s.latest,s.updated,v.author,v.files,t.tags FROM skills s JOIN skill_versions v ON v.name=s.name AND v.version=s.latest LEFT JOIN skill_tags t ON t.name=s.name ORDER BY s.updated DESC'):
+   tags=_tags(r)
+   if not wanted<=set(tags): continue
    head=(r['name']+' '+r['description']).casefold(); files=json.loads(r['files']); body=files.get('SKILL.md','').casefold()
    if not all(w in head or w in body for w in words): continue
    score=sum((2 if w in r['name'].casefold() else 0)+(1 if w in head else 0) for w in words)
-   hits.append((score,r['updated'],dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],files=len(files))))
- hits.sort(key=lambda h:(-h[0],-h[1]))
- return [h[2] for h in hits[:limit]]
+   used=usage.get(r['name'],(0,None,0))
+   hits.append((score,r['updated'],dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],files=len(files),tags=tags,uses=used[0],last_used=used[1])))
+ order={'newest':lambda h:-h[1],'uses':lambda h:(-h[2]['uses'],-h[0],-h[1]),'name':lambda h:h[2]['name'].casefold()}.get(sort,lambda h:(-h[0],-h[1]))
+ hits.sort(key=order)
+ return [h[2] for h in hits[offset:offset+limit]]
 def skill_catalog():
- """Every skill, newest version first by name, without loading file contents. Feeds the web Skills tab."""
+ """Every skill, newest version first by name, with its purpose tags, how often agents used it (uses, last_used) and how many computers or apps
+ hold it through a sync (installed), without loading file contents. Feeds the web Skills tab."""
  with connect() as c:
-  return [dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],bytes=r['size'])
-   for r in c.execute('SELECT s.name,s.description,s.latest,s.updated,v.author,length(v.files) AS size FROM skills s JOIN skill_versions v ON v.name=s.name AND v.version=s.latest ORDER BY s.name COLLATE NOCASE')]
+  usage=_usage(c)
+  return [dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],bytes=r['size'],tags=_tags(r),
+   uses=usage.get(r['name'],(0,))[0],last_used=usage.get(r['name'],(0,None))[1],installed=usage.get(r['name'],(0,None,0))[2])
+   for r in c.execute('SELECT s.name,s.description,s.latest,s.updated,v.author,length(v.files) AS size,t.tags FROM skills s JOIN skill_versions v ON v.name=s.name AND v.version=s.latest LEFT JOIN skill_tags t ON t.name=s.name ORDER BY s.name COLLATE NOCASE')]
 def _skill_row(c,name,version):
  _skill_name(name)
  if version is None:
@@ -83,10 +130,10 @@ def _skill_row(c,name,version):
  if not r: raise ValueError('Skill version not found')
  return r
 def skill_get(name: str,version: int | None=None,include_files: bool=False):
- """Load a skill: its SKILL.md text, file list, author and version history. include_files=True also returns every file's text, so the skill can be used or installed in one call."""
+ """Load a skill: its SKILL.md text, file list, purpose tags, author and version history. include_files=True also returns every file's text, so the skill can be used or installed in one call."""
  with connect() as c:
-  r=_skill_row(c,name,version); files=json.loads(r['files'])
-  out=dict(name=name,version=r['version'],author=_label(c,r['author']),created=r['created'],description=r['description'],changelog=r['changelog'],skill_md=files['SKILL.md'],
+  r=_skill_row(c,name,version); files=json.loads(r['files']); t=c.execute('SELECT tags FROM skill_tags WHERE name=?',(name,)).fetchone()
+  out=dict(name=name,version=r['version'],author=_label(c,r['author']),created=r['created'],description=r['description'],changelog=r['changelog'],skill_md=files['SKILL.md'],tags=_tags(t) if t else [],
    files=[{'path':p,'bytes':len(t.encode())} for p,t in sorted(files.items())],
    versions=[{'version':v['version'],'author':_label(c,v['author']),'created':v['created'],'changelog':v['changelog']} for v in c.execute('SELECT version,author,created,changelog FROM skill_versions WHERE name=? ORDER BY version DESC LIMIT 50',(name,))])
   if include_files: out['contents']=files
@@ -101,5 +148,6 @@ def skill_delete(name: str):
  _skill_name(name)
  with connect() as c:
   if c.execute('DELETE FROM skills WHERE name=?',(name,)).rowcount!=1: raise ValueError('Skill not found')
-  c.execute('DELETE FROM skill_versions WHERE name=?',(name,))
+  c.execute('DELETE FROM skill_versions WHERE name=?',(name,)); c.execute('DELETE FROM skill_tags WHERE name=?',(name,))
+  c.execute('DELETE FROM skill_usage WHERE name=?',(name,)); c.execute('DELETE FROM skill_installs WHERE name=?',(name,))
  return {'deleted':True}

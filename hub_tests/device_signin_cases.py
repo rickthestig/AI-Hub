@@ -29,6 +29,7 @@ class DeviceSignIn(unittest.TestCase):
   seen=self.admin('device_code_lookup',user_code=start['user_code'].lower().replace('-',' '))   # case, spaces and dashes do not matter
   self.assertEqual(seen.status_code,200,seen.text); seen=seen.json(); self.assertEqual(seen['computer'],'pc-'+FP[:12]); self.assertEqual(seen['platform'],'Linux-6.1')
   ok=self.admin('device_code_approve',user_code=start['user_code']); self.assertEqual(ok.status_code,200,ok.text); self.assertEqual(ok.json()['mode'],'write')
+  self.assertEqual(ok.json()['id'],'pc-'+FP[:12])   # the result names the computer it approved
   self.ready(); key=self.poll(start['device_code']); self.assertEqual(key.status_code,200,key.text); key=key.json()
   self.assertTrue(key['access_token'].startswith('aih_')); self.assertEqual(key['label'],seen['name']); self.assertEqual(key['mode'],'write')
   row=[t for t in store.tokens_list() if t['id']==key['device_id']][0]
@@ -46,7 +47,9 @@ class DeviceSignIn(unittest.TestCase):
   self.assertEqual((row['label'],row['read_only']),('Work laptop',True))
   audit=[a for a in store.audit_list() if a['operation']=='device_code_approve'][0]; self.assertIn('Work',audit['target'])
  def test_denied_expired_and_borrowed_codes_get_nothing(self):
-  denied=self.ask().json(); self.assertEqual(self.admin('device_code_deny',user_code=denied['user_code']).status_code,200)
+  denied=self.ask().json(); no=self.admin('device_code_deny',user_code=denied['user_code']); self.assertEqual(no.status_code,200,no.text)
+  self.assertEqual(no.json()['id'],'pc-'+FP[:12])   # the result names the computer it refused, and so does the audit log
+  self.assertEqual([a for a in store.audit_list() if a['operation']=='device_code_deny'][0]['target'],'pc-'+FP[:12])
   self.assertEqual(self.poll(denied['device_code']).json()['error'],'access_denied')
   borrowed=self.ask().json(); r=self.poll(borrowed['device_code'],fp='cd'*32); self.assertEqual(r.json()['error'],'access_denied')   # another computer polled
   self.assertEqual(self.admin('device_code_approve',user_code=borrowed['user_code']).status_code,400)   # that request is dead

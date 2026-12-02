@@ -12,7 +12,8 @@ WINDOW_SECONDS,WINDOW_USES=600,3
 PROXY_HEADERS=(b'x-forwarded-for',b'x-real-ip',b'forwarded')
 # Operations that admit a new client or change how the operator signs in: portal sessions need a fresh sign-in for these.
 STEPUP=frozenset({'tokens_create','device_code_approve','device_unbind','create_device_bundle','login_password_set','login_totp_begin','login_totp_confirm','login_totp_remove',
- 'login_passkey_options','login_passkey_add','login_passkey_remove','login_portal_set','connector_window_open'})
+ 'login_passkey_options','login_passkey_add','login_passkey_remove','login_portal_set','connector_window_open',
+ 'access_settings_set','deploy_approve','offsite_set','offsite_key','notify_push_add','notify_webhook_add'})   # who may read, change and deploy; letting new code run on a computer; where copies of the whole hub go, and the key that opens them; a new place alerts go
 with store.connect() as _c:
  _c.execute('CREATE TABLE IF NOT EXISTS portal_sessions(hash TEXT PRIMARY KEY,created REAL NOT NULL,last_seen REAL NOT NULL,fresh_until REAL NOT NULL)')
 def _h(value): return hashlib.sha256(value.encode()).hexdigest()

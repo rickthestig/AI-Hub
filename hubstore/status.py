@@ -2,8 +2,10 @@
 import json, shutil, time
 from hubstore.alerts import alerts
 from hubstore.backups import _backup_state
+from hubstore.offsite import offsite_summary
 from hubstore.blobs import _drop_blobs, _sizes
 from hubstore.db import connect
+from hubstore.formats import file_size
 from hubstore.lookups import _manifest, project
 from hubstore.settings import DATA, DB, STARTED
 
@@ -40,7 +42,7 @@ def file_sizes(project_id: str,revision: int | None=None):
   return dict(revision=rev,sizes={path:sizes.get(h) for path,h in manifest.items()},parts_only=sorted(path for path,h in manifest.items() if h in parts))
 def hub_status():
  """State of the hub itself: database size, free disk space, how much is stored, device and task activity, and any warnings."""
- size=sum(f.stat().st_size for f in (DB,DB.with_name(DB.name+'-wal')) if f.exists()); free=shutil.disk_usage(DATA).free; now=time.time()
+ size=sum(file_size(f) for f in (DB,DB.with_name(DB.name+'-wal'))); free=shutil.disk_usage(DATA).free; now=time.time()
  with connect() as c:
   one=lambda sql,*a: c.execute(sql,a).fetchone()[0]
   out=dict(db_bytes=size,free_bytes=free,uptime=round(now-STARTED),projects=one('SELECT count(*) FROM projects'),archived=one('SELECT count(*) FROM project_flags'),
@@ -49,7 +51,7 @@ def hub_status():
    devices=one('SELECT count(*) FROM tokens'),devices_seen_24h=one('SELECT count(*) FROM tokens WHERE last_seen>?',now-86400),
    tasks_pending=one("SELECT count(*) FROM tasks WHERE status IN ('pending','running')"),tasks_failed_7d=one("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",now-7*86400),
    handoffs_pending=one("SELECT count(*) FROM handoffs WHERE status='pending'"),skills=one('SELECT count(*) FROM skills'),memories=one('SELECT (SELECT count(*) FROM hub_memories)+(SELECT count(*) FROM memories)'))
-  out['backup']=_backup_state(c)
+  out['backup']=_backup_state(c); out['offsite']=offsite_summary(c)
   out.update(_file_storage(c))
  out['alerts']=alerts(); out['warnings']=[a['text'] for a in out['alerts']]  # warnings: the same list as plain text, for older portals and clients
  return out

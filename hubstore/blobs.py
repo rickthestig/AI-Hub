@@ -64,14 +64,20 @@ def _blob_rows(c,h):
  r=c.execute('SELECT rowid FROM blobs WHERE hash=?',(_check_hash(h),)).fetchone()
  if r: return [('blobs',r[0])]
  return [('big_parts',x[0]) for x in c.execute('SELECT p.rowid FROM big_parts p JOIN big_blobs b ON b.hash=p.hash WHERE p.hash=? AND b.complete IS NOT NULL ORDER BY p.seq',(h,)).fetchall()]
-def _read_row(c,table,rowid,chunk):
+def _read_row(c,table,rowid,chunk,skip=0):
  with c.blobopen(table,'data',rowid,readonly=True) as b:
+  if skip: b.seek(skip)
   while block:=b.read(chunk): yield block
-def iter_blob(h,chunk=1<<20):
- """Yield a stored blob in chunks using SQLite incremental I/O, so a download never holds the whole file in memory."""
+def iter_blob(h,chunk=1<<20,start=0):
+ """Yield a stored blob in chunks using SQLite incremental I/O, so a download never holds the whole file in memory. `start` skips that many
+ bytes (a download resumed with an HTTP Range) without reading them: whole parts by their stored length, then a seek within the next one."""
  c=connect()
  try:
-  for table,rowid in _blob_rows(c,h): yield from _read_row(c,table,rowid,chunk)
+  for table,rowid in _blob_rows(c,h):
+   if start:
+    size=c.execute(f'SELECT length(data) FROM {table} WHERE rowid=?',(rowid,)).fetchone()[0]  # table: blobs or big_parts, from _blob_rows
+    if start>=size: start-=size; continue
+   yield from _read_row(c,table,rowid,chunk,start); start=0
  finally: c.close()
 def gc_blobs(dry_run: bool=True,min_age_days: float=7):
  """Admin: delete staged blobs that no checkpoint references and that were uploaded more than min_age_days ago (at least one hour). Defaults to a dry run."""

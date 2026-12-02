@@ -30,7 +30,7 @@ class StoreTests(unittest.TestCase):
     r=client.Path(tempfile.mkdtemp()); client.save(r/'.aihub'/'state.json',{'project':p,'revision':0,'manifest':{}}); roots.append(r)
    a,b=roots; (a/'hello.txt').write_text('first'); (a/'.env').write_text('excluded')
    client.push(a,'first','prompt','continue','test')
-   client.fetch_file=lambda project,name,h,revision,dest,caps:dest.write_bytes(base64.b64decode(store.read_file(project,name,revision)['content_base64']))
+   client.fetch_file=lambda project,name,h,revision,dest,caps,part=None:dest.write_bytes(base64.b64decode(store.read_file(project,name,revision)['content_base64']))
    client.pull(b)
    self.assertEqual((b/'hello.txt').read_text(),'first'); self.assertFalse((b/'.env').exists())
    (a/'hello.txt').write_text('remote'); client.push(a,'second'); (b/'hello.txt').write_text('local')

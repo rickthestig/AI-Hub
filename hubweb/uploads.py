@@ -6,7 +6,7 @@ or a file for a project exempt from the limits (spooled to disk, then streamed i
 import contextlib, os, shutil, sqlite3, tempfile
 
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
 import store
 from hubweb.bodies import BodyTooLarge, read_body, too_large
@@ -97,10 +97,23 @@ async def _spool(request,fd):
  return None
 
 
+def _range_start(value):
+ """The first byte of a `Range: bytes=N-` header (what a client resuming a download sends), else None: other range forms get the whole file."""
+ value=(value or '').strip()
+ if not value.startswith('bytes=') or not value.endswith('-'): return None
+ first=value[6:-1].strip()
+ return int(first) if first.isdigit() else None
 async def blob_get(request):
+ """Download one file. `Range: bytes=N-` resumes an interrupted download: 206 with the bytes from N on, or 416 when N is past the end."""
  h=request.path_params['hash']
  if not store.HASH_RE.fullmatch(h): return _error('Invalid blob hash',400)
  if not await run_in_threadpool(store.allowed_hashes,request.scope.get('device_id'),[h]): return _error('Blob not found',404)
  size=await run_in_threadpool(store.blob_size,h)
  if size is None: return _error('Blob not found',404)
- return StreamingResponse(store.iter_blob(h),media_type='application/octet-stream',headers={'Content-Length':str(size),'Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'})
+ headers={'Accept-Ranges':'bytes','Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'}
+ start=_range_start(request.headers.get('range'))
+ if start is not None and start>=size: return Response(status_code=416,headers={**headers,'Content-Range':f'bytes */{size}'})
+ if start:
+  return StreamingResponse(store.iter_blob(h,start=start),status_code=206,media_type='application/octet-stream',
+                           headers={**headers,'Content-Length':str(size-start),'Content-Range':f'bytes {start}-{size-1}/{size}'})
+ return StreamingResponse(store.iter_blob(h),media_type='application/octet-stream',headers={**headers,'Content-Length':str(size)})

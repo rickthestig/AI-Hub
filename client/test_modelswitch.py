@@ -142,16 +142,16 @@ class Handoff(Base):
         self.assertEqual(self.windows[1][-1], 'opencode:')
 
     def test_when_every_model_was_tried_the_task_goes_to_the_overflow_computer(self):
-        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'CRINGEUS', 'agent': 'opencode'}})
+        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'LAPTOP2', 'agent': 'opencode'}})
         payload = {'cwd': str(self.project), 'error': 'rate_limit'}
         self.hook(payload)  # Claude out -> Codex
         state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
         sent = []
-        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: sent.append((op, kw)) or {'to_label': 'CRINGEUS (computer)'}):
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: sent.append((op, kw)) or {'to_label': 'LAPTOP2 (computer)'}):
             with mock.patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))), redirect_stderr(io.StringIO()) as err:
                 ms.main(['hook', 'codex'])  # Codex out too: nothing left on the list
-        self.assertIn('sent to CRINGEUS', err.getvalue()); self.assertEqual(len(self.windows), 1)  # no second window here
-        op, kw = sent[-1]; self.assertEqual((op, kw['to'], kw['agent']), ('handoff_create', 'CRINGEUS', 'opencode')); self.assertIn('out of usage', kw['note'])
+        self.assertIn('sent to LAPTOP2', err.getvalue()); self.assertEqual(len(self.windows), 1)  # no second window here
+        op, kw = sent[-1]; self.assertEqual((op, kw['to'], kw['agent']), ('handoff_create', 'LAPTOP2', 'opencode')); self.assertIn('out of usage', kw['note'])
         self.assertEqual(len(self.pushes), 2)  # the work was backed up before it was sent on
         # Without an overflow computer the list simply starts again, as before.
         self.chain('codex'); state = aihub.load(ms.STATE_FILE); state[key] = {**state[key], 'at': time.time() - 120, 'tried': ['codex:']}; aihub.save(ms.STATE_FILE, state)
@@ -307,6 +307,95 @@ class SwitchBack(Base):
             ms.main(['back', '--dir', str(self.project)])
         self.assertEqual(len(self.pushes), 1)
         self.assertNotIn('origin', next(iter(aihub.load(ms.STATE_FILE).values())))
+
+
+class SameConversation(Base):
+    """An agent that ran out of usage gets its own conversation back when the limit resets, not a new one."""
+    def back(self):
+        started = []
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: {'added': [], 'removed': [], 'changed': []}), redirect_stdout(io.StringIO()), \
+             mock.patch.object(ms, 'start_agent', lambda spec, entry, prompt, root, session='': started.append((spec['bin'], session)) or 0):
+            ms.main(['back', '--dir', str(self.project), '--yes'])
+        return started[0]
+
+    def test_resume_and_continue_command_lines(self):
+        reg = ms.registry(); last = ms.LAST_SESSION
+        self.assertEqual(ms.build_argv(reg['codex'], {'agent': 'codex', 'model': 'gpt'}, 'P', 'id1')[0], ['codex', '-m', 'gpt', 'resume', 'id1', 'P'])
+        self.assertEqual(ms.build_argv(reg['opencode'], {'agent': 'opencode', 'model': ''}, 'P', 'ses_1')[0], ['opencode', '--session', 'ses_1', '--prompt', 'P'])
+        self.assertEqual(ms.build_argv(reg['claude'], {'agent': 'claude', 'model': ''}, 'P', last)[0], ['claude', '--continue', 'P'])
+        self.assertEqual(ms.build_argv(reg['codex'], {'agent': 'codex', 'model': ''}, 'P', last)[0], ['codex', 'resume', '--last', 'P'])
+        self.assertEqual(ms.build_argv(reg['opencode'], {'agent': 'opencode', 'model': ''}, 'P', last)[0], ['opencode', '--continue', '--prompt', 'P'])
+        self.assertEqual(ms.build_argv(reg['devin'], {'agent': 'devin', 'model': ''}, 'P', last)[0], ['devin', '--', 'P'])  # cannot: new conversation
+
+    def test_low_usage_instruction_names_the_conversation(self):
+        flag = {'kind': 'five_hour', 'left': 3, 'session': 'abc-123', 'transcript': '/t/abc-123.jsonl'}
+        text = ms.low_instruction(flag, True, ms.load_config())
+        self.assertIn('--session abc-123 --transcript "/t/abc-123.jsonl"', text)
+        self.assertNotIn('--session', ms.low_instruction({**flag, 'session': 'x; rm -rf ~'}, True, ms.load_config()))
+
+    def test_low_usage_switch_keeps_the_session_and_switching_back_resumes_it(self):
+        self.chain('codex')
+        transcript = self.home / 'abc.jsonl'; transcript.write_text('{}\n', encoding='utf-8')
+        with redirect_stdout(io.StringIO()):
+            ms.main(['now', '--from', 'claude', '--dir', str(self.project), '--new-window', '--reason', '5-hour usage at 3% left',
+                     '--back-in', '2', '--session', 'abc', '--transcript', str(transcript)])
+        origin = next(iter(aihub.load(ms.STATE_FILE).values()))['origin']
+        self.assertEqual((origin['agent'], origin['session'], origin['transcript']), ('claude', 'abc', str(transcript)))
+        self.assertEqual(self.back(), ('claude', 'abc'))
+
+    def test_a_limit_switch_without_new_window_still_plans_the_way_back(self):
+        self.chain('codex')
+        with mock.patch.object(ms, 'launch', lambda *a, **k: 0), redirect_stdout(io.StringIO()):
+            ms.main(['now', '--from', 'claude', '--dir', str(self.project), '--reason', 'weekly usage at 3% left'])
+        self.assertEqual(next(iter(aihub.load(ms.STATE_FILE).values()))['origin']['agent'], 'claude')
+        aihub.save(ms.STATE_FILE, {})
+        with mock.patch.object(ms, 'launch', lambda *a, **k: 0), redirect_stdout(io.StringIO()):
+            ms.main(['now', '--from', 'claude', '--dir', str(self.project)])  # a switch by choice: nothing to return to
+        self.assertNotIn('origin', next(iter(aihub.load(ms.STATE_FILE).values())))
+
+    def test_the_stand_in_never_gets_the_conversation_id_of_the_agent_that_ran_out(self):
+        self.chain('codex'); started = []
+        with mock.patch.object(ms, 'start_agent', lambda spec, entry, prompt, root, session='': started.append((spec['bin'], session)) or 0), \
+             redirect_stdout(io.StringIO()):
+            ms.main(['now', '--from', 'claude', '--dir', str(self.project), '--session', 'abc', '--reason', '5-hour usage at 3% left'])
+        self.assertEqual(started, [('codex', '')])  # `codex resume abc` would fail: abc is Claude's
+        self.assertEqual(next(iter(aihub.load(ms.STATE_FILE).values()))['origin']['session'], 'abc')
+
+    def test_back_reopens_in_the_folder_the_conversation_ran_in_and_a_stand_in_can_ask_for_it(self):
+        self.chain('codex'); sub = self.project / 'src'; sub.mkdir()
+        self.hook({'cwd': str(sub), 'error': 'rate_limit', 'session_id': 's1'})
+        self.windows.clear()
+        with redirect_stdout(io.StringIO()):
+            ms.main(['back', '--dir', str(self.project), '--new-window', '--yes'])  # what the stand-in runs
+        self.assertEqual(self.windows[0][2:], ['back', '--dir', str(self.project), '--yes'])
+        self.assertIn('origin', next(iter(aihub.load(ms.STATE_FILE).values())))  # nothing switched yet: the window does it
+        where = []
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: {'added': [], 'removed': [], 'changed': []}), redirect_stdout(io.StringIO()), \
+             mock.patch.object(ms, 'start_agent', lambda spec, entry, prompt, root, session='': where.append((root, session)) or 0):
+            ms.main(['back', '--dir', str(self.project), '--yes'])
+        self.assertEqual(where, [(sub, 's1')])
+
+    def test_without_a_usable_id_the_most_recent_conversation_is_reopened(self):
+        self.chain('codex')
+        self.hook({'cwd': str(self.project), 'error': 'rate_limit'})  # no session id recorded
+        self.assertEqual(self.back(), ('claude', ms.LAST_SESSION))
+        self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'session_id': 's9', 'transcript_path': str(self.home / 'gone.jsonl')})
+        self.assertEqual(self.back(), ('claude', ms.LAST_SESSION))  # its transcript was deleted: --resume would fail
+
+    def test_work_sent_to_another_computer_comes_back_to_the_same_conversation(self):
+        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'LAPTOP2', 'agent': 'opencode'}})
+        self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'session_id': 's1'})  # Claude out -> Codex here
+        state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: {'to_label': 'LAPTOP2 (computer)'}), \
+             mock.patch.object(sys, 'stdin', io.StringIO(json.dumps({'cwd': str(self.project), 'error': 'rate_limit'}))), redirect_stderr(io.StringIO()):
+            ms.main(['hook', 'codex'])  # Codex out too: sent to the other computer
+        origin = aihub.load(ms.STATE_FILE)[key]['origin']
+        self.assertEqual((origin['agent'], origin['session'], origin['sent_to']), ('claude', 's1', 'LAPTOP2 (computer)'))
+        pulls = []
+        with mock.patch.object(ms.aihub, 'sync', lambda root: pulls.append(root)):
+            self.assertEqual(self.back(), ('claude', 's1'))
+        self.assertEqual(pulls, [self.project]); self.assertEqual(len(self.pushes), 2)  # fetched the other computer's work, pushed nothing
+        self.assertIn('Worked meanwhile: another computer (LAPTOP2 (computer))', (self.project / '.aihub' / 'handoff.md').read_text())
 
 
 class OtherComputer(Base):
