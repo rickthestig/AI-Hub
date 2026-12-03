@@ -34,7 +34,9 @@ function nowPaint(row,r){
   const [dot,main,side]=row.children,[top,task]=main.children;
   dot.title=text;
   const where=r.project_name||r.folder||'';
-  top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',r.client_label,'muted now-client'));
+  top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',(r.person?r.person+' · ':'')+r.client_label,'muted now-client'));
+  if(r.locks)top.append(el('span',r.locks===1?'holds 1 lock':`holds ${r.locks} locks`,'muted now-client now-locks'));   // hub 1.30.0
+  if(r.intents)top.append(el('span',r.intents===1?'1 open intent':`${r.intents} open intents`,'muted now-client now-intents'));   // hub 1.31.0: what it said it is about to change
   if(where){
     const p=r.project&&r.project_name?el('button',where,'now-project link-button'):el('span',where,'now-project');
     if(p.tagName==='BUTTON'){p.type='button';p.title='Open '+where;p.onclick=run(()=>openProject(r.project))}

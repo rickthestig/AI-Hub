@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="t d">
 <title id="t">AI Workspace Hub</title>
-<desc id="d">A self-hosted hub in the middle, with a laptop, a desktop, a home server and a connected app around it. Saved work flows from each computer to the hub and on to the next.</desc>
+<desc id="d">A self-hosted hub in the middle, with your laptop, a teammate's computer, a home server and a connected app around it. Each one runs a different AI agent, and saved work flows from each to the hub and on to the next.</desc>
 <style>
 .bg{fill:#0e1014}.wash{fill:url(#wash)}.dot{fill:#262c35}
 .card{fill:#171b21;stroke:#363e4a;stroke-width:1.2}.hub{fill:#1d222a;stroke:#a7e8c3;stroke-width:1.6}
@@ -31,10 +31,10 @@
 <rect width="1280" height="320" rx="18" fill="url(#grid)" opacity=".7"/>
 <rect class="wash" width="1280" height="320" rx="18"/>
 
-<text class="t a eyebrow" x="64" y="92">SELF-HOSTED · RUNS IN DOCKER · YOUR SERVER</text>
+<text class="t a eyebrow" x="64" y="92">SELF-HOSTED · CROSS-AGENT · CROSS-COMPUTER · MULTI-USER</text>
 <text class="t h" x="62" y="152">AI Workspace Hub</text>
-<text class="t m s" x="64" y="194">One place for your AI agents' projects, skills and memories.</text>
-<text class="t m s" x="64" y="222">Save on one computer, pick it up on another.</text>
+<text class="t m s" x="64" y="194">One place where many agents, computers and people</text>
+<text class="t m s" x="64" y="222">share projects, skills and memories.</text>
 
 <g class="links">
 <use href="#p1" class="link"/><use href="#p2" class="link"/><use href="#p3" class="link"/><use href="#p4" class="link"/>
@@ -55,8 +55,8 @@
 
 <g>
 <rect class="card" x="702" y="70" width="150" height="46" rx="11"/><text class="t n" x="718" y="90">laptop</text><text class="t m ns" x="718" y="107">Claude Code</text>
-<rect class="card" x="702" y="205" width="150" height="46" rx="11"/><text class="t n" x="718" y="225">desktop</text><text class="t m ns" x="718" y="242">Codex</text>
+<rect class="card" x="702" y="205" width="150" height="46" rx="11"/><text class="t n" x="718" y="225">a teammate</text><text class="t m ns" x="718" y="242">Codex · their own key</text>
 <rect class="card" x="1068" y="70" width="150" height="46" rx="11"/><text class="t n" x="1084" y="90">home server</text><text class="t m ns" x="1084" y="107">OpenCode</text>
-<rect class="card" x="1068" y="205" width="150" height="46" rx="11"/><text class="t n" x="1084" y="225">an app</text><text class="t m ns" x="1084" y="242">MCP over OAuth</text>
+<rect class="card" x="1068" y="205" width="150" height="46" rx="11"/><text class="t n" x="1084" y="225">an app</text><text class="t m ns" x="1084" y="242">Claude · MCP over OAuth</text>
 </g>
 </svg>

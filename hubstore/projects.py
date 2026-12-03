@@ -47,9 +47,14 @@ def get_project(project_id: str, revision: int | None=None, history: bool=True, 
    for x in c.execute('SELECT * FROM pruned WHERE project=? ORDER BY revision DESC LIMIT ?',(project_id,limit-len(p['history']))):
     p['history'].append(dict(revision=x['revision'],created=x['created'],pruned=True,metadata=dict(summary=x['summary'],model=x['model'],device=x['device'],event_id='')))
   return p
-def read_file(project_id: str,path: str,revision: int | None=None,include_text: bool=True,include_base64: bool=True):
+def read_file(project_id: str,path: str,revision: int | None=None,include_text: bool=True,include_base64: bool=True,start_line: int | None=None,line_count: int | None=None):
  """Retrieve a versioned file as text and base64 bytes. For a text file pass include_base64=false to get only `text` (half the size);
- pass include_text=false to get only the bytes. A binary file always returns base64."""
+ pass include_text=false to get only the bytes. A binary file always returns base64. start_line (1-based) and line_count read just those lines of a
+ text file: `text` is that part, with total_lines; hash and size stay the whole file's, so compare the hash with file_versions to see if it changed."""
+ part=start_line is not None or line_count is not None
+ if part:
+  for name,v in (('start_line',start_line),('line_count',line_count)):
+   if v is not None and (not isinstance(v,int) or isinstance(v,bool) or v<1): raise ValueError(f'{name} must be a whole number of at least 1')
  with connect() as c:
   p=project(c,project_id); path=clean_path(path)
   rev=p['revision'] if revision is None else int(revision)
@@ -59,9 +64,14 @@ def read_file(project_id: str,path: str,revision: int | None=None,include_text: 
   if not row: raise ValueError('This file is stored in parts and is too large to read here: pull the project with the sync client, or download it')
   data=bytes(row[0])
  text=None
- if include_text:
+ if include_text or part:
   try: text=data.decode('utf-8')
   except UnicodeDecodeError: pass
- out=dict(path=path,hash=h,size=len(data),text=text)
+ if part:
+  if text is None: raise ValueError('start_line and line_count read part of a text file; this file is binary')
+  lines=text.splitlines(keepends=True); first=(start_line or 1)-1
+  chunk=lines[first:first+line_count if line_count else None]
+  return dict(path=path,hash=h,size=len(data),revision=rev,text=''.join(chunk),start_line=first+1,line_count=len(chunk),total_lines=len(lines))
+ out=dict(path=path,hash=h,size=len(data),revision=rev,text=text)
  if include_base64 or text is None: out['content_base64']=base64.b64encode(data).decode()
  return out

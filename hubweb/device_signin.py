@@ -41,6 +41,7 @@ def request_code(info,fingerprint,address):
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE')
   c.execute('DELETE FROM device_requests WHERE expires<?',(now,))   # used or not, a request stays until it expires so the limits below count it
+  c.execute("DELETE FROM token_users WHERE token LIKE 'req:%' AND substr(token,5) NOT IN (SELECT device_hash FROM device_requests WHERE state='approved')")   # a person chosen for a request that ended
   if (c.execute('SELECT COUNT(*) FROM device_requests WHERE address=? AND created>?',(address,now-CODE_SECONDS)).fetchone()[0]>=PER_ADDRESS
       or c.execute('SELECT COUNT(*) FROM device_requests').fetchone()[0]>=MAX_LIVE):   # whatever their state: a forged address cannot grow the table
    raise o.OAuthError('temporarily_unavailable','Too many sign-in requests; try again in a few minutes',429)
@@ -54,6 +55,7 @@ def _issue(c,r):
  token='aih_'+secrets.token_urlsafe(40); key_id=secrets.token_hex(8); read_only,no_publish=MODES[r['mode']]
  c.execute('INSERT INTO tokens(id,label,hash,created,fingerprint,read_only,no_publish) VALUES(?,?,?,?,?,?,?)',(key_id,r['label'],_hash_token(token),time.time(),r['fingerprint'],read_only,no_publish))
  store._new_key(c,key_id,chosen=True)   # permissions were chosen at approval; the owner's project scope still applies (Access settings)
+ c.execute('UPDATE token_users SET token=? WHERE token=?',(key_id,'req:'+r['device_hash']))   # the person chosen at approval, if any (hubstore/users.py)
  c.execute("UPDATE device_requests SET state='done' WHERE device_hash=?",(r['device_hash'],))
  return dict(access_token=token,token_type='Bearer',device_id=key_id,label=r['label'],mode=r['mode'])
 def poll(device_code,fingerprint):
@@ -88,14 +90,16 @@ def _describe(c,r):
 def device_code_lookup(user_code: str):
  """Admin (portal): which computer is showing this code, to check before approving it. `keys` lists the keys already bound to that computer."""
  with store.connect() as c: return _describe(c,_waiting(c,user_code))
-def device_code_approve(user_code: str, name: str='', mode: str='write'):
+def device_code_approve(user_code: str, name: str='', mode: str='write', user: str=''):
  """Admin (portal), fresh sign-in only: approve the computer showing this code. Its key, named `name` (default: the computer's name), is created
- when the computer next polls. mode: read-only, write (sync, the default) or publish (also publish skills and change hub-wide memories)."""
+ when the computer next polls. mode: read-only, write (sync, the default) or publish (also publish skills and change hub-wide memories). On a
+ multi-user hub `user` makes the key another person's (Settings, People); without it the key is the owner's."""
  if mode not in MODES: raise ValueError('Permission must be read-only, write or publish')
  now=time.time()
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_waiting(c,user_code)
   label=' '.join(str(name or '').split())[:100] or r['name']
+  if user: store._key_for_person(c,'req:'+r['device_hash'],user)   # held until the key exists (_issue moves it to the key)
   c.execute("UPDATE device_requests SET state='approved',label=?,mode=?,approved=?,expires=MAX(expires,?) WHERE device_hash=?",(label,mode,now,now+PICKUP_SECONDS,r['device_hash']))
  pc=_pc(r['fingerprint'])   # the id of the computer acted on: the result's `id`, so an agent can check which one it was and the audit log names it
  return dict(approved=True,id=pc,name=label,mode=mode,computer=pc)

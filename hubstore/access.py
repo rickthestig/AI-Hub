@@ -4,19 +4,29 @@ from hubstore.db import connect
 from hubstore.lookups import _admin, _device, _granted, _label, _restricted, project
 from hubstore.memory import MEMORY_OPS
 from hubstore.policy import Forbidden, _policy, _project_created
+from hubstore.users import _person_created, _person_gate, _person_projects, _person_scoped
 
 # Default (nothing configured): every key reads and writes every project, as before. Two independent limits an admin can set in the portal:
 #  - a PROTECTED project can be changed (checkpoint, restore, queue a task) only by the portal and by keys granted to it; everyone can still read it;
 #  - a RESTRICTED key sees and uses only the projects granted to it, and cannot create projects.
 # Blobs stay addressed by content hash alone: a restricted key that already knows a file's SHA-256 can fetch it.
-WRITES=('memory_save','memory_delete','checkpoint','patch_files','restore_revision','task_create','project_state_configure','project_notes_merge')  # what changes a project or makes its home device run something
+# On a multi-user hub another person's key also passes the member check (hubstore/users.py): it sees and uses only its person's member projects,
+# with what their role allows; the key's own limits still apply on top.
+WRITES=('memory_save','memory_delete','checkpoint','patch_files','restore_revision','task_create','project_state_configure','project_notes_merge','lock_files','unlock_files','scratchpad_post')  # what changes a project or makes its home device run something
 SENDS=('handoff_create','prompt_handoff_create','task_create')  # what hands work to a computer (the connector_sending setting)
+def _readable(c,device_id):
+ """The projects a key may see, or None for every project: a restricted key's grants, another person's member projects, or both together."""
+ mine=_granted(c,device_id) if device_id and _restricted(c,device_id) else None
+ people=_person_projects(c,device_id)
+ return people if mine is None else mine if people is None else mine&people
 def allowed_hashes(device_id,hashes):
  with connect() as c:
-  if not device_id or not _restricted(c,device_id): return set(hashes)
+  mine=_readable(c,device_id) if device_id else None
+  if mine is None: return set(hashes)
   wanted=set(hashes); found=set()
-  for row in c.execute('SELECT manifest FROM checkpoints JOIN grants USING(project) WHERE grants.device=?',(device_id,)):
-   found.update(wanted.intersection(json.loads(row[0]).values()))
+  for p in mine:
+   for row in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(p,)):
+    found.update(wanted.intersection(json.loads(row[0]).values()))
   found.update(wanted.intersection(row[0] for row in c.execute('SELECT hash FROM staged_by WHERE device=?',(device_id,))))
   return found
 READ_OPS=set("list_projects get_project read_file file_sizes search_files search_context memory_search diff_revisions blobs_missing devices_list homes_list tasks_list skill_search skill_get skill_read_file skill_catalog skill_tags_list project_stats project_rule handoffs_list computers_list hub_status client_files handoffs_pending handoffs_sent alerts_pending blob_parts".split())
@@ -33,6 +43,11 @@ def _referenced(op,args):
  return set()
 # 1.22.0: reading a project's living state, and a key's own skill subscriptions, sync and use reports (they change nothing anyone else sees).
 READ_OPS|={'project_state','memory_stale','skill_sync','skill_follow','skill_unfollow','skill_used'}
+READ_OPS|={'file_history','file_versions','changes_since','teamwork_settings'}   # 1.29.0: per-file versions and partial sync, teamwork settings (docs/design-teamwork.md)
+READ_OPS|={'locks_list'}   # 1.30.0: a read-only key may see the locks, but taking or releasing one is a write (lock_files and unlock_files are in WRITES)
+READ_OPS|={'scratchpad_read','check_interference'}   # 1.31.0: a read-only key may read the scratchpad and check a change; posting is a write (scratchpad_post is in WRITES)
+READ_OPS|={'project_members'}   # 1.32.0: who else may use a project; changing members (project_member_set) and breaking a lock (lock_break) are writes
+WRITES+=('lock_break','project_member_set')
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
  if _admin(device_id): return
@@ -42,6 +57,10 @@ def authorize(device_id,op,args):
   if policy and policy['read_only'] and op not in READ_OPS: raise Forbidden('This key is read-only')
   if policy and policy['no_publish'] and op=='skill_publish': raise Forbidden('Skill publishing is disabled for this key')
   if op in SENDS and device_id.startswith('oc_') and _policy(c)['connector_sending']=='block': raise Forbidden('Connected apps may not hand work to computers on this hub (Access settings)')
+  _person_gate(c,device_id,op,args,READ_OPS)   # another person's key on a multi-user hub: their membership and role (hubstore/users.py)
+  if _person_projects(c,device_id) is not None and not _restricted(c,device_id):
+   hashes=_referenced(op,args)
+   if hashes and hashes!=allowed_hashes(device_id,hashes): raise Forbidden('Upload the referenced files before saving')
   limited=_restricted(c,device_id)
   # A prompt handoff carries no project, so the project rules below would let a restricted key send one: it may not (it can still answer them).
   if limited and op=='prompt_handoff_create': raise Forbidden('This key is restricted to its granted projects and cannot send prompt handoffs')
@@ -67,13 +86,18 @@ def authorize(device_id,op,args):
   if pid and op in WRITES and pid not in mine and c.execute('SELECT 1 FROM protected WHERE project=?',(pid,)).fetchone():
    raise Forbidden('This project is protected: only keys granted to it in the portal can change it')
 def scoped(device_id,op,result):
- """Drop what a restricted key may not see from a list answer (projects, search hits, tasks, handoffs, homes). A project just created gets the
- owner's new-project setting here, the one place that knows which key created it."""
- if op=='create_project' and isinstance(result,dict): _project_created(device_id,result.get('id'))
+ """Drop what a restricted key, or another person's key on a multi-user hub, may not see from a list answer (projects, search hits, tasks,
+ handoffs, homes; for a person also others' computers and keys, and the hub's alerts). A project just created gets the owner's new-project
+ setting here, the one place that knows which key created it, and another person who created it becomes its maintainer."""
+ if op=='create_project' and isinstance(result,dict):
+  _project_created(device_id,result.get('id'))
+  if not _admin(device_id):
+   with connect() as c: _person_created(c,device_id,result.get('id'))
  if _admin(device_id) or not isinstance(result,list): return result
  with connect() as c:
-  if not _restricted(c,device_id): return result
-  mine=_granted(c,device_id)
+  mine=_readable(c,device_id)
+  if mine is None: return result
+  result=_person_scoped(c,device_id,op,result)
  key='id' if op=='list_projects' else 'project'
  return [r for r in result if not isinstance(r,dict) or key not in r or r[key] in mine]
 def project_protect(project_id: str,protected: bool=True):

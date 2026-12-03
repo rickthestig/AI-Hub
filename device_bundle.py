@@ -9,13 +9,14 @@ CLIENT_DEFAULT=store.DEFAULT_ORIGIN+'/ai'
 ORIGIN=store.ORIGIN   # PUBLIC_ORIGIN, or the default address
 def hub_url(): return ORIGIN.rstrip('/')+os.environ.get('PUBLIC_PREFIX','/ai').rstrip('/')
 
-def create_device_bundle(label: str):
- """Create a revocable device token and an in-memory client ZIP; no plaintext token is saved on the server."""
+def create_device_bundle(label: str,user: str=''):
+ """Create a revocable device token and an in-memory client ZIP; no plaintext token is saved on the server. On a multi-user hub `user` makes the
+ key another person's (Settings, People); without it the key is the owner's."""
  base_url=hub_url()
  files={name:(Path(__file__).parent/'client'/name).read_bytes().replace(CLIENT_DEFAULT.encode(),base_url.encode()) for name in ('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')}
  here=Path(__file__).parent/'client'  # the client package (aihubclient/: prompt handoffs) rides along, so a new computer has all of it
  files.update({f.relative_to(here).as_posix():f.read_bytes() for f in sorted((here/'aihubclient').rglob('*.py'))})
- device=store.tokens_create(label)
+ device=store.tokens_create(label,user)
  try:
   output=io.BytesIO()
   with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:

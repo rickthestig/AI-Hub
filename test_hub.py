@@ -48,9 +48,14 @@ from hub_tests.routine_cases import *  # noqa: F401,F403
 from hub_tests.offsite_cases import *  # noqa: F401,F403
 from hub_tests.settings_page_cases import *  # noqa: F401,F403
 from hub_tests.notify_cases import *  # noqa: F401,F403
+from hub_tests.teamwork_versions_cases import *  # noqa: F401,F403
+from hub_tests.teamwork_locks_cases import *  # noqa: F401,F403
+from hub_tests.teamwork_scratch_cases import *  # noqa: F401,F403
+from hub_tests.teamwork_users_cases import *  # noqa: F401,F403
+from hub_tests.teamwork_together_cases import *  # noqa: F401,F403
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
-for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests):  # noqa: F405
+for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests):  # noqa: F405
     for _n, _f in list(vars(_mixin).items()):
         if callable(_f) and not _n.startswith('__'): setattr(EndToEnd, _n, _f)  # noqa: F405
 

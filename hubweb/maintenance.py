@@ -21,6 +21,12 @@ def _maintenance(stop):
    for line in store.alerts_tick():
     _alert_send(line); store.alert_hub(line)   # the env webhook, and the owner's own alert destinations (hubstore/notify.py)
   except Exception: pass  # for example a busy or missing database: try again at the next tick
+  try: store.file_versions_backfill()   # per-file versions for revisions saved before 1.29.0 or by an older hub (hubstore/file_versions.py); a batch per tick
+  except Exception: pass
+  try: store.locks_tick()   # expired locks end, ended ones are forgotten after 7 days (hubstore/locks.py)
+  except Exception: pass
+  try: store.scratch_tick()   # expired intents close, scratchpad entries older than the kept days go (hubstore/scratch.py)
+  except Exception: pass
 ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
 def _routines(stop):
  """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""

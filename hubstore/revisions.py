@@ -4,15 +4,24 @@ from hubstore.blobs import _b64_size, _check_hash, _drop_blobs, _sizes, _unrefer
 from hubstore.db import connect
 from hubstore.deploys import _forget
 from hubstore.formats import _cut, clean_path
+from hubstore.holders import _key_label, holder as _holder
 from hubstore.lookups import _manifest, project
+from hubstore.save_hooks import Refused, run_after, run_checks
 from hubstore.search import _index_files
 from hubstore.settings import MAX_CHECKPOINT, MAX_DIFF_FILE, MAX_DIFF_TEXT, MAX_FILE, MAX_FILES
 from hubstore.tasks import _queue
+from hubstore.teamwork import _teamwork_values as _teamwork
+from hubstore.textpatch import merge3
 
-def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',next_steps: str='',model: str='',device: str='',files: dict[str,str] | None=None,deleted: list[str] | None=None,event_id: str='',hashes: dict[str,str] | None=None,auth: str=''):
- """Save an atomic checkpoint. Get current revision first. files maps relative paths to base64 content; deleted lists removed files; hashes (used by the sync client for larger files) maps paths to SHA-256 of blobs already uploaded with the blob endpoint. Rejects stale revisions. For enrolled local projects prefer the completion hook, to avoid duplicate or conflicting checkpoints."""
+def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',next_steps: str='',model: str='',device: str='',files: dict[str,str] | None=None,deleted: list[str] | None=None,event_id: str='',hashes: dict[str,str] | None=None,merge: bool=False,dry_run: bool=False,session: str='',auth: str=''):
+ """Save an atomic checkpoint. Get current revision first. files maps relative paths to base64 content; deleted lists removed files; hashes (used by the sync client for larger files) maps paths to SHA-256 of blobs already uploaded with the blob endpoint. Rejects stale revisions. For enrolled local projects prefer the completion hook, to avoid duplicate or conflicting checkpoints.
+ merge=true: when the project moved on since base_revision, merge instead of refusing: files nobody else changed save as usual, a text file both
+ changed is merged line by line (it fails when both changed the same lines), and a deleted or binary file someone else changed is refused. All or
+ nothing; the answer adds merged_over (revisions saved since your base) and others_changed (their files, to pull with changes_since).
+ dry_run=true checks it all and saves nothing. session: your agent session id (the one you give agent_status), recorded with the save."""
  if not isinstance(summary,str) or not summary.strip(): raise ValueError('A checkpoint summary is required')
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
+ if not isinstance(merge,bool) or not isinstance(dry_run,bool): raise ValueError('merge and dry_run must be true or false')
  metadata=dict(summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=device,event_id=event_id)
  if any(not isinstance(v,str) or len(v)>200000 for v in metadata.values()): raise ValueError('Invalid checkpoint text')
  files=files or {}; deleted=deleted or []; hashes=hashes or {}
@@ -27,31 +36,92 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
  for path,h in hashes.items(): clean_path(path); _check_hash(h)
  for path in deleted: clean_path(path)
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
-  dup=_duplicate(c,project_id,event_id)
+  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
+  dup=None if dry_run else _duplicate(c,project_id,event_id)
   if dup: return dup
-  if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; pull and reconcile before saving")
-  old=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,base_revision)).fetchone()
-  manifest=json.loads(old[0]) if old else {}
-  for path in deleted: manifest.pop(path,None)
+  base,manifest,others=_merge_base(c,p,base_revision,merge,'pull and reconcile before saving')
+  manifest=dict(manifest); conflicts=[]; merged=[]; touched=set(files)|set(hashes)|set(deleted)
+  for path in deleted:
+   if path in others and path in manifest: conflicts.append(_conflict(path,'changed by others since your base; deleting it would drop their change',base,manifest))
+   else: manifest.pop(path,None)
   sizes=_sizes(c,hashes.values())
   absent=[path for path,h in hashes.items() if h not in sizes]
   if absent: raise ValueError('Blobs not uploaded yet: '+', '.join(sorted(absent)[:20]))
   total+=sum(sizes[h] for h in set(hashes.values()))
   if not unlimited and total>MAX_CHECKPOINT: raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
-  manifest.update(hashes)
+  for path,h in hashes.items():
+   if path not in others or h==manifest.get(path): manifest[path]=h
+   elif h!=base.get(path): conflicts.append(_conflict(path,'changed by others since your base, and a file sent by hash (binary or stored in parts) is not merged',base,manifest))
+   # else: unchanged by this save, so the newer version stays
   while files:  # one file at a time: each base64 string is released as soon as it is stored
    path,encoded=files.popitem(); data=base64.b64decode(encoded,validate=True); del encoded
-   h=hashlib.sha256(data).hexdigest(); c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time())); manifest[path]=h; del data
+   h=hashlib.sha256(data).hexdigest()
+   if path in others and h!=manifest.get(path):
+    if h==base.get(path): continue   # this save did not change it: the newer version stays
+    text,why=_merged(c,path,base,manifest,data)
+    if why: conflicts.append(_conflict(path,why,base,manifest)); continue
+    data=text.encode('utf-8'); h=hashlib.sha256(data).hexdigest(); merged.append(path)
+   if not dry_run: c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(h,data,time.time()))
+   manifest[path]=h; del data
+  info=_merge_info(p,base_revision,others,touched,merged)
+  if conflicts:
+   if dry_run: return {'dry_run':True,'would_merge':False,'conflicts':conflicts,**info}
+   raise _merge_refused(p['revision'],base_revision,conflicts)
   _check_manifest(manifest)
-  rev=base_revision+1; _commit(c,project_id,rev,metadata,manifest,auth)
- return {'revision':rev,'files':len(manifest)}
+  if dry_run: return {'dry_run':True,'would_be_revision':p['revision']+1,'files':len(manifest),**({'would_merge':True} if info else {}),**info}
+  if info: metadata=dict(metadata,merged_base=base_revision)
+  rev=p['revision']+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
+ return {'revision':rev,'files':len(manifest),**info,**({'warnings':warnings} if warnings else {})}
 def _duplicate(c,project_id,event_id):
  """The earlier answer when a checkpoint with this event_id was already saved (a client retrying after a lost reply), else None."""
  if event_id:
   for r in c.execute('SELECT revision,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 100',(project_id,)):
    if json.loads(r['metadata']).get('event_id')==event_id: return {'revision':r['revision'],'duplicate':True}
  return None
+def _merge_base(c,p,base_revision,merge,advice):
+ """(base manifest, current manifest, paths others changed since the base). The base is the latest revision, unless merge=true lets a save made
+ on an older revision merge onto it (the hub's merge_saves setting allows it, and the base was not pruned). Otherwise refused as before."""
+ project_id=p['id']; current=_manifest(c,project_id,p['revision'])
+ if p['revision']==base_revision: return current,current,set()
+ if not merge: raise ValueError(f"Conflict: server revision is {p['revision']}; {advice}")
+ if base_revision<0 or base_revision>p['revision']: raise ValueError(f"base_revision {base_revision} is not a revision of this project (latest is {p['revision']})")
+ if _teamwork(c)['merge_saves']=='never': raise ValueError(f"Conflict: server revision is {p['revision']}, and this hub does not merge saves made on an older revision (Settings, Teamwork); {advice}")
+ try: base=_manifest(c,project_id,base_revision)
+ except ValueError as e: raise ValueError(f"Conflict: server revision is {p['revision']}, and your base revision cannot be merged ({e}); {advice}") from None
+ return base,current,{path for path in set(base)|set(current) if base.get(path)!=current.get(path)}
+def _conflict(path,reason,base,current,edit=None):
+ out=dict(path=path,reason=reason,current_hash=current.get(path),base_hash=base.get(path))
+ if edit is not None: out['edit']=edit
+ return out
+def _merge_info(p,base_revision,others,touched,merged):
+ """What a merged save adds to its answer: the revisions it was merged over, the files others changed that it left alone, and the files merged."""
+ if p['revision']==base_revision: return {}
+ return dict(merged_over=list(range(base_revision+1,p['revision']+1))[-500:],others_changed=sorted(others-set(touched)),merged=sorted(merged))
+def _merge_refused(current,base_revision,conflicts):
+ """Nothing saved: the conflicts, each with the file's current hash, so the caller reads just those files again and redoes their changes."""
+ listed='; '.join(f"{x['path']}{' (edit '+str(x['edit'])+')' if 'edit' in x else ''}: {x['reason']} (now {x['current_hash'] or 'deleted'})" for x in conflicts[:20])
+ more=f'; and {len(conflicts)-20} more' if len(conflicts)>20 else ''
+ return Refused(f'Conflict: nothing saved. {len(conflicts)} file(s) could not be merged onto revision {current} (your base was {base_revision}): {listed}{more}. '
+  f'Read those files again at revision {current}, redo just their changes and save with base_revision {current}; the other files merged cleanly.',
+  dict(conflicts=conflicts,current_revision=current,base_revision=base_revision))
+def _stored_text(c,h):
+ """A stored file's text ('' when absent), or None when it is binary or stored in parts."""
+ if not h: return ''
+ row=c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
+ if not row or b'\x00' in bytes(row[0]): return None
+ try: return bytes(row[0]).decode('utf-8')
+ except UnicodeDecodeError: return None
+def _merged(c,path,base,current,new):
+ """Merge one file both sides changed: (text, '') or (None, why not). `new` is this save's text (str) or bytes."""
+ if path in base and path not in current: return None,'deleted by others since your base'
+ if isinstance(new,bytes):
+  try: new=None if b'\x00' in new else new.decode('utf-8')
+  except UnicodeDecodeError: new=None
+ old,cur=_stored_text(c,base.get(path)),_stored_text(c,current.get(path))
+ if None in (new,old,cur): return None,'changed by others since your base, and binary files (or files stored in parts) are not merged'
+ text,clash=merge3(old,cur,new)
+ if clash: return None,'changed by others since your base on the same lines ('+', '.join(f'after line {a-1}' if b<a else f'line {a}' if a==b else f'lines {a}-{b}' for a,b in clash[:10])+' of your base)'
+ return text,''
 def _check_manifest(manifest):
  """Refuse a file list the sync clients cannot write back: paths that differ only in case, a file that is also a directory, too many files."""
  names=set()
@@ -61,17 +131,25 @@ def _check_manifest(manifest):
  for path in names:
   if any('/'.join(path.split('/')[:i]) in names for i in range(1,len(path.split('/')))): raise ValueError('A file cannot also be a directory')
  if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')
-def _commit(c,project_id,rev,metadata,manifest,auth=''):
+def _commit(c,project_id,rev,metadata,manifest,auth='',holder=None):
  """Write one checkpoint row inside the caller's transaction. `auth` is the key that was authenticated (set by the server, never by the caller):
- its device name is recorded next to the free-text `device` the client reported, so history shows who really wrote a revision."""
+ its device name is recorded next to the free-text `device` the client reported, so history shows who really wrote a revision.
+ `holder` (hubstore/holders.py) is who saved, with their agent session. Every way of saving comes through here, so the teamwork save checks run
+ first (a check may refuse the save) and the after-save hooks run in the same transaction (hubstore/save_hooks.py). Returns the checks' warnings."""
  if auth:
-  r=c.execute('SELECT label FROM tokens WHERE id=?',(auth,)).fetchone()
-  metadata=dict(metadata,auth=r[0] if r else ('web' if auth=='web' else 'unknown key'))
+  metadata=dict(metadata,auth=_key_label(c,auth))   # the key's name; another person's key also names them (hubstore/holders.py)
+ if holder is None: holder=_holder(auth,c=c)
+ if holder.get('session'): metadata=dict(metadata,session=holder['session'])
+ old=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,rev-1)).fetchone()
+ old=json.loads(old[0]) if old else {}
+ warnings=run_checks(c,project_id,old,manifest,holder,_teamwork(c))
  now=time.time()
  c.execute('INSERT INTO checkpoints VALUES(?,?,?,?,?)',(project_id,rev,now,json.dumps(metadata),json.dumps(manifest)))
  c.execute('UPDATE projects SET revision=?,updated=? WHERE id=?',(rev,now,project_id))
  _index_files(c,project_id,rev,manifest)
  for (home,) in c.execute('SELECT device FROM homes WHERE project=?',(project_id,)).fetchall(): _queue(c,project_id,home,'sync','',rev,'checkpoint',auth)  # home devices apply the update themselves (held when the deploy setting says so)
+ run_after(c,project_id,rev,old,manifest,holder)
+ return warnings
 def diff_revisions(project_id: str,a: int,b: int | None=None,path: str='',context: int=3):
  """Compare two revisions of a project (b defaults to the latest; a=0 is the empty project). Returns the paths added, removed and changed going from a to b.
  Pass `path` to also get a unified text diff of that one file."""
@@ -100,21 +178,22 @@ def _file_diff(c,path,old,new,a,b,context):
  lines=difflib.unified_diff(sides[0].splitlines(),sides[1].splitlines(),f'{path} (revision {a})',f'{path} (revision {b})',n=max(0,min(int(context),20)),lineterm='')
  text='\n'.join(lines); out['truncated']=len(text)>MAX_DIFF_TEXT; out['diff']=text[:MAX_DIFF_TEXT]
  return out
-def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',auth: str=''):
+def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',session: str='',auth: str=''):
  """Bring back the files of an earlier revision by saving them as a NEW checkpoint on top of the latest one. Nothing is deleted: the revisions in between
- stay in the history, so a restore can itself be undone. base_revision must be the current revision (get it first); a stale one is rejected as a conflict."""
+ stay in the history, so a restore can itself be undone. base_revision must be the current revision (get it first); a stale one is rejected as a conflict.
+ session: your agent session id (the one you give agent_status), recorded with the save."""
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if any(not isinstance(v,str) or len(v)>200000 for v in (summary,model,device)): raise ValueError('Invalid checkpoint text')
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
+  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
   if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; pull and reconcile before saving")
   manifest=_manifest(c,project_id,revision)
   if revision==base_revision or manifest==_manifest(c,project_id,base_revision): return {'revision':base_revision,'unchanged':True,'files':len(manifest)}
   old=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(project_id,revision)).fetchone()
   old=json.loads(old[0]) if old else {}
   metadata=dict(summary=summary.strip() or f'Restored the files of revision {revision}',prompt=old.get('prompt',''),next_steps=old.get('next_steps',''),model=model,device=device,event_id='',restored_from=revision)
-  rev=base_revision+1; _commit(c,project_id,rev,metadata,manifest,auth)
- return {'revision':rev,'restored_from':revision,'files':len(manifest)}
+  rev=base_revision+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
+ return {'revision':rev,'restored_from':revision,'files':len(manifest),**({'warnings':warnings} if warnings else {})}
 def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_run: bool=True,weekly: bool=False):
  """Admin: thin out a project's old history. The newest keep_last revisions (at least 1, always including the current one) and anything saved in the last
  keep_days days are kept in full. Older revisions are reduced to a one-line digest (summary, model, device, date): their file lists and full notes are
@@ -161,7 +240,7 @@ def project_delete(project_id: str,confirm: str=''):
   c.execute('BEGIN IMMEDIATE'); project(c,project_id); hashes=set()
   for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
   c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
-  for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
+  for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','file_versions','locks','scratch','project_members'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
   c.execute('DELETE FROM search_files WHERE project=?',(project_id,))
   c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
   c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record

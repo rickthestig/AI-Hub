@@ -41,3 +41,21 @@ def _device(c,device_id):
 def _label(c,author):
  r=c.execute('SELECT label FROM tokens WHERE id=?',(author,)).fetchone()
  return r[0] if r else author
+# Teamwork lookups (docs/design-teamwork.md) that modules above hubstore/teamwork.py and hubstore/users.py need: the saved teamwork settings, whether
+# the hub is in multi-user mode, and the person behind a key ('' for the owner: the portal, the hub itself and every key with no person).
+def _teamwork_meta(c):
+ r=c.execute("SELECT value FROM meta WHERE key='teamwork'").fetchone()
+ try: saved=json.loads(r[0]) if r else {}
+ except ValueError: saved={}
+ return saved if isinstance(saved,dict) else {}
+def _multi_user(c): return _teamwork_meta(c).get('mode')=='multi'
+def _key_person(c,key):
+ if not key or key=='web': return ''
+ r=c.execute('SELECT user FROM token_users WHERE token=?',(key,)).fetchone()
+ return r[0] if r else ''
+def _foreign_work(c,writer,target):
+ """Multi-user hubs: is this work another person's save sending something to a computer that is not theirs (such as the owner's deploy server)?
+ It then waits for the owner's approval unless the teamwork setting people_deploys is rule (default approve, hubstore/teamwork.py)."""
+ if not writer or writer=='web' or not _multi_user(c): return False
+ who=_key_person(c,writer)
+ return bool(who) and _key_person(c,target)!=who and _teamwork_meta(c).get('people_deploys','approve')!='rule'

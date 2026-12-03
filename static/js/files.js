@@ -58,6 +58,9 @@ async function renderPreview(box,file,words=[]){
 function fileMeta(file){return[file.size==null?'':fmtBytes(file.size),'revision '+file.revision,file.parts?'stored in parts':''].filter(Boolean).join(' · ')}
 async function loadFileSizes(){
   const id=current.id,rev=current.selected_revision;
+  if(typeof locksRender==='function')locksRender();   // lock badges and the Settings tab's Locks panel (static/js/locks.js, hub 1.30.0)
+  if(typeof scratchRender==='function')scratchRender();   // the Settings tab's agent scratchpad (static/js/scratchpad.js, hub 1.31.0)
+  if(typeof peopleMembersRender==='function')peopleMembersRender();   // the Settings tab's Members on a multi-user hub (static/js/people.js, hub 1.32.0)
   try{
     const r=await api('file_sizes',{project_id:id,revision:rev});
     if(!current||current.id!==id||current.selected_revision!==rev)return;
@@ -69,7 +72,7 @@ async function loadFileSizes(){
 function resetFilePane(hasFiles){
   paneFile=null;fileInfo={sizes:{},parts:new Set()};
   $('file-pane').hidden=!hasFiles;$('file-pane-name').textContent='No file selected';$('file-pane-meta').textContent='';
-  $('file-pane-download').hidden=true;$('file-pane-expand').hidden=true;
+  $('file-pane-download').hidden=true;$('file-pane-expand').hidden=true;if($('file-pane-history'))$('file-pane-history').hidden=true;
   $('file-pane-body')._seq=($('file-pane-body')._seq||0)+1;
   $('file-pane-body').replaceChildren(el('p','Select a file to preview it here.','muted preview-hint'));
 }
@@ -81,11 +84,11 @@ async function selectFile(path,button){
   if(narrowFiles())return openFileDialog(file);
   paneFile=file;
   $('file-pane-name').textContent=path;$('file-pane-meta').textContent=fileMeta(file);
-  const d=$('file-pane-download');d.href='api/blob/'+file.hash;d.download=path.split('/').pop();d.hidden=false;$('file-pane-expand').hidden=false;
+  const d=$('file-pane-download');d.href='api/blob/'+file.hash;d.download=path.split('/').pop();d.hidden=false;$('file-pane-expand').hidden=false;if($('file-pane-history'))$('file-pane-history').hidden=false;
   await renderPreview($('file-pane-body'),file);
 }
 async function openFileDialog(file,words=[],fromSearch=false){
-  $('file-title').textContent=file.path;$('file-meta').textContent=fileMeta(file);
+  dialogFile=file;$('file-title').textContent=file.path;$('file-meta').textContent=fileMeta(file);
   const d=$('download-file');d.href='api/blob/'+file.hash;d.download=file.path.split('/').pop();
   const open=$('file-open-project');open.hidden=!fromSearch;open.onclick=run(async()=>{shut($('file-dialog'));await openProject(file.project_id,file.revision);showPane('files')});
   openDialog($('file-dialog'));
@@ -93,8 +96,55 @@ async function openFileDialog(file,words=[],fromSearch=false){
 }
 $('file-pane-expand').onclick=run(()=>paneFile&&openFileDialog(paneFile));
 $('close-file').onclick=()=>shut($('file-dialog'));
+/* ---- A file's history (hub 1.29.0): the revisions that changed it (file_history), who saved each, and a View button that previews that version.
+   The History buttons are made here, next to Download, so both portal pages get them without new markup. ---- */
+let dialogFile=null;
+function fileHistoryButton(anchor,id,box,get){
+  if(!anchor||$(id))return null;
+  const b=el('button','History','sm');b.id=id;b.type='button';
+  anchor.before(b);
+  b.onclick=run(()=>{const f=get();if(f)return showFileHistory($(box),f)});
+  return b;
+}
+function fileHistoryLine(v){
+  const op=v.op==='add'?'added':v.op==='delete'?'deleted':'changed';
+  return[`Revision ${v.revision}`,op,new Date(v.created*1000).toLocaleString(),v.by,v.session?'session '+v.session:'',v.pruned?'history thinned':''].filter(Boolean).join(' · ');
+}
+async function showFileHistory(box,file){
+  const seq=(box._seq=(box._seq||0)+1);
+  box.replaceChildren(...skelRows(3));
+  let h;
+  try{h=await api('file_history',{project_id:file.project_id,path:file.path,limit:50})}catch{h=null}
+  if(box._seq!==seq)return;
+  const head=el('div',undefined,'actions start'),back=el('button','Back to the file','sm'),list=el('button','Back to history','sm');
+  back.type=list.type='button';list.hidden=true;head.append(back,list);
+  back.onclick=run(()=>renderPreview(box,file));
+  if(!h){box.replaceChildren(head,el('p','This hub keeps no file history.','muted small-note'));return}
+  const rows=el('div',undefined,'rows file-history'),version=el('div',undefined,'preview-box');version.hidden=true;
+  list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=true};
+  for(const v of h.versions){
+    const row=el('div',undefined,'token-row');const text=el('div');
+    text.append(el('p',fileHistoryLine(v)));if(v.summary)text.append(el('p',v.summary,'muted small-note'));
+    row.append(text);
+    if(v.op!=='delete'&&!v.pruned){
+      const view=el('button','View','sm');view.type='button';
+      view.onclick=run(async()=>{rows.hidden=true;list.hidden=false;version.hidden=false;await renderPreview(version,{...file,revision:v.revision,hash:v.hash,size:v.size,parts:false})});
+      row.append(view);
+    }
+    rows.append(row);
+  }
+  if(!h.versions.length)rows.append(el('p','No recorded changes to this file yet.','muted small-note'));
+  box.replaceChildren(head,...(h.complete?[]:[el('p','Older history is still being filled in.','muted small-note')]),rows,version);
+}
+fileHistoryButton($('file-pane-download'),'file-pane-history','file-pane-body',()=>paneFile);
+fileHistoryButton($('download-file'),'file-dialog-history','file-dialog-body',()=>dialogFile);
+// File and section locks (static/js/locks.js), the agent scratchpad (static/js/scratchpad.js) and people (static/js/people.js), loaded from here so the
+// portal pages need no change.
+{const s=document.createElement('script');s.src=new URL('locks.js',document.currentScript.src).href;document.head.append(s)}
+{const s=document.createElement('script');s.src=new URL('scratchpad.js',document.currentScript.src).href;document.head.append(s)}
+{const s=document.createElement('script');s.src=new URL('people.js',document.currentScript.src).href;document.head.append(s)}
 function downloadBundle(){if(!deviceBundle)return;const bytes=Uint8Array.from(atob(deviceBundle.zip_base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=el('a');a.href=url;a.download=deviceBundle.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 $('download-bundle').onclick=downloadBundle;
-$('token-form').onsubmit=run(async()=>{const button=$('token-form').querySelector('button');button.disabled=true;try{const t=await api('create_device_bundle',{label:$('device-name').value});deviceBundle=t;$('token-value').value=t.token;$('new-token').hidden=false;downloadBundle();await connections();notice('Device created. Your ZIP contains the client, instructions, and key. If the download did not start, use Download device ZIP again.')}finally{button.disabled=false}});
+$('token-form').onsubmit=run(async()=>{const button=$('token-form').querySelector('button');button.disabled=true;try{const t=await api('create_device_bundle',{label:$('device-name').value,user:($('device-person')||{}).value||''});deviceBundle=t;$('token-value').value=t.token;$('new-token').hidden=false;downloadBundle();await connections();notice('Device created. Your ZIP contains the client, instructions, and key. If the download did not start, use Download device ZIP again.')}finally{button.disabled=false}});
 $('copy-token').onclick=run(async()=>{await navigator.clipboard.writeText($('token-value').value);notice('Token copied.')});
 $('copy-resume').onclick=run(async()=>{await navigator.clipboard.writeText(resumeText());notice('Resume prompt copied.')});

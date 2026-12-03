@@ -2,10 +2,12 @@
 
 A rule belongs to a computer (its pc-… id), one key (its id) or an app by name (label:<name>, so it outlives the app being approved again).
 A key follows its own rule first, then its computer's or its app name's. Without any rule anyone may send, as before. The portal may always send.
-Checked when work is sent to a named receiver, and again when a receiver lists or takes work sent to anyone. New table only, so a rollback is safe."""
+Checked when work is sent to a named receiver, and again when a receiver lists or takes work sent to anyone. New table only, so a rollback is safe.
+On a multi-user hub (docs/design-teamwork.md, subtask 4) work also goes only between one person's own keys, whatever the rules say."""
 import json, time
 from hubstore.db import connect
 from hubstore.formats import _pc
+from hubstore.lookups import _key_person, _multi_user
 from hubstore.policy import Forbidden
 
 INBOX_MODES=('anyone','own','listed')
@@ -46,13 +48,23 @@ def _sender_ok(c,rule,sender,own_ids):
  allowed={a.casefold() for a in rule[1]}
  return sender.casefold() in allowed or bool(pc and pc in allowed) or bool(label and label.casefold() in allowed)
 def _inbox_allows(c,key_id,sender):
- """May `sender` hand work to the receiving key `key_id`? Its own rule first, then its computer's, then its app name's."""
+ """May `sender` hand work to the receiving key `key_id`? On a multi-user hub only one person's own keys (the portal and keys with no person are
+ the owner's). Then its own rule first, its computer's, then its app name's."""
+ if _multi_user(c) and _key_person(c,key_id)!=_key_person(c,sender): return False
  if not c.execute('SELECT 1 FROM inbox_rules LIMIT 1').fetchone(): return True   # no rules at all: the common case costs one lookup
  label,pc=_key(c,key_id)
  rule=_rule(c,(key_id,pc,'label:'+label.casefold() if key_id.startswith('oc_') and label else ''))
  return _sender_ok(c,rule,sender,{key_id,pc}-{''})
+def _same_person(c,target,sender):
+ """Multi-user hubs: work goes only to the sender's own person's keys (the owner's: the portal, the owner's keys and connected apps)."""
+ who=_key_person(c,sender)
+ if target.startswith('pc-'):
+  return any(_key_person(c,r[0])==who for r in c.execute("SELECT id FROM tokens WHERE fingerprint IS NOT NULL AND 'pc-'||substr(fingerprint,1,12)=?",(target,)))
+ if target.startswith('label:'): return who==''
+ return _key_person(c,target)==who
 def _inbox_check(c,target,sender):
  """Raise Forbidden when work from `sender` may not go to `target` (a key id, pc-… id or label:<app name>; empty means anyone, checked on receipt)."""
+ if target and _multi_user(c) and not _same_person(c,target,sender): raise Forbidden("That receiver is someone else's: on a multi-user hub work goes only to your own computers and apps")
  if not target or not c.execute('SELECT 1 FROM inbox_rules LIMIT 1').fetchone(): return
  if target.startswith('pc-'): ok=_sender_ok(c,_rule(c,(target,)),sender,{target})
  elif target.startswith('label:'): ok=_sender_ok(c,_rule(c,(target,)),sender,set())

@@ -50,3 +50,15 @@ def alert_hub(line):
  if not isinstance(line,str) or not notify_wanted('alerts'): return
  cleared=line.startswith('Resolved: ')
  notify_event('alerts','Hub alert cleared' if cleared else 'Hub alert',line[len('Resolved: '):] if cleared else line)
+def alert_lock_refused(c,project_id,path,holder_label):
+ """A save was refused because it touched someone else's lock: called inside the save's transaction (hubstore/locks.py), with its connection."""
+ if not notify_wanted('lock_refused'): return
+ try: notify_event('lock_refused',f'Save refused: {_nt_project(c,project_id)}',f'A save to {_nt_project(c,project_id)} was refused: {path} is locked by {holder_label}.')
+ except Exception: pass
+def alert_lock_broken(project_id,path,holder_label):
+ """The owner broke a lock (hubstore/locks.py)."""
+ if not notify_wanted('lock_broken'): return
+ try:
+  with connect() as c: name=_nt_project(c,project_id)
+  notify_event('lock_broken',f'Lock broken: {name}',f'The lock {holder_label} held on {path} in {name} was broken.')
+ except Exception: pass

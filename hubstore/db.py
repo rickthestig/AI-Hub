@@ -60,3 +60,41 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS client_modes(device TEXT PRIMARY KEY,handoffs TEXT NOT NULL,launch TEXT NOT NULL,updated REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS project_limits(project TEXT PRIMARY KEY,no_file_limit REAL NOT NULL);
  ''')
+ # Teamwork (docs/design-teamwork.md). file_versions: one row per file a revision changed (op add, change or delete; hash '' when deleted), with
+ # the key and agent session that saved it. Written by a save hook (hubstore/file_versions.py), backfilled from saved manifests for older saves.
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS file_versions(project TEXT NOT NULL,path TEXT NOT NULL,revision INTEGER NOT NULL,hash TEXT NOT NULL,size INTEGER,op TEXT NOT NULL,key TEXT NOT NULL,session TEXT NOT NULL,created REAL NOT NULL,PRIMARY KEY(project,path,revision));
+ CREATE INDEX IF NOT EXISTS file_versions_revision ON file_versions(project,revision);
+ ''')
+ # locks (subtask 2, hubstore/locks.py): a whole file, a folder (path ends with /) or a section of a file (start_line to end_line, 1-based), held
+ # by a key and its agent session until `expires`. Sections follow their text as others save (anchor_revision, anchor_hash). state: active,
+ # released, expired, broken or lost (a save removed every line of the section); `told` marks a lost or broken lock its holder has heard about.
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS locks(id TEXT PRIMARY KEY,project TEXT NOT NULL,path TEXT NOT NULL,kind TEXT NOT NULL,start_line INTEGER,end_line INTEGER,heading TEXT NOT NULL DEFAULT '',
+  anchor_revision INTEGER,anchor_hash TEXT NOT NULL DEFAULT '',key TEXT NOT NULL DEFAULT '',key_label TEXT NOT NULL DEFAULT '',session TEXT NOT NULL DEFAULT '',agent TEXT NOT NULL DEFAULT '',
+  user TEXT,note TEXT NOT NULL DEFAULT '',minutes INTEGER NOT NULL,acquired REAL NOT NULL,expires REAL NOT NULL,renewed REAL,state TEXT NOT NULL DEFAULT 'active',ended REAL,
+  ended_by TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '',told INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS locks_by_state ON locks(project,state,path);
+ ''')
+ # scratch (subtask 3, hubstore/scratch.py): the agent scratchpad, a short-lived message board per project (not project files). kind: intent,
+ # note, question, answer or done; paths is a JSON list of {path, start_line?, end_line?, heading?} in the numbering of anchor_revision (moved
+ # with their text as others save). An intent is open until closed (closed_by: save, done, agent stopped, expired or owner); a question until
+ # answered. `told` marks a closed intent or answered question its author has heard about.
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS scratch(id TEXT PRIMARY KEY,project TEXT NOT NULL,kind TEXT NOT NULL,reply_to TEXT NOT NULL DEFAULT '',key TEXT NOT NULL DEFAULT '',
+  key_label TEXT NOT NULL DEFAULT '',session TEXT NOT NULL DEFAULT '',agent TEXT NOT NULL DEFAULT '',user TEXT,paths TEXT NOT NULL DEFAULT '[]',base_revision INTEGER,
+  anchor_revision INTEGER,text TEXT NOT NULL,close_on_save INTEGER NOT NULL DEFAULT 1,minutes INTEGER,created REAL NOT NULL,expires REAL,closed REAL,
+  closed_by TEXT NOT NULL DEFAULT '',close_note TEXT NOT NULL DEFAULT '',told INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS scratch_by_created ON scratch(project,created);
+ CREATE INDEX IF NOT EXISTS scratch_open ON scratch(project,kind,closed);
+ ''')
+ # People (subtask 4, hubstore/users.py): the hub's other people (the owner has no row: a key with no token_users row is the owner's), which
+ # person each key belongs to (token_users; 'req:<id>' rows hold the person chosen when a device sign-in was approved, until its key exists),
+ # and project members with their role. Kept when the hub goes back to single-user mode, so switching to multi-user again restores them.
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,disabled REAL,created REAL NOT NULL,note TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS token_users(token TEXT PRIMARY KEY,user TEXT NOT NULL,set_at REAL NOT NULL);
+ CREATE INDEX IF NOT EXISTS token_users_user ON token_users(user);
+ CREATE TABLE IF NOT EXISTS project_members(project TEXT NOT NULL,user TEXT NOT NULL,role TEXT NOT NULL,added REAL NOT NULL,PRIMARY KEY(project,user));
+ CREATE INDEX IF NOT EXISTS project_members_user ON project_members(user);
+ ''')

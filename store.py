@@ -10,10 +10,10 @@ import types
 
 # Loaded by name so no module object lands here: hubstore.alerts must not hide the alerts() function.
 MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
-    'settings', 'db', 'formats', 'lookups', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'projects', 'redact', 'deploys', 'tasks', 'revisions',
-    'textpatch', 'patches', 'chunks', 'memory', 'access', 'backups', 'offsite_targets', 'offsite', 'offsite_pull', 'alerts', 'status', 'modes', 'tokens', 'activity', 'computers', 'agent_status',
+    'settings', 'db', 'formats', 'lookups', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'projects', 'redact', 'deploys', 'tasks', 'holders', 'save_hooks', 'teamwork', 'revisions',
+    'textpatch', 'patches', 'chunks', 'file_versions', 'memory', 'users', 'access', 'backups', 'offsite_targets', 'offsite', 'offsite_pull', 'alerts', 'status', 'modes', 'tokens', 'activity', 'computers', 'agent_status',
     'handoffs', 'prompt_handoffs', 'task_routing', 'task_inbox', 'routines', 'skill_tags', 'skills', 'briefing', 'skill_subs',
-    'project_state', 'webpush', 'notify', 'notify_send', 'notify_events'))
+    'project_state', 'webpush', 'notify', 'notify_send', 'notify_events', 'locks', 'scratch'))
 
 for _module in MODULES:
     for _name, _value in vars(_module).items():

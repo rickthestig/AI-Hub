@@ -15,12 +15,13 @@ function signinChoices(d,code){
   for(const [value,text] of [['write','Write: sync projects (recommended)'],['read-only','Read-only'],['publish','Publish: also skills and hub-wide memories']]){const o=el('option',text);o.value=value;mode.append(o)}
   const nameLabel=el('label','Key name'),modeLabel=el('label','Permissions');nameLabel.append(name);modeLabel.append(mode);
   const approve=el('button','Approve this computer','primary'),deny=el('button','Deny','danger-ghost');deny.type='button';
+  const whose=typeof peoplePicker==='function'?peoplePicker('signin-person'):null;   // a multi-user hub asks whose key it is (static/js/people.js)
   form.onsubmit=busyHandler(approve,async()=>{
-    const r=await api('device_code_approve',{user_code:code,name:name.value,mode:mode.value});
+    const r=await api('device_code_approve',{user_code:code,name:name.value,mode:mode.value,user:whose?whose.querySelector('select').value:''});
     notice(`Approved ${r.name}. The computer picks up its key within a few seconds.`);signinReset();await connections();
   });
   deny.onclick=busyHandler(deny,async()=>{await api('device_code_deny',{user_code:code});notice('Denied. That computer stops waiting.');signinReset();await signinWaiting()});
-  buttons.append(approve,deny);form.append(nameLabel,modeLabel,buttons);
+  buttons.append(approve,deny);form.append(nameLabel,modeLabel);if(whose)form.append(whose);form.append(buttons);
   return form;
 }
 function signinReset(){$('signin-code').value='';$('signin-check').replaceChildren();$('signin-check').hidden=true}

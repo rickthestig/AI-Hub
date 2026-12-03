@@ -27,7 +27,7 @@ from hubweb.uploads import blob_get, blob_put
 from hubweb.app_icons import ICONS, app_icon
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.28.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.32.1'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -49,7 +49,7 @@ def _rpc_args(op,args,device):
  """The arguments a call really runs with: the hub, not the caller, names the acting device and the writer."""
  if op in DEVICE: args=dict(args,device_id=device)
  if op=='task_create': args=dict(args,created_by=device or 'web')
- if op in ('checkpoint','patch_files','restore_revision'): args=dict(args,auth=device or 'web')  # the writer is the authenticated key, whatever the caller sent
+ if op in ('checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author) is the authenticated key, whatever the caller sent
  if op=='memory_save': args=dict(args,author=device or 'web')
  if op in ('project_state_configure','project_notes_merge'): args=dict(args,by=device or 'web')
  return args
@@ -87,7 +87,7 @@ async def rpc(request):
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
   return JSONResponse(await run_in_threadpool(_rpc_call,op,_rpc_args(op,args,device),device,admin,choices))
  except store.Forbidden as e: return JSONResponse({'error':str(e)},status_code=403)
- except (ValueError,TypeError,KeyError,AttributeError) as e: return JSONResponse({'error':str(e)},status_code=409 if str(e).startswith('Conflict:') else 400)
+ except (ValueError,TypeError,KeyError,AttributeError) as e: return JSONResponse({'error':str(e),**({'details':e.details} if getattr(e,'details',None) else {})},status_code=409 if str(e).startswith(('Conflict:','Locked:')) else 400)   # details: a merge's conflicts or the locks in the way (hubstore/save_hooks.Refused)
  except sqlite3.OperationalError: return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
 
 async def plugin(request): return FileResponse('client/opencode-plugin.js')

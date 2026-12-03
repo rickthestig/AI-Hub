@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-labelledby="t d">
 <title id="t">How AI Workspace Hub fits together</title>
-<desc id="d">Your computers run the aihub.py client and their AI agents. They talk to the hub through its gateway: pull, push, sync, handoffs and MCP tools. Inside Docker Compose, an nginx gateway sits in front of the hub app, which serves the portal, the API and MCP, and keeps everything in SQLite with verified backups. Your browser opens the portal, and apps such as Claude connect to MCP over OAuth.</desc>
+<desc id="d">Your computers run the aihub.py client and their AI agents. They talk to the hub through its gateway: pull, push, sync, handoffs and MCP tools. Inside Docker Compose, an nginx gateway sits in front of the hub app, which serves the portal, the API and MCP, and keeps everything in SQLite with verified backups. Your browser opens the portal, and apps such as Claude connect to MCP over OAuth. On a hub for more than one person, teammates' computers use keys you make for them, and each key reaches only that person's projects.</desc>
 <style>
 .bg{fill:#0e1014}.card{fill:#171b21;stroke:#363e4a;stroke-width:1.2}.zone{fill:#121519;stroke:#a7e8c3;stroke-width:1.2;stroke-dasharray:5 5}
 .inner{fill:#1d222a;stroke:#363e4a;stroke-width:1.2}.chip{fill:#252b35}.achip{fill:#a7e8c3;fill-opacity:.14;stroke:#a7e8c3;stroke-opacity:.45}
@@ -19,7 +19,7 @@
 <rect class="bg" width="1200" height="600" rx="18"/>
 
 <!-- computers -->
-<text class="t m h" x="40" y="56">YOUR COMPUTERS</text>
+<text class="t m h" x="40" y="56">COMPUTERS, YOURS AND YOUR TEAM'S</text>
 <g>
 <rect class="card" x="40" y="74" width="300" height="128" rx="13"/>
 <text class="t n" x="60" y="104">Laptop</text>
@@ -38,7 +38,7 @@
 <rect class="chip" x="60" y="414" width="64" height="26" rx="13"/><text class="t c" x="92" y="431" text-anchor="middle">Codex</text>
 <rect class="chip" x="132" y="414" width="128" height="26" rx="13"/><text class="t c" x="196" y="431" text-anchor="middle">unattended runs</text>
 <text class="t m c mono" x="60" y="474">aihub.py agent</text>
-<text class="t m s" x="40" y="528">Each computer has its own key, bound to it.</text>
+<text class="t m s" x="40" y="528">Each computer has its own key, yours or a teammate's.</text>
 <text class="t m s" x="40" y="548">Pull, push, sync and handoffs go through the gateway.</text>
 <text class="t m s" x="40" y="568">Agents use the hub's MCP tools via aihub.py mcp.</text>
 </g>

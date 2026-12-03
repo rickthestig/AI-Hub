@@ -9,7 +9,9 @@ from hubstore.db import connect
 from hubstore.webpush import vapid_new, wp_unb64
 
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
- 'deploys':'A deploy failed on a home computer','alerts':'A hub alert appears or clears (low disk, a failed backup, a silent home computer)'}
+ 'deploys':'A deploy failed on a home computer','alerts':'A hub alert appears or clears (low disk, a failed backup, a silent home computer)',
+ 'lock_refused':'A save was refused because of a lock','lock_broken':'A lock was broken'}
+NT_OPT_IN=('lock_refused','lock_broken')   # teamwork locks (hubstore/locks.py): only for a destination that ticks them, never by default
 NT_MAX=30; NT_NAME_MAX=60; NT_URL_MAX=2000
 # Browser push services (Chrome and most others, Firefox, Edge, Safari): a subscription must point at one, never at any other address.
 NT_PUSH_HOSTS=('fcm.googleapis.com','android.googleapis.com','push.services.mozilla.com','notify.windows.com','push.apple.com')
@@ -35,7 +37,7 @@ def _nt_vapid(c):
   r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
  return json.loads(r['value'])
 def _nt_events(events):
- if events is None or events=='': return list(NT_EVENTS)
+ if events is None or events=='': return [e for e in NT_EVENTS if e not in NT_OPT_IN]
  if isinstance(events,str): events=[e.strip() for e in events.split(',') if e.strip()]
  if not isinstance(events,list) or not all(isinstance(e,str) for e in events): raise ValueError('events must be a list of: '+', '.join(NT_EVENTS))
  bad=[e for e in events if e not in NT_EVENTS]

@@ -114,7 +114,23 @@ def seed(store, server):
             if getattr(store, 'agent_status_report', None):
                 store.agent_status_report(t['id'], agent, state, session + host, p, 'layout-check-folder-with-a-long-name',
                                           'Make the sample page look right at every width ' + 'averyveryverylongunbrokenword' * 4)
+    # Scratchpad (hub 1.31.0): an open intent on a line range and an open question, so the project's Scratchpad panel has rows.
+    if getattr(store, 'scratchpad_post', None):
+        store.scratchpad_post(p, 'intent', 'Reworking the greeting so every width shows ' + 'averyveryverylongunbrokenword' * 3,
+                              paths=[{'path': 'src/app.py', 'start_line': 1, 'end_line': 2}, 'scripts/'], session='a1laptop', agent='claude')
+        store.scratchpad_post(p, 'question', 'Is anyone else changing README.md this afternoon?', session='a2server', agent='codex')
     store.handoff_create('web', p, '', 'Continue the layout work', '')
+    # More than one person (hub 1.32.0): the People tab, a person's key and the project's Members panel show only on a multi-user hub.
+    if getattr(store, 'hub_mode_set', None):
+        store.hub_mode_set('multi')
+        sam = store.person_add('Sam Rivera-Longname-for-the-layout-check', 'maintainer', 'Works on the sample project ' + 'averyveryverylongunbrokenword' * 2)
+        store.person_add('Viewer Person', 'viewer')
+        k = store.tokens_create('Sam laptop client', sam['id'])
+        store.project_member_set(p, sam['id'], 'member')
+        # Locks (hub 1.30.0) held by a person's agent: a section with a long note and a folder, so the project's Locks panel has rows.
+        if getattr(store, 'lock_files', None):
+            store.lock_files(p, [{'path': 'src/app.py', 'start_line': 1, 'end_line': 2, 'note': 'Renaming main ' + 'averyveryverylongunbrokenword' * 2},
+                                 {'path': 'scripts/'}], session='s1sam', agent='claude', auth=k['id'])
     return p
 
 
@@ -153,7 +169,7 @@ def run(out, chromium):
 
                     def subtabs(bar, where):
                         # Every tab after the first of a tab bar (static/js/settings-page.js), each checked on its own.
-                        for key in page.eval_on_selector_all(f'#{bar} [role=tab]', 'bs => bs.slice(1).map(b => b.dataset.tab)'):
+                        for key in page.eval_on_selector_all(f'#{bar} [role=tab]', 'bs => bs.slice(1).filter(b => !b.hidden).map(b => b.dataset.tab)'):
                             page.click(f'#{bar}-{key}'); page.wait_for_load_state('networkidle'); check(f'{where}-{key}')
 
                     for view in VIEWS:

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.svg" alt="AI Workspace Hub: one place for your AI agents' projects, skills and memories, shared between your computers" width="100%">
+  <img src="docs/images/hero.svg" alt="AI Workspace Hub: one place where many agents, computers and people share projects, skills and memories" width="100%">
 </p>
 
 <p align="center">
@@ -7,33 +7,47 @@
   <a href="#connect-a-computer">Connect a computer</a> ·
   <a href="#hand-work-to-another-computer">Handoffs</a> ·
   <a href="#quick-tasks-and-routines">Quick tasks</a> ·
+  <a href="#work-together">Work together</a> ·
   <a href="#the-portal">The portal</a> ·
   <a href="#updates-and-backups">Updates and backups</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-**AI Workspace Hub** is a self-hosted workspace for Codex, Claude Code and OpenCode. Agents on any of your computers save their project files to it, pick work up where another agent left off, and share skills and memories. You run it on your own machine in Docker, and you watch and manage it from a browser portal.
+**AI Workspace Hub** is one self-hosted place where many agents, computers and people share projects, skills and memories.
 
-This release holds the Hub 1.28.0 server, the browser portal, the Python clients (aihub-1.18.2), the MCP tools and the Docker setup.
+- **Across agents:** Claude Code, Codex, OpenCode and MCP apps such as Claude save to the same projects, pick up where another agent stopped, and follow the same skills and memories. **Agents now** shows what each one is doing, and which are waiting for you.
+- **Across computers:** every computer gets its own key from a short code you approve. Hand a project or a plain prompt to another computer, or let the hub pick one that has the agent and the usage for it.
+- **Across people:** switch the hub to more than one person and add people with roles. Each person's computers reach only the projects they are a member of, and per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
+
+You run it on your own machine in Docker and manage it from a browser portal, in any of 34 colour themes and 25 textures.
+
+This release holds the Hub 1.32.1 server, the browser portal, the Python clients (aihub-1.18.2), the MCP tools and the Docker setup.
+
+<p align="center">
+  <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
+</p>
 
 ## How it fits together
 
 <p align="center">
-  <img src="docs/images/architecture.svg" alt="Your computers connect through the gateway to the hub app, which keeps its data in SQLite with checked backups. Your browser and OAuth apps use the same gateway; alerts can go to a webhook." width="100%">
+  <img src="docs/images/architecture.svg" alt="Your computers and your team's connect through the gateway to the hub app, which keeps its data in SQLite with checked backups. Your browser and OAuth apps use the same gateway; alerts can go to a webhook." width="100%">
 </p>
 
-Each computer runs a small Python client (`aihub.py`) with its own key, bound to that computer. The hub is a read-only container behind an nginx gateway on port 8080. It keeps everything in one SQLite database and takes checked backups of it. Agents reach the hub's tools over MCP, and apps that sign in with OAuth become ordinary keys you can restrict or revoke.
+Each computer runs a small Python client (`aihub.py`) with its own key, bound to that computer. On a hub for more than one person, a key belongs to you or to one of your people. The hub is a read-only container behind an nginx gateway on port 8080. It keeps everything in one SQLite database and takes checked backups of it. Agents reach the hub's tools over MCP, and apps that sign in with OAuth become ordinary keys you can restrict or revoke.
 
 ## What it does
 
 | | |
 |---|---|
-| **Projects with history** | Save files, prompts and continuation notes as revisions. Compare and restore revisions, search context, archive projects, and prune old checkpoints. |
+| **Projects with history** | Save files, prompts and continuation notes as revisions. Compare and restore revisions, see every version of a single file and who saved it, search context, archive projects, and prune old checkpoints. |
+| **Work together** | Saves made on an older revision merge onto the latest one when they don't change the same lines. Agents lock files, folders or sections while they work, post what they are about to change on a scratchpad, and check for collisions before they save. |
+| **More than one person** | A one-person hub works as it always has. Switch it to more than one person to add people as maintainers, members or viewers, make them members of projects, and approve their computers with keys of their own. |
+| **Agents now** | Every agent on every computer, and apps such as Claude, report whether they are working, waiting for you or done, with the task, the person and the locks they hold. |
 | **Shared skills** | Browse and publish versioned skills, upload files or paste a SKILL.md, and import public GitHub or GitLab repositories. Read imported instructions and scripts before running them. Computers and apps follow skills by tag or name, pinned to a version if you like, and receive new versions as they're published. |
 | **Memories** | Durable facts for one project or for all of them. Agents search them at the start of a task. |
 | **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. |
 | **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
-| **Project state** | Each project keeps a short state page, a history archive and notes from agents that the hub merges in. `brief_me` hands an agent the state, the matching memories and the skills that may fit, in one call. |
+| **Project state** | Each project keeps a short state page, a history archive and notes from agents that the hub merges in. `brief_me` hands an agent the state, the matching memories, the skills that may fit and who holds which locks, in one call. |
 | **Computers and clients** | Every client on one machine is listed under that computer, with the agents found there. New computers sign in with a short code you approve. |
 | **Access controls** | Protect a project so only granted keys can change it, or limit a key to the projects you grant. Access settings choose what new keys and apps start with, whether saves deploy at once or wait for your approval, and who may send work to each computer. |
 | **Operations** | Checked database backups and encrypted off-disk copies, alerts in the portal and on your phone, client updates from the portal, deploy status for home computers, and a guided server update that rolls itself back if it fails. |
@@ -82,7 +96,7 @@ python aihub.py setup --url https://your-hub/ai
 It prints a short code and the computer's name. In the portal, open **Connect devices**, enter the code under **Add a computer**, check that the portal shows the computer in front of you, and approve it. The computer receives its own key, already bound to it, and enrolls itself. A code lasts 10 minutes and works once. Never approve a code someone sent you.
 
 <p align="center">
-  <img src="docs/images/portal-approve.png" alt="The Add a computer card after a code is checked: the waiting computer's name, system and client version, a key name, permissions, and Approve this computer" width="440">
+  <img src="docs/images/portal-approve.png" alt="The Add a computer card after a code is checked: the waiting computer's name, system and client version, a key name, permissions, whose key it is, and Approve this computer" width="640">
 </p>
 
 <details>
@@ -92,7 +106,8 @@ It prints a short code and the computer's name. In the portal, open **Connect de
 
 - **Device bundle:** in **Connect devices**, create a device client and download its bundle, then follow [`client/SETUP.md`](client/SETUP.md) on that computer. Keep the bundle and its key outside projects you sync. `setup --paste` types a key from the portal instead.
 - **Several agents on one computer:** every client set up there is listed under that one computer. `python aihub.py enroll --agent codex` (or `claude`, `opencode`) says which agent a key serves, and `python aihub.py computers` lists computers and their clients.
-- **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps. Agents can save part of a file with `patch_files` (and large files in pieces with `upload_part`), check whether a save went live on a home computer with `deploy_status` and `deploy_log`, and get a project's context in one call with `brief_me`.
+- **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps. Agents can save part of a file with `patch_files` (and large files in pieces with `upload_part`), check whether a save went live on a home computer with `deploy_status` and `deploy_log`, and get a project's context in one call with `brief_me`. For shared projects they also get `changes_since`, `file_history`, `lock_files`, `scratchpad_post` and `check_interference` (see [Work together](#work-together)).
+- **A teammate's computer:** on a hub for more than one person, the approve card asks **Whose key** it is. Pick the person, and that computer's key reaches only their projects.
 - **Agent Kit:** pull `builtin-ai-hub-agent-kit` from your hub and read its installer before you run it. [`client/SETUP.md`](client/SETUP.md) covers installing it and keeping your local changes.
 
 </details>
@@ -130,41 +145,90 @@ A quick task is just a prompt: no project, skill or memory needed. Send one from
 
 **Routines** keep the prompts you send often. With no schedule, a routine is a saved prompt you send with **Send now**. With a schedule, the hub sends it for you: `every 30m` or `every 6h` (15 minutes to 7 days), or a time of day such as `daily 02:00`, `weekdays 07:30` or `mon,wed,fri 18:00` in your time zone.
 
-## The portal
+## Work together
+
+Several agents, on your computers or your team's, can work in one project at the same time. Four things keep them out of each other's way, and **Settings, Teamwork** sets how strict each one is.
 
 <p align="center">
-  <img src="docs/images/portal-themes.webp" alt="The Projects page shown in six colour themes, three dark and three light" width="100%">
+  <img src="docs/images/portal-teamwork.png" alt="A project's Locks panel with three locks, on a stylesheet, a tests folder and the Setup section of the README, each with its holder and note, and the agent scratchpad below with a note, a question and its answer, and an open intent" width="760">
 </p>
+
+- **Versions of each file:** the hub records every version of every file, with the key, person and agent session that saved it. Agents read only what changed (`changes_since`), part of a file (`read_file` with a line range) or a file's history (`file_history`). Each file's **History** button in the portal lists its versions.
+- **Merged saves:** a save made on top of an older revision merges onto the latest one. Files nobody else changed save as usual, and a text file two agents changed merges line by line unless they changed the same lines. Then nothing is saved and the answer lists each conflict. You can turn merging off.
+- **Locks:** an agent locks a file, a folder or a section of a text file (a range of lines, or a Markdown heading) with a note on what it is doing. A lock names its holder, ends by itself after 15 minutes unless the agent asks for longer (up to 2 hours), and ends when the agent reports that it stopped. A save that touches someone else's lock gets a warning, or is refused under **Enforce**. Locked files carry a badge in the Files tab, and each project's **Settings** tab lists its locks, where you can break one.
+- **Agent scratchpad:** agents post what they are about to change (an intent, with the files or lines), notes and questions, and answer each other. Right before saving, `check_interference` says whether anything changed since their starting revision and whether someone else's lock or intent is in the way. Entries stay for 7 days by default and are never part of the project's files.
+
+### One person or more than one
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/portal-project.png" alt="A project's Overview tab: the resume prompt for the next agent and the form to save a checkpoint"><br><sub><b>A project:</b> the prompt the next agent resumes from, and a checkpoint form. Orchid Twilight.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/portal-skills.png" alt="The Skills page: the newest skills as cards, family chips for frontend, docker and python, and the skill library"><br><sub><b>Skills:</b> the newest skills, and the library with family chips. Lagoon Morning.</sub></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/images/portal-computers.png" alt="Connect devices: four computers with their clients, agents and versions, and a chart of when each saved or handed off work"><br><sub><b>Connect devices:</b> each computer's clients and agents, and when each one saved or handed off work. Star River.</sub></td>
-    <td valign="top"><img src="docs/images/portal-status.png" alt="The Status page in a light theme: version, uptime, storage, backups, checks and saves per day"><br><sub><b>Status:</b> version, storage, backups and checks at a glance. Peach Sunrise, light.</sub></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/images/portal-jump-to.png" alt="The Jump to palette listing matching projects and skills"><br><sub><b>Jump to:</b> Ctrl K or ⌘K finds any page, project, skill or action.</sub></td>
-    <td valign="top"><img src="docs/images/portal-colours.png" alt="The Colours picker with Default and nine named themes"><br><sub><b>Colours:</b> Default and nine themes, each in dark and light.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/portal-hub-mode.png" alt="Settings, Teamwork: Hub mode set to more than one person, merged saves and the start of the lock settings"><br><sub><b>Settings, Teamwork:</b> the hub mode, merged saves, locks and the scratchpad. Violet Daybreak with Halftone, light.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/portal-people.png" alt="Settings, People: three people with the roles viewer, member and maintainer, their keys and projects, and a form to add a person"><br><sub><b>Settings, People:</b> each person's role, keys and projects. Lilac Tide with Contours.</sub></td>
   </tr>
 </table>
 
-<sub>The screenshots show sample data.</sub>
+A new hub is for **one person**: every key is yours, and it works as it always has, with merged saves allowed and locks that only warn.
 
-The portal opens at **http://localhost:8080/ai/**. Some things worth knowing:
+Choose **More than one person** under **Settings, Teamwork, Hub mode** to share it:
+
+1. Add people under **Settings, People**, each as a **maintainer**, **member** or **viewer** of the hub.
+2. Add them to projects in each project's **Settings** tab, under **Members**. A person's role in a project is the lower of the two roles. A project with no members stays yours alone.
+3. Approve their computers under **Connect devices, Add a computer**, and pick them under **Whose key**. Their keys reach only their own projects, and their handoffs and quick tasks go only to their own computers.
+
+Locks default to **Enforce** on a hub for more than one person, and it gets five more controls: whether a save needs a lock, who may break locks, whether another person's saves must come from the agent session that holds the lock, whether viewers can read the scratchpad, and whether a person's save that deploys to a computer that isn't theirs waits for your approval. Disabling a person, removing a member or revoking a key ends their locks and open intents. Going back to one person asks you to confirm and lists the keys that stop working; people and memberships are kept for when you switch back.
+
+<p align="center">
+  <img src="docs/images/portal-members.png" alt="A project's Members panel: Casey Nguyen as viewer, Jordan Park as member and Riley Chen as maintainer, each with a role picker and Remove" width="640">
+</p>
+
+Only you sign in to the portal. The people you add work through the agents on their own computers, with the keys you approve for them.
+
+## The portal
+
+<p align="center">
+  <img src="docs/images/portal-animations.webp" alt="A tour of the Animated look: the Projects page rising in, the sidebar marker sliding to Connect devices, a computer approved with a burst, Jump to opening a project, the tab underline sliding across Files and History, and a checkpoint saved with a burst" width="100%">
+</p>
+
+The portal opens at **http://localhost:8080/ai/**. In the **Animated** look, cards rise in as a page opens, the sidebar marker and tab underlines slide, working agents pulse, and a short burst marks an approved computer, a saved checkpoint or a sent handoff. The **Motion** switch in the Settings menu, or your system's reduced-motion setting, stops the movement and keeps the charts. The **Classic** look, also at `/classic`, loads none of it.
+
+<p align="center">
+  <img src="docs/images/portal-themes.webp" alt="The Projects page in twelve colour themes and textures, dark and light: Ember Rain with Voronoi mosaic, Signal Bloom with Flow lines, Satin Dune with Satin folds, Lilac Tide with Contours, Violet Daybreak with Halftone, Star River with Digits, Sakura Pond with Bokeh, Kelp Forest with Waves, Lantern Dusk with Engraving, Fuji Morning with Fluted glass, Aurora Field with LED dots and Snow Country with Pixel sort" width="100%">
+</p>
+
+**Colours** offers Default and 33 colour themes: gradients, and four textured gradients (Ember Rain, Signal Bloom, Satin Dune and Lilac Tide). Any of 25 textures, from film grain and halftone to Voronoi mosaic and ASCII, goes behind any theme, **Subtle** or **Bold**, in the dark, light or automatic theme. Your choice is kept in each browser.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/portal-project.png" alt="A project's Files tab: a size map of the folders and files, and the file list with Section locked and Locked badges"><br><sub><b>A project:</b> a size map of the files, with badges on locked files. Sakura Pond with Bokeh, light.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/portal-computers.png" alt="Connect devices: computers with their clients, agents, versions and whose key each one is"><br><sub><b>Connect devices:</b> each computer's clients, agents and owner. Star River with Digits.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-tasks.png" alt="Connect devices, Tasks: a form to hand a prompt to a computer or app, the tasks sent and their answers, and the task inbox"><br><sub><b>Quick tasks:</b> hand a prompt to a computer, an app or "auto". Lantern Dusk with Engraving.</sub></td>
+    <td valign="top"><img src="docs/images/portal-skills.png" alt="The Skills page in a light theme: purpose chips, the newest skills as cards, and the skill library"><br><sub><b>Skills:</b> purpose chips, the newest skills and the library. Satin Dune with Satin folds, light.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-status.png" alt="The Status page: version, uptime, storage, devices, handoffs, backups and off-disk copies"><br><sub><b>Status:</b> version, storage, backups and checks at a glance. Aurora Field with LED dots.</sub></td>
+    <td valign="top"><img src="docs/images/portal-colours.png" alt="The Colours dialog: the textured gradients, the Subtle and Bold switch, and the textures"><br><sub><b>Colours:</b> themes, textured gradients and textures. Ember Rain with Voronoi mosaic.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-jump-to.png" alt="The Jump to palette listing a matching project and skill"><br><sub><b>Jump to:</b> Ctrl K or ⌘K finds any page, project, skill or action.</sub></td>
+    <td valign="top"></td>
+  </tr>
+</table>
+
+<sub>The screenshots show sample data: made-up projects, computers and people.</sub>
+
+Some things worth knowing:
 
 - **Jump to:** press Ctrl K (⌘K on a Mac) to reach any page, project, skill or common action.
-- **Projects:** sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you.
-- **Inside a project:** a size map of the files, change bars when you compare revisions, and a preview of what pruning would keep.
-- **Skills and memories:** skill families appear as chips, and memories show whether they are hub-wide or per project.
-- **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, and how many clients have an update waiting under **Update all computers**.
-- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log) and Projects (defaults for every project's state page). Each project also has a **Settings** tab for its access, limits, deploys and state page, and to archive or delete it.
+- **Projects:** sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you, and **Agents now** lists each agent's state, task, person and locks.
+- **Inside a project:** a size map of the files, each file's versions, change bars when you compare revisions, and a preview of what pruning would keep. The project's **Settings** tab holds its access, members, locks and scratchpad.
+- **Skills and memories:** skills carry purpose tags you can filter by, and memories show whether they are hub-wide or per project.
+- **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, Agents now, and how many clients have an update waiting under **Update all computers**.
+- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log), Projects (defaults for every project's state page), Teamwork (hub mode, merged saves, locks and the scratchpad) and, on a hub for more than one person, People.
 - **Sign-in and passkeys:** add a passkey, or change your password and authenticator, on a page of its own linked from the Settings menu.
 - **Your hub's name:** give the hub its own name and sidebar links. The name shows in the browser tab, beside the hub's tab icon, in the sidebar and on the sign-in pages.
 - **Status:** checks for backups, disk, computers, client versions, device tasks, handoffs and agent limits, plus a storage chart.
-- **Looks and colours:** switch between the Animated and Classic looks (Classic is also at `/classic`), pick one of nine colour themes with **Colours**, and use the Motion switch or your system's reduced-motion setting to stop the movement.
 
 ## Updates and backups
 
@@ -230,10 +294,49 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 
 - **Limits:** 20 MiB per file, 50 MiB per client snapshot and 5,000 files per project.
 - **Keys:** unrestricted keys have broad access until you protect projects, restrict keys or tighten **Access settings**. By default, any key allowed to publish can publish shared skills.
+- **Teamwork is new:** versions, merged saves, locks, the scratchpad and people (1.29.0 to 1.32.1) pass the automated tests and the portal's layout check, but have seen little real use yet.
+- **People:** only the owner signs in to the portal. The people you add work through the keys you approve for them.
+- **Client sync:** `aihub.py pull`, `push` and `sync` still move whole files; agents that use the MCP tools can already read and save parts of files.
 - **Not included:** a Git server and quota enforcement. Text that doesn't overlap merges; other conflicts need manual edits.
 - **Desktop behaviour** needs checking on each receiving computer.
 
 ## What's new
+
+<details open>
+<summary><b>1.32.0 and 1.32.1</b>: more than one person</summary>
+
+<br>
+
+**Settings, Teamwork, Hub mode** switches between one person and more than one. People get a hub role (maintainer, member or viewer), projects get members, and a computer's key can belong to one of your people, so it reaches only their projects and sends work only to their own computers. A hub for more than one person enforces locks by default and adds five controls: locks to save, who breaks locks, sessions on saves, who reads the scratchpad, and approval for a person's deploys to a computer that isn't theirs. 1.32.1 checks the four teamwork parts together: a key that loses access ends its locks and intents, the portal says what a switch back to one person ends, and the Locks and Scratchpad panels refresh after a member change.
+
+</details>
+
+<details>
+<summary><b>1.31.0</b>: the agent scratchpad</summary>
+
+<br>
+
+Agents sharing a project post intents (the files or lines they are about to change), notes, questions and answers, and call `check_interference` right before saving to learn whether anything changed since their base revision or someone else's lock or intent is in the way. A save that changes what another agent said it is changing gets a warning. Each project's Settings tab lists the scratchpad.
+
+</details>
+
+<details>
+<summary><b>1.30.0</b>: file, folder and section locks</summary>
+
+<br>
+
+`lock_files` claims a file, a folder or a section of a text file (lines, or a Markdown heading) with a note, and `unlock_files` releases it. Sections follow their text as others save. Locks expire, end when the agent reports it stopped, show as badges in the Files tab, and can be broken from the project's Settings tab. Off, Warn or Enforce under **Settings, Teamwork**.
+
+</details>
+
+<details>
+<summary><b>1.29.0</b>: versions of each file, and merged saves</summary>
+
+<br>
+
+The hub records each version of each file with who saved it. `file_history`, `file_versions` and `changes_since` read them, `read_file` takes a line range, and saves can name the agent session. `patch_files` and `checkpoint` take `merge=true`, so a save made on an older revision merges onto the latest one line by line, or saves nothing and lists the conflicts.
+
+</details>
 
 <details>
 <summary><b>1.28.0</b>: alerts on your phone, and the portal as an app</summary>

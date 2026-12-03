@@ -3,7 +3,7 @@ import json, secrets, time
 from hubstore.db import connect
 from hubstore.deploys import _forget, _record
 from hubstore.inbox import _inbox_check
-from hubstore.lookups import _device, _label, _restricted, project
+from hubstore.lookups import _device, _foreign_work, _label, _restricted, project
 from hubstore.policy import _held
 from hubstore.redact import redact
 from hubstore.settings import CLAIM_TTL, NAME_RE, TASK_KINDS
@@ -15,7 +15,7 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
  same device waits too (each save builds on the held one)."""
  find=lambda status: c.execute("SELECT id,revision FROM tasks WHERE project=? AND target=? AND kind=? AND name=? AND status=?",(project_id,target,kind,name,status)).fetchone()
  held=find('held')
- hold=bool(held) or (writer is not None and _held(c,project_id,writer))
+ hold=bool(held) or (writer is not None and (_held(c,project_id,writer) or _foreign_work(c,writer,target)))   # _foreign_work: another person's save, someone else's computer
  row=held or find('pending')
  if row:
   if hold and not held: c.execute("UPDATE tasks SET status='held' WHERE id=?",(row['id'],))

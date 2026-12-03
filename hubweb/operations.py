@@ -12,7 +12,11 @@ from hubweb.portal_look import OPS as LOOK_OPS
 OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.memory_search,store.memory_save,store.memory_delete,store.file_sizes,store.search_files,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,store.skill_tags_list,
  store.diff_revisions,store.restore_revision,store.project_stats,store.project_rule,store.handoffs_list,store.computers_list,store.blob_parts,
  store.patch_files,store.deploy_status,store.deploy_log,store.memory_find,store.brief_me,
- store.project_state,store.project_state_configure,store.project_notes_merge,store.memory_stale)}
+ store.project_state,store.project_state_configure,store.project_notes_merge,store.memory_stale,
+ store.file_history,store.file_versions,store.changes_since,store.teamwork_settings,   # per-file versions and partial sync (hubstore/file_versions.py), teamwork settings
+ store.lock_files,store.unlock_files,store.locks_list,   # file and section locks (hubstore/locks.py): the hub names the holder's key (server._rpc_args)
+ store.scratchpad_post,store.scratchpad_read,store.check_interference,   # the agent scratchpad and the interference check (hubstore/scratch.py), the same way
+ store.project_members,store.project_member_set,store.lock_break)}   # project members and breaking a lock: the portal, and maintainers' keys on a multi-user hub (hubstore/users.py)
 OPS['client_files']=client_files; OPS['client_latest']=client_latest
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
 DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_status_report,store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent,store.alerts_pending,
@@ -23,7 +27,8 @@ ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens
  store.prompt_handoffs_list,store.prompt_handoff_cancel,
  store.access_settings,store.access_settings_set,store.key_wake,store.deploy_rule_set,store.deploys_held,store.deploy_approve,store.deploy_reject,store.inbox_set,store.inbox_list,   # Access settings (hubstore/policy.py, inbox.py)
  store.routing_get,store.routing_set,store.routing_receiver_set,store.task_inbox_list,store.task_inbox_assign,store.task_inbox_route,   # Task inbox and routing (hubstore/task_inbox.py)
- store.skill_subscribe,store.skill_unsubscribe,store.skill_subscriptions,store.skill_subscriptions_setting,store.skill_usage,store.memory_review,store.memory_settings,store.project_state_defaults,store.project_state_defaults_get)}   # skill sync, living project state
+ store.skill_subscribe,store.skill_unsubscribe,store.skill_subscriptions,store.skill_subscriptions_setting,store.skill_usage,store.memory_review,store.memory_settings,store.project_state_defaults,store.project_state_defaults_get,
+ store.teamwork_settings_set,store.lock_break,store.scratchpad_close)}   # skill sync, living project state, teamwork settings (Settings, Teamwork), breaking a lock or closing an intent (audit-logged)
 # Portal reads that are not written to the admin audit log.
 UNAUDITED=('project_state_defaults_get','prompt_handoffs_list','prompt_handoff_read','routing_get','task_inbox_list','audit_list','usage_list','agent_status_list','tokens_list','access_list','backups_list','memory_catalog','connectors_list','portal_status','login_status','device_code_lookup','device_codes_waiting','portal_look','access_settings','deploys_held','inbox_list','skill_subscriptions','skill_usage')
 def handoff_send(project_id,to='',note='',agent=''):
@@ -58,6 +63,10 @@ UNAUDITED+=('notify_settings',)
 # Routines and saved prompts (hubstore/routines.py): the owner's alone, like the rest of the portal.
 ADMIN.update({f.__name__:f for f in (store.routines_list,store.routine_save,store.routine_delete,store.routine_run,store.routine_runs)})
 UNAUDITED+=('routines_list','routine_runs')
+# People on a multi-user hub (hubstore/users.py): the owner adds people and switches the mode; project members are also in OPS for maintainers'
+# keys, and in ADMIN so the portal's changes are audit-logged. hub_mode_set writes its own audit line (with the mode and how many keys it turned off).
+ADMIN.update({f.__name__:f for f in (store.people_list,store.person_add,store.person_set,store.hub_mode_set,store.project_member_set)})
+UNAUDITED+=('people_list','hub_mode_set')
 # Off-disk backup copies (hubstore/offsite.py): the owner sets them up; the one computer picked for them fetches each copy.
 ADMIN.update({f.__name__:f for f in (store.offsite_get,store.offsite_set,store.offsite_key,store.offsite_copy_now,store.offsite_drill)})
 DEVICE.update({f.__name__:f for f in (store.offsite_pending,store.offsite_received)})

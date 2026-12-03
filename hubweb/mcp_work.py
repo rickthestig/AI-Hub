@@ -9,17 +9,17 @@ from hubweb.clients import _noticed
 from hubweb.mcp_tools import _caller, _guarded, _run
 
 WAIT_MAX=45; WAIT_STEP=3
-def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict],prompt: str='',next_steps: str='',model: str='',device: str='',event_id: str='',dry_run: bool=False,ctx: Context=None):
+def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict],prompt: str='',next_steps: str='',model: str='',device: str='',event_id: str='',dry_run: bool=False,merge: bool=False,session: str='',ctx: Context=None):
  who=_caller(ctx)
  store.authorize(who,'patch_files',{'project_id':project_id,'edits':edits})
- out=store.patch_files(project_id,base_revision,summary,edits,prompt,next_steps,model,device,event_id,dry_run,auth=who)
+ out=store.patch_files(project_id,base_revision,summary,edits,prompt,next_steps,model,device,event_id,dry_run,merge,session,auth=who)
  if out.get('revision') and not out.get('duplicate'): store.state_after_save(project_id,out['revision'])   # living project state: merges pending notes when set to "on_save"
  return _noticed(out,who)
 patch_files.__doc__=store.patch_files.__doc__
-def upload_part(hash: str,part: int,parts: int,content_base64: str,ctx: Context=None):
+def upload_part(hash: str,part: int,parts: int,content_base64: str,session: str='',ctx: Context=None):
  who=_caller(ctx)
  store.authorize(who,'upload_part',{})
- return store.upload_part(who,hash,part,parts,content_base64)
+ return store.upload_part(who,hash,part,parts,content_base64,session)
 upload_part.__doc__=store.upload_part.__doc__
 async def deploy_status(project_id: str,revision: int | None=None,wait_seconds: float=0,ctx: Context=None):
  who=_caller(ctx)

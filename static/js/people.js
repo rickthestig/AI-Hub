@@ -1,0 +1,165 @@
+/* People (hub 1.32.0, docs/design-teamwork.md subtask 4): on a hub for more than one person, the owner adds people with a role (Settings,
+   People), makes keys for them (a person picker on device sign-in approval and on the key ZIP form), and says which projects each may use
+   (a Members panel in each project's Settings tab). On a one-person hub none of this shows. Loaded from files.js (the pages only gained the
+   user icon); files.js calls peopleMembersRender each time a project's files are drawn, and settings-page.js calls peopleLoad for the People tab.
+   Every top-level name here starts with people. Names and notes are the owner's text, shown only as text. */
+let peopleSeq=0,peopleMembersSeq=0,peopleCache=null;
+const peopleRoles=[['maintainer','Maintainer: changes their projects, manages their members'],['member','Member: reads and changes their projects'],['viewer','Viewer: reads their projects only']];
+const peopleRolesShort=[['maintainer','Maintainer'],['member','Member'],['viewer','Viewer']];   // on a row, where the long names crowd a phone
+function peopleSelect(id,opts,value){
+  const s=document.createElement('select');if(id)s.id=id;
+  for(const [val,text] of opts){const o=el('option',text);o.value=val;s.append(o)}
+  if(value!==undefined)s.value=value;
+  return s;
+}
+function peopleField(label,input){const l=el('label',label);l.append(input);return l}
+// The hub mode and the people on it, read once a minute at most (the pickers ask often).
+async function peopleList(fresh){
+  if(!fresh&&peopleCache&&Date.now()-peopleCache.at<60000)return peopleCache.r;
+  const r=await api('people_list').catch(()=>null);   // a hub before 1.32.0 has no people
+  peopleCache={at:Date.now(),r};
+  return r;
+}
+function peopleForget(){peopleCache=null}   // the hub mode or the people changed: the pickers read them again
+function peopleRefreshWork(){if(typeof locksRender==='function')locksRender();if(typeof scratchRender==='function')scratchRender()}   // a member change can end their locks and intents (hub 1.32.1)
+
+/* ---- Settings, People ---- */
+function peopleBuild(pane){
+  if($('settings-people'))return;
+  const p=el('article',undefined,'panel');p.id='settings-people';
+  p.append(el('h3','People'),el('p','Everyone besides you who works on this hub. A person\'s role here is the most they may do in any project; each project\'s Settings tab, Members, says which projects they use and with which role. People work through keys you make for them (Connections, Add a computer, which asks whose key it is); only you sign in to this portal.','muted small-note'));
+  const form=el('form');form.id='people-add-form';
+  const name=document.createElement('input');name.id='people-add-name';name.required=true;name.maxLength=80;name.autocomplete='off';name.placeholder='Sam Rivera';
+  const note=document.createElement('input');note.id='people-add-note';note.maxLength=300;note.autocomplete='off';note.placeholder='Optional';
+  const role=peopleSelect('people-add-role',peopleRoles,'member');
+  const add=el('button','Add person','primary');add.type='submit';
+  const pair=el('div',undefined,'field-pair');pair.append(peopleField('Name',name),peopleField('Role on this hub',role));
+  form.append(pair,peopleField('Note',note),add);
+  form.onsubmit=busyHandler(add,async()=>{
+    const r=await api('person_add',{name:name.value.trim(),role:role.value,note:note.value.trim()});
+    name.value='';note.value='';role.value='member';
+    peopleForget();
+    notice(`Added ${r.name}. Next: make a key for them (Connections, Add a computer) and add them to projects (each project's Settings tab, Members).`);
+    await peopleLoad(pane,true);
+  });
+  const list=el('div',undefined,'rows');list.id='people-list';
+  p.append(form,list);
+  pane.replaceChildren(p);
+}
+function peopleRow(u,pane){
+  const row=el('div',undefined,'token-row people-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
+  head.append(el('strong',u.name),' ',pill(u.role,'neutral'));
+  if(u.disabled)head.append(' ',pill('disabled','warn'));
+  const projects=u.projects.length?u.projects.map(m=>m.name+' ('+m.effective+(m.effective!==m.role?', set to '+m.role:'')+')').join(', '):'no projects yet';
+  info.append(head,el('small',[u.keys.length?u.keys.length+' key'+(u.keys.length===1?'':'s'):'no keys yet','projects: '+projects].join(' · '),'muted'));
+  if(u.note)info.append(el('small',u.note,'note'));
+  const actions=el('span',undefined,'row-actions'),more=el('span',undefined,'row-actions row-settings');
+  const role=peopleSelect('',peopleRolesShort,u.role);role.setAttribute('aria-label','Role of '+u.name);
+  role.onchange=run(async()=>{await api('person_set',{id:u.id,role:role.value});notice(`${u.name} is now a ${role.value} on this hub.`);await peopleLoad(pane,true)});
+  const off=el('button',u.disabled?'Enable':'Disable','sm'+(u.disabled?'':' danger-ghost'));off.type='button';
+  off.onclick=busyHandler(off,async()=>{
+    if(!u.disabled&&!confirm(`Disable ${u.name}? Their ${u.keys.length} key${u.keys.length===1?'':'s'} stop working at once, and their locks and intents end. Their projects and keys are kept, so you can enable them again.`))return;
+    await api('person_set',{id:u.id,disabled:!u.disabled});peopleForget();
+    notice(u.disabled?`${u.name} can work again.`:`${u.name} is disabled.`);await peopleLoad(pane,true);
+  });
+  actions.append(role,off);
+  for(const k of u.keys){
+    const b=el('button','Revoke '+k.label,'sm danger-ghost');b.type='button';
+    b.title=(k.read_only?'Read-only key · ':'')+(k.last_seen?'seen '+ago(k.last_seen):'never seen');
+    b.onclick=busyHandler(b,async()=>{if(!confirm(`Revoke ${u.name}'s key ${k.label}? It stops working at once, its locks and intents end, and it cannot be turned back on.`))return;await api('tokens_revoke',{id:k.id});notice('Key revoked.');await peopleLoad(pane,true)});
+    more.append(b);
+  }
+  row.append(icon('user','row-ico'),info,actions);
+  if(u.keys.length)row.append(more);
+  return row;
+}
+async function peopleLoad(pane,fresh){
+  pane=pane||$('settings-pane-people');if(!pane)return;
+  const seq=++peopleSeq,r=await peopleList(fresh!==false);
+  if(seq!==peopleSeq)return;
+  if(!r||r.mode!=='multi'){
+    const go=el('button','Settings, Teamwork','link-button');go.type='button';go.dataset.settingsLink='teamwork';
+    const p=el('p','','muted small-note');p.append('This is a one-person hub. To add people, switch the hub mode in ',go,'.');
+    pane.replaceChildren(p);return;
+  }
+  peopleBuild(pane);
+  const list=$('people-list'),rows=r.people.map(u=>peopleRow(u,pane));
+  if(!rows.length)rows.push(el('p','Nobody else yet. Add a person above.','muted small-note'));
+  list.replaceChildren(...rows);
+  fold(list,{keep:8,noun:'people',key:'people-list'});
+}
+
+/* ---- A project's Members (its Settings tab) ---- */
+function peopleMembersPanel(){
+  let p=$('project-members-panel');if(p)return p;
+  const home=$('pane-settings');if(!home)return null;
+  p=el('article',undefined,'panel');p.id='project-members-panel';p.hidden=true;
+  const note=el('p','','muted small-note');
+  const go=el('button','Settings, People','link-button');go.type='button';go.dataset.settingsLink='people';
+  note.append('Who besides you may use this project, and with which role. A project with no members is yours alone. Nobody gets more here than their role on the hub (',go,').');
+  const list=el('div',undefined,'rows');list.id='project-members-list';
+  const form=el('form');form.id='project-members-form';
+  const who=peopleSelect('project-members-who',[]),role=peopleSelect('project-members-role',peopleRoles,'member');
+  const add=el('button','Add to this project');add.type='submit';
+  const pair=el('div',undefined,'field-pair');pair.append(peopleField('Person',who),peopleField('Role in this project',role));
+  form.append(pair,add);
+  form.onsubmit=busyHandler(add,async()=>{
+    if(!who.value||!current)return;
+    await api('project_member_set',{project_id:current.id,user:who.value,role:role.value});
+    notice('Added to this project.');await peopleMembersRender();
+  });
+  p.append(el('h3','Members'),note,list,form);
+  const after=$('project-access-panel');if(after)after.after(p);else{const danger=$('project-danger');if(danger)danger.before(p);else home.append(p)}
+  return p;
+}
+function peopleMemberRow(m,project){
+  const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
+  head.append(el('strong',m.name),' ',pill(m.effective,'neutral'));
+  if(m.disabled)head.append(' ',pill('disabled','warn'));
+  info.append(head);
+  if(m.effective!==m.role)info.append(el('small',`Set to ${m.role} here, but a ${m.effective} on the hub, so a ${m.effective}.`,'muted'));
+  const role=peopleSelect('',peopleRolesShort,m.role);role.setAttribute('aria-label','Role of '+m.name+' in this project');
+  role.onchange=run(async()=>{await api('project_member_set',{project_id:project,user:m.user,role:role.value});notice(`${m.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
+  const rm=el('button','Remove','sm danger-ghost');rm.type='button';
+  rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove ${m.name} from this project? Their keys stop reaching it at once, and their locks and intents here end.`))return;await api('project_member_set',{project_id:project,user:m.user,role:''});notice('Removed.');await peopleMembersRender();peopleRefreshWork()});
+  const actions=el('span',undefined,'row-actions');actions.append(role,rm);
+  row.append(icon('user','row-ico'),info,actions);
+  return row;
+}
+async function peopleMembersRender(){
+  if(typeof current==='undefined'||!current)return;
+  const id=current.id,seq=++peopleMembersSeq,panel=peopleMembersPanel();if(!panel)return;
+  const r=await api('project_members',{project_id:id}).catch(()=>null);   // a hub before 1.32.0 has no members
+  if(seq!==peopleMembersSeq||!current||current.id!==id)return;
+  panel.hidden=!r||r.mode!=='multi';if(panel.hidden)return;
+  const list=$('project-members-list'),rows=r.members.map(m=>peopleMemberRow(m,id));
+  if(!rows.length)rows.push(el('p','No members: this project is yours alone.','muted small-note'));
+  list.replaceChildren(...rows);
+  const taken=new Set(r.members.map(m=>m.user)),free=r.people.filter(u=>!taken.has(u.id));
+  $('project-members-who').replaceChildren(...free.map(u=>new Option(u.name+' ('+u.role+' on the hub)',u.id)));
+  $('project-members-form').hidden=!free.length;
+}
+
+/* ---- Whose key: device sign-in approval and the key ZIP form ---- */
+// A select of the owner and every enabled person, shown only on a multi-user hub; its value goes to the hub as `user` ('' is the owner).
+function peoplePicker(id){
+  const label=el('label','Whose key'),pick=peopleSelect(id,[['','Mine (the owner)']]);
+  label.append(pick);label.hidden=true;
+  peoplePickerFill(label);
+  return label;
+}
+async function peoplePickerFill(label){
+  const pick=label.querySelector('select'),keep=pick.value,r=await peopleList(false);
+  const people=r&&r.mode==='multi'?r.people.filter(u=>!u.disabled):[];
+  pick.replaceChildren(new Option('Mine (the owner)',''),...people.map(u=>new Option(u.name+' ('+u.role+')',u.id)));
+  pick.value=[...pick.options].some(o=>o.value===keep)?keep:'';
+  label.hidden=!people.length;
+}
+function peopleKeyForm(){
+  const form=$('token-form');if(!form||$('device-person'))return;
+  const label=peoplePicker('device-person');
+  form.insertBefore(label,form.querySelector('button'));
+  form.addEventListener('focusin',()=>peoplePickerFill(label));   // the hub mode may have changed since the page loaded
+}
+peopleKeyForm();
+peopleMembersRender();   // a project opened before this script loaded

@@ -5,14 +5,17 @@ from hubstore.formats import _info, _pc
 from hubstore.lookups import _granted, _modes
 from hubstore.policy import _new_key, _paused, _policy, _signature_required
 from hubstore.settings import HASH_RE
+from hubstore.users import _end_work, _key_turned_away, _row as _person_row
 
 def _hash_token(token): return hashlib.sha256(token.encode()).hexdigest()
 def tokens_list():
  with connect() as c:
   homes={}; p=_policy(c); now=time.time()
   for r in c.execute('SELECT device,project FROM homes'): homes.setdefault(r['device'],[]).append(r['project'])
+  people={r['token']:(r['user'],r['name']) for r in c.execute('SELECT k.token,k.user,u.name FROM token_users k JOIN users u ON u.id=k.user')}   # another person's keys (hubstore/users.py)
   return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],read_only=bool(r['read_only']),can_publish=not bool(r['no_publish']),expires=r['expires'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[]),
-   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id'])),modes=_modes(c,r['id']),paused=_paused(p,r,now)) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
+   enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id'])),modes=_modes(c,r['id']),paused=_paused(p,r,now),
+   **(dict(user=people[r['id']][0],person=people[r['id']][1]) if r['id'] in people else {})) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
 def key_policy(id: str, read_only: bool, can_publish: bool, expires: float | None=None):
  if not isinstance(read_only,bool) or not isinstance(can_publish,bool): raise ValueError('Expected boolean permissions')
  if expires is not None and not 0<float(expires)<253402300800: raise ValueError('Invalid expiry')
@@ -21,17 +24,30 @@ def key_policy(id: str, read_only: bool, can_publish: bool, expires: float | Non
   else: rows=c.execute('UPDATE tokens SET read_only=?,no_publish=?,expires=? WHERE id=?',(read_only,not can_publish,expires,id)).rowcount
   if not rows: raise ValueError('Unknown key')
  return {'saved':True}
-def tokens_create(label):
+def _key_for_person(c,key_id,user):
+ """Tie a new key to another person (hubstore/users.py), inside the caller's transaction. No person ('') leaves it the owner's."""
+ if not user: return
+ if not isinstance(user,str): raise ValueError('user must be a person id')
+ r=_person_row(c,user)
+ if r['disabled']: raise ValueError(f"{r['name']} is disabled: enable them first (Settings, People)")
+ c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(key_id,user,time.time()))
+def tokens_create(label,user=''):
+ """Admin (portal): a new key named `label`. On a multi-user hub `user` makes it another person's (Settings, People); otherwise it is the owner's."""
  if not isinstance(label,str) or not label.strip() or len(label)>100: raise ValueError('Device name required')
  token='aih_'+secrets.token_urlsafe(40); id=secrets.token_hex(8)
- with connect() as c: c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(id,label,_hash_token(token),time.time())); _new_key(c,id)   # the owner's starting permissions (Access settings)
- return dict(id=id,token=token,label=label)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(id,label,_hash_token(token),time.time())); _new_key(c,id)   # the owner's starting permissions (Access settings)
+  _key_for_person(c,id,user)
+ return dict(id=id,token=token,label=label,**(dict(user=user) if user else {}))
 def tokens_revoke(id):
  with connect() as c: tokens_revoke_in(c,id)
  return {'revoked':True}
 def tokens_revoke_in(c,id):
- """Delete a key and everything that points at it, inside the caller's transaction."""
- c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running','held')",(id,))
+ """Delete a key and everything that points at it, inside the caller's transaction. Its locks and open intents end
+ (hubstore/users.py), since nobody could release them any more."""
+ _end_work(c,[id],'its key was revoked')
+ c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM token_users WHERE token=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running','held')",(id,))
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
@@ -43,6 +59,8 @@ def token_auth(token,fingerprint=''):
   r=c.execute('SELECT id,fingerprint,last_seen,created FROM tokens WHERE hash=? AND (expires IS NULL OR expires>?)',(_hash_token(token),now)).fetchone()
   if not r: return None,401,'Authentication required'
   if _paused(_policy(c),r,now): return None,401,'This key is paused because it was not used for a while: wake it in the portal (Connections)'
+  away=_key_turned_away(c,r['id'])   # another person's key: only on a multi-user hub, and only while they are enabled (hubstore/users.py)
+  if away: return None,403,away
   if r['id'].startswith('oc_'): pass  # OAuth connector (Claude Duet and similar): a cloud service with no computer to fingerprint; the Guard limits it to /mcp
   elif r['fingerprint']:
    if not secrets.compare_digest(fingerprint,r['fingerprint']): return None,403,'Device fingerprint mismatch: this key belongs to another computer'

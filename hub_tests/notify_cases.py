@@ -73,7 +73,7 @@ class NotifyStoreTests(unittest.TestCase):
    out=subprocess.run([sys.executable,'-c',code],cwd=ROOT,env=env,capture_output=True,text=True,timeout=120)
   self.assertEqual(out.returncode,0,out.stderr)
   enabled,targets,wanted,queued,key=json.loads(out.stdout.strip().splitlines()[-1])
-  self.assertEqual((enabled,targets,wanted,queued),(False,[],[False]*4,False))
+  self.assertEqual((enabled,targets,wanted,queued),(False,[],[False]*len(_nt.NT_EVENTS),False))
   self.assertNotEqual(key,store.notify_settings()['push_key'])   # every hub makes its own sender key: no copy shares one
   self.assertEqual(len(_wp.wp_unb64(key)),65)
 

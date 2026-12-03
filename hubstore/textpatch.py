@@ -1,6 +1,7 @@
 """Text edits to one file: exact replacements and unified diffs. Pure functions, no database; patch_files (hubstore/patches.py) uses them.
-Lines keep their own endings: untouched lines are never rewritten, and added lines take the file's usual ending (CRLF or LF)."""
-import re
+Lines keep their own endings: untouched lines are never rewritten, and added lines take the file's usual ending (CRLF or LF).
+merge3 merges two changes made to the same text line by line (patch_files and checkpoint with merge=true)."""
+import difflib, re
 
 HUNK=re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 class PatchError(ValueError): pass
@@ -98,3 +99,47 @@ def apply_diff(text,diff):
   elif tail[0]: lines[-1]=(body,end or nl)
   else: lines[-1]=(body,last_end)
  return ''.join(b+e for b,e in lines),n
+def _line_key(line): return line.rstrip('\r\n')
+def _hunks3(base,other):
+ """The changes that turn `base` into `other` (lists of lines with their endings): [(start, end, lines)] over base line indexes. Lines that
+ differ only in their ending count as equal."""
+ sm=difflib.SequenceMatcher(None,[_line_key(l) for l in base],[_line_key(l) for l in other],autojunk=False)
+ return [(i1,i2,other[j1:j2]) for tag,i1,i2,j1,j2 in sm.get_opcodes() if tag!='equal']
+def _touches(a,b):
+ """True when two changes touch the same base lines: their ranges overlap, an insertion falls strictly inside the other's range, or both insert
+ at the same place. Changes to neighbouring lines do not touch."""
+ (s1,e1),(s2,e2)=a[:2],b[:2]
+ if s1==e1 and s2==e2: return s1==s2
+ if s1==e1: return s2<s1<e2
+ if s2==e2: return s1<s2<e1
+ return s1<e2 and s2<e1
+def _same_change(a,b): return a[:2]==b[:2] and [_line_key(l) for l in a[2]]==[_line_key(l) for l in b[2]]
+def _ending(lines,want,have):
+ """Lines with their endings changed to `want` when their text used `have` (the last line keeps having none)."""
+ if want==have: return list(lines)
+ return [_line_key(l)+want if l!=_line_key(l) else l for l in lines]
+def merge3(base,ours,theirs):
+ """Merge two edits of the same text, line by line. `ours` and `theirs` each started from `base`. Returns (text, []) when the changes touch
+ different lines (both kept), or (None, conflicts) with each conflict as (first, last) base line numbers (1-based; last=first-1 for an insertion
+ after line first-1). Changes made the same way on both sides are not conflicts. Lines that differ only in their ending count as equal; the
+ result keeps `ours`' line ending style."""
+ if ours==theirs: return ours,[]
+ if base==ours: return theirs,[]
+ if base==theirs: return ours,[]
+ b=base.splitlines(keepends=True); o=ours.splitlines(keepends=True); t=theirs.splitlines(keepends=True)
+ nb,no,nt=newline(base),newline(ours),newline(theirs)
+ mine=[(s,e,l,'o') for s,e,l in _hunks3(b,o)]; other=[(s,e,l,'t') for s,e,l in _hunks3(b,t)]
+ conflicts=[]; keep=[]
+ for h in other:
+  clash=[m for m in mine if _touches(h,m)]
+  if not clash: keep.append(h); continue
+  if len(clash)==1 and _same_change(h,clash[0]): continue   # the same change on both sides
+  first=min([h[0]]+[m[0] for m in clash]); last=max([h[1]]+[m[1] for m in clash])
+  conflicts.append((first+1,last))
+ if conflicts: return None,sorted(set(conflicts))
+ out=[]; pos=0
+ for s,e,lines,side in sorted(mine+keep,key=lambda h:(h[0],h[1])):
+  out+=_ending(b[pos:s],no,nb); out+=lines if side=='o' else _ending(lines,no,nt); pos=max(pos,e)
+ out+=_ending(b[pos:],no,nb)
+ out=[l if l!=_line_key(l) or i==len(out)-1 else l+no for i,l in enumerate(out)]   # a line that is no longer last needs its line break
+ return ''.join(out),[]

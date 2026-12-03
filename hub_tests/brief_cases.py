@@ -62,7 +62,7 @@ class BriefMeTests(unittest.TestCase):
   def living(c,project_id,q,item_max): return [dict(title='Open work',text=f'Living state for {project_id}',ref='state',score=1,pinned=True)]
   try:
    store.register_source('living','Living project state',0.3,living,before='memories')
-   self.assertEqual([s['name'] for s in briefing.SOURCES],['state','living','memories','skills'])
+   self.assertEqual([s['name'] for s in briefing.SOURCES],['state','living','memories','teamwork','skills'])   # teamwork: the locks (hub 1.30.0)
    b=store.brief_me(self.p,'anything'); self.assertIn('## Living project state',b['brief']); self.assertIn(f'Living state for {self.p}',b['brief'])
    self.assertLess(b['brief'].index('## Project state'),b['brief'].index('## Living project state'))
    self.assertEqual(store.brief_me(self.p,'x',sources=['living'])['included'],{'living':1})

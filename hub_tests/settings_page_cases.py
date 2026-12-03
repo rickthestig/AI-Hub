@@ -40,7 +40,7 @@ class SettingsPageTests(unittest.TestCase):
 
  def test_the_script_builds_the_tabs_and_older_pieces_follow(self):
   js=read('static/js/settings-page.js')
-  for part in ("[['general','General'],['security','Security'],['projects','Projects']]","viewTabs('connections'","viewTabs('skills'",
+  for part in ("[['general','General'],['security','Security'],['projects','Projects'],['teamwork','Teamwork'],['people','People']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
                "['computers','Computers'],['add','Add a computer'],['apps','Apps'],['tasks','Tasks']","['library','Library'],['add','Add skills'],['sharing','Who gets which']",
                "access.id='security-access'","list.id='audit-list'","form.id='defaults-form'","api('project_state_defaults_get')","api('project_state_defaults',",
                'function revealIn(','function openHubSettings(',"$('settings-tab')"):

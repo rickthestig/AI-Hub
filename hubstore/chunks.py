@@ -5,6 +5,7 @@ by gc_blobs when abandoned) and become an ordinary stored file once the last one
 import base64, binascii, hashlib
 from hubstore.blobs import _check_hash, _sizes, put_blob
 from hubstore.db import connect
+from hubstore.holders import _holder_text
 from hubstore.parts import blob_part_put
 from hubstore.settings import MAX_FILE
 
@@ -14,12 +15,13 @@ def _drop(c,h):
 def _number(name,value):
  if isinstance(value,bool) or not isinstance(value,int): raise ValueError(f'{name} must be a whole number')
  return value
-def upload_part(device_id,hash: str,part: int,parts: int,content_base64: str):
+def upload_part(device_id,hash: str,part: int,parts: int,content_base64: str,session: str=''):
  """Upload one file in `parts` pieces (part = 0 … parts-1, any order, each up to 4 MiB of data as base64), for a file too large to put in a single
  checkpoint or patch_files call. `hash` is the SHA-256 (hex) of the WHOLE file. When the last part arrives the hub checks the whole file against
  the hash and keeps it (complete=true); then save it with patch_files ({"path": ..., "hash": ...}) or checkpoint (hashes). A part sent again
  replaces itself, so an interrupted upload just sends the missing parts. If the hub already has the file, the first call answers complete=true:
- nothing more to send. Up to 20 MiB per file."""
+ nothing more to send. Up to 20 MiB per file. session: your agent session id (the one you give agent_status); the save that uses the file records it."""
+ _holder_text('session',session)
  h=_check_hash(hash); part=_number('part',part); parts=_number('parts',parts)
  if not 1<=parts<=MAX_CHUNKS or not 0<=part<parts: raise ValueError(f'parts must be 1 to {MAX_CHUNKS} and part 0 to parts-1')
  with connect() as c:

@@ -46,6 +46,7 @@ async function connections(){
     b.onclick=run(async()=>{if(!confirm('Revoke access for '+t.label+'?'))return;await api('tokens_revoke',{id:t.id});await connections()});
     const info=el('span',undefined,'row-info');
     const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.enrolled?'enrolled':t.bound?'needs enrollment':'not bound',t.enrolled?'success':t.bound?'warn':'neutral'));
+    if(t.person){const who=pill(t.person+'\'s','neutral');who.title=t.person+'\'s key (Settings, People)';head.append(' ',who)}   // another person's key (hub 1.32.0)
     if(t.info.client_pin){const u=pill('pinned','neutral');u.title='This computer stays on '+t.info.client_pin+(latestClient?' (the hub carries '+latestClient+')':'')+'. On that computer: aihub.py update --unpin';head.append(' ',u)}
     else if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';

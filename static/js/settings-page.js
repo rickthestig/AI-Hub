@@ -1,4 +1,4 @@
-/* Settings pages and tabs (hub 1.27.0). The hub's own Settings page (General, Security, Projects), opened from Settings, then All settings,
+/* Settings pages and tabs (hub 1.27.0). The hub's own Settings page (General, Security, Projects, Teamwork, and People on a hub for more than one person), opened from Settings, then All settings,
    or from Jump to; a Settings tab on every project (static/index.html #pane-settings: access and limits, the state page settings, archive or
    delete); and tabs that split the crowded views, Connect devices (Computers, Add a computer, Apps, Tasks) and Skills (Library, Add skills,
    Who gets which). Every tab bar is built like the project tabs: a tablist, arrow keys, the sliding underline. Panels that other scripts add
@@ -21,7 +21,7 @@ function tabBar(id,label,tabs,onSelect){
     requestAnimationFrame(()=>bar.classList.add('ready'));
   };
   t.select=(key,focus)=>{
-    if(!buttons.some(b=>b.dataset.tab===key))key=tabs[0][0];
+    if(!buttons.some(b=>b.dataset.tab===key&&!b.hidden))key=tabs[0][0];
     const changed=key!==t.current;t.current=key;
     for(const b of buttons){
       const on=b.dataset.tab===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;
@@ -33,11 +33,17 @@ function tabBar(id,label,tabs,onSelect){
   buttons.forEach((b,i)=>{
     b.onclick=()=>t.select(b.dataset.tab);
     b.onkeydown=e=>{
+      const shown=buttons.filter(x=>!x.hidden),n=shown.length,k=shown.indexOf(b);   // a tab hidden with t.show is skipped
       let j=null;
-      if(e.key==='ArrowRight')j=(i+1)%buttons.length;else if(e.key==='ArrowLeft')j=(i-1+buttons.length)%buttons.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=buttons.length-1;
-      if(j!==null){e.preventDefault();t.select(buttons[j].dataset.tab,true)}
+      if(e.key==='ArrowRight')j=(k+1)%n;else if(e.key==='ArrowLeft')j=(k-1+n)%n;else if(e.key==='Home')j=0;else if(e.key==='End')j=n-1;
+      if(j!==null){e.preventDefault();t.select(shown[j].dataset.tab,true)}
     };
   });
+  // Show or hide one tab (Settings, People shows only on a multi-user hub); hiding the open tab opens the first.
+  t.show=(key,on)=>{
+    const b=buttons.find(x=>x.dataset.tab===key);if(!b||b.hidden===!on)return;
+    b.hidden=!on;if(!on&&t.current===key)t.select(tabs[0][0]);else t.move();
+  };
   tabBars.push(t);
   return t;
 }
@@ -129,7 +135,20 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills'],
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['security','Security'],['projects','Projects']];
+const SETTINGS_TABS=[['general','General'],['security','Security'],['projects','Projects'],['teamwork','Teamwork'],['people','People']];   // People: multi-user hubs only
+const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
+const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes through and says whose lock it touched'],['enforce','Enforce: the save is refused']];
+const TEAMWORK_LOCK_KEYS=['locks','lock_minutes','lock_max','release_on_stop'];
+const TEAMWORK_INTENT_SAVES=[['warn','Warn: the save goes through and says whose intent it changed'],['off','Off: no warning']];
+const TEAMWORK_SCRATCH_KEYS=['scratchpad','scratch_days','intent_minutes','intent_saves'];
+const TEAMWORK_MODES=[['single','One person: you and your agents'],['multi','More than one person: people, roles and project members']];
+// The multi-user settings (hub 1.32.0, docs/design-teamwork.md subtask 4): shown, and saved, only on a hub for more than one person.
+const TEAMWORK_MULTI=[
+  ['require_lock','Require a lock to save',[['off','Off: a save needs no lock'],['on','On: an agent saves a file only while it holds a lock on it']]],
+  ['lock_break_by','Who may break locks',[['owner','Only you, in this portal'],['maintainers','You, and each project\'s maintainers']]],
+  ['require_session','Require a session on saves',[['on','On: on other people\'s keys, a save counts as a lock\'s holder only with the same session'],['off','Off: a save from the same key counts, with or without a session']]],
+  ['scratch_read','Who can read the scratchpad',[['members','Every project member, viewers too'],['editors','Members and maintainers, not viewers']]],
+  ['people_deploys','When someone saves a project another person\'s computer deploys',[['approve','The deploy waits for your approval (Settings, Security)'],['rule','The deploy follows that computer\'s own deploy setting']]]];
 const DEFAULT_MERGE=[['off','Only when I press Merge'],['on_save','After every save'],['on_deploy','After a home computer deploys']];
 let settingsTabs=null;
 function settingsPanel(pane,id,title,text){
@@ -195,8 +214,118 @@ function settingsBuild(){
   open.onclick=run(async()=>{if(!pick.value)return;await openProject(pick.value);showPane('settings')});
   const line=el('div',undefined,'prune-row');const label=settingsField('Project',pick);const act=el('div',undefined,'actions');act.append(open);line.append(label,act);
   one.append(line);
+  // Teamwork (docs/design-teamwork.md): how agents, and later people, share a project. One panel per teamwork part; locks, the scratchpad and
+  // the hub mode add theirs here.
+  // Hub mode (hub 1.32.0): one person, or more than one with people, roles and project members.
+  const hm=settingsPanel('teamwork','settings-teamwork-hubmode','Hub mode','One person is the hub as it has always been: every key is yours. More than one person adds people with roles (Settings, People), project members (each project\'s Settings tab) and stricter teamwork settings. People work through keys you make for them; only you sign in to this portal.');
+  const hform=el('form');hform.id='teamwork-hub-form';
+  const hpick=document.createElement('select');hpick.id='teamwork-hub-mode';
+  for(const [val,t] of TEAMWORK_MODES){const o=el('option',t);o.value=val;hpick.append(o)}
+  const hsave=el('button','Save','primary');hsave.type='submit';
+  const hnote=el('p','','muted small-note');hnote.id='teamwork-hub-note';
+  hform.append(settingsField('This hub is for',hpick),hsave);
+  hform.onsubmit=busyHandler(hsave,async()=>{
+    const mode=hpick.value;
+    if(mode===hform._was){notice('Nothing changed.');return}
+    let r=await api('hub_mode_set',{mode});
+    if(!r.changed&&r.turned_off&&r.turned_off.length){
+      const keys=r.turned_off.map(k=>'  '+k.person+': '+k.label).join('\n');
+      if(!confirm(`Make this a one-person hub? These keys of other people stop working until you switch back:\n\n${keys}\n\nTheir locks and open intents end. People, their keys and their project memberships are kept.`)){hpick.value=hform._was;return}
+      r=await api('hub_mode_set',{mode,confirm:true});
+    }
+    const off=(r.turned_off||[]).length;
+    if(typeof peopleForget==='function')peopleForget();
+    notice(mode==='multi'?'This hub is now for more than one person. Add people in Settings, People.':'This hub is now for one person.'+(off?` ${off} key${off===1?'':'s'} of other people stopped working.`:''));
+    await settingsLoad('teamwork');
+  });
+  hm.append(hform,hnote);
+  const team=settingsPanel('teamwork','settings-teamwork-saves','Saves made on an older revision','When an agent saves on top of a revision others have saved over since, with merge on: files nobody else changed save as usual, and a text file both changed is merged line by line unless they changed the same lines.');
+  const tform=el('form');tform.id='teamwork-form';
+  const merge=document.createElement('select');merge.id='teamwork-merge';
+  for(const [val,t] of TEAMWORK_MERGE){const o=el('option',t);o.value=val;merge.append(o)}
+  const tsave=el('button','Save','primary');tsave.type='submit';
+  const tnote=el('p','','muted small-note');tnote.id='teamwork-mode';
+  tform.append(settingsField('Merge saves',merge),tsave);
+  tform.onsubmit=busyHandler(tsave,async()=>{
+    await api('teamwork_settings_set',{settings:{merge_saves:merge.value}});
+    notice(merge.value==='never'?'Saves made on an older revision are refused again.':'Saves made on an older revision are merged when the agent asks.');await settingsLoad('teamwork');
+  });
+  team.append(tform,tnote);
+  // Locks (hub 1.30.0): agents lock a file, a folder or part of a text file while they work; each lock names who holds it and ends by itself.
+  const locks=settingsPanel('teamwork','settings-teamwork-locks','Locks','An agent can lock a file, a folder or a section of a text file while it works on it, so others leave it alone meanwhile. Each lock names who holds it and ends by itself when its time runs out; a project\'s own Settings tab lists its locks and can break one.');
+  const lform=el('form');lform.id='teamwork-locks-form';
+  const lpick=(id,opts)=>{const s=document.createElement('select');s.id=id;for(const [val,t] of opts){const o=el('option',t);o.value=String(val);s.append(o)}return s};
+  const lmode=lpick('teamwork-locks',TEAMWORK_LOCKS),lmin=lpick('teamwork-lock-minutes',[]),lmax=lpick('teamwork-lock-max',[]);
+  const lstop=lpick('teamwork-release',[['on','Yes, when it reports it stopped'],['off','No, when they run out']]);
+  const lsave=el('button','Save','primary');lsave.type='submit';
+  const lreset=el('button','Use the defaults');lreset.id='teamwork-locks-reset';lreset.type='button';
+  const lnote=el('p','','muted small-note');lnote.id='teamwork-locks-note';
+  const lpair=(...kids)=>{const d=el('div',undefined,'field-pair');d.append(...kids);return d};
+  const lacts=el('div',undefined,'actions start');lacts.append(lsave,lreset);
+  lform.append(settingsField('When a save touches someone else\'s lock',lmode),lpair(settingsField('Lock length when the agent names none',lmin),settingsField('Longest lock',lmax)),
+    settingsField('End an agent\'s locks when it stops',lstop),lacts);
+  lform.onsubmit=busyHandler(lsave,async()=>{
+    const now={locks:lmode.value,lock_minutes:+lmin.value,lock_max:+lmax.value,release_on_stop:lstop.value},was=lform._was||{},changed={};
+    for(const k of TEAMWORK_LOCK_KEYS)if(now[k]!==was[k])changed[k]=now[k];   // only what changed, so the rest keeps following the hub mode
+    if(!Object.keys(changed).length){notice('Nothing changed.');return}
+    await api('teamwork_settings_set',{settings:changed});
+    notice('Saved the lock settings.');await settingsLoad('teamwork');
+  });
+  lreset.onclick=busyHandler(lreset,async()=>{
+    await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_LOCK_KEYS.map(k=>[k,null]))});
+    notice('Locks follow this hub\'s defaults again.');await settingsLoad('teamwork');
+  });
+  locks.append(lform,lnote);
+  // Agent scratchpad (hub 1.31.0): agents post what they are about to change and check for collisions before saving.
+  const pad=settingsPanel('teamwork','settings-teamwork-scratch','Agent scratchpad','Agents sharing a project post what they are about to change (an intent), notes and questions, and check whether a change will collide with someone else\'s before they save. Entries are kept for a few days and are never part of the project\'s files; each project\'s Settings tab lists them and can close an open one.');
+  const sform=el('form');sform.id='teamwork-scratch-form';
+  const son=lpick('teamwork-scratchpad',[['on','On'],['off','Off: agents cannot post']]),sdays=lpick('teamwork-scratch-days',[]),smin=lpick('teamwork-intent-minutes',[]);
+  const swarn=lpick('teamwork-intent-saves',TEAMWORK_INTENT_SAVES);
+  const ssave=el('button','Save','primary');ssave.type='submit';
+  const sreset=el('button','Use the defaults');sreset.id='teamwork-scratch-reset';sreset.type='button';
+  const snote=el('p','','muted small-note');snote.id='teamwork-scratch-note';
+  const sacts=el('div',undefined,'actions start');sacts.append(ssave,sreset);
+  sform.append(settingsField('Scratchpad',son),lpair(settingsField('Keep entries for',sdays),settingsField('Intent length when the agent names none',smin)),
+    settingsField('When a save changes what someone else said they are changing',swarn),sacts);
+  sform.onsubmit=busyHandler(ssave,async()=>{
+    const now={scratchpad:son.value,scratch_days:+sdays.value,intent_minutes:+smin.value,intent_saves:swarn.value},was=sform._was||{},changed={};
+    for(const k of TEAMWORK_SCRATCH_KEYS)if(now[k]!==was[k])changed[k]=now[k];   // only what changed, so the rest keeps following the defaults
+    if(!Object.keys(changed).length){notice('Nothing changed.');return}
+    await api('teamwork_settings_set',{settings:changed});
+    notice('Saved the scratchpad settings.');await settingsLoad('teamwork');
+  });
+  sreset.onclick=busyHandler(sreset,async()=>{
+    await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_SCRATCH_KEYS.map(k=>[k,null]))});
+    notice('The scratchpad follows this hub\'s defaults again.');await settingsLoad('teamwork');
+  });
+  pad.append(sform,snote);
+  // The multi-user settings (hub 1.32.0): hidden on a one-person hub, which keeps the short list above.
+  const multi=settingsPanel('teamwork','settings-teamwork-multi','More than one person','Only on a hub for more than one person. Your own saves from this portal are never refused by these.');
+  multi.hidden=true;
+  const mform=el('form');mform.id='teamwork-multi-form';
+  for(const [key,label,opts] of TEAMWORK_MULTI)mform.append(settingsField(label,lpick('teamwork-'+key.replace(/_/g,'-'),opts)));
+  const msave=el('button','Save','primary');msave.type='submit';
+  const mreset=el('button','Use the defaults');mreset.id='teamwork-multi-reset';mreset.type='button';
+  const mnote=el('p','','muted small-note');mnote.id='teamwork-multi-note';
+  const macts=el('div',undefined,'actions start');macts.append(msave,mreset);mform.append(macts);
+  mform.onsubmit=busyHandler(msave,async()=>{
+    const was=mform._was||{},changed={};
+    for(const [key] of TEAMWORK_MULTI){const val=$('teamwork-'+key.replace(/_/g,'-')).value;if(val!==was[key])changed[key]=val}
+    if(!Object.keys(changed).length){notice('Nothing changed.');return}
+    await api('teamwork_settings_set',{settings:changed});
+    notice('Saved the settings for more than one person.');await settingsLoad('teamwork');
+  });
+  mreset.onclick=busyHandler(mreset,async()=>{
+    await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_MULTI.map(([k])=>[k,null]))});
+    notice('These follow the defaults again.');await settingsLoad('teamwork');
+  });
+  multi.append(mform,mnote);
+  // Settings, People: built by static/js/people.js, shown only on a multi-user hub.
+  settingsTabs.show('people',false);
+  api('teamwork_settings').then(t=>settingsTabs.show('people',t.mode==='multi')).catch(()=>{});
   return v;
 }
+function settingsMinutes(m){return m<60?m+' minutes':m===60?'1 hour':m/60+' hours'}
 function settingsMirror(id){
   const src=$(id);if(!src)return null;
   const b=el('button','','sm');b.type='button';b.dataset.mirror=id;
@@ -232,7 +361,61 @@ async function settingsLoad(key){
     pick.replaceChildren(...list.filter(p=>!p.archived).concat(list.filter(p=>p.archived)).map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
     if([...pick.options].some(o=>o.value===keep))pick.value=keep;else if(current&&[...pick.options].some(o=>o.value===current.id))pick.value=current.id;
     $('settings-project-open').disabled=!pick.options.length;
+  }else if(key==='people'){
+    await settingsPeople();
+  }else if(key==='teamwork'){
+    const t=await api('teamwork_settings').catch(()=>null);
+    $('settings-teamwork-saves').hidden=!t;
+    const modes=!!(t&&t.modes),multi=!!(t&&t.mode==='multi');   // a hub before 1.32.0 has one mode
+    $('settings-teamwork-hubmode').hidden=!modes;
+    settingsTabs.show('people',multi&&modes);
+    if(!t)return;
+    if(modes){
+      $('teamwork-hub-mode').value=t.mode;$('teamwork-hub-form')._was=t.mode;
+      $('teamwork-hub-note').textContent=multi?'Locks default to Enforce here, and the settings under More than one person apply.':'Every key is yours. Switching to more than one person keeps everything you have and adds the People tab.';
+    }
+    settingsMulti(t);
+    $('teamwork-merge').value=t.settings.merge_saves;
+    $('teamwork-mode').textContent=(t.mode==='multi'?'This hub is set up for more than one person.':'This hub is set up for one person (you) and your agents.')+(t.own.includes('merge_saves')?'':' Using the default.');
+    const lp=$('settings-teamwork-locks'),c=t.choices||{};
+    $('settings-teamwork-scratch').hidden=!c.scratchpad;   // a hub before 1.31.0 has no scratchpad
+    lp.hidden=!c.locks;if(!c.locks)return;   // a hub before 1.30.0
+    for(const [id,key] of [['teamwork-lock-minutes','lock_minutes'],['teamwork-lock-max','lock_max']])
+      $(id).replaceChildren(...c[key].map(m=>new Option(settingsMinutes(m),String(m))));
+    const f=$('teamwork-locks-form');f._was={};
+    for(const [id,key] of [['teamwork-locks','locks'],['teamwork-lock-minutes','lock_minutes'],['teamwork-lock-max','lock_max'],['teamwork-release','release_on_stop']]){
+      $(id).value=String(t.settings[key]);f._was[key]=t.settings[key];
+    }
+    const own=TEAMWORK_LOCK_KEYS.filter(k=>t.own.includes(k));
+    $('teamwork-locks-reset').hidden=!own.length;
+    $('teamwork-locks-note').textContent=own.length?'You changed '+own.length+' of these; the rest follow the defaults for '+(t.mode==='multi'?'a hub for more than one person.':'a one-person hub.'):
+      (t.mode==='multi'?'Using the defaults for a hub for more than one person: saves that touch a lock are refused.':'Using the defaults for a one-person hub: saves that touch a lock only get a warning.');
+    if(!c.scratchpad)return;
+    $('teamwork-scratch-days').replaceChildren(...c.scratch_days.map(d=>new Option(d===1?'1 day':d+' days',String(d))));
+    $('teamwork-intent-minutes').replaceChildren(...c.intent_minutes.map(m=>new Option(settingsMinutes(m),String(m))));
+    const sf=$('teamwork-scratch-form');sf._was={};
+    for(const [id,key] of [['teamwork-scratchpad','scratchpad'],['teamwork-scratch-days','scratch_days'],['teamwork-intent-minutes','intent_minutes'],['teamwork-intent-saves','intent_saves']]){
+      $(id).value=String(t.settings[key]);sf._was[key]=t.settings[key];
+    }
+    const sown=TEAMWORK_SCRATCH_KEYS.filter(k=>t.own.includes(k));
+    $('teamwork-scratch-reset').hidden=!sown.length;
+    $('teamwork-scratch-note').textContent=sown.length?'You changed '+sown.length+' of these; the rest follow the defaults.':
+      'Using the defaults: on, entries kept 7 days, an intent lasts an hour, and a save that changes what someone else said they are changing gets a warning.';
   }
+}
+function settingsMulti(t){
+  const box=$('settings-teamwork-multi'),c=t.choices||{},shown=t.mode==='multi'&&TEAMWORK_MULTI.every(([k])=>c[k]);
+  box.hidden=!shown;if(!shown)return;
+  const f=$('teamwork-multi-form');f._was={};
+  for(const [key] of TEAMWORK_MULTI){$('teamwork-'+key.replace(/_/g,'-')).value=String(t.settings[key]);f._was[key]=String(t.settings[key])}
+  const own=TEAMWORK_MULTI.filter(([k])=>t.own.includes(k));
+  $('teamwork-multi-reset').hidden=!own.length;
+  $('teamwork-multi-note').textContent=own.length?'You changed '+own.length+' of these; the rest follow the defaults.':
+    'Using the defaults: no lock needed to save, only you break locks, sessions required on other people\'s keys, every member reads the scratchpad, and their deploys on computers that aren\'t theirs wait for you.';
+}
+async function settingsPeople(){
+  if(typeof peopleLoad==='function')return peopleLoad($('settings-pane-people'));   // static/js/people.js, loaded from files.js
+  $('settings-pane-people').replaceChildren(el('p','Reload the page to manage people.','muted small-note'));
 }
 function openHubSettings(tab){
   view('settings');
