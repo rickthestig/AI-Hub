@@ -326,7 +326,8 @@ class ScratchServerTests(unittest.TestCase):
   import re
   names=re.findall(r'^(?:async\s+)?(?:const|let|var|class|function\*?)\s+([A-Za-z_$][\w$]*)',pad,re.M)
   self.assertTrue(names and all(n.startswith('scratch') for n in names),names)   # loaded beside every other script: its names are its own
-  rules=(root/'release/template/builtin/agent-kit/rules/ai-hub-rules.md').read_text()
+  kit=next(d for d in (root/'release/template/builtin/agent-kit',root/'builtin/agent-kit') if d.is_dir())   # the source tree, or the package's layout
+  rules=(kit/'rules/ai-hub-rules.md').read_text()
   self.assertIn('check_interference',rules); self.assertIn('scratchpad_post',rules)
 
 class ScratchMcpTests:
