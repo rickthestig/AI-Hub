@@ -108,7 +108,8 @@ class UpdatesTests(_UpdatesBase):
   self.assertTrue(admins.admin_may('auditor','updates_status')); self.assertFalse(admins.admin_may('security','updates_settings_set'))
   a,ha=self.key()
   for op in ('updates_status','update_check_now'): self.assertEqual(self.rpc(ha,op).json()['error'],'Unknown operation')   # never for an agent's key
-  self.assertIn("FILES += ['update_bridge.py']",open(os.path.join(os.path.dirname(store.__file__),'release','build_package.py')).read())
+  build=os.path.join(os.path.dirname(store.__file__),'release','build_package.py')
+  if os.path.isfile(build): self.assertIn("FILES += ['update_bridge.py']",open(build).read())   # a downloaded copy does not ship its build script
 
 class UpdatesMultiTests(_UpdatesBase):
  def setUp(self):
