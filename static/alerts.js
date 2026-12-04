@@ -1,6 +1,7 @@
 /* Alerts and notifications (static/alerts.html, opened from the portal's Settings menu). Turn the hub's alerts on or off, get them on this
-   phone or computer (the browser's own push service, through the portal's service worker ../sw.js) or in a Discord or Slack channel, choose
-   which alerts each place gets, send a test, and install the portal as an app. The server checks every address and decides; adding a place
+   phone or computer (the browser's own push service, through the portal's service worker ../sw.js) or in a Discord, Slack or Teams channel,
+   choose which alerts each place gets, send a test, set what people's own alerts may reach (a multi-user hub, hub 1.49.0), and install the
+   portal as an app. The server checks every address and decides; adding a place
    for alerts needs a recent sign-in when the portal asks for one. Classic script, no inline code (strict CSP). */
 (()=>{
 const $=id=>document.getElementById(id);
@@ -53,7 +54,7 @@ async function currentSubscription(){
 }
 
 // ---- What is set up ----
-const KIND={push:'Phone or computer',discord:'Discord',slack:'Slack'};
+const KIND={push:'Phone or computer',discord:'Discord',slack:'Slack',teams:'Teams'};
 function tested(results){
  if(!results.length)return ['Nothing to test yet: add a place for alerts first.',true];
  const bad=results.filter(r=>!r.ok);
@@ -68,13 +69,13 @@ function row(t){
  const last=t.last_error?el('small',t.where+' · last try failed: '+t.last_error,'al-bad'):el('small',t.where+' · '+(t.last_ok?'last sent '+when(t.last_ok):'nothing sent yet'));
  const ticks=el('div',null,'al-events');
  for(const ev of state.events){
-  const box=el('input');box.type='checkbox';box.checked=t.events.includes(ev.id);
+  const box=el('input');box.type='checkbox';box.checked=ev.always||t.events.includes(ev.id);box.disabled=!!ev.always;   // always: admin changes and break-glass (hub 1.45.0) reach every destination
   box.onchange=run(async()=>{
    const events=[...ticks.querySelectorAll('input')].filter(b=>b.checked).map(b=>b.dataset.event);
    await api('notify_target_set',{id:t.id,events});note('Saved: '+t.name+' gets '+(events.length?events.length+' kind'+(events.length===1?'':'s')+' of alert.':'no alerts.'));await load();
   },'targets');
   box.dataset.event=ev.id;
-  const lab=el('label');lab.append(box,ev.label);ticks.append(lab);
+  const lab=el('label');lab.append(box,ev.label);if(ev.security)lab.append(' ',el('span','Security','pill pill-neutral'));ticks.append(lab);
  }
  info.append(title,last,ticks);
  const test=el('button','Test','ghost sm');test.type='button';test.setAttribute('aria-label','Send a test alert to '+t.name);
@@ -104,6 +105,11 @@ function show(s){
  $('dev-add').disabled=!pushable;
  $('dev-name').placeholder=deviceName();
  $('dev-state').textContent=!pushable?'This browser cannot get push alerts.':window.Notification.permission==='denied'?'Notifications are blocked for this site in this browser\'s settings. Allow them there, then try again.':here?'This device gets alerts as "'+here.name+'".':'This device does not get alerts yet.';
+ // People's own alerts (a multi-user hub)
+ $('people').hidden=s.mode!=='multi';
+ if(document.activeElement!==$('people-mode'))$('people-mode').value=s.people||'push';
+ const pt=s.people_targets||{count:0,people:0};
+ $('people-help').textContent=pt.count?pt.people+' '+(pt.people===1?'person has':'people have')+' set up '+pt.count+' place'+(pt.count===1?'':'s')+' for their alerts.':'Nobody has set up alerts of their own yet.';
  // Destinations
  const list=$('list');list.replaceChildren();
  if(!s.targets.length)list.append(el('p','No places for alerts yet.','muted'));
@@ -139,6 +145,7 @@ $('dev-stop').onclick=run(async()=>{
  if(here)await api('notify_target_remove',{id:here.id});
  await load();note('This device no longer gets alerts.');
 },'device');
+$('people-form').onsubmit=run(async()=>{const v=$('people-mode').value;show(await api('notify_configure',{people:v}));note(v==='off'?'People get no alerts of their own.':v==='push'?'People may get alerts on their phones and computers.':'People may get alerts on their phones, computers and their own chat channels.')},'people');
 $('hook-form').onsubmit=run(async()=>{
  const kind=$('hook-kind').value,t=await api('notify_webhook_add',{kind,url:$('hook-url').value.trim(),name:$('hook-name').value.trim()});
  $('hook-url').value='';$('hook-name').value='';await load();

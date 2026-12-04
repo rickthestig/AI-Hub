@@ -72,7 +72,7 @@ class ServerTests(unittest.TestCase):
   q=self.http.post('/api/rpc',json={'op':'create_project','args':{'name':'limited'}},headers=self.web_post).json()['id']
   self.assertEqual(self.rpc('project_limit',project_id=p,no_file_limit=True).status_code,400)  # the rule is admin-only; a device key cannot set it
   self.assertEqual(self.http.post('/api/rpc',json={'op':'project_limit','args':{'project_id':p,'no_file_limit':True}},headers=self.web_post).status_code,200)
-  self.assertEqual(self.rpc('project_rule',project_id=p).json(),{'no_file_limit':True})  # every key can read the rule
+  self.assertEqual(self.rpc('project_rule',project_id=p).json()['no_file_limit'],True)  # every key can read the rule
   self.assertEqual([r['id'] for r in self.rpc('list_projects').json() if r['no_file_limit']],[p])
   old=store.MAX_FILE; store.MAX_FILE=100
   try:

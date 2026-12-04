@@ -1,0 +1,431 @@
+"""Retention, legal holds and data export (hub 1.55.0): the portal's Settings, Data tab. hubstore/holds.py, loaded early, has the tables, the
+retention times the built-in tidies read and the SQL they use to skip what a hold covers. This module, loaded last, adds:
+
+- data_settings and data_retention_set: how long quick-task prompts, replies and agent activity are kept (unset: the built-in times, so
+  nothing goes sooner than before), and the audit trail's kept days; the other things the hub keeps for a while are listed with where to change
+  them. data_rules_tick (hubweb/maintenance.py) runs the tidies hourly, so a shorter time takes effect without waiting for new work.
+- legal_hold_place, legal_hold_end and legal_hold_copies_clear: a hold on a project, or on a multi-user hub on a person. While it is open the
+  tidies skip what it covers, history pruning and the deletes are refused, and the triggers below copy anything still removed (a revoked key's
+  Agents now rows, a memory saved over) to hold_copies. Ending a hold keeps those copies until an owner clears them.
+- project_export and person_export: everything the hub keeps about one project (its history, memories, handoffs, tasks and logs,
+  scratchpad, locks, members, token reports, Agents now rows, audit trail entries, holds and kept copies; its files are the project's ZIP
+  download), or about one person (their account, keys, memberships, sign-in links, alert destinations, rules, token reports, quick tasks, audit
+  trail entries and holds), as one JSON file. Each kind is capped at DR_EXPORT_ROWS rows, newest first, and the file says which were cut.
+- project_data_delete and person_data_delete: a preview of what goes, then, with the name typed, the project with its history and leftovers
+  (token reports, Agents now rows, its budgets and quotas), or a person who was offboarded first with their account and personal records. What
+  they made in projects stays (saves, memories, scratchpad posts, handoffs), as offboarding keeps it. Audit trail entries stay for the trail's
+  kept days either way: the chain must stay whole. A legal hold refuses both.
+
+One person or several: person holds, person exports and deletes exist only on a multi-user hub. A person's hold placed while the hub had several
+people stays in force if it switches to one (it only keeps things). Who (hubstore/admins.py): auditors read the tab; security admins also
+place holds and export (never an admin's data); ending a hold, the retention times, clearing kept copies and the deletes are owners' (the hub
+account and co-owners), each after a fresh sign-in. Every change and export is an audit trail entry and the 'data' alert, which names the
+project or person and who acted, never the hold's reason. Nothing here names a computer."""
+import json, secrets, sqlite3, time
+from hubstore.db import connect
+from hubstore.admins import admin_name
+from hubstore.audit_trail import AT_DEFAULTS, _at_settings, audit_trail_settings_set
+from hubstore.blobs import _drop_blobs, _unreferenced
+from hubstore.deploys import _forget
+from hubstore.handoffs import _handoffs_tidy
+from hubstore.holds import (HELD_KEYS, HELD_PROJECTS, HELD_USERS, HOLD_REASON_MAX, HOLD_SCOPES, Held, RT_BUILTIN, RT_KINDS, RT_LIMITS,
+ RT_TASKS_BUILTIN, _rt_conf, person_held, project_held, rt_days, rt_task_days)
+from hubstore.lookups import project
+from hubstore.notify import notify_wanted
+from hubstore.notify_send import notify_event
+from hubstore.prompt_handoffs import _tidy as _prompt_tidy
+from hubstore.revisions import _project_delete_in
+from hubstore.teamwork import _teamwork_values, hub_mode
+from hubstore.usage_cost import _uc_conf
+from hubstore.users import _row
+
+DR_EXPORT_ROWS=20000   # rows of one kind in an export, newest first
+DR_LOG_CHARS=20000     # the end of each deploy log in an export
+DR_ENDED_SHOWN=50      # ended holds listed under the open ones
+DR_TICK_EVERY=3600     # seconds between the background tidies
+DR_KINDS=dict(prompts='Quick task and handoff prompts, after they finish',
+ replies='Replies to quick tasks, and what deploy tasks printed',
+ activity='Agents now rows and ended file locks',
+ audit='Audit trail entries')
+_DR_LAST=[0.0]
+
+# ---- the triggers that keep a copy of what a hold covers --------------------------------------------------------------------------------
+# Whatever path removes a covered row (a revoked key's Agents now rows go with the key, a memory is saved over), the row is copied to
+# hold_copies first, as JSON with every column. History, the project and the person themselves cannot go at all while held.
+_NOW="(julianday('now')-2440587.5)*86400.0"
+def _key_user(*refs):
+ keys=','.join(refs)
+ return (f"COALESCE((SELECT user FROM token_users WHERE token IN ({keys}) AND user IN {HELD_USERS} LIMIT 1),"
+  f"(SELECT user FROM hold_keys WHERE key IN ({keys}) AND user IN {HELD_USERS} LIMIT 1),'')")
+_KEEP=(   # table, the copy's project, the copy's person, when a hold covers the row
+ ('memories','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
+ ('handoffs','OLD.project',_key_user('OLD.from_device','OLD.to_device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.from_device IN {HELD_KEYS} OR OLD.to_device IN {HELD_KEYS}'),
+ ('prompt_handoffs',"''",_key_user('OLD.from_device','OLD.to_device','OLD.claimed_by'),f'OLD.from_device IN {HELD_KEYS} OR OLD.to_device IN {HELD_KEYS} OR OLD.claimed_by IN {HELD_KEYS}'),
+ ('tasks','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
+ ('task_logs',"COALESCE(OLD.project,'')","''",f'OLD.project IN {HELD_PROJECTS}'),
+ ('scratch','OLD.project',_key_user('OLD.key'),f'OLD.project IN {HELD_PROJECTS} OR OLD.key IN {HELD_KEYS}'),
+ ('locks','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
+ ('usage_tokens','OLD.project',"COALESCE(OLD.user,'')",f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
+ ('audit_trail','OLD.project','OLD.user',f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
+ ('agent_status','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'))
+def _json(c,table,ref):
+ return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
+def _copy(c,table,project_expr,user_expr,ref='OLD'):
+ return f"INSERT INTO hold_copies(at,tbl,project,user,row) VALUES({_NOW},'{table}',{project_expr},{user_expr},{_json(c,table,ref)});"
+def _triggers(c):
+ """Made again at every start, so the copies always carry every column a newer hub added."""
+ sql=[]
+ for table,pexpr,uexpr,when in _KEEP:
+  sql.append(f'CREATE TRIGGER hold_keep_{table} BEFORE DELETE ON {table} WHEN {when} BEGIN {_copy(c,table,pexpr,uexpr)} END')
+ # A memory saved over (INSERT OR REPLACE does not fire delete triggers) or changed, and a quick task's text replaced.
+ old=_json(c,'memories','m')
+ sql.append(f"CREATE TRIGGER hold_keep_memories_replace BEFORE INSERT ON memories WHEN NEW.project IN {HELD_PROJECTS} BEGIN INSERT INTO hold_copies(at,tbl,project,user,row) "
+  f"SELECT {_NOW},'memories',m.project,'',{old} FROM memories m WHERE m.project=NEW.project AND m.name=NEW.name AND m.body IS NOT NEW.body; END")
+ sql.append(f'CREATE TRIGGER hold_keep_memories_update BEFORE UPDATE ON memories WHEN OLD.project IN {HELD_PROJECTS} AND (OLD.body IS NOT NEW.body OR OLD.name IS NOT NEW.name OR OLD.project IS NOT NEW.project) '
+  f"BEGIN {_copy(c,'memories','OLD.project',chr(39)*2)} END")
+ when=f'(OLD.from_device IN {HELD_KEYS} OR OLD.to_device IN {HELD_KEYS} OR OLD.claimed_by IN {HELD_KEYS})'
+ sql.append(f'CREATE TRIGGER hold_keep_prompt_handoffs_text BEFORE UPDATE OF prompt,reply ON prompt_handoffs WHEN {when} AND (OLD.prompt IS NOT NEW.prompt OR (OLD.reply IS NOT NULL AND OLD.reply IS NOT NEW.reply)) '
+  f"BEGIN {_copy(c,'prompt_handoffs',chr(39)*2,_key_user('OLD.from_device','OLD.to_device','OLD.claimed_by'))} END")
+ # Never at all while held: a held project's history and the project itself, and a held person.
+ sql.append(f"CREATE TRIGGER hold_stop_checkpoints BEFORE DELETE ON checkpoints WHEN OLD.project IN {HELD_PROJECTS} BEGIN SELECT RAISE(ABORT,'A legal hold covers this project: its history cannot be pruned or deleted'); END")
+ sql.append(f"CREATE TRIGGER hold_stop_projects BEFORE DELETE ON projects WHEN OLD.id IN {HELD_PROJECTS} BEGIN SELECT RAISE(ABORT,'A legal hold covers this project: it cannot be deleted'); END")
+ sql.append(f"CREATE TRIGGER hold_stop_users BEFORE DELETE ON users WHEN OLD.id IN {HELD_USERS} BEGIN SELECT RAISE(ABORT,'A legal hold covers this person: they cannot be deleted'); END")
+ # A key made for a held person while the hold is open stays covered after it is revoked.
+ sql.append(f'CREATE TRIGGER hold_keys_new AFTER INSERT ON token_users WHEN NEW.user IN {HELD_USERS} BEGIN INSERT OR IGNORE INTO hold_keys(user,key) VALUES(NEW.user,NEW.token); END')
+ c.execute('BEGIN IMMEDIATE')
+ for (name,) in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'hold\\_keep\\_%' ESCAPE '\\' OR name LIKE 'hold\\_stop\\_%' ESCAPE '\\' OR name='hold_keys_new')").fetchall():
+  c.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+ for s in sql: c.execute(s)
+ c.execute('COMMIT')
+with connect() as c:
+ _triggers(c)
+ # Once: the 'data' alert reaches every alert destination made before it (as usage_cost.py did for budgets and storage).
+ if not c.execute("SELECT 1 FROM meta WHERE key='notify_data'").fetchone():
+  for r in c.execute('SELECT id,events FROM notify_targets').fetchall():
+   try: had=json.loads(r['events'])
+   except ValueError: continue
+   if isinstance(had,list) and 'data' not in had: c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+['data']),r['id']))
+  c.execute("INSERT INTO meta(key,value) VALUES('notify_data','[\"data\"]')")
+
+def _alert(title,body):
+ try:
+  if notify_wanted('data'): notify_event('data',title,body)
+ except Exception: pass   # an alert never stops what it reports
+def _multi(c): return hub_mode(c)=='multi'
+def _text(name,value,required=False):
+ if value is None: value=''
+ if not isinstance(value,str): raise ValueError(f'{name} must be text')
+ value=' '.join(value.split())
+ if required and not value: raise ValueError(f'Say why in the {name} (a matter, a request or a ticket), up to {HOLD_REASON_MAX} characters')
+ if len(value)>HOLD_REASON_MAX: raise ValueError(f'The {name} may have at most {HOLD_REASON_MAX} characters')
+ return value
+
+# ---- the Data tab -------------------------------------------------------------------------------------------------------------------------
+def _kinds(c):
+ conf=_rt_conf(c); at=_at_settings(c)
+ out=[dict(kind=k,label=DR_KINDS[k],days=conf.get(k),builtin=RT_BUILTIN[k],keeps=rt_days(c,k)) for k in RT_KINDS]
+ out[1]['tasks']=rt_task_days(c)   # deploy tasks: the replies time when set, else their own 14 days
+ out[1]['tasks_builtin']=RT_TASKS_BUILTIN
+ out.append(dict(kind='audit',label=DR_KINDS['audit'],days=at['keep_days'],builtin=AT_DEFAULTS['keep_days'],keeps=at['keep_days'],max_rows=at['max_rows']))
+ return out
+def _hold_view(c,r):
+ live=c.execute('SELECT name FROM projects WHERE id=?' if r['scope']=='project' else 'SELECT name FROM users WHERE id=?',(r['target'],)).fetchone()
+ kept=c.execute('SELECT COUNT(*) FROM hold_copies WHERE '+('project=?' if r['scope']=='project' else 'user=?'),(r['target'],)).fetchone()[0]
+ return dict(id=r['id'],scope=r['scope'],target=r['target'],name=live['name'] if live else r['name'],gone=not live,reason=r['reason'],placed=r['placed'],
+  placed_by=r['placed_by'],ended=r['ended'],ended_by=r['ended_by'],end_reason=r['end_reason'],open=r['ended'] is None,kept=kept)
+def _view(c):
+ multi=_multi(c)
+ holds=[_hold_view(c,r) for r in c.execute('SELECT * FROM legal_holds WHERE ended IS NULL ORDER BY placed DESC')]
+ ended=[_hold_view(c,r) for r in c.execute('SELECT * FROM legal_holds WHERE ended IS NOT NULL ORDER BY ended DESC LIMIT ?',(DR_ENDED_SHOWN,))]
+ total=c.execute('SELECT COUNT(*) FROM hold_copies').fetchone()[0]
+ free=c.execute(f'SELECT COUNT(*) FROM hold_copies WHERE project NOT IN {HELD_PROJECTS} AND user NOT IN {HELD_USERS}').fetchone()[0]
+ weekly=c.execute('SELECT COUNT(*) FROM retention r JOIN projects p ON p.id=r.project').fetchone()[0]
+ also=[dict(what='Token reports',keeps=_uc_conf(c)['keep_days'],where='Status, Usage and cost (Settings there)'),
+  dict(what='Scratchpad entries',keeps=_teamwork_values(c)['scratch_days'],where='Settings, Teamwork'),
+  dict(what='Project history',keeps=None,where="each project's Settings tab",
+   text='Kept in full'+(f'; {weekly} project{"s" if weekly!=1 else ""} thin{"" if weekly!=1 else "s"} out old revisions weekly' if weekly else ''))]
+ projects=[dict(id=r['id'],name=r['name'],archived=bool(r['archived']),held=bool(r['held'])) for r in
+  c.execute(f'SELECT p.id,p.name,f.archived,p.id IN {HELD_PROJECTS} AS held FROM projects p LEFT JOIN project_flags f ON f.project=p.id ORDER BY p.name COLLATE NOCASE')]
+ people=[dict(id=r['id'],name=r['name'],disabled=bool(r['disabled']),keys=r['keys'],held=bool(r['held'])) for r in
+  c.execute(f"SELECT u.id,u.name,u.disabled,(SELECT COUNT(*) FROM token_users k JOIN tokens t ON t.id=k.token WHERE k.user=u.id) AS keys,u.id IN {HELD_USERS} AS held FROM users u ORDER BY u.name COLLATE NOCASE")] if multi else []
+ return dict(mode='multi' if multi else 'single',retention=_kinds(c),limits=list(RT_LIMITS),also=also,holds=holds,ended=ended,
+  copies=dict(total=total,clearable=free),projects=projects,people=people,scopes=[s for s in HOLD_SCOPES if multi or s!='person'])
+def data_settings():
+ """Admin (portal): Settings, Data. The retention times (days: the owner's setting or null; builtin; keeps: what applies now), the other
+ things the hub keeps for a while and where to change them, the open legal holds and the last ended ones, the kept copies (clearable: those no
+ open hold covers any more), and the projects and (multi-user) people to choose from."""
+ with connect() as c: return _view(c)
+def _days(name,v,builtin):
+ if not isinstance(v,int) or isinstance(v,bool) or not (v==0 or RT_LIMITS[0]<=v<=RT_LIMITS[1]):
+  raise ValueError(f'{name} must be a whole number of days from {RT_LIMITS[0]} to {RT_LIMITS[1]}, or 0 for the built-in {builtin}')
+ return v
+def data_retention_set(prompts: int | None=None,replies: int | None=None,activity: int | None=None,audit: int | None=None,_actor=None):
+ """Admin (portal), owners: how many days the hub keeps quick-task and handoff prompts, replies (and deploy task output), agent activity
+ (Agents now, ended locks) and audit trail entries. 0 puts a kind back to its built-in time (30, 30, 7 and 365 days). A shorter time takes
+ effect within the hour (data_rules_tick); a legal hold still keeps what it covers. Returns the Data tab's settings."""
+ given={k:v for k,v in dict(prompts=prompts,replies=replies,activity=activity).items() if v is not None}
+ for k,v in given.items(): _days(k,v,RT_BUILTIN[k])
+ if audit is not None: _days('audit',audit,AT_DEFAULTS['keep_days'])
+ if not given and audit is None: raise ValueError('Nothing to change: give prompts, replies, activity or audit')
+ if audit is not None: audit_trail_settings_set(keep_days=audit or AT_DEFAULTS['keep_days'])
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  conf=_rt_conf(c)
+  for k,v in given.items():
+   if v: conf[k]=v
+   else: conf.pop(k,None)
+  c.execute("INSERT INTO meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(conf,sort_keys=True),))
+  kinds=_kinds(c)
+ _DR_LAST[0]=0.0   # the next maintenance pass tidies with the new times
+ words=', '.join(f"{k['label'].split(',')[0].lower()} {k['keeps']} days" for k in kinds if k['kind'] in given or (k['kind']=='audit' and audit is not None))
+ _alert('Retention times changed',f'{admin_name(_actor)} changed how long the hub keeps records: {words}.')
+ with connect() as c: return _view(c)
+
+# ---- legal holds --------------------------------------------------------------------------------------------------------------------------
+def legal_hold_place(scope: str,target: str,reason: str='',_actor=None):
+ """Admin (portal), owners and security admins: place a legal hold on a project (target: its id) or, on a multi-user hub, a person (target:
+ their id). reason (1 to 300 characters) says why: a matter, a request or a ticket. Until the hold ends nothing it covers is pruned or
+ deleted: the tidies skip it, history pruning and deleting the project or person are refused, and anything still removed is copied first.
+ A second hold on the same project or person returns the open one (already: true)."""
+ if scope not in HOLD_SCOPES: raise ValueError("scope must be 'project' or 'person'")
+ if not isinstance(target,str) or not target: raise ValueError('Choose the project or person the hold covers')
+ reason=_text('reason',reason,True); by=admin_name(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if scope=='project': name=project(c,target)['name']
+  else:
+   if not _multi(c): raise ValueError('A hold on a person is for a hub for more than one person (Settings, Teamwork, Hub mode): on this hub, hold the project')
+   name=_row(c,target)['name']
+  r=c.execute('SELECT * FROM legal_holds WHERE scope=? AND target=? AND ended IS NULL',(scope,target)).fetchone()
+  if r: return dict(_hold_view(c,r),already=True)
+  hold=secrets.token_hex(8)
+  c.execute('INSERT INTO legal_holds(id,scope,target,name,reason,placed,placed_by) VALUES(?,?,?,?,?,?,?)',(hold,scope,target,name,reason,time.time(),by))
+  if scope=='person': c.execute('INSERT OR IGNORE INTO hold_keys(user,key) SELECT user,token FROM token_users WHERE user=?',(target,))
+  view=_hold_view(c,c.execute('SELECT * FROM legal_holds WHERE id=?',(hold,)).fetchone())
+ _alert('Legal hold placed',f"{by} placed a legal hold on {'the project' if scope=='project' else 'the person'} {name}. Nothing it covers is pruned or deleted until it ends (Settings, Data).")
+ return view
+def legal_hold_end(id: str,reason: str='',_actor=None):
+ """Admin (portal), owners: end a legal hold. reason (1 to 300 characters) says why. What it covered goes back to the retention times; the
+ copies it kept stay until an owner clears them (legal_hold_copies_clear)."""
+ reason=_text('reason',reason,True); by=admin_name(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  r=c.execute('SELECT * FROM legal_holds WHERE id=?',(id,)).fetchone() if isinstance(id,str) else None
+  if not r: raise ValueError('No such legal hold')
+  if r['ended'] is not None: raise ValueError('That legal hold has already ended')
+  c.execute('UPDATE legal_holds SET ended=?,ended_by=?,end_reason=? WHERE id=?',(time.time(),by,reason,id))
+  if r['scope']=='person' and not person_held(c,r['target']): c.execute('DELETE FROM hold_keys WHERE user=?',(r['target'],))
+  view=_hold_view(c,c.execute('SELECT * FROM legal_holds WHERE id=?',(id,)).fetchone())
+ _alert('Legal hold ended',f"{by} ended the legal hold on {'the project' if r['scope']=='project' else 'the person'} {view['name']}. What it covered follows the retention times again.")
+ return view
+def legal_hold_copies_clear(_actor=None):
+ """Admin (portal), owners: delete the copies kept for holds that have ended. Copies an open hold still covers stay."""
+ with connect() as c:
+  n=c.execute(f'DELETE FROM hold_copies WHERE project NOT IN {HELD_PROJECTS} AND user NOT IN {HELD_USERS}').rowcount
+  left=c.execute('SELECT COUNT(*) FROM hold_copies').fetchone()[0]
+ if n: _alert('Kept copies cleared',f'{admin_name(_actor)} deleted {n} cop{"ies" if n!=1 else "y"} kept for ended legal holds.')
+ return dict(id='hold_copies',cleared=n,left=left)
+
+# ---- exports ------------------------------------------------------------------------------------------------------------------------------
+class _Export:
+ def __init__(self): self.data={}; self.cut=[]; self.count=0
+ def rows(self,c,name,sql,args=(),fix=None):
+  got=[dict(r) for r in c.execute(sql+' LIMIT ?',(*args,DR_EXPORT_ROWS+1))]
+  if len(got)>DR_EXPORT_ROWS: got=got[:DR_EXPORT_ROWS]; self.cut.append(name)
+  if fix: got=[fix(r) for r in got]
+  self.data[name]=got; self.count+=len(got)
+  return got
+def _in(values): return ','.join('?'*len(values)) or "''"
+def _dump(head,ex,filename,what):
+ head.update(ex.data,cut=ex.cut,note=f'Each kind of record holds at most {DR_EXPORT_ROWS:,} rows, newest first; cut names those that had more. {what}')
+ return dict(filename=filename,mime='application/json',content=json.dumps(head,ensure_ascii=False,indent=1,default=str),count=ex.count,truncated=ex.cut)
+def _stamp(): return time.strftime('%Y%m%d-%H%M%S',time.gmtime())
+def _log(r):
+ if isinstance(r.get('log'),str) and len(r['log'])>DR_LOG_CHARS: r['log']='…'+r['log'][-DR_LOG_CHARS:]
+ return r
+def _meta(r):
+ for k in ('metadata','manifest'):
+  if k in r:
+   try: r[k]=json.loads(r[k])
+   except (TypeError,ValueError): pass
+ if 'manifest' in r and isinstance(r['manifest'],dict): r['files']=len(r.pop('manifest'))
+ return r
+def _row_json(r):
+ try: r['row']=json.loads(r['row'])
+ except (TypeError,ValueError): pass
+ return r
+def project_export(project_id: str,_actor=None):
+ """Admin (portal), owners and security admins: everything the hub keeps about one project as one JSON file (filename, mime, content,
+ count, truncated): its history (each revision's details and file count), the files of its newest revision (path and hash; the files
+ themselves are its ZIP download), memories, handoffs with their reports, deploy tasks and logs, scratchpad, locks, members and groups,
+ token reports, Agents now rows, audit trail entries, legal holds and kept copies. A legal hold does not stop an export."""
+ with connect() as c:
+  p=project(c,project_id); ex=_Export()
+  flags=c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone()
+  latest=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,p['revision'])).fetchone()
+  head=dict(export='AI Hub project data',made=time.time(),made_by=admin_name(_actor),
+   project=dict(id=p['id'],name=p['name'],description=p['description'],revision=p['revision'],updated=p['updated'],archived=flags['archived'] if flags else None,
+    held=project_held(c,project_id),weekly_pruning=bool(c.execute('SELECT 1 FROM retention WHERE project=?',(project_id,)).fetchone())),
+   files=dict(revision=p['revision'],manifest=json.loads(latest['manifest']) if latest else {}))
+  ex.rows(c,'history','SELECT revision,created,metadata,manifest FROM checkpoints WHERE project=? ORDER BY revision DESC',(project_id,),_meta)
+  ex.rows(c,'pruned_history','SELECT revision,created,summary,model,device FROM pruned WHERE project=? ORDER BY revision DESC',(project_id,))
+  ex.rows(c,'memories','SELECT name,body,updated FROM memories WHERE project=? ORDER BY updated DESC',(project_id,))
+  handoffs=ex.rows(c,'handoffs','SELECT * FROM handoffs WHERE project=? ORDER BY created DESC',(project_id,))
+  ids=[h['id'] for h in handoffs]
+  ex.rows(c,'handoff_reports',f'SELECT * FROM handoff_reports WHERE handoff IN ({_in(ids)}) ORDER BY at DESC',tuple(ids))
+  ex.rows(c,'tasks','SELECT * FROM tasks WHERE project=? ORDER BY created DESC',(project_id,))
+  ex.rows(c,'task_logs','SELECT * FROM task_logs WHERE project=? ORDER BY finished DESC',(project_id,),_log)
+  ex.rows(c,'scratchpad','SELECT * FROM scratch WHERE project=? ORDER BY created DESC',(project_id,))
+  ex.rows(c,'locks','SELECT * FROM locks WHERE project=? ORDER BY acquired DESC',(project_id,))
+  ex.rows(c,'members','SELECT m.user,u.name,m.role,m.added FROM project_members m LEFT JOIN users u ON u.id=m.user WHERE m.project=? ORDER BY m.added DESC',(project_id,))
+  ex.rows(c,'groups','SELECT g.grp,h.name,g.role,g.added FROM group_projects g LEFT JOIN hub_groups h ON h.id=g.grp WHERE g.project=? ORDER BY g.added DESC',(project_id,))
+  ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE project=? ORDER BY at DESC',(project_id,))
+  ex.rows(c,'agents_now','SELECT agent,session,folder,state,task,updated FROM agent_status WHERE project=? ORDER BY updated DESC',(project_id,))
+  ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
+  ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
+  ex.rows(c,'kept_copies','SELECT * FROM hold_copies WHERE project=? ORDER BY id DESC',(project_id,),_row_json)
+ _alert('Project data exported',f"{admin_name(_actor)} exported the data of the project {p['name']}.")
+ return dict(_dump(head,ex,f"{project_id}-data-{_stamp()}.json",'The files themselves are the project\'s ZIP download (its Files tab).'),id=project_id)
+def _keys_now(c,user):
+ return [dict(r) for r in c.execute('SELECT t.id,t.label,t.created FROM tokens t JOIN token_users k ON k.token=t.id WHERE k.user=? ORDER BY t.created',(user,))]
+def _keys_ever(c,user):
+ """Every key the hub can tie to a person: the ones they hold, and the ones their audit trail entries, token reports and holds name."""
+ keys={k['id'] for k in _keys_now(c,user)}
+ for sql in ("SELECT DISTINCT key FROM audit_trail WHERE user=? AND key<>''","SELECT DISTINCT key FROM usage_tokens WHERE user=? AND key<>''",'SELECT key FROM hold_keys WHERE user=?'):
+  keys.update(r[0] for r in c.execute(sql,(user,)))
+ keys.discard('web')
+ return sorted(keys)
+def _maybe(ex,c,name,sql,args):
+ try: ex.rows(c,name,sql,args)
+ except sqlite3.OperationalError: ex.data[name]=[]   # a table a hubweb module makes, not there without it
+def person_export(user: str,_actor=None):
+ """Admin (portal), multi-user hubs, owners and security admins (never an admin's data unless you are an owner): everything the hub keeps
+ about one person as one JSON file (filename, mime, content, count, truncated): their account and admin role, keys (never a secret), the keys
+ the hub can tie to them, memberships and groups, sign-in links and invites, their own alert destinations (no addresses), their guardrail rule,
+ budgets and quotas, token reports, quick tasks and handoffs their keys sent or got, Agents now rows, audit trail entries, offboarding records,
+ legal holds and kept copies."""
+ with connect() as c:
+  if not _multi(c): raise ValueError('Exporting a person is for a hub for more than one person (Settings, Teamwork, Hub mode)')
+  u=_row(c,user); ex=_Export(); keys=_keys_ever(c,user); marks=_in(keys)
+  admin=c.execute('SELECT role,source,granted_by,since FROM hub_admins WHERE user=?',(user,)).fetchone()
+  head=dict(export='AI Hub person data',made=time.time(),made_by=admin_name(_actor),
+   person=dict(id=u['id'],name=u['name'],role=u['role'],disabled=u['disabled'],created=u['created'],note=u['note'],admin=dict(admin) if admin else None,held=person_held(c,user)),
+   keys=_keys_now(c,user),keys_tied=keys)
+  ex.rows(c,'memberships','SELECT m.project,p.name,m.role,m.added FROM project_members m LEFT JOIN projects p ON p.id=m.project WHERE m.user=? ORDER BY m.added DESC',(user,))
+  ex.rows(c,'groups','SELECT g.grp,h.name,g.source,g.added FROM group_members g LEFT JOIN hub_groups h ON h.id=g.grp WHERE g.user=? ORDER BY g.added DESC',(user,))
+  _maybe(ex,c,'sign_in_links','SELECT provider,email,created FROM sso_identities WHERE user=?',(user,))
+  _maybe(ex,c,'sign_in_invites','SELECT provider,email,created FROM sso_invites WHERE user=?',(user,))
+  _maybe(ex,c,'sign_in_projects','SELECT project,provider,since FROM sso_members WHERE user=?',(user,))
+  _maybe(ex,c,'alert_destinations','SELECT kind,name,events,enabled,created FROM notify_person_targets WHERE user=?',(user,))
+  ex.rows(c,'guardrail','SELECT actions,per_minute,per_hour,paused,updated FROM guardrail_rules WHERE subject=?',('person:'+user,))
+  ex.rows(c,'budgets',"SELECT * FROM usage_budgets WHERE scope='person' AND target=?",(user,))
+  ex.rows(c,'storage_quotas',"SELECT * FROM storage_quotas WHERE scope='person' AND target=?",(user,))
+  ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE user=? ORDER BY at DESC',(user,))
+  ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
+  ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
+  ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
+  ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE user=? ORDER BY id DESC',(user,))
+  ex.rows(c,'offboarding','SELECT at,by,detail FROM person_offboards WHERE user=? ORDER BY at DESC',(user,))
+  ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='person' AND target=? ORDER BY placed DESC",(user,))
+  ex.rows(c,'kept_copies','SELECT * FROM hold_copies WHERE user=? ORDER BY id DESC',(user,),_row_json)
+ _alert('Person data exported',f"{admin_name(_actor)} exported the data of {u['name']}.")
+ return dict(_dump(head,ex,f"person-{user}-data-{_stamp()}.json",'What they made in projects (saves, memories, scratchpad posts) is in each project\'s own export.'),id=user)
+
+# ---- deletes ------------------------------------------------------------------------------------------------------------------------------
+def _count(c,sql,args):
+ try: return c.execute(sql,args).fetchone()[0]
+ except sqlite3.OperationalError: return 0
+def _project_counts(c,pid):
+ q=lambda sql: _count(c,sql,(pid,))
+ return dict(revisions=q('SELECT COUNT(*) FROM checkpoints WHERE project=?'),memories=q('SELECT COUNT(*) FROM memories WHERE project=?'),
+  handoffs=q('SELECT COUNT(*) FROM handoffs WHERE project=?'),tasks=q('SELECT COUNT(*) FROM tasks WHERE project=?'),
+  scratchpad=q('SELECT COUNT(*) FROM scratch WHERE project=?'),locks=q('SELECT COUNT(*) FROM locks WHERE project=?'),
+  members=q('SELECT COUNT(*) FROM project_members WHERE project=?')+q('SELECT COUNT(*) FROM group_projects WHERE project=?'),
+  token_reports=q('SELECT COUNT(*) FROM usage_tokens WHERE project=?'),agents_now=q('SELECT COUNT(*) FROM agent_status WHERE project=?'))
+def project_data_delete(project_id: str,confirm: str='',_actor=None):
+ """Admin (portal), owners: delete a project and the data the hub keeps about it. Without confirm it changes nothing and says what would go
+ (state preview). With confirm set to the project's name (or id) it deletes the project, its history, memories, handoffs, tasks and logs,
+ scratchpad, locks, members, stored files nothing else uses, its token reports, Agents now rows, budgets and quotas. Its audit trail entries
+ stay for the trail's kept days. Refused while a legal hold covers it."""
+ by=admin_name(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  p=project(c,project_id); held=project_held(c,project_id); counts=_project_counts(c,project_id)
+  audit=_count(c,'SELECT COUNT(*) FROM audit_trail WHERE project=?',(project_id,))
+  if not confirm:
+   return dict(state='preview',id=project_id,name=p['name'],held=held,counts=counts,audit_kept=audit,
+    warnings=['A legal hold covers this project: it cannot be deleted until an owner ends the hold.'] if held else [])
+  if not isinstance(confirm,str) or confirm not in (project_id,p['name']): raise ValueError("To delete it, type the project's name exactly")
+  hashes=_project_delete_in(c,project_id)   # refuses a held project (Held)
+  c.execute('DELETE FROM usage_tokens WHERE project=?',(project_id,)); c.execute('DELETE FROM agent_status WHERE project=?',(project_id,))
+  c.execute('DELETE FROM memory_marks WHERE scope=?',(project_id,))
+  budgets=[r[0] for r in c.execute("SELECT id FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))]
+  c.executemany('DELETE FROM usage_budget_alerts WHERE budget=?',[(b,) for b in budgets]); c.execute("DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))
+  quotas=[r[0] for r in c.execute("SELECT id FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))]
+  c.executemany('DELETE FROM storage_alerts WHERE quota=?',[(q,) for q in quotas]); c.execute("DELETE FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))
+  c.execute("DELETE FROM storage_measure WHERE scope='project' AND target=?",(project_id,)); c.execute('DELETE FROM storage_alerts WHERE target=?',(project_id,))
+  c.execute('DELETE FROM hold_copies WHERE project=?',(project_id,))
+  freed=_drop_blobs(c,_unreferenced(c,hashes),True)
+ _alert('Project and its data deleted',f"{by} deleted the project {p['name']} and its data ({counts['revisions']} revision{'s' if counts['revisions']!=1 else ''}). Its audit trail entries stay for the trail's kept days.")
+ return dict(state='deleted',id=project_id,name=p['name'],counts=counts,audit_kept=audit,bytes=freed)
+_PERSON_TABLES=('project_members','group_members','token_users','hub_admins','person_offboards','scim_users','hold_keys')
+_PERSON_MAYBE=('sso_identities','sso_invites','sso_members','sso_sessions','notify_person_targets','oauth_person_codes')   # made by modules that may not be loaded
+def _person_counts(c,user,keys):
+ marks=_in(keys)
+ return dict(memberships=_count(c,'SELECT COUNT(*) FROM project_members WHERE user=?',(user,)),groups=_count(c,'SELECT COUNT(*) FROM group_members WHERE user=?',(user,)),
+  sign_in_links=_count(c,'SELECT COUNT(*) FROM sso_identities WHERE user=?',(user,)),alert_destinations=_count(c,'SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)),
+  token_reports=_count(c,'SELECT COUNT(*) FROM usage_tokens WHERE user=?',(user,)),
+  quick_tasks=_count(c,f"SELECT COUNT(*) FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks})",(*keys,*keys,*keys)),
+  budgets_and_quotas=_count(c,"SELECT COUNT(*) FROM usage_budgets WHERE scope='person' AND target=?",(user,))+_count(c,"SELECT COUNT(*) FROM storage_quotas WHERE scope='person' AND target=?",(user,)))
+def person_data_delete(user: str,confirm: str='',_actor=None):
+ """Admin (portal), multi-user hubs, owners: delete a person and their personal records. They must be offboarded first (Settings, People),
+ so they hold no key and no admin role. Without confirm it changes nothing and says what would go and what stops it (state preview). With
+ confirm set to their name it deletes their account, memberships and groups, sign-in links, invites and sessions, their own alert
+ destinations, guardrail rule, budgets and quotas, token reports and the quick tasks their keys sent or got. What they made in projects stays
+ (saves, memories, scratchpad posts, handoffs), labelled with their keys' names, and their audit trail entries stay for the trail's kept
+ days. Refused while a legal hold covers them."""
+ by=admin_name(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if not _multi(c): raise ValueError('Deleting a person is for a hub for more than one person (Settings, Teamwork, Hub mode)')
+  u=_row(c,user); keys=_keys_ever(c,user); now_keys=_keys_now(c,user); held=person_held(c,user)
+  counts=_person_counts(c,user,keys); audit=_count(c,'SELECT COUNT(*) FROM audit_trail WHERE user=?',(user,))
+  blocked=[]
+  if held: blocked.append(f"A legal hold covers {u['name']}: they cannot be deleted until an owner ends the hold.")
+  if not u['disabled'] or now_keys: blocked.append(f"Offboard {u['name']} first (Settings, People): that revokes their {len(now_keys)} key{'s' if len(now_keys)!=1 else ''} and apps and their sign-in.")
+  if c.execute('SELECT 1 FROM hub_admins WHERE user=?',(user,)).fetchone(): blocked.append(f"{u['name']} is a hub admin: offboarding them takes the role away.")
+  if not confirm: return dict(state='preview',id=user,name=u['name'],held=held,counts=counts,audit_kept=audit,blocked=blocked)
+  if held: raise Held(blocked[0])
+  if blocked: raise ValueError(blocked[0])
+  if not isinstance(confirm,str) or confirm!=u['name']: raise ValueError("To delete their data, type the person's name exactly")
+  marks=_in(keys)
+  c.execute(f"DELETE FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks})",(*keys,*keys,*keys))
+  c.execute('DELETE FROM usage_tokens WHERE user=?',(user,))
+  for scope_table,alerts,col in (('usage_budgets','usage_budget_alerts','budget'),('storage_quotas','storage_alerts','quota')):
+   ids=[r[0] for r in c.execute(f"SELECT id FROM {scope_table} WHERE scope='person' AND target=?",(user,))]
+   c.executemany(f'DELETE FROM {alerts} WHERE {col}=?',[(i,) for i in ids]); c.execute(f"DELETE FROM {scope_table} WHERE scope='person' AND target=?",(user,))
+  c.execute("DELETE FROM storage_measure WHERE scope='person' AND target=?",(user,))
+  c.execute('DELETE FROM usage_budget_alerts WHERE who=?',(user,))
+  c.execute('DELETE FROM guardrail_rules WHERE subject=?',('person:'+user,))
+  for t in _PERSON_TABLES: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
+  for t in _PERSON_MAYBE:
+   try: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
+   except sqlite3.OperationalError: pass
+  c.execute('DELETE FROM hold_copies WHERE user=?',(user,))
+  c.execute('DELETE FROM users WHERE id=?',(user,))
+ _alert('Person and their data deleted',f"{by} deleted {u['name']} and their personal records. What they made in projects stays; their audit trail entries stay for the trail's kept days.")
+ return dict(state='deleted',id=user,name=u['name'],counts=counts,audit_kept=audit)
+
+# ---- background ---------------------------------------------------------------------------------------------------------------------------
+def data_rules_tick(now=None,force=False):
+ """Background (hubweb/maintenance.py): once an hour, run the retention tidies that otherwise wait for the next quick task, handoff or task
+ poll, so a shorter time takes effect without new work. What a legal hold covers stays. Returns whether it ran."""
+ now=time.time() if now is None else now
+ if not force and now-_DR_LAST[0]<DR_TICK_EVERY: return False
+ _DR_LAST[0]=now
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  _prompt_tidy(c,now); _handoffs_tidy(c,now)
+  if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)
+  c.execute(f'DELETE FROM agent_status WHERE updated<? AND project NOT IN {HELD_PROJECTS} AND device NOT IN {HELD_KEYS}',(now-rt_days(c,'activity')*86400,))
+ return True

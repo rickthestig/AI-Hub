@@ -3,7 +3,7 @@ tree sits behind the SWAG login and this page must load for a browser that has n
 The page follows the portal's look in this browser: the same Theme (Auto, Dark, Light), Colours and texture. Its stylesheet uses the
 portal's design-token names with style.css's default values (keep them in step), static/palettes.css retints them, and
 static/js/theme-boot.js sets the saved choices before the page is drawn; both are served here as assets too."""
-import html
+import html, urllib.parse
 from pathlib import Path
 import store   # the hub's name (hubstore/identity.py)
 STATIC=Path(__file__).resolve().parents[1]/'static'
@@ -16,7 +16,9 @@ h1{font-size:1.25rem;margin:0 0 4px}p{margin:8px 0;color:var(--muted)}b{color:va
 input{width:100%;padding:10px 12px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line-2);border-radius:8px}input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button{width:100%;margin-top:16px;padding:11px;font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer}button:hover:not(:disabled){background:var(--accent-strong);border-color:var(--accent-strong)}
 button.alt{background:transparent;color:var(--text);border-color:var(--line-2)}button.alt:hover:not(:disabled){background:transparent;border-color:var(--accent)}button:disabled{opacity:.6;cursor:wait}hr{border:0;border-top:1px solid var(--line-2);margin:20px 0 4px}
-.err{color:var(--danger)}#msg{min-height:1.4em;margin-top:12px}small{color:var(--muted)}'''
+.err{color:var(--danger)}#msg{min-height:1.4em;margin-top:12px}small{color:var(--muted)}
+.hub-logo{display:block;height:40px;width:auto;max-width:100%;margin:0 0 16px;object-fit:contain}
+a.sso{display:block;margin-top:12px;padding:11px;text-align:center;font-weight:600;text-decoration:none;border-radius:8px;border:1px solid var(--line-2);color:var(--text)}a.sso:hover{border-color:var(--accent)}'''
 JS='''(()=>{
 const $=id=>document.getElementById(id),req=document.body.dataset.req,msg=$('msg');
 const say=(t,bad)=>{msg.textContent=t;msg.className=bad?'err':''};
@@ -46,13 +48,20 @@ ASSETS={'consent.css':(CSS,'text/css'),'consent.js':(JS,'text/javascript'),'pale
         'apple-touch-icon.png':(_static_bytes('apple-touch-icon.png'),'image/png')}
 # The portal's look on every page that uses consent.css (these sign-in pages and hubweb/setup_page.py): LOOK_HEAD goes after consent.css in
 # <head>, LOOK_LAYER (the texture layer) first in <body>. ICON_HEAD is the tab icon, the same files as the portal's static/favicon.svg,
-# favicon-32.png and apple-touch-icon.png (the PNG comes first with its size so browsers that read SVG icons still pick the SVG).
+# favicon-32.png and apple-touch-icon.png (the PNG comes first with its size so browsers that read SVG icons still pick the SVG). Since 1.50.0
+# oauth_web serves the owner's own icon under the same names when they set one (Settings, then Name, logo and links; hubweb/app_icons.py).
 ICON_HEAD=('<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="assets/favicon.svg" type="image/svg+xml">'
            '<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">')
 LOOK_HEAD='<link rel="stylesheet" href="assets/palettes.css"><script src="assets/theme-boot.js"></script>'+ICON_HEAD
 LOOK_LAYER='<div class="hub-texture" aria-hidden="true"><i></i></div>'
+def logo_tag():
+ """The owner's own logo (or, without one, their own icon) at the top of a sign-in page; nothing while the hub uses its own (1.50.0)."""
+ b=store.hub_branding()
+ if not (b['logo'] or b['icon']): return ''
+ src='assets/'+('logo.png' if b['logo'] else 'apple-touch-icon.png')+'?v='+b['version']
+ return f'<img class="hub-logo" src="{html.escape(src)}" alt="{html.escape(store.hub_name())}">'
 def shell(title,body,req=''):
- return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{html.escape(title)} · {html.escape(store.hub_name())}</title><link rel="stylesheet" href="assets/consent.css">{LOOK_HEAD}</head><body data-req="{html.escape(req)}">{LOOK_LAYER}<main>{body}</main><script src="assets/consent.js"></script></body></html>'
+ return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{html.escape(title)} · {html.escape(store.hub_name())}</title><link rel="stylesheet" href="assets/consent.css">{LOOK_HEAD}</head><body data-req="{html.escape(req)}">{LOOK_LAYER}<main>{logo_tag()}{body}</main><script src="assets/consent.js"></script></body></html>'
 def _factors(methods,cancel=True):
  parts=[]
  if methods['passkey']: parts.append('<button id="passkey" type="button">Sign in with a passkey</button>')
@@ -63,14 +72,38 @@ def _factors(methods,cancel=True):
  parts.append('<div id="msg" role="status" aria-live="polite"></div>')
  return ''.join(parts)
 NONE_SET_UP='<p class="err">No sign-in method is set up on this hub yet, so nothing can be approved. In the portal, open <b>Settings</b>, then <b>Sign-in and passkeys</b>, add a passkey or a password, and try again.</p>'
-def consent(req,client_name,redirect_host,methods):
- """The approval form. `client_name` is whatever the connector claimed when it registered, so it is escaped and shown next to where you will be sent."""
+def sso_links(buttons,req='',lead='Or, if the owner added you',more=''):
+ """Team sign-in (hub 1.44.0, hubweb/sso_web.py): one link per sign-in provider on a multi-user hub. Plain links (sso-start, next to this
+ page), so they work under the pages' Content-Security-Policy. `req`: the connector request a person approves for themselves. On a one-person
+ hub the buttons are the owner's own provider (owner: true, hub 1.47.0); more: the rest of their query (&stepup=1, &next=)."""
+ if not buttons: return ''
+ if any(b.get('owner') for b in buttons): lead='Or use your own sign-in provider'
+ extra=(('&req='+urllib.parse.quote(req,safe='')) if req else '')+more
+ links=''.join(f'<a class="sso" href="sso-start?p={urllib.parse.quote(b["id"],safe="")}{html.escape(extra)}">Sign in with {html.escape(b["name"])}</a>' for b in buttons)
+ return f'<hr><p>{html.escape(lead)}</p>{links}'
+def note(title,text,link='',link_text='',refresh='',error=False):
+ """A short page for team sign-in: what happened and where to go next. refresh: go there at once (a page, not a redirect, so the browser
+ sends the strict session cookie it was just given)."""
+ body=f'<h1>{html.escape(title)}</h1><p class="{"err" if error else ""}">{html.escape(text)}</p>'+(f'<p><a href="{html.escape(link)}">{html.escape(link_text or "Continue")}</a></p>' if link else '')
+ page=shell(title,body)
+ return page.replace('<head>',f'<head><meta http-equiv="refresh" content="0;url={html.escape(refresh)}">',1) if refresh else page
+def consent(req,client_name,redirect_host,methods,buttons=()):
+ """The approval form. `client_name` is whatever the connector claimed when it registered, so it is escaped and shown next to where you will be sent.
+ buttons: team sign-in providers, so a person on a multi-user hub approves the app for themselves (it becomes their key)."""
  head=f'<h1>Connect to {html.escape(store.hub_name())}</h1><p><b>{html.escape(client_name)}</b> wants to use this hub: read and write projects, memories and skills as a new key you can revoke in the portal.</p><p><small>The app registered itself under that name; you will be sent back to <b>{html.escape(redirect_host)}</b>. Only continue if you started this connection.</small></p>'
- if not (methods['password'] or methods['passkey']): return shell('Sign in',head+NONE_SET_UP,req)
- return shell('Sign in',head+_factors(methods),req)
+ team=sso_links(buttons,req,'Or connect it as yours, if the owner added you')
+ if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(team or NONE_SET_UP),req)
+ return shell('Sign in',head+_factors(methods)+team,req)
 SETUP_FIRST='<p>This hub has no sign-in yet. <a href="setup">Create it now</a> with the setup code your install printed.</p>'
-def portal(req,methods,stepup=False,setup=False):
- """The portal's own sign-in page (also used to re-verify before adding a client)."""
+BREAK_GLASS='<p><small>Locked out, and no owner can sign in? <a href="break-glass">Use the break-glass code</a>.</small></p>'
+def portal(req,methods,stepup=False,setup=False,buttons=(),break_glass=False,next_path=''):
+ """The portal's own sign-in page (also used to re-verify before adding a client). buttons: team sign-in providers (never on the step-up page,
+ which is the owner's), or on a one-person hub the owner's own provider (owner: true, hub 1.47.0), which the step-up page offers too and which
+ comes back to next_path. break_glass: link the break-glass page (hub 1.45.0: a sealed code on a multi-user hub; never on the step-up page)."""
  head=f'<h1>Sign in to {html.escape(store.hub_name())}</h1><p>'+('Confirm it is you again to continue: this action admits a new client or changes how you sign in.' if stepup else 'Use your passkey, or your password and authenticator code.')+'</p>'
- if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(SETUP_FIRST if setup else NONE_SET_UP),req)
- return shell('Sign in',head+_factors(methods,cancel=False),req)
+ own=[b for b in buttons if b.get('owner')]
+ nxt='&next='+urllib.parse.quote(next_path,safe='/') if own and isinstance(next_path,str) and next_path else ''
+ if stepup: team=sso_links(own,more='&stepup=1'+nxt)
+ else: team=sso_links(buttons,more=nxt)+(BREAK_GLASS if break_glass else '')
+ if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(SETUP_FIRST if setup else (team or NONE_SET_UP)),req)
+ return shell('Sign in',head+_factors(methods,cancel=False)+team,req)

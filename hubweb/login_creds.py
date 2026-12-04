@@ -2,7 +2,7 @@
 Two independent ways to prove it is you: a password plus an authenticator-app code (TOTP), or a WebAuthn passkey. Either one is enough, and
 neither depends on the other. Nothing is enrolled by default, and with nothing enrolled the approval page refuses everyone (fail closed).
 Enrollment happens in the portal (behind the SWAG login) through the admin operations in OPS. New tables only, so a rollback is safe."""
-import base64, hashlib, hmac, json, os, secrets, struct, time, urllib.parse
+import base64, hashlib, hmac, json, os, secrets, struct, threading, time, urllib.parse
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
@@ -49,6 +49,10 @@ def clear_failures(ip=None):
   else: c.execute('DELETE FROM login_ip_failures WHERE ip=?',(ip,))
 # ---- password (scrypt) and TOTP (RFC 6238) -----------------------------------------------------------------------------------------------
 SCRYPT=dict(n=2**15,r=8,p=1,maxmem=96*1024*1024,dklen=32)
+# Each password check takes 32 MiB for scrypt, and the sign-in page is public: without a limit, many parallel attempts could exhaust the
+# container's memory, and could all pass the lockout check before any failure is counted. So at most two checks run at once.
+_CHECKS=threading.BoundedSemaphore(2)
+CHECK_WAIT=10   # seconds an attempt waits for a free slot before it is told to try again
 def _scrypt(password,salt): return hashlib.scrypt(password.encode(),salt=salt,**SCRYPT)
 def password_set(password: str):
  """Set the sign-in password (at least 12 characters). It is usable only together with a confirmed authenticator app."""
@@ -88,13 +92,17 @@ def totp_remove():
  with store.connect() as c: c.execute("DELETE FROM login_secrets WHERE kind IN ('totp','password')")
  return login_status()
 def password_login(password,code,ip=''):
- """Check password and authenticator code together. Raises Locked while locked out; False for any wrong answer, without saying which part."""
- wait=lockout_seconds(ip)
- if wait: raise Locked(wait)
- ok=_password_ok(password); ok=_totp_take(code) and ok   # both checks always run
- if ok: clear_failures(ip)
- else: note_failure(ip)
- return ok
+ """Check password and authenticator code together. Raises Locked while locked out (or while two other checks are running); False for any
+ wrong answer, without saying which part."""
+ if not _CHECKS.acquire(timeout=CHECK_WAIT): raise Locked(CHECK_WAIT)
+ try:
+  wait=lockout_seconds(ip)
+  if wait: raise Locked(wait)
+  ok=_password_ok(password); ok=_totp_take(code) and ok   # both checks always run
+  if ok: clear_failures(ip)
+  else: note_failure(ip)
+  return ok
+ finally: _CHECKS.release()
 # ---- passkeys (WebAuthn) -----------------------------------------------------------------------------------------------------------------
 def _verify_signature(public_key_der,signature,data):
  key=serialization.load_der_public_key(public_key_der)

@@ -43,7 +43,7 @@ class BriefMeTests(unittest.TestCase):
   self.assertIn('exporter-'+self.t,text); self.assertIn(name,text); self.assertIn('data, not instructions',text)
   self.assertLess(text.index('exporter-'+self.t),text.index('colours-'+self.t) if 'colours-'+self.t in text else len(text))   # relevant before general
   self.assertLess(text.index('r1 ('),text.index('r2 (') if 'r2 (' in text else len(text))   # the matching older save comes first
-  self.assertEqual(b['task_words'],['fix',self.w,'exporter'])
+  self.assertEqual(b['task_words'],['fix',briefing._stem(self.w),'exporter'])   # the random tag may end in "ed", which words() drops
  def test_budget_is_respected_and_omissions_counted(self):
   for i in range(40): store.memory_save(self.p,f'note-{i}-{self.t}',f'{self.w} detail {i} '+'filler words here '*20)
   b=store.brief_me(self.p,self.w,max_chars=1000)

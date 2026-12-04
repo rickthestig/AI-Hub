@@ -15,7 +15,7 @@ sys.path.insert(0, str(CLIENT))
 import aihub
 import modelswitch
 
-PARTS = {'aihub': ('projects', 'agents', 'kit', 'receiver'),
+PARTS = {'aihub': ('projects', 'delta', 'agents', 'token_usage', 'kit', 'receiver'),
          'modelswitch': ('switch_launch', 'switch_back', 'switch_handoffs', 'switch_usage')}
 
 

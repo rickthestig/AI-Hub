@@ -8,7 +8,7 @@ Module map, in import order (each imports only modules above it, so there are no
   db         SQLite connection and the core schema
   formats    pure value helpers (paths, trimming, checkpoint briefs, client info)
   lookups    small single-row lookups shared by the areas below
-  identity   the hub's name, public address (PUBLIC_ORIGIN) and sidebar links
+  identity   the hub's name, public address (PUBLIC_ORIGIN), sidebar links and the owner's own logo and tab icon (1.50.0; images.py checks them)
   policy     the owner's access settings (new keys, signatures, idle keys, new projects, skills, deploy approval)
   inbox      who may send work to each computer, client or app
   search     full-text index of current files, search operations
@@ -21,15 +21,22 @@ Module map, in import order (each imports only modules above it, so there are no
   holders    who is doing something: the key, its agent session and agent (docs/design-teamwork.md)
   save_hooks one place in the save path for teamwork checks and after-save steps (revisions._commit calls both)
   teamwork   teamwork settings (merge saves, locks, the scratchpad, the hub mode and multi-user mode's extra controls)
+  secret_checks  secret checks on every save, memory, scratchpad post and handoff (hub 1.41.0): the known key formats from redact, warn or
+             refuse by the owner's settings and a project's own mode; the save check, and secret_gate for the other areas
   revisions  checkpoints, diffs, restore, prune, archive, delete; merging a save made on an older revision
   textpatch  apply exact replacements and unified diffs to one file's text (pure)
   patches    patch_files: save a revision that changes part of some files (merge=true merges onto a newer revision)
   chunks     upload_part: one file sent in pieces over MCP
   file_versions  per-file versions: which revisions changed each file, its backfill, file_history, file_versions, changes_since
+  review_rules  skill and memory review (hub 1.52.0): the rules that make a skill version or a hub-wide memory change wait for a yes, and
+             the queue it waits in (content_reviews); before memory and skills, which check it
   memory     project and hub-wide memories
   users      other people on a multi-user hub: people and roles, which person each key belongs to, project members, the hub mode switch,
              the member check access.authorize adds, and the require-a-lock save check (docs/design-teamwork.md, subtask 4)
   access     protected projects, restricted keys, authorize() (with the member check from users)
+  guardrails what each key may do (save, deploy, handoff, publish) and how fast (calls per minute and hour), a key's own pause, and the stop
+             switch that stops every agent at once (hub 1.42.0); access.authorize and tokens.token_auth call it
+  blob_delta changed parts only: block fingerprints of a stored file, a file built from a stored one and a delta, byte ranges of a file
   backups    verified database backups
   offsite_targets  where off-disk copies go: a folder on another disk, a storage bucket (offsite_bucket.py, S3 signing) or a computer
   offsite    off-disk backup copies: owner settings, encrypted copies (offsite_crypt.py, also used by deploy/restore_backup.py), restore drill
@@ -37,8 +44,11 @@ Module map, in import order (each imports only modules above it, so there are no
   alerts     what needs the owner's attention
   status     health, disk use, hub status
   modes      per-computer handoff and launch modes
+  key_life   how long a key may live (hub 1.51.0): replacement times, a key's last use and the hygiene view the keys lists show; tokens asks it
   tokens     client keys
   activity   usage reports, admin audit log, retention
+  audit_trail  the audit trail: every change and refused call with the person, key, agent and address, chained so tampering shows;
+             filters, export, retention and forwarding to syslog or a webhook (hubweb/audit_web.py decides what is recorded)
   computers  computers, enrollment, home devices
   agent_status  what each agent is doing now (working, asking, stopped)
   handoffs   continue a project on another computer
@@ -57,6 +67,30 @@ Module map, in import order (each imports only modules above it, so there are no
              locks_list, lock_break; plugs into agent_status (a stopped session's locks end) and brief_me (docs/design-teamwork.md)
   scratch    the agent scratchpad (intents, notes, questions, answers, done) and check_interference: closes intents on save, warns a
              save that changes someone else's intent; plugs into agent_status and the brief_me teamwork source (docs/design-teamwork.md)
+  search_all search across everything: projects, files, checkpoint notes, memories, skills and handoffs in one query (portal search, Jump to)
+  usage_days usage by day on the Status page: saves, handoffs, quick tasks and skill uses per computer, app and person, with quiet and busy flags
+  removal_guard  removals need the owner's yes: a per-project setting; deleting files or restoring a revision by a key waits for a window the owner opens
+  memory_tidy  the memory tidy-up queue: stale, never found, and possible duplicates or contradictions, for the Memories view (keep, edit, delete)
+  approvals  one approvals inbox (hub 1.43.0): deploys and removals waiting for the owner's yes, and computers asking to sign in, in one list;
+             the rules that make them wait in one place (the deploy and removal settings above, and per-person rules on a multi-user hub)
+  sso        team sign-in (hub 1.44.0): OIDC providers, who signed in through which, groups to roles, people's browser sessions (hubweb/sso_web.py)
+  admins     more than one hub admin (hub 1.45.0): co-owners and narrower admin roles on a multi-user hub, what each role may do, the alert and
+             audit trail entry on every change, and the sealed break-glass account (hubweb/break_glass_web.py)
+  groups     hub groups (hub 1.46.0): groups of people on a multi-user hub, a group as a project member, groups kept by team sign-in rules
+  offboard   one-click offboarding (hub 1.46.0): disable a person and revoke every key, app, session and waiting piece of work at once
+  scim       SCIM 2.0 provisioning (hub 1.46.0): the identity provider's people and groups, and its tokens (hubweb/scim_web.py is the HTTP side)
+  notify_people  a person's own alerts (hub 1.49.0): their phones, computers and chat channels on their own page, as far as the owner allows
+  key_networks   the networks each key is used from (hub 1.49.0): a key used from a new network raises the networks alert and an audit entry
+  key_hygiene    key hygiene (hub 1.51.0): the longest life of a key with reminders, network limits per key, replacing a key with a grace
+             period (or the computer replacing its own), and revoking every key and app of a person or of the hub account at once
+  reviews        skill and memory review in the approvals inbox (hub 1.52.0): each waiting change with its diff, applied on a yes, and
+                 the approvals alert when one starts waiting
+  usage_cost     usage, cost and budgets (hub 1.54.0): tokens and cost per person, agent, project, model and key from what agents report,
+                 the monthly view and CSV export, soft monthly budgets with alerts, and storage quotas per project, person or the hub
+  holds, data_rules  retention, legal holds and data export (hub 1.55.0): how long each kind of record is kept, holds that stop
+                 deletes and keep replaced memories, a project's or person's data as one export, and deleting it
+  restores       restore one project or one person from a backup (hub 1.56.0): from the hub's backups or an off-disk copy, as a new
+                 revision on top of the history, or a deleted project back whole; only adds, so legal holds keep everything
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

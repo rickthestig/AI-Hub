@@ -136,6 +136,30 @@ class ReceiverTests(unittest.TestCase):
             self.assertFalse(aihub.receiver_message('Broken'))  # error message: one plain notification
             self.assertNotIn('--wait', run.call_args.args[0])
 
+    def test_a_click_on_the_notification_itself_says_yes(self):
+        """mako (Omarchy, Sway) shows no buttons: a click on the notification is its "default" action, and it must count as Open (aihub-1.23.0)."""
+        done = lambda code, out='': types.SimpleNamespace(returncode=code, stdout=out)
+        with patch.object(aihub.sys, 'platform', 'linux'), \
+             patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name), \
+             patch.object(aihub.subprocess, 'run', return_value=done(0, 'default\n')) as run:
+            self.assertTrue(aihub.receiver_message('Ready?', question=True))
+            self.assertIn('--action=default=Open', run.call_args.args[0])
+            run.return_value = done(0, 'later\n')
+            self.assertFalse(aihub.receiver_message('Ready?', question=True))
+
+    def test_whether_a_question_can_reach_a_screen(self):
+        with patch.object(aihub.sys, 'platform', 'linux'), patch.object(aihub, 'receiver_gui_env'), \
+             patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name if name == 'zenity' else None):
+            with patch.dict(aihub.os.environ, {'DISPLAY': '', 'WAYLAND_DISPLAY': ''}):
+                self.assertFalse(aihub.receiver_can_ask())  # a server: no desktop session
+            with patch.dict(aihub.os.environ, {'DISPLAY': '', 'WAYLAND_DISPLAY': 'wayland-0'}):
+                self.assertTrue(aihub.receiver_can_ask())
+        with patch.object(aihub.sys, 'platform', 'linux'), patch.object(aihub, 'receiver_gui_env'), \
+             patch.object(aihub.shutil, 'which', return_value=None), patch.dict(aihub.os.environ, {'DISPLAY': ':0'}):
+            self.assertFalse(aihub.receiver_can_ask())  # a desktop, but nothing to ask with
+        with patch.object(aihub.sys, 'platform', 'win32'):
+            self.assertTrue(aihub.receiver_can_ask())
+
     def test_linux_open_failure_is_shown_and_service_borrows_session_display(self):
         shown = types.SimpleNamespace(returncode=0, stdout='DISPLAY=:1\nPATH=/bin\nWAYLAND_DISPLAY=wayland-0\n')
         with patch.object(aihub, 'api', return_value=[HANDOFF]), \

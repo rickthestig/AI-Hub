@@ -2,9 +2,14 @@
 Lines keep their own endings: untouched lines are never rewritten, and added lines take the file's usual ending (CRLF or LF).
 merge3 merges two changes made to the same text line by line (patch_files and checkpoint with merge=true)."""
 import difflib, re
+from collections import Counter
 
 HUNK=re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 class PatchError(ValueError): pass
+# A line diff without difflib's popular-line heuristic is exact, but on text that repeats the same lines it slows down sharply (2,000 identical
+# lines took 86 seconds), and saves run it under the hub's write lock. Past EXACT_PAIRS pairs of equal lines it uses the heuristic, which still
+# gives a correct diff; past HEURISTIC_PAIRS (about two seconds' work) it gives up and the caller treats the file as too repetitive to compare.
+EXACT_PAIRS,HEURISTIC_PAIRS=150_000,500_000
 
 def newline(text):
  """The line ending most of the file uses."""
@@ -16,9 +21,10 @@ def _where(text,old):
  if not first: return ''
  hits=[str(i) for i,line in enumerate(text.splitlines(),1) if first in line][:5]
  return f' Its first line appears at line {", ".join(hits)}: check the lines after it.' if hits else ' Not even its first line is in the file: read the current file first.'
-def replace(text,old,new,every=False):
+def replace(text,old,new,every=False,limit=None):
  """Replace the exact text `old` with `new`. `old` must occur once, or pass every=True to replace each one. Returns (text, count).
- An `old` written with LF line breaks also matches the same lines in a CRLF file (and `new` then gets CRLF too)."""
+ An `old` written with LF line breaks also matches the same lines in a CRLF file (and `new` then gets CRLF too). `limit`: the longest result
+ allowed (characters), checked before the text is built, so a short `old` replaced everywhere by a long `new` cannot fill the hub's memory."""
  if not isinstance(old,str) or not old: raise PatchError('`old` must be the exact text to replace (not empty)')
  if not isinstance(new,str): raise PatchError('`new` must be text')
  if not isinstance(every,bool): raise PatchError('`all` must be true or false')
@@ -28,6 +34,8 @@ def replace(text,old,new,every=False):
   if n: old,new=crlf,new.replace('\r\n','\n').replace('\n','\r\n')
  if not n: raise PatchError('`old` was not found: it must match the file exactly, spaces and line breaks included.'+_where(text,old))
  if n>1 and not every: raise PatchError(f'`old` occurs {n} times: add surrounding lines so it is unique, or pass all=true to replace every one')
+ size=len(text)+(n if every else 1)*(len(new)-len(old))
+ if limit is not None and size>limit: raise PatchError(f'the result would be {size} characters, more than one save may add ({limit} for this file): replace fewer at a time')
  return (text.replace(old,new) if every else text.replace(old,new,1)),(n if every else 1)
 def _split(text):
  """[(content, ending)] for each line; the last line's ending is '' when the file does not end with a line break."""
@@ -100,11 +108,41 @@ def apply_diff(text,diff):
   else: lines[-1]=(body,last_end)
  return ''.join(b+e for b,e in lines),n
 def _line_key(line): return line.rstrip('\r\n')
+def _line_pairs(a,b,popular_out=False):
+ """How many (line of a, line of b) pairs are equal: the work an exact line diff can take. popular_out leaves out the lines difflib's
+ heuristic ignores (those making up more than 1% of b, once b has 200 lines)."""
+ counts=Counter(b)
+ if popular_out and len(b)>=200: counts={k:v for k,v in counts.items() if v<=len(b)//100+1}
+ return sum(counts.get(x,0) for x in a)
+def line_opcodes(a,b):
+ """difflib opcodes that turn the list `a` into the list `b`: exact for ordinary text, difflib's popular-line heuristic for very repetitive
+ text, and None when even that would take too long (the caller then treats the file as too repetitive to compare). Lines both lists start
+ and end with are matched first, so one edit in a repetitive file is still found exactly."""
+ n=min(len(a),len(b)); p=0
+ while p<n and a[p]==b[p]: p+=1
+ s=0
+ while s<n-p and a[-1-s]==b[-1-s]: s+=1
+ ma,mb=a[p:len(a)-s],b[p:len(b)-s]
+ if _line_pairs(ma,mb)<=EXACT_PAIRS: ops=difflib.SequenceMatcher(None,ma,mb,autojunk=False).get_opcodes()
+ elif _line_pairs(ma,mb,popular_out=True)<=HEURISTIC_PAIRS: ops=difflib.SequenceMatcher(None,ma,mb,autojunk=True).get_opcodes()
+ else: return None
+ out=[('equal',0,p,0,p)] if p else []
+ out+=[(tag,i1+p,i2+p,j1+p,j2+p) for tag,i1,i2,j1,j2 in ops]
+ if s: out.append(('equal',len(a)-s,len(a),len(b)-s,len(b)))
+ return out
+def _span(start,count): return f'{start+1 if count else start},{count}' if count!=1 else str(start+1)
+def unified_lines(a,b,fromfile='',tofile='',n=3,lineterm='\n'):
+ """difflib.unified_diff, except that text too repetitive to compare in time (see line_opcodes) comes out as one hunk that removes every old
+ line and adds every new one, so a file built to be slow to compare cannot hold up a diff view or a dry run."""
+ if _line_pairs(a,b,popular_out=True)<=HEURISTIC_PAIRS: yield from difflib.unified_diff(a,b,fromfile,tofile,n=n,lineterm=lineterm); return
+ if a==b: return
+ yield f'--- {fromfile}{lineterm}'; yield f'+++ {tofile}{lineterm}'; yield f'@@ -{_span(0,len(a))} +{_span(0,len(b))} @@{lineterm}'
+ yield from ('-'+line for line in a); yield from ('+'+line for line in b)
 def _hunks3(base,other):
- """The changes that turn `base` into `other` (lists of lines with their endings): [(start, end, lines)] over base line indexes. Lines that
- differ only in their ending count as equal."""
- sm=difflib.SequenceMatcher(None,[_line_key(l) for l in base],[_line_key(l) for l in other],autojunk=False)
- return [(i1,i2,other[j1:j2]) for tag,i1,i2,j1,j2 in sm.get_opcodes() if tag!='equal']
+ """The changes that turn `base` into `other` (lists of lines with their endings): [(start, end, lines)] over base line indexes, or None when
+ the text is too repetitive to compare in time. Lines that differ only in their ending count as equal."""
+ ops=line_opcodes([_line_key(l) for l in base],[_line_key(l) for l in other])
+ return None if ops is None else [(i1,i2,other[j1:j2]) for tag,i1,i2,j1,j2 in ops if tag!='equal']
 def _touches(a,b):
  """True when two changes touch the same base lines: their ranges overlap, an insertion falls strictly inside the other's range, or both insert
  at the same place. Changes to neighbouring lines do not touch."""
@@ -128,7 +166,9 @@ def merge3(base,ours,theirs):
  if base==theirs: return ours,[]
  b=base.splitlines(keepends=True); o=ours.splitlines(keepends=True); t=theirs.splitlines(keepends=True)
  nb,no,nt=newline(base),newline(ours),newline(theirs)
- mine=[(s,e,l,'o') for s,e,l in _hunks3(b,o)]; other=[(s,e,l,'t') for s,e,l in _hunks3(b,t)]
+ ho,ht=_hunks3(b,o),_hunks3(b,t)
+ if ho is None or ht is None: return None,[(1,len(b))]   # too repetitive to merge line by line in time: the whole file is one conflict
+ mine=[(s,e,l,'o') for s,e,l in ho]; other=[(s,e,l,'t') for s,e,l in ht]
  conflicts=[]; keep=[]
  for h in other:
   clash=[m for m in mine if _touches(h,m)]

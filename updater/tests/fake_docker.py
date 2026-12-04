@@ -43,6 +43,17 @@ def compose(state, args):
         if not state.get('running'):
             print('service "hub" is not running', file=sys.stderr)
             return 1
+        if 'update_bridge.py' in args:  # the hub's side of the updater: answers from state['hub'], calls kept in state['hub_calls']
+            verb = args[args.index('update_bridge.py') + 1]
+            state.setdefault('hub_calls', []).append([verb, json.loads(sys.stdin.read() or '{}')])
+            if 'hub' not in state:
+                print("python: can't open file 'update_bridge.py'", file=sys.stderr)
+                return 2
+            if verb == 'report' and state['hub_calls'][-1][1].get('event') == 'checked':  # a check answers "Check now"
+                state['hub'] = dict(state['hub'], check_now=False, **state.pop('hub_after_check', {}))
+            answer = dict(state['hub'])
+            print(json.dumps(dict(answer, ok=True)))
+            return 0
         ok = state['running'] != state.get('fail_health_version')
         print(json.dumps({'ok': ok, 'version': state['running']} if ok else {'ok': False}))
     return 0

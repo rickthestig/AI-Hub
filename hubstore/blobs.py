@@ -41,15 +41,26 @@ def put_blob_file(h: str,path,device_id=None):
  size=os.path.getsize(path)
  if size>MAX_BLOB: raise ValueError(f'Limit: {MAX_BLOB>>20} MiB per file (the largest single file the database can hold)')
  if shutil.disk_usage(DATA).free<LOW_DISK+size: raise ValueError('Low disk space: upload refused')
+ with connect() as c: known=bool(c.execute('SELECT 1 FROM blobs WHERE hash=?',(h,)).fetchone())
+ if known:
+  # Already stored: the upload still has to match its hash before it counts as this key's, or a restricted key that only knows a hash could
+  # claim the file by sending any bytes and then read it (allowed_hashes).
+  digest=hashlib.sha256()
+  with open(path,'rb') as f:
+   for block in iter(lambda:f.read(1<<20),b''): digest.update(block)
+  if digest.hexdigest()!=h: raise ValueError('Blob content does not match its hash')
+  with connect() as c:
+   if device_id and _restricted(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))
+  return {'hash':h,'size':size,'stored':False}
  with connect() as c:
-  if device_id and _restricted(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))
-  if c.execute('SELECT 1 FROM blobs WHERE hash=?',(h,)).fetchone(): return {'hash':h,'size':size,'stored':False}
+  if c.execute('SELECT 1 FROM blobs WHERE hash=?',(h,)).fetchone(): return put_blob_file(h,path,device_id)   # stored meanwhile: check it as above
   row=c.execute('INSERT INTO blobs(hash,data,created) VALUES(?,zeroblob(?),?)',(h,size,time.time()))
   digest=hashlib.sha256()
   with c.blobopen('blobs','data',row.lastrowid) as b, open(path,'rb') as f:
    for block in iter(lambda:f.read(1<<20),b''):
     digest.update(block); b.write(block)
   if digest.hexdigest()!=h: raise ValueError('Blob content does not match its hash')  # the rollback discards the partial row
+  if device_id and _restricted(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))   # only once the bytes matched
  return {'hash':h,'size':size,'stored':True}
 def upload_limit(project_id: str=''):
  """The per-file cap a staged upload must respect: MAX_FILE, or None when the portal has exempted this project from the file-size limits.

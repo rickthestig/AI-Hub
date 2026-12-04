@@ -9,7 +9,7 @@ compares the nearest revisions that do, and the changes made in the pruned ones 
 
 Reads: file_history (the revisions that changed one file, with who saved them), file_versions (each file's hash and the revision that last changed
 it: a cheap "did anything I care about change?") and changes_since (what changed since a revision, as unified diffs, within a size budget)."""
-import difflib, json
+import json
 from hubstore.blobs import _sizes
 from hubstore.db import connect
 from hubstore.formats import clean_path
@@ -17,6 +17,7 @@ from hubstore.holders import _key_label
 from hubstore.lookups import _manifest, project
 from hubstore.revisions import _diff_side
 from hubstore.save_hooks import register_after
+from hubstore.textpatch import unified_lines
 
 MARK_KEY='file_versions_backfill'; BACKFILL_BATCH=50; BACKFILL_MAX=5000
 MAX_HISTORY=500; MAX_CHANGES=1024*1024; MAX_CHANGES_CAP=4*1024*1024; MAX_PATHS=1000
@@ -123,7 +124,7 @@ def file_versions(project_id: str,paths: list[str] | None=None,revision: int | N
 
 def _unified(path,before,after):
  out=[]
- for line in difflib.unified_diff(before.splitlines(True),after.splitlines(True),'a/'+path,'b/'+path):
+ for line in unified_lines(before.splitlines(True),after.splitlines(True),'a/'+path,'b/'+path):
   out.append(line)
   if not line.endswith('\n'): out.append('\n\\ No newline at end of file\n')
  return ''.join(out)

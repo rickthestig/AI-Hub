@@ -246,10 +246,14 @@ class LockServerTests(unittest.TestCase):
   self.assertEqual(self.rpc(hlim,'lock_files',project_id=p,locks=[{'path':'x.txt'}]).status_code,403)
   self.assertEqual(self.rpc(hlim,'locks_list',project_id=other).status_code,200)
   self.assertNotEqual(self.rpc(hb,'lock_break',project_id=p,lock_id=l['id']).status_code,200)   # only the portal breaks locks
-  before=len(store.audit_list())
+  def logged():   # the table, not audit_list's newest 100
+   c=store.connect()
+   try: return c.execute('SELECT COUNT(*) FROM audit').fetchone()[0]
+   finally: c.close()
+  before=logged()
   br=self.rpc(self.web,'lock_break',project_id=p,lock_id=l['id'],reason='stuck')
   self.assertEqual(br.status_code,200,br.text); self.assertEqual(br.json()['state'],'broken')
-  self.assertEqual(store.audit_list()[0]['operation'],'lock_break'); self.assertEqual(len(store.audit_list()),before+1)
+  self.assertEqual(store.audit_list()[0]['operation'],'lock_break'); self.assertEqual(logged(),before+1)
   told=self.rpc(ha,'locks_list',project_id=p,session='s1').json()
   self.assertIn('broken by the owner: stuck',told['notices'][0])
   self.assertEqual(self.rpc(self.web,'locks_list',project_id=p,include_ended=True).json()['locks'][0]['state'],'broken')

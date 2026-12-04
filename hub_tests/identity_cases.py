@@ -7,7 +7,7 @@ from hubstore import identity
 from hubweb import login_creds as lc, oauth_page, oauth_store, operations, setup_page
 __all__=['HubIdentityTests']
 ROOT=Path(__file__).resolve().parents[1]
-PAGES=('static/index.html','static/classic.html')
+PAGES=('static/index.html',)   # /classic is made from it (hubweb/portal_look.classic_page)
 class HubIdentityTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):

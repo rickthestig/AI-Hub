@@ -223,6 +223,8 @@ def quote(text, limit):
 # ---------------------------------------------------------------- launching
 
 LAST_SESSION = '--last--'  # a session value meaning "this agent's most recent conversation in the folder" (its `continue_` flags)
+CONVERSATIONS = 'conversations.json'  # in a project's .aihub folder: this computer's latest conversation per agent (never uploaded)
+SESSION_ID = re.compile(r'[\w.:-]{1,128}')  # a conversation id an agent's resume flags may be given
 
 
 # ---------------------------------------------------------------- another computer
@@ -309,6 +311,8 @@ def cmd_run(*args, **kwargs): return client_part('switch_back').cmd_run(HERE, *a
 # aihubclient/switch_handoffs.py
 def remember(*args, **kwargs): return client_part('switch_handoffs').remember(HERE, *args, **kwargs)
 def known_folder(*args, **kwargs): return client_part('switch_handoffs').known_folder(HERE, *args, **kwargs)
+def remember_conversation(*args, **kwargs): return client_part('switch_handoffs').remember_conversation(HERE, *args, **kwargs)
+def handoff_conversation(*args, **kwargs): return client_part('switch_handoffs').handoff_conversation(HERE, *args, **kwargs)
 def cmd_send(*args, **kwargs): return client_part('switch_handoffs').cmd_send(HERE, *args, **kwargs)
 def send_overflow(*args, **kwargs): return client_part('switch_handoffs').send_overflow(HERE, *args, **kwargs)
 def resolve_model(*args, **kwargs): return client_part('switch_handoffs').resolve_model(HERE, *args, **kwargs)
@@ -359,6 +363,7 @@ def main(argv=None):
     se.add_argument('--agent', default=''); se.add_argument('--dir'); se.add_argument('--from', dest='from_agent', default='')
     pk = sub.add_parser('pickup'); pk.add_argument('--id'); pk.add_argument('--dir'); pk.add_argument('--agent')
     pk.add_argument('--no-launch', action='store_true')
+    pk.add_argument('--new-conversation', action='store_true', help='start a new conversation instead of carrying on the last one this computer had on the project')
     pk.add_argument('--background', action='store_true', help='use the known/default project folder without prompting')
     pk.add_argument('--headless', action='store_true', help='run the task unattended with the agent\'s non-interactive mode, save the result and report it')
     ov = sub.add_parser('overflow', help='where tasks go when every model on this computer is out of usage')

@@ -6,11 +6,14 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   tasks           prompt handoffs: take tasks sent here, bring back answers to tasks sent from here
   skills          skill sync: install and update the hub skills this computer follows, report Claude Code's uses
   projects        project folders: scan, push, pull and sync
+  delta           changed parts only: push, pull and sync move just the changed blocks of a file (aihub-1.20.0, hub 1.39.0)
   agents          agent hooks, the MCP bridge, install codex|claude|opencode
+  token_usage     token reports: the tokens each Claude Code or Codex turn used, for Usage and cost (aihub-1.24.0, hub 1.54.0)
   kit             the Agent Kit step of update
   receiver        the receiver: check-ins, queued tasks, project handoffs sent here
   switch_launch   modelswitch: open an agent (desktop app or terminal)
   switch_back     modelswitch: switch agents and switch back
   switch_handoffs modelswitch: send, overflow, inbox and pickup between computers
   switch_usage    modelswitch: status line, guard, install, status, detect, choose
+  keep_changes    update: keep, merge or ask about changes made to the client's files on this computer (aihub-1.21.0)
 """

@@ -2,6 +2,8 @@
 /* ---- Status tab ---- */
 async function statusPage(){
   view('status');
+  if(typeof usageDaysRefresh==='function')usageDaysRefresh().catch(e=>notice(e.message,true));   // static/js/usage-days.js, beside the rest
+  if(typeof usageCostRefresh==='function')usageCostRefresh().catch(e=>notice(e.message,true));   // static/js/usage-cost.js (hub 1.54.0), under it
   const usage=await api('usage_list');   // the portal audit log is on Settings, Security (static/js/settings-page.js)
   $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():''))):[el('p','No limits reported yet.')]));
   fold($('usage-list'),{keep:2,noun:'limits'});

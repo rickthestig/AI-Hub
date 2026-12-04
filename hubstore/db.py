@@ -98,3 +98,19 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS project_members(project TEXT NOT NULL,user TEXT NOT NULL,role TEXT NOT NULL,added REAL NOT NULL,PRIMARY KEY(project,user));
  CREATE INDEX IF NOT EXISTS project_members_user ON project_members(user);
  ''')
+ # Groups (hub 1.46.0, hubstore/groups.py): named sets of people added to projects as a whole. source says who manages a group ('hand' in the
+ # portal, 'scim' by the identity provider) and a membership ('hand', 'scim', or 'sso:<provider>' for a sign-in group rule). Offboarding
+ # (person_offboards, hubstore/offboard.py) and the people an identity provider manages through SCIM (scim_users, hubstore/scim.py) are here too,
+ # with the people tables, because users.py shows them on every person. New tables only.
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS hub_groups(id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,note TEXT NOT NULL DEFAULT '',source TEXT NOT NULL DEFAULT 'hand',
+  external_id TEXT NOT NULL DEFAULT '',created REAL NOT NULL,updated REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS group_members(grp TEXT NOT NULL,user TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'hand',added REAL NOT NULL,PRIMARY KEY(grp,user));
+ CREATE INDEX IF NOT EXISTS group_members_user ON group_members(user);
+ CREATE TABLE IF NOT EXISTS group_projects(grp TEXT NOT NULL,project TEXT NOT NULL,role TEXT NOT NULL,added REAL NOT NULL,PRIMARY KEY(grp,project));
+ CREATE INDEX IF NOT EXISTS group_projects_project ON group_projects(project);
+ CREATE TABLE IF NOT EXISTS person_offboards(user TEXT NOT NULL,at REAL NOT NULL,by TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '{}');
+ CREATE INDEX IF NOT EXISTS person_offboards_user ON person_offboards(user,at);
+ CREATE TABLE IF NOT EXISTS scim_users(user TEXT PRIMARY KEY,user_name TEXT NOT NULL COLLATE NOCASE UNIQUE,external_id TEXT NOT NULL DEFAULT '',data TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,created REAL NOT NULL,updated REAL NOT NULL);
+ ''')

@@ -87,7 +87,7 @@ async function renderDetailExtras(){
   renderHistory();
   renderProjectActions();
   resetPrune();
-  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null]);
+  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null,typeof renderRemovalGuard==='function'?renderRemovalGuard():null,typeof renderSecretChecksProject==='function'?renderSecretChecksProject():null]);
 }
 // Project state panel (static/js/state.js), loaded from here so the portal pages need no change.
 {const s=document.createElement('script');s.src=new URL('state.js',document.currentScript.src).href;document.head.append(s)}

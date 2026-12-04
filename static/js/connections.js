@@ -75,6 +75,7 @@ async function connections(){
     paint();
     const set=[t.read_only?'read-only':t.can_publish?'can publish':'',t.restricted?'limited to granted projects':'',modes.handoffs?'handoffs: '+({notify:'ask first',auto:'open automatically',off:'off'}[modes.handoffs]||modes.handoffs):'',modes.launch?'agents: '+({auto:'app, else terminal',desktop:'desktop app only',terminal:'terminal only'}[modes.launch]||modes.launch):''].filter(Boolean);
     if(set.length)info.append(el('small',set.join(' · '),'muted row-set'));
+    if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,info,more,connections);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
     if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connections()});actions.append(w)}
     actions.append(gear,b);
     row.append(icon('device','row-ico'),info,actions,more);
@@ -99,6 +100,7 @@ async function connectors(){
     revoke.onclick=run(async()=>{if(!confirm('Disconnect '+a.name+'? It must be approved again to reconnect.'))return;await api('tokens_revoke',{id:a.id});await connections()});
     const restrict=el('button',a.restricted?'Allow all projects':'Limit to granted projects','sm');restrict.type='button';
     restrict.onclick=run(async()=>{await api('device_restrict',{id:a.id,restricted:!a.restricted});await connections()});
+    if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,actions,connections,true);   // last use, connect again by, Networks (1.51.0)
     actions.append(policyButton(a,false),restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
   }
   if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in Claude Duet and approve it.',true));
@@ -114,8 +116,8 @@ const DEPLOY_CHOICES=[['auto','At once'],['approve','After I approve each one'],
 const ACCESS_CHOICES={new_keys:['Keys you create start with',KEY_START],new_keys_scope:['Projects new keys reach',KEY_SCOPE],
   connectors:['Newly approved apps start with',KEY_START],connectors_scope:['Projects new apps reach',KEY_SCOPE],
   connector_sending:['Apps may hand work to computers',[['allow','Yes'],['block','No']]],
-  skill_publish:['Who publishes skills',[['anyone','Any key allowed to publish'],['first','Only the key that first published each skill'],['portal','Only this portal']]],
-  deploys:['Saves reach home computers',DEPLOY_CHOICES]};
+  skill_publish:['Who publishes skills',[['anyone','Any key allowed to publish'],['first','Only the key that first published each skill'],['portal','Only this portal']]]};
+// Deploy approval and the deploys waiting for it moved to Settings, Approvals in hub 1.43.0 (static/js/approvals.js); a page without that tab keeps them here.
 const ACCESS_FLAGS={require_fingerprint:'Require device signatures: a key works only on the computer that first used it',
   protect_new_projects:'Protect new projects: only the key that created one, keys granted to it and this portal change it'};
 function choiceSelect(options,value,onchange){
@@ -134,11 +136,13 @@ function accessPanel(){
   return p;
 }
 async function accessSettings(){
-  const [s,held,rules,computers,apps]=await Promise.all([api('access_settings'),api('deploys_held'),api('inbox_list'),api('computers_list'),api('connectors_list')]);
+  const inbox=typeof approvalsBuild==='function';   // hub 1.43.0: deploys waiting for approval are in Settings, Approvals
+  const [s,held,rules,computers,apps]=await Promise.all([api('access_settings'),inbox?[]:api('deploys_held'),api('inbox_list'),api('computers_list'),api('connectors_list')]);
   const box=accessPanel();
   box.replaceChildren(el('h2','Access settings'),el('p','Who may read, change and deploy your code, and who may send work to each computer. The defaults are how the hub always worked. Changing one asks you to confirm your sign-in.','muted small-note'));
   const save=async change=>{try{await api('access_settings_set',{settings:change})}finally{await accessSettings()}};
-  for(const [key,[label,options]] of Object.entries(ACCESS_CHOICES)){const row=el('label',label+' ');row.append(choiceSelect(options,s[key],v=>save({[key]:v})));box.append(row)}
+  const choices=inbox?ACCESS_CHOICES:{...ACCESS_CHOICES,deploys:['Saves reach home computers',DEPLOY_CHOICES]};
+  for(const [key,[label,options]] of Object.entries(choices)){const row=el('label',label+' ');row.append(choiceSelect(options,s[key],v=>save({[key]:v})));box.append(row)}
   for(const [key,label] of Object.entries(ACCESS_FLAGS)){
     const input=document.createElement('input');input.type='checkbox';input.checked=!!s[key];input.disabled=s.forced.includes(key);
     input.onchange=run(()=>save({[key]:input.checked}));
@@ -147,7 +151,12 @@ async function accessSettings(){
   const idle=document.createElement('input');idle.type='number';idle.min='0';idle.max='3650';idle.value=String(s.idle_key_days);
   idle.onchange=run(()=>save({idle_key_days:Number(idle.value)||0}));
   const idleRow=el('label','Pause computer keys unused for this many days (0: never) ');idleRow.append(idle);box.append(idleRow);
-  box.append(el('h3','Deploys waiting for approval'),heldDeploys(held),el('h3','Who may send work'),inboxRules(rules,computers,apps));
+  if(inbox){
+    const p=el('p',undefined,'muted small-note');p.id='access-approvals-moved';
+    const go=el('button','Settings, Approvals','link-button');go.type='button';go.dataset.settingsLink='approvals';
+    p.append('Deploy approval, removals that need your yes, and everything waiting for it: ',go,'.');box.append(p);
+  }else box.append(el('h3','Deploys waiting for approval'),heldDeploys(held));
+  box.append(el('h3','Who may send work'),inboxRules(rules,computers,apps));
 }
 function heldDeploys(held){
   const list=el('div',undefined,'rows');

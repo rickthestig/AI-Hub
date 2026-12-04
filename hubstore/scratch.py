@@ -26,6 +26,7 @@ from hubstore.briefing import register_source
 from hubstore.db import connect
 from hubstore.file_versions import _complete
 from hubstore.formats import _cut, clean_path
+from hubstore.holds import HELD_KEYS, HELD_PROJECTS, project_held
 from hubstore.holders import _key_label, holder as _holder, same_holder
 from hubstore.locks import (_active as _active_locks, _brief_locks, _covers, _expire as _expire_locks, _heading_section, _lines, _lock_holder,
  _locks_overlap, _moved_section, _opcodes, _text, _touches_section, _until, _view as _lock_view, _where as _lock_where, _who)
@@ -33,6 +34,7 @@ from hubstore.lookups import _manifest, project
 from hubstore.patches import MAX_EDITS, _apply
 from hubstore.revisions import _merge_base
 from hubstore.save_hooks import register_after, register_check
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.teamwork import INTENT_MINUTES, _teamwork_values
 from hubstore import agent_status as _agent_status
 
@@ -171,10 +173,11 @@ def _overlapping(c,project_id,items,me,settings,now,skip=''):
 def _prune(c,project_id,settings,now):
  """Keep a project's scratchpad within its limits: entries older than scratch_days go (open intents end by themselves), then, past 1,000
  entries, the oldest that are not open."""
- c.execute("DELETE FROM scratch WHERE project=? AND created<? AND NOT (kind='intent' AND closed IS NULL)",(project_id,now-settings['scratch_days']*86400))
+ if project_held(c,project_id): return   # 1.55.0: a legal hold keeps the whole scratchpad (hubstore/holds.py)
+ c.execute(f"DELETE FROM scratch WHERE project=? AND created<? AND NOT (kind='intent' AND closed IS NULL) AND key NOT IN {HELD_KEYS}",(project_id,now-settings['scratch_days']*86400))
  n=c.execute('SELECT count(*) FROM scratch WHERE project=?',(project_id,)).fetchone()[0]
  if n>MAX_ENTRIES:
-  c.execute("DELETE FROM scratch WHERE id IN (SELECT id FROM scratch WHERE project=? AND NOT ((kind='intent' AND closed IS NULL) OR (kind='question' AND closed IS NULL)) ORDER BY created LIMIT ?)",
+  c.execute(f"DELETE FROM scratch WHERE id IN (SELECT id FROM scratch WHERE project=? AND NOT ((kind='intent' AND closed IS NULL) OR (kind='question' AND closed IS NULL)) AND key NOT IN {HELD_KEYS} ORDER BY created LIMIT ?)",
    (project_id,n-MAX_ENTRIES))
 
 # ---- The save check and the after-save hook (hubstore/save_hooks.py) ----
@@ -265,6 +268,7 @@ def scratchpad_post(project_id: str,kind: str,text: str,paths: list | None=None,
  if kind=='answer' and not reply_to: raise ValueError('An answer needs reply_to: the id of the question (or other entry) it answers')
  if kind!='intent' and minutes is not None: raise ValueError('minutes is for intents only')
  me=_holder(auth,session,agent)
+ found=secret_gate('scratchpad',auth,dict(text=text),project_id)   # possible secrets: warned or refused (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); settings=_teamwork_values(c)
   if settings['scratchpad']!='on': raise ValueError('The scratchpad is off on this hub (Settings, Teamwork): nothing posted')
@@ -324,7 +328,7 @@ def scratchpad_post(project_id: str,kind: str,text: str,paths: list | None=None,
   if kind=='done': out['closed']=closed
   if intents or locks: out['overlaps']=dict(intents=intents,locks=locks)
   notices=_notices(c,project_id,me)
- return {**out,**({'warnings':warnings} if warnings else {}),**({'notices':notices} if notices else {})}
+ return with_secrets({**out,**({'warnings':warnings} if warnings else {}),**({'notices':notices} if notices else {})},found)
 
 def scratchpad_read(project_id: str,since: str | float | None=None,open_only: bool=False,limit: int=READ_DEFAULT,session: str='',auth: str=''):
  """Read a project's scratchpad, newest first: each entry's kind, text, paths, author (key label, session, agent), state (an intent: open,
@@ -478,7 +482,7 @@ def scratch_tick():
  """Background: close expired intents, forget entries older than scratch_days and those of deleted projects."""
  with connect() as c:
   now=_now(); _expire(c,now=now)
-  c.execute("DELETE FROM scratch WHERE created<? AND NOT (kind='intent' AND closed IS NULL)",(now-_teamwork_values(c)['scratch_days']*86400,))
+  c.execute(f"DELETE FROM scratch WHERE created<? AND NOT (kind='intent' AND closed IS NULL) AND project NOT IN {HELD_PROJECTS} AND key NOT IN {HELD_KEYS}",(now-_teamwork_values(c)['scratch_days']*86400,))
   c.execute('DELETE FROM scratch WHERE project NOT IN (SELECT id FROM projects)')
 
 # ---- Agents now and agent_status: a stopped session's intents close; the list shows how many each session has open ----

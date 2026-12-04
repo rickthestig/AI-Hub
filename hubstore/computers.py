@@ -2,6 +2,7 @@
 import json, time
 from hubstore.db import connect
 from hubstore.formats import _info, _pc
+from hubstore.key_life import _rotate_due
 from hubstore.lookups import _client, _device, _modes, _pc_clients, _pc_name, project
 from hubstore.settings import UPDATE_SEEN_DAYS
 from hubstore.tasks import _queue
@@ -21,10 +22,11 @@ def device_register(device_id,info):
   if not r: raise ValueError('Device not found')
   info={**{k:v for k,v in _info(r['info']).items() if k in ('agent','agents')},**info}  # a plain re-registration keeps what enrollment recorded
   c.execute('UPDATE tokens SET info=?,last_seen=? WHERE id=?',(json.dumps(info),time.time(),device_id))
-  modes=_modes(c,device_id)
+  modes=_modes(c,device_id); rotate=_rotate_due(c,device_id)
  out=dict(id=device_id,label=r['label'],bound=bool(r['fingerprint']),enrolled=bool(r['enrolled']))
  if not r['enrolled']: out['notice']=ENROLL_NOTICE
  if modes: out['modes']=modes  # chosen in the portal; the client applies them to its own configuration
+ if rotate: out['rotate']=True  # 1.51.0: replace this key now (key_rotate_own): the owner asked, or its longest life is near (hubstore/key_life.py)
  return out
 def device_enroll(device_id,info):
  """Device: enroll this client under its computer. The computer is the signature the request carried; every key enrolled with the same

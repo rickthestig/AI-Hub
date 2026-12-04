@@ -67,6 +67,12 @@ async function runSearch(live){
   }
   if(mine!==searchSeq)return;   // a newer search (or a cleared box) came after this one
   const hits=[],words=searchWords(q);
+  if(kind==='search_everything'){   // static/js/search-all.js: grouped by kind
+    const nodes=everythingResults(rows,words),fresh=!searchShown;
+    searchShown=key;results.replaceChildren(...nodes);
+    if(fresh)reveal(nodes.filter(n=>n.tagName==='BUTTON'));
+    return;
+  }
   for(const r of rows){
     const name=projects.find(p=>p.id===r.project)?.name||r.project;
     const b=el('button',undefined,'file hit');b.type='button';
@@ -81,11 +87,7 @@ async function runSearch(live){
     }
     if(r.path){
       b.title='Preview this file';
-      b.onclick=run(async()=>{
-        const [p,s]=await Promise.all([api('get_project',{project_id:r.project,revision:r.revision,history:false}),api('file_sizes',{project_id:r.project,revision:r.revision}).catch(()=>({sizes:{},parts_only:[]}))]);
-        if(!p.manifest[r.path])throw Error('That file is no longer in revision '+r.revision+'.');
-        await openFileDialog({project_id:r.project,revision:r.revision,path:r.path,hash:p.manifest[r.path],size:s.sizes?.[r.path],parts:(s.parts_only||[]).includes(r.path)},words,true);
-      });
+      b.onclick=run(()=>openFoundFile(r,words));
     }else b.onclick=run(()=>openProject(r.project,r.revision));
     hits.push(b);
   }
@@ -93,7 +95,7 @@ async function runSearch(live){
   searchShown=key;
   results.replaceChildren();
   if(hits.length){results.append(el('p',`${hits.length} match(es)`,'results-note'),...hits);if(fresh)reveal(hits)}
-  if(!rows.length)results.append(emptyState('ill-search','No matches.','Try another word from a summary, prompt or file.',true));
+  if(!rows.length)results.append(emptyState('ill-search','No matches.','Try another word from a summary, prompt or file, or search Everything.',true));
 }
 $('search-button').onclick=busyHandler($('search-button'),()=>runSearch(false));
 $('search').oninput=()=>{

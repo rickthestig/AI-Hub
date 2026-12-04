@@ -183,11 +183,66 @@ $('window-close').onclick=run(async()=>portalShow(await api('connector_window_cl
 $('url-copy').onclick=e=>copy($('url').textContent,e.currentTarget);
 setInterval(()=>{if(portal&&portal.register_window&&!document.hidden)api('portal_status').then(portalShow).catch(()=>{})},30000);
 
+// ---- Your own sign-in provider (hub 1.47.0: on a one-person hub, the account you link at an OpenID Connect provider signs you in) ----
+// Only the provider's own settings: group rules and the rest of team sign-in are for a multi-user hub (Settings, People).
+let ssoEditing=null;
+function ssoReset(){ssoEditing=null;$('sso-form').reset();$('sso-form-h').textContent='Add your provider';$('sso-save').textContent='Add provider';$('sso-cancel').hidden=true;$('sso-secret').placeholder='';$('sso-secret').disabled=false}
+function ssoShow(s){
+ $('sso').hidden=false;
+ const one=s.mode!=='multi';$('sso-one').hidden=!one;$('sso-multi').hidden=one;
+ if(!one)return;
+ $('sso-callback').textContent=s.callback;$('sso-portal').hidden=!!s.portal_login;
+ const linked=Object.fromEntries((s.owner||[]).map(l=>[l.provider,l])),rows=$('sso-providers');rows.replaceChildren();
+ if(!s.providers.length)rows.append(el('p','No provider yet. Add yours below.','muted'));
+ for(const p of s.providers){
+  const l=linked[p.id],row=el('div',null,'token-row'),info=el('div',null,'row-info'),title=el('div',null,'row-title'),acts=el('div',null,'row-actions'),tag=el('span');
+  pill(tag,!p.enabled?'Off':l?'Linked':'Not linked',!p.enabled?'neutral':l?'success':'warn');
+  title.append(el('strong',p.name),' ',tag);
+  info.append(title,el('small',p.issuer+' · '+(l?'signs in '+(l.email||'your account')+(l.last_seen?' · last used '+when(l.last_seen):''):'no account linked yet')));
+  const b=(text,cls,f,label)=>{const x=el('button',text,cls+' sm');x.type='button';if(label)x.setAttribute('aria-label',label);x.onclick=run(f,'sso');acts.append(x);return x};
+  if(p.enabled)b(l?'Link again':'Link my account',l?'ghost':'primary',async()=>{
+   if(l&&!confirm('Link again? The account you sign in with at '+p.name+' replaces the one linked now.'))return;
+   location.assign((await api('sso_owner_link_begin',{id:p.id})).url);
+  },(l?'Link again at ':'Link my account at ')+p.name);
+  b('Check','ghost',async()=>{const r=await api('sso_provider_check',{id:p.id});note(r.ok?p.name+' answers, with '+r.keys+' signing key'+(r.keys===1?'':'s')+'.':p.name+': '+r.error,!r.ok)},'Check '+p.name);
+  b('Edit','ghost',async()=>{
+   ssoEditing=p;$('sso-name').value=p.name;$('sso-issuer').value=p.issuer;$('sso-client').value=p.client_id;$('sso-public').checked=p.auth==='none';
+   $('sso-secret').value='';$('sso-secret').placeholder=p.has_secret?'Saved: leave empty to keep it':'';$('sso-secret').disabled=p.auth==='none';
+   $('sso-form-h').textContent='Change '+p.name;$('sso-save').textContent='Save';$('sso-cancel').hidden=false;$('sso-form').scrollIntoView({block:'center'});
+  },'Edit '+p.name);
+  b(p.enabled?'Turn off':'Turn on','ghost',async()=>{
+   ssoShow(await ssoSave({name:p.name,issuer:p.issuer,client_id:p.client_id,auth:p.auth,scopes:p.scopes,groups_claim:p.groups_claim,id:p.id,enabled:!p.enabled}));
+   note(p.enabled?p.name+' is off: its button is gone and it signs nobody in.':p.name+' is on.');
+  },(p.enabled?'Turn off ':'Turn on ')+p.name);
+  if(l)b('Unlink','danger-ghost',async()=>{
+   if(!confirm('Unlink your account at '+p.name+'? It stops signing you in. Your passkey or password keep working, and browsers already signed in stay signed in.'))return;
+   await api('sso_owner_unlink',{provider:p.id});ssoShow(await api('sso_settings'));note('Unlinked.');
+  },'Unlink '+p.name);
+  b('Remove','danger-ghost',async()=>{
+   if(!confirm('Remove '+p.name+'?'+(l?' Your account there is unlinked with it.':'')))return;
+   await api('sso_provider_remove',{id:p.id});ssoShow(await api('sso_settings'));note('Removed.');
+  },'Remove '+p.name);
+  row.append(info,acts);rows.append(row);
+ }
+}
+async function ssoSave(args){await api('sso_provider_set',args);return api('sso_settings')}
+$('sso-public').onchange=e=>{$('sso-secret').disabled=e.currentTarget.checked;if(e.currentTarget.checked)$('sso-secret').value=''};
+$('sso-cancel').onclick=ssoReset;
+$('sso-form').onsubmit=run(async()=>{
+ const pub=$('sso-public').checked,p=ssoEditing;
+ const args={name:$('sso-name').value.trim(),issuer:$('sso-issuer').value.trim(),client_id:$('sso-client').value.trim(),auth:pub?'none':'client_secret_basic',enabled:p?p.enabled:true};
+ if(p)Object.assign(args,{id:p.id,scopes:p.scopes,groups_claim:p.groups_claim,auth:pub?'none':(p.auth==='none'?'client_secret_basic':p.auth)});
+ if(pub)args.client_secret='';else if($('sso-secret').value||!p||p.auth==='none')args.client_secret=$('sso-secret').value;
+ const s=await ssoSave(args);ssoReset();ssoShow(s);
+ note(p?'Saved '+args.name+'.':'Added '+args.name+'. Now press Link my account and sign in there with your own account.');
+},'sso');
+
 stepupBanner(false);
 api('hub_identity').then(h=>{document.title='Sign-in and passkeys · '+h.name}).catch(()=>{});   // the hub's name (Settings, then Name and links)
 $('test-signin').href=signinUrl(false);
 run(async()=>{
  show(await api('login_status'));portalShow(await api('portal_status'));
+ try{ssoShow(await api('sso_settings'))}catch(e){}   // your own provider (hub 1.47.0); a hub without it leaves the section hidden
  const target=where&&document.getElementById(where);if(target)target.scrollIntoView();   // the page grew after loading, so go back to the section asked for
 })();
 })();

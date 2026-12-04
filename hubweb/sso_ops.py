@@ -1,0 +1,128 @@
+"""Team sign-in's operations (hub 1.44.0; storage: hubstore/sso.py, pages: hubweb/sso_web.py, protocol: hubweb/oidc.py).
+
+ADMIN: the owner's settings in Settings, People, Team sign-in (static/js/sso.js); on a one-person hub, the owner's own provider under Sign-in and
+passkeys (static/login-setup.js, hub 1.47.0: sso_owner_link_begin and sso_owner_unlink, the hub account's alone).
+PERSON: what a person signed in with team sign-in does on their own page (/me, static/js/me.js). The hub, never the caller, fills device_id
+with the portal key of the session that is calling (the Guard, server.py), so every call is theirs: their keys, their apps, their approvals.
+PERSON_STEPUP: the calls that admit a new client or decide for others, which need a sign-in from the last few minutes (sso_web's step-up).
+Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
+import urllib.parse
+import store
+from hubweb import oidc, oauth_store as o, portal_login
+from hubweb.device_signin import device_code_approve, device_code_lookup
+
+CALLBACK='/oauth/sso-callback'   # under the issuer: the redirect address each provider must list
+def _callback(): return o.ISSUER+CALLBACK
+
+# ---- the owner (portal) ---------------------------------------------------------------------------------------------------------------
+def sso_settings():
+ """Admin (portal): team sign-in's providers, people and invites (hubstore/sso.sso_providers), the redirect address to register at each
+ provider, and whether portal sign-in is on (team sign-in needs it: with only the proxy's login in front, everyone past it is you)."""
+ return dict(store.sso_providers(),callback=_callback(),portal_login=portal_login.required())
+def sso_provider_check(id: str):
+ """Admin (portal): fetch a provider's discovery document and keys now (even while it is turned off) and say what was found: the endpoints,
+ how many signing keys, and whether it lists the groups claim. Nothing is saved."""
+ cfg=store.sso_provider_config(id,include_off=True)
+ if not cfg: raise ValueError('No such provider')
+ try: return dict(oidc.check(cfg),callback=_callback())
+ except oidc.OIDCError as e: return dict(ok=False,error=str(e),callback=_callback())
+def sso_owner_link_begin(id: str):
+ """Admin (portal), fresh sign-in, one-person hubs (hub 1.47.0): link your own account at this provider to the hub's own account. Returns the
+ address to open: it sends you to the provider, and the account you sign in with there signs in to this portal, confirms it is you and approves
+ apps from then on, beside your passkey or password. Needs portal sign-in on (Sign-in and passkeys, Portal sign-in)."""
+ store.sso_owner_check(id)
+ if not portal_login.required(): raise ValueError('Turn on portal sign-in first (Sign-in and passkeys, Portal sign-in): your provider signs you in to it')
+ return dict(url=o.ISSUER+'/oauth/sso-start?p='+urllib.parse.quote(id,safe='')+'&link=1')
+ADMIN={f.__name__:f for f in (sso_settings,store.sso_provider_set,store.sso_provider_remove,store.sso_invite,store.sso_identity_remove,sso_provider_check,
+                              sso_owner_link_begin,store.sso_owner_unlink)}
+UNAUDITED=('sso_settings',)
+
+# ---- a person on their own page ----------------------------------------------------------------------------------------------------------
+def me_info(device_id: str):
+ """Who you are on this hub, your projects, how to connect your Claude app, and whether you decide approvals. branding: whether the owner set
+ their own logo or icon (1.50.0), which the page shows from oauth/assets/."""
+ mine=store.approvals_mine(device_id); b=store.hub_branding()
+ return dict(store.sso_me(device_id),hub=store.hub_name(),app=dict(mcp=o.RESOURCE,window_left=portal_login.window_left()),
+             approvals=dict(allowed=mine['allowed'],why=mine.get('why',''),count=mine.get('count',0)),
+             branding=dict(logo=b['logo'],icon=b['icon'],show_name=b['show_name'],version=b['version']))
+def me_keys(device_id: str):
+ """Your keys (computers) and connected apps, each with its last use (when and from which address) and, when the owner set a longest life
+ (Settings, Security, Key hygiene), when to replace it."""
+ keys=store.sso_my_keys(device_id); view=store.key_hygiene_view([k['id'] for k in keys])
+ return dict(keys=[dict(k,**view.get(k['id'],{})) for k in keys])
+def me_key_create(device_id: str,label: str):
+ """Fresh sign-in: a new key of yours for a computer, named `label`. Its secret is shown once."""
+ user=store.sso_me(device_id)['user']
+ out=store.tokens_create(label,user)
+ return dict(id=out['id'],label=out['label'],token=out['token'])
+def me_key_revoke(device_id: str,id: str):
+ """Revoke one of your own keys or apps."""
+ store.sso_my_key(device_id,id)
+ if o.is_connector(id):
+  with store.connect() as c: o.revoke(c,id)
+  return {'revoked':True}
+ return store.tokens_revoke(id)
+def me_key_rotate(device_id: str,id: str,mode: str='now'):
+ """Fresh sign-in: replace one of your computers' keys. now: a new key with the same name and settings, its secret shown once (put it in
+ that computer's AI Hub config); the old key works until ten minutes after the new one is first used, or for 7 days. ask: the computer replaces its own key
+ at its next check-in (AI Hub client 1.22.0 or later)."""
+ user=store.sso_my_key(device_id,id)
+ return store.key_rotate_person(user,id,mode)
+def me_keys_revoke_all(device_id: str,confirm: bool=False):
+ """Revoke every key of your computers and every app you connected, at once (a lost laptop, a leaked key). Without confirm nothing changes and
+ the answer lists what would go. You stay signed in here."""
+ return store.keys_revoke_own(store.sso_me(device_id)['user'],confirm)
+def me_app_window_open(device_id: str):
+ """Fresh sign-in: let a new app (your Claude) register with the hub for ten minutes. Then add the hub's address as a connector in the app and
+ choose your sign-in provider on the page it opens: the app becomes a key of yours."""
+ store.sso_me(device_id)
+ portal_login.connector_window_open()
+ return dict(window_left=portal_login.window_left(),mcp=o.RESOURCE)
+def me_device_lookup(device_id: str,user_code: str):
+ """The computer showing this sign-in code (from its own screen), before you approve it: its name, id and platform (never other people's
+ keys on it or its address)."""
+ store.sso_me(device_id)
+ d=device_code_lookup(user_code)
+ return {k:d[k] for k in ('name','computer','platform','expires_in')}
+def me_device_approve(device_id: str,user_code: str,name: str='',mode: str='write'):
+ """Fresh sign-in: approve the computer showing this code as a key of yours. mode: read-only or write."""
+ if mode not in ('read-only','write'): raise ValueError('Permission must be read-only or write')
+ user=store.sso_me(device_id)['user']
+ return device_code_approve(user_code,name,mode,user)
+def me_approvals(device_id: str):
+ """What waits for a yes in the projects you maintain, when the owner lets maintainers decide (Settings, Approvals)."""
+ return store.approvals_mine(device_id)
+def me_approval_decide(device_id: str,id: str,decision: str,revision: int=0):
+ """Fresh sign-in: approve or decline one item of me_approvals. A deploy needs the revision you reviewed."""
+ return store.approval_decide_mine(device_id,id,decision,revision)
+def me_review_diff(device_id: str,id: str):
+ """What approving one waiting skill version or hub-wide memory change of me_approvals would change (a hub maintainer's own page)."""
+ return store.review_diff_mine(device_id,id)
+# ---- a person's own alerts (hub 1.49.0, hubstore/notify_people.py; their page's Alerts panel, static/js/me-alerts.js) ----
+def me_alerts(device_id: str):
+ """Your own alerts: whether you may have them on this hub, the events you may choose, and your phones, computers and channels."""
+ return store.notify_mine(device_id)
+def me_alert_push_add(device_id: str,subscription: dict,name: str='',events: list | None=None):
+ """Fresh sign-in: get your own alerts on this phone or computer (its browser's push subscription)."""
+ return store.notify_mine_push_add(device_id,subscription,name,events)
+def me_alert_webhook_add(device_id: str,kind: str,url: str,name: str='',events: list | None=None):
+ """Fresh sign-in: get your own alerts in your Discord, Slack or Teams channel (kind), when the hub's owner allows chat channels."""
+ return store.notify_mine_webhook_add(device_id,kind,url,name,events)
+def me_alert_set(device_id: str,id: str,name: str | None=None,events: list | None=None,enabled: bool | None=None):
+ """Rename one of your alert destinations, choose its events, or pause it and turn it back on."""
+ return store.notify_mine_set(device_id,id,name,events,enabled)
+def me_alert_remove(device_id: str,id: str):
+ """Remove one of your alert destinations."""
+ return store.notify_mine_remove(device_id,id)
+def me_alert_test(device_id: str,id: str):
+ """Send a test alert to one of your alert destinations."""
+ return store.notify_mine_test(device_id,id)
+# ---- a person's own usage (hub 1.54.0, hubstore/usage_cost.py; their page's Usage panel, static/js/me-usage.js) ----
+def me_usage(device_id: str,month: str=''):
+ """Your own tokens and cost in a month (YYYY-MM, default this month) by agent, project and model, your budget and your storage, when the
+ hub's owner shows people their own usage."""
+ return store.me_usage_of(store.sso_me(device_id)['user'],month)
+PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
+                               me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage)}
+PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_key_rotate'})   # 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
+PERSON_READS={'me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage'}   # access.READ_OPS: a read-only rule never stops these

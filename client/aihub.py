@@ -10,6 +10,14 @@ MAX_FILE=20*1024*1024; MAX_PROJECT=50*1024*1024; MAX_FILES=5000
 INLINE_FILE=1024*1024; INLINE_TOTAL=8*1024*1024  # smaller files ride inside the checkpoint request; larger ones are uploaded one by one first
 CHUNK=3*256*1024  # multiple of 3: base64 of consecutive chunks concatenates without padding
 RETRY_DELAYS=(2,5,15)  # seconds between attempts; transient failures only
+# Changed parts only (aihubclient/delta.py, hub 1.39.0): a file of at least DELTA_MIN bytes whose earlier version the hub (push) or this computer
+# (pull, sync) already holds moves only its changed blocks, unless more than DELTA_SHARE of it changed; then, and on any failure, it moves whole.
+DELTA_MIN=256*1024
+DELTA_SHARE=0.7
+DELTA_MAX=32*1024*1024        # the hub's largest delta body
+DELTA_QUIET=2*1024*1024       # give up the search after this many positions without finding a single block in common
+DELTA_ROLL_MAX=256*1024*1024  # most positions searched one at a time in one file
+DELTA_BATCH=32*1024*1024; DELTA_BATCH_RANGES=20000   # bytes and ranges per download request (the hub allows 64 MiB and 100000)
 HOOK_TIMEOUT=900  # seconds the agent hook may run; a large push must not be killed mid-upload
 def log(*a): print(*a,file=sys.stderr,flush=True)
 def save(path,obj):
@@ -49,7 +57,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.18.2'
+CLIENT='aihub-1.25.0'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -126,7 +134,13 @@ def rollback(version=''):
   try: compile(data.decode('utf-8'),name,'exec')
   except (SyntaxError,UnicodeDecodeError) as e: raise RuntimeError(f'{name} in saved version {version} does not compile ({e}); nothing was changed') from e
  save_version(here,list(staged)); install_files(here,staged)
+ keep=keep_part()
+ if keep: keep.forget(here)   # these are the hub's files of that version, not changes made here: the next update replaces them as before
  print('Rolled back to '+version+': '+', '.join(sorted(staged))); return True
+def keep_part():
+ """The module that keeps changes made on this computer through an update (aihubclient/keep_changes.py), or None where it cannot load."""
+ try: return client_part('keep_changes')
+ except Exception: return None
 PIN_RE=re.compile(r'[A-Za-z0-9._-]{1,40}')
 def client_pin():
  """The client version this computer stays on (agent.json "pin_client"), or ''. Set it with `aihub.py update --pin`; the owner of each computer
@@ -149,21 +163,27 @@ def unpin_client():
  conf=agent_config(); was=conf.pop('pin_client',None); save(AGENT_CONFIG,conf)
  with contextlib.suppress(Exception): api('device_register',_retries=False,_timeout=20,info=device_info())
  print(('No longer pinned to '+str(was) if was else 'This computer was not pinned')+'. Run aihub.py update to install the client the hub carries.'); return bool(was)
-def update(check=False,restart=True):
+def update(check=False,restart=True,prefer=''):
  """Install the client programs the hub carries next to this one (aihub.py, modelswitch.py and the aihubclient/ modules they load).
  Each file is verified against the hub's SHA-256 and must compile before anything is replaced; the old files are kept as <name>.bak and in
  .client-versions/<version>/ (newest 3 versions, see `update --rollback`). Returns True when something was (or, with check, would be) replaced.
+ Changes made to these files on this computer are kept (aihubclient/keep_changes.py): merged with the hub's where they touch other lines;
+ where both changed the same lines nothing is replaced until you choose, for those files, prefer 'mine' (--keep-mine) or 'hub' (--take-hub).
  The hub's copy comes from the hub project itself: whoever can change that project decides what runs here, so protect it in the portal."""
  here=Path(__file__).resolve().parent
  try: r=api('client_files',have=local_client_files(here))
  except RuntimeError as e:
   if 'Unknown operation' in str(e): raise RuntimeError('This hub is older than client updates: copy client/aihub.py and client/modelswitch.py from the hub project by hand') from e
   raise
- new={n:f for n,f in r['files'].items() if (n in UPDATE_FILES or package_name_ok(n)) and 'text' in f}  # never a file name the hub made up
- if not new: print('AI Hub client is up to date ('+(r.get('client') or CLIENT)+')'); return False
+ files={n:f for n,f in r['files'].items() if n in UPDATE_FILES or package_name_ok(n)}  # never a file name the hub made up
+ new={n:f for n,f in files.items() if 'text' in f}
+ keep=keep_part()
+ same={n:(here/n).read_bytes() for n in files if n not in new and (here/n).is_file()}   # the hub has these exactly as they are here
+ if not new:
+  if keep and not check and not (here/keep.BASE_DIR).is_dir(): keep.record(here,same)   # the base the next update compares with
+  print('AI Hub client is up to date ('+(r.get('client') or CLIENT)+')'); return False
  pin=client_pin()
  if pin: print(f'This computer stays on {pin} (agent.json "pin_client"); the hub carries {r.get("client") or "a newer client"}. Run aihub.py update --unpin to follow the hub again.'); return False
- if check: print('Update available ('+(r.get('client') or 'newer')+'): '+', '.join(sorted(new))+'. Run: aihub.py update'); return True
  staged={}
  for name,f in new.items():
   data=f['text'].encode('utf-8')
@@ -171,8 +191,24 @@ def update(check=False,restart=True):
   try: compile(f['text'],name,'exec')
   except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
   staged[name]=data
- save_version(here,list(staged)); install_files(here,staged)
- print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(staged))+' (previous files kept as .bak and in .client-versions/; `update --rollback` restores them)')
+ write,kept,merged,conflicts=keep.plan(here,staged) if keep else (staged,[],[],[])
+ if conflicts and prefer in ('mine','hub'): write,kept=keep.settle(staged,write,kept,conflicts,prefer); conflicts=[]
+ version=r.get('client') or 'newer'
+ if conflicts and check:
+  print(f'Update available ({version}), but changes made here and on the hub touch the same lines in '+', '.join(n for n,_ in conflicts)+'. Run aihub.py update --keep-mine or --take-hub'); return True
+ if conflicts:
+  print(f'Update to {version} stopped before changing anything: '+'; '.join(f'{n} ({why})' for n,why in conflicts)+'. Changes made here and on the hub touch the same lines.'
+        ' Run aihub.py update --keep-mine to keep this computer\'s version of those files, or aihub.py update --take-hub to install the hub\'s (yours stays in .client-versions/).')
+  return False
+ if not write:
+  if keep and not check: keep.record(here,{**same,**staged})
+  print(f'AI Hub client is up to date ({version}); kept the changes made here to '+', '.join(sorted(kept))); return False
+ if check:
+  print(f'Update available ({version}): '+', '.join(sorted(write))+(f'; changes made here are kept in '+', '.join(sorted(kept+merged)) if kept or merged else '')+'. Run: aihub.py update'); return True
+ save_version(here,list(write)); install_files(here,write)
+ if keep: keep.record(here,{**same,**staged})   # the hub's own files, never the merged ones
+ print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(write))+' (previous files kept as .bak and in .client-versions/; `update --rollback` restores them)'
+       +(f'. Changes made here were merged into '+', '.join(sorted(merged)) if merged else '')+(f'. Kept this computer\'s '+', '.join(sorted(kept)) if kept else ''))
  if restart:
   # The new code tells the hub its version and how each agent opens here; a running receiver keeps the old code until restarted.
   with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here/'aihub.py'),'--config',str(CONFIG),'enroll'],timeout=120)
@@ -350,7 +386,19 @@ def api(op,_retries=True,_timeout=60,**args):
   try: return _request(cfg,body,_timeout)
   except TransientError as e: raise RuntimeError(str(e)) from e
  return _retrying(lambda:_request(cfg,body,_timeout),op)
+def rotate_key():
+ """Replace this computer's own hub key (hub 1.51.0): the hub makes a new key with the same name and settings, this saves it in the config in
+ place of the old one, and the first call with it lets the hub retire the old key ten minutes later. Called by the agent when the hub asks
+ (device_register answers rotate: the owner asked, or the key nears the longest life set in Settings, Security, Key hygiene) and by
+ `aihub.py rotate-key`. The new key is written before it is ever used; if that fails the old key keeps working and the hub drops the new one."""
+ r=api('key_rotate_own',_retries=False,_timeout=30)
+ token=r.get('token') if isinstance(r,dict) else None
+ if not isinstance(token,str) or not token: raise RuntimeError('The hub did not return a new key')
+ cfg=load(CONFIG); cfg['token']=token; save(CONFIG,cfg)
+ with contextlib.suppress(Exception): api('device_register',_retries=False,_timeout=20,info=device_info())   # first use of the new key
+ return r.get('label') or 'this computer'
 _NO_ARG=set()
+_NO_DELTA=set()  # hub addresses that answered blob_signature with Unknown operation: this run sends and fetches whole files there
 def api_opt(op,optional,**args):
  """Call `op` with optional arguments newer hubs understand; if this hub rejects one, drop it and remember."""
  extra={k:v for k,v in optional.items() if (op,k) not in _NO_ARG}
@@ -484,6 +532,7 @@ def already_applied(*args,**kwargs): return client_part('projects').already_appl
 def upload_blobs(*args,**kwargs): return client_part('projects').upload_blobs(HERE,*args,**kwargs)
 def send_checkpoint(*args,**kwargs): return client_part('projects').send_checkpoint(HERE,*args,**kwargs)
 def push(*args,**kwargs): return client_part('projects').push(HERE,*args,**kwargs)
+def settle_pending(*args,**kwargs): return client_part('projects').settle_pending(HERE,*args,**kwargs)
 def finish_pending(*args,**kwargs): return client_part('projects').finish_pending(HERE,*args,**kwargs)
 def merge3(*args,**kwargs): return client_part('projects').merge3(HERE,*args,**kwargs)
 def sync(*args,**kwargs): return client_part('projects').sync(HERE,*args,**kwargs)
@@ -493,13 +542,30 @@ def pull(*args,**kwargs): return client_part('projects').pull(HERE,*args,**kwarg
 def link(*args,**kwargs): return client_part('projects').link(HERE,*args,**kwargs)
 def headless_set(*args,**kwargs): return client_part('projects').headless_set(HERE,*args,**kwargs)
 def unlink(*args,**kwargs): return client_part('projects').unlink(HERE,*args,**kwargs)
+# aihubclient/delta.py
+def delta_signature(*args,**kwargs): return client_part('delta').delta_signature(HERE,*args,**kwargs)
+def delta_matches(*args,**kwargs): return client_part('delta').delta_matches(HERE,*args,**kwargs)
+def delta_encode(*args,**kwargs): return client_part('delta').delta_encode(HERE,*args,**kwargs)
+def delta_upload(*args,**kwargs): return client_part('delta').delta_upload(HERE,*args,**kwargs)
+def delta_locate(*args,**kwargs): return client_part('delta').delta_locate(HERE,*args,**kwargs)
+def delta_download(*args,**kwargs): return client_part('delta').delta_download(HERE,*args,**kwargs)
 # aihubclient/agents.py
 def report_status(*args,**kwargs): return client_part('agents').report_status(HERE,*args,**kwargs)
 def agent_of(*args,**kwargs): return client_part('agents').agent_of(HERE,*args,**kwargs)
 def status_hook(*args,**kwargs): return client_part('agents').status_hook(HERE,*args,**kwargs)
+def remember_conversation(*args,**kwargs): return client_part('agents').remember_conversation(HERE,*args,**kwargs)
 def hook(*args,**kwargs): return client_part('agents').hook(HERE,*args,**kwargs)
 def mcp_bridge(*args,**kwargs): return client_part('agents').mcp_bridge(HERE,*args,**kwargs)
 def install(*args,**kwargs): return client_part('agents').install(HERE,*args,**kwargs)
+# aihubclient/token_usage.py
+def report_tokens(*args,**kwargs): return client_part('token_usage').report_tokens(HERE,*args,**kwargs)
+def send_tokens(*args,**kwargs): return client_part('token_usage').send_tokens(HERE,*args,**kwargs)
+def read_new_lines(*args,**kwargs): return client_part('token_usage').read_new_lines(HERE,*args,**kwargs)
+def iso_time(*args,**kwargs): return client_part('token_usage').iso_time(HERE,*args,**kwargs)
+def usage_entry(*args,**kwargs): return client_part('token_usage').usage_entry(HERE,*args,**kwargs)
+def day_totals(*args,**kwargs): return client_part('token_usage').day_totals(HERE,*args,**kwargs)
+def claude_tokens(*args,**kwargs): return client_part('token_usage').claude_tokens(HERE,*args,**kwargs)
+def codex_tokens(*args,**kwargs): return client_part('token_usage').codex_tokens(HERE,*args,**kwargs)
 # aihubclient/kit.py
 def kit_folder(*args,**kwargs): return client_part('kit').kit_folder(HERE,*args,**kwargs)
 def update_kit(*args,**kwargs): return client_part('kit').update_kit(HERE,*args,**kwargs)
@@ -515,6 +581,7 @@ def handle_task(*args,**kwargs): return client_part('receiver').handle_task(HERE
 def receiver_options(*args,**kwargs): return client_part('receiver').receiver_options(HERE,*args,**kwargs)
 def receiver_gui_env(*args,**kwargs): return client_part('receiver').receiver_gui_env(HERE,*args,**kwargs)
 def receiver_message(*args,**kwargs): return client_part('receiver').receiver_message(HERE,*args,**kwargs)
+def receiver_can_ask(*args,**kwargs): return client_part('receiver').receiver_can_ask(HERE,*args,**kwargs)
 def handoff_report(*args,**kwargs): return client_part('receiver').handoff_report(HERE,*args,**kwargs)
 def receive_handoff(*args,**kwargs): return client_part('receiver').receive_handoff(HERE,*args,**kwargs)
 SCOPE_PREFIX=None  # cached: the systemd-run words that start a receiver helper outside the service's cgroup ([] where none is needed or possible)
@@ -545,8 +612,10 @@ def build_parser():
  up.add_argument('--versions',action='store_true',help='list the client versions saved by earlier updates'); up.add_argument('--rollback',nargs='?',const='',metavar='VERSION',help='put back a saved client version (the newest when none is named)')
  up.add_argument('--pin',nargs='?',const='',metavar='VERSION',help='stay on the installed client version (or put back a saved one and stay on it): updates leave the client alone')
  up.add_argument('--unpin',action='store_true',help='follow the hub again: the next update installs the client the hub carries')
+ up.add_argument('--keep-mine',action='store_true',help='where a file was changed here and on the hub on the same lines, keep this computer\'s version')
+ up.add_argument('--take-hub',action='store_true',help='where a file was changed here and on the hub on the same lines, install the hub\'s (yours stays in .client-versions/)')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
- sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink')
+ sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink'); sub.add_parser('rotate-key',help="replace this computer's hub key with a new one (the old one stops soon after)")
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
  ap.add_argument('--background',action='store_true')
  rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true'); rp.add_argument('--headless',action='store_true')
@@ -588,6 +657,7 @@ def main():
    with logfile.open('a',encoding='utf-8',buffering=1) as output,contextlib.redirect_stdout(output),contextlib.redirect_stderr(output): agent(args.once,max(5,args.interval))
   else: agent(args.once,max(5,args.interval))
   return
+ if args.cmd=='rotate-key': print('New key saved for '+rotate_key()+'; the old one stops working in a few minutes.'); return
  if args.cmd=='whoami': print(json.dumps({**device_info(),'computer':'pc-'+fingerprint()[:12],'enrolled':load(CONFIG).get('enrolled',0)>=ENROLL_REV},indent=2)); return
  if args.cmd=='enroll': enroll(args.agent); return
  if args.cmd=='update' and args.versions: print('\n'.join(client_versions(Path(__file__).resolve().parent)) or 'No earlier client version is saved here'); return
@@ -595,7 +665,8 @@ def main():
  if args.cmd=='update' and args.pin is not None: pin_client(args.pin); return
  if args.cmd=='update' and args.unpin: unpin_client(); return
  if args.cmd=='update':
-  if not args.kit_only and update(args.check) and not args.check and not args.no_kit:
+  if args.keep_mine and args.take_hub: raise SystemExit('Choose --keep-mine or --take-hub, not both')
+  if not args.kit_only and update(args.check,prefer='mine' if args.keep_mine else 'hub' if args.take_hub else '') and not args.check and not args.no_kit:
    # The client was just replaced: the kit step runs in the new program, so it follows the newest kit logic.
    subprocess.run([sys.executable,str(Path(__file__).resolve()),'--config',str(CONFIG),'update','--kit-only']); return
   if not args.no_kit: update_kit(args.check)

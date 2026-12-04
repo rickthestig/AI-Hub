@@ -36,6 +36,50 @@ def known_folder(ms, project):
     return None
 
 
+def remember_conversation(ms, root, agent, session='', cwd='', transcript=''):
+    """Note that `agent` has a conversation in this project folder on this computer, so a later pickup carries on in it. session: its id
+    when known (the agents' hooks record it through aihub.py), else the agent's most recent conversation in the folder is meant."""
+    path = Path(root) / '.aihub' / ms.CONVERSATIONS
+    try:
+        known = ms.aihub.load(path)
+    except (FileNotFoundError, ValueError, OSError):
+        known = {}
+    known = known if isinstance(known, dict) else {}
+    known[agent] = {'session': session if ms.SESSION_ID.fullmatch(session or '') else '', 'at': time.time(), 'cwd': str(cwd or root),
+                    'transcript': str(transcript or '')}
+    with contextlib.suppress(OSError):
+        ms.aihub.save(path, known)
+
+
+def handoff_conversation(ms, conf, spec, agent, root, args):
+    """The conversation a pickup carries on, and the folder to open it in: this computer's own latest conversation with `agent` in the
+    project's folder, when there is one from the last handoff_resume_days days (switch.json, default 14; 0 always starts a new one) and the
+    agent can reopen it (its `resume` flags with the recorded id, else its `continue_` flags for its most recent one there). ('', root)
+    starts a new conversation: `pickup --new-conversation`, no earlier conversation here, or an agent without those flags."""
+    try:
+        days = float(conf.get('handoff_resume_days', 14))
+    except (TypeError, ValueError):
+        days = 14.0
+    if getattr(args, 'new_conversation', False) or days <= 0:
+        return '', root
+    try:
+        known = ms.aihub.load(root / '.aihub' / ms.CONVERSATIONS).get(agent)
+    except (FileNotFoundError, ValueError, OSError, AttributeError):
+        return '', root
+    if not isinstance(known, dict) or time.time() - float(known.get('at') or 0) > days * 86400:
+        return '', root
+    known = dict(known, session=str(known.get('session') or '') if ms.SESSION_ID.fullmatch(str(known.get('session') or '')) else '')
+    session = ms.back_session(spec, known)  # the recorded id, else the agent's most recent conversation there, else '' (cannot reopen)
+    if not session:
+        return '', root
+    where = Path(known.get('cwd') or root)
+    with contextlib.suppress(OSError, ValueError):
+        where = where.resolve()
+    if not (where == root or root in where.parents) or not where.is_dir():
+        where = root  # the conversation ran in a folder that is gone or outside the project: open the project itself
+    return session, where
+
+
 def cmd_send(ms, args):
     """Hand the project in this folder to another computer: checkpoint it, then leave a request on the hub."""
     root, enrolled = ms.project_root(args.dir or os.getcwd())
@@ -137,8 +181,9 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
         if status:
             status(root, entry['agent'], 'working', 'handoff-' + str(handoff_id), 'Unattended handoff run (' + label + ')')
         try:
+            # AIHUB_UNATTENDED: the agent's own hooks leave this run out of the conversations a later pickup carries on
             r = subprocess.run(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60)
+                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60, env={**os.environ, 'AIHUB_UNATTENDED': '1'})
             output, code = r.stdout or '', r.returncode
         except subprocess.TimeoutExpired as e:
             output, code = (e.stdout.decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else e.stdout or ''), f'stopped after {minutes:g} minutes'
@@ -290,11 +335,20 @@ def cmd_pickup(ms, args):
     hints = (conf.get('handoff_models') or {}).get(entry['agent']) if isinstance(conf.get('handoff_models'), dict) else None
     if hints and not entry.get('model'):  # this computer's preferred model for handoffs arriving without one
         entry = dict(entry, model=ms.resolve_model(reg[entry['agent']], hints))
-    info = {'intro': f"This task was started on another computer ({h['from_label']}) and handed over to this one to be continued.",
-            'root': str(root), 'backup': f'project {project}, revision {revision}.'}
-    print(f'\nOpening {ms.entry_label(entry, reg)}...\n')
+    spec = reg[entry['agent']]
+    desktop = ms.launch_kind(conf, spec) == 'desktop' or (ms.launch_kind(conf, spec) is None and conf['launch_mode'] == 'desktop')
+    # Carry on this computer's own conversation on the project (a desktop app's link always opens a new one).
+    session, where = ('', root) if desktop else ms.handoff_conversation(conf, spec, entry['agent'], root, args)
+    intro = f"This task was started on another computer ({h['from_label']}) and handed over to this one to be continued."
+    if session:
+        intro += (' You are carrying on your own earlier conversation on this computer, but the project has changed since: it is now at'
+                  f' revision {revision}, so check the real files rather than what you remember of them.')
+    info = {'intro': intro, 'root': str(root), 'backup': f'project {project}, revision {revision}.'}
+    print(f"\nOpening {ms.entry_label(entry, reg)}{' in the same conversation as last time' if session else ''}...\n")
     # read by the receiver to tell the sender what was opened and how
-    ms.LAST_OPENED = f"{ms.entry_label(entry, reg)} ({'desktop app' if ms.launch_kind(conf, reg[entry['agent']]) == 'desktop' else 'terminal'})"
-    code = ms.start_agent(reg[entry['agent']], entry, ms.continuation_prompt(info, note, True), root, background=getattr(args, 'background', False))
+    ms.LAST_OPENED = f"{ms.entry_label(entry, reg)} ({'desktop app' if desktop else 'terminal'}{', same conversation' if session else ''})"
+    if not desktop:  # the next pickup here carries on in this conversation (its id is filled in by the agent's hooks, where installed)
+        ms.remember_conversation(root, entry['agent'], '' if session == ms.LAST_SESSION else session, where)
+    code = ms.start_agent(spec, entry, ms.continuation_prompt(info, note, True), where, session=session, background=getattr(args, 'background', False))
     if code:
         sys.exit(code)

@@ -41,11 +41,27 @@ def status_hook(hub,client,root,payload,session):
   tool_input=payload.get('tool_input') if isinstance(payload.get('tool_input'),dict) else {}
   if payload.get('tool_name')=='Skill' and isinstance(tool_input.get('skill'),str) and hub.skills_module(): hub.skills_module().used(hub,tool_input['skill'])   # only skills the hub sync installed
  elif payload.get('state') in ('working','asking','stopped'): hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
+def remember_conversation(hub,root,agent,session,cwd='',transcript=''):
+ """Note this computer's latest conversation of `agent` in the project folder (.aihub/conversations.json, which is never uploaded), so a handoff
+ picked up here later carries on in it (modelswitch pickup). Leaves out unattended runs (AIHUB_UNATTENDED is set for them) and ids an agent
+ could not reopen, writes at most once a minute for the same conversation and never fails the hook."""
+ if os.environ.get('AIHUB_UNATTENDED') or not re.fullmatch(r'[\w.:-]{1,128}',session or '') or session.startswith('handoff-'): return
+ with contextlib.suppress(Exception):
+  path=root/'.aihub'/'conversations.json'
+  try: known=hub.load(path)
+  except (OSError,ValueError): known={}
+  known=known if isinstance(known,dict) else {}
+  old=known.get(agent) if isinstance(known.get(agent),dict) else {}
+  if old.get('session')==session and time.time()-float(old.get('at') or 0)<60: return
+  where=Path(cwd).resolve() if cwd else root
+  known[agent]={'session':session,'at':time.time(),'cwd':str(where),'transcript':str(transcript or '')}
+  hub.save(path,known)
 def hook(hub,client,payload):
  try: root=hub.root_at(payload.get('cwd') or payload.get('directory'))
  except RuntimeError: return
  hub.remember_folder(root)
  session=str(payload.get('session_id') or payload.get('thread-id') or payload.get('session') or '')
+ if client!='claude-tool': hub.remember_conversation(root,hub.agent_of(payload,client.split('-')[0]),session,payload.get('cwd') or payload.get('directory') or '',payload.get('transcript_path') or '')
  if client in hub.STATUS_HOOKS: hub.status_hook(client,root,payload,session); return
  if client=='claude-prompt':
   prompt=payload.get('prompt','')
@@ -59,11 +75,13 @@ def hook(hub,client,payload):
   summary=payload.get('last_assistant_message','')
   if not prompt and (root/'.aihub'/'prompt.json').exists(): prompt=hub.load(root/'.aihub'/'prompt.json').get('prompt','')
  hub.report_status(root,hub.agent_of(payload,client),'stopped',session,prompt if client=='codex' else '',changed_only=client=='opencode')   # before the push: a slow push must not hide it
+ if client in ('claude','codex'): hub.report_tokens(root,client,payload,session)   # tokens this turn used (client aihub-1.24.0); never fails the hook
  if not summary: summary='Agent finished; inspect project files for changes.'
  next_steps=''
  context=root/'AI_CONTEXT.md'
  if context.exists() and not context.is_symlink(): next_steps=context.read_text(encoding='utf-8')[:100000]
- hub.push(root,summary[:200000],prompt[:200000],next_steps,payload.get('model',client),str(payload.get('turn-id') or payload.get('event_id') or ''))
+ # push_merging (client aihub-1.25.0): when someone else saved during the turn, their work is merged into this folder and the turn still saves.
+ hub.push_merging(root,summary[:200000],prompt[:200000],next_steps,payload.get('model',client),str(payload.get('turn-id') or payload.get('event_id') or ''))
 def mcp_bridge(hub):
  protocol='2025-11-25'
  for line in sys.stdin:

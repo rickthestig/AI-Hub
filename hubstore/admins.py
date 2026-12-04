@@ -1,0 +1,348 @@
+"""More than one hub admin (hub 1.45.0; docs/pending/ai-context-admins.md). On a multi-user hub: co-owners and narrower admin roles, each person
+signing in as themselves through team sign-in (hubstore/sso.py), and a sealed break-glass account for when every admin is locked out.
+
+- Roles (hub_admins), one per person: owner (a co-owner), security, people and auditor. ROLE_OPS says which portal operation each role may
+  call; anything not listed there is the owners' alone (deny by default). HUB_ACCOUNT_ONLY stays with the hub's own account even for
+  co-owners: its own sign-in (password, authenticator, passkeys), turning portal sign-in on or off, the app registration window and the hub mode.
+- Admin rights come only through the person's team sign-in browser session (their portal key, ps_...). Their other keys, computers and apps
+  never get them. A co-owner's other calls run as the portal; a narrower admin's run through their own portal key, so the member check, their
+  role in each project and the guardrails still apply. The stop switch never stops an admin's portal session, so they can turn it off again.
+- Owners only (the hub's account or a co-owner) grant, change and remove admin roles, seal break-glass and change the group rules. Nobody
+  changes their own role. Removing the last co-owner who can sign in needs confirm (afterwards the hub's account is the only owner). A narrower
+  admin never acts on an admin, an admin's keys or the hub account's keys (admin_preflight).
+- Records: every grant, change and removal, and an admin losing their way to sign in (disabled, unlinked, provider off, one-person hub), is an
+  audit trail entry (admin_change) and an alert every destination gets (notify.NT_ALWAYS), whoever or whatever made it (admins_changed).
+- Group rules: a provider rule {"group", "admin"} gives that role on sign-in (ADMIN_SYNC below, called by sso_resolve). A role granted by hand is
+  never touched by the rules. Sync never takes the owner role from the last co-owner who can sign in: it keeps it and says so (an alert).
+- Break-glass (break_glass): an owner seals a one-time code, shown once, whole or in two parts for two different people to keep. Only an HMAC of
+  it is stored (the code is 160 random bits or more, so it cannot be guessed). /oauth/break-glass (hubweb/break_glass_web.py) takes it while
+  portal sign-in is on: it signs that browser in as the hub's own account for one hour, so it can enrol new sign-in factors. The code is then
+  spent. Every use and every wrong try is recorded; a use, the first wrong try in ten minutes and a lockout raise an alert to every
+  destination, and a banner stays in every admin's portal until an owner acknowledges it.
+Only on a multi-user hub: on a one-person hub nothing here shows, roles give no rights and the break-glass page refuses. New tables only."""
+import hashlib, hmac, secrets, sqlite3, time, base64, json
+from hubstore.db import connect
+from hubstore.guardrails import key_own_pause
+from hubstore.policy import Forbidden
+from hubstore.sso import ADMIN_SYNC, sso_session
+from hubstore.teamwork import hub_mode
+from hubstore.users import ADMIN_ROLES, _audit, _key_person, _key_turned_away
+from hubstore.notify_events import alert_admins
+
+ROLE_LABELS=dict(owner='Co-owner',security='Security admin',people='People admin',auditor='Auditor')
+ROLE_TEXT=dict(owner='Everything the hub\'s own account does in the portal, except that account\'s own sign-in, portal sign-in on or off and the hub mode',
+ security='Access settings, keys, guardrails and the stop switch, approvals, deploy and removal rules, secret checks, and reading the audit trail',
+ people='People, their keys, project members, groups, offboarding and sign-in invites (never an admin or the hub account)',
+ auditor='Reads the settings, people, keys, approvals and the audit trail; changes nothing')
+HUB_ACCOUNT_ONLY=frozenset({'login_passkey_add','login_passkey_options','login_passkey_remove','login_password_set','login_portal_set','login_totp_begin',
+ 'login_totp_confirm','login_totp_remove','connector_window_open','connector_window_close','hub_mode_set','sso_owner_link_begin','sso_owner_unlink'})   # the last two: the hub account's own provider (1.47.0)
+_EVERY=frozenset({'portal_whoami','admins_list','break_glass_status','hub_identity','portal_status'})
+_READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','audit_trail_verify','audit_trail_settings','access_list','access_settings',
+ 'approvals_inbox','approvals_settings','deploys_held','guardrails_settings','people_list','tokens_list','sso_settings','notify_settings','login_status',
+ 'usage_list','usage_days','agent_status_list','backups_list','removal_guard_get','secret_check_project_get','device_codes_waiting','inbox_list','routing_get','connectors_list',
+ 'groups_list','updates_status','key_hygiene_settings','review_diff',
+ 'usage_cost','usage_cost_export','usage_cost_settings','data_settings'})
+ROLE_OPS=dict(
+ auditor=_READS,
+ people=_EVERY|frozenset({'people_list','tokens_list','sso_settings','person_add','person_set','project_member_set','sso_invite','sso_identity_remove','tokens_revoke','tokens_create',
+  'groups_list','group_add','group_set','group_remove','group_member_set','group_project_set','person_offboard','key_rotate','keys_revoke_all'}),
+ security=_READS|frozenset({'access_grant','access_settings_set','agents_stop','agents_resume','approval_approve','approval_decline','approval_rule_set',
+  'audit_trail_forward_test','deploy_approve','deploy_reject','deploy_rule_set','device_restrict','device_code_deny','guardrail_key_set','guardrail_person_set',
+  'guardrails_default_set','key_policy','key_wake','tokens_revoke','project_protect','removal_guard_set','removal_allow','secret_check_settings_set',
+  'secret_check_project_set','sso_provider_check','key_hygiene_set','key_rotate','key_nets_set','keys_revoke_all',
+  'legal_hold_place','project_export','person_export'}))   # 1.55.0: placing a hold and exporting (hubstore/data_rules.py); ending one, retention and deletes are owners'
+OWNERS_ONLY=frozenset({'admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','scim_settings','scim_settings_set','scim_token_create','scim_token_revoke',
+ 'data_retention_set','legal_hold_end','legal_hold_copies_clear','project_data_delete','person_data_delete',
+ 'restore_sources','restore_open','project_restore','person_restore'})   # also listed nowhere above, so deny by default would do; said here for the reader
+ADMIN_ACTOR_OPS=frozenset({'portal_whoami','admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','approval_approve','approval_decline','person_offboard','scim_token_create','key_rotate','key_nets_set','keys_revoke_all',
+ 'data_retention_set','legal_hold_place','legal_hold_end','legal_hold_copies_clear','project_export','person_export','project_data_delete','person_data_delete',
+ 'project_restore','person_restore'})   # server.py passes _actor
+ADMIN_WATCH=frozenset({'admin_role_set','person_set','sso_identity_remove','sso_provider_remove','sso_provider_set','hub_mode_set','person_offboard'})   # may change who is an admin or can sign in
+# A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
+_KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id')
+_PERSON_ARGS=dict(person_set='id',guardrail_person_set='user',sso_identity_remove='user',sso_invite='user',project_member_set='user',tokens_create='user',
+ person_offboard='id',group_member_set='user',keys_revoke_all='user',person_export='user')
+BG_WINDOW,BG_PER_ADDRESS,BG_ALL=600,5,20   # wrong codes: five from one address or twenty in all in ten minutes lock the page for ten minutes
+BG_SESSION=3600
+with connect() as c:
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS hub_admins(user TEXT PRIMARY KEY,role TEXT NOT NULL,source TEXT NOT NULL,granted_by TEXT NOT NULL DEFAULT '',since REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS break_glass(id INTEGER PRIMARY KEY CHECK(id=1),salt TEXT NOT NULL,hash TEXT NOT NULL,parts INTEGER NOT NULL,sealed_at REAL NOT NULL,
+  sealed_by TEXT NOT NULL,used_at REAL,used_from TEXT NOT NULL DEFAULT '',acked_at REAL,acked_by TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS break_glass_tries(address TEXT NOT NULL,at REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS break_glass_sessions(hash TEXT PRIMARY KEY,until REAL NOT NULL);
+ ''')
+class BreakGlassRefused(Exception):
+ """The break-glass page turns a try away: the message is for the page, `why` for the audit trail."""
+ def __init__(self,message,why=''): super().__init__(message); self.why=why or message
+
+# ---- who is an admin ------------------------------------------------------------------------------------------------------------------------
+def _role(c,user):
+ if not user or hub_mode(c)!='multi': return ''
+ r=c.execute('SELECT a.role,u.disabled FROM hub_admins a JOIN users u ON u.id=a.user WHERE a.user=?',(user,)).fetchone()
+ return r['role'] if r and not r['disabled'] and r['role'] in ADMIN_ROLES else ''
+def admin_role_of(user):
+ """A person's admin role ('' for none, a disabled person, or any person on a one-person hub)."""
+ with connect() as c: return _role(c,user)
+def admin_person(token):
+ """For the Guard (hubweb/sso_web.person_auth): sso_session plus admin, the person's admin role or ''. An admin's session is never refused for
+ the stop switch (only for a pause of their own portal key, or being disabled), so they can always reach the switch."""
+ p=sso_session(token)
+ if not p: return None
+ with connect() as c:
+  p['admin']=_role(c,p['user'])
+  if p['admin']: p['refused']=_key_turned_away(c,p['key']) or key_own_pause(c,p['key'])
+ return p
+def _actor_view(actor):
+ return None if not actor else dict(user=actor.get('user',''),name=actor.get('name',''),role=actor.get('admin') or actor.get('role',''),key=actor.get('key',''))
+def admin_actor(person):
+ """What server.py passes as _actor for a person's call: {user, name, role, key}."""
+ return _actor_view(person)
+def _who(actor): return 'the hub account' if not actor else f"{actor['name']} ({ROLE_LABELS.get(actor['role'],'admin').lower()})"
+def admin_name(actor):
+ """How the audit trail, the older log and alerts name a hub admin: 'Ann (security admin)'."""
+ return _who(actor)
+def admin_may(role,op):
+ return role=='owner' and op not in HUB_ACCOUNT_ONLY or op in ROLE_OPS.get(role,())
+def admin_refusal(role,op):
+ """'' when an admin with this role may call this portal operation, else why not (for the 403 and the audit trail)."""
+ if admin_may(role,op): return ''
+ if op in HUB_ACCOUNT_ONLY: return "Only the hub's own account does this (its own sign-in, portal sign-in, the app window and the hub mode): sign in with it"
+ return f"Not allowed for a {ROLE_LABELS.get(role,'hub admin').lower()}: ask an owner (Settings, People, Admins)"
+def _owner_actor(actor):
+ if actor and actor.get('role')!='owner': raise Forbidden(f"Only an owner does this: you are a {ROLE_LABELS.get(actor.get('role'),'hub admin').lower()}")
+def admin_preflight(actor,op,args):
+ """Before a narrower admin's call runs (server.py): refuse one that acts on an admin, an admin's keys or the hub account's keys."""
+ if not actor or actor.get('role')=='owner': return
+ with connect() as c:
+  if op in _KEY_ARGS:
+   key=args.get(_KEY_ARGS[op])
+   if isinstance(key,str) and key:
+    user=_key_person(c,key)
+    if not user and c.execute('SELECT 1 FROM tokens WHERE id=?',(key,)).fetchone(): raise Forbidden("That is one of the hub account's own keys: only an owner changes it")
+    if user and _stored_role(c,user): raise Forbidden("That key belongs to a hub admin: only an owner changes an admin's keys")
+  if op in _PERSON_ARGS:
+   user=args.get(_PERSON_ARGS[op])
+   if op=='tokens_create' and not user: raise Forbidden("A people admin makes keys for people only: choose whose key it is")
+   if isinstance(user,str) and user and _stored_role(c,user): raise Forbidden('That person is a hub admin: only an owner changes an admin')
+def _stored_role(c,user):
+ r=c.execute('SELECT role FROM hub_admins WHERE user=?',(user,)).fetchone()
+ return r['role'] if r else ''
+
+# ---- who can still sign in ----------------------------------------------------------------------------------------------------------------
+def _providers_on(c):
+ on=set()
+ for r in c.execute('SELECT id,data FROM sso_providers'):
+  try:
+   if json.loads(r['data']).get('enabled'): on.add(r['id'])
+  except ValueError: pass
+ return on
+def _can(c,user,on=None):
+ on=_providers_on(c) if on is None else on
+ return any(r['provider'] in on for r in c.execute('SELECT provider FROM sso_identities WHERE user=?',(user,)))
+def _hub_account_can(c):
+ """Whether the hub's own account has a way to sign in (a passkey, or a password with a confirmed authenticator app)."""
+ try:
+  if c.execute('SELECT 1 FROM login_passkeys LIMIT 1').fetchone(): return True
+  rows={r['kind']:r['data'] for r in c.execute("SELECT kind,data FROM login_secrets WHERE kind IN ('password','totp')")}
+  return bool(rows.get('password') and json.loads(rows.get('totp') or '{}').get('active'))
+ except (sqlite3.OperationalError,ValueError): return False   # the sign-in tables are made by hubweb/login_creds.py
+def admins_snapshot():
+ """{user: {name, role, can}} for every admin (can: may sign in now). Empty on a one-person hub, where admins have no rights."""
+ with connect() as c:
+  if hub_mode(c)!='multi': return {}
+  on=_providers_on(c)
+  return {r['user']:dict(name=r['name'],role=r['role'],can=not r['disabled'] and _can(c,r['user'],on))
+          for r in c.execute('SELECT a.user,a.role,u.name,u.disabled FROM hub_admins a JOIN users u ON u.id=a.user')}
+def _owners_who_can(c,without=''):
+ on=_providers_on(c)
+ return [r['user'] for r in c.execute("SELECT a.user,u.disabled FROM hub_admins a JOIN users u ON u.id=a.user WHERE a.role='owner'") if r['user']!=without and not r['disabled'] and _can(c,r['user'],on)]
+def admins_changed(before,by='',key='',address='',changes=(),label=''):
+ """After something that may change who is an admin or who can sign in: record each change (audit trail, admin_change) and raise an alert
+ every destination gets. `by`: who made it (a name, or 'Team sign-in (Provider)'); `changes`: sign-in sync notes (kept co-owners)."""
+ from hubstore.audit_trail import audit_trail_record   # loaded after this module in store.MODULES' order only by name; imported here to be safe
+ after=admins_snapshot(); events=[]
+ for user in sorted(set(before)|set(after)):
+  a,b=before.get(user),after.get(user)
+  name=(b or a)['name']
+  if not a: events.append((f'{name} is now a {ROLE_LABELS[b["role"]].lower()}',user,dict(role=b['role'])))
+  elif not b: events.append((f'{name} is no longer a {ROLE_LABELS.get(a["role"],"hub admin").lower()}',user,dict(was=a['role'])))
+  elif a['role']!=b['role']: events.append((f'{name} changed from {ROLE_LABELS.get(a["role"],"admin").lower()} to {ROLE_LABELS[b["role"]].lower()}',user,dict(was=a['role'],role=b['role'])))
+  elif a['can'] and not b['can']: events.append((f'{ROLE_LABELS.get(b["role"],"Admin")} {name} can no longer sign in',user,dict(role=b['role'],signin='lost')))
+ for text in changes:
+  if isinstance(text,str) and text.startswith('kept co-owner'): events.append((text[0].upper()+text[1:],'',dict(kept=True)))
+ for text,user,detail in events:
+  try: audit_trail_record('admin_change',key=key,key_label=label or ('' if key else (by or 'Hub')),target=text,address=address,via='admins',detail=dict(detail,user=user,by=by or 'the hub account'))
+  except Exception: pass
+  alert_admins('Hub admins changed',f'{text}'+(f', by {by}.' if by else '.')+' See the audit trail.')
+ return [e[0] for e in events]
+
+# ---- the portal's operations --------------------------------------------------------------------------------------------------------------
+def _multi(c):
+ if hub_mode(c)!='multi': raise ValueError('Admin roles are for a hub for more than one person: switch the hub to multi-user first (Settings, Teamwork, Hub mode)')
+def _bg_view(c):
+ r=c.execute('SELECT * FROM break_glass WHERE id=1').fetchone()
+ if not r: return dict(state='none')
+ state='used' if r['used_at'] and not r['acked_at'] else 'spent' if r['used_at'] else 'sealed'
+ return dict(state=state,parts=r['parts'],sealed_at=r['sealed_at'],sealed_by=r['sealed_by'],used_at=r['used_at'],used_from=r['used_from'],acked_at=r['acked_at'],acked_by=r['acked_by'])
+def break_glass_status():
+ """Admin (portal): the break-glass account: none, sealed (with when and by whom, and in how many parts), used (when and from which address:
+ an owner must check the audit trail and acknowledge it) or spent (acknowledged; seal a new one)."""
+ with connect() as c: return dict(_bg_view(c),mode=hub_mode(c),session_minutes=BG_SESSION//60)
+def admins_list():
+ """Admin (portal): the hub admins on a multi-user hub (each with their role, how it was given, and whether they can sign in now), the roles
+ there are, whether the hub's own account can sign in, how many co-owners can, a warning when only one way in is left, and break-glass."""
+ with connect() as c:
+  mode=hub_mode(c); on=_providers_on(c)
+  rows=c.execute('SELECT a.*,u.name,u.disabled FROM hub_admins a JOIN users u ON u.id=a.user ORDER BY u.name COLLATE NOCASE').fetchall()
+  admins=[dict(user=r['user'],name=r['name'],role=r['role'],label=ROLE_LABELS.get(r['role'],r['role']),source='rules' if r['source'].startswith('sso:') else 'hand',
+   provider=r['source'][4:] if r['source'].startswith('sso:') else '',granted_by=r['granted_by'],since=r['since'],disabled=bool(r['disabled']),can_sign_in=not r['disabled'] and _can(c,r['user'],on)) for r in rows]
+  account=_hub_account_can(c); owners=sum(1 for a in admins if a['role']=='owner' and a['can_sign_in']); bg=_bg_view(c)
+ warning=''
+ if mode=='multi' and owners+account<=1 and bg['state']!='sealed':
+  warning=('Only one owner can sign in' if owners+account==1 else 'No owner can sign in')+': add a co-owner, or seal a break-glass code, so one lost passkey or one person away does not lock the hub.'
+ return dict(mode=mode,roles=[dict(id=k,label=ROLE_LABELS[k],text=ROLE_TEXT[k]) for k in ADMIN_ROLES],admins=admins,hub_account_can_sign_in=account,
+  owners_can_sign_in=owners,warning=warning,break_glass=bg)
+def portal_whoami(_actor=None,_break_glass=False):
+ """Admin (portal): who this portal session is: the hub's own account (hub_account, perhaps through break-glass) or a hub admin (name, role,
+ and the operations their role may call), the hub mode, and the break-glass banner when it was used and nobody acknowledged it yet."""
+ with connect() as c: mode=hub_mode(c); bg=_bg_view(c)
+ banner=dict(used_at=bg['used_at'],used_from=bg['used_from']) if bg['state']=='used' else None
+ if not _actor: return dict(hub_account=True,name='Hub account',role='owner',label='Owner',mode=mode,break_glass=bool(_break_glass),banner=banner,ops=None)
+ role=_actor['role']
+ ops=None if role=='owner' else sorted(ROLE_OPS.get(role,()))
+ return dict(hub_account=False,user=_actor['user'],name=_actor['name'],role=role,label=ROLE_LABELS.get(role,role),mode=mode,break_glass=False,banner=banner,ops=ops,
+  hub_account_only=sorted(HUB_ACCOUNT_ONLY))
+def admin_role_set(user: str,role: str='',confirm: bool=False,_actor=None):
+ """Admin (portal), owners only, fresh sign-in: give a person a hub admin role (owner, security, people or auditor), change it, or take it away
+ (role ''). A role given here is never changed by the sign-in group rules. Nobody changes their own role. Taking the owner role from the last
+ co-owner who can sign in needs confirm true (afterwards only the hub's own account is an owner). Every change goes to the audit trail and
+ raises an alert to every destination."""
+ _owner_actor(_actor)
+ if role not in ('',)+ADMIN_ROLES: raise ValueError('role must be owner, security, people, auditor, or empty to remove it')
+ if not isinstance(user,str) or not user: raise ValueError('user is the id of a person on this hub')
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); _multi(c)
+  person=c.execute('SELECT id,name,disabled FROM users WHERE id=?',(user,)).fetchone()
+  if not person: raise ValueError('No such person on this hub')
+  if _actor and _actor['user']==user: raise Forbidden('You cannot change your own admin role: ask another owner')
+  old=c.execute('SELECT role FROM hub_admins WHERE user=?',(user,)).fetchone()
+  old=old['role'] if old else ''
+  if role and person['disabled']: raise ValueError(f"{person['name']} is disabled: enable them first (Settings, People)")
+  if old=='owner' and role!='owner' and user in _owners_who_can(c) and not _owners_who_can(c,without=user) and not confirm:
+   raise ValueError(f"{person['name']} is the last co-owner who can sign in: afterwards only the hub's own account is an owner. Send confirm true to go ahead")
+  if role: c.execute('INSERT OR REPLACE INTO hub_admins(user,role,source,granted_by,since) VALUES(?,?,?,?,?)',(user,role,'hand',_who(_actor)[:120],time.time()))
+  else: c.execute('DELETE FROM hub_admins WHERE user=?',(user,))
+  if old!=role: _audit(c,'admin_role_set',f"{person['name']}: {old or 'none'} to {role or 'none'}",'web' if not _actor else _actor['name'])
+ return admins_list()
+def approval_approve_as(id: str,revision: int=0,_actor=None):
+ """Admin (portal), fresh sign-in only: say yes to one waiting item (hubstore/approvals.approval_approve), as the one who decided."""
+ from hubstore.approvals import _approve
+ return _approve(id,revision,'You (portal)' if not _actor else f"{_actor['name']} ({ROLE_LABELS.get(_actor['role'],'admin').lower()})",_actor)
+def approval_decline_as(id: str,_actor=None):
+ """Admin (portal): say no to one waiting item (hubstore/approvals.approval_decline), as the one who decided."""
+ from hubstore.approvals import _decline
+ return _decline(id,'You (portal)' if not _actor else f"{_actor['name']} ({ROLE_LABELS.get(_actor['role'],'admin').lower()})",_actor)
+
+# ---- group rules (called by sso_resolve inside its transaction) ---------------------------------------------------------------------------
+def _sso_sync(c,provider_id,user,name,wanted,sync):
+ row=c.execute('SELECT role,source FROM hub_admins WHERE user=?',(user,)).fetchone(); src='sso:'+provider_id; who=f'Team sign-in ({provider_id})'
+ if row and row['source']=='hand': return []   # given by hand: the rules leave it alone
+ if wanted:
+  if row and (row['role']==wanted or not sync): return []   # without sync, a role the rules once gave stays as it is
+  if row and row['role']=='owner' and user in _owners_who_can(c) and not _owners_who_can(c,without=user):
+   return [f'kept co-owner {name}: sign-in groups would make them {ROLE_LABELS[wanted].lower()}, but they are the last co-owner who can sign in']
+  c.execute('INSERT OR REPLACE INTO hub_admins(user,role,source,granted_by,since) VALUES(?,?,?,?,?)',(user,wanted,src,who,time.time()))
+  _audit(c,'sso_admin_sync',f"{name}: {row['role'] if row else 'none'} to {wanted}",who)
+  return [f"admin role {row['role'] if row else 'none'} to {wanted}"]
+ if row and sync and row['source']==src:
+  if row['role']=='owner' and user in _owners_who_can(c) and not _owners_who_can(c,without=user):
+   return [f'kept co-owner {name}: their sign-in groups no longer make them an owner, but they are the last co-owner who can sign in']
+  c.execute('DELETE FROM hub_admins WHERE user=?',(user,)); _audit(c,'sso_admin_sync',f"{name}: {row['role']} to none",who)
+  return [f"admin role {row['role']} removed"]
+ return []
+ADMIN_SYNC[0]=_sso_sync
+
+# ---- break-glass ----------------------------------------------------------------------------------------------------------------------------
+def _bg_code():
+ raw=base64.b32encode(secrets.token_bytes(20)).decode()   # 32 characters, 160 bits
+ return '-'.join(raw[i:i+4] for i in range(0,32,4))
+def _bg_norm(parts):
+ if isinstance(parts,str): parts=[parts]
+ if not isinstance(parts,(list,tuple)) or not 1<=len(parts)<=2 or not all(isinstance(p,str) and len(p)<=200 for p in parts): return ''
+ return '|'.join(''.join(ch for ch in p.upper() if ch.isalnum()) for p in parts)
+def _bg_hash(salt,norm): return hmac.new(bytes.fromhex(salt),norm.encode(),hashlib.sha256).hexdigest()
+def break_glass_seal(split: bool=False,confirm: bool=False,_actor=None):
+ """Admin (portal), owners only, fresh sign-in, multi-user hubs: make the break-glass code and show it once. split: in two parts, for two
+ people to keep apart, so that neither alone can use it. A code still sealed is voided by a new one (confirm true). Only an HMAC is kept."""
+ _owner_actor(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); _multi(c); bg=_bg_view(c)
+  if bg['state']=='used': raise ValueError('The break-glass account was used and nobody acknowledged it yet: check the audit trail, then acknowledge it first')
+  if bg['state']=='sealed' and not confirm: raise ValueError('A break-glass code is already sealed: a new one voids it. Send confirm true to go ahead')
+  parts=[_bg_code() for _ in range(2 if split else 1)]; salt=secrets.token_hex(16)
+  c.execute('INSERT OR REPLACE INTO break_glass(id,salt,hash,parts,sealed_at,sealed_by,used_at,used_from,acked_at,acked_by) VALUES(1,?,?,?,?,?,NULL,\'\',NULL,\'\')',
+   (salt,_bg_hash(salt,_bg_norm(parts)),len(parts),time.time(),_who(_actor)[:120]))
+  c.execute('DELETE FROM break_glass_tries'); _audit(c,'break_glass_seal',f'{len(parts)} part'+('s' if split else ''),'web' if not _actor else _actor['name'])
+ return dict(break_glass_status(),code=parts[0] if not split else '',parts=parts if split else [],
+  note='Shown once. Keep it offline (printed, in a safe or a password manager the hub does not depend on).'+(' Give each part to a different person.' if split else ''))
+def break_glass_unseal(_actor=None):
+ """Admin (portal), owners only: void the sealed break-glass code (nothing replaces it until an owner seals a new one)."""
+ _owner_actor(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if _bg_view(c)['state']=='used': raise ValueError('The break-glass account was used: acknowledge it instead')
+  if not c.execute('DELETE FROM break_glass WHERE id=1').rowcount: raise ValueError('No break-glass code is sealed')
+  _audit(c,'break_glass_unseal','voided','web' if not _actor else _actor['name'])
+ return break_glass_status()
+def break_glass_ack(_actor=None):
+ """Admin (portal), owners only: say you checked a use of the break-glass account (the audit trail shows what was done in its hour). The banner
+ goes away; seal a new code afterwards."""
+ _owner_actor(_actor)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if _bg_view(c)['state']!='used': raise ValueError('The break-glass account was not used since it was sealed')
+  c.execute('UPDATE break_glass SET acked_at=?,acked_by=? WHERE id=1',(time.time(),_who(_actor)[:120])); _audit(c,'break_glass_ack','acknowledged','web' if not _actor else _actor['name'])
+ return break_glass_status()
+def break_glass_offered():
+ """Whether the sign-in page links the break-glass page: a sealed, unused code on a multi-user hub."""
+ with connect() as c: return hub_mode(c)=='multi' and _bg_view(c)['state']=='sealed'
+def _bg_locked(c,address,now):
+ since=now-BG_WINDOW
+ mine=c.execute('SELECT COUNT(*) FROM break_glass_tries WHERE address=? AND at>?',(address,since)).fetchone()[0]
+ every=c.execute('SELECT COUNT(*) FROM break_glass_tries WHERE at>?',(since,)).fetchone()[0]
+ return mine>=BG_PER_ADDRESS or every>=BG_ALL,every
+def break_glass_use(parts,address=''):
+ """The break-glass page (hubweb/break_glass_web.py): check the code. Right: the code is spent and {sealed_by, sealed_at} comes back (the page
+ then signs the browser in as the hub's account for BG_SESSION seconds). Wrong, spent, locked or none sealed: BreakGlassRefused. Alerts here."""
+ now=time.time(); address=str(address or 'unknown')[:80]; norm=_bg_norm(parts)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if hub_mode(c)!='multi': raise BreakGlassRefused('Break-glass is for a hub for more than one person.','one-person hub')
+  r=c.execute('SELECT * FROM break_glass WHERE id=1').fetchone()
+  if not r: raise BreakGlassRefused('No break-glass code is sealed on this hub.','none sealed')
+  if r['used_at']: raise BreakGlassRefused('This break-glass code was already used. An owner must acknowledge it and seal a new one.','code already used')
+  locked,every=_bg_locked(c,address,now)
+  if locked: raise BreakGlassRefused('Too many wrong codes. Wait ten minutes, then try again.','locked: too many wrong codes')
+  if not norm or len(norm.split('|'))!=r['parts'] or not hmac.compare_digest(_bg_hash(r['salt'],norm),r['hash']):
+   c.execute('DELETE FROM break_glass_tries WHERE at<?',(now-BG_WINDOW,)); c.execute('INSERT INTO break_glass_tries VALUES(?,?)',(address,now))
+   first,(now_locked,_)=every==0,_bg_locked(c,address,now)
+   wrong=True
+  else:
+   c.execute('UPDATE break_glass SET used_at=?,used_from=? WHERE id=1',(now,address)); c.execute('DELETE FROM break_glass_tries')
+   _audit(c,'break_glass_used',address,'break-glass'); wrong=False
+   sealed=dict(sealed_by=r['sealed_by'],sealed_at=r['sealed_at'])
+ if wrong:
+  if first or now_locked: alert_admins('Break-glass code tried','A wrong break-glass code was entered'+(f' from {address}' if address!='unknown' else '')+('; the page is locked for ten minutes.' if now_locked else '.')+' See the audit trail.')
+  raise BreakGlassRefused('That is not the break-glass code.'+(' Too many wrong codes: wait ten minutes.' if now_locked else ''),'wrong code')
+ alert_admins('Break-glass account used',f'Someone signed in with the break-glass account from {address}. It acts as the hub account for one hour. Check the audit trail, then acknowledge it in Settings, People.')
+ return sealed
+def break_glass_session_add(token):
+ """The page signed a browser in with break-glass: remember its session (a hash) so the audit trail names it, until it ends."""
+ with connect() as c:
+  c.execute('DELETE FROM break_glass_sessions WHERE until<?',(time.time(),))
+  c.execute('INSERT OR REPLACE INTO break_glass_sessions VALUES(?,?)',(hashlib.sha256(token.encode()).hexdigest(),time.time()+BG_SESSION))
+def break_glass_session(token):
+ """For the Guard: whether this portal cookie is a break-glass session still in its hour."""
+ if not token or not isinstance(token,str): return False
+ with connect() as c: return bool(c.execute('SELECT 1 FROM break_glass_sessions WHERE hash=? AND until>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone())

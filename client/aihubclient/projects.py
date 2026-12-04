@@ -109,10 +109,11 @@ def already_applied(hub,meta,manifest):
    if saved['manifest']==manifest: return {'revision':item['revision']}
  except Exception: return None
  return None
-def upload_blobs(hub,root,names,manifest,cfg,project=''):
+def upload_blobs(hub,root,names,manifest,cfg,project='',bases=None):
  """Upload larger files one at a time, skipping any the hub already holds, so an interrupted push resumes where it stopped.
  Returns False when the hub predates staged uploads. project names the project the files belong to, so a project the portal
- exempted from the file-size limits may stage files beyond the default per-file cap."""
+ exempted from the file-size limits may stage files beyond the default per-file cap. bases: the hash of each file's earlier version on
+ the hub, so a changed file sends only its changed parts (aihubclient/delta.py) and falls back to the whole file."""
  hashes=sorted({manifest[n] for n in names})
  try: missing=set(hub.api('blobs_missing',hashes=hashes)['missing'])
  except RuntimeError as e:
@@ -126,6 +127,7 @@ def upload_blobs(hub,root,names,manifest,cfg,project=''):
   path=hub.local_path(root,name); size=path.stat().st_size
   hub.log(f'[{i}/{len(todo)}] {name} ({size/1048576:.1f} MiB)')
   try:
+   if (bases or {}).get(name) and hub.delta_upload(cfg,path,h,bases[name],project,name): sent.add(h); continue
    if not (project and size>hub.PART_THRESHOLD and hub._put_parts(cfg,path,h,project,name)):
     hub._retrying(lambda:hub._put_blob(cfg,path,h,min(1800,60+(size>>20)*15),project),'upload '+name)
   except RuntimeError as e:
@@ -140,7 +142,7 @@ def send_checkpoint(hub,root,record):
  for name in sorted(changed,key=sizes.get):
   if sizes[name]<=hub.INLINE_FILE and sizes[name]<=budget: inline.append(name); budget-=sizes[name]
   else: staged.append(name)
- if staged and not hub.upload_blobs(root,staged,manifest,cfg,meta['project_id']): inline,staged=list(changed),[]  # older hub: everything rides in the request
+ if staged and not hub.upload_blobs(root,staged,manifest,cfg,meta['project_id'],bases=record.get('bases')): inline,staged=list(changed),[]  # older hub: everything rides in the request
  inline_size=sum(sizes[n] for n in inline); timeout=min(1800,60+(inline_size>>20)*15)  # 15 s per MiB on top of a minute, capped at 30 min
  hub.log(f'Saving checkpoint: {len(inline)} file(s) inline ({inline_size/1048576:.1f} MiB), {len(staged)} uploaded separately')
  with tempfile.TemporaryFile(dir=root/'.aihub') as body:  # request is spooled to disk, never built in memory
@@ -159,26 +161,37 @@ def send_checkpoint(hub,root,record):
     raise
 def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_empty=False):
  with hub.Lock(root):
-  state=hub.load(root/'.aihub'/'state.json')
+  state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json'))
   pending=root/'.aihub'/'pending.json'
-  if pending.exists():
-   record=hub.load(pending)
-   if 'payload' in record: raise RuntimeError('A checkpoint is pending: run retry before another push; conflicts require reconciliation')
-   applied=hub.already_applied(record['meta'],record['manifest'])
-   if applied:
-    state.update(revision=applied['revision'],manifest=record['manifest']); hub.save(root/'.aihub'/'state.json',state); pending.unlink(); hub.log('Earlier checkpoint had been accepted; now at revision',applied['revision'])
-   elif hub.api_opt('get_project',{'history':False},project_id=state['project'])['revision']==state['revision']:
-    pending.unlink(); hub.log('Discarding an interrupted checkpoint that never reached the server; rebuilding from current files')
-   else: raise RuntimeError('A checkpoint is pending and the server moved on: run retry or reconcile before pushing')
   manifest=hub.scan(root,hub.project_rule(root))
   changed=sorted(p for p in manifest if state['manifest'].get(p)!=manifest[p]); deleted=sorted(p for p in state['manifest'] if p not in manifest)
   if not changed and not deleted and not allow_empty: print('No file changes since revision',state['revision'],'- nothing saved'); return
   meta=dict(project_id=state['project'],base_revision=state['revision'],summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=socket.gethostname(),event_id=event_id or socket.gethostname()+'-'+str(time.time_ns()))
-  hub.save(pending,{'version':2,'meta':meta,'changed':changed,'deleted':deleted,'manifest':manifest})
+  bases={p:state['manifest'][p] for p in changed if p in state['manifest']}   # each changed file's earlier version on the hub: only its changed parts are sent
+  hub.save(pending,{'version':2,'meta':meta,'changed':changed,'deleted':deleted,'manifest':manifest,'bases':bases})
   hub.finish_pending(root,state)
+def settle_pending(hub,root,state):
+ """A checkpoint left by an earlier push that did not finish (.aihub/pending.json). If the hub took it after all, this folder moves to that
+ revision; otherwise the record goes: it only lists what to send, the files are still here, and the next push rebuilds it from them (large
+ files the hub already holds are not sent again). Before client aihub-1.25.0 a record whose save the hub had refused stayed behind, and once
+ anyone else saved, push, sync and pull all refused until it was deleted by hand. An old-format record still waits for `retry`. Returns state."""
+ pending=root/'.aihub'/'pending.json'
+ if not pending.exists(): return state
+ record=hub.load(pending)
+ if 'payload' in record: raise RuntimeError('A checkpoint is pending: run retry before another push; conflicts require reconciliation')
+ applied=hub.already_applied(record['meta'],record['manifest'])
+ if applied:
+  state.update(revision=applied['revision'],manifest=record['manifest']); hub.save(root/'.aihub'/'state.json',state); pending.unlink(); hub.log('Earlier checkpoint had been accepted; now at revision',applied['revision'])
+ else: pending.unlink(); hub.log('Discarding an earlier checkpoint the hub did not save; the files are still here')
+ return state
 def finish_pending(hub,root,state):
  pending=root/'.aihub'/'pending.json'; record=hub.load(pending)
- result=hub.api('checkpoint',_timeout=300,**record['payload']) if 'payload' in record else hub.send_checkpoint(root,record)
+ try: result=hub.api('checkpoint',_timeout=300,**record['payload']) if 'payload' in record else hub.send_checkpoint(root,record)
+ except RuntimeError as e:
+  # The hub refused the whole save and kept nothing (newer work to merge first, or someone else's lock): the files are still here, so the
+  # record goes and the next push rebuilds it. Kept, it blocked push, sync and pull once anyone else saved (the two-person trial, hub 1.58.0).
+  if str(e).startswith(('Conflict:','Locked:')) and pending.exists(): pending.unlink()
+  raise
  state.update(revision=result['revision'],manifest=record['manifest']); hub.save(root/'.aihub'/'state.json',state); pending.unlink()
  print('Saved checkpoint',result['revision'])
 def merge3(hub,base,local,remote):
@@ -202,8 +215,7 @@ def sync(hub,root):
  take the hub's; only this folder changed it -> keep it; both changed it -> merge the text if the edits do not overlap. Any real conflict stops
  before a single file is touched. Afterwards the folder is based on the hub's revision and `push` saves the combined result."""
  with hub.Lock(root):
-  if (root/'.aihub'/'pending.json').exists(): raise RuntimeError('Pending checkpoint exists. Retry or reconcile it before syncing.')
-  state=hub.load(root/'.aihub'/'state.json'); remote=hub.api_opt('get_project',{'history':False},project_id=state['project'])
+  state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json')); remote=hub.api_opt('get_project',{'history':False},project_id=state['project'])
   if remote['revision']==state['revision']: print('Already at revision',state['revision']); return
   local=hub.scan(root,bool(remote.get('no_file_limit'))); base=state['manifest']; theirs=remote['manifest']
   names=set(base)|set(theirs)|set(local)
@@ -221,7 +233,7 @@ def sync(hub,root):
     if l==r or r==b: continue  # same on both sides, or the hub did not touch it: this folder's version stands
     if l==b:  # only the hub changed it
      if r is None: drop.append(name)
-     else: dest=stage/str(i); hub.fetch_file(state['project'],name,r,remote['revision'],dest,caps,partial/r); take[name]=dest
+     else: dest=stage/str(i); hub.fetch_file(state['project'],name,r,remote['revision'],dest,caps,partial/r,basis=hub.local_path(root,name) if l else None); take[name]=dest
      continue
     if b is None or l is None or r is None: conflicts.append(name+(' (deleted on one side, changed on the other)' if b else ' (added on both sides)')); continue
     try:
@@ -247,16 +259,19 @@ def push_merging(hub,root,*a,**kw):
  """push, and when the hub has moved on meanwhile: combine its newer work with this folder (sync) and push the result."""
  try: return hub.push(root,*a,**kw)
  except RuntimeError as e:
-  if 'Conflict:' not in str(e): raise
-  pending=root/'.aihub'/'pending.json'
-  if pending.exists(): pending.unlink()  # that checkpoint was refused as a whole; it is rebuilt from the files after the merge
+  if 'Conflict:' not in str(e): raise   # finish_pending already dropped the refused checkpoint; it is rebuilt from the files after the merge
   hub.log('The hub has newer work than this folder: merging it in before saving')
  hub.sync(root); return hub.push(root,*a,**kw)
-def fetch_file(hub,project,name,h,revision,dest,caps,part=None):
+def fetch_file(hub,project,name,h,revision,dest,caps,part=None,basis=None):
  """Download one file into `dest`: raw streaming from the blob endpoint, or the JSON read_file call on an older hub. `part` is where the
- streamed bytes wait until the file is whole; one left by an interrupted download is resumed."""
+ streamed bytes wait until the file is whole; one left by an interrupted download is resumed. basis: this computer's copy of an earlier
+ version, so only the changed parts are fetched (aihubclient/delta.py); an older hub, or anything that goes wrong there, fetches the whole file."""
  if caps['blob']:
   cfg=hub.load(hub.CONFIG)
+  if basis and caps.get('delta',True) and not (part and Path(part).exists()):   # a whole download that was cut off resumes instead
+   try:
+    if hub.delta_download(cfg,h,basis,dest,'download '+name): return
+   except hub.Unsupported: caps['delta']=False
   try: hub._fetch_blob(cfg,h,dest,'download '+name,part=part); return
   except hub.Unsupported: caps['blob']=False
  f=hub.api_opt('read_file',{'include_text':False},_timeout=300,project_id=project,path=name,revision=revision); data=base64.b64decode(f['content_base64']); del f
@@ -264,8 +279,7 @@ def fetch_file(hub,project,name,h,revision,dest,caps,part=None):
  dest.write_bytes(data)
 def pull(hub,root):
  with hub.Lock(root):
-  if (root/'.aihub'/'pending.json').exists(): raise RuntimeError('Pending checkpoint exists. Retry or reconcile it before pulling.')
-  state=hub.load(root/'.aihub'/'state.json'); remote=hub.api_opt('get_project',{'history':False},project_id=state['project'])
+  state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json')); remote=hub.api_opt('get_project',{'history':False},project_id=state['project'])
   targets=set(remote['manifest'])|set(state['manifest']); current={}; conflicts=[]
   if len({n.casefold() for n in targets})!=len(targets): raise RuntimeError('Case-colliding filenames cannot be synchronized across Windows/Linux')
   for name in targets:
@@ -281,7 +295,7 @@ def pull(hub,root):
    downloads={}; caps={'blob':True}
    for i,(name,h) in enumerate(sorted(remote['manifest'].items())):
     if current[name]!=h:
-     staged=stage/str(i); hub.fetch_file(state['project'],name,h,remote['revision'],staged,caps,partial/h); downloads[name]=staged
+     staged=stage/str(i); hub.fetch_file(state['project'],name,h,remote['revision'],staged,caps,partial/h,basis=hub.local_path(root,name) if current[name] else None); downloads[name]=staged
    shutil.rmtree(partial,ignore_errors=True)  # every download finished
    # Recheck all paths after network reads before changing anything.
    for name,h in current.items():

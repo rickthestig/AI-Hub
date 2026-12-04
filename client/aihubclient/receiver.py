@@ -119,6 +119,13 @@ def receiver_gui_env(hub):
   for line in r.stdout.splitlines():
    key,sep,value=line.partition('=')
    if sep and key in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_CURRENT_DESKTOP','XDG_SESSION_TYPE','DBUS_SESSION_BUS_ADDRESS') and key not in os.environ: os.environ[key]=value
+def receiver_can_ask(hub):
+ """Whether receiver_message can put a question on a screen here: Windows, or a Linux desktop session (its display found, even from a service)
+ with notify-send, zenity or kdialog. A server with no desktop cannot ask anyone (aihub-1.23.0)."""
+ if sys.platform=='win32': return True
+ hub.receiver_gui_env()
+ if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')): return False
+ return any(shutil.which(t) for t in ('notify-send','zenity','kdialog'))
 def receiver_message(hub,text,question=False):
  """YES/NO question or an error message, shown on the desktop. A question answers True (yes), False (no) or None (dismissed, timed out, or no way
  to ask here): only a real no stops the receiver asking again."""
@@ -131,8 +138,10 @@ def receiver_message(hub,text,question=False):
   with contextlib.suppress(OSError,subprocess.SubprocessError):
    if shutil.which('notify-send'): run(['notify-send','-a','AI Hub','-u','critical','AI Hub handoff',text],10)
   return False
- # A notification with an Open button where the notification service supports actions, else a dialog.
- tools=((['notify-send','-a','AI Hub','-u','critical','--wait','--action=open=Open','--action=later=Not now','AI Hub handoff',text],lambda r:{'open':True,'later':False}.get(r.stdout.strip())),
+ # A notification with an Open button where the notification service supports actions, else a dialog. "default" is what a click on the
+ # notification itself does: mako (Omarchy, Sway) and others offer no buttons and act only on that one; GNOME and KDE show Open as well (aihub-1.23.0).
+ tools=((['notify-send','-a','AI Hub','-u','critical','--wait','--action=default=Open','--action=open=Open','--action=later=Not now','AI Hub handoff',text],
+         lambda r:{'default':True,'open':True,'later':False}.get(r.stdout.strip())),
         (['zenity','--question','--no-markup','--title=AI Hub handoff','--text='+text],lambda r:True),
         (['kdialog','--title','AI Hub handoff','--yesno',text],lambda r:True))
  for argv,answer in tools:
@@ -272,6 +281,9 @@ def agent_loop(hub,once=False,interval=30):
      hub.log('AI Hub: client updated; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
    if isinstance(r.get('modes'),dict):
     for change in hub.apply_modes(r['modes']): hub.log('AI Hub: set from the portal: '+change)
+   if r.get('rotate'):   # hub 1.51.0: the owner asked, or this key nears its longest life (Settings, Security, Key hygiene)
+    try: hub.log('AI Hub: replaced the hub key of '+hub.rotate_key())
+    except (RuntimeError,OSError) as e: hub.log('Could not replace this computer\'s hub key: '+str(e))
   except (RuntimeError,OSError) as e: hub.log('Could not register this device: '+str(e))
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()

@@ -10,7 +10,7 @@ from hubstore.save_hooks import Refused
 from hubweb import operations
 __all__=['UsersSingleTests','UsersTests','UsersRulesTests','UsersServerTests','UsersMcpTests']
 
-MULTI_KEYS=('require_lock','lock_break_by','require_session','scratch_read','people_deploys')
+MULTI_KEYS=('require_lock','lock_break_by','require_session','scratch_read','people_deploys','approvals_by')
 def single():
  """Back to a one-person hub with the default settings, whatever a test left behind (every test shares one database)."""
  store.hub_mode_set('multi'); store.teamwork_settings_set({k:None for k in MULTI_KEYS})   # kept across a switch, so cleared in multi mode
@@ -48,7 +48,7 @@ class UsersSingleTests(unittest.TestCase):
   self.assertEqual(store.audit_list()[0]['operation'],'hub_mode_set'); self.assertEqual(store.audit_list()[0]['target'],'multi-user'); self.assertEqual(audits(),before+1)
   t=store.teamwork_settings()
   self.assertEqual(t['mode'],'multi'); self.assertEqual(t['settings']['locks'],'enforce')   # locks default to Enforce
-  self.assertEqual({k:t['settings'][k] for k in MULTI_KEYS},dict(require_lock='off',lock_break_by='owner',require_session='on',scratch_read='members',people_deploys='approve'))
+  self.assertEqual({k:t['settings'][k] for k in MULTI_KEYS},dict(require_lock='off',lock_break_by='owner',require_session='on',scratch_read='members',people_deploys='approve',approvals_by='owner'))
   self.assertLessEqual(set(MULTI_KEYS),set(t['choices'])); self.assertEqual(t['multi_only'],list(MULTI_KEYS))
   store.teamwork_settings_set({'require_lock':'on'})
   with self.assertRaisesRegex(ValueError,'require_lock'): store.teamwork_settings_set({'require_lock':'sometimes'})
@@ -104,8 +104,15 @@ class UsersTests(UsersBase):
   self.no(self.s,'project_member_set','member in that project',project_id=p); self.ok(self.m,'project_member_set',project_id=p)
   self.no(self.s,'lock_break','member',project_id=p)
   self.no(self.s,'create_project','is a member on this hub: only the owner and maintainers create projects',name='x')
-  self.no(self.s,'skill_publish','only the owner and maintainers',name='x')
-  self.no(self.s,'memory_save','hub-wide memories',project_id='',hub_wide=True)
+  # hub 1.52.0: by default a member proposes skills and hub-wide memories for review (hub_tests/content_review_cases.py); a viewer never does
+  self.ok(self.s,'skill_publish',name='x'); self.ok(self.s,'memory_save',project_id='',hub_wide=True)
+  self.no(self.v,'skill_publish','only the owner and maintainers',name='x'); self.no(self.v,'memory_save','hub-wide memories',project_id='',hub_wide=True)
+  store.approval_rule_set('skills','off'); store.approval_rule_set('memories','off')
+  try:
+   self.no(self.s,'skill_publish','only the owner and maintainers',name='x')
+   self.no(self.s,'memory_save','hub-wide memories',project_id='',hub_wide=True)
+  finally:
+   with store.connect() as c: c.execute("DELETE FROM meta WHERE key='content_review'")
   self.ok(self.m,'create_project',name='x'); self.ok(self.m,'memory_save',project_id='',hub_wide=True)
   self.ok(self.s,'memory_save',project_id=p)
   self.ok(self.o,'checkpoint',project_id=q)   # the owner's keys are not people's keys: unchanged
@@ -276,10 +283,13 @@ class UsersServerTests(UsersBase):
   self.assertIn("user:($('device-person')||{}).value||''",files)
   for part in ("api('people_list')","api('person_add'","api('person_set'","api('project_members'","api('project_member_set'","api('tokens_revoke'"): self.assertIn(part,people)
   for part in ("'settings-teamwork-hubmode'","api('hub_mode_set'","'settings-teamwork-multi'","TEAMWORK_MULTI","settingsTabs.show('people'"): self.assertIn(part,page)
-  for key in MULTI_KEYS: self.assertIn("['"+key+"'",page)
+  for key in MULTI_KEYS[:-2]: self.assertIn("['"+key+"'",page)
+  approvals=(root/'static/js/approvals.js').read_text()
+  self.assertIn("kind:'people_deploys'",approvals)   # 1.43.0: people_deploys is set in Settings, Approvals
+  self.assertIn("kind:'approvals_by'",approvals)   # 1.44.0: and who decides what waits
   self.assertIn("peoplePicker('signin-person')",(root/'static/js/signin.js').read_text())
   self.assertIn('t.person',(root/'static/js/connections.js').read_text())
-  for page_html in ('static/index.html','static/classic.html'): self.assertIn('data-i="user"',(root/page_html).read_text())
+  for page_html in ('static/index.html',): self.assertIn('data-i="user"',(root/page_html).read_text())
   import re
   names=re.findall(r'^(?:async\s+)?(?:const|let|var|class|function\*?)\s+([A-Za-z_$][\w$]*)',people,re.M)
   self.assertTrue(names and all(n.startswith('people') for n in names),names)   # loaded beside every other script: its names are its own

@@ -119,3 +119,4 @@
 }
 moveNavIndicator();
 run(refresh)();
+if(typeof routeStart==='function')routeStart();   // static/js/route.js: open the place the address names (a reload, a sign-in that came back)

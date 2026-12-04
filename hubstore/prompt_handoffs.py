@@ -13,11 +13,13 @@ when that key declines it or is out of usage.
 """
 import re, secrets, time
 from hubstore.db import connect
+from hubstore.holds import HELD_KEYS, RT_GONE, rt_days
 from hubstore.formats import _cut, _info, _pc
 from hubstore.handoffs import _handoff_target, _own_pc
 from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _label, _pc_clients, _pc_name
 from hubstore.notify_events import alert_prompt_handoff
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
 PROMPT_MAX=20000; REPLY_MAX=100000; DETAIL_MAX=500; LIST_PROMPT=300; LIST_REPLY=1500; KEEP_DAYS=30
@@ -25,6 +27,9 @@ WAITING=('pending','claimed')
 FINISHED=('answered','failed','declined','cancelled','expired')
 REPORT_STATES=('shown','declined','running')
 RECEIVER_CLIENT=(1,15)  # the first AI Hub client that receives prompt handoffs
+LISTEN_MINUTES=5  # a receiver that asked for tasks this recently is running (its loop asks every 30 s)
+QUIET_SECONDS=90  # a task nobody has said anything about for this long gets a hint in the portal's list
+STUCK_MINUTES=30  # a question on a screen nobody has answered for this long gets a hint too
 ROUTE='route'  # to_device of a task the hub routes (to="auto"): routed_to names the key it is with now, '' while it waits in the task inbox
 AUTO_RE=re.compile(r'(?i)auto(?::(.*))?'); TAG_RE=re.compile(r'[a-z0-9][a-z0-9_.-]{0,31}'); MAX_TAGS=8
 # A failed answer that only says the receiver ran out of usage sends a routed task on to another computer instead of ending it.
@@ -107,24 +112,58 @@ def _view(c,r,full=True):
   d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],LIST_PROMPT)
   if d['reply']: d['reply_length']=len(d['reply']); d['reply']=_cut(d['reply'],LIST_REPLY)
  return d
-def _reach(c,target):
- """A word for the sender when the target cannot take the task yet: computers need aihub-1.15 or newer; connectors only see it when they look."""
+def _listened(c,ids):
+ """When any of these keys last asked the hub for tasks (its receiver, aihub.py agent, running), or 0. task_routing keeps routing_seen."""
+ if not ids: return 0
+ _routing()  # makes the table on a hub that has not loaded task routing yet
+ return c.execute(f"SELECT max(seen) FROM routing_seen WHERE device IN ({','.join('?'*len(ids))})",list(ids)).fetchone()[0] or 0
+def _reach(c,target,now=None):
+ """A word for the sender when the target cannot take the task yet: computers need aihub-1.15 or newer and their receiver running (hub 1.53.0);
+ connectors only see it when they look."""
  if target.startswith('label:') or _is_connector(target):
   return 'note','A connector only sees this when it checks its AI Hub handoffs (handoffs_waiting): ask that app to look, for example "check my AI Hub handoffs".'
  if target.startswith('pc-'): rows=_pc_clients(c,target)
  elif target: rows=c.execute('SELECT id,label,info,last_seen,enrolled FROM tokens WHERE id=?',(target,)).fetchall()
  else: rows=c.execute("SELECT id,label,info,last_seen,enrolled FROM tokens WHERE substr(id,1,3)!='oc_'").fetchall()
  versions=[_client_version(_info(r['info']).get('client','')) for r in rows]
- if any(v and v>=RECEIVER_CLIENT for v in versions): return '',''
- seen=sorted({_info(r['info']).get('client','') or 'an unknown version' for r in rows})
  where=_target_label(c,target) if target else 'No computer'
+ ready=[r['id'] for r,v in zip(rows,versions) if v and v>=RECEIVER_CLIENT]
+ if ready:
+  seen=_listened(c,ready); now=now or time.time()
+  if seen>=now-LISTEN_MINUTES*60: return '',''
+  since=f"since {time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(seen))}" if seen else 'yet'
+  return 'warning',((f"{where}'s AI Hub receiver has not asked for tasks {since}, so nothing there sees this one. Start it there (aihub.py agent, "
+   "or aihub.py install agent to start it with the computer); it picks this up while the task still waits.") if target else
+   f"No computer's AI Hub receiver has asked for tasks in the last {LISTEN_MINUTES} minutes: start one (aihub.py agent). Connectors still see it when they check.")
+ seen=sorted({_info(r['info']).get('client','') or 'an unknown version' for r in rows})
  return 'warning',(f"{where} runs AI Hub client {', '.join(seen) or 'none'}, which does not take prompt handoffs (aihub-1.15 or newer does). "
   "Update it (Update all computers in the portal, or aihub.py update there) and restart its receiver; it then picks this up if it is still waiting."
   if target else 'No computer runs an AI Hub client that takes prompt handoffs yet (aihub-1.15 or newer): update them from the portal (Update all computers). '
   'Connectors still see it when they check.')
+def _hint(c,d,now):
+ """Why a waiting task has not moved, for the portal's list (hub 1.53.0): '' when nothing looks wrong yet. Routed tasks have their own note."""
+ if d['status']!='pending' or d['to_device']==ROUTE: return ''
+ if d['progress']=='shown':
+  if d['detail']: return d['detail']   # the receiver could not ask (a computer with no desktop), in its own words
+  if d['created']<now-STUCK_MINUTES*60:
+   return (f"The question is on {_target_label(c,d['progress_by']) if d['progress_by'] else 'the computer'}'s screen and nobody has answered it. "
+           f"Answer it there, or run: aihub.py task run --id {d['id']}")
+  return ''
+ if d['created']>now-QUIET_SECONDS: return ''
+ kind,text=_reach(c,d['to_device'],now)
+ if text: return text
+ return ('Its receiver is running but has not taken this. On that computer, check that agent.json "tasks" "mode" is not "off", '
+         'and that its task inbox (Settings, Security) takes work from this portal.')
 def _tidy(c,now):
+ """Expire unanswered tasks, and forget finished ones after the retention times (hub 1.55.0, hubstore/holds.py: prompts and replies, 30 days
+ each by default). When one is shorter, that text alone goes first and the row stays until the longer one. A person's legal hold keeps every
+ task their keys sent, received or took."""
  c.execute("UPDATE prompt_handoffs SET status='expired',finished=? WHERE status IN ('pending','claimed') AND created<?",(now,now-HANDOFF_DAYS*86400))
- c.execute("DELETE FROM prompt_handoffs WHERE status NOT IN ('pending','claimed') AND created<?",(now-KEEP_DAYS*86400,))
+ prompts,replies=rt_days(c,'prompts'),rt_days(c,'replies'); keep=max(prompts,replies)
+ free=f"from_device NOT IN {HELD_KEYS} AND to_device NOT IN {HELD_KEYS} AND COALESCE(claimed_by,'') NOT IN {HELD_KEYS}"
+ c.execute(f"DELETE FROM prompt_handoffs WHERE status NOT IN ('pending','claimed') AND created<? AND {free}",(now-keep*86400,))
+ if prompts<keep: c.execute(f"UPDATE prompt_handoffs SET prompt=? WHERE status NOT IN ('pending','claimed') AND created<? AND prompt<>? AND {free}",(RT_GONE,now-prompts*86400,RT_GONE))
+ if replies<keep: c.execute(f"UPDATE prompt_handoffs SET reply=?,detail='',progress='' WHERE status NOT IN ('pending','claimed') AND COALESCE(finished,created)<? AND reply IS NOT NULL AND reply<>? AND {free}",(RT_GONE,now-replies*86400,RT_GONE))
 def _row(c,handoff_id):
  if not isinstance(handoff_id,str): raise ValueError('No such prompt handoff')
  r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
@@ -144,6 +183,7 @@ def prompt_handoff_create(device_id,prompt,to='',agent=''):
  if len(prompt)>PROMPT_MAX: raise ValueError(f'The prompt is limited to {PROMPT_MAX} characters')
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
  sender=device_id or 'web'; needs=_auto(to)
+ found=secret_gate('handoffs',sender,dict(prompt=prompt))   # possible secrets in the prompt: warned or refused (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if needs is None and isinstance(to,str) and not to.strip() and _routing().route_anyone(c): needs=[]  # the owner sends "anyone" tasks through the inbox
@@ -156,7 +196,7 @@ def prompt_handoff_create(device_id,prompt,to='',agent=''):
   out=_view(c,_row(c,id))
   kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
   if kind: out[kind]=text
-  return out
+  return with_secrets(out,found)
 def prompt_handoffs_poll(device_id,since=0):
  """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
  anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
@@ -201,6 +241,9 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  if not isinstance(reply,str): raise ValueError('reply must be text')
  if not isinstance(failed,bool): raise ValueError('failed must be true or false')
  if not reply.strip(): raise ValueError('The reply is empty: say what came of it, or why it failed')
+ # Possible secrets in a reply: warned, or with the refuse setting replaced by [redacted], since the work is done (hubstore/secret_checks.py).
+ found=secret_gate('handoffs',device_id,dict(reply=reply),redact_refused=True)
+ if found.get('text'): reply=found.pop('text')['reply']
  text=reply if len(reply)<=REPLY_MAX else reply[:REPLY_MAX].rstrip()+f'\n\n[reply cut at {REPLY_MAX} characters]'
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id); now=time.time()
@@ -212,8 +255,8 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
    return _view(c,_row(c,handoff_id),full=False)
   c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
   out=_view(c,_row(c,handoff_id),full=False)
- alert_prompt_handoff(device_id,failed)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
- return out
+ alert_prompt_handoff(device_id,failed,handoff_id)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
+ return with_secrets(out,found)
 def _may_read(c,r,device_id):
  if not device_id or device_id=='web' or device_id in (r['from_device'],r['claimed_by']): return True
  own=_own_pc(c,device_id)
@@ -234,8 +277,16 @@ def prompt_handoff_withdraw(device_id,handoff_id):
   if c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=? WHERE id=? AND from_device=? AND status IN ('pending','claimed')",(time.time(),handoff_id,device_id)).rowcount!=1: raise ValueError('No such unanswered prompt handoff from you')
  return {'cancelled':True}
 def prompt_handoffs_list(limit: int=30):
- """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply."""
- with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs ORDER BY created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall()]
+ """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply. A task that waits with nothing happening carries
+ `hint`: why, in a sentence (an old client, a receiver that is not running, a question nobody answers, a computer with no desktop to ask on)."""
+ now=time.time()
+ with connect() as c:
+  out=[]
+  for r in c.execute('SELECT * FROM prompt_handoffs ORDER BY created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall():
+   d=_view(c,r,full=False); hint=_hint(c,d,now)
+   if hint: d['hint']=hint
+   out.append(d)
+  return out
 def prompt_handoff_cancel(handoff_id: str):
  """Admin: withdraw a prompt handoff nobody has answered yet."""
  with connect() as c:

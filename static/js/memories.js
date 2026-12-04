@@ -31,7 +31,7 @@ function renderMemories(animate){
   if(animate)reveal(cards);
   if(!shown.length)list.append(memoryList.length?emptyState('ill-search','No memories match.','Try a shorter word, another scope, or clear the filter.'):emptyState('ill-skills','No memories yet.','Add one above, or let agents save them with memory_save.'));
 }
-// "Memories at a glance": counts by scope and the newest one. Missing on the saved classic page, which keeps its old panel.
+// "Memories at a glance": counts by scope and the newest one.
 function renderMemorySummary(){
   const box=$('memory-summary');if(!box)return;
   const hub=memoryList.filter(m=>m.hub_wide),per=new Map();
@@ -67,6 +67,7 @@ async function memories(){
   const [rows,ps,cfg]=await Promise.all([api('memory_catalog'),projects.length?projects:api('list_projects'),api('memory_settings')]);
   projects=ps;memoryList=rows;memoryStaleDays=cfg.stale_days;staleOption();fillScopeSelects();renderMemories(true);renderMemorySummary();
   if($('memory-stale-days'))$('memory-stale-days').value=String(memoryStaleDays);
+  memoryTidyRefresh().catch(e=>notice(e.message,true));   // static/js/memory-tidy.js: the tidy-up queue
 }
 // "Not touched lately" in the scope menu, third after All and Hub-wide (fillScopeSelects keeps the first three).
 function staleOption(){

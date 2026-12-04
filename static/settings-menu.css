@@ -1,4 +1,4 @@
-/* The Settings menu's last two items (static/index.html, static/classic.html): a line, then the link to the Sign-in and passkeys page.
+/* The Settings menu's last two items (static/index.html, also served as /classic): a line, then the link to the Sign-in and passkeys page.
    They match the menu's buttons, whose rules portal_tests/palette_contrast.py writes into palettes.css. */
 #settings-menu>a{display:flex;width:100%;justify-content:flex-start;margin:0;color:var(--text-2);white-space:normal;text-align:left}
 #settings-menu>a:hover{color:var(--text)}

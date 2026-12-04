@@ -102,15 +102,74 @@ def changed(root, listed):
 
 
 class Staged:
-    """A verified package waiting in the work folder: its root, listed files, version and source ref."""
-    def __init__(self, root, listed, version, ref=''):
+    """A verified package waiting in the work folder: its root, listed files, version and source ref. `files` is every
+    file it installs with its SHA-256 (the listed ones, plus MANIFEST.sha256 itself when it has one)."""
+    def __init__(self, root, listed, version, ref='', files=None):
         self.root, self.listed, self.version, self.ref = Path(root), listed, version, ref
+        self.included = False  # a Git checkout that already holds this commit
+        self.files = dict(files if files is not None else listed)
+        if files is None and (self.root / MANIFEST).is_file():
+            self.files[MANIFEST] = sha256_file(self.root / MANIFEST)
 
 
-def stage_checked(root, target, ref=''):
-    """Verify the unpacked package at `root` and check it holds the version GitHub announced."""
-    listed = verify(root)
+def _announced(root, target):
     found = versions.read(root)
     if found['version'] != target['version']['version']:
         raise ValueError(f"The download holds {found['version']}, not the announced {target['version']['version']}")
-    return Staged(root, listed, found, ref or target.get('ref', ''))
+    return found
+
+
+def stage_checked(root, target, ref=''):
+    """Verify the unpacked package at `root` against its MANIFEST.sha256 and check it holds the version GitHub announced."""
+    listed = verify(root)
+    return Staged(root, listed, _announced(root, target), ref or target.get('ref', ''))
+
+
+def blob_sha(path):
+    """The Git object id of a file's contents (what GitHub's tree lists for it)."""
+    return blob_of(Path(path).read_bytes())
+
+
+def blob_of(data):
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
+def every_file(root):
+    """{relative path: sha256} for every file under `root`."""
+    root = Path(root)
+    return {path.relative_to(root).as_posix(): sha256_file(path) for path in sorted(root.rglob('*')) if path.is_file()}
+
+
+def tree_root(unpacked, package_dir):
+    """The package folder inside a GitHub source archive: its one top folder, then package_dir."""
+    tops = [p for p in Path(unpacked).iterdir()]
+    if len(tops) != 1 or not tops[0].is_dir():
+        raise ValueError('The source archive from GitHub does not hold one top folder')
+    root = tops[0].joinpath(*[part for part in package_dir.strip('/').split('/') if part])
+    if not root.is_dir():
+        raise ValueError(f'The source archive has no folder {package_dir}')
+    return root
+
+
+def stage_tree(root, target, blobs):
+    """Verify a source archive against the commit's Git tree from GitHub (`blobs`: {path: object id}): every file is there
+    with its exact contents and nothing else is. A pushed commit's MANIFEST.sha256 may be older than its files, so it is
+    not used here; the tree is the commit itself."""
+    found = {path.relative_to(root).as_posix(): path for path in Path(root).rglob('*') if path.is_file()}
+    missing = sorted(set(blobs) - set(found))
+    extra = sorted(set(found) - set(blobs))
+    wrong = sorted(n for n in set(blobs) & set(found) if blob_sha(found[n]) != blobs[n])
+    if missing or extra or wrong:
+        sample = (missing or extra or wrong)[:5]
+        raise ValueError(f'The download does not match commit {target.get("commit", "")[:12]} on GitHub '
+                         f'({len(missing)} missing, {len(extra)} extra, {len(wrong)} different), for example: {", ".join(sample)}')
+    for name in found:
+        safe_name(name)
+    files = every_file(root)
+    return Staged(root, files, _announced(root, target), target.get('commit') or target.get('ref', ''), files)
+
+
+def stage_plain(root, target, ref):
+    """A package taken from a Git commit this folder fetched itself (Git checks every object): all its files, and its version."""
+    files = every_file(root)
+    return Staged(root, files, _announced(root, target), ref, files)

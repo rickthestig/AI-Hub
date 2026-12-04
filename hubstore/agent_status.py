@@ -7,12 +7,14 @@ have been closed without a Stop hook)."""
 import re, time
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc
+from hubstore.holds import HELD_KEYS, HELD_PROJECTS, rt_days
 from hubstore.lookups import _pc_clients, _pc_name
 from hubstore.notify_events import alert_asking
 from hubstore.settings import NAME_RE
 
 STATES=('working','asking','stopped')
 KEEP=20; TASK_CHARS=200; STALE_MINUTES=30; FORGET_DAYS=7
+FREE=f'project NOT IN {HELD_PROJECTS} AND device NOT IN {HELD_KEYS}'   # rows no legal hold covers (hub 1.55.0)
 SESSION_RE=re.compile(r'[\w.:-]{1,128}')
 # Modules loaded after this one plug in here (docs/design-teamwork.md): STOPPED fn(device_id, session) runs once a session reports stopped,
 # after its row is saved (teamwork locks release that session's locks); LISTED fn(c, rows) adds fields to agent_status_list's rows (a lock count).
@@ -39,8 +41,9 @@ def agent_status_report(device_id,agent: str,state: str,session: str='',project_
   c.execute('''INSERT INTO agent_status VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(device,agent,session) DO UPDATE SET state=excluded.state,updated=excluded.updated,
    project=COALESCE(NULLIF(excluded.project,''),project),folder=COALESCE(NULLIF(excluded.folder,''),folder),task=COALESCE(NULLIF(excluded.task,''),task)''',
    (device_id,agent,session,project_id,folder,state,_cut(task,TASK_CHARS),now))
-  c.execute('DELETE FROM agent_status WHERE device=? AND rowid NOT IN (SELECT rowid FROM agent_status WHERE device=? ORDER BY updated DESC LIMIT ?)',(device_id,device_id,KEEP))
-  c.execute('DELETE FROM agent_status WHERE updated<?',(now-FORGET_DAYS*86400,))
+  # 1.55.0: the activity retention time (7 days unless the owner changed it); a legal hold on the project or the key's person keeps a row
+  c.execute(f'DELETE FROM agent_status WHERE device=? AND rowid NOT IN (SELECT rowid FROM agent_status WHERE device=? ORDER BY updated DESC LIMIT ?) AND {FREE}',(device_id,device_id,KEEP))
+  c.execute(f'DELETE FROM agent_status WHERE updated<? AND {FREE}',(now-rt_days(c,'activity')*86400,))
  if state=='asking' and not (was and was[0]=='asking'): alert_asking(device_id,agent,session,project_id,folder)   # when alerts are on (hubstore/notify.py)
  if state=='stopped':
   for fn in STOPPED: fn(device_id,session)

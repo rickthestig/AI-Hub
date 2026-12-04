@@ -225,18 +225,18 @@ Some things worth knowing:
 - **Inside a project:** a size map of the files, each file's versions, change bars when you compare revisions, and a preview of what pruning would keep. The project's **Settings** tab holds its access, members, locks and scratchpad.
 - **Skills and memories:** skills carry purpose tags you can filter by, and memories show whether they are hub-wide or per project.
 - **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, Agents now, and how many clients have an update waiting under **Update all computers**.
-- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log), Projects (defaults for every project's state page), Teamwork (hub mode, merged saves, locks and the scratchpad) and, on a hub for more than one person, People.
+- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log), Projects (defaults for every project's state page), Teamwork (hub mode, merged saves, locks and the scratchpad), Updates (what GitHub has, how updates install and their history) and, on a hub for more than one person, People.
 - **Sign-in and passkeys:** add a passkey, or change your password and authenticator, on a page of its own linked from the Settings menu.
 - **Your hub's name:** give the hub its own name and sidebar links. The name shows in the browser tab, beside the hub's tab icon, in the sidebar and on the sign-in pages.
 - **Status:** checks for backups, disk, computers, client versions, device tasks, handoffs and agent limits, plus a storage chart.
 
 ## Updates and backups
 
-**Server:** run `python update.py check`, then `python update.py apply` (host Python 3.8 or newer). It checks the download, snapshots the files, image and data volumes, and rolls back by itself if the new version doesn't start healthy. `python update.py rollback` returns to the version before the last update. See [`UPDATING.md`](UPDATING.md).
+**Server:** `python update.py check` says whether the hub's GitHub repository has a newer version, as a published release or as new commits pushed to a branch, and `python update.py apply` installs it (host Python 3.8 or newer). Whoever installs the hub picks the repository, the branch and which of the two to follow with `python update.py configure`. Changes you made to the package and files you added are kept: where only you changed a file it stays yours, where you both changed it the two are merged, and where you both changed the same lines the update stops before changing anything until you answer (`python update.py conflicts`, then `resolve`). Every update checks the download, snapshots the files, image and data volumes, and rolls back by itself if the new version doesn't start healthy; `python update.py rollback` returns to the version before the last update. With `python update.py auto` on a timer, **Settings, Updates** in the portal shows what is available and lets you install it, or, on a hub for more than one person, sends it to the approvals inbox for an owner's yes. See [`UPDATING.md`](UPDATING.md).
 
 To upgrade by hand instead, back up the data and secrets volumes, then rebuild with `docker compose up -d --build --wait`. Your built-in project revisions are kept.
 
-**Clients:** `python aihub.py update --check` compares a client with the hub's version, and `python aihub.py update` installs the new client files after hash and syntax checks, keeping the old ones as `.bak`. Keys and settings stay. On Linux, `client/aihub-update.sh` does the same. Set `"auto_update": true` in a receiving client's `agent.json` and a running Linux receiver updates and restarts itself; Windows receivers still need a manual update. Client updates come from this server's own client source, so protect the Hub project when you turn on access restrictions. They never upgrade the server.
+**Clients:** `python aihub.py update --check` compares a client with the hub's version, and `python aihub.py update` installs the new client files after hash and syntax checks, keeping the old ones as `.bak`. Changes made to a client's files on that computer are kept the same way: kept when only that computer changed a file, merged when both changed different lines, and stopped before writing anything when both changed the same lines, until `python aihub.py update --keep-mine` or `--take-hub` answers. Modules you added are never touched. Keys and settings stay. On Linux, `client/aihub-update.sh` does the same. Set `"auto_update": true` in a receiving client's `agent.json` and a running Linux receiver updates and restarts itself; Windows receivers still need a manual update. Client updates come from this server's own client source, so protect the Hub project when you turn on access restrictions. They never upgrade the server.
 
 **Backups:** the server backs up its SQLite database every 24 hours, keeps seven copies under `/data/backups`, and checks each copy's integrity and contents. **Status** shows the latest one and has **Back up now**. `AI_BACKUP_HOURS=0` turns the schedule off and `AI_BACKUP_KEEP` sets how many copies to keep. These copies share the database's disk, so turn on off-disk copies too.
 
@@ -294,7 +294,7 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 
 - **Limits:** 20 MiB per file, 50 MiB per client snapshot and 5,000 files per project.
 - **Keys:** unrestricted keys have broad access until you protect projects, restrict keys or tighten **Access settings**. By default, any key allowed to publish can publish shared skills.
-- **Teamwork is new:** versions, merged saves, locks, the scratchpad and people (1.29.0 to 1.32.1) pass the automated tests and the portal's layout check, but have seen little real use yet.
+- **Teamwork:** versions, merged saves, locks, the scratchpad and people (1.29.0 to 1.32.1) passed a two-person trial in 1.58.0: a test person and the owner on two computers, each with a real client and its end-of-turn hook, locks on **Enforce**, merged and conflicting saves, intents, project members and access limits, and a held deploy approved by its home computer. A team's own setup (real people, their computers and the portal in a browser) is still untried.
 - **People:** only the owner signs in to the portal. The people you add work through the keys you approve for them.
 - **Client sync:** `aihub.py pull`, `push` and `sync` still move whole files; agents that use the MCP tools can already read and save parts of files.
 - **Not included:** a Git server and quota enforcement. Text that doesn't overlap merges; other conflicts need manual edits.
@@ -303,6 +303,24 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 ## What's new
 
 <details open>
+<summary><b>1.58.0</b>: teamwork tried by two people, and client aihub-1.25.0</summary>
+
+<br>
+
+A two-person trial ran the teamwork parts end to end on two computers and fixed what it found. With client aihub-1.25.0, a save the hub refuses as a whole (newer work to merge, or someone else's lock) no longer leaves a stuck checkpoint behind that stopped `push`, `sync` and `pull` once anyone else saved, and the end-of-turn hook merges newer hub work into the folder before it saves, so a turn's work is kept when someone else saved during it. A held deploy now names everyone whose saves it would send, the approval message says where to approve it (Settings, Approvals), and a refusal says when a person's hub-wide role caps their project role. Update each computer's client to get the fixes.
+
+</details>
+
+<details>
+<summary><b>1.33.0 to 1.57.0</b>: features for companies, faster pushes, signed releases and a new license</summary>
+
+<br>
+
+Search across everything, usage by day, side-by-side diffs with restore previews, removals that need your yes and a memory tidy-up queue (1.33.0 to 1.38.0), then a security audit's fixes (1.38.1). Computers push and pull only the changed parts of large files (1.39.0). For companies: a hash-chained audit trail, secret checks on saves, guardrails and a stop switch, an approvals inbox, single sign-on for a team or just the owner, hub admins with a break-glass code, groups and SCIM provisioning, an alerts panel, your own logo and tab icon, key hygiene, review of skills and memories before they sync, usage, cost and budgets, retention, legal holds and export, and restoring one project or person from a backup (1.40.0 to 1.56.0). Most of these still wait for a real team's setup to try them. Installs update themselves from this repository's releases and keep your own changes (1.48.0, [`UPDATING.md`](UPDATING.md)). 1.57.0 adds [`docs/security-overview.md`](docs/security-overview.md), and each release now publishes container images signed with cosign, with SPDX and CycloneDX SBOMs. The license is now the AGPL v3, with a commercial license for companies (see [License](#license)).
+
+</details>
+
+<details>
 <summary><b>1.32.0 and 1.32.1</b>: more than one person</summary>
 
 <br>
@@ -392,6 +410,16 @@ Scheduled SQLite backups with integrity checks, alerts in the portal and by webh
 
 </details>
 
+## Security
+
+Please report a security problem privately, not in a public issue: on the repository's **Security** tab, choose **Report a vulnerability**. [`SECURITY.md`](SECURITY.md) says what to include and what happens next.
+
+For a security review, start with [`docs/security-overview.md`](docs/security-overview.md): what the hub stores, how each secret is kept, the known gaps, and how to verify that a release image was signed by this repository's release workflow.
+
 ## License
 
-No open-source license is granted yet; see [`NOTICE.md`](NOTICE.md). Third-party dependencies keep their own licenses.
+AI Workspace Hub is free and open-source software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). Anyone may use, change and share it. If you share a copy, or let people use a changed copy over a network, you must offer them its source code under the same license.
+
+Companies that want to use the hub without those conditions, for example to keep their changes private or to build it into a product of their own, can buy a commercial license: email Erek Gilbertson at erekg13@gmail.com.
+
+[`LICENSE`](LICENSE) has the exact terms and [`NOTICE.md`](NOTICE.md) a short summary. Third-party dependencies keep their own licenses.

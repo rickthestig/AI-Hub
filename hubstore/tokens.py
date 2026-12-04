@@ -2,6 +2,8 @@
 import hashlib, secrets, sqlite3, time
 from hubstore.db import connect
 from hubstore.formats import _info, _pc
+from hubstore.guardrails import key_turned_away as _guardrail_away
+from hubstore.key_life import _hygiene_view, _life_refusal
 from hubstore.lookups import _granted, _modes
 from hubstore.policy import _new_key, _paused, _policy, _signature_required
 from hubstore.settings import HASH_RE
@@ -13,9 +15,11 @@ def tokens_list():
   homes={}; p=_policy(c); now=time.time()
   for r in c.execute('SELECT device,project FROM homes'): homes.setdefault(r['device'],[]).append(r['project'])
   people={r['token']:(r['user'],r['name']) for r in c.execute('SELECT k.token,k.user,u.name FROM token_users k JOIN users u ON u.id=k.user')}   # another person's keys (hubstore/users.py)
+  rows=c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()
+  hygiene=_hygiene_view(c,[r['id'] for r in rows],now)   # 1.51.0: last use, when to replace it, its networks (hubstore/key_life.py)
   return [dict(id=r['id'],label=r['label'],created=r['created'],last_seen=r['last_seen'],read_only=bool(r['read_only']),can_publish=not bool(r['no_publish']),expires=r['expires'],bound=bool(r['fingerprint']),fingerprint=(r['fingerprint'] or '')[:12],info=_info(r['info']),homes=homes.get(r['id'],[]),
    enrolled=bool(r['enrolled']),computer=_pc(r['fingerprint']),restricted=bool(r['restricted']),grants=sorted(_granted(c,r['id'])),modes=_modes(c,r['id']),paused=_paused(p,r,now),
-   **(dict(user=people[r['id']][0],person=people[r['id']][1]) if r['id'] in people else {})) for r in c.execute('SELECT * FROM tokens ORDER BY created DESC').fetchall()]
+   **(dict(user=people[r['id']][0],person=people[r['id']][1]) if r['id'] in people else {}),**hygiene.get(r['id'],{})) for r in rows]
 def key_policy(id: str, read_only: bool, can_publish: bool, expires: float | None=None):
  if not isinstance(read_only,bool) or not isinstance(can_publish,bool): raise ValueError('Expected boolean permissions')
  if expires is not None and not 0<float(expires)<253402300800: raise ValueError('Invalid expiry')
@@ -39,6 +43,8 @@ def tokens_create(label,user=''):
   c.execute('BEGIN IMMEDIATE')
   c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(id,label,_hash_token(token),time.time())); _new_key(c,id)   # the owner's starting permissions (Access settings)
   _key_for_person(c,id,user)
+ from hubstore.notify_events import alert_key_new   # here, not at the top: notify_events comes later (store.py MODULES)
+ alert_key_new(id,'made')   # hub 1.49.0: the keys alert, once the key exists
  return dict(id=id,token=token,label=label,**(dict(user=user) if user else {}))
 def tokens_revoke(id):
  with connect() as c: tokens_revoke_in(c,id)
@@ -48,6 +54,8 @@ def tokens_revoke_in(c,id):
  (hubstore/users.py), since nobody could release them any more."""
  _end_work(c,[id],'its key was revoked')
  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM token_users WHERE token=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running','held')",(id,))
+ c.execute('DELETE FROM key_rotations WHERE old=? OR new=?',(id,id))   # 1.51.0: key hygiene's rows for this key (hubstore/key_life.py)
+ for table in ('key_net_limits','key_use','key_life'): c.execute(f'DELETE FROM {table} WHERE key=?',(id,))
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
@@ -59,8 +67,12 @@ def token_auth(token,fingerprint=''):
   r=c.execute('SELECT id,fingerprint,last_seen,created FROM tokens WHERE hash=? AND (expires IS NULL OR expires>?)',(_hash_token(token),now)).fetchone()
   if not r: return None,401,'Authentication required'
   if _paused(_policy(c),r,now): return None,401,'This key is paused because it was not used for a while: wake it in the portal (Connections)'
+  late=_life_refusal(c,r,now)   # 1.51.0: past the longest life the owner set (Settings, Security, Key hygiene)
+  if late: return None,401,late
   away=_key_turned_away(c,r['id'])   # another person's key: only on a multi-user hub, and only while they are enabled (hubstore/users.py)
   if away: return None,403,away
+  stopped=_guardrail_away(c,r['id'])   # 1.42.0: the stop switch's pause, or this key paused by the owner (hubstore/guardrails.py)
+  if stopped: return None,403,stopped
   if r['id'].startswith('oc_'): pass  # OAuth connector (Claude Duet and similar): a cloud service with no computer to fingerprint; the Guard limits it to /mcp
   elif r['fingerprint']:
    if not secrets.compare_digest(fingerprint,r['fingerprint']): return None,403,'Device fingerprint mismatch: this key belongs to another computer'

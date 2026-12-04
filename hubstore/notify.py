@@ -2,32 +2,74 @@
 (Settings > Alerts and notifications), so a downloaded hub sends nothing to anyone until its own owner sets it up, and nothing here is tied to
 one person's computers or accounts. A destination is a browser push subscription (a phone or computer, reached through its browser's own push
 service, with this hub's own sender key) or a Discord or Slack webhook. Messages carry names and states only (a project, a computer, an
-agent), never a prompt, a reply, a file or a key. hubstore/notify_send.py sends them; hubstore/notify_events.py words them."""
+agent), never a prompt, a reply, a file or a key. hubstore/notify_send.py sends them; hubstore/notify_events.py words them.
+Hub 1.49.0: a Microsoft Teams channel (a Workflows webhook), security events (keys, networks, mode, people) and, on a multi-user hub,
+each person's own destinations (notify_person_targets, their page; hubstore/notify_people.py), as far as the owner's people setting allows."""
 import hashlib, json, re, secrets, time
 from urllib.parse import urlsplit
 from hubstore.db import connect
+from hubstore.teamwork import hub_mode
 from hubstore.webpush import vapid_new, wp_unb64
 
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
  'deploys':'A deploy failed on a home computer','alerts':'A hub alert appears or clears (low disk, a failed backup, a silent home computer)',
- 'lock_refused':'A save was refused because of a lock','lock_broken':'A lock was broken'}
-NT_OPT_IN=('lock_refused','lock_broken')   # teamwork locks (hubstore/locks.py): only for a destination that ticks them, never by default
-NT_MAX=30; NT_NAME_MAX=60; NT_URL_MAX=2000
+ 'lock_refused':'A save was refused because of a lock','lock_broken':'A lock was broken',
+ 'approvals':'Something new waits for your yes: a deploy, a removal, a skill version or a hub-wide memory change (Settings, Approvals)',
+ 'removal_asked':'An agent asked to remove files or restore a revision in a project that needs your yes',
+ 'secrets':'A possible secret was found in a save, memory, post or handoff',
+ 'admins':'A hub admin role changed, an admin can no longer sign in, or the break-glass account was used or tried (always on)',
+ 'people':'A person was added or offboarded, your identity provider added, turned off or brought back a person, or a group\'s projects changed',   # hub 1.46.0
+ 'updates':'A hub update is ready, needs your answer, installed or failed (Settings, Updates)',   # hub 1.48.0
+ 'keys':'A new key was made (a computer signed in, an app connected, a key made by hand), a key is due for replacement, or every key of someone was revoked',   # hub 1.49.0 (security)
+ 'networks':'A key was used from a network it had not used before',   # hub 1.49.0 (security, hubstore/key_networks.py)
+ 'mode':'The hub switched between one person and several people',   # hub 1.49.0 (security)
+ 'budgets':'A monthly budget is close to or past its limit (Status, Usage and cost)',   # hub 1.54.0 (hubstore/usage_cost.py)
+ 'storage':'A project, a person or the hub is close to or past its storage quota',   # hub 1.54.0
+ 'data':'A legal hold was placed or ended, the retention times changed, or a project\'s or person\'s data was exported or deleted (Settings, Data)'}   # hub 1.55.0 (hubstore/data_rules.py)
+NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
+# Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
+NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
+ 'deploys':'A deploy failed in a project you work in','approvals':'Something new waits for your yes in a project you maintain (a hub maintainer: also skill versions and hub-wide memory changes)',
+ 'keys':'A new key of yours was made (a computer, an app or a key you made), or one of your keys is due for replacement','networks':'One of your keys was used from a network it had not used before',
+ 'budgets':'Your monthly budget, or one of your keys\' budgets, is close to or past its limit','storage':'Your storage is close to or past its quota'}   # hub 1.54.0
+NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
+NT_OPT_IN=('lock_refused','lock_broken','secrets')   # teamwork locks (hubstore/locks.py) and secret checks (secret_checks.py): only for a destination that ticks them
+NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
+NT_MAX=30; NT_PERSON_MAX=10; NT_NAME_MAX=60; NT_URL_MAX=2000
 # Browser push services (Chrome and most others, Firefox, Edge, Safari): a subscription must point at one, never at any other address.
 NT_PUSH_HOSTS=('fcm.googleapis.com','android.googleapis.com','push.services.mozilla.com','notify.windows.com','push.apple.com')
-NT_HOOKS={'discord':(('discord.com','discordapp.com','ptb.discord.com','canary.discord.com'),'/api/webhooks/'),'slack':(('hooks.slack.com',),'/services/')}
+NT_HOOKS={'discord':(('discord.com','discordapp.com','ptb.discord.com','canary.discord.com'),'/api/webhooks/'),'slack':(('hooks.slack.com',),'/services/'),
+ # Hub 1.49.0: a Teams channel's Workflows webhook ("Send webhook alerts to a channel"), on a Logic Apps or Power Platform host of Microsoft's.
+ # The old Office 365 connector webhooks (webhook.office.com) were retired, so they are not offered.
+ 'teams':(('logic.azure.com','environment.api.powerplatform.com'),('/workflows/','/powerautomate/'))}
+NT_HOOK_SUBDOMAINS=('teams',)   # its address is on a region's or a tenant's own subdomain
+NT_KIND_NAMES={'discord':'Discord','slack':'Slack','teams':'Teams'}
 NT_CONTACT_RE=re.compile(r'mailto:[^\s@<>"]+@[^\s@<>"]+|https://[^\s<>"]+')
 with connect() as c:
  c.execute('''CREATE TABLE IF NOT EXISTS notify_targets(id TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,endpoint TEXT UNIQUE NOT NULL,
   keys TEXT NOT NULL DEFAULT '{}',events TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created REAL NOT NULL,last_ok REAL,
   last_error TEXT NOT NULL DEFAULT '',failures INTEGER NOT NULL DEFAULT 0)''')
+ # Hub 1.49.0: a person's own destinations, apart from the owner's, so an older hub that is brought back simply ignores them.
+ c.execute('''CREATE TABLE IF NOT EXISTS notify_person_targets(id TEXT PRIMARY KEY,user TEXT NOT NULL,kind TEXT NOT NULL,name TEXT NOT NULL,endpoint TEXT UNIQUE NOT NULL,
+  keys TEXT NOT NULL DEFAULT '{}',events TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created REAL NOT NULL,last_ok REAL,
+  last_error TEXT NOT NULL DEFAULT '',failures INTEGER NOT NULL DEFAULT 0)''')
+ c.execute('CREATE INDEX IF NOT EXISTS notify_person_targets_user ON notify_person_targets(user)')
+ if not c.execute("SELECT 1 FROM meta WHERE key='notify_security'").fetchone():   # once: the security events reach every destination made before them
+  c.execute('BEGIN IMMEDIATE')
+  if not c.execute("SELECT 1 FROM meta WHERE key='notify_security'").fetchone():
+   for r in c.execute('SELECT id,events FROM notify_targets').fetchall():
+    try: had=json.loads(r['events'])
+    except ValueError: continue
+    c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+[e for e in NT_SECURITY if e not in had]),r['id']))
+   c.execute("INSERT INTO meta(key,value) VALUES('notify_security',?)",(json.dumps(list(NT_SECURITY)),))
 
 def _nt_conf(c):
  r=c.execute("SELECT value FROM meta WHERE key='notify'").fetchone()
  try: conf=json.loads(r['value']) if r else {}
  except ValueError: conf={}
- contact=conf.get('contact') if isinstance(conf,dict) else ''
- return {'enabled':isinstance(conf,dict) and conf.get('enabled') is True,'contact':contact if isinstance(contact,str) else ''}
+ if not isinstance(conf,dict): conf={}
+ contact=conf.get('contact'); people=conf.get('people')
+ return {'enabled':conf.get('enabled') is True,'contact':contact if isinstance(contact,str) else '','people':people if people in NT_PEOPLE else 'push'}
 def _nt_vapid(c):
  """This hub's own push sender key, made the first time it is needed (the first writer wins); browsers subscribe with its public half."""
  r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
@@ -36,13 +78,14 @@ def _nt_vapid(c):
   c.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('notify_vapid',?)",(json.dumps({'secret':secret,'public':public}),))
   r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
  return json.loads(r['value'])
-def _nt_events(events):
- if events is None or events=='': return [e for e in NT_EVENTS if e not in NT_OPT_IN]
+def _nt_events(events,person=False):
+ known=NT_PERSON_EVENTS if person else NT_EVENTS
+ if events is None or events=='': return [e for e in known if e not in NT_OPT_IN]
  if isinstance(events,str): events=[e.strip() for e in events.split(',') if e.strip()]
- if not isinstance(events,list) or not all(isinstance(e,str) for e in events): raise ValueError('events must be a list of: '+', '.join(NT_EVENTS))
- bad=[e for e in events if e not in NT_EVENTS]
- if bad: raise ValueError(f'Unknown event {bad[0]!r}: choose from '+', '.join(NT_EVENTS))
- return [e for e in NT_EVENTS if e in events]
+ if not isinstance(events,list) or not all(isinstance(e,str) for e in events): raise ValueError('events must be a list of: '+', '.join(known))
+ bad=[e for e in events if e not in known]
+ if bad: raise ValueError(f'Unknown event {bad[0]!r}: choose from '+', '.join(known))
+ return [e for e in known if e in events]
 def _nt_name(name,default):
  if not isinstance(name,str): raise ValueError('name must be text')
  return ' '.join(name.split())[:NT_NAME_MAX] or default
@@ -54,73 +97,70 @@ def _nt_url(url,hosts,path,what,subdomains=False):
  except ValueError: port=-1
  host=(p.hostname or '').lower()
  known=host in hosts or (subdomains and any(host.endswith('.'+h) for h in hosts))
- if not url or len(url)>NT_URL_MAX or any(ch.isspace() or ord(ch)<32 for ch in url) or p.scheme!='https' or p.username or p.password or port not in (None,443) or not known or not p.path.startswith(path):
+ if not url or len(url)>NT_URL_MAX or any(ch.isspace() or ord(ch)<32 for ch in url) or p.scheme!='https' or p.username or p.password or port not in (None,443) or not known or not p.path.startswith(path):   # path: one prefix or a tuple of them
   raise ValueError(f'{what}: the address must be https on '+' or '.join(hosts))
  return url
 def _nt_where(kind,endpoint):
  host=urlsplit(endpoint).hostname or ''
  return host if kind=='push' else host+'/…'+endpoint[-4:]   # a webhook address works like a password: show only its end
 def _nt_view(r):
- return dict(id=r['id'],kind=r['kind'],name=r['name'],where=_nt_where(r['kind'],r['endpoint']),events=json.loads(r['events']),enabled=bool(r['enabled']),
+ return dict(id=r['id'],**({'user':r['user']} if 'user' in r.keys() else {}),kind=r['kind'],name=r['name'],where=_nt_where(r['kind'],r['endpoint']),events=json.loads(r['events']),enabled=bool(r['enabled']),
   created=r['created'],last_ok=r['last_ok'],last_error=r['last_error'],failures=r['failures'],
   fingerprint=hashlib.sha256(r['endpoint'].encode()).hexdigest()[:16] if r['kind']=='push' else '')
-_NT_WANT=[0.0,frozenset()]   # [until, the events some destination wants]
+_NT_WANT=[0.0,frozenset(),frozenset()]   # [until, the events some destination of the owner's wants, the events some person's destination wants]
 def _nt_forget(): _NT_WANT[0]=0.0
-def notify_wanted(event):
- """Whether any destination wants this event now (alerts on, the destination on and choosing it). Cached for 30 seconds; a settings
- change made in this process takes effect at once."""
+def _nt_people_on(c,conf):
+ """Whether people's own destinations get anything now: alerts on, a multi-user hub and the owner's people setting not off. Which kinds:
+ 'push' (phones and computers) or 'all'."""
+ return conf['people'] if conf['enabled'] and conf['people']!='off' and hub_mode(c)=='multi' else ''
+def _nt_person_rows(c,people_on,where='',args=()):
+ """The person destinations that may get alerts now: theirs, on, of people who are on the hub and not disabled, of the kinds allowed."""
+ if not people_on: return []
+ return c.execute('SELECT t.* FROM notify_person_targets t JOIN users u ON u.id=t.user WHERE t.enabled=1 AND u.disabled IS NULL'+
+  (" AND t.kind='push'" if people_on=='push' else '')+where+' ORDER BY t.created',args).fetchall()
+def _nt_wants():
  now=time.monotonic()
  if now>=_NT_WANT[0]:
-  wanted=set()
+  owner,person=set(),set()
   try:
    with connect() as c:
-    if _nt_conf(c)['enabled']:
-     for r in c.execute('SELECT events FROM notify_targets WHERE enabled=1'): wanted.update(json.loads(r['events']))
-  except Exception: wanted=set()
-  _NT_WANT[:]=[now+30,frozenset(wanted)]
- return event in _NT_WANT[1]
-def _nt_add(kind,name,endpoint,keys,events):
+    conf=_nt_conf(c)
+    if conf['enabled']:
+     for r in c.execute('SELECT events FROM notify_targets WHERE enabled=1'): owner.update(json.loads(r['events'])); owner.update(NT_ALWAYS)
+     for r in _nt_person_rows(c,_nt_people_on(c,conf)): person.update(json.loads(r['events']))
+  except Exception: owner,person=set(),set()
+  _NT_WANT[:]=[now+30,frozenset(owner),frozenset(person)]
+ return _NT_WANT
+def notify_wanted(event):
+ """Whether any destination wants this event now (alerts on, the destination on and choosing it): the owner's, or a person's own. Cached
+ for 30 seconds; a settings change made in this process takes effect at once."""
+ want=_nt_wants()
+ return event in want[1] or event in want[2]
+def notify_wanted_people(event):
+ """Whether some person's own destination wants this event now (hub 1.49.0): only then is it worth working out whom an alert is about."""
+ return event in _nt_wants()[2]
+def _nt_add(kind,name,endpoint,keys,events,user=''):
+ """Add a destination, or update the one with this address. user: a person's own (notify_person_targets, hub 1.49.0); '' the owner's."""
+ table='notify_person_targets' if user else 'notify_targets'
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  r=c.execute('SELECT id FROM notify_targets WHERE endpoint=?',(endpoint,)).fetchone()
-  if r:   # the same phone, browser or webhook again: update it and turn it back on
+  r=c.execute(f'SELECT id FROM {table} WHERE endpoint=?',(endpoint,)).fetchone()
+  if r:   # the same phone, browser or webhook again: update it and turn it back on (a shared browser now alerts whoever subscribed it last)
    tid=r['id']
-   c.execute("UPDATE notify_targets SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid))
+   c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid))
+   if user: c.execute('UPDATE notify_person_targets SET user=? WHERE id=?',(user,tid))
   else:
-   if c.execute('SELECT COUNT(*) FROM notify_targets').fetchone()[0]>=NT_MAX: raise ValueError(f'At most {NT_MAX} alert destinations: remove one first')
-   tid='nt_'+secrets.token_hex(6)
-   c.execute('INSERT INTO notify_targets(id,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?)',(tid,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
-  r=c.execute('SELECT * FROM notify_targets WHERE id=?',(tid,)).fetchone()
+   most=NT_PERSON_MAX if user else NT_MAX
+   if (c.execute('SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)) if user else c.execute('SELECT COUNT(*) FROM notify_targets')).fetchone()[0]>=most:
+    raise ValueError(f'At most {most} alert destinations: remove one first')
+   tid=('np_' if user else 'nt_')+secrets.token_hex(6)
+   if user: c.execute('INSERT INTO notify_person_targets(id,user,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?,?)',(tid,user,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
+   else: c.execute('INSERT INTO notify_targets(id,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?)',(tid,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
+  r=c.execute(f'SELECT * FROM {table} WHERE id=?',(tid,)).fetchone()
  _nt_forget()
  return _nt_view(r)
-
-def notify_settings():
- """Admin (portal): the alert settings: whether alerts are on, the contact address push services may use, the events there are, this hub's
- public push key (a browser subscribes with it) and every destination (a phone or computer, or a Discord or Slack channel) with where it goes
- (masked), its events and how its last send went."""
- with connect() as c:
-  conf=_nt_conf(c); key=_nt_vapid(c)
-  rows=c.execute('SELECT * FROM notify_targets ORDER BY created').fetchall()
- return dict(enabled=conf['enabled'],contact=conf['contact'],events=[{'id':k,'label':v} for k,v in NT_EVENTS.items()],push_key=key['public'],
-  targets=[_nt_view(r) for r in rows])
-def notify_configure(enabled=None,contact=None):
- """Admin (portal): turn alerts on or off (off: nothing goes to any destination) and set the contact address push services may use to reach
- this hub's owner about its messages: mailto:you@example.com or an https page (empty: the hub's own address)."""
- if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')
- if contact is not None:
-  if not isinstance(contact,str): raise ValueError('contact must be text')
-  contact=contact.strip()
-  if contact and (len(contact)>200 or not NT_CONTACT_RE.fullmatch(contact)): raise ValueError('contact must be mailto:you@example.com or an https address')
- with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); conf=_nt_conf(c)
-  if enabled is not None: conf['enabled']=enabled
-  if contact is not None: conf['contact']=contact
-  c.execute("INSERT INTO meta(key,value) VALUES('notify',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(conf),))
- _nt_forget()
- return notify_settings()
-def notify_push_add(subscription,name='',events=None):
- """Admin (portal): make this phone or computer an alert destination. subscription: what its browser's push subscription gives (endpoint, and
- keys p256dh and auth). The same subscription again updates its name and events. events: any of handoffs, asking, deploys, alerts (all by default)."""
+def _nt_push_endpoint(subscription):
+ """A browser push subscription, checked: (endpoint, keys)."""
  if not isinstance(subscription,dict): raise ValueError('subscription must be the browser push subscription')
  endpoint=_nt_url(subscription.get('endpoint'),NT_PUSH_HOSTS,'/','Push subscription',subdomains=True)
  keys=subscription.get('keys') if isinstance(subscription.get('keys'),dict) else {}
@@ -129,13 +169,54 @@ def notify_push_add(subscription,name='',events=None):
  except (ValueError,TypeError): point=secret=b''
  if not (isinstance(p256dh,str) and isinstance(auth,str) and len(point)==65 and point[:1]==b'\x04' and len(secret)==16):
   raise ValueError('That is not a browser push subscription (its keys are wrong)')
- return _nt_add('push',_nt_name(name,'This device'),endpoint,{'p256dh':p256dh,'auth':auth},_nt_events(events))
-def notify_webhook_add(kind,url,name='',events=None):
- """Admin (portal): send alerts to a Discord or Slack channel through a webhook address made there (kind: discord or slack). The address works
- like a password for posting in that channel, so the hub shows only its last four characters after this."""
- if kind not in NT_HOOKS: raise ValueError('kind must be discord or slack')
+ return endpoint,{'p256dh':p256dh,'auth':auth}
+def _nt_hook_url(kind,url):
+ """A chat webhook's address, checked for its app (discord, slack or teams)."""
+ if kind not in NT_HOOKS: raise ValueError('kind must be '+', '.join(list(NT_HOOKS)[:-1])+' or '+list(NT_HOOKS)[-1])
  hosts,path=NT_HOOKS[kind]
- return _nt_add(kind,_nt_name(name,kind.capitalize()),_nt_url(url,hosts,path,kind.capitalize()+' webhook'),{},_nt_events(events))
+ return _nt_url(url,hosts,path,NT_KIND_NAMES[kind]+' webhook',subdomains=kind in NT_HOOK_SUBDOMAINS)
+
+def notify_settings():
+ """Admin (portal): the alert settings: whether alerts are on, the contact address push services may use, the events there are, this hub's
+ public push key (a browser subscribes with it) and every destination (a phone or computer, or a Discord, Slack or Teams channel) with where
+ it goes (masked), its events and how its last send went. Hub 1.49.0: people (what people's own alerts may reach: off, push or all), mode
+ (single or multi; people's own alerts are for a multi-user hub) and how many destinations people have made on their own pages."""
+ with connect() as c:
+  conf=_nt_conf(c); key=_nt_vapid(c); mode=hub_mode(c)
+  rows=c.execute('SELECT * FROM notify_targets ORDER BY created').fetchall()
+  theirs=c.execute('SELECT COUNT(*),COUNT(DISTINCT user) FROM notify_person_targets').fetchone()
+ return dict(enabled=conf['enabled'],contact=conf['contact'],events=[{'id':k,'label':v,**({'always':True} if k in NT_ALWAYS else {}),**({'security':True} if k in NT_SECURITY else {})} for k,v in NT_EVENTS.items()],
+  push_key=key['public'],targets=[_nt_view(r) for r in rows],kinds=NT_KIND_NAMES,people=conf['people'],mode=mode,people_targets=dict(count=theirs[0],people=theirs[1]))
+def notify_configure(enabled=None,contact=None,people=None):
+ """Admin (portal): turn alerts on or off (off: nothing goes to any destination, people's included) and set the contact address push services
+ may use to reach this hub's owner about its messages: mailto:you@example.com or an https page (empty: the hub's own address). people (hub
+ 1.49.0, a multi-user hub): what people's own alerts, set on their own pages, may reach: off, push (their phones and computers, the default)
+ or all (also their own Discord, Slack or Teams channels)."""
+ if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')
+ if people is not None and people not in NT_PEOPLE: raise ValueError('people must be off, push or all')
+ if contact is not None:
+  if not isinstance(contact,str): raise ValueError('contact must be text')
+  contact=contact.strip()
+  if contact and (len(contact)>200 or not NT_CONTACT_RE.fullmatch(contact)): raise ValueError('contact must be mailto:you@example.com or an https address')
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); conf=_nt_conf(c)
+  if enabled is not None: conf['enabled']=enabled
+  if contact is not None: conf['contact']=contact
+  if people is not None: conf['people']=people
+  c.execute("INSERT INTO meta(key,value) VALUES('notify',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(conf),))
+ _nt_forget()
+ return notify_settings()
+def notify_push_add(subscription,name='',events=None):
+ """Admin (portal): make this phone or computer an alert destination. subscription: what its browser's push subscription gives (endpoint, and
+ keys p256dh and auth). The same subscription again updates its name and events. events: any of the events (all but the opt-in ones by default)."""
+ endpoint,keys=_nt_push_endpoint(subscription)
+ return _nt_add('push',_nt_name(name,'This device'),endpoint,keys,_nt_events(events))
+def notify_webhook_add(kind,url,name='',events=None):
+ """Admin (portal): send alerts to a Discord, Slack or Teams channel through a webhook address made there (kind: discord, slack or teams; for
+ Teams, the channel's Workflows webhook). The address works like a password for posting in that channel, so the hub shows only its last four
+ characters after this."""
+ url=_nt_hook_url(kind,url)
+ return _nt_add(kind,_nt_name(name,NT_KIND_NAMES[kind]),url,{},_nt_events(events))
 def notify_target_set(id,name=None,events=None,enabled=None):
  """Admin (portal): rename an alert destination, choose its events, or pause it (enabled false) and turn it back on (which clears its failures)."""
  if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')

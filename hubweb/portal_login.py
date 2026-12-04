@@ -13,7 +13,10 @@ PROXY_HEADERS=(b'x-forwarded-for',b'x-real-ip',b'forwarded')
 # Operations that admit a new client or change how the operator signs in: portal sessions need a fresh sign-in for these.
 STEPUP=frozenset({'tokens_create','device_code_approve','device_unbind','create_device_bundle','login_password_set','login_totp_begin','login_totp_confirm','login_totp_remove',
  'login_passkey_options','login_passkey_add','login_passkey_remove','login_portal_set','connector_window_open',
- 'access_settings_set','deploy_approve','offsite_set','offsite_key','notify_push_add','notify_webhook_add'})   # who may read, change and deploy; letting new code run on a computer; where copies of the whole hub go, and the key that opens them; a new place alerts go
+ 'access_settings_set','deploy_approve','approval_approve','approval_rule_set','offsite_set','offsite_key','notify_push_add','notify_webhook_add',
+ 'sso_provider_set','sso_invite','admin_role_set','break_glass_seal','break_glass_unseal','scim_token_create','scim_settings_set','sso_owner_link_begin','sso_owner_unlink','updates_settings_set','update_choose','key_hygiene_set','key_rotate','key_nets_set',
+ 'data_retention_set','legal_hold_end','legal_hold_copies_clear','project_export','person_export','project_data_delete','person_data_delete',
+ 'project_restore','person_restore'})   # who may read, change and deploy; letting new code run on a computer; where copies of the whole hub go, and the key that opens them; a new place alerts go; who may sign in with team sign-in (1.44.0); who is a hub admin and the break-glass code (1.45.0); the identity provider's provisioning token and settings (1.46.0); your own provider sign-in (1.47.0); how hub updates install and the answer to an update's conflicts (1.48.0); key lifetimes, replacing a key and where a key may be used from (1.51.0); how long records are kept, ending a legal hold, data leaving the hub as an export and data deleted (1.55.0); a project or person restored from a backup (1.56.0)
 with store.connect() as _c:
  _c.execute('CREATE TABLE IF NOT EXISTS portal_sessions(hash TEXT PRIMARY KEY,created REAL NOT NULL,last_seen REAL NOT NULL,fresh_until REAL NOT NULL)')
 def _h(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -32,16 +35,30 @@ def set_required(on: bool,_session_fresh: bool=False):
 def status(): return dict(portal_login=required(),sessions=_count(),register_window=window_left(),fixed=first_run.enabled())   # fixed: no proxy login, so it cannot be turned off
 def _count():
  with store.connect() as c: return c.execute('SELECT COUNT(*) FROM portal_sessions WHERE last_seen>?',(time.time()-IDLE,)).fetchone()[0]
-def create_session():
- """A new session after a successful sign-in: returns the cookie value. Fresh for five minutes."""
+def create_session(lifetime=None):
+ """A new session after a successful sign-in: returns the cookie value. Fresh for five minutes. lifetime: a shorter session that ends after
+ that many seconds and stays fresh for all of them (the break-glass account, hub 1.45.0: it has no factor yet to confirm it with)."""
  token=secrets.token_urlsafe(32); now=time.time()
+ created=now if not lifetime else now-(ABSOLUTE-min(int(lifetime),ABSOLUTE))   # sessions end ABSOLUTE after `created`
  with store.connect() as c:
   c.execute('DELETE FROM portal_sessions WHERE created<? OR last_seen<?',(now-ABSOLUTE,now-IDLE))
-  c.execute('INSERT INTO portal_sessions VALUES(?,?,?,?)',(_h(token),now,now,now+FRESH))
+  c.execute('INSERT INTO portal_sessions VALUES(?,?,?,?)',(_h(token),created,now,now+(min(int(lifetime),ABSOLUTE) if lifetime else FRESH)))
  return token
 def refresh_session(token):
  """Step-up: an existing session signed in again, so it is fresh for another five minutes."""
  with store.connect() as c: return c.execute('UPDATE portal_sessions SET fresh_until=? WHERE hash=?',(time.time()+FRESH,_h(token or ''))).rowcount==1
+def session_ref(token):
+ """What a provider sign-in keeps to find this session again (hub 1.47.0, hubweb/sso_web.py): the callback comes back from the provider
+ without the strict cookie. Only the hash, as the table keeps."""
+ return _h(token or '')
+def session_ref_valid(ref):
+ """True while the session session_ref named is still signed in."""
+ now=time.time()
+ with store.connect() as c: return bool(c.execute('SELECT 1 FROM portal_sessions WHERE hash=? AND created>=? AND last_seen>=?',(str(ref or ''),now-ABSOLUTE,now-IDLE)).fetchone())
+def refresh_session_ref(ref):
+ """Step-up through your own provider: the session session_ref named is fresh for another five minutes, while it is still signed in."""
+ now=time.time()
+ with store.connect() as c: return c.execute('UPDATE portal_sessions SET fresh_until=? WHERE hash=? AND created>=? AND last_seen>=?',(now+FRESH,str(ref or ''),now-ABSOLUTE,now-IDLE)).rowcount==1
 def session(token):
  """(valid, fresh) for a cookie value; touches last_seen."""
  if not token: return False,False

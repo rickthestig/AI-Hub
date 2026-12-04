@@ -28,3 +28,6 @@
 .ls-key code{font-size:14px;letter-spacing:.04em;user-select:all}
 #totp-form{max-width:16rem;margin-top:var(--s3)}
 #totp-form>label{margin:0 0 var(--s2)}
+/* Your own sign-in provider (hub 1.47.0, a one-person hub) */
+#sso-form h3{margin:var(--s3) 0 var(--s2)}
+#sso-form label.inline{margin:0 0 var(--s2);gap:6px}

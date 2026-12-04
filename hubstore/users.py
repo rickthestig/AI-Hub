@@ -4,12 +4,15 @@ hub mode switch, and the member check that access.authorize adds for other peopl
 The owner is the portal owner and has no row here: every key with no person is the owner's, exactly as on a one-person hub. Other people work
 through keys the owner makes for them (a computer key, an enrollment bundle or an approved device sign-in, each made for a person). A person's
 hub-wide role (maintainer, member or viewer) caps what they may do anywhere; a project member's role (the same three) says what they may do in
-that project; they get the lower of the two. A project with no members is the owner's alone.
+that project; they get the lower of the two. A project with no members is the owner's alone. Groups (hub 1.46.0, hubstore/groups.py) can be
+members of a project too: a person in a group gets the group's role there, and the best of their own membership and their groups' counts.
 
 - viewer: read the project, and its scratchpad unless scratch_read is editors.
 - member: also save, take locks, post to the scratchpad, change project memories and send the project's work to their own computers.
 - maintainer: also manage the project's members (project_member_set) and, when lock_break_by is maintainers, break locks in it. A person whose
-  hub-wide role is maintainer may also create projects (and becomes their maintainer), publish skills and change hub-wide memories.
+  hub-wide role is maintainer may also create projects (and becomes their maintainer), publish skills and change hub-wide memories. Since
+  1.52.0, when the owner turns on skill or memory review (hubstore/review_rules.py), a member's key may also propose a skill version or a
+  hub-wide memory change, which waits for a yes before anyone else gets it.
 
 Only on a multi-user hub: on a one-person hub people's keys do not work at all (tokens.token_auth turns them away), which is how switching back
 turns them off; people and memberships are kept, so switching to multi-user again restores them. A disabled person's keys are turned away too.
@@ -21,14 +24,17 @@ from hubstore.db import connect
 from hubstore.holders import _key_label
 from hubstore.lookups import _key_person, project
 from hubstore.memory import MEMORY_OPS
+from hubstore.review_rules import review_mode
 from hubstore.policy import Forbidden
 from hubstore.save_hooks import Refused, register_check
 from hubstore.teamwork import HUB_MODES, _teamwork_saved, _teamwork_values, hub_mode
 
 PERSON_ROLES=('maintainer','member','viewer')
 RANK=dict(viewer=1,member=2,maintainer=3)
+ADMIN_ROLES=('owner','security','people','auditor')   # hub admins on a multi-user hub (hub 1.45.0, hubstore/admins.py); here so sso.py's rules can name them
 NAME_MAX=80; NOTE_MAX=300; MAX_PEOPLE=500
 HUB_WIDE=('create_project','skill_publish')   # plus hub-wide memory changes: hub-wide role maintainer
+REVIEWED=dict(skill_publish='skills',memory_save='memories',memory_delete='memories')   # what a member may propose for review (1.52.0)
 MANAGE=('project_member_set','lock_break')     # a project maintainer's ops
 _NEEDS=dict(viewer='reading it',member='changing it, taking locks or posting to its scratchpad',maintainer='managing its members and breaking its locks')
 
@@ -55,12 +61,27 @@ def _person(c,key):
  r=c.execute('SELECT * FROM users WHERE id=?',(user,)).fetchone()
  return dict(r) if r else dict(id=user,name='A removed person',role='viewer',disabled=1,created=0,note='')
 def _lower(a,b): return a if RANK.get(a,0)<=RANK.get(b,0) else b
+def _higher(a,b): return a if RANK.get(a,0)>=RANK.get(b,0) else b
+# A person's membership role in a project: their own (project_members) or the best a group of theirs gives it (group_projects, hub 1.46.0).
+_ROLES_SQL=('SELECT project,role,\'\' AS grp FROM project_members WHERE user=?{p} UNION ALL SELECT gp.project,gp.role,gp.grp FROM group_projects gp '
+ 'JOIN group_members gm ON gm.grp=gp.grp WHERE gm.user=?{q}')
+def _member_role(c,user_id,project_id):
+ """The best role a person's own membership or any of their groups gives them in a project ('' when neither does)."""
+ best=''
+ for r in c.execute(_ROLES_SQL.format(p=' AND project=?',q=' AND gp.project=?'),(user_id,project_id,user_id,project_id)): best=_higher(r['role'],best)
+ return best
+def _member_roles(c,user_id):
+ """{project: best membership role} for a person, from their own memberships and their groups'."""
+ out={}
+ for r in c.execute(_ROLES_SQL.format(p='',q=''),(user_id,user_id)): out[r['project']]=_higher(r['role'],out.get(r['project'],''))
+ return out
 def _effective(c,person,project_id):
- """A person's role in a project: the lower of their hub-wide role and their membership's ('' when they are not a member)."""
- r=c.execute('SELECT role FROM project_members WHERE project=? AND user=?',(project_id,person['id'])).fetchone()
- return _lower(r[0],person['role']) if r else ''
+ """A person's role in a project: the lower of their hub-wide role and their membership's ('' when they are not a member). Their membership's
+ is the best of their own and their groups' (hub 1.46.0)."""
+ r=_member_role(c,person['id'],project_id)
+ return _lower(r,person['role']) if r else ''
 def _projects_of(c,person,least='viewer'):
- return {r['project'] for r in c.execute('SELECT project,role FROM project_members WHERE user=?',(person['id'],)) if RANK.get(_lower(r['role'],person['role']),0)>=RANK[least]}
+ return {p for p,role in _member_roles(c,person['id']).items() if RANK.get(_lower(role,person['role']),0)>=RANK[least]}
 
 # ---- the gate: tokens.token_auth, access.authorize and access.scoped call these ----
 def _key_turned_away(c,key):
@@ -97,14 +118,21 @@ def _person_gate(c,key,op,args,reads):
  if person['disabled']: raise Forbidden(f'{who} is disabled on this hub')
  args=args if isinstance(args,dict) else {}
  if op in HUB_WIDE or (op in MEMORY_OPS and args.get('hub_wide')):
-  if person['role']!='maintainer': raise Forbidden(f"{who} is a {person['role']} on this hub: only the owner and maintainers create projects, publish skills and change hub-wide memories")
-  return
+  if person['role']=='maintainer': return
+  review=REVIEWED.get(op)   # hub 1.52.0: with a review rule on, a member proposes and the change waits for a yes (hubstore/review_rules.py)
+  if review and person['role']=='member' and review_mode(c,review)!='off': return
+  raise Forbidden(f"{who} is a {person['role']} on this hub: only the owner and maintainers create projects, publish skills and change hub-wide memories"
+                  +(' (members may propose skills and hub-wide memories when the owner turns on review, Settings, Approvals)' if review and person['role']=='member' else ''))
  pid=_project_of(c,op,args)
  if not pid: return
  role=_effective(c,person,pid)
  if not role: raise Forbidden(f"{who} is not a member of that project: the owner or one of its maintainers can add them")
  need='maintainer' if op in MANAGE else 'viewer' if op in reads or op=='project_members' else 'member'
- if RANK[role]<RANK[need]: raise Forbidden(f"{who} is a {role} in that project, which does not allow {_NEEDS[need]}")
+ if RANK[role]<RANK[need]:
+  given=_member_role(c,person['id'],pid)   # 1.58.0: say when the hub-wide role is what holds them back (the two-person trial met this)
+  capped=(f" (the project makes them a {given}, but their hub-wide role, {person['role']}, caps it: the owner can change that in Settings, People)"
+          if given and RANK.get(given,0)>RANK[role] else '')
+  raise Forbidden(f"{who} is a {role} in that project, which does not allow {_NEEDS[need]}"+capped)
  if op in ('scratchpad_read','check_interference') and role=='viewer' and _teamwork_values(c).get('scratch_read')=='editors':
   raise Forbidden('On this hub only members who can change a project read its scratchpad (Settings, Teamwork)')
 def _person_scoped(c,key,op,result):
@@ -143,11 +171,23 @@ def _end_work(c,keys,why,project_id=''):
 def _keys_of(c,user_id):
  return [dict(id=r['id'],label=r['label'],last_seen=r['last_seen'],read_only=bool(r['read_only'])) for r in
   c.execute('SELECT t.id,t.label,t.last_seen,t.read_only FROM tokens t JOIN token_users u ON u.token=t.id WHERE u.user=? ORDER BY t.label',(user_id,))]
+def _person_projects_view(c,user_id,hub_role):
+ """A person's projects for the portal: the role they really get (effective), their membership's role (role: the best of their own and their
+ groups'), their own (direct, '' when only a group gives it) and the groups that give it (via, names)."""
+ own={m['project']:m['role'] for m in c.execute('SELECT project,role FROM project_members WHERE user=?',(user_id,))}
+ via={}
+ for g in c.execute('SELECT gp.project,g.name FROM group_projects gp JOIN group_members gm ON gm.grp=gp.grp JOIN hub_groups g ON g.id=gp.grp WHERE gm.user=? ORDER BY g.name COLLATE NOCASE',(user_id,)):
+  via.setdefault(g['project'],[]).append(g['name'])
+ names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects')}
+ rows=[dict(project=p,name=names.get(p) or p,role=role,effective=_lower(role,hub_role),direct=own.get(p,''),via=via.get(p,[])) for p,role in _member_roles(c,user_id).items()]
+ return sorted(rows,key=lambda m:(m['name'] or '').lower())
 def _view(c,r):
  r=dict(r)
+ groups=[dict(id=g['id'],name=g['name'],source=g['source']) for g in c.execute('SELECT g.id,g.name,g.source FROM group_members m JOIN hub_groups g ON g.id=m.grp WHERE m.user=? ORDER BY g.name COLLATE NOCASE',(r['id'],))]
+ off=c.execute('SELECT at,by FROM person_offboards WHERE user=? ORDER BY at DESC LIMIT 1',(r['id'],)).fetchone() if r['disabled'] else None
+ scim=c.execute('SELECT 1 FROM scim_users WHERE user=?',(r['id'],)).fetchone()
  return dict(id=r['id'],name=r['name'],role=r['role'],disabled=bool(r['disabled']),created=r['created'],note=r['note'],keys=_keys_of(c,r['id']),
-  projects=[dict(project=m['project'],name=m['name'] or m['project'],role=m['role'],effective=_lower(m['role'],r['role'])) for m in
-   c.execute('SELECT m.project,m.role,p.name FROM project_members m LEFT JOIN projects p ON p.id=m.project WHERE m.user=? ORDER BY p.name',(r['id'],))])
+  projects=_person_projects_view(c,r['id'],r['role']),groups=groups,provisioned=bool(scim),**({'offboarded':dict(at=off['at'],by=off['by'])} if off else {}))
 def people_list():
  """Admin (portal): the hub mode and every other person on the hub (the owner is not listed), each with their role, whether they are disabled,
  their keys and their projects (role there, and the role they really get: the lower of the two)."""
@@ -164,7 +204,10 @@ def person_add(name: str,role: str='member',note: str=''):
   if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=MAX_PEOPLE: raise ValueError(f'A hub holds up to {MAX_PEOPLE} people')
   id='u_'+secrets.token_hex(6)
   c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(id,name,role,time.time(),' '.join(note.split())[:NOTE_MAX]))
-  return _view(c,_row(c,id))
+  out=_view(c,_row(c,id))
+ from hubstore.notify_events import alert_person_new   # here, not at the top: notify_events comes later (store.py MODULES) and imports this module
+ alert_person_new(name,role,'in Settings, People')   # hub 1.49.0: the people alert
+ return out
 def person_set(id: str,name: str | None=None,role: str | None=None,disabled: bool | None=None,note: str | None=None):
  """Admin (portal): rename a person, change their hub-wide role, disable them (their keys stop working at once; their memberships stay) or
  enable them again, or change the note. Arguments left out keep their value. Disabling a person or making them a hub-wide viewer ends their
@@ -198,7 +241,7 @@ def hub_mode_set(mode: str,confirm: bool=False):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); was=hub_mode(c); off=_turned_off(c) if mode=='single' else []
   if mode=='single' and was=='multi' and off and not confirm:
-   return dict(mode=was,changed=False,turned_off=off,confirm=f"{len(off)} key{'s' if len(off)!=1 else ''} of other people stop working on a one-person hub, and their locks and open intents end: switch again with confirm=true")
+   return dict(mode=was,changed=False,turned_off=off,confirm=f"{len(off)} key{'s' if len(off)!=1 else ''} of other people {'stop' if len(off)!=1 else 'stops'} working on a one-person hub, and their locks and open intents end: switch again with confirm=true")
   saved=_teamwork_saved(c)
   if mode=='single': saved.pop('mode',None)
   else: saved['mode']='multi'
@@ -207,20 +250,41 @@ def hub_mode_set(mode: str,confirm: bool=False):
   off=off if was=='multi' and mode=='single' else []
   if off: _end_work(c,[k['id'] for k in off],'the hub was switched to one person, which turned this key off')
   if mode!=was: _audit(c,'hub_mode_set',f"{mode}-user"+(f", {len(off)} key{'s' if len(off)!=1 else ''} of other people turned off" if off else ''),'web')
-  return dict(mode=mode,changed=mode!=was,turned_off=off)
+ if mode!=was:
+  from hubstore.notify import _nt_forget   # here, not at the top (see person_add)
+  from hubstore.notify_events import alert_mode
+  _nt_forget(); alert_mode(mode,len(off))   # hub 1.49.0: people's own alerts start or stop at once, then the mode alert
+ return dict(mode=mode,changed=mode!=was,turned_off=off)
 
 # ---- project members: the portal, and maintainers' keys ----
 def _members(c,project_id):
- return [dict(user=r['user'],name=r['name'] or 'A removed person',role=r['role'],effective=_lower(r['role'],r['urole'] or 'viewer'),disabled=bool(r['disabled']) if r['name'] else True,added=r['added'])
+ """A project's members: everyone its own membership list or one of its groups gives a role, with role (the best of the two), effective (the
+ lower of that and their hub-wide role), direct (their own membership's role, '' when only a group gives it) and via (the groups' names)."""
+ out=[dict(user=r['user'],name=r['name'] or 'A removed person',role=r['role'],effective=_lower(r['role'],r['urole'] or 'viewer'),disabled=bool(r['disabled']) if r['name'] else True,added=r['added'],direct=r['role'],via=[])
   for r in c.execute('SELECT m.user,m.role,m.added,u.name,u.role AS urole,u.disabled FROM project_members m LEFT JOIN users u ON u.id=m.user WHERE m.project=? ORDER BY u.name COLLATE NOCASE',(project_id,))]
+ seen={m['user']:m for m in out}
+ for r in c.execute('SELECT gm.user,gp.role,gp.added,g.name AS gname,u.name,u.role AS urole,u.disabled FROM group_projects gp JOIN hub_groups g ON g.id=gp.grp JOIN group_members gm ON gm.grp=gp.grp '
+                    'JOIN users u ON u.id=gm.user WHERE gp.project=? ORDER BY g.name COLLATE NOCASE',(project_id,)):
+  m=seen.get(r['user'])
+  if m is None:
+   m=seen[r['user']]=dict(user=r['user'],name=r['name'],role=r['role'],effective='',disabled=bool(r['disabled']),added=r['added'],direct='',via=[],urole=r['urole'])
+   out.append(m)
+  m['role']=_higher(r['role'],m['role']); m['via'].append(r['gname'])
+  m['effective']=_lower(m['role'],m.pop('urole',None) or r['urole'] or 'viewer')
+ return sorted(out,key=lambda m:(not m['direct'],m['name'].lower()))
+def _project_groups(c,project_id):
+ return [dict(id=r['id'],name=r['name'],role=r['role'],source=r['source'],members=r['n']) for r in
+  c.execute('SELECT g.id,g.name,g.source,gp.role,(SELECT COUNT(*) FROM group_members m WHERE m.grp=g.id) AS n FROM group_projects gp JOIN hub_groups g ON g.id=gp.grp WHERE gp.project=? ORDER BY g.name COLLATE NOCASE',(project_id,))]
 def project_members(project_id: str,auth: str=''):
  """Who besides the owner may use a project, and with which role (maintainer, member or viewer; `effective` is what they really get, the
- lower of that and their hub-wide role). A project with no members is the owner's alone. `people` lists everyone who could be added. Readable
+ lower of that and their hub-wide role; `direct` their own membership's role and `via` the groups that give one, hub 1.46.0). `groups` lists
+ the groups added to the project with their role. A project with no members and no groups is the owner's alone. `people` lists everyone who could be added. Readable
  by the portal and by the project's members (a person's key sees it when they are a member)."""
  with connect() as c:
   project(c,project_id)
-  out=dict(project=project_id,mode=hub_mode(c),members=_members(c,project_id))
+  out=dict(project=project_id,mode=hub_mode(c),members=_members(c,project_id),groups=_project_groups(c,project_id))
   out['people']=[dict(id=r['id'],name=r['name'],role=r['role']) for r in c.execute('SELECT id,name,role FROM users WHERE disabled IS NULL ORDER BY name COLLATE NOCASE')]
+  if not auth or auth=='web': out['all_groups']=[dict(id=r['id'],name=r['name']) for r in c.execute('SELECT id,name FROM hub_groups ORDER BY name COLLATE NOCASE')]   # the portal's group picker
   return out
 def project_member_set(project_id: str,user: str,role: str='',auth: str=''):
  """Add a person to a project, change their role there (maintainer, member or viewer) or remove them (role ""). The portal may always; on a

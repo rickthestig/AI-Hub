@@ -27,6 +27,10 @@ def make_package(folder, version, revision, files):
     return folder
 
 
+def blob(data):
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
 def zip_folder(folder, archive, top='ai-workspace-hub-test'):
     with zipfile.ZipFile(archive, 'w') as z:
         for path in sorted(Path(folder).rglob('*')):
@@ -86,6 +90,25 @@ class FakeGitHub:
         digest = checksum or hashlib.sha256(archive_bytes).hexdigest()
         self.raw(f'/repos/{repo}/releases/assets/2', f'{digest}  ai-workspace-hub-test.zip\n')
         self.publish_files(tag, folder, repo)
+
+    def publish_tree(self, sha, folder, repo='o/r', prefix=''):
+        """Serve the Git tree of `folder` as GitHub lists commit `sha`."""
+        entries = [{'path': prefix + p.relative_to(folder).as_posix(), 'type': 'blob', 'mode': '100644',
+                    'sha': blob(p.read_bytes())} for p in sorted(Path(folder).rglob('*')) if p.is_file()]
+        self.json(f'/repos/{repo}/git/trees/{sha}?recursive=1', {'sha': sha, 'tree': entries, 'truncated': False})
+
+    def publish_commit(self, sha, folder, tmp, branch='main', repo='o/r'):
+        """The head of `branch` is `sha`, holding `folder`: its files, tree and source archive."""
+        self.json(f'/repos/{repo}', {'default_branch': branch})
+        self.json(f'/repos/{repo}/commits/{branch}', {'sha': sha})
+        self.json(f'/repos/{repo}/commits/{sha}', {'sha': sha})
+        self.publish_files(sha, folder, repo)
+        self.publish_tree(sha, folder, repo)
+        self.redirect(f'/repos/{repo}/zipball/{sha}', f'{self.url}/codeload/{sha}')
+        self.raw(f'/codeload/{sha}', zip_folder(folder, Path(tmp) / f'{sha}.zip', top=f'o-r-{sha[:7]}'))
+
+    def compare(self, base, head, status, repo='o/r'):
+        self.json(f'/repos/{repo}/compare/{base}...{head}', {'status': status})
 
     def requested(self, prefix):
         return [p for p, _ in self.seen if urlsplit(p).path.startswith(prefix)]

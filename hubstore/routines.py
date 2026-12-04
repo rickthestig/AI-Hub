@@ -18,6 +18,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _label
 from hubstore.prompt_handoffs import AUTO_RE, PROMPT_MAX, WAITING, _auto, _target, _target_label, prompt_handoff_create
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
 MAX_ROUTINES=100; NAME_MAX=80; RUNS_KEEP=50; RUN_REPLY=1500
@@ -162,6 +163,7 @@ def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str=''
  if tz and tz.upper()!='UTC':
   zone,_,note=_zone(tz,utc_offset)
   if zone is datetime.timezone.utc or (note and _tzdata()): raise ValueError('Unknown time zone: '+tz)
+ found=secret_gate('handoffs','web',dict(prompt=prompt))   # the owner's own routine: warned only (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   needs=_auto(to)
@@ -179,7 +181,7 @@ def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str=''
    id=secrets.token_hex(6)
    c.execute('INSERT INTO routines(id,name,prompt,target,agent,schedule,tz,utc_offset,enabled,created,updated,next_run) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     (id,name.strip(),prompt,target,agent,canon,tz,utc_offset,int(enabled),now,now,nxt))
-  return _view(c,_get(c,id))
+  return with_secrets(_view(c,_get(c,id)),found)
 def routine_delete(id: str):
  """Admin: delete a routine and its list of runs. Quick tasks it already sent stay in the quick tasks list."""
  with connect() as c:

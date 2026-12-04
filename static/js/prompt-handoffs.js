@@ -30,15 +30,19 @@ function promptPanel(){
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
     const made=await api('prompt_handoff_send',{prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim()});
     text.value='';
-    notice(made.warning||made.note||'Task sent to '+made.to_label+'.');
+    // A warning (an old client, a receiver that is not running) stays until closed: the task waits until that is fixed (hub 1.53.0).
+    if(made.warning)notice('Task sent to '+made.to_label+', but it cannot be taken yet. '+made.warning,true);
+    else notice(made.note||'Task sent to '+made.to_label+'.');
     await promptRefresh();
   });
   const apps=$('apps-panel');   // the classic look has no Apps panel: the end of the Connections view
   if(apps&&apps.closest('.columns'))apps.closest('.columns').after(box);else $('connections-view').append(box);
   return box;
 }
+// A client older than aihub-1.15 cannot take tasks: say so in the Send to list (olderVersion: static/js/connections.js).
+const promptTooOld=c=>!c.client||(typeof olderVersion==='function'&&olderVersion(c.client,'aihub-1.15.0'));
 function promptTargets(computers){
-  const sel=$('prompt-to'),keep=sel.value;
+  const sel=$('prompt-to'),keep=sel.value,old=' · update its client to take tasks';
   sel.replaceChildren(new Option('Any computer or app',''),new Option('Auto: the hub picks (task inbox and routing)','auto'));
   const apps=new Set();
   for(const pc of computers){
@@ -47,8 +51,9 @@ function promptTargets(computers){
       continue;
     }
     const group=document.createElement('optgroup');group.label=pc.name;
-    group.append(new Option(`${pc.name} (whole computer)`,pc.id));
-    for(const c of pc.clients)group.append(new Option('only '+c.label,c.id));
+    const clients=pc.clients.filter(c=>!c.id.startsWith('oc_'));
+    group.append(new Option(`${pc.name} (whole computer)`+(clients.length&&clients.every(promptTooOld)?old:''),pc.id));
+    for(const c of pc.clients)group.append(new Option('only '+c.label+(promptTooOld(c)?old:''),c.id));
     sel.append(group);
   }
   if(apps.size){
@@ -77,10 +82,12 @@ function promptRow(h){
   if(h.routine)bits.push('routine '+h.routine);
   if(h.agent)bits.push('agent '+h.agent);
   if(h.claimed_label)bits.push((h.status==='declined'?'declined by ':'taken by ')+h.claimed_label);
-  if(h.progress&&(h.status==='pending'||h.status==='claimed'))bits.push(h.progress==='shown'?'asking the person there':'running'+(h.detail?': '+h.detail:''));
+  // shown with a detail: the computer could not ask anyone (no desktop); the hint below says it in full.
+  if(h.progress&&(h.status==='pending'||h.status==='claimed'))bits.push(h.progress==='shown'?(h.detail?'nobody there to ask':'asking the person there'):'running'+(h.detail?': '+h.detail:''));
   if(bits.length)meta.append(' · '+bits.join(' · '));
   const task=el('small',h.prompt,'muted');task.style.overflowWrap='anywhere';
   info.append(head,meta,task);
+  if(h.hint){const why=el('p',h.hint,'small-note warn-text prompt-hint');why.style.overflowWrap='anywhere';info.append(why)}   // why it still waits (hub 1.53.0)
   if(h.reply)info.append(promptAnswer(h));
   row.append(icon('handoff','row-ico'),info);
   if(h.status==='pending'||h.status==='claimed'){

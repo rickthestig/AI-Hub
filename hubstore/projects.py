@@ -15,12 +15,15 @@ def list_projects():
    out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),protected=r['id'] in guarded,no_file_limit=r['id'] in unbounded,
     last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''))))
   return out
+RESERVED=('AI Hub Agent Kit',)   # clients find the Agent Kit by this name and run its installer (client/aihubclient/kit.py): only one may exist
 def create_project(name: str, description: str=''):
  """Create a shared project and return its identifier."""
  if not isinstance(name,str) or not name.strip() or len(name)>120: raise ValueError('Name required (up to 120 characters)')
  p=re.sub('[^a-z0-9]+','-',name.lower()).strip('-')[:60] or 'project'
  p+='-'+secrets.token_hex(3)
  with connect() as c:
+  if ' '.join(name.split()).casefold() in {r.casefold() for r in RESERVED} and c.execute('SELECT 1 FROM projects p LEFT JOIN project_flags f ON f.project=p.id WHERE lower(trim(p.name))=? AND f.archived IS NULL',(' '.join(name.split()).casefold(),)).fetchone():
+   raise ValueError(f'{name.strip()} already exists: computers install the one project with that name, so pick another name')
   c.execute('INSERT INTO projects VALUES(?,?,?,0,?)',(p,name,description[:10000],time.time()))
   return project(c,p)
 def get_project(project_id: str, revision: int | None=None, history: bool=True, history_limit: int=20, full_history: bool=False):

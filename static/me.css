@@ -1,0 +1,22 @@
+/* A person's own page (team sign-in, hub 1.44.0; static/me.html). The portal's style.css does the rest. */
+.me-page{display:block;min-height:100vh}
+.me-main{max-width:46rem;margin:0 auto;padding:var(--s5,24px) var(--s4,16px);display:grid;gap:var(--s4,16px)}
+.me-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3,12px)}
+.me-head h1{margin:2px 0}
+.me-form{display:grid;gap:6px;margin:var(--s3,12px) 0;max-width:24rem}
+.me-form button{justify-self:start}
+#me-project pre{max-height:24rem;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.me-diff{max-height:24rem;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:.8rem;margin:.25rem 0 .75rem}
+#me-project .me-files button{margin:2px 4px 2px 0}
+/* Your alerts (hub 1.49.0, static/js/me-alerts.js): the ticks of each destination */
+.me-al-events{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}
+.me-al-events>label{display:flex;align-items:center;gap:6px;margin:0;font-size:var(--fs-sm,.875rem);color:var(--text-2)}
+.me-al-events input{width:auto;margin:0}
+.me-al-bad{color:var(--danger)}
+/* the owner's own logo above the hub's name (hub 1.50.0, static/js/me.js) */
+.me-logo{display:block;height:40px;width:auto;max-width:220px;object-fit:contain;margin:0 0 6px}
+.me-logo.square{width:40px;border-radius:10px}
+/* Your usage (static/js/me-usage.js, hub 1.54.0): the month beside the heading. */
+#me-usage-panel .panel-heading select{width:auto;min-width:150px;margin-top:0}
+#me-usage-panel h3{margin:var(--s4) 0 var(--s1)}
+#me-usage-panel .row-info strong,#me-usage-panel .row-info small{overflow-wrap:anywhere}

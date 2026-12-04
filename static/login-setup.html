@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Sign-in and passkeys · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><script src="js/theme-boot.js"></script><link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="apple-touch-icon.png"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Sign-in and passkeys · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><script src="js/theme-boot.js"></script><link rel="icon" href="../oauth/assets/favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="../oauth/assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../oauth/assets/apple-touch-icon.png"></head><body>
 <div class="hub-texture" aria-hidden="true"><i></i></div>
 <main class="login-setup">
 <nav class="ls-top" aria-label="Page"><a class="button ghost sm" href="../">&larr; Back to the portal</a><button id="signout" class="ghost sm" type="button" hidden>Sign out</button></nav>
@@ -42,6 +42,20 @@
 <ol class="add-steps"><li>Add a passkey or a password above.</li><li>Press <b>Test sign-in</b> and sign in. You come back to this page.</li><li>Press <b>Require sign-in</b>.</li><li>Only then remove the old login from your web server or proxy.</li></ol></div>
 <div class="actions start"><a id="test-signin" class="button" href="../oauth/portal">Test sign-in</a><button id="portal-on" class="primary" type="button" hidden>Require sign-in</button><button id="portal-off" class="danger-ghost" type="button" hidden>Turn it off</button></div>
 <p class="small-note muted">Locked out? On the server, run <code>docker exec &lt;container&gt; python -m hubweb.recover</code> with the hub's container name from <code>docker ps</code>. Without Docker, run <code>python -m hubweb.recover</code> in the hub's folder with <code>AI_DATA</code> set to its data folder. It turns portal sign-in off and signs every browser out.</p></section>
+
+<section id="sso" class="panel" aria-labelledby="sso-h" hidden><span class="eyebrow">YOUR OWN SIGN-IN PROVIDER</span><h2 id="sso-h">Sign in with your own provider</h2>
+<div id="sso-one"><p class="muted">Already run a sign-in provider, such as Keycloak, Authentik or Authelia in your homelab, or use Google or Microsoft? Link your account there, and it signs you in to this portal, confirms it is you and approves apps. Only the one account you link can sign in this way, and your passkey or password keep working beside it.</p>
+<p id="sso-portal" class="banner banner-warn" hidden>Turn on portal sign-in first (above): your provider signs you in to it.</p>
+<div id="sso-providers" class="rows"></div>
+<form id="sso-form" class="ls-pw" autocomplete="off"><h3 id="sso-form-h">Add your provider</h3>
+<label>Button name <span class="muted">("Sign in with &hellip;")</span><input id="sso-name" maxlength="60" required spellcheck="false" placeholder="Keycloak"></label>
+<label>Issuer <span class="muted">(Keycloak: https://host/realms/realm)</span><input id="sso-issuer" maxlength="300" required spellcheck="false" placeholder="https://"></label>
+<label>Client id<input id="sso-client" maxlength="200" required spellcheck="false" placeholder="ai-hub"></label>
+<label>Client secret<input id="sso-secret" type="password" maxlength="500" autocomplete="new-password"></label>
+<label class="inline"><input id="sso-public" type="checkbox"> Public client: no secret, PKCE only</label>
+<div class="actions start"><button id="sso-save" class="primary" type="submit">Add provider</button><button id="sso-cancel" class="ghost" type="button" hidden>Cancel</button></div></form>
+<p class="small-note muted">At the provider, make a client (an app) for this hub with the standard authorization code flow and PKCE (S256), and this redirect address: <code id="sso-callback"></code></p></div>
+<p id="sso-multi" class="muted" hidden>This hub is for more than one person, so its own account signs in with its passkey or password, and people sign in with team sign-in under Settings, People. A provider you linked on a one-person hub works again if you switch back.</p></section>
 
 <section id="apps" class="panel" aria-labelledby="apps-h"><span class="eyebrow">APPS</span><h2 id="apps-h">Connect an app such as Claude Duet</h2>
 <ol class="add-steps">

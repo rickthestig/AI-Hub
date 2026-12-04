@@ -94,6 +94,15 @@ class Stack:
                     '--mount', f'type=bind,source={Path(folder).resolve()},target=/backup,readonly',
                     image, '-c', 'find /v -mindepth 1 -delete && tar -xzf "/backup/$1" -C /v', 'sh', name)
 
+    def exec_hub(self, words, stdin=''):
+        """Run `words` in the running hub container with `stdin` as input: (exit code, output, errors), never raising."""
+        try:
+            done = self.run([*self.cfg['compose'], 'exec', '-T', self.cfg['health_service'], *words], cwd=self.root,
+                            input=stdin, capture_output=True, text=True, timeout=120)
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as error:
+            return 1, '', str(error)
+        return done.returncode, done.stdout or '', done.stderr or ''
+
     def health(self):
         """The running hub's /healthz?full=1 answer, polled until it reports ok or the timeout passes."""
         deadline = time.monotonic() + self.cfg['health_timeout_seconds']

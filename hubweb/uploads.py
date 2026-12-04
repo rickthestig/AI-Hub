@@ -3,7 +3,7 @@
 An upload takes one of three paths: a numbered part of a large file, a file under the size limit (held in memory),
 or a file for a project exempt from the limits (spooled to disk, then streamed into the database).
 """
-import contextlib, os, shutil, sqlite3, tempfile
+import contextlib, json, os, shutil, sqlite3, tempfile
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response, StreamingResponse
@@ -29,6 +29,7 @@ async def blob_put(request):
  if limit is None:
   try: await run_in_threadpool(store.authorize,device,'checkpoint',{'project_id':project})
   except store.Forbidden as e: return _error(str(e),403)
+ if 'base' in request.query_params: return await _put_delta(request,h,limit,device)
  if 'part' in request.query_params: return await _put_part(request,h,limit,device)
  if limit is not None: return await _put_limited(request,h,limit,device)
  return await _put_exempt(request,h,device)
@@ -44,6 +45,23 @@ async def _put_part(request,h,limit,device):
  if body is None: return _error(f'Limit: {store.PART_MAX>>20} MiB per part',413)
  try: return JSONResponse(await run_in_threadpool(store.blob_part_put,h,seq,parts,body,device,request.query_params.get('sha','')))
  except ValueError as e: return _error(str(e),507 if str(e).startswith('Low disk') else 400)
+ except sqlite3.OperationalError: return _busy()
+
+
+async def _put_delta(request,h,limit,device):
+ """Changed parts only (client aihub-1.20.0): ?base=<hash of a stored file>&size=<new file's size>, and a delta body of the bytes to copy from
+ the base and the new bytes in between (hubstore/blob_delta.py). The hub builds the file, checks its SHA-256 and stores it like a whole upload."""
+ base=request.query_params.get('base','')
+ if not store.HASH_RE.fullmatch(base): return _error('Invalid base hash',400)
+ try: size=int(request.query_params['size'])
+ except (KeyError,ValueError): return _error('Invalid size',400)
+ body=await read_body(request,store.DELTA_MAX)
+ if body is None: return _error(f'Limit: {store.DELTA_MAX>>20} MiB per delta; send the whole file',413)
+ try: return JSONResponse(await run_in_threadpool(store.blob_delta_put,h,base,size,body,device,limit))
+ except ValueError as e:
+  message=str(e)
+  if message=='Blob not found': return _error('Base file not found',404)
+  return _error(message,507 if message.startswith('Low disk') else 413 if message.startswith('Limit:') else 400)
  except sqlite3.OperationalError: return _busy()
 
 
@@ -117,3 +135,24 @@ async def blob_get(request):
   return StreamingResponse(store.iter_blob(h,start=start),status_code=206,media_type='application/octet-stream',
                            headers={**headers,'Content-Length':str(size-start),'Content-Range':f'bytes {start}-{size-1}/{size}'})
  return StreamingResponse(store.iter_blob(h),media_type='application/octet-stream',headers={**headers,'Content-Length':str(size)})
+
+
+RANGES_BODY_MAX=4*1024*1024   # a ranges request lists at most store.RANGES_COUNT pairs
+async def blob_ranges(request):
+ """Changed parts only (client aihub-1.20.0): POST {"ranges": [[start, length], ...]} answers those byte ranges of one file, one after another,
+ so a computer that holds an older copy fetches only the blocks it lacks (hubstore/blob_delta.py). At most store.RANGES_MAX bytes per request."""
+ h=request.path_params['hash']
+ if not store.HASH_RE.fullmatch(h): return _error('Invalid blob hash',400)
+ if not await run_in_threadpool(store.allowed_hashes,request.scope.get('device_id'),[h]): return _error('Blob not found',404)
+ raw=await read_body(request,RANGES_BODY_MAX)
+ if raw is None: return _error(f'Limit: {RANGES_BODY_MAX>>20} MiB of ranges per request',413)
+ try: ranges=json.loads(raw).get('ranges')
+ except (ValueError,AttributeError): return _error('Send {"ranges": [[start, length], ...]}',400)
+ try: pairs,total,size=await run_in_threadpool(store.check_ranges,h,ranges)
+ except ValueError as e: return _error(str(e),404 if str(e)=='Blob not found' else 400)
+ except sqlite3.OperationalError: return _busy()
+ async def stream():
+  for batch in store.range_batches(pairs):
+   yield await run_in_threadpool(store.read_ranges,h,batch)   # each batch opens and closes its own connection in a worker thread
+ return StreamingResponse(stream(),media_type='application/octet-stream',
+                          headers={'Content-Length':str(total),'X-Blob-Size':str(size),'Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'})

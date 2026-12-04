@@ -108,9 +108,10 @@ class FlowTests(unittest.TestCase):
     def test_local_edits_are_not_overwritten(self):
         self.publish()
         (self.root / 'a.txt').write_text('my edit\n')
-        with self.assertRaisesRegex(ValueError, 'edited here'):
-            self.run_flow('apply')
+        self.assertEqual(self.run_flow('apply'), flows.CONFLICTS)
         self.assertEqual((self.root / 'a.txt').read_text(), 'my edit\n')
+        self.assertFalse((self.root / 'new_only.txt').exists())
+        self.assertNotIn('compose stop', ' | '.join(self.docker()['calls']))
 
     def test_rollback_after_a_good_update(self):
         self.publish()
@@ -148,11 +149,7 @@ class FlowTests(unittest.TestCase):
     def test_default_branch_when_nothing_is_released(self):
         folder = helpers.make_package(self.tmp / 'branch', '1.1.0', 12, NEW)
         sha = 'a' * 40
-        self.github.json('/repos/o/r', {'default_branch': 'main'})
-        self.github.json('/repos/o/r/commits/main', {'sha': sha})
-        self.github.publish_files(sha, folder)
-        self.github.redirect(f'/repos/o/r/zipball/{sha}', f'{self.github.url}/codeload/{sha}')
-        self.github.raw(f'/codeload/{sha}', helpers.zip_folder(folder, self.tmp / 'b.zip', top=f'o-r-{sha[:7]}'))
+        self.github.publish_commit(sha, folder, self.tmp)
         self.assertEqual(self.run_flow('apply'), flows.UP_TO_DATE)
         self.assertEqual((self.root / 'a.txt').read_text(), 'new a\n')
 

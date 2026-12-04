@@ -1,24 +1,30 @@
 """Checkpoints (new revisions), diffs, restore, pruning, project archive and delete."""
-import base64, difflib, hashlib, json, time
+import base64, hashlib, json, time
 from hubstore.blobs import _b64_size, _check_hash, _drop_blobs, _sizes, _unreferenced
 from hubstore.db import connect
 from hubstore.deploys import _forget
 from hubstore.formats import _cut, clean_path
+from hubstore.holds import hold_refuse, project_held
 from hubstore.holders import _key_label, holder as _holder
 from hubstore.lookups import _manifest, project
-from hubstore.save_hooks import Refused, run_after, run_checks
+from hubstore.removal_guard import removal_gate, removal_what_checkpoint
+from hubstore.save_hooks import Refused, answer_details, run_after, run_checks
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.search import _index_files
 from hubstore.settings import MAX_CHECKPOINT, MAX_DIFF_FILE, MAX_DIFF_TEXT, MAX_FILE, MAX_FILES
 from hubstore.tasks import _queue
 from hubstore.teamwork import _teamwork_values as _teamwork
-from hubstore.textpatch import merge3
+from hubstore.textpatch import merge3, unified_lines
 
 def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',next_steps: str='',model: str='',device: str='',files: dict[str,str] | None=None,deleted: list[str] | None=None,event_id: str='',hashes: dict[str,str] | None=None,merge: bool=False,dry_run: bool=False,session: str='',auth: str=''):
  """Save an atomic checkpoint. Get current revision first. files maps relative paths to base64 content; deleted lists removed files; hashes (used by the sync client for larger files) maps paths to SHA-256 of blobs already uploaded with the blob endpoint. Rejects stale revisions. For enrolled local projects prefer the completion hook, to avoid duplicate or conflicting checkpoints.
  merge=true: when the project moved on since base_revision, merge instead of refusing: files nobody else changed save as usual, a text file both
  changed is merged line by line (it fails when both changed the same lines), and a deleted or binary file someone else changed is refused. All or
  nothing; the answer adds merged_over (revisions saved since your base) and others_changed (their files, to pull with changes_since).
- dry_run=true checks it all and saves nothing. session: your agent session id (the one you give agent_status), recorded with the save."""
+ dry_run=true checks it all and saves nothing. session: your agent session id (the one you give agent_status), recorded with the save.
+ When project_rule says removals_need_yes, a key's save with `deleted` files is refused until the owner allows removals in the portal.
+ Possible secrets in the files it adds or changes, or in summary, prompt and next_steps, are warned about (`secrets` in the answer) or refused,
+ by the hub's secret checks (project_rule says which: secret_checks)."""
  if not isinstance(summary,str) or not summary.strip(): raise ValueError('A checkpoint summary is required')
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if not isinstance(merge,bool) or not isinstance(dry_run,bool): raise ValueError('merge and dry_run must be true or false')
@@ -35,6 +41,8 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
   if not unlimited and (size>MAX_FILE or total>MAX_CHECKPOINT): raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
  for path,h in hashes.items(): clean_path(path); _check_hash(h)
  for path in deleted: clean_path(path)
+ removal_gate(project_id,auth,removal_what_checkpoint(deleted),dry_run)   # removals may need the owner's yes (hubstore/removal_guard.py)
+ noted=secret_gate('saves',auth,dict(summary=summary,prompt=prompt,next_steps=next_steps),project_id) if auth else {}   # its notes (hubstore/secret_checks.py); the files are checked in _commit
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
   dup=None if dry_run else _duplicate(c,project_id,event_id)
@@ -71,7 +79,7 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
   if dry_run: return {'dry_run':True,'would_be_revision':p['revision']+1,'files':len(manifest),**({'would_merge':True} if info else {}),**info}
   if info: metadata=dict(metadata,merged_base=base_revision)
   rev=p['revision']+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
- return {'revision':rev,'files':len(manifest),**info,**({'warnings':warnings} if warnings else {})}
+ return with_secrets({'revision':rev,'files':len(manifest),**info,**answer_details(warnings)},noted)
 def _duplicate(c,project_id,event_id):
  """The earlier answer when a checkpoint with this event_id was already saved (a client retrying after a lost reply), else None."""
  if event_id:
@@ -175,15 +183,17 @@ def _file_diff(c,path,old,new,a,b,context):
  if None in sides:
   out['binary']=True  # binary, or too large to diff as text
   return out
- lines=difflib.unified_diff(sides[0].splitlines(),sides[1].splitlines(),f'{path} (revision {a})',f'{path} (revision {b})',n=max(0,min(int(context),20)),lineterm='')
+ lines=unified_lines(sides[0].splitlines(),sides[1].splitlines(),f'{path} (revision {a})',f'{path} (revision {b})',n=max(0,min(int(context),20)),lineterm='')
  text='\n'.join(lines); out['truncated']=len(text)>MAX_DIFF_TEXT; out['diff']=text[:MAX_DIFF_TEXT]
  return out
 def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',session: str='',auth: str=''):
  """Bring back the files of an earlier revision by saving them as a NEW checkpoint on top of the latest one. Nothing is deleted: the revisions in between
  stay in the history, so a restore can itself be undone. base_revision must be the current revision (get it first); a stale one is rejected as a conflict.
- session: your agent session id (the one you give agent_status), recorded with the save."""
+ session: your agent session id (the one you give agent_status), recorded with the save. When project_rule says removals_need_yes, a key's restore
+ is refused until the owner allows removals in the portal."""
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if any(not isinstance(v,str) or len(v)>200000 for v in (summary,model,device)): raise ValueError('Invalid checkpoint text')
+ if revision!=base_revision: removal_gate(project_id,auth,f'restore revision {revision}')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
   if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; pull and reconcile before saving")
@@ -193,7 +203,7 @@ def restore_revision(project_id: str,revision: int,base_revision: int,summary: s
   old=json.loads(old[0]) if old else {}
   metadata=dict(summary=summary.strip() or f'Restored the files of revision {revision}',prompt=old.get('prompt',''),next_steps=old.get('next_steps',''),model=model,device=device,event_id='',restored_from=revision)
   rev=base_revision+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
- return {'revision':rev,'restored_from':revision,'files':len(manifest),**({'warnings':warnings} if warnings else {})}
+ return {'revision':rev,'restored_from':revision,'files':len(manifest),**answer_details(warnings)}
 def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_run: bool=True,weekly: bool=False):
  """Admin: thin out a project's old history. The newest keep_last revisions (at least 1, always including the current one) and anything saved in the last
  keep_days days are kept in full. Older revisions are reduced to a one-line digest (summary, model, device, date): their file lists and full notes are
@@ -202,6 +212,9 @@ def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_r
  keep_last=max(1,int(keep_last)); cutoff=time.time()-max(0.0,float(keep_days))*86400
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
+  if project_held(c,project_id):   # hub 1.55.0: a legal hold stops pruning (hubstore/holds.py); a dry run and the weekly pass just say so
+   if weekly or dry_run: return dict(project=project_id,revisions=0,first=None,last=None,pruned=False,bytes=0,held=True)
+   hold_refuse(c,project_id,'pruned')
   rows=c.execute('SELECT revision,created,metadata,manifest FROM checkpoints WHERE project=? AND revision<=? AND revision<? AND created<? ORDER BY revision',(project_id,p['revision']-keep_last,p['revision'],cutoff)).fetchall()
   if weekly:
    if not c.execute('SELECT 1 FROM retention WHERE project=?',(project_id,)).fetchone(): rows=[]
@@ -233,15 +246,22 @@ def project_archive(project_id: str,archived: bool=True):
   if archived: c.execute('INSERT OR IGNORE INTO project_flags VALUES(?,?)',(project_id,time.time()))
   else: c.execute('DELETE FROM project_flags WHERE project=?',(project_id,))
  return {'archived':bool(archived)}
+PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
+def _project_delete_in(c,project_id):
+ """Delete a project inside the caller's transaction; returns the stored files its history used, for _drop_blobs. A legal hold refuses it."""
+ hold_refuse(c,project_id,'deleted'); hashes=set()
+ for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
+ c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
+ for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
+ c.execute('DELETE FROM search_files WHERE project=?',(project_id,))
+ c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
+ c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record
+ return hashes
 def project_delete(project_id: str,confirm: str=''):
- """Admin: permanently delete a project, its whole history and any stored files nothing else uses. `confirm` must repeat the project id."""
+ """Admin: permanently delete a project, its whole history and any stored files nothing else uses. `confirm` must repeat the project id.
+ Refused while a legal hold covers the project (hub 1.55.0)."""
  if confirm!=project_id: raise ValueError('To delete a project, pass its id again as confirm')
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); project(c,project_id); hashes=set()
-  for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
-  c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
-  for table in ('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','file_versions','locks','scratch','project_members'): c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
-  c.execute('DELETE FROM search_files WHERE project=?',(project_id,))
-  c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
-  c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record
+  c.execute('BEGIN IMMEDIATE'); project(c,project_id)
+  hashes=_project_delete_in(c,project_id)
   return {'deleted':True,'bytes':_drop_blobs(c,_unreferenced(c,hashes),True)}

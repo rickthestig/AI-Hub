@@ -134,9 +134,28 @@ class PromptHandoffStoreTests(unittest.TestCase):
   old=store.prompt_handoff_create(self.a,'x',self.b); self.assertIn('aihub-1.14.2',old['warning']); self.assertIn('aihub-1.15',old['warning'])
   self.assertIn('warning',store.prompt_handoff_create(self.a,'x','pc-'+fp[:12]))
   _bind(self.b,fp,'',client_version='aihub-1.15.0')
+  for to in (self.b,'pc-'+fp[:12]): self.assertIn('has not asked for tasks yet',store.prompt_handoff_create(self.a,'x',to)['warning'],to)  # new enough, receiver not running
+  store.prompt_handoffs_poll(self.b)  # its receiver asks for tasks
   for to in (self.b,'pc-'+fp[:12],''): self.assertNotIn('warning',store.prompt_handoff_create(self.a,'x',to),to)
+  with store.connect() as c: c.execute('UPDATE routing_seen SET seen=? WHERE device=?',(time.time()-3600,self.b))  # its receiver stopped an hour ago
+  self.assertIn('has not asked for tasks since',store.prompt_handoff_create(self.a,'x',self.b)['warning'])
   web=store.prompt_handoff_create('web','from the portal',self.b); self.assertEqual((web['from_device'],web['from_label'],web['from_pc']),('web','Web portal',''))
   self.assertIn(web['id'],self._waiting(self.b))
+ def test_the_portal_list_says_why_a_task_waits(self):
+  """hub 1.53.0: each waiting task in the portal's list carries a hint once it has waited long enough to look stuck."""
+  def hint(h): return {x['id']:x for x in store.prompt_handoffs_list(500)}[h].get('hint','')
+  def age(h,seconds):
+   with store.connect() as c: c.execute('UPDATE prompt_handoffs SET created=created-? WHERE id=?',(seconds,h))
+  fp='34'*32; _bind(self.b,fp,'',client_version='aihub-1.14.2')
+  old=store.prompt_handoff_create(self.a,'x',self.b)['id']; self.assertEqual(hint(old),'')  # just sent: the sender already had the warning
+  age(old,120); self.assertIn('aihub-1.14.2',hint(old))
+  _bind(self.b,fp,'',client_version='aihub-1.23.0'); self.assertIn('has not asked for tasks',hint(old))
+  store.prompt_handoffs_poll(self.b); self.assertIn('"mode" is not "off"',hint(old))  # listening, yet nothing taken it
+  store.prompt_handoff_report(self.b,old,'shown'); self.assertEqual(hint(old),'')  # on its screen, recently
+  age(old,40*60); self.assertIn('nobody has answered it',hint(old)); self.assertIn('task run --id '+old,hint(old))
+  headless=store.prompt_handoff_create(self.a,'y',self.b)['id']; store.prompt_handoff_report(self.b,headless,'shown','no desktop to ask anyone on')
+  self.assertEqual(hint(headless),'no desktop to ask anyone on')  # the receiver's own words, at once
+  store.prompt_handoff_claim(self.b,headless); self.assertEqual(hint(headless),'')  # taken: nothing to explain
  def test_lists_carry_the_start_of_long_texts(self):
   h=store.prompt_handoff_create(self.a,'long '*200,self.b)['id']
   [row]=[x for x in store.prompt_handoffs_list(200) if x['id']==h]; self.assertEqual(row['prompt_length'],1000); self.assertLess(len(row['prompt']),400)

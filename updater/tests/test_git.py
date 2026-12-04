@@ -58,8 +58,8 @@ class GitInstallTests(unittest.TestCase):
         self.github.publish_files(sha, self.author)
         return sha
 
-    def run_flow(self, name):
-        return getattr(flows, name)(self.root, self.cfg, lambda line: None, sleep=lambda s: None)
+    def run_flow(self, name, **kw):
+        return getattr(flows, name)(self.root, self.cfg, lambda line: None, sleep=lambda s: None, **kw)
 
     def test_update_fast_forwards_and_rollback_returns(self):
         sha = self.publish('1.1.0', 12, {'a.txt': 'new a\n'})
@@ -82,9 +82,44 @@ class GitInstallTests(unittest.TestCase):
     def test_uncommitted_edits_stop_the_update(self):
         self.publish('1.1.0', 12, {'a.txt': 'new a\n'})
         (self.root / 'a.txt').write_text('mine\n')
-        with self.assertRaisesRegex(ValueError, 'edited here'):
+        with self.assertRaisesRegex(ValueError, 'uncommitted edits'):
             self.run_flow('apply')
         self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), self.old)
+
+    def local_commit(self, name, text):
+        (self.root / name).write_text(text)
+        git(self.root, 'add', name)
+        git(self.root, 'commit', '-q', '-m', 'my change')
+        return git(self.root, 'rev-parse', 'HEAD')
+
+    def test_your_own_commits_are_merged_not_dropped(self):
+        mine = self.local_commit('my_feature.py', 'print("mine")\n')
+        sha = self.publish('1.1.0', 12, {'a.txt': 'new a\n'})
+        self.assertEqual(self.run_flow('apply'), flows.UP_TO_DATE)
+        self.assertEqual((self.root / 'a.txt').read_text(), 'new a\n')
+        self.assertEqual((self.root / 'my_feature.py').read_text(), 'print("mine")\n')
+        for commit in (mine, sha):
+            git(self.root, 'merge-base', '--is-ancestor', commit, 'HEAD')
+        self.assertEqual(self.run_flow('rollback'), flows.UP_TO_DATE)
+        self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), mine)
+
+    def test_a_commit_that_clashes_stops_before_anything_changes(self):
+        mine = self.local_commit('a.txt', 'my a\n')
+        self.publish('1.1.0', 12, {'a.txt': 'new a\n'})
+        self.assertEqual(self.run_flow('apply'), flows.CONFLICTS)
+        self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), mine)
+        self.assertEqual(git(self.root, 'status', '--porcelain', '--untracked-files=no'), '')
+        self.assertEqual(json.loads(self.state.read_text())['running'], '1.0.0')
+        self.assertEqual(self.run_flow('apply', prefer='mine'), flows.UP_TO_DATE)
+        self.assertEqual((self.root / 'a.txt').read_text(), 'my a\n')
+        self.assertIn("VERSION='1.1.0'", (self.root / 'server.py').read_text())
+
+    def test_a_checkout_that_already_holds_the_commit_is_up_to_date(self):
+        sha = self.publish('1.1.0', 12, {'a.txt': 'new a\n'})
+        git(self.root, 'pull', '-q', 'origin', 'main')
+        self.assertEqual(self.run_flow('apply'), flows.UP_TO_DATE)
+        self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), sha)
+        self.assertNotIn('compose stop', ' | '.join(json.loads(self.state.read_text()).get('calls', [])))
 
     def test_a_checkout_of_another_repository_is_refused(self):
         self.publish('1.1.0', 12, {'a.txt': 'new a\n'})

@@ -145,6 +145,15 @@ def poll(hub, seen):
         seen[t['id']] = {'at': now, 'count': (last['count'] if last else 0) + 1, 'proc': proc, 'auto': auto}
 
 
+def _can_ask(hub):
+    """Whether a question can reach a screen here (hub.receiver_can_ask, aihub-1.23.0); an older aihub.py beside this module just tries."""
+    check = getattr(hub, 'receiver_can_ask', None)
+    try:
+        return check() if check else True
+    except Exception:
+        return True
+
+
 def question(t):
     return (f"{t.get('from_label') or 'Another computer'} sent a task to this computer:\n\n{_cut(t.get('prompt', ''), QUESTION_CHARS)}\n\n"
             'Run it here and send back the answer?')
@@ -237,6 +246,16 @@ def run(hub, task_id, ask=False, ms=None):
         hub.log(f'Prompt handoff {task_id} is no longer waiting ({t["status"]})')
         return False
     opts = options(hub)
+    if ask and not _can_ask(hub):
+        # No question can reach a screen here (a server, a service with no desktop session, no notify-send, zenity or kdialog): tell the sender
+        # instead of asking nobody, and the portal shows it on the task (aihub-1.23.0). A task for anyone is left for a computer that can ask.
+        host = socket.gethostname()
+        hub.log(f'Prompt handoff {task_id}: nobody can be asked on this computer (no desktop to show the question on)')
+        if t.get('to_device'):
+            _report(hub, task_id, 'shown', f'{host} cannot put a question on a screen (no desktop session, or no notify-send, zenity or kdialog), '
+                    f'so it cannot take tasks in "ask" mode. To run them there unattended, set agent.json "tasks": {{"mode": "auto", "from": ["web"]}} '
+                    f'on {host} ("web" is this portal; add other senders by name), or run this one there by hand: aihub.py task run --id {task_id}')
+        return False
     if ask:
         _report(hub, task_id, 'shown')
         answer = hub.receiver_message(question(t), question=True)

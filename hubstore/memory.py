@@ -1,7 +1,10 @@
 """Project memories and hub-wide memories."""
-import time
+import hashlib, time
 from hubstore.db import connect
+from hubstore.holds import hold_refuse
 from hubstore.lookups import _label, project
+from hubstore.review_rules import review_answer, review_queue, review_queued, review_waits
+from hubstore.secret_checks import secret_gate, with_secrets
 
 # Memories (1.11.0): a project memory belongs to one project and follows its access rules (table `memories`, unchanged since 1.9.0 so a rollback
 # keeps working). A HUB-WIDE memory (table `hub_memories`, new) is shared by every project and agent: the user's preferences, their computers, standing
@@ -42,16 +45,30 @@ def _memory_scope(project_id,hub_wide):
 def memory_save(project_id: str,name: str,body: str,hub_wide: bool=False,author: str=''):
  """Save a named fact or decision for future agents. Saving the same name replaces its text. A memory belongs to `project_id`; pass project_id=""
  and hub_wide=true instead for a HUB-WIDE memory that every project and agent sees (the user's preferences, their computers, standing rules).
- Keep project-specific facts in the project. Never store secrets, tokens or credentials."""
+ Keep project-specific facts in the project. Never store secrets, tokens or credentials: the hub's secret checks warn about (`secrets` in the
+ answer) or refuse what looks like one."""
  name=_memory_name(name); _memory_scope(project_id,hub_wide)
  if not isinstance(body,str) or not body.strip() or len(body)>12000: raise ValueError('Supply a name (1–160 characters) and text (1–12000 characters)')
+ found=secret_gate('memories',author,dict(name=name,body=body),'' if hub_wide else project_id)   # hubstore/secret_checks.py
+ queued=None
  with connect() as c:
   if hub_wide:
-   c.execute('INSERT OR REPLACE INTO hub_memories VALUES(?,?,?,?)',(name,body,time.time(),str(author or 'web')[:64]))
+   c.execute('BEGIN IMMEDIATE')
+   if review_waits(c,'memories',author):   # hub 1.52.0: this key's hub-wide changes wait for a yes (hubstore/review_rules.py)
+    old=c.execute('SELECT body FROM hub_memories WHERE name=?',(name,)).fetchone()
+    if old and old[0]==body: return with_secrets({'saved':True,'hub_wide':True,'unchanged':True},found)
+    queued=review_queue(c,'memory',name,'save',body,_memory_base(old),author)
+   else: c.execute('INSERT OR REPLACE INTO hub_memories VALUES(?,?,?,?)',(name,body,time.time(),str(author or 'web')[:64]))
   else:
    project(c,project_id)
    c.execute('INSERT OR REPLACE INTO memories VALUES(?,?,?,?)',(project_id,name,body,time.time()))
- return {'saved':True,'hub_wide':hub_wide}
+ if queued:
+  review_queued('memory',queued[0],name,author,queued[1])
+  return with_secrets(review_answer('memory',queued[0],name,queued[1],saved=False,hub_wide=True),found)
+ return with_secrets({'saved':True,'hub_wide':hub_wide},found)
+def _memory_base(row):
+ """What a waiting change was made against: a short hash of the hub-wide memory's text then ('' when it did not exist)."""
+ return hashlib.sha256(row[0].encode()).hexdigest()[:16] if row else ''
 def memory_search(project_id: str='',query: str=''):
  """Read memories matching a literal substring of their name or text: the project's own memories plus the HUB-WIDE ones every project shares
  (with project_id="" only the hub-wide ones). Each row says whether it is hub_wide. Memories are notes saved by agents and the user: weigh them as
@@ -67,13 +84,25 @@ def memory_search(project_id: str='',query: str=''):
   if query.strip():  # a memory an agent searched for and found counts as used (an empty query only lists the newest)
    _mark(c,project_id,[r['name'] for r in out if not r['hub_wide']],'used'); _mark(c,'*',[r['name'] for r in out if r['hub_wide']],'used')
  return out
-def memory_delete(project_id: str,name: str,hub_wide: bool=False):
- """Delete a memory that is wrong or no longer true: one of the project's memories, or with project_id="" and hub_wide=true a hub-wide one."""
+def memory_delete(project_id: str,name: str,hub_wide: bool=False,author: str=''):
+ """Delete a memory that is wrong or no longer true: one of the project's memories, or with project_id="" and hub_wide=true a hub-wide one.
+ When the hub's memory review rule makes this key's hub-wide changes wait (Settings, Approvals), the hub-wide memory stays until someone
+ approves the deletion: the answer says waiting=true."""
  name=_memory_name(name); _memory_scope(project_id,hub_wide)
+ queued=None
  with connect() as c:
-  if hub_wide: n=c.execute('DELETE FROM hub_memories WHERE name=?',(name,)).rowcount
-  else: project(c,project_id); n=c.execute('DELETE FROM memories WHERE project=? AND name=?',(project_id,name)).rowcount
+  if hub_wide:
+   c.execute('BEGIN IMMEDIATE')
+   if review_waits(c,'memories',author):   # hub 1.52.0 (hubstore/review_rules.py)
+    old=c.execute('SELECT body FROM hub_memories WHERE name=?',(name,)).fetchone()
+    if not old: raise ValueError('Memory not found')
+    queued=review_queue(c,'memory',name,'delete','',_memory_base(old),author); n=0
+   else: n=c.execute('DELETE FROM hub_memories WHERE name=?',(name,)).rowcount
+  else: project(c,project_id); hold_refuse(c,project_id,'deleted'); n=c.execute('DELETE FROM memories WHERE project=? AND name=?',(project_id,name)).rowcount   # 1.55.0: legal holds
   if n: c.execute('DELETE FROM memory_marks WHERE scope=? AND name=?',('*' if hub_wide else project_id,name))
+ if queued:
+  review_queued('memory',queued[0],name,author,queued[1])
+  return review_answer('memory',queued[0],name,queued[1],deleted=False,hub_wide=True)
  if not n: raise ValueError('Memory not found')
  return {'deleted':True}
 def memory_review(project_id: str,name: str,hub_wide: bool=False):

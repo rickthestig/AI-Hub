@@ -1,0 +1,256 @@
+/* The audit trail (hub 1.40.0; the store is hubstore/audit_trail.py, what is recorded is hubweb/audit_web.py) on Settings, Security: every
+   change and every refused call on the hub, with the person, key, agent, session, computer and network address behind it. Search and
+   filters, a live feed, Load older, export as CSV or JSON, the chain check, and the owner's settings: whether reads by keys are recorded, how
+   long entries are kept, and a syslog server or webhook that gets a copy of each new entry. settings-page.js builds the panel (#settings-audit
+   holding #audit-list) and calls auditTrailLoad when the Security tab opens; both looks load this script before settings-page.js. Every
+   top-level name here starts with auditTrail or AUDIT_TRAIL. Entries hold text that agents and other people wrote (project and file names,
+   sessions, client names): it is only ever shown as text. */
+const AUDIT_TRAIL_WORDS={checkpoint:'Saved files',patch_files:'Changed files',restore_revision:'Restored a revision',create_project:'Made a project',
+  project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',skill_publish:'Published a skill',
+  handoff_create:'Handed work to a computer',handoff_prompt:'Sent a quick task',handoff_to_device:'Handed work to a computer',lock_files:'Locked files',unlock_files:'Unlocked files',
+  lock_break:'Broke a lock',scratchpad_post:'Posted to the scratchpad',tokens_create:'Made a key',tokens_revoke:'Removed a key',key_policy:'Changed a key',
+  key_check:'Key turned away',request_refused:'Request turned away',refused_calls_left_out:'More refused calls, counted',sign_in:'Signed in to the portal',
+  sign_in_denied:'Turned down an app',portal_sign_out:'Signed out of the portal',app_register:'An app asked to connect',app_connected:'An app connected',
+  app_token:'An app got a key',computer_key_asked:'A computer asked for a key',computer_key_issued:'A computer got a key',first_run_setup:'First-run setup',
+  project_download:'Downloaded a project',audit_trail_export:'Exported the audit trail',audit_trail_settings_set:'Changed the audit trail settings',
+  audit_trail_forward_test:'Sent a test entry',secret_found:'Possible secret found',secret_check_settings_set:'Changed the secret checks',
+  secret_check_project_set:'Changed a project\'s secret checks',
+  agents_stop:'Stopped every agent',agents_resume:'Let agents run again',guardrail_key_set:'Changed a key\'s guardrails',guardrail_person_set:'Changed a person\'s guardrails',
+  guardrails_default_set:'Changed the default guardrails',agent_status:'Agent status',get_project:'Opened a project',read_file:'Read a file',list_projects:'Listed projects'};
+const AUDIT_TRAIL_OUTCOMES={ok:['done','success'],refused:['refused','danger'],failed:['failed','warn']};
+const AUDIT_TRAIL_VIA={rpc:'API',mcp:'MCP tool',http:'web',hub:'the hub','earlier log':'older portal log',test:'test'};
+const AUDIT_TRAIL_READS=[['auto','Automatic: on when more than one person uses the hub'],['on','Always'],['off','Never']];
+const AUDIT_TRAIL_PAGE=50,AUDIT_TRAIL_LIVE_MS=3000;
+let auditTrailNow={built:false,newest:0,oldest:0,seq:0,timer:0,live:false,typing:0,shownUrl:'',names:{}};
+function auditTrailInput(id,type,placeholder){const i=document.createElement('input');i.id=id;i.type=type||'text';i.autocomplete='off';i.spellcheck=false;if(placeholder)i.placeholder=placeholder;return i}
+function auditTrailSelect(id,options){const s=document.createElement('select');s.id=id;for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o)}return s}
+function auditTrailLabel(text,control){const l=el('label',text);l.append(control);return l}
+function auditTrailList(id,values){
+  let d=$(id);if(!d){d=document.createElement('datalist');d.id=id;document.body.append(d)}
+  d.replaceChildren(...values.map(v=>{const o=document.createElement('option');o.value=v;return o}));
+}
+function auditTrailBuild(){
+  if(auditTrailNow.built)return true;
+  const panel=$('settings-audit'),list=$('audit-list');if(!panel||!list)return false;
+  auditTrailNow.built=true;
+  const h=panel.querySelector('h3'),intro=panel.querySelector('p');
+  if(h)h.textContent='Audit trail';
+  if(intro)intro.textContent='Every change and every refused call on this hub: who made it (person, key, agent and session), from which address, and what happened. Each entry is chained to the one before it, so a changed or removed entry shows.';
+  // Search and Live
+  const row=el('div',undefined,'search-row audit-search-row'),box=el('div',undefined,'search-box audit-search');
+  const q=auditTrailInput('audit-trail-q','search','Search: file, project, key, session, address…');q.setAttribute('aria-label','Search the audit trail');box.append(q);
+  const live=el('button','Live');live.id='audit-trail-live';live.type='button';live.setAttribute('aria-pressed','false');live.title='Show new entries as they come in';
+  row.append(box,live);
+  // Filters
+  const filters=el('div',undefined,'audit-filters');filters.id='audit-trail-filters';
+  const outcome=auditTrailSelect('audit-trail-outcome',[['','Any result'],['ok','Went through'],['refused','Refused'],['failed','Failed']]);
+  const kind=auditTrailSelect('audit-trail-kind',[['','Everything'],['change','Changes'],['read','Reads'],['sign-in','Sign-ins and keys']]);
+  const who=auditTrailInput('audit-trail-who','text','Person, key, session or address');who.setAttribute('list','audit-trail-who-list');
+  const project=auditTrailSelect('audit-trail-project',[['','Every project']]);
+  const op=auditTrailInput('audit-trail-op','text','For example checkpoint');op.setAttribute('list','audit-trail-op-list');
+  const since=auditTrailInput('audit-trail-since','date'),until=auditTrailInput('audit-trail-until','date');
+  filters.append(auditTrailLabel('Result',outcome),auditTrailLabel('Kind',kind),auditTrailLabel('Who',who),auditTrailLabel('Project',project),
+    auditTrailLabel('Operation',op),auditTrailLabel('From',since),auditTrailLabel('To',until));
+  // Export and the chain check
+  const acts=el('div',undefined,'actions start');
+  const csv=el('button','Export CSV');csv.type='button';csv.id='audit-trail-csv';
+  const json=el('button','Export JSON');json.type='button';json.id='audit-trail-json';
+  const check=el('button','Check the chain');check.type='button';check.id='audit-trail-verify';
+  acts.append(csv,json,check);
+  const state=el('p','','muted small-note audit-state');state.id='audit-trail-state';
+  const chain=el('p','','result audit-chain');chain.id='audit-trail-chain';chain.setAttribute('aria-live','polite');
+  list.className='audit-entries';list.setAttribute('aria-label','Audit trail entries');
+  list.before(row,filters,acts,state,chain);
+  const older=el('button','Load older');older.type='button';older.id='audit-trail-older';older.hidden=true;
+  const olderRow=el('div',undefined,'actions start audit-older');olderRow.append(older);list.after(olderRow);
+  olderRow.after(auditTrailSettingsBuild());
+  // Wiring
+  const reload=()=>{clearTimeout(auditTrailNow.typing);auditTrailNow.typing=setTimeout(()=>auditTrailRefresh().catch(e=>notice(e.message,true)),300)};
+  q.oninput=reload;who.oninput=reload;op.oninput=reload;
+  for(const c of [outcome,kind,project,since,until])c.onchange=reload;
+  live.onclick=()=>auditTrailLive(!auditTrailNow.live);
+  older.onclick=busyHandler(older,auditTrailOlder);
+  csv.onclick=busyHandler(csv,()=>auditTrailExport('csv'));json.onclick=busyHandler(json,()=>auditTrailExport('json'));
+  check.onclick=busyHandler(check,auditTrailVerify);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&auditTrailNow.live)auditTrailPoll()});
+  return true;
+}
+function auditTrailSettingsBuild(){
+  const d=document.createElement('details');d.id='audit-trail-settings';
+  d.append(el('summary','Recording, keeping and forwarding'));
+  const body=el('div'),form=el('form');form.id='audit-trail-settings-form';
+  const reads=auditTrailSelect('audit-trail-reads',AUDIT_TRAIL_READS);
+  const days=auditTrailInput('audit-trail-days','number');days.min=1;days.max=3650;
+  const rows=auditTrailInput('audit-trail-rows','number');rows.min=10000;rows.max=5000000;rows.step=10000;
+  const host=auditTrailInput('audit-trail-syslog-host','text','logs.example.com (empty: off)');
+  const port=auditTrailInput('audit-trail-syslog-port','number','514');port.min=1;port.max=65535;
+  const proto=auditTrailSelect('audit-trail-syslog-proto',[['udp','UDP'],['tcp','TCP']]);
+  const url=auditTrailInput('audit-trail-webhook-url','url','https://siem.example.com/collector (empty: off)');
+  const header=auditTrailInput('audit-trail-webhook-header','password','Authorization: Splunk … (optional)');header.autocomplete='new-password';
+  const grid=(...kids)=>{const g=el('div',undefined,'audit-grid');g.append(...kids);return g};
+  const save=el('button','Save','primary');save.type='submit';save.id='audit-trail-save';
+  const test=el('button','Send a test entry');test.type='button';test.id='audit-trail-test';
+  const acts=el('div',undefined,'actions start');acts.append(save,test);
+  const forward=el('div',undefined,'audit-forward');forward.id='audit-trail-forward';
+  const warn=el('p','','result audit-warn');warn.id='audit-trail-warn';
+  form.append(grid(auditTrailLabel('Record reads by keys too',reads),auditTrailLabel('Keep entries for (days)',days),auditTrailLabel('Keep at most (entries)',rows)),
+    el('p','Reads from this portal are never recorded. Routine check-ins by computers (asking for work, reporting they are alive) are left out unless refused.','muted small-note'),
+    el('h4','Send a copy of each new entry'),
+    grid(auditTrailLabel('Syslog server',host),auditTrailLabel('Port',port),auditTrailLabel('Protocol',proto)),
+    grid(auditTrailLabel('Webhook address',url),auditTrailLabel('Webhook header',header)),
+    el('p','Each entry goes to syslog as one RFC 5424 line (facility log audit) and to the webhook as JSON, in batches, from the moment you save. Use Export for older entries. Leave the header empty to keep the saved one.','muted small-note'),
+    acts,forward,warn);
+  form.onsubmit=busyHandler(save,auditTrailSettingsSave);
+  test.onclick=busyHandler(test,async()=>{
+    const out=await api('audit_trail_forward_test');
+    notice(Object.entries(out).map(([k,v])=>(k==='syslog'?'Syslog: ':'Webhook: ')+(v==='sent'?'sent':v)).join(' · '),Object.values(out).some(v=>v!=='sent'));
+  });
+  body.append(form);d.append(body);
+  return d;
+}
+function auditTrailFilters(){
+  const v=id=>$(id).value.trim(),day=(id,next)=>{const s=$(id).value;if(!s)return null;const t=new Date(s+'T00:00');if(next)t.setDate(t.getDate()+1);return t.getTime()/1000};
+  const f={q:v('audit-trail-q'),outcome:v('audit-trail-outcome'),kind:v('audit-trail-kind'),who:v('audit-trail-who'),project:v('audit-trail-project'),op:v('audit-trail-op')};
+  for(const k of Object.keys(f))if(!f[k])delete f[k];
+  const since=day('audit-trail-since'),until=day('audit-trail-until',true);
+  if(since!==null)f.since=since;if(until!==null)f.until=until;
+  return f;
+}
+function auditTrailProjectName(id){return auditTrailNow.names[id]||id}
+function auditTrailWhat(e){
+  const words=AUDIT_TRAIL_WORDS[e.op]||e.op.replace(/_/g,' ');
+  const target=e.target&&e.target!==e.project?e.target:'';
+  return target?words+': '+target:words;
+}
+function auditTrailWho(e){
+  return [e.person,e.key_label&&e.key_label!==e.person?e.key_label:'',e.agent,e.computer,e.session?'session '+e.session:'',e.address?'from '+e.address:'',
+    e.via?'via '+(AUDIT_TRAIL_VIA[e.via]||e.via):''].filter(Boolean).join(' · ')||'Nobody signed in';
+}
+function auditTrailDetail(e){
+  const d=e.detail||{},parts=[];
+  if(d.why)parts.push(String(d.why));
+  if(e.project)parts.push('project '+auditTrailProjectName(e.project));
+  for(const k of ['files','deleted','edits','paths']){
+    const f=d[k];if(!f||!f.count)continue;
+    parts.push(`${k==='deleted'?'removed ':''}${f.count} ${f.count===1?'file':'files'}: ${f.first.join(', ')}${f.count>f.first.length?', …':''}`);
+  }
+  for(const [k,v] of Object.entries(d)){
+    if(['why','files','deleted','edits','paths','status','name','project_id'].includes(k)||v===''||v===null||typeof v==='object'&&!Array.isArray(v))continue;
+    parts.push(k.replace(/_/g,' ')+' '+(Array.isArray(v)?v.join(', '):String(v)));
+    if(parts.length>=9)break;
+  }
+  if(d.status&&e.outcome!=='ok')parts.push('answered '+d.status);
+  return parts.join(' · ');
+}
+function auditTrailEntry(e,fresh){
+  const item=el('div',undefined,'audit-entry outcome-'+e.outcome+(fresh?' is-new':''));item.dataset.id=e.id;
+  const top=el('div',undefined,'audit-top'),[word,tone]=AUDIT_TRAIL_OUTCOMES[e.outcome]||[e.outcome,'neutral'];
+  top.append(pill(word,tone),el('strong',auditTrailWhat(e),'audit-op'));
+  if(e.kind==='read')top.append(pill('read','info'));else if(e.kind==='sign-in')top.append(pill('sign-in','info'));
+  const when=timeEl(e.at,'both');when.classList.add('audit-when');top.append(when);
+  item.append(top,el('p',auditTrailWho(e),'audit-who'));
+  const what=auditTrailDetail(e);if(what)item.append(el('p',what,'audit-what'));
+  item.title=`Entry ${e.id}, hash ${e.hash}…`;
+  return item;
+}
+function auditTrailEmpty(list){if(!list.children.length)list.append(el('p',Object.keys(auditTrailFilters()).length?'Nothing matches these filters.':'Nothing yet.','muted small-note audit-empty'))}
+async function auditTrailRefresh(){
+  const seq=++auditTrailNow.seq,list=$('audit-list');
+  const out=await api('audit_trail_list',{...auditTrailFilters(),limit:AUDIT_TRAIL_PAGE});
+  if(seq!==auditTrailNow.seq)return;   // the filters changed while this was on its way
+  list.replaceChildren(...out.entries.map(e=>auditTrailEntry(e)));auditTrailEmpty(list);
+  auditTrailNow.newest=out.entries.length?out.entries[0].id:out.head;auditTrailNow.oldest=out.entries.length?out.entries[out.entries.length-1].id:0;
+  $('audit-trail-older').hidden=!out.more;
+}
+async function auditTrailOlder(){
+  if(!auditTrailNow.oldest)return;
+  const seq=auditTrailNow.seq,out=await api('audit_trail_list',{...auditTrailFilters(),before_id:auditTrailNow.oldest,limit:AUDIT_TRAIL_PAGE});
+  if(seq!==auditTrailNow.seq)return;
+  $('audit-list').append(...out.entries.map(e=>auditTrailEntry(e)));
+  if(out.entries.length)auditTrailNow.oldest=out.entries[out.entries.length-1].id;
+  $('audit-trail-older').hidden=!out.more;
+}
+function auditTrailShown(){const p=$('settings-audit');return !!(p&&p.offsetParent&&!document.hidden)}
+async function auditTrailPoll(){
+  clearTimeout(auditTrailNow.timer);
+  if(!auditTrailNow.live)return;
+  try{
+    if(auditTrailShown()){
+      const seq=auditTrailNow.seq,out=await api('audit_trail_list',{...auditTrailFilters(),after_id:auditTrailNow.newest,limit:200});
+      if(seq===auditTrailNow.seq&&auditTrailNow.live){
+        if(out.more)await auditTrailRefresh();   // more than a page came in: start from the newest again
+        else if(out.entries.length){
+          const list=$('audit-list');list.querySelector('.audit-empty')?.remove();
+          list.prepend(...out.entries.slice().reverse().map(e=>auditTrailEntry(e,true)));
+          auditTrailNow.newest=out.entries[out.entries.length-1].id;
+          while(list.children.length>500)list.lastElementChild.remove();
+          $('audit-trail-older').hidden=false;
+        }
+      }
+    }
+  }catch(e){auditTrailLive(false);notice('The live feed stopped: '+e.message,true);return}
+  if(auditTrailNow.live)auditTrailNow.timer=setTimeout(auditTrailPoll,AUDIT_TRAIL_LIVE_MS);
+}
+function auditTrailLive(on){
+  auditTrailNow.live=on;const b=$('audit-trail-live');
+  if(b){b.setAttribute('aria-pressed',String(on));b.classList.toggle('primary',on);b.textContent=on?'Live: on':'Live'}
+  clearTimeout(auditTrailNow.timer);if(on)auditTrailPoll();
+}
+async function auditTrailExport(format){
+  const out=await api('audit_trail_export',{...auditTrailFilters(),format});
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.content],{type:out.mime}));a.download=out.filename;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  notice(`Exported ${out.count} ${out.count===1?'entry':'entries'}`+(out.truncated?'. There were more: narrow the dates to get the rest.':'.'),out.truncated);
+}
+async function auditTrailVerify(){
+  const v=await api('audit_trail_verify'),box=$('audit-trail-chain');
+  box.classList.toggle('bad',!v.ok);
+  if(v.ok)box.textContent=v.head?`The chain checks out: ${v.checked} ${v.checked===1?'entry':'entries'}, the newest is #${v.head.id} with hash ${v.head.hash}. Keep that hash somewhere else: a later check that no longer reaches it means the trail was rewritten.`:'The trail is empty.';
+  else box.textContent=`The chain breaks at entry #${v.problem.id}: ${v.problem.why}. ${v.checked} ${v.checked===1?'entry':'entries'} before it check out.`;
+}
+function auditTrailFill(s){
+  const st=s.settings;
+  $('audit-trail-state').textContent=[`${s.entries} ${s.entries===1?'entry':'entries'}`+(s.oldest?' since '+shortDate(s.oldest):''),
+    'reads by keys '+(s.reads_now?'recorded':'not recorded')+(st.reads==='auto'?(s.multi?' (more than one person)':' (one person)'):''),
+    'kept '+st.keep_days+' days, at most '+st.max_rows.toLocaleString()].join(' · ');
+  $('audit-trail-reads').value=st.reads;$('audit-trail-days').value=String(st.keep_days);$('audit-trail-rows').value=String(st.max_rows);
+  $('audit-trail-syslog-host').value=st.syslog?st.syslog.host:'';$('audit-trail-syslog-port').value=st.syslog?String(st.syslog.port):'';
+  $('audit-trail-syslog-proto').value=st.syslog?st.syslog.protocol:'udp';
+  auditTrailNow.shownUrl=st.webhook?st.webhook.url:'';$('audit-trail-webhook-url').value=auditTrailNow.shownUrl;
+  const hdr=$('audit-trail-webhook-header');hdr.value='';hdr.placeholder=st.webhook&&st.webhook.header?st.webhook.header+' (saved)':'Authorization: Splunk … (optional)';
+  const fw=$('audit-trail-forward');fw.replaceChildren();
+  for(const [name,label] of [['syslog','Syslog'],['webhook','Webhook']]){
+    const f=s.forward[name];if(!f)continue;
+    const line=el('p','','muted small-note');
+    line.textContent=`${label}: ${f.sent||0} sent`+(f.last_ok?', last '+ago(f.last_ok):'')+(f.failures?`. Failing (${f.failures} in a row): ${f.last_error}`:'');
+    if(f.failures)line.classList.add('audit-failing');
+    fw.append(line);
+  }
+  $('audit-trail-test').hidden=!st.syslog&&!st.webhook;
+  $('audit-trail-warn').textContent=s.not_written?`${s.not_written} ${s.not_written===1?'entry':'entries'} could not be written since the hub last started. The hub's log says why.`:'';
+  auditTrailList('audit-trail-who-list',s.who||[]);auditTrailList('audit-trail-op-list',s.ops||[]);
+}
+async function auditTrailSettingsSave(){
+  const n=id=>{const v=$(id).value.trim();return v===''?null:parseInt(v,10)};
+  const args={reads:$('audit-trail-reads').value};
+  const days=n('audit-trail-days'),rows=n('audit-trail-rows');if(days!==null)args.keep_days=days;if(rows!==null)args.max_rows=rows;
+  const host=$('audit-trail-syslog-host').value.trim();
+  args.syslog=host?{host,port:n('audit-trail-syslog-port')||514,protocol:$('audit-trail-syslog-proto').value}:false;
+  const url=$('audit-trail-webhook-url').value.trim(),header=$('audit-trail-webhook-header').value.trim();
+  if(!url)args.webhook=false;
+  else if(url!==auditTrailNow.shownUrl)args.webhook=header?{url,header}:{url};
+  else if(header)throw Error('Type the whole webhook address again to change its header.');   // the saved address is shown shortened
+  auditTrailFill(await api('audit_trail_settings_set',args));
+  notice('Saved the audit trail settings.');
+}
+async function auditTrailLoad(){
+  if(!auditTrailBuild())return;
+  const pick=$('audit-trail-project'),keep=pick.value;
+  const list=(typeof projects!=='undefined'&&projects.length)?projects:await api('list_projects').catch(()=>[]);
+  pick.replaceChildren(new Option('Every project',''),...list.map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
+  auditTrailNow.names=Object.fromEntries(list.map(p=>[p.id,p.name]));
+  if([...pick.options].some(o=>o.value===keep))pick.value=keep;
+  const [s]=await Promise.all([api('audit_trail_settings'),auditTrailRefresh()]);
+  auditTrailFill(s);
+  if(auditTrailNow.live)auditTrailPoll();
+}

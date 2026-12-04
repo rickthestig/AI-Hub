@@ -30,7 +30,7 @@ class StoreTests(unittest.TestCase):
     r=client.Path(tempfile.mkdtemp()); client.save(r/'.aihub'/'state.json',{'project':p,'revision':0,'manifest':{}}); roots.append(r)
    a,b=roots; (a/'hello.txt').write_text('first'); (a/'.env').write_text('excluded')
    client.push(a,'first','prompt','continue','test')
-   client.fetch_file=lambda project,name,h,revision,dest,caps,part=None:dest.write_bytes(base64.b64decode(store.read_file(project,name,revision)['content_base64']))
+   client.fetch_file=lambda project,name,h,revision,dest,caps,part=None,basis=None:dest.write_bytes(base64.b64decode(store.read_file(project,name,revision)['content_base64']))
    client.pull(b)
    self.assertEqual((b/'hello.txt').read_text(),'first'); self.assertFalse((b/'.env').exists())
    (a/'hello.txt').write_text('remote'); client.push(a,'second'); (b/'hello.txt').write_text('local')
@@ -130,8 +130,8 @@ class LargeFileStoreTests(unittest.TestCase):
  def test_no_file_limit_is_a_per_project_rule(self):
   p=store.create_project('NoLimit')['id']; q=store.create_project('Limited')['id']
   store.MAX_FILE=1000; store.MAX_CHECKPOINT=1500
-  self.assertEqual(store.project_rule(p),{'no_file_limit':False}); self.assertEqual(store.upload_limit(p),1000)
-  self.assertEqual(store.project_limit(p),{'no_file_limit':True}); self.assertEqual(store.project_rule(p),{'no_file_limit':True})
+  self.assertEqual(store.project_rule(p)['no_file_limit'],False); self.assertEqual(store.upload_limit(p),1000)
+  self.assertEqual(store.project_limit(p),{'no_file_limit':True}); self.assertEqual(store.project_rule(p)['no_file_limit'],True)
   self.assertEqual(store.upload_limit(p),None); self.assertEqual(store.upload_limit(q),1000); self.assertEqual(store.upload_limit(''),1000)
   big=b'z'*1001
   with self.assertRaisesRegex(ValueError,'Limit'): store.checkpoint(q,0,'x',files={'a':base64.b64encode(big).decode()})  # without the rule the default limits stay

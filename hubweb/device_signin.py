@@ -76,6 +76,7 @@ def poll(device_code,fingerprint):
   else:
    c.execute('UPDATE device_requests SET last_poll=? WHERE device_hash=?',(now,r['device_hash'])); failure=('authorization_pending','Waiting for approval in the portal')
  if failure: raise o.OAuthError(*failure)
+ store.alert_key_new(key['device_id'],'computer')   # hub 1.49.0: the keys alert, once the computer has its key
  return key
 # ---- the portal's side (admin operations; approving needs a fresh sign-in, see portal_login.STEPUP) ----------------------------------------
 def _waiting(c,user_code):
@@ -115,3 +116,8 @@ def device_codes_waiting():
   rows=c.execute("SELECT * FROM device_requests WHERE state='pending' AND expires>? ORDER BY created",(time.time(),)).fetchall()
   return [_describe(c,r) for r in rows]
 OPS={f.__name__:f for f in (device_code_lookup,device_code_approve,device_code_deny,device_codes_waiting)}
+def _waiting_for_inbox():
+ """Computers asking to sign in, for the approvals inbox (hubstore/approvals.py): names only, never a code; approved with the code they show."""
+ return [dict(id='signin:'+d['fingerprint'],project='',project_name='',what=f"sign in as a new computer: {d['name']} ({d['computer']})",asked_by=d['name'],
+              at=d['asked'],decide=[],expires_in=d['expires_in']) for d in device_codes_waiting()]
+store.approvals_source('signin',_waiting_for_inbox)

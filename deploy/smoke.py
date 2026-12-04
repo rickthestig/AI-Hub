@@ -33,7 +33,7 @@ try:
     z=zipfile.ZipFile(io.BytesIO(base64.b64decode(bundle['zip_base64'])))
     assert {'aihub.py','KEY.txt','SETUP.md'} <= set(z.namelist())
     assert base.encode()+b'/ai' in z.read('aihub.py')
-    assert b'phpwizard' not in z.read('SETUP.md')
+    assert base.encode()+b'/ai' in z.read('SETUP.md')   # it points at this hub, like aihub.py (the build scan keeps the original installation's address out)
     token=z.read('KEY.txt').decode().strip()
     def device(op,**args): return json.loads(request('/ai/remote/rpc','Bearer '+token,{'op':op,'args':args}))
     initialized=json.loads(request('/ai/mcp','Bearer '+token,{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-03-26','capabilities':{},'clientInfo':{'name':'package-smoke','version':'1'}}}))

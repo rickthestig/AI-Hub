@@ -11,13 +11,11 @@ function renderProjectActions(){
   banner.hidden=!historical;
   if(historical)banner.textContent=`You are viewing revision ${current.selected_revision}; the latest is ${current.revision}. Files and the resume prompt are from this revision, and saving or uploading is turned off until you return to the latest.`;
 }
+// Restore: first a preview of what it would bring back, take away and change (static/js/history.js), with the Restore button in that dialog.
 $('restore-revision').onclick=busyHandler($('restore-revision'),async()=>{
   const from=current.selected_revision;
   if(from===current.revision)return;
-  if(!confirm(`Restore the files of revision ${from} as a NEW checkpoint on top of revision ${current.revision}? Nothing is deleted; the revisions in between stay in the history.`))return;
-  const r=await api('restore_revision',{project_id:current.id,revision:from,base_revision:current.revision});
-  await openProject(current.id);
-  notice(r.unchanged?`Revision ${from} already matches the latest files; nothing to restore.`:`Restored revision ${from} as new revision ${r.revision}.`);
+  await showDiff(current.revision,from,from);
 });
 $('compare-latest').onclick=busyHandler($('compare-latest'),()=>showDiff(current.selected_revision,current.revision));
 $('archive-project').onclick=busyHandler($('archive-project'),async()=>{

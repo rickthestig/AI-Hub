@@ -164,14 +164,16 @@ def spawn_window(ms, conf, cwd, inner):
     return True
 
 
-def start_in_window(ms, conf, spec, entry, prompt, root):
-    """Open a terminal agent in its own terminal window: for a background caller that has no terminal to hand over."""
+def start_in_window(ms, conf, spec, entry, prompt, root, session=''):
+    """Open a terminal agent in its own terminal window: for a background caller that has no terminal to hand over. session: a conversation
+    to carry on (see build_argv)."""
     folder = root / '.aihub' if (root / '.aihub').is_dir() else ms.STATE_DIR
     folder.mkdir(parents=True, exist_ok=True)
     prompt_file = folder / 'handoff-prompt.txt'
     prompt_file.write_text(prompt + '\n', encoding='utf-8')
     # One short line as the opening prompt: no newlines or separators for a terminal launcher to misread. The full text stays in the file.
-    argv, passed = ms.build_argv(spec, entry, f'Continue the coding task in {root}. First read {prompt_file} which contains the handoff and current request.')
+    argv, passed = ms.build_argv(spec, entry, f'Continue the coding task in {root}. First read {prompt_file} which contains the handoff and current request.',
+                                 session)
     argv[0] = ms.agent_bin(spec) or argv[0]  # the window does not get a shell's PATH
     if not passed:
         ms.to_clipboard(prompt)
@@ -190,7 +192,7 @@ def start_agent(ms, spec, entry, prompt, root, session='', background=False):
     if kind == 'desktop' or (kind is None and conf['launch_mode'] == 'desktop'):
         return ms.start_desktop(spec, entry, prompt, Path(root))
     if background:
-        return ms.start_in_window(conf, spec, entry, prompt, Path(root))
+        return ms.start_in_window(conf, spec, entry, prompt, Path(root), session)
     argv, passed = ms.build_argv(spec, entry, prompt, session)
     if not passed:
         prompt_file = (root / '.aihub' if (root / '.aihub').is_dir() else ms.STATE_DIR) / 'handoff-prompt.txt'

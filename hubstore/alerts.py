@@ -21,8 +21,12 @@ def alerts():
   failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
-  if held: add('deploys-held','warn',f'{held} deploy(s) to home computers wait for your approval in the portal (Connections, Access settings)')
-  if SILENT_MINUTES>0:
+  if held: add('deploys-held','warn',f'{held} deploy(s) to home computers wait for your approval in the portal (Settings, Approvals)')
+  from hubstore.guardrails import _stop   # here, not at the top: guardrails comes later (store.py MODULES)
+  stop=_stop(c)   # 1.42.0: the stop switch
+  if stop: add('agents-stopped','warn',('Every agent is stopped: all keys are paused' if stop['mode']=='pause' else 'Every agent is stopped: the hub is read-only for agents')
+               +' (Settings, Security, Agent guardrails)')
+  if SILENT_MINUTES>0 and not (stop and stop['mode']=='pause'):   # a paused home device cannot check in: that is the switch, not a fault
    for r in c.execute('SELECT DISTINCT t.id,t.label,t.last_seen FROM tokens t JOIN homes h ON h.device=t.id').fetchall():
     if now-(r['last_seen'] or 0)>SILENT_MINUTES*60 and now-STARTED>SILENT_MINUTES*60:  # after a restart, give it time to check in first
      add('home-silent:'+r['id'],'error',f"Home device {r['label']} has not contacted the hub for "+(f"{round((now-r['last_seen'])/60)} minutes" if r['last_seen'] else 'a long time'))

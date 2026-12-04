@@ -1,11 +1,21 @@
 """Pure value helpers shared across areas: path validation, text trimming, checkpoint briefs, client info."""
-import json
+import json, re
 
+# Windows reads a name with trailing dots or spaces as the name without them (".git." is .git) and answers to 8.3 short names (GIT~1 is .git,
+# AIHUB~1 is .aihub), so a path checked only by its long name could still write into a private folder on a Windows computer.
+SHORT_NAME=re.compile(r'([^~.]{1,6})~[0-9]{1,6}(?:\.[^.]{0,3})?')
+SHORT_STEMS=('git','aihub','ssh','node_m','env','creden','id_ed2')   # the start of the 8.3 name of each excluded name below
+def _as_windows(x):
+ """The name Windows would use for a path component: trailing dots and spaces dropped, in lower case."""
+ return x.rstrip('. ').lower()
+def _short_alias(x):
+ m=SHORT_NAME.fullmatch(x)
+ return bool(m) and m.group(1).lower().startswith(SHORT_STEMS)
 def clean_path(p):
- if not isinstance(p,str) or len(p)>500 or not p or '\\' in p or ':' in p or '\x00' in p or p.startswith('/') or any(x in ('','.', '..') for x in p.split('/')):
+ if not isinstance(p,str) or len(p)>500 or not p or '\\' in p or ':' in p or '\x00' in p or p.startswith('/') or any(x in ('','.', '..') or not _as_windows(x) for x in p.split('/')):
   raise ValueError('Invalid relative file path')
- if any(x.lower() in ('.git','.aihub','.ssh','node_modules') for x in p.split('/')): raise ValueError('Private or generated directory excluded')
- if any(x.lower().startswith('.env') or x.lower() in ('id_rsa','id_ed25519','credentials.json') or x.lower().endswith(('.pem','.key')) for x in p.split('/')): raise ValueError('Credential-like file excluded')
+ if any(_as_windows(x) in ('.git','.aihub','.ssh','node_modules') or _short_alias(x) for x in p.split('/')): raise ValueError('Private or generated directory excluded')
+ if any(_as_windows(x).startswith('.env') or _as_windows(x) in ('id_rsa','id_ed25519','credentials.json') or _as_windows(x).endswith(('.pem','.key')) for x in p.split('/')): raise ValueError('Credential-like file excluded')
  return p
 def _cut(text,limit):
  text=text if isinstance(text,str) else ''

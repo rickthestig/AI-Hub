@@ -72,7 +72,8 @@ def start_hub(tmp, port):
     """The real server, in this process, on 127.0.0.1. Requests without credentials are the portal (as behind the proxy); /remote/ is /api/."""
     token = 'layout-check-' + os.urandom(8).hex()
     (tmp / 'web-token').write_text(token)
-    os.environ.update(AI_DATA=str(tmp / 'data'), WEB_TOKEN_FILE=str(tmp / 'web-token'), PUBLIC_ORIGIN=f'http://127.0.0.1:{port}', AI_BACKGROUND='0')
+    os.environ.update(AI_DATA=str(tmp / 'data'), WEB_TOKEN_FILE=str(tmp / 'web-token'), PUBLIC_ORIGIN=f'http://127.0.0.1:{port}', AI_BACKGROUND='0',
+                      AI_BACKUP_DIR=str(tmp / 'data' / 'backups'))   # a backup the check makes stays in its own folder
     (tmp / 'data').mkdir()
     os.chdir(ROOT); sys.path.insert(0, str(ROOT))
     import server, store, uvicorn
@@ -105,6 +106,9 @@ def seed(store, server):
     store.create_project('Second project', 'Another')
     store.skill_publish('layout-sample', {'SKILL.md': '---\nname: layout-sample\ndescription: A sample skill for the layout check.\n---\nDo the thing.\n'}, 'first', 'web')
     store.memory_save('', 'preferred-language', 'Answers in English.', hub_wide=True)
+    # Memory tidy-up (hub 1.37.0): the same name with other text in a project, so the Memories view's tidy-up panel has a row with long text.
+    if getattr(store, 'memory_tidy', None):
+        store.memory_save(p, 'preferred-language', 'Answers in German for this project ' + 'averyveryverylongunbrokenword' * 3)
     for label, host, version in (('Laptop client', 'laptop', 'aihub-1.0'), ('Server client', 'server', server.client_version() or 'aihub-1.0')):
         t = store.tokens_create(label); fp = hashlib.sha256(host.encode()).hexdigest()
         store.token_auth(t['token'], fp)
@@ -120,6 +124,23 @@ def seed(store, server):
                               paths=[{'path': 'src/app.py', 'start_line': 1, 'end_line': 2}, 'scripts/'], session='a1laptop', agent='claude')
         store.scratchpad_post(p, 'question', 'Is anyone else changing README.md this afternoon?', session='a2server', agent='codex')
     store.handoff_create('web', p, '', 'Continue the layout work', '')
+    # The audit trail (hub 1.40.0): a save by a key with a long session, a refused call and a sign-in, so Settings, Security lays out its rows.
+    if getattr(store, 'audit_trail_record', None):
+        store.audit_trail_record('checkpoint', key=t['id'], target=p, project=p, session='session-' + 'averyveryverylongunbrokenword' * 3, agent='claude',
+                                 address='2001:db8:85a3::8a2e:370:7334', via='mcp', detail={'files': {'count': 12, 'first': ['src/' + 'averyveryverylongunbrokenword' * 3 + '.py']}, 'revision': 3})
+        store.audit_trail_record('key_check', outcome='refused', kind='sign-in', key_label='Unknown or expired key', target='/api/rpc', address='198.51.100.23',
+                                 via='http', detail={'why': 'Invalid token', 'status': 401})
+        store.audit_trail_record('sign_in', kind='sign-in', key='web', target='portal', address='192.0.2.10', via='http', detail={'method': 'passkey'})
+    # Secret checks (hub 1.41.0): a refused save with a found secret, so the trail lays out its row (where and how many, never the value).
+    if getattr(store, 'secret_check_settings', None) and getattr(store, 'audit_trail_record', None):
+        store.audit_trail_record('secret_found', outcome='refused', kind='change', key=t['id'], target=p, project=p, agent='claude', via='mcp',
+                                 detail={'during': 'patch_files', 'area': 'saves', 'count': 2, 'kinds': ['GitHub token', 'Possible secret'],
+                                         'places': ['src/' + 'averyveryverylongunbrokenword' * 3 + '.py:3', 'config/app.env:1']})
+    # Removals need the owner's yes (hub 1.36.0): on, with an ask, so the project's Settings tab lays out the whole panel.
+    if getattr(store, 'removal_guard_set', None):
+        store.removal_guard_set(p, True)
+        try: store.checkpoint(p, 2, 'Try a removal', deleted=['scripts/run.sh'], auth=t['id'])
+        except store.Forbidden: pass
     # More than one person (hub 1.32.0): the People tab, a person's key and the project's Members panel show only on a multi-user hub.
     if getattr(store, 'hub_mode_set', None):
         store.hub_mode_set('multi')
@@ -131,6 +152,47 @@ def seed(store, server):
         if getattr(store, 'lock_files', None):
             store.lock_files(p, [{'path': 'src/app.py', 'start_line': 1, 'end_line': 2, 'note': 'Renaming main ' + 'averyveryverylongunbrokenword' * 2},
                                  {'path': 'scripts/'}], session='s1sam', agent='claude', auth=k['id'])
+        # Agent guardrails (hub 1.42.0): a person's rule and a paused key of theirs, so Settings, Security lays out the People rows and pills.
+        if getattr(store, 'guardrail_person_set', None):
+            store.guardrail_person_set(sam['id'], {'actions': ['save'], 'per_minute': 60})
+            store.guardrail_key_set(k['id'], {'paused': True})
+    # Agent guardrails (hub 1.42.0): a key with its own rule and a call it refused, so the keys list and the audit trail lay out their rows.
+    if getattr(store, 'guardrail_key_set', None):
+        store.guardrail_key_set(t['id'], {'actions': ['save', 'handoff'], 'per_minute': 120, 'per_hour': 2400})
+        if getattr(store, 'audit_trail_record', None):
+            store.audit_trail_record('task_create', outcome='refused', kind='change', key=t['id'], target=p, project=p, via='rpc',
+                                     detail={'why': 'Guardrail: this key may not run deploys or other work on home computers; it may read, save, handoff.',
+                                             'guardrail': 'action', 'status': 403})
+    # Usage and cost (hub 1.54.0): token reports from a computer with a model the hub has no price for, a budget past its warning share, a
+    # tokens budget and a quota for each project, so the Status page's Usage and cost panel lays out its rows, bars, budgets and quotas.
+    if getattr(store, 'usage_tokens_report', None):
+        store.usage_tokens_report(t['id'], [dict(input=120000, output=8000, cache_read=900000, model='claude-sonnet-4-6', project_id=p, agent='claude', session='a1laptop'),
+                                            dict(input=40000, output=2000, model='claude-opus-4-8', project_id=p, agent='codex'),
+                                            dict(input=5000, output=500, model='acme-' + 'averyveryverylongunbrokenword' * 2, agent='opencode')])
+        store.usage_budget_set('project', p, amount=1, warn_at=50)
+        store.usage_budget_set('hub', amount=50_000_000, metric='tokens')
+        store.storage_quota_set('projects', bytes=2000, mode='warn')
+    # One approvals inbox (hub 1.43.0): a deploy waiting for a yes, a declined removal and a person whose deploys always wait, so Settings,
+    # Approvals lays out its waiting, rules and decided rows (the removal asked for above waits there too).
+    if getattr(store, 'approval_rule_set', None):
+        store.home_set(p, t['id'])
+        store.approval_rule_set('deploys', 'approve', project_id=p)
+        rev = store.get_project(p, history=False)['revision']
+        store.checkpoint(p, rev, 'Add notes for the team', files={'docs/notes.md': enc('# Notes\n')}, auth=t['id'])
+        try: store.checkpoint(p, rev + 1, 'Try another removal', deleted=['README.md'], auth=t['id'])
+        except store.Forbidden: pass
+        store.approval_decline([i for i in store.approvals_inbox()['waiting'] if i['kind'] == 'removal'][-1]['id'])
+        if store.approvals_settings()['mode'] == 'multi':
+            person = next(x for x in store.approvals_settings()['people'] if x['name'].startswith('Sam '))
+            store.approval_rule_set('deploys', 'approve', person=person['id'])
+    # Retention, legal holds and data export (hub 1.55.0): an open hold with a long reason and an ended one, so Settings, Data lays out its rows.
+    if getattr(store, 'legal_hold_place', None):
+        second = next(x['id'] for x in store.list_projects() if x['name'] == 'Second project')
+        store.legal_hold_place('project', second, 'Matter 2026-114: keep everything about this project ' + 'averyveryverylongunbrokenword' * 3)
+        ended = store.legal_hold_place('project', p, 'Request from the client to keep the sample project')
+        store.legal_hold_end(ended['id'], 'The request was withdrawn ' + 'averyveryverylongunbrokenword' * 2)
+    # Restore from a backup (hub 1.56.0): one backup, so Settings, Data lists a copy to open.
+    if getattr(store, 'restore_sources', None): store.backup_now()
     return p
 
 
@@ -184,6 +246,17 @@ def run(out, chromium):
                     page.click('.card >> nth=0'); page.wait_for_load_state('networkidle')
                     for tab in DETAIL_TABS:
                         page.click(f'#tab-{tab}'); page.wait_for_load_state('networkidle'); check('project-' + tab)
+                    # The restore preview and the side-by-side diff (hub 1.35.0): open revision 1, preview its restore, open the changed file and,
+                    # where the window is wide enough to offer it, flip to side by side.
+                    # The sample project by name: the first card is the newest project, which has no revisions.
+                    page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
+                    page.click('#project-list .card:has-text("Layout check project") >> nth=0'); page.wait_for_load_state('networkidle')
+                    page.click('#tab-history'); page.click('#history .rev-link:text-is("Revision 1")'); page.wait_for_load_state('networkidle')
+                    page.click('#restore-revision'); page.wait_for_selector('#diff-dialog[open]'); check('restore-preview')
+                    page.click('#diff-paths .file >> nth=0'); page.wait_for_selector('#diff-file:not([hidden])'); check('restore-preview-file')
+                    if page.is_visible('#diff-file .diff-flip'):
+                        page.click('#diff-file .diff-flip'); page.wait_for_selector('#diff-file .sbs'); check('diff-side-by-side')
+                    page.click('#close-diff')
                     page.close()
             browser.close()
     finally:

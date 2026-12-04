@@ -4,6 +4,8 @@ from hubstore.db import connect
 from hubstore.lookups import _admin, _device, _granted, _label, _restricted, project
 from hubstore.memory import MEMORY_OPS
 from hubstore.policy import Forbidden, _policy, _project_created
+from hubstore.removal_guard import _rg_rule
+from hubstore.secret_checks import _sc_rule
 from hubstore.users import _person_created, _person_gate, _person_projects, _person_scoped
 
 # Default (nothing configured): every key reads and writes every project, as before. Two independent limits an admin can set in the portal:
@@ -33,26 +35,37 @@ READ_OPS=set("list_projects get_project read_file file_sizes search_files search
 READ_OPS|={'memory_find','brief_me','deploy_status','deploy_log'}   # 1.21.0: ranked memory search, the one-call brief, deploy status and full task logs
 # A read-only key still identifies its computer and receives: it registers, reports usage, takes tasks and handoffs addressed to it.
 READ_OPS|={'device_register','device_enroll','usage_report','agent_status_report','tasks_claim','tasks_report','handoff_claim','handoff_report'}
+READ_OPS|={'me_info','me_keys','me_approvals','me_device_lookup'}   # 1.44.0: a person's own page (hubweb/sso_ops.py PERSON_READS)
+READ_OPS|={'me_alerts'}   # 1.49.0: a person's own alert settings (hubweb/sso_ops.py PERSON_READS)
+READ_OPS|={'usage_tokens_report','usage_mine','me_usage'}   # 1.54.0: a read-only key still reports the tokens it used and reads its own and its person's usage
+READ_OPS|={'me_review_diff'}   # 1.52.0: what a skill or memory change waiting for a hub maintainer would change
+READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
 READ_OPS|={'offsite_pending','offsite_received'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
 # Prompt handoffs: a read-only key takes and answers the ones addressed to it and reads its own; sending one needs a key that may write.
 READ_OPS|={'prompt_handoffs_poll','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply','prompt_handoff_get','prompt_handoffs_sent'}
 def _referenced(op,args):
- """Stored files a save points at by hash (checkpoint `hashes`, patch_files {"hash"} edits): a restricted key may only use files it uploaded or can already read."""
+ """Stored files a save points at by hash (checkpoint `hashes`, patch_files {"hash"} edits, and the same edits given to check_interference, which
+ dry-runs them): a restricted key may only use files it uploaded or can already read."""
  if op=='checkpoint' and isinstance(args.get('hashes'),dict): return set(args['hashes'].values())
- if op=='patch_files' and isinstance(args.get('edits'),list): return {e['hash'] for e in args['edits'] if isinstance(e,dict) and isinstance(e.get('hash'),str)}
+ if op in ('patch_files','check_interference') and isinstance(args.get('edits'),list): return {e['hash'] for e in args['edits'] if isinstance(e,dict) and isinstance(e.get('hash'),str)}
  return set()
 # 1.22.0: reading a project's living state, and a key's own skill subscriptions, sync and use reports (they change nothing anyone else sees).
 READ_OPS|={'project_state','memory_stale','skill_sync','skill_follow','skill_unfollow','skill_used'}
 READ_OPS|={'file_history','file_versions','changes_since','teamwork_settings'}   # 1.29.0: per-file versions and partial sync, teamwork settings (docs/design-teamwork.md)
+READ_OPS|={'blob_signature'}   # 1.39.0: block fingerprints of a stored file the key may read (changed parts only, hubstore/blob_delta.py)
+READ_OPS|={'secret_check_settings'}   # 1.41.0: any key may read the secret check settings its saves meet (hubstore/secret_checks.py)
 READ_OPS|={'locks_list'}   # 1.30.0: a read-only key may see the locks, but taking or releasing one is a write (lock_files and unlock_files are in WRITES)
 READ_OPS|={'scratchpad_read','check_interference'}   # 1.31.0: a read-only key may read the scratchpad and check a change; posting is a write (scratchpad_post is in WRITES)
 READ_OPS|={'project_members'}   # 1.32.0: who else may use a project; changing members (project_member_set) and breaking a lock (lock_break) are writes
+READ_OPS|={'guardrails_mine'}   # 1.42.0: any key may read the guardrails it meets (hubstore/guardrails.py)
 WRITES+=('lock_break','project_member_set')
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
  if _admin(device_id): return
  pid=args.get('project_id') if isinstance(args,dict) else None
  with connect() as c:
+  from hubstore.guardrails import check as _guardrails   # here, not at the top: guardrails comes after this module (store.py MODULES)
+  _guardrails(c,device_id,op,args)   # 1.42.0: the stop switch and the key's allowed actions
   policy=c.execute('SELECT read_only,no_publish FROM tokens WHERE id=?',(device_id,)).fetchone()
   if policy and policy['read_only'] and op not in READ_OPS: raise Forbidden('This key is read-only')
   if policy and policy['no_publish'] and op=='skill_publish': raise Forbidden('Skill publishing is disabled for this key')
@@ -69,7 +82,7 @@ def authorize(device_id,op,args):
    if policy and policy['no_publish']: raise Forbidden('Publishing (skills and hub-wide memories) is disabled for this key')
    if limited: raise Forbidden('This key is restricted to its granted projects and cannot change hub-wide memories')
    return
-  if not limited and not (pid and op in WRITES): return
+  if not limited and not (pid and op in WRITES+('handoff_create',)): return
   mine=_granted(c,device_id)
   if limited:
    if op in ('handoff_claim','handoff_report','tasks_report'):
@@ -83,7 +96,7 @@ def authorize(device_id,op,args):
     if row and row[0] not in mine: raise Forbidden('This key has no access to that project')
    if op=='create_project': raise Forbidden('This key is restricted to its granted projects and cannot create projects')
    if pid and pid not in mine: raise Forbidden('This key has no access to that project')
-  if pid and op in WRITES and pid not in mine and c.execute('SELECT 1 FROM protected WHERE project=?',(pid,)).fetchone():
+  if pid and op in WRITES+('handoff_create',) and pid not in mine and c.execute('SELECT 1 FROM protected WHERE project=?',(pid,)).fetchone():   # a handoff hands the project to another computer's agent, like a task
    raise Forbidden('This project is protected: only keys granted to it in the portal can change it')
 def scoped(device_id,op,result):
  """Drop what a restricted key, or another person's key on a multi-user hub, may not see from a list answer (projects, search hits, tasks,
@@ -116,9 +129,11 @@ def project_limit(project_id: str,no_file_limit: bool=True):
   else: c.execute('DELETE FROM project_limits WHERE project=?',(project_id,))
  return {'no_file_limit':bool(no_file_limit)}
 def project_rule(project_id: str):
- """A project's rules: no_file_limit is True when this project is exempt from the file-size limits. The default limits apply unless the portal set the rule."""
+ """A project's rules: no_file_limit is True when this project is exempt from the file-size limits. The default limits apply unless the portal set the rule.
+ removals_need_yes is True when removing files or restoring a revision here needs the owner's yes; removals_allowed_until is when an open window ends.
+ secret_checks is what possible secrets in a key's saves here meet: off, warn (saved, with a warning) or refuse (hubstore/secret_checks.py)."""
  with connect() as c:
-  project(c,project_id); return {'no_file_limit':bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())}
+  project(c,project_id); return {'no_file_limit':bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone()),**_rg_rule(c,project_id),**_sc_rule(c,project_id)}
 def access_grant(project_id: str,device_id: str,granted: bool=True):
  """Admin: let a key write a protected project / use it while restricted, or take that away."""
  with connect() as c:

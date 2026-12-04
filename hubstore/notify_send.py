@@ -1,12 +1,13 @@
 """Delivers alerts in the background: a short queue and one worker thread, so a slow push service or chat app never holds up a
 handoff, a deploy report or an agent's status. A destination gets at most NT_RATE messages in NT_WINDOW seconds; a push subscription its service
 says is gone (404 or 410) is removed; one that fails NT_FAIL_LIMIT times in a row is paused until the owner turns it back on in the portal.
-Requests go only to the address a destination was saved with (hubstore/notify.py checks it), and redirects are not followed."""
+Requests go only to the address a destination was saved with (hubstore/notify.py checks it), and redirects are not followed.
+Hub 1.49.0: an alert may name the people it is about (people=): their own destinations get it too, when the owner allows people's alerts."""
 import json, queue, threading, time, urllib.error, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
-from hubstore.notify import NT_EVENTS, _nt_conf, _nt_forget, _nt_vapid, notify_wanted
+from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_people_on, _nt_person_rows, _nt_vapid, notify_wanted
 from hubstore.redact import redact
 from hubstore.webpush import vapid_auth, wp_encrypt
 
@@ -22,12 +23,18 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body=''): return {'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
-def notify_event(event,title,body=''):
- """Queue one alert for the destinations that want this event. Never raises and never waits: an alert must not break what it reports."""
+def _nt_message(event,title,body='',also=(),people=()):
+ msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
+ if also: msg['also']=[e for e in also if e in NT_EVENTS]
+ if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
+ return msg
+def notify_event(event,title,body='',also=(),people=()):
+ """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
+ the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
+ whose own destinations get it too when they chose the event. Never raises and never waits: an alert must not break what it reports."""
  try:
-  if event not in NT_EVENTS or not notify_wanted(event): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body)); return True
+  if event not in NT_EVENTS or not any(notify_wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people)); return True
  except Exception: return False   # a full queue drops the alert
 def _nt_start():
  with _LOCK:
@@ -48,19 +55,27 @@ def _nt_room(tid):
  now=time.monotonic(); recent=[t for t in _NT_SENT.get(tid,[]) if t>now-NT_WINDOW]; room=len(recent)<NT_RATE
  _NT_SENT[tid]=recent+[now] if room else recent
  return room
-def notify_deliver(msg,only=None,force=False):
+def notify_deliver(msg,only=None,force=False,person=False):
  """Send one message now to each destination that should get it: [{id, name, ok, error}]. force (a test): even while alerts are off, to every
- destination that is on (or to `only`, on or not), whatever its events."""
+ destination that is on (or to `only`, on or not), whatever its events. Hub 1.49.0: the people the message names (msg['people']) get it on
+ their own destinations too, while the owner allows it; person=True with only: a test of that person's destination."""
  with connect() as c:
   conf=_nt_conf(c)
   if not (conf['enabled'] or force): return []
-  rows=c.execute('SELECT * FROM notify_targets WHERE id=?',(only,)).fetchall() if only else c.execute('SELECT * FROM notify_targets WHERE enabled=1 ORDER BY created').fetchall()
-  vapid=_nt_vapid(c) if any(r['kind']=='push' for r in rows) else None
+  if person: rows,theirs=[],c.execute('SELECT * FROM notify_person_targets WHERE id=?',(only,)).fetchall()
+  else:
+   rows=c.execute('SELECT * FROM notify_targets WHERE id=?',(only,)).fetchall() if only else c.execute('SELECT * FROM notify_targets WHERE enabled=1 ORDER BY created').fetchall()
+   people=msg.get('people') or []
+   theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
+  vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None
  out=[]
- for r in rows:
-  if not force and (msg['event'] not in json.loads(r['events']) or not _nt_room(r['id'])): continue
-  ok,status,error=_nt_send(r,msg,vapid,conf['contact'])
-  _nt_result(r,ok,status,error); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
+ for table,group in (('notify_targets',rows),('notify_person_targets',theirs)):
+  for r in group:
+   chosen=json.loads(r['events'])
+   always=msg['event'] in NT_ALWAYS and table=='notify_targets'   # an admin change or the break-glass account (hub 1.45.0): every destination of the owner's, never rate-limited away
+   if not force and not always and (not any(e in chosen for e in (msg['event'],*msg.get('also',()))) or not _nt_room(r['id'])): continue
+   ok,status,error=_nt_send(r,msg,vapid,conf['contact'])
+   _nt_result(r,ok,status,error,table); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
  return out
 class _NtNoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None   # a redirect is an error, never a second address
@@ -71,9 +86,16 @@ def _nt_post(url,data,headers):
  try:
   with _NT_OPENER.open(request,timeout=NT_TIMEOUT) as response: return response.status
  except urllib.error.HTTPError as e: return e.code
+def _nt_teams_text(text): return text.replace('](','] (')   # a name never becomes a Markdown link in a card
 def _nt_hook_body(kind,msg):
  text=msg['title']+('\n'+msg['body'] if msg['body'] else '')
  if kind=='discord': return {'content':_cut(text,1900),'username':_nt_sender(),'allowed_mentions':{'parse':[]}}   # no @everyone, no pings
+ if kind=='teams':   # hub 1.49.0: an Adaptive Card, which a Teams Workflows webhook posts in its channel (as the workflow's sender, so the hub names itself)
+  body=[{'type':'TextBlock','text':_nt_teams_text(msg['title']),'weight':'Bolder','wrap':True}]
+  if msg['body']: body.append({'type':'TextBlock','text':_nt_teams_text(msg['body']),'wrap':True})
+  body.append({'type':'TextBlock','text':_nt_teams_text(_nt_sender()),'isSubtle':True,'size':'Small','wrap':True})
+  return {'type':'message','attachments':[{'contentType':'application/vnd.microsoft.card.adaptive','contentUrl':None,
+   'content':{'$schema':'http://adaptivecards.io/schemas/adaptive-card.json','type':'AdaptiveCard','version':'1.4','body':body}}]}
  return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')}   # Slack: no <!channel> or links from names
 def _nt_send_push(r,msg,vapid,contact):
  keys=json.loads(r['keys'])
@@ -88,11 +110,12 @@ def _nt_send(r,msg,vapid,contact):
  except urllib.error.URLError as e: return False,0,_cut('Could not connect: '+str(e.reason),200)
  except Exception as e: return False,0,_cut(str(e) if isinstance(e,ValueError) else type(e).__name__,200)
  return (True,status,'') if 200<=status<300 else (False,status,f'HTTP {status}')
-def _nt_result(r,ok,status,error):
+def _nt_result(r,ok,status,error,table='notify_targets'):
+ if table not in ('notify_targets','notify_person_targets'): raise ValueError('table')
  with connect() as c:
-  if ok: c.execute("UPDATE notify_targets SET last_ok=?,last_error='',failures=0 WHERE id=?",(time.time(),r['id']))
-  elif r['kind']=='push' and status in (404,410): c.execute('DELETE FROM notify_targets WHERE id=?',(r['id'],))   # the browser unsubscribed
-  else: c.execute('UPDATE notify_targets SET last_error=?,failures=failures+1,enabled=CASE WHEN failures+1>=? THEN 0 ELSE enabled END WHERE id=?',(error,NT_FAIL_LIMIT,r['id']))
+  if ok: c.execute(f"UPDATE {table} SET last_ok=?,last_error='',failures=0 WHERE id=?",(time.time(),r['id']))
+  elif r['kind']=='push' and status in (404,410): c.execute(f'DELETE FROM {table} WHERE id=?',(r['id'],))   # the browser unsubscribed
+  else: c.execute(f'UPDATE {table} SET last_error=?,failures=failures+1,enabled=CASE WHEN failures+1>=? THEN 0 ELSE enabled END WHERE id=?',(error,NT_FAIL_LIMIT,r['id']))
  if not ok: _nt_forget()
 def notify_test(id=''):
  """Admin (portal): send a test alert now, to one destination (id) or to every one that is on, even while alerts are off; says how each send went."""

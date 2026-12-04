@@ -10,15 +10,17 @@ warn (the save goes through and its answer says whose locks it touched) or enfor
 The portal owner's saves, and the hub's own (a notes merge), are never refused, only warned. After a save, sections are moved with their text (difflib opcodes) and the saver's
 own locks on the files it changed are renewed; a section whose every line was removed becomes `lost`, and its holder hears about it (and
 about a broken lock) on their next call. Expired locks end lazily on every call and in the background tick; ended ones are kept 7 days."""
-import difflib, hashlib, json, os, re, time
+import hashlib, json, os, re, time
 from hubstore.briefing import register_source
 from hubstore.db import connect
 from hubstore.formats import _cut, clean_path
+from hubstore.holds import HELD_PROJECTS, rt_days
 from hubstore.holders import _key_label, holder as _holder, same_holder
 from hubstore.lookups import project
 from hubstore.notify_events import alert_lock_broken, alert_lock_refused
 from hubstore.save_hooks import Refused, register_after, register_check
 from hubstore.teamwork import _teamwork_values
+from hubstore.textpatch import line_opcodes
 from hubstore.users import _audit, _may_break
 from hubstore import agent_status as _agent_status
 
@@ -108,7 +110,7 @@ def _locks_overlap(a,b):
   return a['start_line']<=b['end_line'] and b['start_line']<=a['end_line']
  return True
 def _covers(r,path): return r['path']==path or (r['path'].endswith('/') and path.startswith(r['path']))
-def _opcodes(old,new): return difflib.SequenceMatcher(None,old,new,autojunk=False).get_opcodes()
+def _opcodes(old,new): return line_opcodes(old,new)   # None: too repetitive to compare in time (hubstore/textpatch.py)
 def _touches_section(ops,start,end):
  """A changed or deleted line inside lines start..end (1-based), or a line inserted strictly inside them."""
  s0,e0=start-1,end-1
@@ -151,7 +153,8 @@ def _check(c,project_id,base,new,holder,settings):
    if r['kind']=='section' and path in base and path in new:
     if path not in texts: texts[path]=(_text(c,base[path]),_text(c,new[path]))
     old,now_=texts[path]
-    if old is not None and now_ is not None and not _touches_section(_opcodes(_lines(old),_lines(now_)),r['start_line'],r['end_line']): continue
+    ops=_opcodes(_lines(old),_lines(now_)) if old is not None and now_ is not None else None
+    if ops is not None and not _touches_section(ops,r['start_line'],r['end_line']): continue
    touched.append((r,path)); break
  if same_warn: notes.append(same_warn)
  if not touched: return notes
@@ -182,7 +185,9 @@ def _after(c,project_id,revision,old,new,holder):
   a,b=texts[path]
   if a is None or b is None: continue   # binary or too large now: the section keeps its lines
   la,lb=_lines(a),_lines(b)
-  moved=_moved_section(_opcodes(la,lb),r['start_line'],r['end_line'])
+  ops=_opcodes(la,lb)
+  if ops is None: continue   # too repetitive to follow the lines in time: the section keeps its lines
+  moved=_moved_section(ops,r['start_line'],r['end_line'])
   if moved is None:
    c.execute("UPDATE locks SET state='lost',ended=?,ended_by='save',end_reason='a save removed every line of the section' WHERE id=?",(now,r['id'])); continue
   c.execute('UPDATE locks SET start_line=?,end_line=?,anchor_revision=?,anchor_hash=? WHERE id=?',(moved[0],moved[1],revision,_section_hash(lb,*moved),r['id']))
@@ -334,7 +339,7 @@ def locks_tick():
  """Background: end expired locks, forget ended ones after 7 days and those of deleted projects."""
  with connect() as c:
   _expire(c)
-  c.execute("DELETE FROM locks WHERE state<>'active' AND ended<?",(_now()-KEEP_ENDED_DAYS*86400,))
+  c.execute(f"DELETE FROM locks WHERE state<>'active' AND ended<? AND project NOT IN {HELD_PROJECTS}",(_now()-rt_days(c,'activity')*86400,))   # 1.55.0: activity retention, legal holds
   c.execute('DELETE FROM locks WHERE project NOT IN (SELECT id FROM projects)')
 
 # ---- Agents now and agent_status: a stopped session's locks end; the list shows how many each session holds ----

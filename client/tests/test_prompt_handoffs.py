@@ -53,6 +53,7 @@ class Base(unittest.TestCase):
         self.message = stack.enter_context(patch.object(aihub, 'receiver_message', MagicMock(return_value=None)))
         self.notice = stack.enter_context(patch.object(aihub, 'receiver_notice', MagicMock()))
         stack.enter_context(patch.object(aihub, 'receiver_gui_env', MagicMock()))
+        self.can_ask = stack.enter_context(patch.object(aihub, 'receiver_can_ask', MagicMock(return_value=True)))  # a desktop to ask on
         stack.enter_context(contextlib.redirect_stdout(io.StringIO())); stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
         self.stack = stack
 
@@ -158,6 +159,17 @@ class RunTests(Base):
         self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
         self.assertEqual([a['state'] for a in api.ops('prompt_handoff_report')], ['shown'])
         self.assertEqual(api.ops('prompt_handoff_claim'), [])
+
+    def test_a_computer_with_no_desktop_tells_the_sender_instead_of_asking_nobody(self):
+        api = self.hub(self.answers(prompt_handoff_get={**TASK, 'to_device': 'pc-bbbbbbbbbbbb'}))
+        self.can_ask.return_value = False
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.message.assert_not_called(); self.assertEqual(api.ops('prompt_handoff_claim'), [])
+        [shown] = api.ops('prompt_handoff_report')
+        self.assertEqual(shown['state'], 'shown'); self.assertIn('"mode": "auto"', shown['detail']); self.assertIn('task run --id p1', shown['detail'])
+        api = self.hub(self.answers(prompt_handoff_get={**TASK, 'to_device': ''}))  # a task for anyone: left for a computer that can ask
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.assertEqual(api.ops('prompt_handoff_report'), [])
 
     def test_an_agent_out_of_usage_hands_the_task_to_the_next(self):
         self.settings(mode='ask', agent='claude')

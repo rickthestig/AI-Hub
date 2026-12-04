@@ -2,9 +2,11 @@
 import secrets, time
 from hubstore.db import connect
 from hubstore.formats import _cut, _info, _pc
+from hubstore.holds import HELD_KEYS, HELD_PROJECTS, rt_days
 from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _client, _label, _pc_clients, _pc_name, project
 from hubstore.notify_events import alert_handoff
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
 def _handoff(c,r):
@@ -50,6 +52,7 @@ def handoff_create(device_id,project_id,to='',note='',agent=''):
  if not isinstance(note,str) or len(note)>4000: raise ValueError('The note is limited to 4000 characters')
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
  if not isinstance(to,str): raise ValueError('Invalid target device')
+ found=secret_gate('handoffs',device_id,dict(note=note),project_id) if note else {}   # possible secrets in the note (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
   if not p['revision']: raise ValueError('Nothing to hand off: the project has no checkpoint yet')
@@ -63,11 +66,13 @@ def handoff_create(device_id,project_id,to='',note='',agent=''):
    rows=_pc_clients(c,target) if target.startswith('pc-') else c.execute('SELECT id,label,info,last_seen,enrolled FROM tokens WHERE id=?',(target,)).fetchall()
    known=[a for r in rows for a in _client(r)['agents']]
    if known and agent not in known: out['warning']=f"{out['to_label']} did not report {agent} as installed (it has: {', '.join(sorted(set(known)))})"
-  return out
+  return with_secrets(out,found)
 HANDOFF_STATES=('shown','declined','opened','failed','running','done')  # running/done: an unattended (headless) run on the receiving computer
 def _handoffs_tidy(c,now):
+ """Expire unanswered handoffs and forget finished ones after the prompts retention time (hub 1.55.0, hubstore/holds.py; 30 days unless the
+ owner changed it). A legal hold on the project, or on the person whose key sent or got one, keeps it."""
  c.execute("UPDATE handoffs SET status='expired' WHERE status='pending' AND created<?",(now-HANDOFF_DAYS*86400,))
- c.execute("DELETE FROM handoffs WHERE status!='pending' AND created<?",(now-30*86400,))
+ c.execute(f"DELETE FROM handoffs WHERE status!='pending' AND created<? AND project NOT IN {HELD_PROJECTS} AND from_device NOT IN {HELD_KEYS} AND to_device NOT IN {HELD_KEYS}",(now-rt_days(c,'prompts')*86400,))
  c.execute('DELETE FROM handoff_reports WHERE handoff NOT IN (SELECT id FROM handoffs)')
 def handoffs_pending(device_id):
  """Device: handoffs waiting for this client (addressed to it, to its computer, or to any device), newest first. Its own requests are left out.

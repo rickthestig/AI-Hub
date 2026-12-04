@@ -1,0 +1,212 @@
+/* One approvals inbox (hub 1.43.0, hubstore/approvals.py): Settings, Approvals. Three panels: what waits for your yes now (deploys, removals,
+   computers asking to sign in, hub updates from GitHub since 1.48.0, skill versions and hub-wide memory changes since 1.52.0), the rules that make things wait (deploys hub-wide and per project, removals per project, and on a multi-user
+   hub people's deploys and each person's own rules; since 1.52.0 skills, hub-wide memories and trusted keys), and what you decided lately. A skill
+   or memory change has Show changes, which opens the diff dialog (history.js) with what a yes would change. Approving and changing a rule ask you to confirm your
+   sign-in, like the access settings. A computer's sign-in is approved only with the code its screen shows, so its row opens that box.
+   settings-page.js calls approvalsBuild and approvalsLoad; an alert tapped on a phone opens this tab (#approvals). Every top-level name here
+   starts with approvals or APPROVALS. */
+const APPROVALS_DEPLOYS=[['auto','At once'],['approve','After I approve each one'],['granted','At once from keys granted to the project, others after I approve']];
+const APPROVALS_PEOPLE_DEPLOYS=[['approve','It waits for my yes'],['rule','It follows the project\'s rule']];
+const APPROVALS_REVIEW=[['off','Never: changes reach everyone at once'],['others','Changes from people who are not hub maintainers'],['all','Every key\'s changes, except keys you trust']];   // 1.52.0 (hubstore/review_rules.py)
+const APPROVALS_BY=[['owner','Only you'],['maintainers','You, and the maintainers of each project (team sign-in, never their own)']];   // 1.44.0: people signed in with team sign-in decide from their own page
+function approvalsMinutes(m){return m<60?m+' minutes':m===60?'an hour':m%60?m+' minutes':m/60+' hours'}
+function approvalsSelect(id,options,value){
+  const s=el('select',undefined,'sm');s.id=id;
+  for(const [v,t] of options){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}
+  return s;
+}
+function approvalsProjectPick(id,skip){
+  const s=el('select',undefined,'sm');s.id=id;s.setAttribute('aria-label','Project');
+  for(const p of (projects||[]).filter(p=>!p.archived&&!skip.has(p.id)))s.append(new Option(p.name,p.id));
+  return s;
+}
+function approvalsBuild(){
+  if($('settings-approvals-waiting')||!$('settings-pane-approvals'))return;
+  const w=settingsPanel('approvals','settings-approvals-waiting','Waiting for your yes','Deploys, removals, hub updates, skill versions, hub-wide memory changes and computers asking to sign in, oldest first. Approving asks you to confirm your sign-in.');
+  const list=el('div',undefined,'rows');list.id='approvals-waiting';w.append(list);
+  const r=settingsPanel('approvals','settings-approvals-rules','What waits for your yes','The rules that make an agent, a computer or a person wait for you. Changing one asks you to confirm your sign-in. This portal itself never waits.');
+  const rules=el('div');rules.id='approvals-rules';r.append(rules);
+  const d=settingsPanel('approvals','settings-approvals-decided','Recently decided','Your latest yes and no answers. The audit trail (Settings, Security) keeps every one.');
+  const done=el('div',undefined,'rows');done.id='approvals-decided';d.append(done);
+}
+function approvalsCount(n){
+  const b=$('settings-tabs-approvals');if(!b)return;
+  b.textContent='Approvals'+(n?` (${n})`:'');b.setAttribute('aria-label',n?`Approvals, ${n} waiting`:'Approvals');
+  if(typeof settingsTabs!=='undefined'&&settingsTabs)settingsTabs.move();
+}
+function approvalsRow(item){
+  const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title'),actions=el('span',undefined,'row-actions');
+  const kinds={deploy:['Deploy','warn'],removal:['Removal','danger'],signin:['Sign-in','warn'],update:['Update','warn'],skill:['Skill','info'],memory:['Memory','info']},[word,tone]=kinds[item.kind]||[item.kind,'warn'];
+  const content=item.kind==='skill'||item.kind==='memory';
+  const what=item.what.charAt(0).toUpperCase()+item.what.slice(1);
+  head.append(pill(word,tone),' ',el('strong',what));
+  const facts=[item.project_name,item.asked_by?'asked by '+item.asked_by:'',item.summary?'“'+item.summary+'”':'',ago(item.at)];
+  if(content&&item.stale)facts.push(item.kind==='skill'?'another version was published after this one was proposed':'the memory changed after this was proposed');
+  if(item.kind==='removal')facts.push(item.for_everyone?'a yes allows removals here for everyone for '+approvalsMinutes(item.allow_minutes):'a yes lets this key remove here for '+approvalsMinutes(item.allow_minutes));
+  info.append(head,el('small',facts.filter(Boolean).join(' · '),'muted'));
+  if(item.kind==='signin'){
+    const go=el('button','Enter its code','sm');go.type='button';
+    go.onclick=()=>{view('connections');setTimeout(()=>{const f=$('signin-code');if(f){if(window.revealIn)revealIn(f);f.focus()}},60)};
+    actions.append(go);
+  }else{
+    const ok=el('button',item.kind==='removal'?'Allow':'Approve','sm'),no=el('button',item.kind==='removal'?'Dismiss':'Decline','danger-ghost sm');ok.type=no.type='button';
+    if(content){const look=el('button','Show changes','sm ghost');look.type='button';look.onclick=busyHandler(look,()=>approvalsShowChanges(item));actions.append(look)}
+    ok.onclick=busyHandler(ok,async()=>{
+      const ask=content?`Approve: ${what}? `+(item.kind==='skill'?'Computers that follow it get it at their next sync.':'Every project and agent sees it at once.'):item.kind==='update'?`${item.what.charAt(0).toUpperCase()+item.what.slice(1)} on this hub? The updater installs it at its next pass, keeps the changes made on the hub's computer and rolls back by itself if the new version is not healthy.`:item.kind==='deploy'?`Let ${item.computer} ${item.what.startsWith('run ')?item.what.replace(' on '+item.computer,''):'pull revision '+item.revision} of ${item.project_name}? Its own after-pull steps run there.`:
+        item.for_everyone?`Allow removals in ${item.project_name} for everyone for ${approvalsMinutes(item.allow_minutes)}?`:`Let ${item.asked_by} remove files and restore revisions in ${item.project_name} for ${approvalsMinutes(item.allow_minutes)}?`;
+      if(!confirm(ask))return;
+      await api('approval_approve',item.kind==='deploy'?{id:item.id,revision:item.revision}:{id:item.id});
+      notice(content?(item.kind==='skill'?'Approved. It is in the skill store now.':'Approved. The hub-wide memory is updated.'):item.kind==='update'?'Approved. It installs at the updater\'s next pass (Settings, Updates).':item.kind==='deploy'?`Approved. ${item.computer} pulls it at its next check-in.`:'Allowed. Ask the agent to try again.');await approvalsLoad();
+    });
+    no.onclick=busyHandler(no,async()=>{await api('approval_decline',{id:item.id});notice(content?'Declined. The change is dropped.':item.kind==='update'?'Declined. Later checks do not offer it again (Settings, Updates).':item.kind==='deploy'?'Declined. The computer keeps what it has.':'Dismissed.');await approvalsLoad()});
+    actions.append(ok,no);
+  }
+  row.append(info,actions);
+  return row;
+}
+// What a yes to a skill version or hub-wide memory change would change, in the diff dialog (history.js paints each file, unified or side by side).
+async function approvalsShowChanges(item){
+  const d=await api('review_diff',{id:item.id});
+  $('diff-title').textContent=d.what.charAt(0).toUpperCase()+d.what.slice(1);
+  const sum=$('diff-summary');sum.replaceChildren(pill(d.added.length+' added','success'),pill(d.removed.length+' removed','danger'),pill(d.changed.length+' changed','info'));
+  if(d.kind==='skill')sum.append(pill(d.unchanged+' unchanged'));
+  sum.append(el('span',` Asked by ${d.asked_by}.`+(d.changelog?` “${d.changelog}”`:'')+(d.stale?(d.kind==='skill'?` Version ${d.latest} was published after this was proposed (it was made from version ${d.based_on}): this compares it with version ${d.latest}, which a yes replaces.`:' The memory changed after this was proposed: this compares it with the memory as it is now.'):''),'restore-note'));
+  const box=$('diff-paths');box.replaceChildren();
+  const words={added:'added',removed:'removed',changed:'changed'};
+  for(const f of d.files){
+    const btn=el('button',undefined,'file diff-'+f.status);btn.type='button';
+    btn.append(el('span',words[f.status],'diff-kind'),el('span',f.path,'file-name'));
+    btn.onclick=()=>{for(const x of box.children)x.classList.toggle('selected',x===btn);diffState={path:f.path,file:{diff:f.diff,truncated:f.truncated},restore:null};paintFileDiff()};
+    box.append(btn);
+  }
+  if(!d.files.length)box.append(el('p','Nothing would change: it matches what is there now.','muted small-note'));
+  $('diff-file').hidden=true;$('diff-file').replaceChildren();
+  const go=diffRestoreButton();go.hidden=true;
+  if(!$('diff-dialog').open)openDialog($('diff-dialog'));
+  if(d.files.length===1)box.firstChild.click();
+}
+function approvalsWaiting(inbox){
+  const list=$('approvals-waiting');if(!list)return;
+  list.replaceChildren(...inbox.waiting.map(approvalsRow));
+  if(!inbox.waiting.length)list.append(el('p','Nothing is waiting for your yes.','muted small-note'));
+  const done=$('approvals-decided');
+  done.replaceChildren(...inbox.decided.map(d=>{
+    const p=el('p',undefined,'small-note');
+    p.append(pill(d.decision==='approved'?'Approved':'Declined',d.decision==='approved'?'success':'neutral'),' ',d.what.charAt(0).toUpperCase()+d.what.slice(1),
+      el('span',' · asked by '+d.asked_by+' · ','muted'),timeEl(d.at));
+    return p;
+  }));
+  if(!inbox.decided.length)done.append(el('p','Nothing decided yet.','muted small-note'));
+  else fold(done,{keep:5,noun:'decisions',key:'approvals-decided'});
+}
+async function approvalsRule(args,said){await api('approval_rule_set',args);if(said)notice(said);await approvalsLoad()}
+function approvalsRules(s){
+  const box=$('approvals-rules');if(!box)return;
+  const parts=[];
+  // Deploys: the hub-wide rule, then the projects with their own.
+  parts.push(el('h4','Saves reaching home computers'));
+  const hub=approvalsSelect('approvals-deploys',APPROVALS_DEPLOYS,s.deploys.hub);
+  hub.onchange=run(()=>approvalsRule({kind:'deploys',mode:hub.value},'Saved the rule for every project without its own.'));
+  parts.push(settingsField('Every project',hub));
+  const own=el('div',undefined,'rows');own.id='approvals-deploy-projects';
+  for(const p of s.deploys.projects){
+    const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
+    const pick=approvalsSelect('',APPROVALS_DEPLOYS,p.mode);pick.setAttribute('aria-label','Rule for '+p.project_name);
+    pick.onchange=run(()=>approvalsRule({kind:'deploys',mode:pick.value,project_id:p.project},'Saved the rule for '+p.project_name+'.'));
+    const drop=el('button','Follow every project','sm');drop.type='button';
+    drop.onclick=busyHandler(drop,()=>approvalsRule({kind:'deploys',mode:'',project_id:p.project},p.project_name+' follows the rule for every project again.'));
+    info.append(el('strong',p.project_name));actions.append(pick,drop);row.append(info,actions);own.append(row);
+  }
+  parts.push(own);
+  const ownSkip=new Set(s.deploys.projects.map(p=>p.project));
+  const addPick=approvalsProjectPick('approvals-deploy-add',ownSkip),addMode=approvalsSelect('approvals-deploy-add-mode',APPROVALS_DEPLOYS,'approve');addMode.setAttribute('aria-label','Its rule');
+  const add=el('button','Give it its own rule','sm');add.type='button';add.disabled=!addPick.options.length;
+  add.onclick=busyHandler(add,()=>approvalsRule({kind:'deploys',mode:addMode.value,project_id:addPick.value},'Saved the project\'s own rule.'));
+  const addRow=el('div',undefined,'actions start approvals-add');addRow.append(addPick,addMode,add);parts.push(addRow);
+  // Removals: the projects whose removals need a yes.
+  parts.push(el('h4','Removing files and restoring revisions'));
+  parts.push(el('p',`In these projects agents, computers and other people's keys wait for your yes before they delete files or restore a revision. A yes lets the key that asked do it for ${approvalsMinutes(s.removals.pass_minutes)}.`,'muted small-note'));
+  const guarded=el('div',undefined,'rows');guarded.id='approvals-removal-projects';
+  for(const p of s.removals.projects){
+    const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
+    info.append(el('strong',p.project_name));
+    if(p.allowed_until)info.append(el('small','Removals allowed until '+shortDate(p.allowed_until),'muted'));
+    const off=el('button','Stop asking','sm');off.type='button';
+    off.onclick=busyHandler(off,()=>approvalsRule({kind:'removals',mode:'',project_id:p.project},'Removals in '+p.project_name+' no longer wait for you.'));
+    actions.append(off);row.append(info,actions);guarded.append(row);
+  }
+  if(!s.removals.projects.length)guarded.append(el('p','No project asks yet: removals go through as before.','muted small-note'));
+  parts.push(guarded);
+  const rPick=approvalsProjectPick('approvals-removal-add',new Set(s.removals.projects.map(p=>p.project)));
+  const rAdd=el('button','Ask me first in this project','sm');rAdd.type='button';rAdd.disabled=!rPick.options.length;
+  rAdd.onclick=busyHandler(rAdd,()=>approvalsRule({kind:'removals',mode:'approve',project_id:rPick.value},'Removals in that project now wait for your yes.'));
+  const rRow=el('div',undefined,'actions start approvals-add');rRow.append(rPick,rAdd);parts.push(rRow);
+  // A hub for more than one person: other people's deploys, and one person's own rules.
+  if(s.mode==='multi'){
+    parts.push(el('h4','Other people'));
+    const pd=approvalsSelect('approvals-people-deploys',APPROVALS_PEOPLE_DEPLOYS,s.people_deploys);
+    pd.onchange=run(()=>approvalsRule({kind:'people_deploys',mode:pd.value},'Saved.'));
+    parts.push(settingsField('When someone\'s save sends work to a computer that isn\'t theirs',pd));
+    const ab=approvalsSelect('approvals-by',APPROVALS_BY,s.approvals_by||'owner');
+    ab.onchange=run(()=>approvalsRule({kind:'approvals_by',mode:ab.value},ab.value==='maintainers'?'Maintainers signed in with team sign-in now decide in their projects too.':'Only you decide again.'));
+    parts.push(settingsField('Who decides what waits',ab));
+    parts.push(el('p','Make one person\'s work always wait for you, whatever the project\'s rule.','muted small-note'));
+    const people=el('div',undefined,'rows');people.id='approvals-people';
+    for(const p of s.people){
+      const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions approvals-checks');
+      info.append(el('strong',p.name),el('small',p.role+(p.disabled?' · disabled':''),'muted'));
+      for(const [kind,text] of [['deploys','Deploys wait'],['removals','Removals wait']]){
+        const i=document.createElement('input');i.type='checkbox';i.checked=p[kind]==='approve';
+        i.onchange=run(async()=>{i.disabled=true;try{await approvalsRule({kind,mode:i.checked?'approve':'',person:p.id},i.checked?`${p.name}'s ${kind} now wait for your yes.`:`${p.name}'s ${kind} follow the project's rule again.`)}catch(e){i.checked=!i.checked;throw e}finally{i.disabled=false}});
+        const l=el('label',undefined,'inline');l.append(i,' '+text);actions.append(l);
+      }
+      row.append(info,actions);people.append(row);
+    }
+    if(!s.people.length)people.append(el('p','Add people in Settings, People.','muted small-note'));
+    parts.push(people);
+  }
+  // Skills and hub-wide memories (1.52.0): when a change waits, and the keys that never wait.
+  if(s.content){
+    const c=s.content,choices=APPROVALS_REVIEW.filter(([v])=>c.choices.includes(v));
+    parts.push(el('h4','Skills and hub-wide memories'));
+    parts.push(el('p','A new skill version or a change to a hub-wide memory reaches every project and, through skill sync, every computer. While one waits here, nobody else gets it. You see what it changes before you say yes. This portal never waits.','muted small-note'));
+    for(const [kind,label] of [['skills','New skill versions wait'],['memories','Hub-wide memory changes wait']]){
+      const pick=approvalsSelect('approvals-review-'+kind,choices,c[kind]);
+      pick.onchange=run(()=>approvalsRule({kind,mode:pick.value},pick.value==='off'?(kind==='skills'?'New skill versions reach everyone at once again.':'Hub-wide memory changes reach everyone at once again.'):'Saved. Changes that wait show up here.'));
+      parts.push(settingsField(label,pick));
+    }
+    if(c.skills==='all'||c.memories==='all'||c.trusted.length){
+      parts.push(el('p','Trusted keys never wait, whatever the rule.','muted small-note'));
+      const list=el('div',undefined,'rows');list.id='approvals-trusted';
+      for(const k of c.trusted){
+        const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
+        info.append(el('strong',k.label),el('small',k.person?k.person+'\'s key':'your key','muted'));
+        const off=el('button','Stop trusting','sm');off.type='button';
+        off.onclick=busyHandler(off,()=>approvalsRule({kind:'review_trust',mode:'',key:k.id},k.label+'\'s skill and memory changes follow the rules again.'));
+        actions.append(off);row.append(info,actions);list.append(row);
+      }
+      if(!c.trusted.length)list.append(el('p','No trusted keys yet.','muted small-note'));
+      parts.push(list);
+      const keyPick=el('select',undefined,'sm');keyPick.id='approvals-trust-add';keyPick.setAttribute('aria-label','Key');
+      for(const k of c.keys.filter(k=>!k.trusted))keyPick.append(new Option(k.person?`${k.person} (${k.label})`:k.label,k.id));
+      const trust=el('button','Trust this key','sm');trust.type='button';trust.disabled=!keyPick.options.length;
+      trust.onclick=busyHandler(trust,()=>approvalsRule({kind:'review_trust',mode:'trusted',key:keyPick.value},'Trusted: that key\'s skill and memory changes no longer wait.'));
+      const tRow=el('div',undefined,'actions start approvals-add');tRow.append(keyPick,trust);parts.push(tRow);
+    }
+  }
+  // Alerts: where a new wait reaches you.
+  const alerts=el('p',undefined,'muted small-note');
+  alerts.append(s.alerts.on&&s.alerts.destinations?`Alerts: ${s.alerts.destinations} destination${s.alerts.destinations===1?' tells':'s tell'} you when something new waits. `:'Alerts are off for approvals, so nothing tells you when something new waits. ');
+  const a=el('a','Alerts and notifications');a.href='static/alerts.html';alerts.append(a,'.');
+  parts.push(alerts);
+  box.replaceChildren(...parts);
+}
+async function approvalsLoad(){
+  if(!$('approvals-waiting'))return;
+  const [inbox,s]=await Promise.all([api('approvals_inbox'),api('approvals_settings'),projects.length?null:api('list_projects').then(l=>{projects=l})]);
+  approvalsWaiting(inbox);approvalsRules(s);approvalsCount(inbox.count);
+}
+// An alert tapped on a phone or computer opens this tab: a new window comes with #approvals, an open one gets a message from static/sw.js.
+function approvalsOpen(){if(typeof openHubSettings==='function')openHubSettings('approvals')}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.open==='approvals')approvalsOpen()});
+addEventListener('DOMContentLoaded',()=>{if(location.hash==='#approvals'){history.replaceState(null,'',location.pathname+location.search);setTimeout(approvalsOpen,0)}});

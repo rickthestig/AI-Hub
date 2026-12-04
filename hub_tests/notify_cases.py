@@ -185,7 +185,7 @@ class NotifyStoreTests(unittest.TestCase):
   store.agent_status_report(key,'codex','asking',session='s1',task='still asking')   # still the same wait: no second alert
   [text]=self.texts(); self.assertIn('codex is waiting for you',text); self.assertIn('Laptop-'+t,text); self.assertNotIn('PRIVATE',text)
  def test_a_failed_deploy_and_a_hub_alert(self):
-  self.on(); t=tag(); p=store.create_project('Deploy site '+t)['id']; key=store.tokens_create('Home-'+t)['id']
+  self.on(['deploys','alerts']); t=tag(); p=store.create_project('Deploy site '+t)['id']; key=store.tokens_create('Home-'+t)['id']
   with store.connect() as c: store.alert_deploy_failed(c,p,key,12)
   store.alert_hub('Disk space is low'); store.alert_hub('Resolved: Disk space is low')
   texts=self.texts(); self.assertEqual(len(texts),3)
@@ -237,7 +237,7 @@ class NotifyServerTests(unittest.TestCase):
   self.assertEqual(self.http.get('/app-icon/other.png',headers=self.web).status_code,404)
   self.assertIn(self.http.get('/app-icon/icon-192.png').status_code,(401,403))   # behind the portal's sign-in like every portal page
  def test_the_portal_pages_offer_the_alerts_page_and_the_app(self):
-  for page in ('static/index.html','static/classic.html'):
+  for page in ('static/index.html',):   # /classic is made from it (hubweb/portal_look.classic_page)
    text=(ROOT/page).read_text(encoding='utf-8')
    self.assertIn('<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">',text,page)
    self.assertIn('id="alerts-link" class="button ghost sm" href="static/alerts.html"',text,page)

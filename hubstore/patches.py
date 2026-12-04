@@ -2,17 +2,21 @@
 Same rules as checkpoint: the base revision must still be the latest (two saves can never overlap or undo each other), unless merge=true merges
 the edits onto the latest revision (docs/design-teamwork.md, subtask 1); sizes and paths are checked the same way, and home devices are told about
 the new revision."""
-import difflib, hashlib, json, time
+import hashlib, json, time
 from hubstore.blobs import _check_hash, _sizes
 from hubstore.db import connect
 from hubstore.formats import clean_path
 from hubstore.lookups import project
+from hubstore.removal_guard import removal_gate, removal_what_patch
 from hubstore.holders import holder as _holder
+from hubstore.save_hooks import answer_details
+from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.revisions import _check_manifest, _commit, _conflict, _duplicate, _merge_base, _merge_info, _merge_refused, _merged
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES
-from hubstore.textpatch import PatchError, apply_diff, replace
+from hubstore.textpatch import PatchError, apply_diff, replace, unified_lines
 
 MAX_EDITS=500; MAX_PREVIEW=60000
+MAX_GROWTH=MAX_CHECKPOINT   # characters all the replacements of one save may add together: "all": true over a short `old` cannot fill the hub's memory
 KINDS=(('old','replace'),('diff','diff'),('content','content'),('hash','hash'),('delete','delete'))
 def _kind(i,edit):
  if not isinstance(edit,dict): raise ValueError(f'Edit {i}: each edit is an object with a path')
@@ -39,7 +43,7 @@ def _apply(c,manifest,edits,base=None,others=frozenset()):
  `base` and `others` come with merge=true: `manifest` is then the latest revision, `base` the caller's, and `others` the paths someone else
  changed since. An edit to one of those applies to the newer text when it still fits there (an exact text that still occurs once, diff hunks
  that still match, a whole new text merged line by line) and otherwise becomes a conflict; delete and hash edits to them always do."""
- manifest=dict(manifest); texts={}; done={}; conflicts=[]; merged=set(); stuck=set()
+ manifest=dict(manifest); texts={}; done={}; conflicts=[]; merged=set(); stuck=set(); room=[MAX_GROWTH]   # characters replacements may still add
  def clash(i,path,why): conflicts.append(_conflict(path,why,base,manifest,i)); stuck.add(path)
  for i,edit in enumerate(edits,1):
   kind=_kind(i,edit); path=edit['path']
@@ -69,7 +73,9 @@ def _apply(c,manifest,edits,base=None,others=frozenset()):
     texts[path]=_text(c,manifest[path],path)
    if theirs and kind=='replace' and edit.get('all',False): clash(i,path,'changed by others since your base; "all": true is not merged (send each replacement on its own)'); continue
    try:
-    if kind=='replace': texts[path],n=replace(texts[path],edit['old'],edit['new'],edit.get('all',False)); what=f'{n} replacement(s)'
+    if kind=='replace':
+     before=len(texts[path]); texts[path],n=replace(texts[path],edit['old'],edit['new'],edit.get('all',False),limit=before+room[0]); what=f'{n} replacement(s)'
+     room[0]-=max(0,len(texts[path])-before)
     else: texts[path],n=apply_diff(texts[path],edit['diff']); what=f'{n} hunk(s)'
    except PatchError as e:
     if not theirs: raise
@@ -88,7 +94,7 @@ def _preview(c,old_manifest,texts,limit=MAX_PREVIEW):
  for path in sorted(texts):
   try: before=_text(c,old_manifest[path],path) if path in old_manifest else ''
   except ValueError: before=''   # a binary file rewritten as text: show only the new text
-  out+=difflib.unified_diff(before.splitlines(True),texts[path].splitlines(True),'a/'+path,'b/'+path)
+  out+=unified_lines(before.splitlines(True),texts[path].splitlines(True),'a/'+path,'b/'+path)
   if out and not out[-1].endswith('\n'): out.append('\n')
  text=''.join(out)
  return text if len(text)<=limit else text[:limit]+f'\n… diff cut at {limit} characters'
@@ -102,13 +108,17 @@ def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict
  save as usual; for a file someone else changed, "old" must still occur exactly once, a diff's hunks must still match and "content" is merged line
  by line; delete and hash edits to such a file are refused. All or nothing: a conflict saves nothing and lists each file with its current hash.
  The answer adds merged_over and others_changed (pull those with changes_since). session: your agent session id (the one you give agent_status).
- Text files must be UTF-8. Returns the new revision and what changed in each file."""
+ Text files must be UTF-8. Returns the new revision and what changed in each file. When project_rule says removals_need_yes, a key's
+ {"delete": true} edit is refused until the owner allows removals in the portal. Possible secrets the edits add, or in summary, prompt and
+ next_steps, are warned about (`secrets` in the answer) or refused, by the hub's secret checks (project_rule says which: secret_checks)."""
  if not isinstance(summary,str) or not summary.strip(): raise ValueError('A summary is required')
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if not isinstance(edits,list) or not edits or len(edits)>MAX_EDITS: raise ValueError(f'edits must list 1 to {MAX_EDITS} edits')
  if not isinstance(merge,bool) or not isinstance(dry_run,bool): raise ValueError('merge and dry_run must be true or false')
  metadata=dict(summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=device,event_id=event_id)
  if any(not isinstance(v,str) or len(v)>200000 for v in metadata.values()): raise ValueError('Invalid checkpoint text')
+ removal_gate(project_id,auth,removal_what_patch(edits),dry_run)   # removals may need the owner's yes (hubstore/removal_guard.py)
+ noted=secret_gate('saves',auth,dict(summary=summary,prompt=prompt,next_steps=next_steps),project_id) if auth else {}   # its notes; the files are checked in _commit
  with connect() as c:
   unlimited=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
   if not dry_run: c.execute('BEGIN IMMEDIATE')
@@ -135,5 +145,5 @@ def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict
   for path,b in data.items(): c.execute('INSERT OR IGNORE INTO blobs(hash,data,created) VALUES(?,?,?)',(manifest[path],b,time.time()))
   if info: metadata=dict(metadata,merged_base=base_revision)
   rev=p['revision']+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
- return {'revision':rev,'files':len(manifest),'changed':done,'hashes':{path:manifest[path] for path in done if path in manifest},**info,**({'warnings':warnings} if warnings else {})}
+ return with_secrets({'revision':rev,'files':len(manifest),'changed':done,'hashes':{path:manifest[path] for path in done if path in manifest},**info,**answer_details(warnings)},noted)
 def _load(row): return json.loads(row[0]) if row else {}

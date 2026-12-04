@@ -13,8 +13,9 @@ self.addEventListener('push',e=>{
 self.addEventListener('notificationclick',e=>{
  e.notification.close();
  const home=self.registration.scope;   // the portal
+ const ev=e.notification.data&&e.notification.data.event,approvals=ev==='approvals'||ev==='removal_asked';   // hub 1.43.0: open Settings, Approvals
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{
-  for(const c of list)if(c.url.startsWith(home)&&'focus' in c)return c.focus();
-  return self.clients.openWindow(home);
+  for(const c of list)if(c.url.startsWith(home)&&'focus' in c){if(approvals)c.postMessage({open:'approvals'});return c.focus()}
+  return self.clients.openWindow(home+(approvals?'#approvals':''));
  }));
 });

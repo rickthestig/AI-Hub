@@ -1,4 +1,4 @@
-/* Settings pages and tabs (hub 1.27.0). The hub's own Settings page (General, Security, Projects, Teamwork, and People on a hub for more than one person), opened from Settings, then All settings,
+/* Settings pages and tabs (hub 1.27.0). The hub's own Settings page (General, Security, Approvals, Projects, Teamwork, and People on a hub for more than one person), opened from Settings, then All settings,
    or from Jump to; a Settings tab on every project (static/index.html #pane-settings: access and limits, the state page settings, archive or
    delete); and tabs that split the crowded views, Connect devices (Computers, Add a computer, Apps, Tasks) and Skills (Library, Add skills,
    Who gets which). Every tab bar is built like the project tabs: a tablist, arrow keys, the sliding underline. Panels that other scripts add
@@ -129,13 +129,13 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills'],
   if(where){
     const p=el('p',undefined,'muted small-note moved-note');p.id='access-moved';
     const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');
-    p.append('New keys and apps, device signatures, deploy approval and who may send work: ',go,'.');
+    p.append('New keys and apps, device signatures and who may send work: ',go,'.');
     where.after(p);
   }
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['security','Security'],['projects','Projects'],['teamwork','Teamwork'],['people','People']];   // People: multi-user hubs only
+const SETTINGS_TABS=[['general','General'],['security','Security'],['approvals','Approvals'],['projects','Projects'],['teamwork','Teamwork'],['people','People'],['data','Data'],['updates','Updates']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Updates: static/js/updates.js (1.48.0)
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
 const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes through and says whose lock it touched'],['enforce','Enforce: the save is refused']];
 const TEAMWORK_LOCK_KEYS=['locks','lock_minutes','lock_max','release_on_stop'];
@@ -147,8 +147,7 @@ const TEAMWORK_MULTI=[
   ['require_lock','Require a lock to save',[['off','Off: a save needs no lock'],['on','On: an agent saves a file only while it holds a lock on it']]],
   ['lock_break_by','Who may break locks',[['owner','Only you, in this portal'],['maintainers','You, and each project\'s maintainers']]],
   ['require_session','Require a session on saves',[['on','On: on other people\'s keys, a save counts as a lock\'s holder only with the same session'],['off','Off: a save from the same key counts, with or without a session']]],
-  ['scratch_read','Who can read the scratchpad',[['members','Every project member, viewers too'],['editors','Members and maintainers, not viewers']]],
-  ['people_deploys','When someone saves a project another person\'s computer deploys',[['approve','The deploy waits for your approval (Settings, Security)'],['rule','The deploy follows that computer\'s own deploy setting']]]];
+  ['scratch_read','Who can read the scratchpad',[['members','Every project member, viewers too'],['editors','Members and maintainers, not viewers']]]];   // people_deploys: Settings, Approvals (1.43.0)
 const DEFAULT_MERGE=[['off','Only when I press Merge'],['on_save','After every save'],['on_deploy','After a home computer deploys']];
 let settingsTabs=null;
 function settingsPanel(pane,id,title,text){
@@ -172,22 +171,29 @@ function settingsBuild(){
     $('settings-tabs-'+k).setAttribute('aria-controls',p.id);v.append(p);
   }
   // General: the hub's name and links (hub-identity.js keeps the dialog), and the switches from the Settings menu.
-  const hub=settingsPanel('general','settings-identity','Name and links','For everyone who opens this hub. The name shows in the browser tab, the sidebar and on the sign-in pages; the links show under the sections.');
+  const hub=settingsPanel('general','settings-identity','Name, logo and links','For everyone who opens this hub. The name shows in the browser tab, the sidebar and on the sign-in pages; your logo in the sidebar, on each person\'s page and on the sign-in pages, and your icon in the tab; the links show under the sections.');
   const summary=el('div',undefined,'rows');summary.id='settings-identity-summary';
-  const change=el('button','Change name and links');change.id='settings-identity-change';change.type='button';
+  const change=el('button','Change name, logo and links');change.id='settings-identity-change';change.type='button';
   change.onclick=()=>{const b=$('identity-toggle');if(b)b.click()};
   const row=el('div',undefined,'actions start');row.append(change);hub.append(summary,row);
   const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion are kept in this browser only. The look is one setting for the whole hub, and switching it reloads the page.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
-  // Security: sign-in, the access settings (connections.js builds them in #security-access) and the portal audit log.
+  // Security: sign-in, the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
   const signin=settingsPanel('security','settings-signin','Sign-in','How you sign in to this portal and approve new computers and apps: passkeys, or a password with an authenticator code.');
   const links=el('div',undefined,'actions start');
-  for(const [text,href] of [['Sign-in and passkeys','static/login-setup.html'],['Add a passkey','static/login-setup.html#passkeys'],['Password and authenticator','static/login-setup.html#password']]){
+  for(const [text,href] of [['Sign-in and passkeys','static/login-setup.html'],['Add a passkey','static/login-setup.html#passkeys'],['Password and authenticator','static/login-setup.html#password'],['Your own sign-in provider','static/login-setup.html#sso']]){   // the last: hub 1.47.0
     const a=el('a',text,'button');a.href=href;links.append(a);
   }
   signin.append(links);
   const access=el('div');access.id='security-access';$('settings-pane-security').append(access);
-  const audit=settingsPanel('security','settings-audit','Portal audit log','Changes made from this portal, newest first.');
+  if(typeof guardrailsBuild==='function')guardrailsBuild();   // Stop every agent and Agent guardrails (static/js/guardrails.js, hub 1.42.0)
+  if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
+  if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
+  if(typeof approvalsBuild==='function')approvalsBuild();   // Approvals: waiting for your yes, what waits, recently decided (static/js/approvals.js, hub 1.43.0)
+  if(typeof updatesBuild==='function')updatesBuild();   // Updates from GitHub: this hub, the available update, how updates install (static/js/updates.js, hub 1.48.0)
+  if(typeof dataRulesBuild==='function')dataRulesBuild();   // Data: retention times, legal holds, export or delete a project or a person (static/js/data-rules.js, hub 1.55.0)
+  if(typeof restoresBuild==='function')restoresBuild();   // Data: restore one project or one person from a backup (static/js/restores.js, hub 1.56.0)
+  const audit=settingsPanel('security','settings-audit','Audit trail','Every change and every refused call on this hub, newest first.');
   const list=el('div');list.id='audit-list';audit.append(list);
   // Projects: the state page defaults for every project without its own, and a way into one project's Settings tab.
   const defaults=settingsPanel('projects','settings-state-defaults','Project state defaults','How every project keeps its state page, history archive and pending notes, unless its own Settings tab says otherwise.');
@@ -217,7 +223,7 @@ function settingsBuild(){
   // Teamwork (docs/design-teamwork.md): how agents, and later people, share a project. One panel per teamwork part; locks, the scratchpad and
   // the hub mode add theirs here.
   // Hub mode (hub 1.32.0): one person, or more than one with people, roles and project members.
-  const hm=settingsPanel('teamwork','settings-teamwork-hubmode','Hub mode','One person is the hub as it has always been: every key is yours. More than one person adds people with roles (Settings, People), project members (each project\'s Settings tab) and stricter teamwork settings. People work through keys you make for them; only you sign in to this portal.');
+  const hm=settingsPanel('teamwork','settings-teamwork-hubmode','Hub mode','One person is the hub as it has always been: every key is yours. More than one person adds people with roles (Settings, People), project members (each project\'s Settings tab) and stricter teamwork settings. People work through keys you make for them, or sign in to their own page with team sign-in (Settings, People); only you sign in to this portal.');
   const hform=el('form');hform.id='teamwork-hub-form';
   const hpick=document.createElement('select');hpick.id='teamwork-hub-mode';
   for(const [val,t] of TEAMWORK_MODES){const o=el('option',t);o.value=val;hpick.append(o)}
@@ -322,7 +328,10 @@ function settingsBuild(){
   multi.append(mform,mnote);
   // Settings, People: built by static/js/people.js, shown only on a multi-user hub.
   settingsTabs.show('people',false);
+  if(typeof approvalsBuild!=='function')settingsTabs.show('approvals',false);   // an older page without static/js/approvals.js
+  else api('approvals_inbox').then(i=>approvalsCount(i.count)).catch(()=>{});
   api('teamwork_settings').then(t=>settingsTabs.show('people',t.mode==='multi')).catch(()=>{});
+  if(typeof adminsApply==='function')adminsApply();   // a narrower hub admin's tabs (static/js/admins.js, hub 1.45.0), if it loaded first
   return v;
 }
 function settingsMinutes(m){return m<60?m+' minutes':m===60?'1 hour':m/60+' hours'}
@@ -344,10 +353,12 @@ async function settingsLoad(key){
     if(!s){sum.replaceChildren(el('p','This hub cannot change its name here.','muted small-note'));return}
     const name=el('p');name.append(el('span','Name: ','muted'),el('strong',s.name));
     const links=el('p');links.append(el('span','Sidebar links: ','muted'),s.links.length?s.links.map(l=>l.label).join(', '):'none');
-    sum.replaceChildren(name,links);
+    const b=s.branding,look=el('p');   // 1.50.0: the owner's own logo and tab icon
+    if(b)look.append(el('span','Logo and tab icon: ','muted'),b.logo&&b.icon?'your own logo and icon':b.logo?'your own logo, the hub\'s tab icon':b.icon?'your own tab icon':'the hub\'s own',b.hide_name&&(b.logo||b.icon)?' (name hidden)':'');
+    sum.replaceChildren(name,...(b?[look]:[]),links);
   }else if(key==='security'){
-    const box=$('audit-list');
-    await Promise.all([accessSettings(),api('audit_list').then(rows=>{
+    const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
+    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -361,6 +372,14 @@ async function settingsLoad(key){
     pick.replaceChildren(...list.filter(p=>!p.archived).concat(list.filter(p=>p.archived)).map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
     if([...pick.options].some(o=>o.value===keep))pick.value=keep;else if(current&&[...pick.options].some(o=>o.value===current.id))pick.value=current.id;
     $('settings-project-open').disabled=!pick.options.length;
+  }else if(key==='approvals'){
+    if(typeof approvalsLoad==='function')await approvalsLoad();
+  }else if(key==='data'){
+    if(typeof dataRulesLoad==='function')await dataRulesLoad();
+    else $('settings-pane-data').replaceChildren(el('p','Reload the page to see the data settings.','muted small-note'));
+    if(typeof restoresLoad==='function')await restoresLoad();
+  }else if(key==='updates'){
+    if(typeof updatesLoad==='function')await updatesLoad();
   }else if(key==='people'){
     await settingsPeople();
   }else if(key==='teamwork'){
@@ -411,7 +430,7 @@ function settingsMulti(t){
   const own=TEAMWORK_MULTI.filter(([k])=>t.own.includes(k));
   $('teamwork-multi-reset').hidden=!own.length;
   $('teamwork-multi-note').textContent=own.length?'You changed '+own.length+' of these; the rest follow the defaults.':
-    'Using the defaults: no lock needed to save, only you break locks, sessions required on other people\'s keys, every member reads the scratchpad, and their deploys on computers that aren\'t theirs wait for you.';
+    'Using the defaults: no lock needed to save, only you break locks, sessions required on other people\'s keys, and every member reads the scratchpad. Whose deploys wait for you: Settings, Approvals.';
 }
 async function settingsPeople(){
   if(typeof peopleLoad==='function')return peopleLoad($('settings-pane-people'));   // static/js/people.js, loaded from files.js
@@ -422,7 +441,7 @@ function openHubSettings(tab){
   settingsTabs.select(tab||settingsTabs.current);
 }
 settingsBuild();
-// The identity dialog changed the name or links: show the new ones.
+// The identity dialog changed the name, logo or links: show the new ones.
 document.addEventListener('close',e=>{if(e.target.id==='identity-dialog'&&currentView==='settings'&&settingsTabs.current==='general')run(()=>settingsLoad('general'))()},true);
 // The Settings menu's first item opens this page (app.js orders the menu; the page markup holds the item, made here for an older page).
 {

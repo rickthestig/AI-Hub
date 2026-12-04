@@ -8,7 +8,7 @@ from hubstore import project_state as ps
 from hubweb import login_creds as lc, operations
 __all__=['SettingsPageTests']
 ROOT=Path(__file__).resolve().parents[1]
-PAGES=('static/index.html','static/classic.html')
+PAGES=('static/index.html',)   # /classic is made from it (hubweb/portal_look.classic_page)
 def read(name): return (ROOT/name).read_text(encoding='utf-8')
 class SettingsPageTests(unittest.TestCase):
  @classmethod
@@ -31,7 +31,7 @@ class SettingsPageTests(unittest.TestCase):
    self.assertIn('id="project-access"',pane); self.assertIn('role="tabpanel"',pane)   # access and limits left Handoff for the project's Settings tab
    self.assertNotIn('<summary>Project access and limits</summary>',text)
    self.assertNotIn('id="audit-list"',text)   # Settings, Security builds the audit log
-   self.assertEqual(text.count('data-settings-link="security"'),2,name)   # the notes where the audit log and the hub-wide access settings were
+   self.assertEqual(text.count('data-settings-link="security"'),3,name)   # the notes where the audit log and the hub-wide access settings were, and the project's secret checks
    menu=text[text.index('id="settings-menu"'):]; menu=menu[:menu.index('</div>')]
    self.assertLess(menu.index('id="settings-all"'),menu.index('id="theme-toggle"'),name)   # All settings opens the menu
    order=[text.index('static/js/'+s) for s in ('connections.js','skills.js','prompt-handoffs.js','hub-identity.js','settings-page.js')]+[text.index('static/app.js')]
@@ -40,7 +40,7 @@ class SettingsPageTests(unittest.TestCase):
 
  def test_the_script_builds_the_tabs_and_older_pieces_follow(self):
   js=read('static/js/settings-page.js')
-  for part in ("[['general','General'],['security','Security'],['projects','Projects'],['teamwork','Teamwork'],['people','People']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
+  for part in ("[['general','General'],['security','Security'],['approvals','Approvals'],['projects','Projects'],['teamwork','Teamwork'],['people','People'],['data','Data'],['updates','Updates']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
                "['computers','Computers'],['add','Add a computer'],['apps','Apps'],['tasks','Tasks']","['library','Library'],['add','Add skills'],['sharing','Who gets which']",
                "access.id='security-access'","list.id='audit-list'","form.id='defaults-form'","api('project_state_defaults_get')","api('project_state_defaults',",
                'function revealIn(','function openHubSettings(',"$('settings-tab')"):
@@ -90,3 +90,22 @@ class SettingsPageTests(unittest.TestCase):
       first=seen[name]
       self.assertFalse({'const','let','class'}&{first[0],kind},f'{page}: {name} is declared in {first[1]} ({first[0]}) and {src} ({kind})')
      else: seen[name]=(kind,src)
+
+ def test_the_address_keeps_the_place_and_sign_ins_come_back_to_it(self):
+  """hub 1.53.0: static/js/route.js writes the view, project and tab after the # and opens them again when the page loads; the step-up popups
+  (base.js stepUp, me.js) and the sign-in after a session ends pass the whole address, # included, as next."""
+  for page in PAGES:
+   text=read(page)
+   order=[text.index('static/js/'+s) for s in ('views.js','detail.js','settings-page.js','route.js')]+[text.index('static/app.js')]
+   self.assertEqual(order,sorted(order),page)   # after the functions it watches, before app.js starts it
+  self.assertIn('routeStart()',read('static/app.js'))
+  route=read('static/js/route.js')
+  for kind,name in re.findall(r'^(?:async\s+)?(const|let|var|class|function)\s+([A-Za-z_$][\w$]*)',route,re.M): self.assertTrue(name.startswith('route'),name)
+  base=read('static/js/base.js')
+  self.assertIn('location.pathname+location.hash',base); self.assertIn("oauth/portal?next='+stepUpBack()",base)
+  self.assertIn('location.pathname+location.hash',read('static/js/me.js'))
+  import shutil; node=shutil.which('node')
+  if not node: self.skipTest('node is not installed')
+  import subprocess
+  r=subprocess.run([node,str(ROOT/'portal_tests'/'route_test.js'),str(ROOT/'static'/'js'/'route.js')],capture_output=True,text=True,timeout=60)
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr)

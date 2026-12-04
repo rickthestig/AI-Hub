@@ -6,6 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 
 import store
+from hubweb import audit_web
 
 
 class ZipSink:
@@ -44,6 +45,7 @@ async def project_zip(request):
  revision=request.path_params['revision']
  try: project=await run_in_threadpool(store.get_project,project_id,revision,False)
  except ValueError as exc: return JSONResponse({'error':str(exc)},status_code=404)
+ audit_web.note(request,'project_download',project_id,kind='read',revision=revision)   # a whole project leaving the hub: always recorded
  filename=urllib.parse.quote(f'{project_id}-r{revision}.zip',safe='')
  return StreamingResponse(revision_archive(project['manifest']),media_type='application/zip',
   headers={'Content-Disposition':"attachment; filename*=UTF-8''"+filename})

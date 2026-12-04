@@ -54,10 +54,16 @@ def memory_save(project_id: str,name: str,body: str,hub_wide: bool=False,ctx: Co
  store.authorize(_caller(ctx),'memory_save',args)
  return store.memory_save(**args,author=_caller(ctx))
 memory_save.__doc__=store.memory_save.__doc__
+def memory_delete(project_id: str,name: str,hub_wide: bool=False,ctx: Context=None):
+ args={'project_id':project_id,'name':name,'hub_wide':hub_wide}
+ store.authorize(_caller(ctx),'memory_delete',args)
+ return store.scoped(_caller(ctx),'memory_delete',store.memory_delete(**args,author=_caller(ctx)))
+memory_delete.__doc__=store.memory_delete.__doc__
 def skill_publish(name: str,files: dict[str,str],changelog: str='',ctx: Context=None):
  """Publish a reusable skill to the shared store so agents on every site can find it with skill_search. `files` maps relative paths to TEXT content (not base64) and must include SKILL.md starting with
  a --- frontmatter block that has `name` (equal to the `name` argument) and a one-sentence `description` saying what the skill does and when to use it. Add scripts and reference docs as extra files.
- Publishing the same name again creates a new version (identical content is ignored). Your device is recorded as the author. Never include secrets, tokens or personal data."""
+ Publishing the same name again creates a new version (identical content is ignored). Your device is recorded as the author. Never include secrets, tokens or personal data.
+ When the hub reviews skills (Settings, Approvals), your version may wait for a yes: the answer then says waiting=true, and other agents get it only once someone approves it."""
  store.authorize(_caller(ctx),'skill_publish',{})
  return store.skill_publish(name,files,changelog,_caller(ctx))
 # Tools that write history are wrapped so the authenticated key, not a caller-chosen argument, is recorded as the writer.
@@ -218,10 +224,14 @@ def project_state_configure(project_id: str,state_file: str | None=None,archive_
  return store.project_state_configure(project_id,state_file,archive_file,notes_dir,merge,recent,state_limit,by=who)
 project_state_configure.__doc__=store.project_state_configure.__doc__
 def register(mcp):
- """Add every tool to mcp, in the order the single-file server registered them."""
+ """Add every tool to mcp, in the order the single-file server registered them. Every tool reports its calls to the audit trail
+ (hubweb/audit_web.wrap_tools), so this comes first."""
+ from hubweb import audit_web   # imported here: it reads hubweb/operations.py, which server.py loads first
+ audit_web.wrap_tools(mcp)
  for fn in (store.list_projects,store.create_project,store.get_project,store.read_file,store.memory_search,store.search_files,store.search_context,store.diff_revisions): mcp.tool()(_guarded(fn))
- mcp.tool()(memory_save); mcp.tool()(_guarded(store.memory_delete))
- for fn in (store.skill_search,skill_get,skill_read_file,store.computers_list): mcp.tool()(fn)
+ mcp.tool()(memory_save); mcp.tool()(memory_delete)
+ for fn in (store.skill_search,skill_get,skill_read_file): mcp.tool()(fn)
+ mcp.tool()(_guarded(store.computers_list))   # another person's key sees only its own computers, as over /api/rpc
  mcp.tool(name='skill_publish')(skill_publish)
  for fn in (checkpoint,restore_revision,handoff_to_device,handoffs_waiting,handoffs_sent,agent_status): mcp.tool()(fn)
  for fn in (handoff_prompt,handoff_result,handoff_take,handoff_reply): mcp.tool()(fn)
@@ -234,5 +244,9 @@ def register(mcp):
  mcp_locks.register(mcp)
  from hubweb import mcp_scratch   # 1.31.0: the agent scratchpad and check_interference
  mcp_scratch.register(mcp)
+ from hubweb import mcp_guardrails   # 1.42.0: what this key may do, how fast, and whether every agent is stopped
+ mcp_guardrails.register(mcp)
+ from hubweb import mcp_usage   # 1.54.0: report the tokens an agent used, and this key's own usage and budgets
+ mcp_usage.register(mcp)
  from hubweb import mcp_people   # 1.32.0: project members and breaking locks, for project maintainers on a multi-user hub
  mcp_people.register(mcp)

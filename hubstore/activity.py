@@ -13,8 +13,9 @@ def usage_report(device_id,agent,resets=None):
  return {'saved':True}
 def usage_list():
  with connect() as c: return [dict(r) for r in c.execute('SELECT label,agent,observed,resets FROM usage_reports JOIN tokens ON device=tokens.id ORDER BY observed DESC')]
-def audit_record(operation,target):
- with connect() as c: c.execute('INSERT INTO audit(at,actor,operation,target) VALUES(?,?,?,?)',(time.time(),'web',operation,str(target)[:160]))
+def audit_record(operation,target,actor='web'):
+ """The older portal log (Settings, Security): actor 'web' for the hub's own account, else who acted (a hub admin by name, hub 1.45.0)."""
+ with connect() as c: c.execute('INSERT INTO audit(at,actor,operation,target) VALUES(?,?,?,?)',(time.time(),str(actor or 'web')[:120],operation,str(target)[:160]))
 def audit_list():
  with connect() as c: return [dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')]
 def retention_set(project_id: str,enabled: bool):

@@ -10,7 +10,8 @@ RESOURCE=ISSUER+'/mcp'
 ACCESS_SECONDS,REFRESH_SECONDS,REQUEST_SECONDS,CODE_SECONDS=3600,30*86400,600,60
 MAX_CLIENTS,MAX_REGISTRATIONS_PER_HOUR=500,30
 CALLBACKS=('https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback')
-LOOPBACK=('127.0.0.1','localhost','[::1]')
+LOOPBACK=('127.0.0.1','localhost','::1')   # urlsplit gives an IPv6 host without its brackets
+MAX_PENDING,MAX_STATE=2000,1000   # sign-in requests kept at once (the oldest go first) and the longest `state` a client may send
 class OAuthError(Exception):
  """An OAuth protocol error: `code` is the RFC 6749 error name, `status` the HTTP status."""
  def __init__(self,code,description='',status=400): super().__init__(description); self.code,self.description,self.status=code,description,status
@@ -20,16 +21,19 @@ with store.connect() as _c:
  CREATE TABLE IF NOT EXISTS oauth_requests(id TEXT PRIMARY KEY,client_id TEXT NOT NULL,redirect_uri TEXT NOT NULL,state TEXT,challenge TEXT NOT NULL,resource TEXT NOT NULL,scope TEXT NOT NULL,passkey_challenge TEXT,expires REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS oauth_codes(hash TEXT PRIMARY KEY,client_id TEXT NOT NULL,redirect_uri TEXT NOT NULL,challenge TEXT NOT NULL,resource TEXT NOT NULL,scope TEXT NOT NULL,expires REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS oauth_grants(token_id TEXT PRIMARY KEY,client_id TEXT NOT NULL,refresh_hash TEXT NOT NULL,prev_refresh_hash TEXT,refresh_expires REAL NOT NULL,resource TEXT NOT NULL,created REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS oauth_person_codes(hash TEXT PRIMARY KEY,user TEXT NOT NULL,expires REAL NOT NULL);
  ''')
 def _h(value): return hashlib.sha256(value.encode()).hexdigest()
 def _extra_callbacks(): return tuple(x.strip() for x in os.environ.get('AI_OAUTH_REDIRECTS','').split(',') if x.strip())
 def redirect_allowed(uri):
  """Exact Claude callbacks, loopback addresses (desktop and CLI clients use a random port) and anything the operator lists in AI_OAUTH_REDIRECTS."""
  if not isinstance(uri,str) or len(uri)>500 or any(ch in uri for ch in ' \r\n\t'): return False
- parts=urllib.parse.urlsplit(uri)
- if parts.fragment: return False
  if uri in CALLBACKS or uri in _extra_callbacks(): return True
- return parts.scheme=='http' and (parts.hostname in LOOPBACK or (parts.netloc.startswith('[::1]')))
+ # A loopback address only: no user part ("@"), and no backslash, which browsers read as "/" (http://evil.example\@localhost/ goes to evil.example).
+ if '@' in uri or '\\' in uri: return False
+ try: parts=urllib.parse.urlsplit(uri); parts.port   # a malformed address or port raises ValueError
+ except ValueError: return False
+ return parts.scheme=='http' and not parts.fragment and parts.hostname in LOOPBACK
 def metadata_protected_resource(): return dict(resource=RESOURCE,authorization_servers=[ISSUER],bearer_methods_supported=['header'],scopes_supported=['hub'],resource_name=store.hub_name())
 def metadata_authorization_server():
  return dict(issuer=ISSUER,authorization_endpoint=ISSUER+'/oauth/authorize',token_endpoint=ISSUER+'/oauth/token',registration_endpoint=ISSUER+'/oauth/register',
@@ -63,17 +67,22 @@ def begin_request(q):
  if q.get('response_type')!='code' or q.get('code_challenge_method')!='S256' or not 43<=len(q.get('code_challenge',''))<=128: raise OAuthError('invalid_request','Authorization code with PKCE (S256) is required',302)
  resource=q.get('resource') or RESOURCE
  if resource.rstrip('/') not in (RESOURCE,ISSUER): raise OAuthError('invalid_target','This server only issues tokens for '+RESOURCE,302)
+ if len(q.get('state') or '')>MAX_STATE: raise OAuthError('invalid_request',f'state is limited to {MAX_STATE} characters')
  rid=secrets.token_urlsafe(24)
  with store.connect() as c:
-  c.execute('DELETE FROM oauth_requests WHERE expires<?',(time.time(),))
+  _make_room(c)
   c.execute('INSERT INTO oauth_requests VALUES(?,?,?,?,?,?,?,NULL,?)',(rid,client['client_id'],q['redirect_uri'],q.get('state'),q['code_challenge'],RESOURCE,'hub',time.time()+REQUEST_SECONDS))
  return rid,client
+def _make_room(c):
+ """Drop expired sign-in requests, and the oldest beyond MAX_PENDING: anyone can open a sign-in page, so the table must not grow without end."""
+ c.execute('DELETE FROM oauth_requests WHERE expires<?',(time.time(),))
+ c.execute('DELETE FROM oauth_requests WHERE id IN (SELECT id FROM oauth_requests ORDER BY expires DESC LIMIT -1 OFFSET ?)',(MAX_PENDING-1,))
 def begin_portal(stepup=False,next_path=''):
  """A sign-in request for the portal itself (no client): the same request row, so the passkey and password steps are shared with connector approval."""
  target=next_path if isinstance(next_path,str) and next_path.startswith(PREFIX+'/') and '//' not in next_path[len(PREFIX):] and len(next_path)<300 else PREFIX+'/'
  rid=secrets.token_urlsafe(24)
  with store.connect() as c:
-  c.execute('DELETE FROM oauth_requests WHERE expires<?',(time.time(),))
+  _make_room(c)
   c.execute('INSERT INTO oauth_requests VALUES(?,?,?,?,?,?,?,NULL,?)',(rid,'portal-stepup' if stepup else 'portal',ORIGIN+target,None,'-','-','hub',time.time()+REQUEST_SECONDS))
  return rid
 def is_portal(req): return req['client_id'] in ('portal','portal-stepup')
@@ -94,8 +103,9 @@ def take_passkey_challenge(rid):
   c.execute('BEGIN IMMEDIATE'); r=c.execute('SELECT passkey_challenge FROM oauth_requests WHERE id=? AND expires>?',(rid,time.time())).fetchone()
   c.execute('UPDATE oauth_requests SET passkey_challenge=NULL WHERE id=?',(rid,))
  return r[0] if r else None
-def approve(rid):
- """The operator proved who they are: turn the request into a single-use code and return the redirect URL for the client."""
+def approve(rid,person=''):
+ """The operator proved who they are: turn the request into a single-use code and return the redirect URL for the client. `person`: someone
+ who signed in with team sign-in (hubweb/sso_web.py) approved it for themselves, so the key the code becomes is theirs (oauth_person_codes)."""
  req=get_request(rid)
  if req and is_portal(req): raise OAuthError('invalid_request','This request is not a connector approval')
  if not req: raise OAuthError('invalid_request','This sign-in request expired; start again from Claude')
@@ -104,6 +114,8 @@ def approve(rid):
   c.execute('BEGIN IMMEDIATE')
   if c.execute('DELETE FROM oauth_requests WHERE id=?',(rid,)).rowcount!=1: raise OAuthError('invalid_request','This sign-in request was already used')
   c.execute('INSERT INTO oauth_codes VALUES(?,?,?,?,?,?,?)',(_h(code),req['client_id'],req['redirect_uri'],req['challenge'],req['resource'],req['scope'],time.time()+CODE_SECONDS))
+  c.execute('DELETE FROM oauth_person_codes WHERE expires<?',(time.time(),))
+  if person: c.execute('INSERT INTO oauth_person_codes VALUES(?,?,?)',(_h(code),person,time.time()+CODE_SECONDS))
  query={'code':code,'iss':ISSUER}
  if req['state']: query['state']=req['state']
  sep='&' if '?' in req['redirect_uri'] else '?'
@@ -136,11 +148,15 @@ def exchange_code(client,code,redirect_uri,verifier,resource=''):
   if not row or row['expires']<time.time() or row['client_id']!=client['client_id'] or row['redirect_uri']!=redirect_uri: raise OAuthError('invalid_grant','Code is invalid, expired or already used')
   if not _pkce_ok(verifier,row['challenge']): raise OAuthError('invalid_grant','PKCE verification failed')
   if resource and resource.rstrip('/') not in (RESOURCE,ISSUER): raise OAuthError('invalid_target','Unknown resource')
+  who=c.execute('SELECT user FROM oauth_person_codes WHERE hash=?',(_h(str(code)),)).fetchone(); c.execute('DELETE FROM oauth_person_codes WHERE hash=?',(_h(str(code)),))
+  if who and not c.execute('SELECT 1 FROM users WHERE id=? AND disabled IS NULL',(who[0],)).fetchone(): raise OAuthError('invalid_grant','The person who approved this app is no longer on this hub')
   token_id='oc_'+secrets.token_hex(8)
   c.execute('INSERT INTO tokens(id,label,hash,created,expires) VALUES(?,?,?,?,?)',(token_id,('Connector: '+client['name'])[:100],_h(secrets.token_urlsafe(8)),time.time(),time.time()+ACCESS_SECONDS))
   store._new_key(c,token_id,connector=True)   # the owner's starting permissions for apps (Access settings)
+  if who: c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(token_id,who[0],time.time()))   # their own app: their projects and role, named after them
   body,refresh=_tokens(c,token_id)
   c.execute('INSERT INTO oauth_grants VALUES(?,?,?,NULL,?,?,?)',(token_id,client['client_id'],_h(refresh),time.time()+REFRESH_SECONDS,row['resource'],time.time()))
+ store.alert_key_new(token_id,'app')   # hub 1.49.0: the keys alert, once the app has its key
  return body
 def refresh_token(client,refresh):
  """Rotate: the old refresh token dies with this call. Presenting an already-rotated one means it leaked, so the whole grant is revoked."""
@@ -151,6 +167,7 @@ def refresh_token(client,refresh):
   if not g: failure='Refresh token is invalid'
   elif g['refresh_hash']!=digest: revoke(c,g['token_id']); failure='Refresh token was reused; the connector was disconnected'
   elif g['refresh_expires']<time.time() or not c.execute('SELECT 1 FROM tokens WHERE id=?',(g['token_id'],)).fetchone(): revoke(c,g['token_id']); failure='Refresh token expired or the key was revoked'
+  elif store.key_past_life(c,g['token_id']): failure=store.key_past_life(c,g['token_id']); revoke(c,g['token_id'])   # hub 1.51.0: the longest life an app may stay connected
   else:
    body,new=_tokens(c,g['token_id'])
    c.execute('UPDATE oauth_grants SET refresh_hash=?,prev_refresh_hash=?,refresh_expires=? WHERE token_id=?',(_h(new),digest,time.time()+REFRESH_SECONDS,g['token_id']))
@@ -162,10 +179,11 @@ def revoke(c,token_id):
 def connectors_list():
  """Admin: the apps you have approved (one per grant), newest first. Each is a hub key, so id works with tokens_revoke and key_policy."""
  with store.connect() as c:
-  rows=c.execute('SELECT g.token_id,g.created,g.refresh_expires,t.label,t.last_seen,t.read_only,t.no_publish,t.restricted,t.expires,cl.name,cl.redirect_uris FROM oauth_grants g JOIN tokens t ON t.id=g.token_id LEFT JOIN oauth_clients cl ON cl.client_id=g.client_id ORDER BY g.created DESC').fetchall()
+  rows=c.execute('SELECT g.token_id,g.created,g.refresh_expires,t.label,t.last_seen,t.read_only,t.no_publish,t.restricted,t.expires,cl.name,cl.redirect_uris,u.name AS person FROM oauth_grants g JOIN tokens t ON t.id=g.token_id LEFT JOIN oauth_clients cl ON cl.client_id=g.client_id LEFT JOIN token_users tu ON tu.token=g.token_id LEFT JOIN users u ON u.id=tu.user ORDER BY g.created DESC').fetchall()
+  view=store._hygiene_view(c,[r['token_id'] for r in rows])   # hub 1.51.0: last use and when it must connect again (hubstore/key_life.py)
  out=[]
  for r in rows:
   uris=json.loads(r['redirect_uris'] or '[]')
-  out.append(dict(id=r['token_id'],name=r['name'] or r['label'],approved=r['created'],last_seen=r['last_seen'],renews_until=r['refresh_expires'],read_only=bool(r['read_only']),can_publish=not r['no_publish'],restricted=bool(r['restricted']),host=urllib.parse.urlsplit(uris[0]).netloc if uris else ''))
+  out.append(dict(id=r['token_id'],name=r['name'] or r['label'],approved=r['created'],last_seen=r['last_seen'],renews_until=r['refresh_expires'],read_only=bool(r['read_only']),can_publish=not r['no_publish'],restricted=bool(r['restricted']),host=urllib.parse.urlsplit(uris[0]).netloc if uris else '',person=r['person'] or '',**view.get(r['token_id'],{})))
  return out
 def is_connector(device_id): return isinstance(device_id,str) and device_id.startswith('oc_')

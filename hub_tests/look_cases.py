@@ -26,9 +26,18 @@ class PortalLook(unittest.TestCase):
   for look in portal_look.LOOKS:
    portal_look.portal_look_set(look); self.assertEqual(self.http.get('/',headers=self.web).content,page)   # the deploy check compares "/" with static/index.html
   self.assertIn(b'static/js/look.js',page); self.assertNotIn(b'static/ui/',page.replace(b'static/ui/ (built',b''))   # look.js adds the layers, not the page
-  classic=self.http.get('/classic',headers=self.web); self.assertEqual(classic.status_code,200); self.assertEqual(classic.content,(ROOT/'static/classic.html').read_bytes())
-  self.assertNotIn(b'static/ui/',classic.content); self.assertNotIn(b'look.js',classic.content)
+  classic=self.http.get('/classic',headers=self.web); self.assertEqual(classic.status_code,200)
+  self.assertEqual(classic.content,portal_look.classic_page(page.decode('utf-8')).encode('utf-8'))   # made from the main page, so it has every panel
+  self.assertNotIn(b'static/ui/',classic.content); self.assertNotIn(b'look.js',classic.content); self.assertNotIn(b'id="look-toggle"',classic.content)
+  self.assertFalse((ROOT/'static/classic.html').exists())   # no hand-kept copy to fall behind
   self.assertEqual(self.http.get('/classic').status_code,401)   # needs the portal sign-in, like "/"
+ def test_the_classic_view_is_the_main_page_without_the_look_layers(self):
+  page=(ROOT/'static/index.html').read_text(encoding='utf-8')
+  classic=portal_look.classic_page(page)
+  self.assertNotIn('look.js',classic); self.assertNotIn('look-toggle',classic); self.assertNotIn('<!-- Portal look',classic)
+  self.assertEqual(classic.count('<'),page.count('<')-5)   # the script and the button (two tags each) and the note, nothing else
+  for part in ('id="settings-toggle"','id="computers-panel"','id="memory-summary"','id="removal-guard"','static/app.js'): self.assertIn(part,classic)   # the panels are all there
+  with self.assertRaises(RuntimeError): portal_look.classic_page(page.replace('<script src="static/js/look.js" defer></script>',''))   # a changed index.html is noticed by this test, not by a visitor
  def test_first_run_setup_records_the_chosen_look(self):
   folder=Path(tempfile.mkdtemp()); (folder/'setup-code').write_text(CODE)
   with unittest.mock.patch.dict(os.environ,{'AI_SETUP_CODE_FILE':str(folder/'setup-code')}):

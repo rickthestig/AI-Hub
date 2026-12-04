@@ -267,7 +267,7 @@
 .strength-row>span{font-size:12.5px;font-weight:550;color:var(--text);margin-right:4px}
 
 
-/* The Settings menu at the bottom of the sidebar (static/index.html, static/classic.html, static/app.js): one button that opens a small
+/* The Settings menu at the bottom of the sidebar (static/index.html, also served as /classic, and static/app.js): one button that opens a small
    panel above it holding Theme, Colours, Look and Motion. The id selectors beat the older margin rules for each switch. */
 .aside-bottom .settings{position:relative;flex:1 1 100%}
 #settings-toggle{display:flex;width:100%;justify-content:flex-start;gap:10px;margin:0;color:var(--muted)}

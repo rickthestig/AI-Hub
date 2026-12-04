@@ -2,7 +2,7 @@
 (static/favicon.svg, three spokes from a hub on a rounded green square) drawn as PNGs the first time each is asked for, then kept for the
 life of the process. Drawn here instead of kept as image files, with no imaging library: anti-aliased signed distances, about a second for
 each large one."""
-import math, struct, zlib
+import base64, math, struct, zlib
 from functools import lru_cache
 GREEN=(0x1e,0x7a,0x4c); WHITE=(255,255,255)
 SPOKES=(((16,18.4),(16,8.9)),((16,18.4),(24.2,23.1)),((16,18.4),(7.8,23.1)))   # favicon.svg's 32-unit grid
@@ -40,3 +40,23 @@ def app_icon(name):
   rows.append(bytes(row))
  return (b'\x89PNG\r\n\x1a\n'+_chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,6,0,0,0))+_chunk(b'IDAT',zlib.compress(b''.join(rows),9))
          +_chunk(b'IEND',b''))
+
+# ---- the owner's own icon and logo (hub 1.50.0) --------------------------------------------------------------------------------------------
+# The names the pages ask for (the tab icon's files, the logo, the app icons above) and which of the owner's images (hubstore/identity.py's
+# hub_branding table) answers each. oauth_web's /oauth/assets/ and server.py's /app-icon/ call own_asset first and fall back to the hub's own.
+OWN_ASSETS={'favicon.svg':'icon-192','favicon-32.png':'icon-32','apple-touch-icon.png':'icon-180','logo.png':'logo',
+            'icon-192.png':'icon-192','icon-512.png':'icon-512','icon-maskable-512.png':'icon-512'}
+
+def own_asset(name):
+ """(bytes, media type, ETag value) of the owner's own image under one of OWN_ASSETS' names, or None while the hub uses its own.
+ favicon.svg wraps the owner's 192 pixel PNG in an SVG, so browsers that prefer the SVG icon still show theirs."""
+ import store   # here, not at the top: store's areas never import this module, but tests load it on its own
+ key=OWN_ASSETS.get(name)
+ own=store.branding_image(key) if key else None
+ if not own: return None
+ data,sha=own
+ if name=='favicon.svg':
+  b64=base64.b64encode(data).decode('ascii')
+  return (('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><image width="192" height="192" href="data:image/png;base64,'+b64+'"/></svg>')
+          .encode('ascii'),'image/svg+xml','s'+sha[:20])
+ return data,'image/png',sha[:20]

@@ -21,13 +21,19 @@ async function peopleList(fresh){
   return r;
 }
 function peopleForget(){peopleCache=null}   // the hub mode or the people changed: the pickers read them again
+// Team sign-in (hub 1.44.0): its panel under People, loaded from here so the portal pages need no change.
+{const s=document.createElement('script');s.src=new URL('sso.js',document.currentScript.src).href;document.head.append(s)}
+// Hub admins and break-glass (hub 1.45.0): the bar, the hidden sections and their panels under People, loaded the same way.
+{const s=document.createElement('script');s.src=new URL('admins.js',document.currentScript.src).href;document.head.append(s)}
+// Groups, offboarding and provisioning (hub 1.46.0): their panels under People and a project's groups, loaded the same way.
+for(const f of ['groups.js','scim.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;document.head.append(s)}
 function peopleRefreshWork(){if(typeof locksRender==='function')locksRender();if(typeof scratchRender==='function')scratchRender()}   // a member change can end their locks and intents (hub 1.32.1)
 
 /* ---- Settings, People ---- */
 function peopleBuild(pane){
   if($('settings-people'))return;
   const p=el('article',undefined,'panel');p.id='settings-people';
-  p.append(el('h3','People'),el('p','Everyone besides you who works on this hub. A person\'s role here is the most they may do in any project; each project\'s Settings tab, Members, says which projects they use and with which role. People work through keys you make for them (Connections, Add a computer, which asks whose key it is); only you sign in to this portal.','muted small-note'));
+  p.append(el('h3','People'),el('p','Everyone besides you who works on this hub. A person\'s role here is the most they may do in any project; each project\'s Settings tab, Members, says which projects they use and with which role. People work through keys you make for them (Connections, Add a computer, which asks whose key it is), or sign in themselves through your company\'s sign-in provider and make their own (Team sign-in, below).','muted small-note'));
   const form=el('form');form.id='people-add-form';
   const name=document.createElement('input');name.id='people-add-name';name.required=true;name.maxLength=80;name.autocomplete='off';name.placeholder='Sam Rivera';
   const note=document.createElement('input');note.id='people-add-note';note.maxLength=300;note.autocomplete='off';note.placeholder='Optional';
@@ -49,9 +55,13 @@ function peopleBuild(pane){
 function peopleRow(u,pane){
   const row=el('div',undefined,'token-row people-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
   head.append(el('strong',u.name),' ',pill(u.role,'neutral'));
-  if(u.disabled)head.append(' ',pill('disabled','warn'));
-  const projects=u.projects.length?u.projects.map(m=>m.name+' ('+m.effective+(m.effective!==m.role?', set to '+m.role:'')+')').join(', '):'no projects yet';
-  info.append(head,el('small',[u.keys.length?u.keys.length+' key'+(u.keys.length===1?'':'s'):'no keys yet','projects: '+projects].join(' · '),'muted'));
+  if(u.offboarded)head.append(' ',pill('offboarded','warn'));else if(u.disabled)head.append(' ',pill('disabled','warn'));
+  if(u.provisioned)head.append(' ',pill('from your identity provider','neutral'));
+  const projects=u.projects.length?u.projects.map(m=>m.name+' ('+m.effective+(m.effective!==m.role?', set to '+m.role:'')+((m.via||[]).length?', through '+m.via.join(', '):'')+')').join(', '):'no projects yet';
+  const bits=[u.keys.length?u.keys.length+' key'+(u.keys.length===1?'':'s'):'no keys yet','projects: '+projects];
+  if((u.groups||[]).length)bits.push('groups: '+u.groups.map(g=>g.name).join(', '));
+  info.append(head,el('small',bits.join(' · '),'muted'));
+  if(u.offboarded)info.append(el('small','Offboarded '+new Date(u.offboarded.at*1000).toLocaleString()+' by '+u.offboarded.by+'. Enable them to give their projects back; they need new keys or a new sign-in.','muted'));
   if(u.note)info.append(el('small',u.note,'note'));
   const actions=el('span',undefined,'row-actions'),more=el('span',undefined,'row-actions row-settings');
   const role=peopleSelect('',peopleRolesShort,u.role);role.setAttribute('aria-label','Role of '+u.name);
@@ -63,6 +73,11 @@ function peopleRow(u,pane){
     notice(u.disabled?`${u.name} can work again.`:`${u.name} is disabled.`);await peopleLoad(pane,true);
   });
   actions.append(role,off);
+  if(!u.offboarded&&typeof groupsOffboard==='function'){   // one-click offboarding (static/js/groups.js, hub 1.46.0)
+    const ob=el('button','Offboard','sm danger-ghost');ob.type='button';ob.title='Disable '+u.name+' and revoke every key, app and session at once; their work is kept';
+    ob.onclick=busyHandler(ob,()=>groupsOffboard(u,pane));actions.append(ob);
+  }
+  if(!u.offboarded&&u.keys.length&&typeof keyHygienePersonButton==='function')more.append(keyHygienePersonButton(u,()=>peopleLoad(pane,true)));   // 1.51.0 (static/js/key-hygiene.js)
   for(const k of u.keys){
     const b=el('button','Revoke '+k.label,'sm danger-ghost');b.type='button';
     b.title=(k.read_only?'Read-only key · ':'')+(k.last_seen?'seen '+ago(k.last_seen):'never seen');
@@ -87,6 +102,10 @@ async function peopleLoad(pane,fresh){
   if(!rows.length)rows.push(el('p','Nobody else yet. Add a person above.','muted small-note'));
   list.replaceChildren(...rows);
   fold(list,{keep:8,noun:'people',key:'people-list'});
+  if(typeof groupsRender==='function')await groupsRender(pane);   // Groups (static/js/groups.js, hub 1.46.0)
+  if(typeof ssoRender==='function')await ssoRender(pane);   // Team sign-in (static/js/sso.js, hub 1.44.0)
+  if(typeof scimRender==='function')await scimRender(pane);   // Provisioning (static/js/scim.js, hub 1.46.0)
+  if(typeof adminsRender==='function')await adminsRender(pane);   // Admins and Break-glass (static/js/admins.js, hub 1.45.0)
 }
 
 /* ---- A project's Members (its Settings tab) ---- */
@@ -117,13 +136,17 @@ function peopleMemberRow(m,project){
   head.append(el('strong',m.name),' ',pill(m.effective,'neutral'));
   if(m.disabled)head.append(' ',pill('disabled','warn'));
   info.append(head);
+  const via=m.via||[],direct=m.direct===undefined?m.role:m.direct;   // hub 1.46.0: a role may come through groups
+  if(via.length)info.append(el('small',(direct?'Also':'Only')+' through the group'+(via.length===1?' ':'s ')+via.join(', ')+(direct?'':': change it under Groups below or in Settings, People.'),'muted'));
   if(m.effective!==m.role)info.append(el('small',`Set to ${m.role} here, but a ${m.effective} on the hub, so a ${m.effective}.`,'muted'));
-  const role=peopleSelect('',peopleRolesShort,m.role);role.setAttribute('aria-label','Role of '+m.name+' in this project');
+  row.append(icon('user','row-ico'),info);
+  if(!direct)return row;   // nothing of their own to change here
+  const role=peopleSelect('',peopleRolesShort,direct);role.setAttribute('aria-label','Role of '+m.name+' in this project');
   role.onchange=run(async()=>{await api('project_member_set',{project_id:project,user:m.user,role:role.value});notice(`${m.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
   const rm=el('button','Remove','sm danger-ghost');rm.type='button';
   rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove ${m.name} from this project? Their keys stop reaching it at once, and their locks and intents here end.`))return;await api('project_member_set',{project_id:project,user:m.user,role:''});notice('Removed.');await peopleMembersRender();peopleRefreshWork()});
   const actions=el('span',undefined,'row-actions');actions.append(role,rm);
-  row.append(icon('user','row-ico'),info,actions);
+  row.append(actions);
   return row;
 }
 async function peopleMembersRender(){
@@ -133,9 +156,10 @@ async function peopleMembersRender(){
   if(seq!==peopleMembersSeq||!current||current.id!==id)return;
   panel.hidden=!r||r.mode!=='multi';if(panel.hidden)return;
   const list=$('project-members-list'),rows=r.members.map(m=>peopleMemberRow(m,id));
-  if(!rows.length)rows.push(el('p','No members: this project is yours alone.','muted small-note'));
+  if(!rows.length&&!(r.groups||[]).length)rows.push(el('p','No members: this project is yours alone.','muted small-note'));
   list.replaceChildren(...rows);
-  const taken=new Set(r.members.map(m=>m.user)),free=r.people.filter(u=>!taken.has(u.id));
+  if(typeof groupsProjectRender==='function')groupsProjectRender(r,id);   // the groups added to it (static/js/groups.js, hub 1.46.0)
+  const taken=new Set(r.members.filter(m=>m.direct===undefined||m.direct).map(m=>m.user)),free=r.people.filter(u=>!taken.has(u.id));
   $('project-members-who').replaceChildren(...free.map(u=>new Option(u.name+' ('+u.role+' on the hub)',u.id)));
   $('project-members-form').hidden=!free.length;
 }

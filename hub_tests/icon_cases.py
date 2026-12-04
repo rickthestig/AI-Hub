@@ -1,7 +1,8 @@
-"""The tab icon: static/favicon.svg with PNG fallbacks, linked from every page the hub serves. The portal pages load it from /static
-(behind the portal login); the sign-in, consent and first-run setup pages load the same files from the public /oauth/assets/.
+"""The tab icon: static/favicon.svg with PNG fallbacks, linked from every page the hub serves. Every page loads it from the public
+/oauth/assets/ (the portal pages did from /static until 1.50.0, when the owner's own icon came to be served under the same names there).
 Read-only: these tests only read source files and call the asset handler."""
 import asyncio
+import posixpath
 import re
 import struct
 import unittest
@@ -39,11 +40,15 @@ class TabIconTests(unittest.TestCase):
             if size: self.assertEqual(png_size((ROOT/'static'/name).read_bytes()),(size,size),name)
 
     def test_portal_pages_link_the_icon(self):
-        # index.html and classic.html are served at /ai/ and /ai/classic; login-setup.html sits in static/ itself.
-        for page,base in (('static/index.html',ROOT),('static/classic.html',ROOT),('static/login-setup.html',ROOT/'static')):
+        # index.html is served at /ai/ (and, without look.js, at /ai/classic); login-setup.html sits in static/ itself. Since 1.50.0 every page
+        # links /oauth/assets/, which serves these static files, or the owner's own icon under the same names (hub_tests/branding_cases.py).
+        from hubweb import oauth_page
+        for page,base in (('static/index.html',''),('static/login-setup.html','static/')):
             found=icon_links((ROOT/page).read_text(encoding='utf-8'))
             self.assertEqual(sorted(Path(h).name for h in found),sorted(ICONS),page)
-            for href in found: self.assertTrue((base/href).is_file(),f'{page}: {href}')
+            for href in found:
+                self.assertEqual(posixpath.normpath(base+href),'oauth/assets/'+Path(href).name,f'{page}: {href}')
+                self.assertIn(Path(href).name,oauth_page.ASSETS); self.assertTrue((ROOT/'static'/Path(href).name).is_file(),href)
 
     def test_sign_in_pages_link_and_serve_the_icon(self):
         from hubweb import oauth_page, oauth_web

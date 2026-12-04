@@ -16,7 +16,7 @@ def scratchpad_read(project_id: str,since: str | float | None=None,open_only: bo
  return store.scratchpad_read(project_id,since,open_only,limit,session,auth=who)
 scratchpad_read.__doc__=store.scratchpad_read.__doc__
 def check_interference(project_id: str,base_revision: int,paths: list | None=None,edits: list[dict] | None=None,session: str='',agent: str='',ctx: Context=None):
- who=_caller(ctx); store.authorize(who,'check_interference',{'project_id':project_id})
+ who=_caller(ctx); store.authorize(who,'check_interference',{'project_id':project_id,'edits':edits})   # hash edits: only files this key may read
  return store.check_interference(project_id,base_revision,paths,edits,session,agent,auth=who)
 check_interference.__doc__=store.check_interference.__doc__
 def register(mcp):

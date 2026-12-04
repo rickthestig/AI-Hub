@@ -6,7 +6,7 @@ Every default is the behaviour from before these settings existed, so a hub whos
 are one JSON value in meta('access_policy'); per-project deploy choices are rows of their own table. New table only, so a rollback is safe."""
 import json, time
 from hubstore.db import connect
-from hubstore.lookups import _label, project
+from hubstore.lookups import _label, _restricted, project
 from hubstore.settings import REQUIRE_FINGERPRINT
 
 class Forbidden(PermissionError): pass   # raised by the access checks; the server answers 403
@@ -92,7 +92,9 @@ def _project_created(device_id,project_id):
 def _publish_check(c,name,author):
  """Raise Forbidden when the skill setting does not let `author` publish this skill. The portal ('web') may always publish."""
  rule=_policy(c)['skill_publish']
- if rule=='anyone' or author=='web': return
+ if author=='web': return
+ if rule=='anyone' and author and _restricted(c,author): rule='first'   # a key restricted to some projects may add skills but not rewrite others' (every project's agents follow them)
+ if rule=='anyone': return
  if rule=='portal': raise Forbidden('On this hub only the portal publishes skills (Settings, Security, Access settings)')
  first=c.execute('SELECT author FROM skill_versions WHERE name=? ORDER BY version LIMIT 1',(name,)).fetchone()
  if first and first[0]!=author: raise Forbidden(f'Only the key that first published {name}, and the portal, can publish its new versions (Settings, Security, Access settings)')
@@ -104,6 +106,10 @@ def _deploy_mode(c,project_id):
 def _held(c,project_id,writer):
  """True when work that `writer` queued for this project's computers must wait for the owner's approval. The portal is never held."""
  if not project_id or writer in ('','web'): return False
+ from hubstore.guardrails import deploy_held   # here, not at the top: guardrails comes later (store.py MODULES)
+ if deploy_held(c,writer): return True   # 1.42.0: a key without the deploy action, or every agent stopped
+ from hubstore.approvals import person_waits   # 1.43.0: on a multi-user hub, a person whose deploys always wait (Settings, Approvals)
+ if person_waits(c,writer,'deploys'): return True
  mode=_deploy_mode(c,project_id)
  if mode=='approve': return True
  return mode=='granted' and not c.execute('SELECT 1 FROM grants WHERE project=? AND device=?',(project_id,writer)).fetchone()

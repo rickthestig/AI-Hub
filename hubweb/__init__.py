@@ -16,4 +16,9 @@
   first_run    first-run setup on hubs with no proxy login: the setup code, then the owner's first sign-in
   setup_web    its HTTP routes (/oauth/setup); setup_page holds the page and its script
   recover      server-side switch for portal sign-in (python -m hubweb.recover)
+  oidc         team sign-in's OpenID Connect side (hub 1.44.0): discovery, the code exchange with PKCE, checking the ID token
+  sso_web      team sign-in's routes (/oauth/sso-start, /oauth/sso-callback) and the Guard's view of a person's session
+  sso_ops      team sign-in's operations: the owner's settings (ADMIN) and a person's own page, /me (PERSON)
+  break_glass_web  the sealed break-glass page (/oauth/break-glass, hub 1.45.0): signs a browser in as the hub's account when every admin is locked out
+  scim_web     SCIM 2.0 provisioning (/scim/v2, hub 1.46.0): the identity provider creates, changes, turns off and groups people (hubstore/scim.py)
 """

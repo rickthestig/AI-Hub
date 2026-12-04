@@ -1,11 +1,15 @@
 /* "Jump to": Ctrl+K (⌘K on a Mac), or the button at the bottom of the sidebar. One box to reach a view, a project, a skill or a common
-   action by typing part of its name. It only moves around the portal and opens its own dialogs; it never saves anything. */
+   action by typing part of its name. From three letters on it also searches inside the hub (files, checkpoint notes, memories and handoffs,
+   through static/js/search-all.js) and lists what it found under the name matches. It only moves around the portal and opens its own dialogs;
+   it never saves anything. */
 (() => {
 const U = window.AIHubUI, {$, el, cachedRead} = U;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 const VIEWS = [['projects', 'Projects'], ['connections', 'Connect devices'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
 const MAX = 40;
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [];
+let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
+const FOUND_KINDS = ['files', 'notes', 'memories', 'handoffs'];
 const call = fn => (typeof run === 'function' ? run(fn) : fn)();
 const tab = name => () => { const b = $(name + '-tab'); if (b) b.click(); };
 const focusLater = id => setTimeout(() => { const f = $(id); if (f) { if (window.revealIn) window.revealIn(f); f.focus(); if (f.select) f.select(); } }, 60);
@@ -15,15 +19,18 @@ function actions() {
   const out = VIEWS.map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
   out.push(
     {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }},
-    {group: 'Actions', label: 'Search checkpoint notes and files', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }},
+    {group: 'Actions', label: 'Search everything: files, notes, memories, skills and handoffs', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }},
     {group: 'Actions', label: 'Approve a computer\'s code', hint: 'Action', run: () => { tab('connections')(); focusLater('signin-code'); }},
     {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }},
     {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }},
     {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }},
     {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')},
-    {group: 'Actions', label: 'Security settings: access, deploy approval, who may send work', hint: 'Settings', run: settings('security')},
-    {group: 'Actions', label: 'Portal audit log', hint: 'Settings', run: settings('security')},
+    {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', run: settings('security')},
+    {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', run: settings('approvals')},
+    {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: settings('security')},
     {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')},
+    {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', run: settings('data')},   // hub 1.55.0
+    {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', run: settings('data')},   // hub 1.56.0
     {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Page', run: () => location.assign('static/login-setup.html')},
     {group: 'Actions', label: 'Add a passkey', hint: 'Page', run: () => location.assign('static/login-setup.html#passkeys')},
     {group: 'Actions', label: 'Set up or change the password', hint: 'Page', run: () => location.assign('static/login-setup.html#password')},
@@ -60,8 +67,28 @@ function results(q) {
     return [...all.filter(a => a.group === 'Go to' || a.group === 'Actions'), ...recent];
   }
   const order = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};
-  return all.map(a => ({a, s: score(a.label, q)})).filter(x => x.s > 0)
+  const named = all.map(a => ({a, s: score(a.label, q)})).filter(x => x.s > 0)
     .sort((x, y) => (y.s - x.s) || (order[x.a.group] - order[y.a.group])).slice(0, MAX).map(x => x.a);
+  return foundFor && foundFor === q ? named.concat(found) : named;   // what the search inside the hub found for this very query
+}
+
+/** Search inside the hub a moment after typing stops (three letters or more), then add what it found under the name matches. */
+function findInHub(q) {
+  clearTimeout(foundTimer);
+  q = q.trim().toLowerCase();
+  if (q.length < 3 || typeof window.searchEverythingItems !== 'function') { found = []; foundFor = ''; return; }
+  if (q === foundFor) return;
+  const mine = ++foundSeq;
+  foundTimer = setTimeout(() => {
+    window.searchEverythingItems(q, FOUND_KINDS).then(items => {
+      if (mine !== foundSeq || !dlg || !dlg.open) return;
+      found = items; foundFor = q;
+      const keep = shown[active];
+      paint();
+      const i = keep ? shown.indexOf(keep) : -1;   // keep the highlighted line where it was
+      if (i >= 0 && i !== active) { active = i; mark(); }
+    }).catch(() => {});
+  }, 250);
 }
 
 function paint() {
@@ -111,7 +138,7 @@ function build() {
   const box = el('div', 'cmdk-box');
   input = el('input', 'cmdk-input');
   input.type = 'text';
-  input.placeholder = 'Jump to a view, project, skill or action…';
+  input.placeholder = 'Jump to a view, project or skill, or search your hub…';
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.setAttribute('role', 'combobox');
@@ -126,7 +153,7 @@ function build() {
   foot.append(el('kbd', '', '↑'), el('kbd', '', '↓'), ' to move · ', el('kbd', '', 'Enter'), ' to open · ', el('kbd', '', 'Esc'), ' to close');
   box.append(input, list, foot);
   dlg.append(box);
-  input.oninput = () => { active = 0; paint(); };
+  input.oninput = () => { active = 0; paint(); findInHub(input.value); };
   input.onkeydown = e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -150,6 +177,7 @@ function open() {
   loadSkills();
   input.value = '';
   active = 0;
+  clearTimeout(foundTimer); ++foundSeq; found = []; foundFor = '';
   paint();
   dlg.showModal();
   input.focus();

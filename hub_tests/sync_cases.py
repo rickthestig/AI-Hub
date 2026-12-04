@@ -21,7 +21,7 @@ class SyncMergeTests:
   self.write(self.b,'code.py','a=10\nb=2\nc=3\nd=4\n'); self.write(self.b,'mine.txt','from b')
   with self.assertRaisesRegex(RuntimeError,'Local edits would be overwritten'): client.pull(self.b)
   with self.assertRaisesRegex(RuntimeError,'Conflict'): client.push(self.b,'plain push still refuses')
-  (self.b/'.aihub'/'pending.json').unlink()
+  self.assertFalse((self.b/'.aihub'/'pending.json').exists())   # refused as a whole, so dropped (client aihub-1.25.0); the files are still here
   client.push_merging(self.b,'from b')
   self.assertEqual((self.b/'code.py').read_text(),'a=10\nb=2\nc=3\nd=40\n'); self.assertEqual((self.b/'theirs.txt').read_text(),'v2'); self.assertFalse((self.b/'gone.txt').exists()); self.assertEqual((self.b/'added.txt').read_text(),'from a')
   got=store.get_project(self.project); self.assertEqual((got['revision'],got['checkpoint']['summary']),(3,'from b'))
