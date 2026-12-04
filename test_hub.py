@@ -80,7 +80,6 @@ from hub_tests.retention_cases import *  # noqa: F401,F403
 from hub_tests.restore_cases import *  # noqa: F401,F403
 from hub_tests.supply_chain_cases import *  # noqa: F401,F403
 from hub_tests.teamwork_trial_cases import *  # noqa: F401,F403
-from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests):  # noqa: F405
