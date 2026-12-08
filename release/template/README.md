@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="#what-it-does">What it does</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#connect-a-computer">Connect a computer</a> ·
   <a href="#hand-work-to-another-computer">Handoffs</a> ·
@@ -10,7 +11,8 @@
   <a href="#work-together">Work together</a> ·
   <a href="#the-portal">The portal</a> ·
   <a href="#updates-and-backups">Updates and backups</a> ·
-  <a href="#troubleshooting">Troubleshooting</a>
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#whats-new">What's new</a>
 </p>
 
 **AI Workspace Hub** is one self-hosted place where many agents, computers and people share projects, skills and memories.
@@ -21,7 +23,7 @@
 
 You run it on your own machine in Docker and manage it from a browser portal, in any of 34 colour themes and 25 textures.
 
-This release holds the Hub 1.85.1 server, the browser portal, the Python clients (aihub-1.35.0), the MCP tools and the Docker setup.
+This release holds the Hub 1.90.0 server, the browser portal, the Python clients (aihub-1.36.0), the MCP tools and the Docker setup.
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -47,8 +49,10 @@ Each computer runs a small Python client (`aihub.py`) with its own key, bound to
 | **Memories** | Durable facts for one project or for all of them. Agents search them at the start of a task. |
 | **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. |
 | **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
-| **Agent board** | A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks. Workers on lesser models take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it. See [`docs/agent-board.md`](docs/agent-board.md). |
-| **Git link** | Link a project to a branch on GitHub or GitLab, both ways: each save becomes a commit, commits made in Git come back as revisions, and keys, computers or agents you choose open pull requests instead. Deploys can wait for the checks on their commit. See [`docs/git-link.md`](docs/git-link.md). |
+| **Agent board** | A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks. Workers on lesser models take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it. Finished work moves to a Completed page you can browse by project, task or repeating job, and repeating jobs such as README refreshes wait in one group instead of crowding the columns. See [`docs/agent-board.md`](docs/agent-board.md). |
+| **Dependency tracker** | Each project's Settings tab lists the packages it uses and their versions, typed in, read from its own files or found by an agent on the board, and checks them against the public registries and the OSV database for newer versions and known security issues, after a save or on a schedule. Off until you turn it on for a project. See [`docs/dependencies.md`](docs/dependencies.md). |
+| **README refresh** | When a project's version rises, an agent on the board brings its README up to date and writes the version's commit message and release notes, and the push to Git waits for it. See [`docs/readme-refresh.md`](docs/readme-refresh.md). |
+| **Git link** | Link a project to a branch on GitHub or GitLab, both ways: each save becomes a commit, commits made in Git come back as revisions, and keys, computers or agents you choose open pull requests instead. Deploys can wait for the checks on their commit, the hub's changes can wait on a branch of their own until their checks pass, and its commits can carry an SSH signature that GitHub shows as Verified. The README refresh on a version rise also writes the version's commit message, which the push sends as one commit. See [`docs/git-link.md`](docs/git-link.md). |
 | **Issue trackers** | Start work from a Jira or Linear issue: add a label, comment, or start it from the portal; when the work ends the hub posts the answer back to the issue. See [`docs/trackers.md`](docs/trackers.md). |
 | **Admin API and metrics** | IT scripts manage people, keys and projects with scoped admin API keys of their own, and Prometheus, Grafana Alloy or an OpenTelemetry Collector scrape the hub's metrics. See [`docs/admin-api.md`](docs/admin-api.md). |
 | **Project state** | Each project keeps a short state page, a history archive and notes from agents that the hub merges in. `brief_me` hands an agent the state, the matching memories, the skills that may fit and who holds which locks, in one call. |
@@ -114,6 +118,7 @@ Setup needs HTTPS, except for a hub on the same computer; `--allow-http` also al
 - **Several agents on one computer:** every client set up there is listed under that one computer. `python aihub.py enroll --agent codex` (or `claude`, `opencode`) says which agent a key serves, and `python aihub.py computers` lists computers and their clients.
 - **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps. Agents can save part of a file with `patch_files` (and large files in pieces with `upload_part`), check whether a save went live on a home computer with `deploy_status` and `deploy_log`, and get a project's context in one call with `brief_me`. For shared projects they also get `changes_since`, `file_history`, `lock_files`, `scratchpad_post` and `check_interference` (see [Work together](#work-together)).
 - **A teammate's computer:** on a hub for more than one person, the approve card asks **Whose key** it is. Pick the person, and that computer's key reaches only their projects.
+- **Unattended runs:** the Agent Kit installer lets headless Claude Code, Antigravity and Gemini CLI runs use the hub's own MCP tools and nothing else (`--no-allow-hub-tools` turns it off; `--allow-commands python3,uv` is an opt-in for named commands), so board work and quick tasks are not refused with nobody there to approve.
 - **Agent Kit:** the kit step of `aihub.py update` finds the Agent Kit on your hub — the project pinned on this computer, else one already enrolled in a kit folder, else the one project of that name protected in the portal — because its installer runs on your computer, so a name alone is never trusted. Read the installer before you run it. [`client/SETUP.md`](client/SETUP.md) covers installing it and keeping your local changes.
 
 </details>
@@ -311,6 +316,51 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 ## What's new
 
 <details open>
+<summary><b>1.90.0</b>: a dependency tracker for each project, checked for newer versions and known security issues</summary>
+
+<br>
+
+Each project's **Settings** tab gains a **Dependencies** panel: the packages the project uses and the versions in use, typed in by hand, read from its own files (requirements and pyproject for Python, package.json, Cargo.toml, go.mod and composer.json) or found by an agent with **Find them on the board**, which adds one task to the board's **Repeating jobs** group. You choose when the list is checked: after a save (once the project has been quiet for a few minutes), on a schedule, both, or only when you press **Check now**. A check asks the public registries for each package's newest version and the OSV database for known security issues, and shows what is out of date (major, minor or patch) and which advisories apply, with the version that fixes each one; you can mute an issue you have looked at. A new issue sends one alert (tick **Dependency checks** on an alert destination), and on a hub for more than one person it goes to the project's maintainers. Nothing is looked up until a project's checks are turned on, only package names and versions leave the hub, and `AI_DEP_LOOKUPS=0` keeps every lookup off. Agents read a project's list with `project_deps_get`. See [`docs/dependencies.md`](docs/dependencies.md).
+
+</details>
+
+<details>
+<summary><b>1.89.0</b>: a tidier board: finished work has its own place, and repeating jobs wait in one group</summary>
+
+<br>
+
+The board's columns are **To do**, **Underway**, **Review** and **Needs you**, each scrolling on its own; done and cancelled work leaves them for a **Completed** row below (newest first, with **Show more**) and a **Completed** tab on the Board: work grouped **By project**, all of it under **Everything**, every finished task on its own under **Individual tasks**, or by **Repeating jobs**, with a search over titles. Open any card for its whole story. Each project's Overview also gains a **Board work** panel with its open board work and its latest finished tasks. Work that comes back, such as README refreshes, waits in one folded **Repeating jobs** group above the columns instead of crowding them, showing each job's open runs, how many need you and its last finished run; a run that needs you still counts in the board's summary, and every run still saves to its own project. Agents can page through finished work and add a run of a repeating job through the hub's tools.
+
+</details>
+
+<details>
+<summary><b>1.88.0</b>: clearer commit messages, release notes for each version, and full README runs only when they are needed</summary>
+
+<br>
+
+When a version rises, the README refresh now makes minor edits by default. A **full README run** (pictures, a diagram, screenshots and short animated tours) happens only when the refresh judges that a big feature came in, when you tick the box for the next refresh, or when you press **Full README run now**; **Only when I ask** keeps it from ever starting on its own. The refresh also writes the commit message the Git link sends the version with, and the version's release notes in `docs/releases/<version>.md`. The Git link sends the revisions it held as one commit with that message; without one, a long first line is cut at the end of a clause and a commit for several revisions opens with its version and main change. Anything that looks like a secret in a message is replaced. The Build and release workflow puts the release notes at the top of the GitHub release. See [`docs/readme-refresh.md`](docs/readme-refresh.md) and [`docs/git-link.md`](docs/git-link.md). Not tried yet with a real full run, a real push with a refresh-written message, or a real GitHub release.
+
+</details>
+
+<details>
+<summary><b>1.87.0</b>: approve the tools board work needs, per project, client aihub-1.36.0</summary>
+
+<br>
+
+When the board's leader breaks an item into tasks, it also lists the tools the work needs (commands, MCP servers, network hosts and credential names), each with a reason. Anything the project hasn't been given waits as **Needs your OK on tools**, and none of the item's tasks goes out until you approve, edit or decline it, in Approvals or on the item itself. Approved tools stay with the project, so later work that needs nothing new doesn't ask again. Approving needs a fresh sign-in and is audited; on a team hub, maintainers can approve on their own page, but never for their own item. With client aihub-1.36.0, Claude Code gets exactly the approved commands and MCP servers as allow rules in each task's folder; Codex and OpenCode aren't narrowed per project, and the approval view says so. Turn asking off in the board settings.
+
+</details>
+
+<details>
+<summary><b>1.86.0</b>: check on a branch first, and signed commits</summary>
+
+<br>
+
+Two Git link choices, both off until you turn them on in the project's Settings tab, Git link. **Check on a branch first** sends the hub's changes to a branch of their own (such as `hub/next`) as one commit on top of the linked branch, and merges them only once every check on that commit passes: the linked branch moves to the very commit that was checked, or a pull request is merged (the only way on GitLab, and the way for a protected branch). Failed checks, no checks, a refused merge or a closed pull request alert you once and merge nothing, and a workflow that builds releases from the linked branch runs as usual once it moves. **Signed commits** (GitHub) signs every commit the hub makes with an SSH key, so GitHub shows it as Verified: paste a key made without a passphrase (it is sealed and never shown again) or give the path of a key file on the hub's computer, then add the public key the panel shows to your GitHub account as a Signing Key. 1.85.1 also keeps the side you picked in a first-look conflict until its commit reaches Git, and says when a GitHub token needs Workflows: read and write to send `.github/workflows` changes.
+
+</details>
+
+<details>
 <summary><b>1.85.0</b>: a neutral source and your own path, client aihub-1.35.0</summary>
 
 <br>

@@ -48,7 +48,7 @@ READ_REPEAT=600
 # Argument names whose values are never kept (any name containing one of these words), and the arguments that become their own columns.
 SECRET_WORDS=('password','secret','token','code','otp','body','content','prompt','reply','note','text','changelog','subscription','url','header',
  'signature','base64','credential','info','question','answer','fingerprint','webhook','auth','_session_fresh',
- 'message','detail','result')   # 1.61.0: board task details, fix messages and agents' results (hubstore/board.py, agent_status.py)
+ 'message','detail','result','signing_key')   # 1.61.0: board task details, fix messages and agents' results (hubstore/board.py, agent_status.py)
 LINK_OPS=('approval_link_allow','approval_link_dismiss','me_approval_link_decide')   # 1.72.0 (hubstore/allow_links.py)
 OWN_COLUMNS=('project_id','session','agent','device','created_by','by','author','model','event_id','next_steps')
 FAILED=[0]   # entries that could not be written since the hub started

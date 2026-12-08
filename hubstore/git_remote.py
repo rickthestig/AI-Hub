@@ -4,9 +4,12 @@ Everything goes through each forge's REST API with the link's own token, so the 
 made from blobs and a tree (GitHub's Git Data API) or one commit call with its file actions (GitLab). GitHub Enterprise Server and self-managed
 GitLab work with their own API address. Requests go only to the address that was checked, never follow a redirect, and refuse this computer,
 link-local addresses and, unless the owner allows their own network, private ones (the event webhooks' checks, hubstore/webhooks.py).
-Nothing here keeps or logs the token. _git_http is the one function that talks to the network: the tests replace it with a fake forge."""
-import base64, hashlib, json
+Nothing here keeps or logs the token. _git_http is the one function that talks to the network: the tests replace it with a fake forge.
+1.86.0: a commit can be signed (hubstore/git_sign.py: the hub writes the commit object, signs it with the link's SSH key and gives GitHub the
+signature), a branch the link owns can be replaced (force) and the linked branch moved forward to a commit that passed its checks (move)."""
+import base64, hashlib, json, time
 from urllib.parse import quote, urlencode, urlsplit
+from hubstore.git_sign import commit_id, commit_object
 from hubstore.webhooks import _PinnedHTTP, _PinnedHTTPS, _wh_address, _wh_url
 
 PROVIDERS={'github':'https://api.github.com','gitlab':'https://gitlab.com/api/v4'}
@@ -53,10 +56,13 @@ def _git_http(method,url,headers,body,allow_local):
 def _b64(data): return base64.b64encode(data).decode('ascii')
 
 class Remote:
- """One linked repository and branch. repo: owner/name on GitHub, the project's path (group/name) or numeric id on GitLab."""
- def __init__(self,provider,api,repo,branch,token,allow_local=False):
+ """One linked repository and branch. repo: owner/name on GitHub, the project's path (group/name) or numeric id on GitLab. signer: None, a
+ git_sign.Signer, or a function returning one (read only when a commit is made, so a broken key never stops reading or merging); after each
+ signed commit, verification says what GitHub made of the signature."""
+ def __init__(self,provider,api,repo,branch,token,allow_local=False,signer=None):
   self.provider=provider; self.api=api_address(provider,api,allow_local); self.repo=repo; self.branch=branch; self.token=token; self.allow_local=allow_local
   self.base=f"/repos/{'/'.join(quote(p,safe='') for p in repo.split('/'))}" if provider=='github' else f"/projects/{quote(repo,safe='')}"
+  self.signer=signer; self.verification=None
  # ---- requests ----
  def _call(self,method,path,body=None,query=None,ok=(200,201),raw=False,allow=()):
   url=self.api+path+('?'+urlencode(query) if query else '')
@@ -155,11 +161,16 @@ class Remote:
    rows=[dict(sha=x.get('id'),message=x.get('message') or x.get('title') or '',author=x.get('author_name') or '',email=x.get('author_email') or '') for x in (r or {}).get('commits') or []]
   return rows[-LOG_MAX:]
  # ---- writing ----
- def commit(self,parent,changes,message,author,committer,modes=None,branch=None,new_branch=False):
+ def _signer(self):
+  return self.signer() if callable(self.signer) else self.signer
+ def commit(self,parent,changes,message,author,committer,modes=None,branch=None,new_branch=False,force=False):
   """Make one commit on top of `parent` with `changes` ({path: bytes, or None to delete}) and move the branch to it. author and committer:
   dict(name, email, date). modes: {path: mode} of files that exist at parent (an executable file stays executable). new_branch: make the
-  branch, starting at parent (a proposal). Returns (sha, the parent the forge really used). GitError kind moved when the branch moved on."""
-  branch=branch or self.branch; modes=modes or {}
+  branch, starting at parent (a proposal). force (1.86.0): the branch is one the link owns (its staging branch): point it at the new commit
+  whatever it held, making it when it is missing. Signed when the link has a signer (GitHub only). Returns (sha, the parent the forge really
+  used). GitError kind moved when the branch moved on."""
+  branch=branch or self.branch; modes=modes or {}; self.verification=None
+  signer=self._signer()
   if self.provider=='github':
    tree=self.commit_info(parent)['tree']; entries=[]
    for path,data in sorted(changes.items()):
@@ -167,10 +178,23 @@ class Remote:
     _,_,b=self._call('POST',f'{self.base}/git/blobs',body=dict(content=_b64(data),encoding='base64'))
     entries.append(dict(path=path,mode=modes.get(path,'100644'),type='blob',sha=b['sha']))
    _,_,t=self._call('POST',f'{self.base}/git/trees',body=dict(base_tree=tree,tree=entries))
-   _,_,cm=self._call('POST',f'{self.base}/git/commits',body=dict(message=message,tree=t['sha'],parents=[parent],author=author,committer=committer))
+   body=dict(message=message,tree=t['sha'],parents=[parent],author=author,committer=committer); expect=None
+   if signer:   # the signature covers the commit exactly as Git stores it, so both dates are given, never left to GitHub
+    now=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
+    author=dict(author,date=author.get('date') or now); committer=dict(committer,date=committer.get('date') or now)
+    body.update(author=author,committer=committer)
+    body['signature']=signer.sign(commit_object(t['sha'],[parent],author,committer,message))
+    expect=commit_id(commit_object(t['sha'],[parent],author,committer,message,body['signature']))
+   _,_,cm=self._call('POST',f'{self.base}/git/commits',body=body)
+   if signer:
+    v=cm.get('verification') or {}
+    self.verification=dict(verified=bool(v.get('verified')),reason=str(v.get('reason') or ('valid' if v.get('verified') else 'unknown'))[:60],
+                           as_signed=cm.get('sha')==expect,sha=cm.get('sha') or '')
    if new_branch: self._call('POST',f'{self.base}/git/refs',body=dict(ref='refs/heads/'+branch,sha=cm['sha']))
-   else: self._call('PATCH',f"{self.base}/git/refs/heads/{quote(branch,safe='/')}",body=dict(sha=cm['sha'],force=False))
+   elif force and self.head(branch) is None: self._call('POST',f'{self.base}/git/refs',body=dict(ref='refs/heads/'+branch,sha=cm['sha']))
+   else: self._call('PATCH',f"{self.base}/git/refs/heads/{quote(branch,safe='/')}",body=dict(sha=cm['sha'],force=bool(force)))
    return cm['sha'],parent
+  if signer: raise GitError('GitLab\'s API takes no commit signature: turn signing off for this link','refused')
   actions=[]
   for path,data in sorted(changes.items()):
    if data is None: actions.append(dict(action='delete',file_path=path,last_commit_id=parent)); continue
@@ -178,9 +202,16 @@ class Remote:
    if path in modes: act['last_commit_id']=parent
    actions.append(act)
   body=dict(branch=branch,commit_message=message,author_name=author['name'],author_email=author['email'],actions=actions)
-  if new_branch: body['start_sha']=parent
+  if new_branch or force: body['start_sha']=parent
+  if force: body['force']=True   # GitLab: the branch is made again from start_sha with this commit on top
   _,_,r=self._call('POST',f'{self.base}/repository/commits',body=body)
   return r['id'],(r.get('parent_ids') or [parent])[0]
+ def move(self,sha,branch=None):
+  """Move the branch forward to sha (1.86.0, branch mode: the commit that passed its checks on the staging branch). Only forward: GitError
+  kind moved when the branch is no longer an ancestor of sha. GitLab's API cannot move a branch, so a GitLab link merges a request instead."""
+  branch=branch or self.branch
+  if self.provider!='github': raise GitError('GitLab cannot move a branch through its API: merge through a merge request (stage_merge request)','refused')
+  self._call('PATCH',f"{self.base}/git/refs/heads/{quote(branch,safe='/')}",body=dict(sha=sha,force=False))
  def branch_delete(self,branch):
   """Delete a branch the hub made (a proposal's, once it is closed). Quiet when it is already gone."""
   if self.provider=='github': self._call('DELETE',f"{self.base}/git/refs/heads/{quote(branch,safe='/')}",ok=(204,),allow=(404,422))
@@ -193,6 +224,15 @@ class Remote:
    return r['number'],r.get('html_url') or ''
   _,_,r=self._call('POST',f'{self.base}/merge_requests',body=dict(source_branch=head_branch,target_branch=self.branch,title=title,description=body,remove_source_branch=True))
   return r['iid'],r.get('web_url') or ''
+ def pr_find(self,head_branch):
+  """(number, web address) of the open pull request from head_branch into the linked branch, or None (1.86.0: branch mode finds its own
+  request again when opening one is refused because it is already open)."""
+  if self.provider=='github':
+   _,_,r=self._call('GET',f'{self.base}/pulls',query={'head':self.repo.split('/')[0]+':'+head_branch,'base':self.branch,'state':'open'})
+   r=[x for x in r or [] if (x.get('head') or {}).get('ref') in (None,head_branch)]
+   return (r[0]['number'],r[0].get('html_url') or '') if r else None
+  _,_,r=self._call('GET',f'{self.base}/merge_requests',query={'source_branch':head_branch,'target_branch':self.branch,'state':'opened'})
+  return (r[0]['iid'],r[0].get('web_url') or '') if r else None
  def pr_get(self,number):
   """dict(state: open, merged or closed; sha: its newest commit; url)."""
   if self.provider=='github':

@@ -109,3 +109,12 @@ def _board(stop):
   except Exception: pass   # a task's fault is recorded on the task; a busy database is tried again at the next tick
   try: store.readme_refresh_tick()   # 1.84.0: README refreshes after a version rise go on the board, and their ends let the Git link push
   except Exception: pass
+DEPS_TICK=60           # seconds between looks at the dependency trackers (a save's quiet minutes, Check now or a finished scan wake it sooner)
+def _deps(stop):
+ """Background thread (1.90.0): the dependency trackers (hubstore/deps.py) follow board scans and run the checks that are due. Its own thread,
+ because package registries and OSV can be slow to answer."""
+ while not stop.is_set():
+  store.DEPS_WAKE.wait(DEPS_TICK); store.DEPS_WAKE.clear()
+  if stop.is_set(): break
+  try: store.deps_tick()
+  except Exception: pass   # a check's fault is recorded on the check; a busy database is tried again at the next tick

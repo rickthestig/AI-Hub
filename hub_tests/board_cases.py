@@ -15,7 +15,7 @@ __all__=['BoardTests','BoardRoundFiveTests','BoardOrderAndReviewTests','BoardBac
 def _clear():
  """Every test shares one database: the board starts empty, with its default settings."""
  with store.connect() as c:
-  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
+  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports','board_repeating'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
   c.execute("DELETE FROM meta WHERE key IN ('board','board_key','board_key_fallback','agents_stop')")
  _board._UPTIME_LAST[0]=0
 def _listen(*keys):

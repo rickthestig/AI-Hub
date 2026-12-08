@@ -5,7 +5,10 @@ Hub 1.60.0 can keep a project and one branch on GitHub or GitLab in step, both w
 - **Saves become commits.** Each revision saved in the hub becomes one commit on the branch, under the name of whoever saved it: a person's
   name on a hub for more than one person, or the name and email you set on the link. The message says which revision it was
   (`Hub-Revision: N`, `Hub-Project: id`). There is never a co-author line. Revisions saved while the branch moved on, or more than 20 behind,
-  become one commit that names each.
+  become one commit that names each. Since hub 1.88.0 the message is clearer: when a [README refresh](readme-refresh.md) wrote the commit
+  message for a version, the revisions it held go as one commit with that message; otherwise a long first line is cut at the end of a
+  clause (the whole line stays in the body), and a commit for several revisions opens with the version it brings and its main change
+  ("Version 1.88.0: ... (+3 more)") instead of a bare revision range. Anything in a message that looks like a secret becomes `[redacted]`.
 - **Commits come back.** When someone pushes to the branch, the files it changed are saved in the hub as one revision ("From Git: ...").
 - **Both sides changed a file.** Changes to different lines merge. When the same lines changed on both sides, the link pauses and lists the
   files; you keep the hub's version or take Git's in the project's Settings tab. You can also set it so one side always wins. Your choice holds until that version has crossed, so a push that fails or waits for your yes
@@ -25,6 +28,8 @@ Hub 1.60.0 can keep a project and one branch on GitHub or GitLab in step, both w
   the minutes you set, it is sent anyway, or kept waiting for you if you choose that.
 - **Ask before sending (hub 1.63.0).** Set *Send the hub's saves to Git* to *Ask me after it passes*, and
   saves stop going to Git on their own. See below.
+- **Check on a branch first, and signed commits (hub 1.86.0).** The hub's changes can wait on a branch of their own until their checks
+  pass, then merge; and its commits can carry an SSH signature so GitHub shows them as Verified. Both are off until you turn them on. See below.
 
 ## Ask before sending
 
@@ -54,10 +59,49 @@ the commit before it deploys, and this waits for the deploy before it commits.
 refresh on the agent board, with either push setting: no offer is made and nothing is sent until the refresh is saved. See
 docs/readme-refresh.md.
 
+## Check on a branch first (hub 1.86.0)
+
+Set *Check on a branch first* (`stage_branch`, such as `hub/next`) and the hub never commits straight to the linked branch:
+
+1. The hub's changes go to the staging branch as one commit on top of the linked branch. The hub makes that branch itself and resets it
+   each time.
+2. GitHub or GitLab runs your checks on it. Your CI must run on that branch: in a GitHub workflow, add it under `on: push: branches`, or
+   run the checks on pull requests and pick the pull request way below.
+3. When every check passes, the hub merges it: *Move the branch to the checked commit* (`stage_merge` `fast_forward`, the default on
+   GitHub) makes the linked branch point at the very commit that was checked; *Through a pull request* (`request`, the only way on GitLab)
+   opens a pull request from the staging branch and merges it. Then the staging branch is deleted. A workflow that builds releases when the
+   linked branch moves (hub 1.78.0's release on push) runs as usual.
+4. When a check fails, nothing merges and you get one alert. The commit stays on the staging branch; the next save that fixes it is staged
+   and checked again. When no checks report within the minutes set for *When no checks report*, it waits and alerts you once.
+5. When someone commits to the linked branch meanwhile, the hub brings that in as usual and stages its changes again on top of it.
+   When GitHub refuses to move a protected branch, the link says so and alerts you: pick *Through a pull request*, or allow it.
+
+With *Ask me after it passes*, your yes stages the commit, and it merges when its checks pass. Commits made in Git still come in on their
+own. Turning it off drops a staged commit that has not merged (its branch is deleted and its pull request closed) and sends the hub's
+changes straight to the linked branch again.
+
+## Signed commits (hub 1.86.0, GitHub)
+
+Tick *Sign the hub's commits with an SSH key* and every commit the hub makes (saves, staged commits and pull requests) carries an SSH
+signature, so GitHub shows it as **Verified**:
+
+1. Make a key just for the hub, without a passphrase: `ssh-keygen -t ed25519 -N "" -C "AI Hub" -f hub_signing`. RSA and ECDSA keys work
+   too. The hub cannot use a key that has a passphrase.
+2. Give the hub the private key: paste `hub_signing` in the panel (it is sealed in the hub's database like the token, and never shown
+   again), or put the file where the hub can read it, such as a Docker secret at `/run/secrets/git_signing_key`, and give its path. A key
+   file wins over a pasted key.
+3. Add `hub_signing.pub` (the panel shows it too) to your GitHub account as a **Signing Key**: Settings, SSH and GPG keys, New SSH key,
+   Key type *Signing Key*.
+4. Set the commit author email on the link to an email verified on that account.
+
+The panel shows what GitHub made of the newest signed commit. When GitHub shows it as Unverified, you get one alert that says why (no
+account has the key, the author email is not verified there, and so on); the commits are still made. GitLab's API takes no commit
+signature, so signing is for GitHub links only. The private key never goes into the hub's files, memories or audit trail.
+
 ## Link a project
 
 1. Make sure the branch exists and has at least one commit (a README is enough). The hub never creates repositories or branches, except the
-   `hub/...` branches of its own pull requests.
+   `hub/...` branches of its own pull requests and the staging branch of *Check on a branch first*.
 2. Make a token:
    - **GitHub:** Settings, Developer settings, Fine-grained tokens. Give it access to this one repository with **Contents: read and write**,
      **Pull requests: read and write**, **Commit statuses: read** and **Checks: read**. If the project holds `.github/workflows` files, add
@@ -102,3 +146,5 @@ request holds up to 200 files.
 
 These were tested against an emulated GitHub and GitLab, not a real one: a real repository and token, real CI checks, GitHub Enterprise or a
 self-managed GitLab, and the portal panel in a browser. Push offers were tested with emulated home computers, not a real deploy.
+Branch mode and signed commits (hub 1.86.0) were tested against the emulated GitHub and GitLab, which checks the SSH signatures itself;
+GitHub's own Verified badge and real checks on a staging branch were not tried.

@@ -8,8 +8,13 @@
    model API: an API key goes into a password box, is stored sealed and is never shown again); and what each agent last did, with a reply that
    hands the fix back to its computer.
    The columns and the results refresh every 20 s while the Board shows; the roster and the settings redraw on opening the view and after a
-   save, so an edit in progress is never wiped. Nothing here uses innerHTML: every text the hub sends is set as text. */
+   save, so an edit in progress is never wiped. Nothing here uses innerHTML: every text the hub sends is set as text.
+   Hub 1.89.0: the columns are To do, Underway, Review and Needs you, each scrolling on its own; finished work sits on a Completed row under
+   them (newest first, Show more) and on the Completed tab (by project, each task on its own, repeating jobs, with a search); runs of
+   repeating jobs (README refreshes, dependency scans, anything added with repeating) wait in one folded Repeating jobs group; and each
+   project's Overview has a Board work panel with its open and finished board work. */
 const BOARD_COLS=[['todo','To do'],['underway','Underway'],['review','Review'],['needs_you','Needs you'],['done','Done'],['cancelled','Cancelled']];
+const BOARD_OPEN_COLS=BOARD_COLS.slice(0,4);   // hub 1.89.0: Done and Cancelled moved to the Completed row and the Completed tab
 const BOARD_PILL={todo:'neutral',underway:'info',review:'info',needs_you:'warn',done:'success',cancelled:'neutral'};
 const BOARD_WORDS={running:'Hand board tasks to agents',review:'Who reviews finished work',max_fixes:'Fix rounds before a task moves up (a supervisor\'s: to you)',
   checkin_minutes:'Offer a task elsewhere when nobody takes it within (minutes)',min_left:'Skip an agent with less usage left than (percent)',
@@ -17,7 +22,10 @@ const BOARD_WORDS={running:'Hand board tasks to agents',review:'Who reviews fini
   pick_by:'Pick among agents that can take a task by',usually_on:'A leader picked by itself runs on a computer online at least (percent of the week)',
   mostly_online:'Workers and supervisors run on computers online at least (percent of the week; 0 for any)',
   ask_first:'Ask on the computer before board work runs (otherwise it runs in the background, with no question or notification)',
-  any_agent:'When no sub agent on the list can take a task, any agent on your computers may (one task at a time on each, only where its AI Hub client is aihub-1.33.0 or newer)'};
+  any_agent:'When no sub agent on the list can take a task, any agent on your computers may (one task at a time on each, only where its AI Hub client is aihub-1.33.0 or newer)',
+  ask_tools:'Ask for my OK before board work uses tools its project has not been given (otherwise it goes ahead without them)'};   // hub 1.87.0
+const BOARD_TOOL_KINDS=[['command','Command'],['mcp','MCP server'],['network','Network host'],['credential','Credential (a variable name, never its value)']];
+const BOARD_TOOL_STATES={needs_ok:['Needs your OK','warn'],approved:['Approved','success'],declined:['Declined: runs without the new ones','danger'],nothing_new:['Nothing new','success'],not_asked:['Not approved: asking is off','neutral']};
 const BOARD_CHOICES={leader:"The leader: all of an item's finished tasks in one review",worker:'A worker, each task on its own',strong:'The supervisor, each task on its own',off:'Nobody: done when it is finished',owner:'Only you',maintainers:"A project's maintainers",
   members:'Project members (not viewers)',none:'None',api:'A model API with your key',local:'A model on this server or your own network (no key needed)',
   computer:'An agent on one of your computers (Claude Code, Codex, OpenCode …)',preference:'Your preference, then usage left',usage:'Usage left, then your preference'};
@@ -25,6 +33,7 @@ const BOARD_LEADERS=[['controller','Leader','Breaks every new item into tasks, s
   ['fallback','Fallback leader','Does the same when the leader is not available or has just failed on an item.']];
 const BOARD_TIERS=[['worker','Worker (a lesser model: small tasks and reviews)'],['strong','Supervisor (big tasks, and what fails review)']];
 const BOARD_PRIORITY=[['1','First'],['2','Normal'],['3','Later']];
+let boardDoneShown=8;   // hub 1.89.0: how many finished cards the Completed row shows (Show more adds a dozen, up to 100)
 let boardTasks=new Map(),boardAgentsState=null,boardSettingsState=null,boardBusy=false,boardEditing='';
 function bField(label,input){const l=el('label',label);l.append(input);return l}
 function bInput(value,ph,max=200,type='text'){const i=document.createElement('input');i.type=type;i.value=value??'';i.placeholder=ph||'';i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;return i}
@@ -70,15 +79,17 @@ function boardPanel(){
   const items=el('section',undefined,'board-items');items.id='board-items';items.hidden=true;items.setAttribute('aria-label','Items');
   const ih=el('h3',undefined,'board-col-head');ih.append(el('span','Items'),el('span','0','board-count'));
   const il=el('div',undefined,'board-item-list');il.setAttribute('role','list');items.append(ih,il);
+  const runs=boardRunsSection();   // hub 1.89.0: runs of repeating jobs wait here, folded, instead of in the columns
   const cols=el('div',undefined,'board-cols');cols.id='board-cols';
-  for(const [k,name] of BOARD_COLS){
+  for(const [k,name] of BOARD_OPEN_COLS){
     const c=el('section',undefined,'board-col');c.dataset.col=k;c.setAttribute('aria-label',name);
     const h=el('h3',undefined,'board-col-head');h.append(el('span',name),el('span','0','board-count'));
     const list=el('div',undefined,'board-list');list.setAttribute('role','list');
     c.append(h,list);cols.append(c);
   }
-  box.append(head,sum,items,cols);
+  box.append(head,sum,items,runs,cols,boardDoneSection());
   const view=$('board-view');view.append(box);
+  setTimeout(()=>boardPagePanel(),0);   // hub 1.89.0: the Completed tab's panel, made once the Tasks panel is in place
   for(const [id,title,note] of [['board-roster','Sub agents','The agents that take board work, in the order you prefer them (Move up, Move down). Of those that can take a task now (listening, under their limit, on a computer online enough that has the agent and model it names), the board picks the first in your order, then the one with the most usage left. When none of them can take a task, any agent on your computers may (Settings, Tasks and board).'],
     ['board-settings','Leader and settings','The leader breaks every new item into tasks before they reach the board, and once an item\'s tasks are finished it reviews them all in one go; the fallback does both when the leader is not available. With neither set up, the supervisor on Sub agents does it. The hub itself hands the tasks out and checks in on them.']]){
     const p=el('article',undefined,'panel');p.id=id;p.hidden=true;p.append(el('h2',title),el('p',note,'muted small-note'),el('div'));
@@ -120,6 +131,7 @@ function boardLabel(t){
   else if(t.status==='review'&&t.reviewer_label)bits.push('Review: '+t.reviewer_label);
   else if(t.assignee_label)bits.push(t.assignee_label);
   if(t.needs_yes)bits.push('Waits for your yes');
+  if(t.tools?.state==='needs_ok')bits.push('Needs your OK on tools');   // hub 1.87.0
   if(t.ask&&!boardSettingsState?.ask_first)bits.push('Asks on the computer first');
   return bits.join(' · ');
 }
@@ -143,18 +155,20 @@ async function boardRefresh(drawSettings){
     if(!b){box.hidden=true;return}
     box.hidden=false;
     boardTasks=new Map();for(const t of b.items||[])boardTasks.set(t.id,t);for(const k in b.columns)for(const t of b.columns[k])boardTasks.set(t.id,t);
-    const items=$('board-items'),live=(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status)),shown=[...live,...(b.items||[]).filter(t=>!live.includes(t)).slice(0,4)];
-    items.hidden=!shown.length;items.querySelector('.board-count').textContent=String(live.length);
-    items.querySelector('.board-item-list').replaceChildren(...shown.map(boardCard));
-    for(const [k] of BOARD_COLS){
+    const items=$('board-items'),live=(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status));   // finished items are on the Completed row (1.89.0)
+    items.hidden=!live.length;items.querySelector('.board-count').textContent=String(live.length);
+    items.querySelector('.board-item-list').replaceChildren(...live.map(boardCard));
+    boardRunsDraw(b.repeating);
+    for(const [k] of BOARD_OPEN_COLS){
       const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=b.columns[k]||[];
       col.querySelector('.board-count').textContent=String(b.counts[k]||0);
       const list=col.querySelector('.board-list');
       list.replaceChildren(...(rows.length?rows.map(boardCard):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]));
       col.classList.toggle('board-col-quiet',(k==='cancelled'||k==='needs_you')&&!rows.length);
     }
-    const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0),broken=ic.todo||0;
+    const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),broken=ic.todo||0;
     $('board-summary').textContent=[open?`${open} open`:'Nothing open',broken?`${broken} being broken into tasks`:'',you?`${you} need${you===1?'s':''} you`:'',c.underway?`${c.underway} with an agent`:''].filter(Boolean).join(' · ');
+    await boardDoneDraw(b.completed_total);
     if(drawSettings||!boardAgentsState){await boardRoster();await boardSettings()}
     if(typeof portalMay!=='function'||portalMay('agent_results_list',w))await boardResults();
   }finally{boardBusy=false}
@@ -188,6 +202,7 @@ async function boardOpen(id){
     body.append(el('h3','Its tasks'),list);
   }
   if(t.depends.length)body.append(el('h3','Waits for'),el('p',t.depends.map(x=>boardTasks.get(x)?.title||x).join(', ')));
+  if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.87.0: the tools it needs
   if(t.events?.length){
     const list=el('ol',undefined,'board-events');
     for(const e of t.events){const li=el('li');li.append(timeEl(e.at),' '+e.text);list.append(li)}
@@ -212,6 +227,16 @@ async function boardOpen(id){
     f.append(bField('Reply to the agent',msg),send);body.append(f);
   }else if(split&&t.status!=='cancelled')body.append(el('p','To reply to an agent, open one of the tasks above.','muted small-note'));
   if(t.needs_yes)acts.append(bButton('Approve','sm primary',async()=>{await api('board_task_set',{id,approve:true});await after()}));
+  if(t.tools?.state==='needs_ok'&&t.status!=='cancelled'){   // hub 1.87.0: Needs your OK on tools
+    const names=t.tools.tools.filter(x=>x.new).map(x=>x.name).join(', ');
+    acts.append(bButton('Approve tools','sm primary',async()=>{
+      if(!confirm(`Let board work in this project use ${names}? Claude Code gets them as allow rules in each task's folder; later items that need only these do not ask again.`))return;
+      await api('approval_approve',{id:'tools:'+id});notice('Approved. Its tasks go out at the board\'s next look.');await after()}),
+     bButton('Edit tools','sm',async()=>boardToolsEdit(t,after)),
+     bButton('Decline tools','sm danger-ghost',async()=>{
+      if(!confirm(`Decline ${names}? Its tasks go ahead without them, and the agent is told they were not approved. Cancel the item instead to stop the work.`))return;
+      await api('approval_decline',{id:'tools:'+id});notice('Declined. Its tasks go ahead without them.');await after()}));
+  }
   if(item&&!t.tasks?.length&&!t.handoff&&['todo','needs_you'].includes(t.status))acts.append(bButton('Add as one task','sm',async()=>{
     if(!confirm('Put it on the board as one task, as you wrote it, without the leader breaking it down?'))return;
     await api('board_task_set',{id,as_task:true});notice('On the board as one task.');await after()}));
@@ -231,6 +256,38 @@ async function boardOpen(id){
     await api('board_task_remove',{id});shut(d);await boardRefresh()}));
   const close=el('button','Close','sm');close.type='button';close.onclick=()=>shut(d);acts.append(close);
   openDialog(d);
+}
+/* ---- the tools board work needs (hub 1.87.0, hubstore/board_tools.py) ---- */
+function boardToolsPart(t,after){
+  const v=t.tools,[word,tone]=BOARD_TOOL_STATES[v.state]||[v.state,'neutral'];
+  const head=el('h3','Tools it needs ');head.append(pill(word,tone));
+  const list=el('ul',undefined,'board-tools');
+  for(const x of v.tools||[]){
+    const li=el('li');li.append(pill(x.new?'New':'Approved',x.new?'warn':'success'),' ',el('strong',x.name),' '+(BOARD_TOOL_KINDS.find(k=>k[0]===x.kind)?.[1].split(' (')[0]||x.kind).toLowerCase()+(x.reason?': '+x.reason:''));
+    if(x.broad)li.append(el('small',' It can run other code, so a yes lets the agent do nearly anything that program can.','muted'));
+    list.append(li);
+  }
+  const who=[v.asked_by?'asked by '+v.asked_by:'',v.decided_by?'decided by '+v.decided_by:''].filter(Boolean).join(' · ');
+  const how=el('details',undefined,'board-tools-how');how.append(el('summary','What each agent does with an approved list'));
+  for(const h of v.harness||[])how.append(el('p',h.name+': '+h.note,'muted small-note'));
+  return [head,list,...(who?[el('p',who,'muted small-note')]:[]),how];
+}
+function boardToolsEdit(t,after){
+  const d=boardDialog(),body=$('board-task-body'),acts=$('board-task-actions');
+  const rows=el('div',undefined,'board-tools-edit');
+  const add=x=>{
+    const r=el('div',undefined,'field-pair board-tool-row'),k=bSelect(BOARD_TOOL_KINDS,x.kind||'command'),n=bInput(x.name||'','Name',100),why=bInput(x.reason||'','Why it is needed',200);
+    k.setAttribute('aria-label','Kind');n.setAttribute('aria-label','Name');why.setAttribute('aria-label','Why it is needed');
+    r.append(k,n,why,bButton('Remove','sm ghost',async()=>r.remove()));rows.append(r);
+  };
+  for(const x of t.tools.tools||[])add(x);
+  body.replaceChildren(el('p','Change the tools this item asks for. Tools its project already has never ask; shells and wildcards are refused.','muted small-note'),rows,
+    bButton('Add a tool','sm',async()=>add({})));
+  acts.replaceChildren(bButton('Save the list','sm primary',async()=>{
+    const tools=[...rows.children].map(r=>{const [k,n,w]=r.querySelectorAll('select,input');return {kind:k.value,name:n.value.trim(),reason:w.value.trim()}}).filter(x=>x.name);
+    const r=await api('board_tools_edit',{id:t.id,tools});notice(r.state==='needs_ok'?'Saved. It still waits for your OK.':'Saved. It needs nothing new now, so it goes ahead.');await after()}),
+    bButton('Back','sm',async()=>after()));
+  if(!d.open)openDialog(d);
 }
 function boardAdd(){   // hub 1.73.0: one way in: every item goes to the leader, which breaks it into tasks before they reach the board
   let d=$('board-add-dialog');
@@ -409,12 +466,13 @@ async function boardSettings(){
   const [runL,runC]=bCheck(BOARD_WORDS.running,s.running);f.running=runC;
   const [askL,askC]=bCheck(BOARD_WORDS.ask_first,s.ask_first);f.ask_first=askC;
   const [anyL,anyC]=bCheck(BOARD_WORDS.any_agent,s.any_agent);f.any_agent=anyC;
+  const [toolL,toolC]=bCheck(BOARD_WORDS.ask_tools,s.ask_tools!==false);f.ask_tools=toolC;   // hub 1.87.0
   const grid=el('div',undefined,'field-pair board-settings-grid');
   f.review=bSelect(s.choices.review.map(v=>[v,BOARD_CHOICES[v]]),s.review);grid.append(bField(BOARD_WORDS.review,f.review));
   f.pick_by=bSelect((s.choices.pick_by||[]).map(v=>[v,BOARD_CHOICES[v]]),s.pick_by);grid.append(bField(BOARD_WORDS.pick_by,f.pick_by));
   const nums=['max_fixes','checkin_minutes','min_left','parallel','mostly_online','usually_on'].filter(k=>s.ranges[k]);
   for(const k of nums){f[k]=bNum(s[k],...s.ranges[k]);grid.append(bField(BOARD_WORDS[k],f[k]))}
-  const parts=[runL,askL,anyL,grid];
+  const parts=[runL,askL,anyL,toolL,grid];
   if(s.multi){
     f.add_by=bSelect(s.choices.add_by.map(v=>[v,BOARD_CHOICES[v]]),s.add_by);const [yl,yc]=bCheck(BOARD_WORDS.people_need_yes,s.people_need_yes);f.people_need_yes=yc;
     parts.push(bField(BOARD_WORDS.add_by,f.add_by),yl,el('p',"On a hub for more than one person, board work goes only to your own computers and apps; people see only their projects' tasks.",'muted small-note'));
@@ -424,7 +482,7 @@ async function boardSettings(){
   if(edit){
     const acts=el('div',undefined,'actions start');
     acts.append(bButton('Save settings','sm primary',async()=>{
-      const args={running:f.running.checked,ask_first:f.ask_first.checked,any_agent:f.any_agent.checked,review:f.review.value};
+      const args={running:f.running.checked,ask_first:f.ask_first.checked,any_agent:f.any_agent.checked,ask_tools:f.ask_tools.checked,review:f.review.value};
       if(f.pick_by.options.length)args.pick_by=f.pick_by.value;
       for(const k of nums)args[k]=+f[k].value;
       for(const [k,,b] of leaders)args[k]=b.collect();
@@ -462,6 +520,144 @@ async function boardResults(){
     return d;
   }));
   if(!rows.length)list.append(el('p','No results yet.','muted small-note'));
+}
+/* ---- hub 1.89.0: repeating jobs, the Completed row, the Completed tab and a project's Board work ---- */
+function boardRunsSection(){
+  const d=document.createElement('details');d.className='board-runs';d.id='board-runs';d.hidden=true;
+  const s=el('summary',undefined,'board-col-head');s.append(el('span','Repeating jobs'),el('span','','board-count'));
+  d.append(s,el('p','Runs of jobs that come back again and again, such as README refreshes and dependency scans, wait here so they do not crowd the columns. Each run still belongs to its own project.','muted small-note'),el('div',undefined,'board-run-jobs'));
+  return d;
+}
+function boardRunsDraw(r){
+  const d=$('board-runs');if(!d)return;
+  const jobs=r?.jobs||[],open=r?.open||[];
+  d.hidden=!jobs.length;if(!jobs.length)return;
+  const you=r.counts?.needs_you||0;
+  d.querySelector('summary .board-count').textContent=(open.length?`${open.length} open`:'nothing open')+(you?` · ${you} need${you===1?'s':''} you`:'');
+  d.classList.toggle('board-runs-you',!!you);
+  d.querySelector('.board-run-jobs').replaceChildren(...jobs.map(j=>{
+    const box=el('section',undefined,'board-run-job');box.setAttribute('aria-label',j.label);
+    const h=el('h4',undefined,'board-col-head');
+    const bits=[j.open?`${j.open} open`:'',j.needs_you?`${j.needs_you} need${j.needs_you===1?'s':''} you`:'',j.done?`${j.done} done`:'',j.cancelled?`${j.cancelled} cancelled`:''].filter(Boolean);
+    h.append(el('span',j.label),el('span',bits.join(' · '),'board-count'));box.append(h);
+    const mine=open.filter(t=>t.job===j.job);
+    if(mine.length){const l=el('div',undefined,'board-list board-scroll');l.setAttribute('role','list');l.append(...mine.map(boardCard));box.append(l)}
+    if(j.last){const p=el('p',undefined,'muted small-note');p.append(`Last ${j.last.status==='done'?'finished':'cancelled'}: ${j.last.title} `,timeEl(j.last.at));box.append(p)}
+    const all=el('button','All its runs','link-button');all.type='button';all.onclick=run(()=>boardPageShow('runs',j.job));box.append(all);
+    return box;
+  }));
+}
+function boardDoneSection(){
+  const sec=el('section',undefined,'board-done');sec.id='board-done';sec.hidden=true;sec.setAttribute('aria-label','Completed');
+  const h=el('h3',undefined,'board-col-head');h.append(el('span','Completed'),el('span','0','board-count'));
+  const list=el('div',undefined,'board-done-list');list.setAttribute('role','list');
+  const acts=el('div',undefined,'actions start board-done-acts');
+  const more=bButton('Show more','sm ghost',async()=>{boardDoneShown=Math.min(boardDoneShown+12,100);await boardDoneDraw(null,true)});more.dataset.role='more';
+  const page=el('button','Open the Completed tab','link-button');page.type='button';page.onclick=run(()=>boardPageShow('projects'));
+  acts.append(more,page);sec.append(h,list,acts);
+  return sec;
+}
+async function boardDoneDraw(total,force){
+  const sec=$('board-done');if(!sec)return;
+  if(total===0&&!force){sec.hidden=true;return}
+  const r=await api('board_completed',{view:'all',limit:boardDoneShown}).catch(()=>null);
+  if(!r){sec.hidden=true;return}
+  sec.hidden=!r.total;
+  sec.querySelector('.board-count').textContent=String(r.total);
+  sec.querySelector('.board-done-list').replaceChildren(...r.rows.map(boardCard));
+  const more=sec.querySelector('[data-role="more"]');more.hidden=!r.more||boardDoneShown>=100;
+}
+function boardPagePanel(){
+  let box=$('board-done-page');
+  if(box)return box;
+  box=el('article',undefined,'panel');box.id='board-done-page';box.hidden=true;
+  box.append(el('h2','Completed'),el('p','Finished and cancelled board work, newest first: grouped by project, each task on its own, or the runs of repeating jobs. Open one to see its whole story.','muted small-note'));
+  const bar=el('div',undefined,'actions start board-page-bar');
+  const pick=bSelect([['projects','By project'],['all','Everything'],['tasks','Individual tasks'],['runs','Repeating jobs']],'projects');pick.id='board-page-view';pick.setAttribute('aria-label','Show');
+  const q=bInput('','Search titles',200,'search');q.id='board-page-query';q.setAttribute('aria-label','Search titles');
+  bar.append(pick,q);
+  const out=el('div',undefined,'board-page-out');out.id='board-page-out';
+  box.append(bar,out);
+  let timer=0;
+  pick.onchange=()=>boardPageLoad();q.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>boardPageLoad(),300)};
+  boardPanel();$('board-view').append(box);box.hidden=false;
+  let wasOff=true;
+  new MutationObserver(()=>{const off=box.classList.contains('tab-off');if(wasOff&&!off)setTimeout(()=>boardPageLoad(),0);wasOff=off}).observe(box,{attributes:true,attributeFilter:['class']});
+  return box;
+}
+let boardPageJob='',boardPageProject='',boardPageGen=0;   // the Completed tab narrowed to one job or one project (from a job's All its runs, a project's Board work)
+async function boardPageShow(viewName,job,project){
+  boardPagePanel();$('board-page-view').value=viewName;boardPageJob=job||'';boardPageProject=project||'';
+  if(typeof viewTabSets!=='undefined'&&viewTabSets.board)viewTabSets.board.select('completed');
+  await boardPageLoad();
+}
+function boardPageList(args,into){   // one page of finished work, with Show more for the next
+  const list=el('div',undefined,'board-done-list');list.setAttribute('role','list');
+  const acts=el('div',undefined,'actions start');
+  const more=bButton('Show more','sm ghost',async()=>{await page(list.children.length)});
+  acts.append(more);into.append(list,acts);
+  async function page(offset){
+    const r=await api('board_completed',{...args,offset,limit:30});
+    list.append(...r.rows.map(t=>{const c=boardCard(t);const where=[t.project_name,t.product_title?'Part of '+t.product_title:'',t.job_label].filter(Boolean).join(' · ');if(where)c.insertBefore(el('small',where,'muted'),c.children[1]||null);return c}));
+    more.hidden=!r.more;
+    if(!offset&&!r.rows.length)list.append(el('p','Nothing finished here yet.','muted small-note board-empty'));
+    return r;
+  }
+  return page(0);
+}
+async function boardPageLoad(){
+  const out=$('board-page-out');if(!out)return;
+  const v=$('board-page-view').value,query=$('board-page-query').value.trim(),job=v==='runs'?boardPageJob:'',project_id=boardPageProject;
+  const gen=++boardPageGen;   // a newer load (a tab switch and a search at once) wins: an older one draws nothing
+  out.replaceChildren();
+  for(const [on,what,clear] of [[job,'One job only. ','Show every job'],[project_id,'One project only. ','Show every project']]){
+    if(!on)continue;
+    const n=el('p',undefined,'muted small-note'),all=el('button',clear,'link-button');all.type='button';
+    all.onclick=run(()=>{if(on===job)boardPageJob='';else boardPageProject='';return boardPageLoad()});n.append(what,all);out.append(n);
+  }
+  if(v!=='projects'||query||project_id){await boardPageList({view:v==='projects'?'all':v,query,job,project_id},out);return}
+  const r=await api('board_completed',{view:'projects'});
+  if(gen!==boardPageGen)return;
+  if(!r.projects.length){out.append(el('p','Nothing finished yet.','muted small-note'));return}
+  for(const g of r.projects){
+    const d=document.createElement('details');d.className='board-page-group';
+    const s=el('summary');s.append(el('strong',g.name),' ',el('span',[g.done?`${g.done} done`:'',g.cancelled?`${g.cancelled} cancelled`:''].filter(Boolean).join(' · '),'muted small-note'),' ',timeEl(g.last));
+    d.append(s);let loaded=false;
+    d.ontoggle=()=>{if(d.open&&!loaded){loaded=true;boardPageList({view:'all',project_id:g.project_id},d).catch(e=>notice(e.message,true))}};
+    out.append(d);
+  }
+}
+/* A project's Overview: its board work, open and finished (the project page, static/js/handoffs.js renderDetailExtras) */
+async function renderBoardWork(){
+  const pane=$('pane-overview');if(!pane||typeof current==='undefined'||!current)return;
+  let p=$('board-work-panel');
+  if(!p){
+    p=el('article',undefined,'panel');p.id='board-work-panel';p.hidden=true;
+    p.append(el('h3','Board work'),el('p','What the board is doing for this project and what it finished. Runs of repeating jobs are marked.','muted small-note'),el('div'));
+    pane.append(p);
+  }
+  const project=current.id;
+  const w=typeof portalWho==='function'?await portalWho():null;
+  if(typeof portalMay==='function'&&!portalMay('board_list',w)){p.hidden=true;return}
+  const [b,done]=await Promise.all([api('board_list',{project_id:project,done:0}).catch(()=>null),api('board_completed',{view:'tasks',project_id:project,limit:5}).catch(()=>null)]);
+  if(!current||current.id!==project)return;
+  if(!b||!done){p.hidden=true;return}
+  const open=[...(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status)),...BOARD_OPEN_COLS.flatMap(([k])=>b.columns[k]||[]),...(b.repeating?.open||[])];
+  const runsDone=await api('board_completed',{view:'runs',project_id:project,limit:1}).catch(()=>({total:0}));
+  p.hidden=!open.length&&!done.total&&!runsDone.total;
+  const box=p.lastElementChild,parts=[];
+  const row=t=>{const li=el('li');const go=el('button',t.title,'link-button');go.type='button';go.onclick=run(()=>{view('board');return boardOpen(t.id)});
+    li.append(pill(BOARD_COLS.find(c=>c[0]===t.status)?.[1]||t.status,BOARD_PILL[t.status]),' ',go);if(t.job_label)li.append(' ',el('small',t.job_label,'muted'));return li};
+  parts.push(el('h4',open.length?`Open (${open.length})`:'Nothing open'));
+  if(open.length){const ul=el('ul',undefined,'board-item-tasks');ul.append(...open.slice(0,12).map(row));parts.push(ul)}
+  parts.push(el('h4',`Finished (${done.total})`));
+  if(done.rows.length){const ul=el('ul',undefined,'board-item-tasks');ul.append(...done.rows.map(row));parts.push(ul)}
+  if(done.total>done.rows.length||runsDone.total){
+    const all=el('button','See all on the Board, Completed','link-button');all.type='button';
+    all.onclick=run(async()=>{view('board');$('board-page-query')&&($('board-page-query').value='');await boardPageShow('all','',project)});
+    parts.push(all);
+  }
+  box.replaceChildren(...parts);
 }
 setInterval(()=>boardRefresh(),20000);   // only while the Board shows (boardRefresh looks at currentView)
 document.addEventListener('visibilitychange',()=>boardRefresh());

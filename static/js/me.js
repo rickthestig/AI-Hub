@@ -104,7 +104,7 @@ async function approvals(){
       shown.textContent=d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.';
       shown.hidden=false;
     })]:[];
-    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):''].filter(Boolean).join(' · '),...look,
+    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.kind==='tools'?(i.tools||[]).map(x=>x.name+': '+(x.reason||'no reason given')).join('; '):'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):''].filter(Boolean).join(' · '),...look,
       button('Approve','primary',async()=>{await api('me_approval_decide',{id:i.id,decision:'approve',revision:i.revision||0});notice('Approved.');await approvals()}),
       button('Decline','danger-ghost',async()=>{await api('me_approval_decide',{id:i.id,decision:'decline'});notice('Declined.');await approvals()})));
     if(content)rows.push(shown);

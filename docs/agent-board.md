@@ -58,7 +58,31 @@ agent, cannot run it unattended or has no model like the one the entry names.
 **Uptime**: every five minutes the hub notes which computers are listening for tasks. A computer's uptime is the share of the last week it
 listened, and stays unknown (and is not held against it) for its first day.
 
-Tasks no longer list tools they need (hub 1.62.0 to 1.63.0 had that): the agents get whatever tools the work needs themselves.
+### Tools the work needs (hub 1.87.0, client aihub-1.36.0)
+
+When the leader breaks an item into tasks it also lists the tools the work needs beyond reading and editing files, each with a one-line
+reason: a **command** (a program name such as `pytest` or `npm`; never a shell or a wildcard), an **MCP server**, a **network** host, or a
+**credential** (the name of an environment variable, never its value). Shells (`bash`, `pwsh`, `sudo` ...) and wildcards are refused; a
+program that can run other code (`python3`, `node`, `npm`, `uv`, `docker`, `git` ...) is marked so you know what a yes allows.
+
+- The approved list belongs to the **project**. A tool the project already has never asks again, and neither does the hub's own MCP server.
+- When the list has anything new, the item waits as **Needs your OK on tools**: none of its tasks goes out until you answer. Answer in
+  **Approvals** or on the item's pop-up: **Approve tools** adds them to the project's list (and lets any other item there that now needs
+  nothing new go ahead), **Edit tools** changes the list first, **Decline tools** lets its tasks go ahead without them, and the agent is told
+  which tools were not approved. Cancel the item to stop the work instead.
+- Approving needs a fresh sign-in in the portal and is written to the audit log. On a multi-user hub, a project's maintainers may approve on
+  their own page when Approvals are set to maintainers, but never for an item they added themselves. Only the portal can approve: no key,
+  agent or MCP tool can.
+- Board settings, **Ask for my OK before board work uses tools its project has not been given**, is on by default. Off: nothing waits, and
+  nothing is added to the project's list (its tasks run without the new tools, as before).
+- `project_tools_get` (MCP tool and client call) reads a project's approved list, what waits for an OK, and what each kind of agent does with
+  it. An agent adding a ready task with `board_add` (kind task) may pass `tools`; it waits the same way.
+
+What each agent does with the approved list: the AI Hub client (aihub-1.36.0) writes the project's commands and MCP servers into the task's
+folder as Claude Code allow rules (`.claude/settings.local.json`: `Bash(<name>:*)`, `mcp__<name>`), nothing wider and never a bypass; an MCP
+server still has to be set up on that computer. Codex (`--sandbox workspace-write`) and OpenCode (`run --auto`) have no per-folder allow
+list, so their runs are not narrowed per project, and the approval view says so. Network hosts and credential names are listed for the agent
+in the task itself; no agent here narrows them per project. Every task is also told which tools were approved and which were not.
 
 ## 3. Usage left
 
@@ -131,6 +155,13 @@ installs or downloads a model by itself.
   breaks into tasks; `kind` `task` adds one ready task as written, for an agent that has already done the breaking down.
 - The hub adds work itself for the README refresh (hub 1.84.0, docs/readme-refresh.md): when a save raises a project's version, a small
   task created by *README refresh* asks a worker to bring the README up to date, and a big one asks the supervisor for a rebuild when needed.
+  Since hub 1.89.0 these wait in **Repeating jobs**, not in the columns (below).
+- **Repeating jobs** (hub 1.89.0): work that comes back again and again, such as README refreshes and dependency scans, is grouped in one
+  folded **Repeating jobs** section above the columns instead of crowding them. It shows each job (open runs, how many need you, done and
+  cancelled, the last one finished) and its open runs as cards; a run that needs you still counts in the board's summary. Each run still
+  belongs to its own project and saves there. A task is a run when the hub adds it for one of its own jobs (created by `readme-refresh` or
+  `dependency-scan`) or when it is added with `repeating` set to a job name (`board_add(..., repeating="log-rotate")`: lower-case letters,
+  digits and hyphens, up to 40). A job the hub does not know is labelled from its name ("Log rotate").
 
 ## 6. What happens to a task
 
@@ -201,6 +232,20 @@ notification list.
 - **One review per item**: Who reviews finished work is **The leader** by default. A board that had the old default (a worker) moves to it
   once on updating; a supervisor or nobody stays as chosen. A task that depends on one waiting for that review goes ahead.
 
+### Completed work (hub 1.89.0)
+
+The columns are **To do**, **Underway**, **Review** and **Needs you**; each scrolls on its own when it gets long. Finished work leaves them:
+
+- **Completed** (a row under the columns): done and cancelled items, and tasks that are not part of an item, newest first. **Show more**
+  adds a dozen at a time (up to 100 here); **Open the Completed tab** has the rest.
+- **Completed tab** (Board, next to Tasks): **By project** (each project with how much is done and cancelled and when it last finished;
+  open one to page through its work; work that names no project is under *No project*), **Everything**, **Individual tasks** (every finished
+  task on its own, those of items too, with the item it was part of) and **Repeating jobs** (finished runs; a job's **All its runs** opens
+  just that job). Search finds words in titles. Open any card for its whole story, as on the board.
+- **Board work** on each project's **Overview**: the project's open board work (repeating runs marked) and its latest finished tasks, with
+  a link to all of them on the Completed tab. Tasks always kept their project; this shows them there.
+- A key sees only the projects it may read, here as on the board.
+
 ## 7. What agents last did
 
 **What agents last did** lists the result each agent sent when it last finished (computers with client aihub-1.27.0 or newer send it with
@@ -216,7 +261,14 @@ same result under each agent.
 
 ## For agents
 
-MCP tools: `board_add`, `board_list`, `board_task_get`, `usage_left_report`, `usage_limit_hit`; `handoff_prompt` takes `model`;
+MCP tools: `board_add` (takes `repeating`, hub 1.89.0), `board_list`, `board_completed` (hub 1.89.0), `board_task_get`,
+`usage_left_report`, `usage_limit_hit`; `handoff_prompt` takes `model`;
 `agent_status` takes `result`.
 The same operations work over the RPC API for computer keys. A computer key reports its agents and models with `agent_models_report`
 (`{"claude": {"name": "Claude Code", "models": ["opus", ...], "unattended": true}}`; the AI Hub client does it by itself).
+
+Since hub 1.89.0 `board_list` leaves runs of repeating jobs out of `columns` and `items` and lists them under `repeating` (`open`: the open
+runs; `jobs`: each job's `open`, `needs_you`, `done`, `cancelled` and `last`), and gives `completed_total`. Every task carries `job` and
+`job_label` (empty for ordinary work). `board_completed(view, project_id, job, query, offset, limit)` pages through finished work: `view`
+`all` (items and tasks not part of one), `tasks`, `runs` or `projects` (a summary per project, `project_id` `(none)` for work with no
+project); `limit` 1 to 100; `more` says whether another page waits.

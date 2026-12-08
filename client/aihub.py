@@ -66,7 +66,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.35.0'
+CLIENT='aihub-1.36.0'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where

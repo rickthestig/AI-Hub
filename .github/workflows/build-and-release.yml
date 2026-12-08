@@ -126,14 +126,36 @@ jobs:
         run: |
           set -eu   # not pipefail: head may stop git log early
           previous=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          # Release notes written for this version (the hub's README refresh writes docs/releases/<version>.md, docs/readme-refresh.md) lead
+          # the release; the commit subjects follow, folded away. Without such a file the notes are the commit subjects, as before.
+          notes_file=""
+          for f in "docs/releases/$TAG.md" "docs/releases/${TAG#v}.md"; do
+            if [ -f "$f" ]; then notes_file="$f"; break; fi
+          done
           {
-            echo "Hub $TAG, published by the Build and release workflow once the tests and the image build passed on ${GITHUB_SHA:0:12}."
-            echo
-            if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
-              echo "**Changes since $previous**"
+            if [ -n "$notes_file" ]; then
+              head -c 60000 "$notes_file"
               echo
-              git log --no-merges --format='%s' "$previous..$GITHUB_SHA" | cut -c1-200 | sed 's/^/- /' | head -n 60
               echo
+              if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
+                echo "<details><summary>Commits since $previous</summary>"
+                echo
+                git log --no-merges --format='%s' "$previous..$GITHUB_SHA" | cut -c1-200 | sed 's/^/- /' | head -n 60
+                echo
+                echo "</details>"
+                echo
+              fi
+              echo "Published by the Build and release workflow once the tests and the image build passed on ${GITHUB_SHA:0:12}."
+              echo
+            else
+              echo "Hub $TAG, published by the Build and release workflow once the tests and the image build passed on ${GITHUB_SHA:0:12}."
+              echo
+              if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
+                echo "**Changes since $previous**"
+                echo
+                git log --no-merges --format='%s' "$previous..$GITHUB_SHA" | cut -c1-200 | sed 's/^/- /' | head -n 60
+                echo
+              fi
             fi
             echo "**Verify:** the image on ghcr.io is signed with cosign, and its SPDX and CycloneDX SBOMs are attached with their Sigstore bundles."
             echo "docs/security-overview.md (Release integrity) shows the cosign commands."

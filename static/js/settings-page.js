@@ -120,8 +120,8 @@ viewTabs('connections','Connect devices sections',[['computers','Computers'],['a
 });
 /* ---- The agent board (static/js/board.js; its own view since hub 1.62.0): Tasks, Agents, Agent results. Its leader and settings are on
    Settings, Tasks and board since 1.74.0. ---- */
-viewTabs('board','Board sections',[['tasks','Tasks'],['agents','Sub agents'],['results','Agent results']],
-  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents'})[n.id]||'tasks');
+viewTabs('board','Board sections',[['tasks','Tasks'],['completed','Completed'],['agents','Sub agents'],['results','Agent results']],
+  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents','board-done-page':'completed'})[n.id]||'tasks');   // 1.89.0: Completed
 /* ---- Skills: Library, Add skills. Who gets which is on Settings, Skills and memories since 1.74.0 ---- */
 viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']],n=>{
   if(n.id==='skill-subs-moved'||n.parentNode&&n.parentNode.classList.contains('columns'))return 'add';

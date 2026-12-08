@@ -66,6 +66,7 @@ function gitLinked(g,project,edit){
   if(g.waiting_for_checks)facts.push(`${g.waiting_for_checks} deploy${g.waiting_for_checks===1?'':'s'} waiting for checks`);
   out.push(el('p',facts.join(' · '),'muted small-note'));
   const offer=gitOfferNote(g.offer);if(offer)out.push(el('p',offer,'small-note'));
+  const stage=gitStageNote(g.stage,g.branch);if(stage)out.push(stage);   // 1.86.0
   if(g.readme&&!(g.offer&&g.offer.status==='readme'))out.push(el('p','Nothing goes to Git until the README refresh'+(g.readme.to_version?' for '+g.readme.to_version:'')+' is saved (see README refresh below).','small-note'));   // 1.84.0
   if(!g.token)out.push(el('p','The hub can no longer open this link\'s token (its key changed). Paste the token again below.','small-note'));
   if(g.last_error)out.push(el('p','Last problem: '+g.last_error+(g.fails>1?` (${g.fails} times in a row; the hub keeps trying, more slowly)`:''),'small-note'));
@@ -94,7 +95,7 @@ function gitLinked(g,project,edit){
   }
   if(g.settled_files&&g.settled_files.length){const n=g.settled_files.length;out.push(el('p',`${n} file${n===1?'':'s'} you settled ${n===1?'waits':'wait'} for the next sync to carry over the version you kept. Your choice holds until then.`,'muted small-note'))}   // 1.85.1
   if(g.skipped&&g.skipped.length)out.push(el('p','Left in Git (too large for the hub): '+g.skipped.slice(0,10).join(', ')+(g.skipped.length>10?` and ${g.skipped.length-10} more`:''),'muted small-note'));
-  out.push(gitRules(g,project,edit),gitChecks(g,project,edit));
+  out.push(gitRules(g,project,edit),gitChecks(g,project,edit),gitStage(g,project,edit),gitSign(g,project,edit));   // 1.86.0
   if(g.requests&&g.requests.length){
     out.push(el('h4','Pull requests from the hub'));
     const list=el('div',undefined,'rows');list.id='git-requests';
@@ -215,5 +216,69 @@ function gitChecks(g,project,edit){
     await api('git_link_set',{project_id:project,settings});await renderGitLink();notice('Saved.');
   });
   const act=el('div',undefined,'actions start');act.append(save);box.append(act);
+  return box;
+}
+// 1.86.0: branch mode (the hub's changes wait on a branch for their checks, then merge) and SSH signing of the hub's commits
+const GIT_STAGE_WORDS={pending:'waits for its checks',waiting:'waits for its checks',failed:'failed its checks and waits for a fix',no_checks:'got no checks',
+  blocked:'could not be merged',closed:'has a pull request someone closed',stale:'is staged again at the next look'};
+function gitStageNote(st,branch){
+  if(!st||typeof st!=='object')return null;
+  const p=el('p',undefined,'small-note');
+  p.append('Revision '+st.revision+' is on '+st.branch+' (commit '+st.commit+') and '+(GIT_STAGE_WORDS[st.state]||st.state)+'. It merges into '+branch+' once the checks pass.');
+  if(st.detail)p.append(' '+st.detail);
+  if(st.request)p.append(' ',gitLinkOut(st.request,'Open the pull request'));
+  return p;
+}
+function gitStage(g,project,edit){
+  const s=g.settings,box=el('div',undefined,'git-stage');box.id='git-stage';
+  box.append(el('h4','Check on a branch first'));
+  const [onRow,on]=gitCheck('git-stage-on','Send the hub\'s changes to a branch of their own first, and merge them into '+g.branch+' only once its checks pass',!!s.stage_branch);
+  const name=gitInput('git-stage-branch','text',200,s.stage_branch||'hub/next');
+  const gitlab=g.provider==='gitlab';
+  const merge=gitSelect('git-stage-merge',gitlab?[['request','Through a merge request']]:[['fast_forward','Move '+g.branch+' to the checked commit'],['request','Through a pull request']],gitlab?'request':(s.stage_merge||'fast_forward'));
+  const pair=el('div',undefined,'field-pair');pair.append(gitField('Branch to check on',name),gitField('How it merges',merge));
+  box.append(onRow,pair,el('p','Your checks must run on that branch: in a GitHub workflow, add it under on: push: branches (or run them on pull requests). When they pass, the hub merges and '+g.branch+' gets the same commit, so a workflow that builds releases from '+g.branch+' runs as usual. If they fail, nothing merges and you get an alert; the next save that fixes it is checked again. Pick the pull request way when '+g.branch+' is protected.','muted small-note'));
+  if(!edit){on.disabled=true;name.disabled=true;merge.disabled=true;return box}
+  const save=el('button','Save','primary sm');save.type='button';save.id='git-stage-save';
+  save.onclick=busyHandler(save,async()=>{
+    const b=name.value.trim();if(on.checked&&!b)throw Error('Name the branch to check on, such as hub/next.');
+    await api('git_link_set',{project_id:project,settings:{stage_branch:on.checked?b:'',stage_merge:merge.value}});await renderGitLink();
+    notice(on.checked?'Saved. The next changes go to '+b+' first.':'Saved. Changes go straight to '+g.branch+' again.');
+  });
+  const act=el('div',undefined,'actions start');act.append(save);box.append(act);
+  return box;
+}
+function gitSign(g,project,edit){
+  if(g.provider!=='github')return el('span');
+  const s=g.settings,sg=g.signing||{},box=el('div',undefined,'git-sign');box.id='git-sign';
+  box.append(el('h4','Signed commits'));
+  const [onRow,on]=gitCheck('git-sign-on','Sign the hub\'s commits with an SSH key',!!s.sign);
+  box.append(onRow);
+  if(sg.public){
+    box.append(el('p','Add this public key to your GitHub account as a Signing Key (Settings, SSH and GPG keys, New SSH key, Key type: Signing Key). The commits\' author email must be verified on that account.','muted small-note'));
+    const code=el('code',sg.public);code.id='git-sign-public';const pre=el('pre');pre.append(code);box.append(pre);
+    if(sg.fingerprint)box.append(el('p','Fingerprint '+sg.fingerprint,'muted small-note'));
+  }
+  if(sg.problem)box.append(el('p',sg.problem,'small-note'));
+  if(sg.last)box.append(el('p',(sg.last.verified?'GitHub shows commit '+sg.last.commit+' as Verified':'GitHub shows commit '+sg.last.commit+' as Unverified ('+sg.last.reason+')')+(sg.last.at?', '+ago(sg.last.at):'')+'.','muted small-note'));
+  const file=gitInput('git-sign-file','text',300,s.signing_key_file||'');file.placeholder='/run/secrets/git_signing_key';
+  const key=document.createElement('textarea');key.id='git-sign-key';key.spellcheck=false;key.autocomplete='off';
+  key.placeholder=sg.saved_key?'A key is saved. Paste another to replace it.':'-----BEGIN OPENSSH PRIVATE KEY-----';
+  box.append(gitField('Key file on the hub\'s server (optional)',file),gitField('Or paste the private key (sealed on the hub, never shown again)',key));
+  box.append(el('p','Make a key without a passphrase just for the hub: ssh-keygen -t ed25519 -N "" -C "AI Hub" -f hub_signing. Paste hub_signing here, or put it where the hub can read it and give its path; add hub_signing.pub to GitHub. A key file wins over a pasted key.','muted small-note'));
+  if(!edit){on.disabled=true;file.disabled=true;key.disabled=true;return box}
+  const save=el('button','Save','primary sm');save.type='button';save.id='git-sign-save';
+  save.onclick=busyHandler(save,async()=>{
+    const args={project_id:project,settings:{sign:on.checked,signing_key_file:file.value.trim()}};
+    if(key.value.trim())args.signing_key=key.value;
+    await api('git_link_set',args);key.value='';await renderGitLink();notice(on.checked?'Saved. The next commits are signed.':'Saved.');
+  });
+  const act=el('div',undefined,'actions start');act.append(save);
+  if(sg.saved_key){
+    const drop=el('button','Delete the saved key','danger-ghost sm');drop.type='button';drop.id='git-sign-drop';
+    drop.onclick=busyHandler(drop,async()=>{if(!confirm('Delete the signing key saved on the hub? Signing stops until you add one again.'))return;await api('git_link_set',{project_id:project,settings:{sign:false},signing_key:''});await renderGitLink();notice('Deleted the saved key.')});
+    act.append(drop);
+  }
+  box.append(act);
   return box;
 }

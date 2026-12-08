@@ -42,8 +42,8 @@ _READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','a
  'usage_list','usage_days','agent_status_list','backups_list','removal_guard_get','removal_guard_list','secret_check_project_get','device_codes_waiting','inbox_list','routing_get','connectors_list',
  'groups_list','updates_status','key_hygiene_settings','review_diff',
  'usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
- 'board_settings','board_list','board_task_get','board_agents','agent_results_list','admin_api_list','tracker_links_list','conversations_list','usage_alerts',
- 'approval_link','readme_refresh_get'})   # 1.84.0: a project's README refresh; 1.61.0: the agent board (hubstore/board.py); 1.65.0: admin API keys; 1.66.0: issue tracker links (changing them is owners'); 1.70.0: the conversations each computer carries on next (Start fresh: security)
+ 'board_settings','board_list','board_completed','board_task_get','board_agents','agent_results_list','admin_api_list','tracker_links_list','conversations_list','usage_alerts',
+ 'approval_link','readme_refresh_get','project_tools_get','deps_get','project_deps_get'})   # 1.84.0: a project's README refresh; 1.61.0: the agent board (hubstore/board.py); 1.65.0: admin API keys; 1.66.0: issue tracker links (changing them is owners'); 1.70.0: the conversations each computer carries on next (Start fresh: security)
 ROLE_OPS=dict(
  auditor=_READS,
  people=_EVERY|frozenset({'people_list','tokens_list','sso_settings','person_add','person_set','project_member_set','sso_invite','sso_identity_remove','tokens_revoke','tokens_create',

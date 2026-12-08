@@ -40,7 +40,7 @@ from hubstore.review_rules import review_count, review_rule_set, review_settings
 from hubstore.tasks import _actors_parse, _held_savers, deploy_approve, deploy_reject
 from hubstore.teamwork import _teamwork_values, teamwork_settings_set
 
-KINDS=('deploy','removal','signin','update','skill','memory','git','tracker')   # tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py)
+KINDS=('deploy','removal','signin','update','skill','memory','git','tracker','tools')   # tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py); tools: hub 1.87.0, the tools board work needs (hubstore/board_tools.py)
 RULE_KINDS=('deploys','removals','people_deploys','approvals_by','skills','memories','review_trust')
 PERSON_KINDS=('deploys','removals')
 REMOVAL_PASS_MINUTES=60   # an approved removal: the key that asked may remove in that project this long

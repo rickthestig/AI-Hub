@@ -21,4 +21,5 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   model_lists     the models each agent offers here, for the board: listing commands, --help, settings files (aihub-1.32.0, hub 1.73.0)
   hub_patch       save a change a task run left as hub-changes.patch on its project (aihub-1.34.0, hub 1.81.0)
   usage_here      the usage-limit stats this computer keeps, and reporting a limit to the hub (aihub-1.34.0, hub 1.81.0)
+  task_tools      the tools a project's owner approved for board work, as Claude Code allow rules in a task's folder (aihub-1.36.0, hub 1.87.0)
 """

@@ -21,6 +21,11 @@ def alerts():
   failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
+  try:
+   from hubstore.deps import deps_alerts   # here, not at the top: deps comes later (store.py MODULES)
+   names=deps_alerts(c)
+   if names: add('deps-issues','warn',f"Known security issues in the dependencies of {', '.join(names[:5])}"+(f' and {len(names)-5} more' if len(names)>5 else '')+" (each project's Settings tab, Dependencies)")
+  except Exception: pass
   if held: add('deploys-held','warn',f'{held} deploy(s) to home computers wait for your approval in the portal (Settings, Approvals)')
   from hubstore.guardrails import _stop   # here, not at the top: guardrails comes later (store.py MODULES)
   stop=_stop(c)   # 1.42.0: the stop switch

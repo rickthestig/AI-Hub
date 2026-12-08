@@ -1,92 +1,282 @@
-# AI Workspace Hub
+<p align="center">
+  <img src="docs/images/hero.svg" alt="AI Workspace Hub: one place where many agents, computers and people share projects, skills and memories" width="100%">
+</p>
 
-Self-hosted project files, prompts, versioned checkpoints and handoffs for Codex, Claude Code and OpenCode across Linux and Windows.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-fits-together">How it works</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#the-portal">The portal</a> ·
+  <a href="#develop-the-hub">Develop the hub</a> ·
+  <a href="#whats-new">What's new</a> ·
+  <a href="#troubleshooting-and-help">Help</a>
+</p>
 
-Portal: https://phpwizard.cc/ai/ · MCP endpoint: https://phpwizard.cc/ai/mcp
+**AI Workspace Hub** is one self-hosted place where many agents, computers and people share projects, skills and memories. It is for anyone who works with coding agents (Claude Code, Codex, OpenCode, and MCP apps such as Claude) on more than one computer, alone or with a team, and wants their work kept, versioned and handed on in one place they run themselves.
 
-## Set up your own hub
+- **Across agents:** every agent saves to the same projects as versioned checkpoints with prompts and continuation notes, picks up where another stopped, and follows the same skills and memories. **Agents now** shows what each one is doing and which are waiting for you.
+- **Across computers:** each computer gets its own key from a short code you approve. Hand a project or a plain prompt to another computer, or let the hub pick one that has the agent and the usage for it.
+- **Across people:** switch the hub to more than one person and add people with roles. Per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
+- **Around the work:** an agent board, a two-way Git link, issue trackers, README refreshes with release notes on each version, and, new in 1.90, a dependency tracker for each project.
 
-`python setup.py` asks how to run it, or pass the choice: `python setup.py host|local|domain` (`--dry-run` shows every command without running it; nothing starts without your yes).
-1. `host`: on this computer only, no Docker (a Python program; `deploy/host/README.md`).
+This repository is the hub's full source: Hub 1.90.0 and client aihub-1.36.0. The package built from it for other people to run has its own README (`release/template/README.md`).
+
+<p align="center">
+  <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
+</p>
+
+## Quick start
+
+`python setup.py` asks how to run the hub, or pass the choice: `python setup.py host|local|domain` (`--dry-run` shows every command without running it; nothing starts without your yes).
+
+1. `host`: on this computer only, no Docker (a Python program; [`deploy/host/README.md`](deploy/host/README.md)).
 2. `local`: Docker, reachable only from this computer (builds the local package with `release/build_package.py`).
-3. `domain`: Docker with its own HTTPS gateway and your domain (`deploy/standalone/README.md`).
-All three start with first-run setup: no default login; you create a passkey, or a password with an authenticator app, using a one-time setup code only someone on the machine can read.
+3. `domain`: Docker with its own HTTPS gateway and your domain ([`deploy/standalone/README.md`](deploy/standalone/README.md), `compose.standalone.yaml` with Caddy).
 
-## Components
-- `store.py`: SQLite storage, checkpoints, conflict checks, device tokens, per-project rules (the portal can exempt one project from the file-size limits; every other project keeps the defaults). The code lives in `hubstore/`, one module per area (map in `hubstore/__init__.py`); `store.py` re-exports it so `import store` callers are unchanged. Tunables are in `hubstore/settings.py`.
-- `server.py`: authenticated Starlette API (rpc, Guard, routes). Its pieces are in `hubweb/` (MCP tools, RPC operation tables, blob upload/download, ZIP archive, maintenance; map in `hubweb/__init__.py`).
-- `static/`: project browser, history, search, resume prompts, device pairing. `index.html` loads the portal as ordered classic scripts sharing one scope: `static/js/*.js` by area, then `static/app.js`, which starts it.
-- `device_bundle.py`: per-device ZIP (client, SETUP.md, plugin, KEY.txt) built in memory.
-- `client/aihub.py`: standard-library sync client, MCP stdio bridge, integration installers.
-- `client/modelswitch.py`: detects the agent CLIs on a computer; when one hits its usage limit it checkpoints, continues in the chosen next one and offers to switch back after the reset; `send`/`pickup` move a task between computers (`client/SETUP.md` sections 8 and 9). Tests: `python3 -m unittest client/test_modelswitch.py`.
-- `client/SETUP.md`: instructions a receiving agent follows. `client/opencode-plugin.js`: OpenCode adapter.
-- `deploy/`: proxy template and the home-device deploy action. Protocol details are in `docs/design.md`.
+All three start with first-run setup: there is no default login. You create a passkey, or a password with an authenticator app, using a one-time setup code only someone on the machine can read.
 
-## Deployment
-Source `/home/eg/server/ai-hub`, data `/mnt/files/.ai-hub/hub.sqlite3`, Compose project `ai-hub` on network `server_default`, behind SWAG. Browser access uses the SWAG login; devices and MCP use per-device bearer tokens. Pushing to this project deploys automatically (`deploy/HOME_DEVICE.md`). Manual deployment of the synchronized home checkout: `python3 /home/eg/server/ai-hub-home-deploy.py` (candidate build, isolated staging, promotion and code/image rollback); reload SWAG only after `docker exec swag nginx -t` passes.
+Then connect a computer. Download `aihub.py` from the portal (**Connect devices, Add a computer**) and run:
 
-Secrets (web-token, device keys, client config, databases, backups) are never uploaded. The proxy template contains `REPLACE_WITH_WEB_TOKEN`, which must match the private `web-token` file.
+```sh
+python aihub.py setup --url https://your-hub/ai
+```
 
-## Tests
+It shows a short code and the computer's name; enter the code in the portal, check the name and approve. The computer receives its own key, bound to it. Setup needs HTTPS except for a hub on the same computer (`--allow-http` also allows one on your local network, with a warning). [`client/SETUP.md`](client/SETUP.md) covers the rest: the MCP bridge for your coding apps, the handoff receiver and the Agent Kit.
+
+## How it fits together
+
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="Your computers and your team's connect through the gateway to the hub app, which keeps its data in SQLite with checked backups. Your browser and OAuth apps use the same gateway; alerts can go to a webhook." width="100%">
+</p>
+
+- Each computer runs a small standard-library Python client (`aihub.py`) with its own key, bound to that computer. On a hub for more than one person, a key belongs to you or to one of your people.
+- The hub is a Starlette app behind a gateway (nginx in the package, Caddy in the standalone setup, or your own proxy). It keeps everything in SQLite by default, or PostgreSQL, and takes checked backups.
+- Agents reach the hub's tools over MCP (`/mcp`); apps that sign in with OAuth become ordinary keys you can restrict or revoke. You manage it all from the browser portal.
+
+<p align="center">
+  <img src="docs/images/handoff-flow.svg" alt="The laptop pushes revision 9 with a note for the desktop. The hub shows the handoff waiting, then opened. The desktop picks it up and opens Codex." width="100%">
+</p>
+
+## What it does
+
+| | |
+|---|---|
+| **Projects with history** | Files, prompts and continuation notes saved as revisions. Compare, restore (a whole revision or one file), prune, archive, download a revision as ZIP, and search names, context and file contents. Large files go up in resumable parts. |
+| **Work together** | Every version of every file with who saved it, saves on an older revision merged line by line, file, folder and section locks, and an agent scratchpad for intents, notes and questions. See [`docs/design-teamwork.md`](docs/design-teamwork.md). |
+| **More than one person** | People as maintainers, members or viewers, project members, and keys that reach only their own projects. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md). |
+| **Computers and handoffs** | Device sign-in by code, handoffs of a project to another computer, quick tasks and scheduled routines, and switching to the next agent when one hits its usage limit (`client/modelswitch.py`). |
+| **Skills and memories** | A shared, versioned skill store with purpose tags that computers follow by tag or name, and memories per project or hub-wide. `brief_me` gives an agent the state, memories, skills and locks in one call. See [`docs/design-skills-and-state.md`](docs/design-skills-and-state.md). |
+| **Agent board** | A backlog where a leader you pick breaks a product into tasks for workers and a supervisor, with the tools each project's work may use approved per project, finished work on its own Completed tab and repeating jobs in one group. See [`docs/agent-board.md`](docs/agent-board.md). |
+| **Dependency tracker** | Each project's packages and versions, checked against the public registries and the OSV database for newer versions and known security issues, after a save or on a schedule. See [`docs/dependencies.md`](docs/dependencies.md). |
+| **Git link** | A project linked both ways to a GitHub or GitLab branch: saves become commits, commits come back, pull requests for chosen keys, checks on a branch first and SSH-signed commits. See [`docs/git-link.md`](docs/git-link.md). |
+| **README refresh and release notes** | When a version rises, an agent brings the README up to date, writes the version's commit message and its release notes, and the push to Git waits for it. See [`docs/readme-refresh.md`](docs/readme-refresh.md). |
+| **Issue trackers** | Work started from a Jira or Linear issue, with the result posted back. See [`docs/trackers.md`](docs/trackers.md). |
+| **Webhooks and chat** | Signed event webhooks, and approvals, quick tasks and a daily digest from Slack or Teams. See [`docs/chat-and-webhooks.md`](docs/chat-and-webhooks.md). |
+| **Admin API and metrics** | Scoped admin API keys for scripts and a metrics endpoint for Prometheus or OpenTelemetry. See [`docs/admin-api.md`](docs/admin-api.md). |
+| **Storage and standby** | SQLite by default, PostgreSQL when you set `AI_DB_URL`, and a standby hub that takes over by itself. See [`docs/postgres-and-standby.md`](docs/postgres-and-standby.md). |
+| **Operations** | Checked backups and encrypted off-disk copies, alerts in the portal, on your phone or in chat, an audit trail, approvals, client updates from the portal, deploy status for home computers, and server updates that roll themselves back ([`UPDATING.md`](UPDATING.md)). |
+
+Security review starts at [`docs/security-overview.md`](docs/security-overview.md): what the hub stores, how each secret is kept and the known gaps.
+
+## The portal
+
+<p align="center">
+  <img src="docs/images/portal-animations.webp" alt="A tour of the Animated look: the Projects page rising in, the sidebar marker sliding to Connect devices, a computer approved with a burst, Jump to opening a project, the tab underline sliding across Files and History, and a checkpoint saved with a burst" width="100%">
+</p>
+
+The **Animated** look (the default) moves cards, tabs and the sidebar marker, and marks an approved computer, a saved checkpoint or a sent handoff with a short burst; the **Motion** switch or your system's reduced-motion setting stops it, and the **Classic** look at `/classic` loads none of it. **Colours** offers dozens of colour themes and textures, dark, light or automatic.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/portal-project.png" alt="A project's Files tab: a size map of the folders and files, and the file list with Section locked and Locked badges"><br><sub><b>A project:</b> a size map of the files, with badges on locked files.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/portal-teamwork.png" alt="A project's Locks panel with three locks and the agent scratchpad below with a note, a question and its answer, and an open intent"><br><sub><b>Locks and scratchpad:</b> who holds what, and what agents are about to change.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-computers.png" alt="Connect devices: computers with their clients, agents, versions and whose key each one is"><br><sub><b>Connect devices:</b> each computer's clients, agents and owner.</sub></td>
+    <td valign="top"><img src="docs/images/portal-tasks.png" alt="Connect devices, Tasks: a form to hand a prompt to a computer or app, the tasks sent and their answers, and the task inbox"><br><sub><b>Quick tasks:</b> hand a prompt to a computer, an app or "auto".</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-skills.png" alt="The Skills page in a light theme: purpose chips, the newest skills as cards, and the skill library"><br><sub><b>Skills:</b> purpose chips, the newest skills and the library.</sub></td>
+    <td valign="top"><img src="docs/images/portal-status.png" alt="The Status page: version, uptime, storage, devices, handoffs, backups and off-disk copies"><br><sub><b>Status:</b> version, storage, backups and checks at a glance.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/portal-people.png" alt="Settings, People: three people with the roles viewer, member and maintainer, their keys and projects, and a form to add a person"><br><sub><b>Settings, People:</b> each person's role, keys and projects.</sub></td>
+    <td valign="top"><img src="docs/images/portal-themes.webp" alt="The Projects page in twelve colour themes and textures, dark and light"><br><sub><b>Colours:</b> the Projects page in twelve themes and textures.</sub></td>
+  </tr>
+</table>
+
+<sub>The screenshots show sample data: made-up projects, computers and people.</sub>
+
+## Develop the hub
+
+Read [`AI_CONTEXT.md`](AI_CONTEXT.md) before continuing development; the story of each change is in [`docs/history.md`](docs/history.md) and protocol details are in [`docs/design.md`](docs/design.md).
+
+- `server.py`: the authenticated Starlette app (`/api/rpc`, `/mcp`, the Guard). Its pieces are in `hubweb/` (MCP tools, RPC operation tables, uploads and downloads, ZIP archive, maintenance, sign-in; map in `hubweb/__init__.py`).
+- `store.py`: a facade over `hubstore/`, one module per area (map and import order in `hubstore/__init__.py`, tunables in `hubstore/settings.py`), so `import store` callers are unchanged. Each feature keeps its own tables.
+- `static/`: the portal. `index.html` (Animated look) and `classic.html` share `static/js/*.js` by area; `static/app.js` loads last and starts it.
+- `device_bundle.py`: the per-device ZIP (client, SETUP.md, plugin, KEY.txt), built in memory.
+- `client/aihub.py`: the standard-library sync client, MCP stdio bridge and integration installers, with the rest in `client/aihubclient/`. `client/modelswitch.py` switches agents at a usage limit and moves tasks between computers (`send`, `pickup`). `client/opencode-plugin.js` is the OpenCode adapter; [`client/SETUP.md`](client/SETUP.md) is what a receiving agent follows.
+- `deploy/`: proxy templates, the home-device deploy action ([`deploy/HOME_DEVICE.md`](deploy/HOME_DEVICE.md)), `restore_backup.py` and `git_mirror.py`. `release/`: the package builder and the template it ships.
+
+### Tests
+
 ```sh
 pip install -r requirements.txt httpx
 python3 -m unittest discover -s . -p test_hub.py
 for f in static/app.js static/js/*.js; do node --check "$f"; done
 ```
-`test_hub.py` is the entry point; the tests live in `hub_tests/` by area. Keep `hubstore/__init__.py` and `hub_tests/__init__.py` free of imports: test discovery imports packages before `test_hub.py` points `AI_DATA` at a temporary folder.
 
-Large files: a project with the no-file-size-limit rule sends files over 64 MiB in 32 MiB parts (resumable, no single-request or 1 GB ceiling); see `docs/design.md`.
+`test_hub.py` is the entry point; the cases live in `hub_tests/` by area. `AIHUB_SKIP_LAYOUT=1` skips the browser layout check (`portal_tests/layout_check.py`), and `AIHUB_TEST_POSTGRES` also runs the suite on PostgreSQL. Keep `hubstore/__init__.py`, `hubweb/__init__.py` and `hub_tests/__init__.py` free of imports: test discovery imports packages before `test_hub.py` points `AI_DATA` at a temporary folder. Client tests: `python3 -m unittest client/test_modelswitch.py`.
 
-Read AI_CONTEXT.md before continuing development.
+### This installation
 
-## Your own address and path in 1.85
+Source `/home/eg/server/ai-hub`, data `/mnt/files/.ai-hub/hub.sqlite3`, Compose project `ai-hub` on network `server_default`, behind SWAG; portal https://phpwizard.cc/ai/ and MCP endpoint https://phpwizard.cc/ai/mcp. Browser access uses the SWAG login; devices and MCP use per-device bearer tokens. Saving to this project deploys automatically ([`deploy/HOME_DEVICE.md`](deploy/HOME_DEVICE.md)). Manual deployment of the synchronized home checkout: `python3 /home/eg/server/ai-hub-home-deploy.py` (candidate build, isolated staging, promotion and code/image rollback); reload SWAG only after `docker exec swag nginx -t` passes.
 
-The source names no real installation: the hub defaults to `http://localhost:8080` (set `PUBLIC_ORIGIN` for your domain) and `aihub.py setup --url` to `http://localhost:8080/ai`. The hub points the client files it hands out (device bundle, portal download, `/client/`) at its own address, and `aihub.py update` still matches them. Setup refuses a hub URL that is not HTTPS unless the hub is on this computer; `--allow-http` also allows a hub on the local network, with a warning. `AI_HUB_PATH` (default `/ai`) sets where the hub lives behind the bundled nginx and Caddy gateways, and `AI_TRUSTED_PROXY` says which proxies may pass the client address. `release/build_package.py` no longer rewrites the source; it stops on a private string in the shipped files (`--check-source` runs only that check; extra patterns come from the file named in `AIHUB_PRIVATE_WORDS`). New computers find the Agent Kit by themselves only when its project is protected; otherwise pass `aihub.py update --kit-only --kit-project <ID>`.
+Secrets (web-token, device keys, client config, databases, backups) are never uploaded. The proxy template contains `REPLACE_WITH_WEB_TOKEN`, which must match the private `web-token` file.
 
-## PostgreSQL and a standby hub in 1.67
-
-SQLite stays the default and needs no setup. A team that outgrows one container can keep the hub's data in PostgreSQL instead (set `AI_DB_URL`), move an existing hub there and back with `python -m hubstore.pg_move`, and run a standby hub on a second machine that takes over by itself when the active one stops (`AI_FAILOVER=1`). Backups stay SQLite files. See `docs/postgres-and-standby.md` for compose examples.
-
-## Issue trackers in 1.66
-
-Start work from a Jira (Cloud, Server or Data Center) or Linear issue: add a label (`ai-hub`), comment `/aihub`, or start it from the portal. The link's rules make it a quick task, a project handoff or a board task, and when the work ends the hub posts the answer, or only how it ended, back to the issue as a comment and takes the label off. Tokens and webhook secrets are sealed, and every webhook is checked against its signature. A multi-user hub adds more controls: a link can act as one person, and work waits for a yes in the approvals inbox by default. Set it up in Settings, Integrations, Issue trackers; see `docs/trackers.md`.
-
-## Admin API and metrics in 1.65
-
-IT scripts manage people, keys and projects with admin API keys of their own: each key has scopes (read, projects, keys, people, audit, metrics), and every call it makes is in the audit trail under its name. Prometheus, Grafana Alloy or an OpenTelemetry Collector scrape the hub's metrics with a key that has the metrics scope. A multi-user hub adds more controls: only owners make keys, every key has an end date, and a key never changes an admin. Make keys in Settings, Security, Admin API and metrics; see `docs/admin-api.md`.
-
-## Agent board in 1.61
-
-A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks (Claude Code, Codex, OpenCode or another agent and model your computers report, on your usually-on computer; a small model on the server itself; or any OpenAI-compatible API with your own key), with a fallback leader for when it is not available. Workers on a lesser model take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it, then the one with the most usage left, on a computer that is online enough and has that agent and model (any agent a computer reports can be a worker or the supervisor). Agents report what they last did, and you can send any result back with a fix. See `docs/agent-board.md`.
-
-## Git link in 1.60
-
-A project can be linked to a branch on GitHub or GitLab, both ways: each save becomes a commit under the name of who saved it, commits made in Git come back as revisions, changes to the same lines pause the link until you pick a side, and keys, computers or agents you choose open pull requests (approved in Settings, Approvals) instead of committing. Deploys can wait for the checks on their commit. Set it up in the project's Settings tab, Git link; see `docs/git-link.md`.
-
-## README refresh in 1.84
-
-When a save raises a project's version (by default its minor number), an available agent on the board brings the README up to date with what changed, pausing for other agents' saves first, and says whether it needs a bigger rebuild, which then goes to the supervisor (or asks you). A push to Git waits until the README is saved. Set it up in the project's Settings tab, README refresh; see `docs/readme-refresh.md`.
-
-## Syntax highlighting in 1.13
-
-File previews and search excerpts are coloured for Python, web files (HTML, XML, SVG source, CSS/SCSS/Less, JavaScript/TypeScript, JSON), PowerShell (.ps1/.psm1/.psd1) and Bash/sh/zsh. Files without an extension are recognised by their `#!` line. The highlighter is built into `static/app.js` (no library; the CSP allows only the portal's own scripts) and only wraps text in spans, so file content is never run or parsed as HTML. Files over 300,000 characters are shown without colours. Tests: `node portal_tests/syntax_test.js static/app.js` (also run by `test_hub.py` when Node is installed).
-
-## File previews and storage in 1.12
-
-The Files tab lists each file with its size; selecting one previews it beside the list (on a phone it opens full screen). Text and code are shown as text, PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/SVG images as pictures (up to 10 MiB; text up to 2 MiB); anything else, and files stored in parts, get their size and a Download link. File-content search results show the matching excerpt with the words highlighted, and open that file's preview at the matching revision. Hub status shows **file storage**: every stored file version once, the size of all projects' latest revisions, and unfinished uploads. Previews never run a file's content: HTML, XML, Markdown and SVG source are shown as text, SVG images only inside `<img>`, and images use `data:` URLs (allowed by the proxy's CSP), never frames or `blob:` URLs. New read operation: `file_sizes`.
-
-## Memories in 1.11
-
-The portal **Memories** tab lists every memory, filtered by name, text or scope, and lets you add, edit and delete them. A memory is either **hub-wide** (every project and agent sees it: your preferences, your computers, standing facts) or belongs to one project. Agents call `memory_search` with the project id and get that project's memories plus the hub-wide ones; `memory_save` with `project_id=""` and `hub_wide=true` writes a hub-wide one; `memory_delete` removes one. Changing hub-wide memories needs the key's publishing permission (the same switch as skills) and is refused to keys limited to their granted projects. The author is always the calling key.
-
-## Project tools in 1.9
-
-Choose **File contents** in portal search to search the latest revision of each project. The index covers UTF-8 text files up to 512 KiB. Agents can use `search_files`, `memory_save` and `memory_search` through MCP. Memories belong to a project and follow its access rules. The Files tab downloads a ZIP of the selected revision.
-
-Connect devices → Key permissions sets read-only access, skill publishing and an optional UTC expiry. Project access offers opt-in weekly retention. Status shows portal administration events and the latest reported agent limits. Devices need client 1.8 to report limits. The existing alert webhook also receives opened, completed and failed handoff events.
-
-For an off-site mirror, configure a dedicated bare Git repository on the server with a private origin and server-managed authentication. Run the following from a host with Python 3.11+ and Git. Schedule the same command to catch up as new checkpoints arrive. The script reads SQLite in read-only mode, exports retained snapshots oldest first, and uses ordinary fast-forward pushes to a per-project branch. Keep the remote URL and credentials outside this checkout.
+For an off-site mirror, point a dedicated bare Git repository with a private origin at the database and run, on a schedule, from a host with Python 3.11+ and Git (keep the remote URL and credentials outside this checkout):
 
 ```sh
 python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-bare-repo
 ```
+
+## What's new
+
+The full notes for each version are in [`docs/releases/`](docs/releases/); the shipped README keeps the longer list.
+
+<details open>
+<summary><b>1.90.0</b>: a dependency tracker for each project</summary>
+
+<br>
+
+Each project's **Settings** tab has a **Dependencies** panel: the packages the project uses and the versions in use. Add them by hand, read them from the project's own files (requirements*.txt, pyproject.toml, package.json, composer.json, Cargo.toml, go.mod), or press **Find them on the board**, which adds one task to the **Repeating jobs** group for an agent to answer. A check asks the public package registries for each package's newest version and the OSV database for known security issues, and shows what is out of date (major, minor or patch) and which advisories apply, with the version that fixes each; you can mute an issue you have looked at. Choose when it runs: after a save once the project has been quiet for a few minutes, on a schedule, both, or only with **Check now**. It stays off until you turn it on for a project, only package names and versions leave the hub, and `AI_DEP_LOOKUPS=0` turns every lookup off. A new issue sends one alert (tick **Dependency checks** on an alert destination; on a hub for more than one person it goes to the project's maintainers), and agents read a project's list with `project_deps_get`. See [`docs/dependencies.md`](docs/dependencies.md).
+
+</details>
+
+<details>
+<summary><b>1.89.0</b>: finished work and repeating jobs</summary>
+
+<br>
+
+The board's columns are **To do**, **Underway**, **Review** and **Needs you**, and each scrolls on its own; done and cancelled work leaves them. A **Completed** row under the columns lists the finished items and tasks, newest first; **Show more** adds a dozen at a time (up to 100) and **Open the Completed tab** has the rest. The **Completed** tab on the Board gathers all of it: **By project**, **Everything**, **Individual tasks** and **Repeating jobs**, with a search over titles; open any card for its whole story. Each project's Overview gains a **Board work** panel. Work that comes back again, such as a README refresh on each new version, waits in one folded **Repeating jobs** group above the columns instead of pushing real tasks down; a run that needs you still counts in the board's summary, and every run still saves to its own project. Agents page through finished work with `board_completed`, add a run with `board_add(..., repeating="<job>")`, and `board_list` reports the repeating group and how much is completed.
+
+</details>
+
+<details>
+<summary><b>1.88.0</b>: commit messages, release notes and full README runs</summary>
+
+<br>
+
+A README refresh makes minor edits, and a full README run (pictures, diagram, screenshots and short animated tours) happens only when the refresh judges a big feature came in, when you tick the box for the next refresh, or with **Full README run now**. The refresh also writes the commit message the Git link sends the version with (the revisions it held go as one commit, with the revision list below the message), and the version's release notes (`docs/releases/<version>.md`), which the Build and release workflow puts at the top of the GitHub release. Without a written message, the Git link cuts a long first line at the end of a clause and opens a commit for several revisions with its version and main change. Anything that looks like a secret in a message becomes `[redacted]`. See [`docs/readme-refresh.md`](docs/readme-refresh.md) and [`docs/git-link.md`](docs/git-link.md).
+
+</details>
+
+<details>
+<summary><b>1.87.0</b>: board tools approved per project</summary>
+
+<br>
+
+When the board's leader breaks an item into tasks, it also lists the tools the work needs: commands, MCP servers, network hosts and credential names, each with a reason (`hubstore/board_tools.py` cleans the list: shells and wildcards are refused). Anything the project has not been given waits as *Needs your OK on tools*, and none of the item's tasks goes out until you approve, edit or decline the list, in Approvals or in the item's pop-up. Approved tools are kept per project, so later work that needs nothing new does not ask again; a declined list lets the tasks run without the new tools. Approving needs a fresh sign-in and is audited; on a multi-user hub maintainers can decide on their own page, never on their own item. Every work prompt says which tools were approved. With client aihub-1.36.0 (`aihubclient/task_tools.py`), Claude Code gets exactly the approved commands and MCP servers as allow rules in the task's folder; Codex and OpenCode runs are not narrowed. Turn asking off with the board setting `ask_tools`. See [`docs/agent-board.md`](docs/agent-board.md).
+
+The Agent Kit installer (run by `aihub.py update`) now also lets unattended Claude Code, Antigravity and Gemini CLI runs use the hub's own MCP tools and nothing else; `--no-allow-hub-tools` turns that off, and `--allow-commands` is an opt-in for named commands.
+
+</details>
+
+<details>
+<summary><b>1.86.0</b>: check on a branch first, and signed commits</summary>
+
+<br>
+
+Two Git link choices, both off until you turn them on. *Check on a branch first* (`stage_branch`, such as `hub/next`) sends the hub's changes to that branch as one commit on top of the linked branch and merges them only once every check on that commit passes: by moving the linked branch to the checked commit, or through a pull request (`stage_merge` `request`, the only way on GitLab and the way for a protected branch). Failed checks, no checks, a refused merge or a closed pull request alert you once and merge nothing; a release workflow on the linked branch runs as usual once it moves. *Signed commits* (GitHub) signs every commit the hub makes with an SSH key (`hubstore/git_sign.py`): paste a key without a passphrase, sealed like the token, or point `signing_key_file` at a file such as a Docker secret, then add the public key the panel shows to your GitHub account as a Signing Key. The private key is never shown again or logged. 1.85.1 also keeps the side you picked in a first-look conflict until its commit reaches Git, and says when a GitHub token needs Workflows: read and write to send `.github/workflows` changes. See [`docs/git-link.md`](docs/git-link.md).
+
+</details>
+
+<details>
+<summary><b>1.85.0</b>: your own address and path</summary>
+
+<br>
+
+The source names no real installation: the hub defaults to `http://localhost:8080` (set `PUBLIC_ORIGIN` for your domain) and `aihub.py setup --url` to `http://localhost:8080/ai`. The hub points the client files it hands out (device bundle, portal download, `/client/`) at its own address, and `aihub.py update` still matches them. Setup refuses a hub URL that is not HTTPS unless the hub is on this computer; `--allow-http` also allows a hub on the local network, with a warning. `AI_HUB_PATH` (default `/ai`) sets where the hub lives behind the bundled nginx and Caddy gateways, and `AI_TRUSTED_PROXY` says which proxies may pass the client address. `release/build_package.py` no longer rewrites the source; it stops on a private string in the shipped files (`--check-source` runs only that check; extra patterns come from the file named in `AIHUB_PRIVATE_WORDS`). New computers find the Agent Kit by themselves only when its project is protected; otherwise pass `aihub.py update --kit-only --kit-project <ID>`.
+
+</details>
+
+<details>
+<summary><b>1.84.0</b>: README refresh on version rises</summary>
+
+<br>
+
+When a save raises a project's version (by default its minor number), an available agent on the board brings the README up to date with what changed, pausing for other agents' saves first, and says whether it needs a full README run, which then goes to the supervisor (or asks you, or waits until you ask). A push to Git waits until the README is saved. Set it up in the project's Settings tab, README refresh; see [`docs/readme-refresh.md`](docs/readme-refresh.md).
+
+</details>
+
+<details>
+<summary><b>1.67.0</b>: PostgreSQL and a standby hub</summary>
+
+<br>
+
+SQLite stays the default and needs no setup. A team that outgrows one container can keep the hub's data in PostgreSQL instead (set `AI_DB_URL`), move an existing hub there and back with `python -m hubstore.pg_move`, and run a standby hub on a second machine that takes over by itself when the active one stops (`AI_FAILOVER=1`). Backups stay SQLite files. See [`docs/postgres-and-standby.md`](docs/postgres-and-standby.md) for compose examples.
+
+</details>
+
+<details>
+<summary><b>1.66.0</b>: issue trackers</summary>
+
+<br>
+
+Start work from a Jira (Cloud, Server or Data Center) or Linear issue: add a label (`ai-hub`), comment `/aihub`, or start it from the portal. The link's rules make it a quick task, a project handoff or a board task, and when the work ends the hub posts the answer, or only how it ended, back to the issue as a comment and takes the label off. Tokens and webhook secrets are sealed, and every webhook is checked against its signature. A multi-user hub adds more controls: a link can act as one person, and work waits for a yes in the approvals inbox by default. Set it up in Settings, Integrations, Issue trackers; see [`docs/trackers.md`](docs/trackers.md).
+
+</details>
+
+<details>
+<summary><b>1.65.0</b>: admin API and metrics</summary>
+
+<br>
+
+IT scripts manage people, keys and projects with admin API keys of their own: each key has scopes (read, projects, keys, people, audit, metrics), and every call it makes is in the audit trail under its name. Prometheus, Grafana Alloy or an OpenTelemetry Collector scrape the hub's metrics with a key that has the metrics scope. A multi-user hub adds more controls: only owners make keys, every key has an end date, and a key never changes an admin. Make keys in Settings, Security, Admin API and metrics; see [`docs/admin-api.md`](docs/admin-api.md).
+
+</details>
+
+<details>
+<summary><b>1.61.0</b>: the agent board</summary>
+
+<br>
+
+A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks (Claude Code, Codex, OpenCode or another agent and model your computers report, on your usually-on computer; a small model on the server itself; or any OpenAI-compatible API with your own key), with a fallback leader for when it is not available. Workers on a lesser model take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it, then the one with the most usage left, on a computer that is online enough and has that agent and model. Agents report what they last did, and you can send any result back with a fix. See [`docs/agent-board.md`](docs/agent-board.md).
+
+</details>
+
+<details>
+<summary><b>1.60.0</b>: the Git link</summary>
+
+<br>
+
+A project can be linked to a branch on GitHub or GitLab, both ways: each save becomes a commit under the name of who saved it, commits made in Git come back as revisions, changes to the same lines pause the link until you pick a side, and keys, computers or agents you choose open pull requests (approved in Settings, Approvals) instead of committing. Deploys can wait for the checks on their commit. Set it up in the project's Settings tab, Git link; see [`docs/git-link.md`](docs/git-link.md).
+
+</details>
+
+<details>
+<summary><b>1.9.0 to 1.13.0</b>: search, memories, file previews and syntax highlighting</summary>
+
+<br>
+
+- **Syntax highlighting (1.13):** file previews and search excerpts are coloured for Python, web files (HTML, XML, SVG source, CSS/SCSS/Less, JavaScript/TypeScript, JSON), PowerShell and Bash/sh/zsh; files without an extension are recognised by their `#!` line. The highlighter is built into `static/app.js` (no library; the CSP allows only the portal's own scripts) and only wraps text in spans, so file content is never run or parsed as HTML. Files over 300,000 characters are shown without colours. Tests: `node portal_tests/syntax_test.js static/app.js` (also run by `test_hub.py` when Node is installed).
+- **File previews and storage (1.12):** the Files tab lists each file with its size and previews the selected one (text and code as text, common image formats as pictures up to 10 MiB, text up to 2 MiB; anything else, and files stored in parts, get their size and a Download link). Search results show the matching excerpt and open that file at the matching revision. Status shows file storage. Previews never run a file's content: HTML, XML, Markdown and SVG source are shown as text, SVG images only inside `<img>`, and images use `data:` URLs, never frames or `blob:` URLs.
+- **Memories (1.11):** the **Memories** tab lists, filters, adds, edits and deletes memories, hub-wide or per project. Agents call `memory_search` with the project id and get that project's memories plus the hub-wide ones; `memory_save` with `project_id=""` and `hub_wide=true` writes a hub-wide one. Changing hub-wide memories needs the key's publishing permission and is refused to keys limited to their granted projects.
+- **Project tools (1.9):** **File contents** search over the latest revision of each project (UTF-8 text files up to 512 KiB), `search_files`, `memory_save` and `memory_search` over MCP, and a ZIP of any revision. Key permissions set read-only access, skill publishing and an optional expiry; projects can opt in to weekly retention.
+- **Large files (1.10):** a project with the no-file-size-limit rule sends files over 64 MiB in 32 MiB parts (resumable, no single-request or 1 GB ceiling); see [`docs/design.md`](docs/design.md).
+
+</details>
+
+## Troubleshooting and help
+
+- **Can't sign in after setup?** The sign-in cookie is marked Secure, so use HTTPS or a browser that treats `http://localhost` as secure. A lost passkey and password: `python -m hubweb.recover --reset-factors` on the hub's machine (in Docker: `docker compose exec hub python -m hubweb.recover --reset-factors`) removes every sign-in method and opens setup again.
+- **A computer won't connect:** setup needs HTTPS unless the hub is on the same computer (`--allow-http` for one on your local network), and a code lasts 10 minutes and works once. Never approve a code someone sent you.
+- **Handoffs don't open:** read `receiver.log` beside the device config, restart the receiver after a client update, and see [`client/DESKTOP_HANDOFF.md`](client/DESKTOP_HANDOFF.md).
+- **A save is refused:** a conflict or someone else's lock. Pull the newer work (`aihub.py sync` merges what doesn't overlap), or save with `merge=true`; the answer lists each conflicting file.
+- **Updates:** `python aihub.py update` updates a client and keeps your own changes; the server follows [`UPDATING.md`](UPDATING.md) and rolls back by itself if the new version doesn't start healthy.
+- **Security problems:** report them privately as [`SECURITY.md`](SECURITY.md) describes, never in a public issue.
+- **More help:** the **Status** page shows what needs attention (backups, disk, computers, client versions, agent limits), and the docs listed under [What it does](#what-it-does) cover each area in depth.
+
+## License
+
+AI Workspace Hub is free and open-source software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only), with a paid commercial license for companies that don't want its conditions. [`NOTICE.md`](NOTICE.md) has a short summary and the contact for a commercial license.

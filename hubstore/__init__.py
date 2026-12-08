@@ -104,6 +104,8 @@ Module map, in import order (each imports only modules above it, so there are no
                  CI gate on deploys; git_remote is the only part that talks to the forge
   board        the agent board (hub 1.61.0): backlog tasks handed to a roster of strong and worker agents as quick tasks, review and
                  fixes, usage left per agent, and the task controller that breaks products into tasks (docs/agent-board.md)
+  board_tools  the tools board work needs (hub 1.87.0): the leader lists them, new ones wait for a person's OK in the approvals inbox, and
+                 the approved list is kept per project; the AI Hub client gives Claude Code the approved ones in the task's folder
   admin_api    admin API keys and metrics (hub 1.65.0): scoped keys (aia_...) for IT's scripts, each scope a fixed list of operations, more
                  controls on a multi-user hub, and the hub's gauges for Prometheus or OpenTelemetry (hubweb/admin_api_web.py is the HTTP side)
   tracker_remote, trackers  the issue tracker link (hub 1.66.0): work starts from a Jira or Linear issue (a label, a comment command or the
@@ -114,6 +116,9 @@ Module map, in import order (each imports only modules above it, so there are no
                  SQLite files and copies hubs in, pg_move is the move command, and ha runs standby hubs (docs/postgres-and-standby.md)
   readme_refresh  README refresh on version rises (hub 1.84.0): when a save raises a project's version, an agent on the board refreshes
                  its README (and rebuilds it when needed), and the Git link holds its push until then (docs/readme-refresh.md)
+  dep_remote, deps  the dependency tracker (hub 1.90.0): each project's dependencies with the versions in use (typed in, read from its
+                 manifests or found by an agent on the board), checked for newer versions and known security issues after a save or on a
+                 schedule; dep_remote is the only part that talks to the package registries and OSV (docs/dependencies.md)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

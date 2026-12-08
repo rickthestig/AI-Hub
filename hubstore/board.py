@@ -54,12 +54,16 @@ takes the big tasks and the ones that keep failing review.
   AI Hub client (aihub-1.33.0 or newer) runs it unattended with no question or notification. Only when you ask for one does a question show
   there first: for all board work (ask_first) or for one item or task (board_ask; an item's tasks follow it). A computer can still say no
   for itself (agent.json "tasks": {"board": "ask"} or "mode": "off").
+- Tools (hub 1.87.0, hubstore/board_tools.py): the leader also says which tools the work needs (commands, MCP servers, network hosts,
+  credentials). Tools the item's project has not been given make it wait for a person's OK (the approvals inbox, kind tools) before any of
+  its tasks goes out; an approved list is kept per project, so later items that need nothing new never ask. ask_tools turns the asking off.
 The stop switch (hubstore/guardrails.py) stops all delegation; the board keeps collecting answers. New tables only (board_tasks, board_events,
-board_agents, usage_levels; 1.62.0: board_ranks, board_uptime; 1.64.0: agent_models; 1.76.0: board_ask); settings in meta 'board', the leaders' keys in meta 'board_key' and
+board_agents, usage_levels; 1.62.0: board_ranks, board_uptime; 1.64.0: agent_models; 1.76.0: board_ask; 1.87.0: project_tools and board_tools, hubstore/board_tools.py); settings in meta 'board', the leaders' keys in meta 'board_key' and
 'board_key_fallback'."""
 import json, re, secrets, threading, time
 from urllib.parse import urlsplit
 from hubstore.agent_catalog import model_matches
+from hubstore.board_tools import WAIT as TOOLS_WAIT, _clean_tools, tools_from_answer, tools_prompt_line, tools_record, tools_view, tools_wait
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc
 from hubstore.lookups import _key_person, _label, _multi_user
@@ -73,7 +77,7 @@ STATUSES=('todo','underway','review','needs_you','done','cancelled')
 OPEN=('todo','underway','review','needs_you')
 KINDS=('task','product','item'); SIZES=('small','big'); TIERS=('strong','worker')
 DEFAULTS=dict(running=True,review='leader',max_fixes=2,checkin_minutes=20,min_left=10,parallel=4,add_by='maintainers',people_need_yes=True,
- pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True)
+ pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,ask_tools=True)   # ask_tools: hub 1.87.0 (hubstore/board_tools.py)
 CHOICES=dict(review=('leader','worker','strong','off'),add_by=('owner','maintainers','members'),pick_by=('preference','usage'))
 RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100))
 MULTI_ONLY=('add_by','people_need_yes')   # shown and used only on a hub for more than one person
@@ -99,6 +103,14 @@ UPTIME_SLOT=300; UPTIME_DAYS=7; UPTIME_KEEP_DAYS=14; UPTIME_MIN_HOURS=24   # upt
 RANK_MAX=50
 ANY_CLIENT=(1,33,0)   # the any-agent fallback (hub 1.79.0) hands work only to clients that run it in the background
 PROMPT_FIT=BOARD_PROMPT_MAX-300   # hub 1.82.1: every board prompt fits one hand-off to a computer (120,000 characters for the board), with room to spare
+# Hub 1.89.0: repeating jobs. A run of a job that comes back again and again (a README refresh on each version rise, a dependency scan, a
+# routine's weekly check) is held in the board's "Repeating jobs" group instead of the columns, so the columns show the work you asked for.
+# A task is a run when the hub's own job added it (its created_by is one of REPEATING_JOBS) or it was added with board_add(repeating=<job>)
+# (stored in board_repeating); a task of a repeating item is a run of that item's job.
+REPEATING_JOBS={'readme-refresh':'README refresh','dependency-scan':'Dependency scans'}
+JOB_RE=re.compile(r'[a-z0-9][a-z0-9-]{0,39}')
+COMPLETED_MAX=100      # finished tasks one board_completed page may hold
+NO_PROJECT='(none)'    # board_completed's project_id for work that names no project
 ANY=''   # a roster entry's target when any computer that has its agent (and model) may take the work (hub 1.64.0)
 BOARD_WAKE=threading.Event()   # set by a change on the board: hubweb/maintenance._board looks at once
 _TICK=threading.Lock()
@@ -124,6 +136,7 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS board_uptime(target TEXT NOT NULL,hour INTEGER NOT NULL,samples INTEGER NOT NULL,PRIMARY KEY(target,hour));
  CREATE TABLE IF NOT EXISTS board_ask(task TEXT PRIMARY KEY,ask INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS board_replies(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,message TEXT NOT NULL,at REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_repeating(task TEXT PRIMARY KEY,job TEXT NOT NULL);
  ''')
 def _mark_background(c):
  """Hub 1.76.0: board work runs in the background. Board work already out and still waiting when this release first starts is marked so too
@@ -247,7 +260,7 @@ def _leader_set(c,cur,given,which):
 def board_settings_set(running: bool | None=None,review: str | None=None,max_fixes: int | None=None,checkin_minutes: int | None=None,
  min_left: int | None=None,parallel: int | None=None,add_by: str | None=None,people_need_yes: bool | None=None,controller: dict | None=None,
  fallback: dict | None=None,pick_by: str | None=None,usually_on: int | None=None,mostly_online: int | None=None,ask_first: bool | None=None,
- any_agent: bool | None=None):
+ any_agent: bool | None=None,ask_tools: bool | None=None):
  """Admin: change the board's settings; leave out what stays. controller (the default leader) and fallback (used when the leader is not
  available or has just failed): {backend none|api|local|computer, base_url, model, allow_local (a model server on your own network; always on
  for local), computer (backend computer: a computer or client, or empty for the usually-on computer that has the agent), agent (an agent
@@ -261,10 +274,12 @@ def board_settings_set(running: bool | None=None,review: str | None=None,max_fix
  in one go; a task that is not part of an item goes to the leader alone; with no leader set up, the supervisor or any agent does it), worker,
  strong (each task reviewed on its own by that tier) or off. any_agent (hub 1.79.0): true (the default) lets any agent installed on a computer
  of yours take a task that no agent on the board's list can take now (none is just busy): one task at a time per computer, only where its AI
- Hub client (aihub-1.33.0 or newer) runs it in the background; false keeps board work to the list."""
+ Hub client (aihub-1.33.0 or newer) runs it in the background; false keeps board work to the list. ask_tools (hub 1.87.0): true (the
+ default) makes an item whose leader names tools its project has not been given wait for your OK before any of its tasks goes out (the
+ approvals inbox, kind tools); false lets it go ahead without them."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); s=_settings(c); multi=_multi_user(c)
-  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent)):
+  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent),('ask_tools',ask_tools)):
    if v is None: continue
    if not isinstance(v,bool): raise ValueError(f'{name} is true or false')
    s[name]=v
@@ -659,8 +674,20 @@ def _row(c,id):
 def _who(c,key):
  if not key or key=='web': return 'You (portal)'
  if key=='controller': return 'The leader'
- if key=='readme-refresh': return 'README refresh'   # hub 1.84.0: hubstore/readme_refresh.py adds these
+ if key in REPEATING_JOBS: return REPEATING_JOBS[key]   # hub 1.84.0: hubstore/readme_refresh.py adds README refreshes; 1.89.0: dependency scans
  return _label(c,key)
+def _job_label(job): return REPEATING_JOBS.get(job) or job.replace('-',' ').capitalize()
+_RUN=("(id IN (SELECT task FROM board_repeating) OR product IN (SELECT task FROM board_repeating) OR created_by IN ("
+ +','.join('?'*len(REPEATING_JOBS))+"))")
+def _runs(on):
+ """SQL (and its arguments) for the board tasks that are runs of a repeating job (on) or are not (off), hub 1.89.0."""
+ return (_RUN if on else 'NOT '+_RUN),list(REPEATING_JOBS)
+def _job_of(c,r):
+ """The repeating job a board task is a run of, or ''."""
+ for x in (r['id'],r['product']):
+  j=c.execute('SELECT job FROM board_repeating WHERE task=?',(x,)).fetchone() if x else None
+  if j: return j[0]
+ return r['created_by'] if r['created_by'] in REPEATING_JOBS else ''
 def _view(c,r,full=False,agents=None,s=None):
  d=dict(r); d['depends']=_json(d['depends'],[]); d['avoid']=_json(d['avoid'],[]); d['needs_yes']=bool(d['needs_yes'])
  d['created_by_label']=_who(c,d['created_by']); d['ask']=_asks(c,r,s)
@@ -675,6 +702,8 @@ def _view(c,r,full=False,agents=None,s=None):
   kids=c.execute("SELECT status,count(*) FROM board_tasks WHERE product=? GROUP BY status",(d['id'],)).fetchall()
   d['parts']={k:n for k,n in kids}
   if full: d['tasks']=[dict(id=k['id'],title=k['title'],status=k['status'],size=k['size'],answered=bool(k['answered'])) for k in c.execute("SELECT id,title,status,size,result!='' AS answered FROM board_tasks WHERE product=? ORDER BY created",(d['id'],))]   # answered: 1.82.1
+ job=_job_of(c,r); d['job']=job; d['job_label']=_job_label(job) if job else ''   # 1.89.0: a run of a repeating job
+ d['tools']=tools_view(c,d['id'],full)   # 1.87.0: the tools it asked for, and whether they wait for your OK
  if full:
   d['events']=[dict(at=e['at'],text=e['text']) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
   d['replies']=[dict(at=e['at'],message=e['message']) for e in c.execute('SELECT at,message FROM board_replies WHERE task=? ORDER BY id',(d['id'],))]   # 1.81.0: waiting to go
@@ -702,17 +731,24 @@ def _may_add(c,key,project_id,s):
  if not role or role=='viewer': raise Forbidden('Viewers cannot add tasks to the board')
  return bool(s['people_need_yes'] and role!='maintainer')
 def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None):
+ ask: bool | None=None,tools: list | None=None,repeating: str=''):
  """Add an item to the board (device, connector or portal). kind item (the default; "product" is its older name): the leader breaks it into
  tasks before they reach the board, sized (small for a worker on a lesser model, big for the supervisor) and in order; a small item stays one
  task. kind task: add it as one ready task as written, skipping the leader (for an agent that already has one exact task; size says who takes
  it). depends: ids of board tasks or items that must be done first (an item's tasks wait for them too). project_id: the hub project the work is
  in (agents get it with the task and save there with their AI Hub tools). ask (hub 1.76.0): true asks on the computer before its work runs,
  false runs it in the background; leave it out to follow the board's setting (in the background unless the owner turned asking on). Returns
- the item or task; on a hub for more than one person another person's may wait for a maintainer's yes (needs_yes)."""
+ the item or task; on a hub for more than one person another person's may wait for a maintainer's yes (needs_yes). tools (hub 1.87.0, kind
+ task only; for an item the leader names them): what the task needs, each {kind command|mcp|network|credential, name, reason}; tools its
+ project has not been given make it wait for the owner's OK (the approvals inbox) before it goes out. repeating (hub 1.89.0): the name of
+ the repeating job this is one run of (lowercase letters, digits and dashes, such as dependency-scan or weekly-memory-check): it is held in the
+ board's Repeating jobs group, not the columns, and its finished runs are listed under that job; an item's tasks follow it."""
+ if not isinstance(repeating,str) or repeating and not JOB_RE.fullmatch(repeating): raise ValueError('repeating: the job\'s name, lowercase letters, digits and dashes (up to 40)')
  if ask is not None and not isinstance(ask,bool): raise ValueError('ask is true (ask on the computer before it runs) or false (run in the background)')
  if kind not in KINDS: raise ValueError('kind is item (the leader breaks it into tasks) or task (one ready task, as written)')
  item=kind!='task'
+ if tools is not None and item: raise ValueError('tools are for kind task: for an item, the leader says which tools its tasks need')
+ tools,_=_clean_tools(tools)
  title,detail=_clean_task(title,detail,size,priority)
  depends=depends or []
  if not isinstance(depends,list) or len(depends)>DEPENDS_MAX or any(not isinstance(x,str) for x in depends): raise ValueError('depends: a list of board task ids')
@@ -727,40 +763,118 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
    (id,'product' if item else 'task',project_id,title,detail,'big' if item else size,priority,'todo',json.dumps(sorted(set(depends))),int(wait),device_id or 'web',now,now))
   _event(c,id,('Added by ' if item else 'Added as one ready task by ')+_who(c,device_id)+('; waits for a maintainer\'s yes' if wait else '; the leader breaks it into tasks' if item else ''),now)
   if ask is not None: _set_ask(c,id,ask)
+  if repeating: c.execute('INSERT OR REPLACE INTO board_repeating(task,job) VALUES(?,?)',(id,repeating)); _event(c,id,'A run of the repeating job '+_job_label(repeating),now)
+  if tools: tools_record(c,_row(c,id),tools,_who(c,device_id),now,s['ask_tools'])
   out=_view(c,_row(c,id),True)
  BOARD_WAKE.set()
  return out
 def board_task_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None):
+ ask: bool | None=None,tools: list | None=None,repeating: str=''):
  """Admin (portal): add an item to the board; the leader breaks it into tasks (kind task adds one ready task as written). ask: true asks on
- the computer before its work runs, false runs it in the background; left out, the board's setting decides."""
- return board_add('web',title,detail,project_id,size,priority,depends,kind,ask)
+ the computer before its work runs, false runs it in the background; left out, the board's setting decides. tools (kind task, hub 1.87.0):
+ what it needs; tools its project has not been given wait for your OK in the approvals inbox. repeating (hub 1.89.0): the repeating job it is
+ a run of, so it waits in the board's Repeating jobs group instead of the columns."""
+ return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating)
 def _readable(c,key):
  if not key or key=='web': return None
  from hubstore.access import _readable as _r
  return _r(c,key)
+def _scope(device_id,c,project_id):
+ """SQL (and arguments) for the board tasks a key may see, of one project (NO_PROJECT: none) or of all: a key sees the projects it may read,
+ and work that names no project only when it is not a person's key."""
+ mine=_readable(c,device_id); person=_key_person(c,device_id) if device_id and device_id!='web' else ''
+ where,args=[],[]
+ if project_id==NO_PROJECT: where.append("project=''")
+ elif project_id: where.append('project=?'); args.append(project_id)
+ if mine is not None:
+  ids=sorted(mine); seen=(['project IN ('+','.join('?'*len(ids))+')'] if ids else [])+([] if person else ["project=''"])
+  where.append('('+(' OR '.join(seen) or '0')+')'); args+=ids
+ return ''.join(' AND '+w for w in where),args
+def _finished_sql(view,job=''):
+ """The finished board tasks a Completed view lists (hub 1.89.0). all: items and the tasks that are not part of one (each item stands for its
+ tasks); tasks: every task on its own; runs: runs of repeating jobs (job: one job's)."""
+ if view=='runs':
+  if not job: return _runs(True)
+  sql='(id IN (SELECT task FROM board_repeating WHERE job=?) OR product IN (SELECT task FROM board_repeating WHERE job=?)'+(' OR created_by=?' if job in REPEATING_JOBS else '')+')'
+  return sql,[job,job]+([job] if job in REPEATING_JOBS else [])
+ sql,args=_runs(False)
+ return sql+(" AND kind='task'" if view=='tasks' else " AND (kind!='task' OR product='')"),args
 def board_list(device_id='web',project_id: str='',done: int=20):
  """The board: tasks in To do, Underway, Review, Needs you, Done and Cancelled (the newest `done` finished ones, 0 to 200), with who has each
  one, its last result and review; and items (hub 1.73.0), listed apart from the columns: each item being broken into tasks, or made of
  several, with how many of its tasks are in each column (parts), open ones first, then the newest `done` finished ones. project_id: only
- that project's board. A key sees the projects it may read."""
+ that project's board. A key sees the projects it may read. Hub 1.89.0: runs of repeating jobs (README refreshes, dependency scans, anything
+ added with repeating) are not in the columns or items but under repeating: the open runs, and for each job how many runs are open, need
+ you or are finished, with the last one; completed_total counts the finished items and tasks that are not part of an item (board_completed
+ pages through them)."""
  if isinstance(done,bool) or not isinstance(done,int) or not 0<=done<=200: raise ValueError('done is 0 to 200')
  if not isinstance(project_id,str): raise ValueError('project_id must be text')
  with connect() as c:
-  mine=_readable(c,device_id); person=_key_person(c,device_id) if device_id and device_id!='web' else ''
   agents={r['id']:dict(r) for r in c.execute('SELECT * FROM board_agents')}; s=_settings(c)
-  where,args=("AND project=?",[project_id]) if project_id else ('',[])
+  where,args=_scope(device_id,c,project_id)
+  plain,pargs=_runs(False); run,rargs=_runs(True)
   out={k:[] for k in STATUSES}; items=[]
   for kind,into in (('task',None),('product',items)):
-   rows=c.execute(f"SELECT * FROM board_tasks WHERE kind=? AND status IN ('todo','underway','review','needs_you') {where} ORDER BY priority,created",(kind,*args)).fetchall()
-   rows+=c.execute(f"SELECT * FROM board_tasks WHERE kind=? AND status IN ('done','cancelled') {where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",(kind,*args,done)).fetchall()
+   rows=c.execute(f"SELECT * FROM board_tasks WHERE kind=? AND status IN ('todo','underway','review','needs_you') AND {plain}{where} ORDER BY priority,created",(kind,*pargs,*args)).fetchall()
+   rows+=c.execute(f"SELECT * FROM board_tasks WHERE kind=? AND status IN ('done','cancelled') AND {plain}{where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",(kind,*pargs,*args,done)).fetchall()
    for r in rows:
-    if mine is not None and (r['project'] not in mine if r['project'] else bool(person)): continue
     v=_view(c,r,agents=agents,s=s)
     if into is None: out[r['status']].append(v)
     else: into.append(v)
+  runs=[_view(c,r,agents=agents,s=s) for r in c.execute(f"SELECT * FROM board_tasks WHERE status IN ('todo','underway','review','needs_you') AND {run}{where} ORDER BY priority,created",(*rargs,*args))]
+  jobs={}
+  for r in c.execute(f"SELECT t.id,t.kind,t.product,t.status,t.title,t.created_by,t.finished,t.updated,COALESCE(a.job,b.job,'') AS job,COALESCE(b.job,'') AS item_job FROM board_tasks t LEFT JOIN board_repeating a ON a.task=t.id LEFT JOIN board_repeating b ON b.task=t.product WHERE {run}{where}",(*rargs,*args)):
+   if r['kind']=='task' and r['item_job']: continue   # an item's tasks count as the item
+   job=r['job'] or r['created_by']
+   j=jobs.setdefault(job,dict(job=job,label=_job_label(job),open=0,needs_you=0,done=0,cancelled=0,last=None))
+   if r['status'] in OPEN: j['open']+=1; j['needs_you']+=r['status']=='needs_you'
+   else:
+    j[r['status']]+=1; at=r['finished'] or r['updated']
+    if not j['last'] or at>j['last']['at']: j['last']=dict(id=r['id'],title=r['title'],status=r['status'],at=at)
+  fs,fa=_finished_sql('all')
+  total=c.execute(f"SELECT count(*) FROM board_tasks WHERE status IN ('done','cancelled') AND {fs}{where}",(*fa,*args)).fetchone()[0]
   return dict(columns=out,counts={k:len(v) for k,v in out.items()},items=items,
-   item_counts={k:sum(1 for x in items if x['status']==k) for k in STATUSES},now=time.time())
+   item_counts={k:sum(1 for x in items if x['status']==k) for k in STATUSES},
+   repeating=dict(open=runs,jobs=sorted(jobs.values(),key=lambda j:(-j['open'],j['label'].lower())),counts={k:sum(1 for x in runs if x['status']==k) for k in OPEN}),
+   completed_total=total,now=time.time())
+def board_completed(device_id='web',view: str='all',project_id: str='',job: str='',query: str='',offset: int=0,limit: int=30):
+ """Finished board work (hub 1.89.0), newest first, a page at a time: done and cancelled. view all: items and the tasks that are not part of
+ one (an item stands for its tasks); tasks: every finished task on its own, those of items too; runs: finished runs of repeating jobs (job:
+ one job's, such as readme-refresh or dependency-scan); projects: no rows, but each project that has finished work (and "(none)" for work
+ that names no project) with how much is done and cancelled and when it last finished. project_id: one project's ("(none)": work that names
+ none). query: words its title has. offset and limit (1 to 100) page through; more says whether there is another page. A key sees the projects
+ it may read."""
+ if view not in ('all','tasks','runs','projects'): raise ValueError('view is all, tasks, runs or projects')
+ for name,v,lo,hi in (('offset',offset,0,1_000_000),('limit',limit,1,COMPLETED_MAX)):
+  if isinstance(v,bool) or not isinstance(v,int) or not lo<=v<=hi: raise ValueError(f'{name} is {lo} to {hi}')
+ for name,v in (('project_id',project_id),('job',job),('query',query)):
+  if not isinstance(v,str) or len(v)>200: raise ValueError(name+' must be text, up to 200 characters')
+ if job and not JOB_RE.fullmatch(job): raise ValueError("job is a repeating job's name")
+ with connect() as c:
+  where,args=_scope(device_id,c,project_id)
+  if view=='projects':
+   fs,fa=_finished_sql('all'); groups=[]
+   for r in c.execute(f"SELECT project,sum(status='done') AS done,sum(status='cancelled') AS cancelled,max(COALESCE(finished,updated)) AS last FROM board_tasks WHERE status IN ('done','cancelled') AND {fs}{where} GROUP BY project ORDER BY last DESC",(*fa,*args)):
+    p=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone() if r['project'] else None
+    groups.append(dict(project_id=r['project'] or NO_PROJECT,name=p[0] if p else ('No project' if not r['project'] else r['project']+' (removed)'),
+     done=r['done'],cancelled=r['cancelled'],last=r['last']))
+   return dict(view=view,projects=groups,now=time.time())
+  fs,fa=_finished_sql(view,job)
+  if query.strip():
+   for w in query.split()[:8]:
+    fs+=" AND lower(title) LIKE ? ESCAPE '\\'"; fa.append('%'+w.lower().replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%')
+  base=f"FROM board_tasks WHERE status IN ('done','cancelled') AND {fs}{where}"
+  total=c.execute('SELECT count(*) '+base,(*fa,*args)).fetchone()[0]
+  agents={r['id']:dict(r) for r in c.execute('SELECT * FROM board_agents')}; s=_settings(c)
+  rows=[_view(c,r,agents=agents,s=s) for r in c.execute(f'SELECT * {base} ORDER BY COALESCE(finished,updated) DESC,id LIMIT ? OFFSET ?',(*fa,*args,limit,offset))]
+  names={}
+  for v in rows:
+   if v['project'] and v['project'] not in names:
+    p=c.execute('SELECT name FROM projects WHERE id=?',(v['project'],)).fetchone(); names[v['project']]=p[0] if p else v['project']
+   v['project_name']=names.get(v['project'],'')
+   if v['product']:
+    p=c.execute('SELECT title FROM board_tasks WHERE id=?',(v['product'],)).fetchone(); v['product_title']=p[0] if p else ''
+  return dict(view=view,rows=rows,total=total,offset=offset,limit=limit,more=offset+len(rows)<total,now=time.time())
 def board_task_get(device_id='web',id: str=''):
  """One board task whole: its detail, the last result and review, the fix asked for, and its history."""
  with connect() as c:
@@ -912,7 +1026,7 @@ def board_task_remove(id: str):
    raise ValueError("Cancel the product first: some of its tasks are being worked on")
   for x in ids:
    c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
-   c.execute('DELETE FROM board_replies WHERE task=?',(x,))
+   c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
  return {'removed':len(ids)}
 
 # ---- prompts ----
@@ -941,6 +1055,8 @@ def _fit(parts,tail):
 def _work_prompt(c,t,product):
  parts=['# A task from the AI Hub board','',"You are a worker agent. The hub's task controller handed you this task. Do it fully, then answer.",
   '',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'])]
+ tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools approved for its project, and any that were not
+ if tl: parts.append(tl)
  if product: parts+=[f"This task is part of a larger piece of work, \"{product['title']}\":",'',_cut(product['detail'],DETAIL_MAX),'']
  tail=['When you finish, answer with what you did and the result: what changed, how you checked it, and anything left. '
   'If you cannot do it, say why in the answer.']
@@ -989,7 +1105,12 @@ def _breakdown_prompt(c,t):
   'just one task (you may word it more clearly). Each task stands alone: say what to do and how to check it. size "small" is work a lesser '
   'model can do (one function, a test, a page of docs, a small fix); "big" is design or cross-cutting work for a stronger model. depends lists '
   'the numbers (1 is the first task) of tasks that must be finished first. priority is 1 (first) to 3.','',
-  'Answer with JSON only, no other text:','{"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
+  'Also list the tools the work calls for beyond reading and editing files: kind "command" for a program the agents run (python3, uv, npm, pytest '
+  '...; a program name only, never a shell or a wildcard), "mcp" for an MCP server, "network" for a host it must reach, "credential" for the '
+  'name of an environment variable it reads (never a value). Give each a one-line reason. List only what the work really calls for; the owner '
+  'approves new tools before any task starts. Use "tools":[] when there are none.','',
+  'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
+  '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
 def _reply_part(t,earlier):
  """Hub 1.81.0: the owner's reply (board_task_reply) to work that has no answer to fix: what happened before, then their words."""
  if not t['fix']: return []
@@ -1005,16 +1126,19 @@ def _verdict(text):
    rest='\n'.join([m.group(2).strip()]+lines[i+1:]).strip()
    return m.group(1).lower(),rest
  return None,''
-def _tasks_from(text):
- """The task list in a leader's answer (JSON, perhaps in a code fence), checked; ValueError when it is not one."""
+def _answer_json(text):
+ """The JSON in a leader's answer (perhaps in a code fence); ValueError when there is none."""
  text=text or ''
  m=re.search(r'```(?:json)?\s*(.*?)```',text,re.S)
  body=m.group(1) if m else text
  start=min([i for i in (body.find('{'),body.find('[')) if i>=0],default=-1)
  if start<0: raise ValueError('no JSON in the answer')
  end=max(body.rfind('}'),body.rfind(']'))
- try: d=json.loads(body[start:end+1])
+ try: return json.loads(body[start:end+1])
  except ValueError: raise ValueError('the answer is not valid JSON') from None
+def _tasks_from(text):
+ """The task list in a leader's answer (JSON, perhaps in a code fence), checked; ValueError when it is not one."""
+ d=_answer_json(text)
  tasks=d.get('tasks') if isinstance(d,dict) else d
  if not isinstance(tasks,list) or not tasks: raise ValueError('the answer has no tasks')
  out=[]
@@ -1313,11 +1437,14 @@ def _broken_down(c,p,reply,now):
   return
  who=_breaker(c,p); before=_json(p['depends'],[])
  prio=lambda x: p['priority'] if p['priority']!=2 else x['priority']   # the person's First or Later wins; else the leader's order
+ tools,dropped=tools_from_answer(_answer_json(reply))   # 1.87.0: the tools the work needs; new ones wait for the owner's OK
+ if dropped: _event(c,p['id'],'Left out of its tool list: '+'; '.join(dropped[:3]),now)
  if len(tasks)==1:   # a small item stays one task: the item itself becomes it, so its id still names the work
   x=tasks[0]
   _set(c,p['id'],now,kind='task',title=x['title'],detail=x['detail'] or p['detail'],size=x['size'],priority=prio(x),status='todo',stage='',
    handoff='',tries=0,avoid='[]',reviewer='',note='',result='',fix='')
   _event(c,p['id'],f'{who} kept it as one task'+('' if x['title']==p['title'] else ': "'+_cut(x['title'],120)+'"'),now)
+  tools_record(c,p,tools,who,now,_settings(c)['ask_tools'])
   return
  ids=['bt_'+secrets.token_hex(6) for _ in tasks]
  for i,(x,id) in enumerate(zip(tasks,ids)):
@@ -1327,6 +1454,7 @@ def _broken_down(c,p,reply,now):
   _event(c,id,'Made by the leader from "'+_cut(p['title'],80)+'"',now)
  _set(c,p['id'],now,status='underway',stage='',handoff='',tries=0,avoid='[]',result=_cut(reply,RESULT_MAX),note='',fix='')
  _event(c,p['id'],f'{who} broke it into {len(tasks)} tasks',now)
+ tools_record(c,p,tools,who,now,_settings(c)['ask_tools'])
 def _ready(c,t):
  """Whether every task t depends on is finished: done, or (1.79.0) finished and waiting to be reviewed with the rest of its item."""
  deps=_json(t['depends'],[])
@@ -1373,6 +1501,7 @@ def _plan(c,s,now):
   if review and s['review']=='leader' and t['product']:   # reviewed with the rest of its item (above)
    if t['stage']!='batch': _set(c,t['id'],now,stage='batch',reviewer='',note=WAIT_ITEM)
    continue
+  if not review and tools_wait(c,t): notes[t['id']]=TOOLS_WAIT; continue   # 1.87.0: its tools (or its item's) wait for the owner's OK
   if busy>=s['parallel']: notes.setdefault(t['id'],full); continue
   if review and s['review']=='off': _done(c,t,now,'Done (review is off)'); continue
   if review and s['review']=='leader': by_leader(t,'review',_review_prompt(c,t),[t['assignee']]); continue   # a task on its own: the leader reviews it

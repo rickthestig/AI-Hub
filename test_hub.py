@@ -90,9 +90,13 @@ from hub_tests.p1_store_cases import *  # noqa: F401,F403
 from hub_tests.perf_cases import *  # noqa: F401,F403
 from hub_tests.backfill_cases import *  # noqa: F401,F403
 from hub_tests.git_link_cases import *  # noqa: F401,F403
+from hub_tests.git_stage_cases import *  # noqa: F401,F403   # 1.86.0: branch mode and signed commits
 from hub_tests.review_fixes_cases import *  # noqa: F401,F403
 from hub_tests.board_cases import *  # noqa: F401,F403
+from hub_tests.board_completed_cases import *  # noqa: F401,F403
+from hub_tests.board_tools_cases import *  # noqa: F401,F403
 from hub_tests.readme_refresh_cases import *  # noqa: F401,F403
+from hub_tests.deps_cases import *  # noqa: F401,F403
 from hub_tests.admin_api_cases import *  # noqa: F401,F403
 from hub_tests.tracker_cases import *  # noqa: F401,F403
 from hub_tests.postgres_cases import *  # noqa: F401,F403  (1.67.0: PostgreSQL storage and the standby hub; server cases skip without PostgreSQL)

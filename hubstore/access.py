@@ -67,7 +67,9 @@ READ_OPS|={'project_activity_summary'}   # lightweight checkpoint timestamps for
 WRITES+=('lock_break','project_member_set')
 WRITES+=('git_propose',)   # 1.60.0: a pull request from the hub (hubstore/git_link.py)
 READ_OPS|={'git_link_status'}   # 1.60.0: whether a project is linked to Git and what this key may do there
-READ_OPS|={'board_list','board_task_get','usage_left_report','agent_models_report','usage_limit_hit'}   # 1.61.0: the agent board (hubstore/board.py); adding a task is a write that sends work
+READ_OPS|={'board_list','board_completed','board_task_get','usage_left_report','agent_models_report','usage_limit_hit'}   # 1.61.0: the agent board (hubstore/board.py); adding a task is a write that sends work
+READ_OPS|={'project_tools_get'}   # 1.87.0: the tools a project's board work may use (hubstore/board_tools.py)
+READ_OPS|={'project_deps_get'}   # 1.90.0: a project's dependencies as its tracker lists them (hubstore/deps.py)
 WRITES+=('board_add',)
 SENDS+=('board_add',)
 def authorize(device_id,op,args):

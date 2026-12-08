@@ -793,6 +793,24 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-item-tasks{margin:0;padding-left:1.2em;overflow-wrap:anywhere}
 .board-item-tasks li{margin:2px 0}
 .board-empty{margin:4px}
+/* hub 1.89.0: each column scrolls on its own; finished work on a Completed row under them; runs of repeating jobs folded in one group */
+.board-col .board-list,.board-scroll{max-height:min(62vh,560px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.board-runs,.board-done{background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);margin-top:var(--s3);min-width:0}
+.board-runs>summary{cursor:pointer;margin:0}
+.board-runs[open]>summary{margin-bottom:var(--s2)}
+.board-runs-you>summary .board-count{color:var(--warn)}
+.board-run-jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:var(--s3);margin-top:var(--s2)}
+.board-run-job{min-width:0}
+.board-run-job h4{margin:0 0 var(--s2)}
+.board-run-job .board-scroll{max-height:240px}
+.board-done-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:var(--s2)}
+.board-done-acts{margin-top:var(--s2)}
+.board-page-bar{flex-wrap:wrap;margin:var(--s3) 0}
+.board-page-bar input{flex:1 1 220px;min-width:0}
+.board-page-group{border-top:1px solid var(--line);padding:10px 0}
+.board-page-group>summary{cursor:pointer;overflow-wrap:anywhere}
+.board-page-group[open]>summary{margin-bottom:var(--s2)}
+#board-work-panel h4{margin:var(--s3) 0 var(--s1)}
 #board-settings h3{margin-top:var(--s4)}
 .board-leader{border-top:1px solid var(--line);margin-top:var(--s4);padding-top:var(--s2)}
 .board-now{margin:var(--s2) 0 0}

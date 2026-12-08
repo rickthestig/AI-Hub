@@ -24,6 +24,8 @@ The agent's final message is the answer. Answers to tasks sent from here are sav
 A board task for a project asks its agent to save its change itself; when it could not and left hub-changes.patch in its folder instead, this
 computer saves that patch on the project with its own key after the run and says so in the answer (client aihub-1.34.0, aihubclient/hub_patch.py);
 `aihub.py task save --id ID` saves one by hand.
+Before a board task for a project runs, the tools its project's owner approved in the portal go into the task's folder as Claude Code allow
+rules, nothing wider (client aihub-1.36.0, hub 1.87.0, aihubclient/task_tools.py).
 """
 import argparse
 import contextlib
@@ -40,10 +42,22 @@ try:
     from aihubclient import hub_patch
 except ImportError:  # a client whose modules came one by one: fetched with hub.client_part when first needed, so tasks still load without it
     hub_patch = None
+try:
+    from aihubclient import task_tools
+except ImportError:
+    task_tools = None
 
 
 def _hp(hub):
     return hub_patch or hub.client_part('hub_patch')
+
+
+def _tools(hub, t, folder):
+    """The project's approved tools as allow rules in the task's folder (client aihub-1.36.0). A failure here never stops the task."""
+    try:
+        return (task_tools or hub.client_part('task_tools')).apply(hub, t, folder)
+    except Exception:  # noqa: BLE001
+        return []
 
 MODES = ('ask', 'auto', 'off')
 BOARD = ('auto', 'ask')
@@ -402,6 +416,7 @@ def execute(hub, t, opts, ms=None):
         raise ValueError('Unsafe task id: ' + repr(t.get('id')))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'TASK.md').write_text(task_text(t), encoding='utf-8')
+    _tools(hub, t, folder)
     minutes = float(opts.get('minutes', MINUTES))
     busy = []
     for entry in entries:

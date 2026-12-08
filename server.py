@@ -25,14 +25,14 @@ from hubweb.archive import project_zip
 from hubweb.bodies import BodyTooLarge, budget_from_env, busy_bodies, read_body, too_large
 from hubweb.clients import _latest, _noticed, _version, client_version  # noqa: F401  (_version: used by the tests)
 __all__=['app','OPS','VERSION','WEB_TOKEN','MAX_BODY','client_version','_version']  # what other code and the tests use
-from hubweb.maintenance import _alert_send, _audit, _board, _git, _integrations, _maintenance, _routines, _trackers
+from hubweb.maintenance import _alert_send, _audit, _board, _deps, _git, _integrations, _maintenance, _routines, _trackers
 from hubweb.operations import ADMIN, DEVICE, OPS, UNAUDITED
 from hubweb.sso_ops import PERSON, PERSON_STEPUP
 from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.85.1'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.90.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -370,6 +370,7 @@ async def lifespan(app):
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_git,args=(stop,),daemon=True,name='aihub-git').start()   # 1.60.0: the two-way Git links
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_board,args=(stop,),daemon=True,name='aihub-board').start()   # 1.61.0: the agent board
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_trackers,args=(stop,),daemon=True,name='aihub-trackers').start()   # 1.66.0: the issue tracker links
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_deps,args=(stop,),daemon=True,name='aihub-deps').start()   # 1.90.0: the dependency trackers
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()

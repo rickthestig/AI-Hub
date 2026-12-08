@@ -1,9 +1,40 @@
 """A fake GitHub and GitLab for the Git link's tests (hub 1.60.0): the REST calls hubstore/git_remote.py makes, kept in memory, with real Git
 blob ids (so the hub's own blob ids match) and made-up 40-hex tree and commit ids. Tests swap it in for git_remote._git_http. It is not a
-forge: just enough of each API to make commits, move branches, open, merge and close pull requests and report checks the way they do."""
-import base64, hashlib, json
+forge: just enough of each API to make commits, move branches, open, merge and close pull requests and report checks the way they do.
+1.86.0: a signed commit gets its real Git id and GitHub's verification (the signature is checked against signing_keys, the account's signing
+keys); GitLab's commit call takes force."""
+import base64, hashlib, json, struct
 from urllib.parse import parse_qs, unquote, urlsplit
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from hubstore.git_remote import git_blob_id
+from hubstore.git_sign import commit_id, commit_object
+
+def _read(b,i):
+ n=struct.unpack('>I',b[i:i+4])[0]; return b[i+4:i+4+n],i+4+n
+def ssh_verify(armored,message,public_lines):
+ """GitHub's verdict on an SSH signature of message: valid, unknown_key (no signing key of the account made it) or invalid."""
+ try:
+  blob=base64.b64decode(''.join(armored.strip().split('\n')[1:-1]))
+  assert blob[:6]==b'SSHSIG' and struct.unpack('>I',blob[6:10])[0]==1; i=10
+  pk,i=_read(blob,i); ns,i=_read(blob,i); _,i=_read(blob,i); ha,i=_read(blob,i); sig,i=_read(blob,i)
+  assert ns==b'git' and ha in (b'sha512',b'sha256')
+ except (AssertionError,ValueError,struct.error): return 'invalid'
+ line=next((l for l in public_lines if base64.b64decode(l.split()[1])==pk),None)
+ if not line: return 'unknown_key'
+ digest=(hashlib.sha512 if ha==b'sha512' else hashlib.sha256)(message).digest()
+ signed=b'SSHSIG'+struct.pack('>I',3)+b'git'+struct.pack('>I',0)+struct.pack('>I',len(ha))+ha+struct.pack('>I',len(digest))+digest
+ alg,j=_read(sig,0); raw,_=_read(sig,j); pub=serialization.load_ssh_public_key(line.encode())
+ try:
+  if alg==b'ssh-ed25519': pub.verify(raw,signed)
+  elif alg in (b'rsa-sha2-512',b'rsa-sha2-256'): pub.verify(raw,signed,padding.PKCS1v15(),hashes.SHA512() if alg.endswith(b'512') else hashes.SHA256())
+  else:
+   r,k=_read(raw,0); s,_=_read(raw,k); h={b'ecdsa-sha2-nistp256':hashes.SHA256,b'ecdsa-sha2-nistp384':hashes.SHA384,b'ecdsa-sha2-nistp521':hashes.SHA512}[alg]
+   pub.verify(encode_dss_signature(int.from_bytes(r,'big'),int.from_bytes(s,'big')),signed,ec.ECDSA(h()))
+ except (InvalidSignature,KeyError): return 'invalid'
+ return 'valid'
 
 class FakeForge:
  def __init__(self,provider='github',repo='octo/app',branch='main',files=None,push=True,api=''):
@@ -11,6 +42,7 @@ class FakeForge:
   self.api=api or ('https://api.github.com' if provider=='github' else 'https://gitlab.com/api/v4')
   self.blobs={}; self.trees={}; self.commits={}; self.branches={}; self.prs={}; self.statuses={}; self.pipelines={}
   self.calls=[]; self.fail=None   # fail: (status, message) for the next calls, or a function(method, path) returning one or None
+  self.signing_keys=[]            # the account's SSH signing keys (OpenSSH public key lines), for GitHub's verification
   self.token='tok-'+repo.replace('/','-')
   if files is not None: self.branches[branch]=self._commit(None,{p:(self._blob(d),'100644') for p,d in files.items()},'Initial commit','Repo Owner','owner@example.com')
  # ---- the repository ----
@@ -94,8 +126,16 @@ class FakeForge:
   if rest=='/git/blobs' and method=='POST': return self._answer(201,dict(sha=self._blob(base64.b64decode(data['content']))))
   if rest=='/git/trees' and method=='POST': return self._answer(201,dict(sha=self._tree(self._apply(data.get('base_tree'),data['tree']))))
   if rest=='/git/commits' and method=='POST':
-   sha=self._id('commit',data); self.commits[sha]=dict(tree=data['tree'],parents=data['parents'],message=data['message'],name=data['author']['name'],email=data['author']['email'],author=data['author'])
-   return self._answer(201,dict(sha=sha))
+   sig=data.get('signature'); answer={}
+   if sig:   # GitHub writes the signature into the commit's gpgsig header: its id is the real Git id of that object
+    payload=commit_object(data['tree'],data['parents'],data['author'],data['committer'],data['message'])
+    sha=commit_id(commit_object(data['tree'],data['parents'],data['author'],data['committer'],data['message'],sig))
+    reason=ssh_verify(sig,payload,self.signing_keys)
+    answer['verification']=dict(verified=reason=='valid',reason=reason,signature=sig,payload=payload.decode())
+   else: sha=self._id('commit',data)
+   self.commits[sha]=dict(tree=data['tree'],parents=data['parents'],message=data['message'],name=data['author']['name'],email=data['author']['email'],author=data['author'],
+                          committer=data.get('committer'),signature=sig)
+   return self._answer(201,dict(sha=sha,**answer))
   if rest=='/git/refs' and method=='POST':
    name=data['ref'][len('refs/heads/'):]
    if name in self.branches: return self._answer(422,dict(message='Reference already exists'))
@@ -109,7 +149,13 @@ class FakeForge:
     new=data['sha']; old=self.branches[name]
     if not data.get('force') and old not in self._ancestors(new): return self._answer(422,dict(message='Update is not a fast forward'))
     self.branches[name]=new; return self._answer(200,dict(object=dict(sha=new)))
+  if rest=='/pulls' and method=='GET':
+   owner,_,head=q['head'].partition(':')
+   return self._answer(200,[dict(number=n,html_url=f'https://github.com/{self.repo}/pull/{n}',head=dict(ref=p['head'])) for n,p in self.prs.items()
+                            if p['state']=='open' and p['head']==head and p['base']==q['base'] and owner==self.repo.split('/')[0]])
   if rest=='/pulls' and method=='POST':
+   if any(p['state']=='open' and p['head']==data['head'] and p['base']==data['base'] for p in self.prs.values()):
+    return self._answer(422,dict(message=f"A pull request already exists for {data['head']}."))
    n=len(self.prs)+1; self.prs[n]=dict(title=data['title'],head=data['head'],base=data['base'],body=data['body'],state='open',base_sha=self.branches[data['base']])
    return self._answer(201,dict(number=n,html_url=f'https://github.com/{self.repo}/pull/{n}'))
   if rest.startswith('/pulls/'):
@@ -154,7 +200,7 @@ class FakeForge:
   if rest=='/repository/commits' and method=='POST':
    branch=data['branch']
    if data.get('start_sha'):
-    if branch in self.branches: return self._answer(400,dict(message='A branch with this name already exists'))
+    if branch in self.branches and not data.get('force'): return self._answer(400,dict(message='A branch with this name already exists'))
     head=data['start_sha']
    else: head=self.branches[branch]
    files=dict(self.trees[self.commits[head]['tree']])
@@ -166,7 +212,12 @@ class FakeForge:
     else: files[a['file_path']]=(self._blob(base64.b64decode(a['content'])),files.get(a['file_path'],(None,'100644'))[1])
    sha=self._commit(head,files,data['commit_message'],data['author_name'],data['author_email']); self.branches[branch]=sha
    return self._answer(201,dict(id=sha,parent_ids=[head]))
+  if rest=='/merge_requests' and method=='GET':
+   return self._answer(200,[dict(iid=n,web_url=f'https://gitlab.com/{self.repo}/-/merge_requests/{n}') for n,p in self.prs.items()
+                            if p['state']=='open' and p['head']==q['source_branch'] and p['base']==q['target_branch']])
   if rest=='/merge_requests' and method=='POST':
+   if any(p['state']=='open' and p['head']==data['source_branch'] and p['base']==data['target_branch'] for p in self.prs.values()):
+    return self._answer(409,dict(message='Another open merge request already exists for this source branch'))
    n=len(self.prs)+1; self.prs[n]=dict(title=data['title'],head=data['source_branch'],base=data['target_branch'],body=data['description'],state='open',base_sha=self.branches[data['target_branch']])
    return self._answer(201,dict(iid=n,web_url=f'https://gitlab.com/{self.repo}/-/merge_requests/{n}'))
   if rest.startswith('/merge_requests/'):

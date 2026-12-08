@@ -182,6 +182,14 @@ class GitLinkTests(GitBase):
   self.assertEqual(self.forge.files()['src/app.py'],both); self.assertEqual(self.forge.files()['other.txt'],'o\n')
   self.assertEqual(store.git_link_get(self.p)['behind'],0)
 
+ def test_long_subjects_are_cut_at_a_clause_and_secrets_never_cross(self):
+  self.linked(); n=len(self.forge.log())
+  self.own_save({'k.txt':'1\n'},'Add the release notes step to the workflow, so every release says what it brings, and fix the old one\n\n'
+   'token = "Zq8vN2mX4pL7rT1wY6bH3jK9sD5fG0aE"')  # aihub:allow-secret (made-up test value)
+  self.tick(); m=self.forge.log()[0]['message']; subject=m.split('\n')[0]
+  self.assertLessEqual(len(subject),72); self.assertTrue(subject.startswith('Add the release notes step to the workflow'),subject)
+  self.assertIn('so every release says what it brings',m)   # the whole first line is kept in the body
+  self.assertNotIn('Zq8vN2mX4pL7rT1wY6bH3jK9sD5fG0aE',m); self.assertIn('[redacted]',m); self.assertEqual(len(self.forge.log()),n+1)
  def test_far_behind_becomes_one_commit(self):
   self.linked()
   n=len(self.forge.log())
@@ -189,7 +197,7 @@ class GitLinkTests(GitBase):
    for i in range(4): self.own_save({'n.txt':f'{i}\n'},f'save {i}')
    self.tick()
   log=self.forge.log(); self.assertEqual(len(log),n+1)
-  self.assertTrue(log[0]['message'].startswith('Hub revisions '),log[0]['message']); self.assertIn('save 3',log[0]['message'])
+  self.assertEqual(log[0]['message'].split('\n')[0],'save 0 (+3 more)'); self.assertIn('\n\nHub revisions ',log[0]['message']); self.assertIn('save 3',log[0]['message'])
   self.assertEqual(self.forge.files()['n.txt'],'3\n'); self.assertEqual(store.git_link_get(self.p)['behind'],0)
 
  def test_private_and_excluded_files_never_cross(self):

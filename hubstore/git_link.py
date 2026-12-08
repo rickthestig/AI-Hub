@@ -20,17 +20,28 @@ What it does:
   keep it waiting and alert the owner; the owner can still send it from the approvals inbox. No checks reported after ci_grace minutes:
   no_ci allow sends it, hold keeps it waiting.
 
+- Branch mode (1.86.0, stage_branch, off by default): the hub's changes go to a staging branch (such as hub/next) built on the linked
+  branch's newest commit instead of to the linked branch itself. Once every check on that commit passed, the link moves the linked branch
+  forward to it (stage_merge fast_forward: the same commit, so its signature stays) or merges it through a pull request (stage_merge request,
+  for a protected branch, and always on GitLab). Nothing is merged without passing checks: failed checks, or none reported within ci_grace
+  minutes, alert the owner and leave the linked branch as it was; the next save is staged and checked again.
+- Signing (1.86.0, sign, GitHub only): the link signs its commits with an SSH key (hubstore/git_sign.py), so GitHub shows them as Verified
+  once the public key is a signing key of the account whose email the commits carry. The private key is sealed in the hub
+  ('git-signing-key:<project>', never shown again) or read from a file on the hub's computer (signing_key_file, such as a Docker secret).
+
 Private files never cross either way: the paths the hub refuses (clean_path: .git, .env*, keys, credentials, node_modules), the AI Hub
 client's own files, archives and databases, and the link's own exclude patterns. Files over the hub's file size limit stay in Git only.
 The forge token is sealed (hubstore/sealed.py) for 'git-token:<project>' and never shown again. Everything that talks to the forge is
 hubstore/git_remote.py; the background thread (hubweb/maintenance._git) calls git_links_tick.
-New tables only (git_links, git_link_files, git_link_revs, git_ci, git_ci_holds, git_proposals, git_proposal_files, git_conflicts)."""
+New tables only (git_links, git_link_files, git_link_revs, git_ci, git_ci_holds, git_proposals, git_proposal_files, git_conflicts, and in
+1.86.0 git_stages and git_link_signing)."""
 import base64, fnmatch, hashlib, json, re, secrets, threading, time
 from hubstore.approvals import _gone, approvals_decider, approvals_mine_source, approvals_source, DEPLOY_NOTES
 from hubstore.blobs import iter_blob, put_blob
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc, clean_path
 from hubstore.git_remote import PROVIDERS, GitError, Remote, api_address, git_blob_id
+from hubstore.git_sign import load_key
 from hubstore.holders import _key_label, _person_of, holder as _holder
 from hubstore.lookups import _manifest, _multi_user, project
 from hubstore.notify_send import notify_event
@@ -46,9 +57,9 @@ GL_RANK={'commit':1,'propose':2,'block':3}
 GL_SUBJECTS=('key','computer','agent','person','group')   # person and group: a hub for more than one person
 GL_DEFAULTS=dict(owner='commit',people='propose',rules=[],ci_gate=False,no_ci='allow',ci_grace=5,merge_method='merge',ci_to_merge=None,
  author_name='',author_email='',who_trailers=False,on_conflict='pause',exclude=[],poll=60,push='each_save',quiet=5,
- push_by='version',version_file='')
+ push_by='version',version_file='',stage_branch='',stage_merge='fast_forward',sign=False,signing_key_file='')
 GL_CHOICES=dict(owner=('commit','propose','block'),people=GL_ACTIONS,no_ci=('allow','hold'),merge_method=('merge','squash','rebase'),
- on_conflict=('pause','hub','git'),push=('each_save','offer'),push_by=('version','revision'))
+ on_conflict=('pause','hub','git'),push=('each_save','offer'),push_by=('version','revision'),stage_merge=('fast_forward','request'))
 GL_RULES_MAX=50; GL_EXCLUDE_MAX=50; GL_TEXT_MAX=200; GL_POLL=(30,3600); GL_GRACE=(0,1440); GL_QUIET=(0,1440)
 GL_PRIVATE_PARTS={'.git','.aihub','.ssh','node_modules','web-token','key.txt','client-config.json','credentials.json','config.json','backups','id_rsa','id_ed25519'}
 GL_PRIVATE_ENDS=('.zip','.key','.pem','.p12','.pfx','.db','.sqlite','.sqlite3','.db-wal','.db-shm')
@@ -58,6 +69,10 @@ BACKOFF=(30,60,300,900,1800,3600)   # seconds after each failure in a row
 ALERT_AFTER=3           # failures in a row before the owner is alerted (an auth error alerts at once)
 REVS_KEPT=1000; CI_KEPT_DAYS=30; PROPOSALS_KEPT=200
 PROPOSE_FILES_MAX=200; TITLE_MAX=200; BODY_MAX=20000
+STAGE_POLL=60           # 1.86.0: seconds between looks at a staged commit's checks, at most
+BLOCKED_RETRY=900       # seconds before a merge the forge refused is tried again (the owner changing the link's settings tries at once)
+SIGN_FILE_MAX=16384     # the largest signing key file read
+PROPOSAL_BRANCH_RE=re.compile(r'^hub/[0-9a-f]{12}$')
 # 1.81.0: where a push offer reads the project's version (push_by version): version_file, else the first of these that names one, then the
 # top folder's .py files (a VERSION or __version__ line)
 VERSION_FILES=('VERSION','version.txt','package.json','pyproject.toml','Cargo.toml','setup.cfg','setup.py')
@@ -93,6 +108,11 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS git_conflicts(project TEXT NOT NULL,path TEXT NOT NULL,why TEXT NOT NULL,keep TEXT NOT NULL DEFAULT '',at REAL NOT NULL,PRIMARY KEY(project,path));
  CREATE TABLE IF NOT EXISTS git_push_offers(id TEXT PRIMARY KEY,project TEXT NOT NULL,revision INTEGER NOT NULL,first INTEGER NOT NULL,passed REAL NOT NULL,
   state TEXT NOT NULL,created REAL NOT NULL,decided REAL,decided_by TEXT NOT NULL DEFAULT '',UNIQUE(project,revision));
+ CREATE TABLE IF NOT EXISTS git_stages(project TEXT PRIMARY KEY,branch TEXT NOT NULL,sha TEXT NOT NULL,parent TEXT NOT NULL,key TEXT NOT NULL,revision INTEGER NOT NULL,
+  number INTEGER,url TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',since REAL NOT NULL,checked REAL NOT NULL DEFAULT 0,
+  alerted TEXT NOT NULL DEFAULT '',files TEXT NOT NULL DEFAULT '{}');
+ CREATE TABLE IF NOT EXISTS git_link_signing(project TEXT PRIMARY KEY,key TEXT NOT NULL DEFAULT '',public TEXT NOT NULL DEFAULT '',fingerprint TEXT NOT NULL DEFAULT '',
+  added REAL,verified TEXT NOT NULL DEFAULT '',as_signed INTEGER NOT NULL DEFAULT 1,commit_sha TEXT NOT NULL DEFAULT '',checked REAL,alerted TEXT NOT NULL DEFAULT '');
  ''')
 
 # ---- settings -------------------------------------------------------------------------------------------------------------------------
@@ -133,7 +153,7 @@ def _gl_clean_settings(c,given,old):
   if k in GL_CHOICES:
    if v not in GL_CHOICES[k]: raise ValueError(f'settings: {k} must be one of '+', '.join(GL_CHOICES[k]))
    if k=='people' and not multi: raise ValueError('settings: people is for a hub for more than one person')
-  elif k in ('ci_gate','who_trailers','ci_to_merge'):
+  elif k in ('ci_gate','who_trailers','ci_to_merge','sign'):
    if not isinstance(v,bool): raise ValueError(f'settings: {k} must be true or false')
   elif k=='ci_grace':
    if isinstance(v,bool) or not isinstance(v,int) or not GL_GRACE[0]<=v<=GL_GRACE[1]: raise ValueError(f'settings: ci_grace is {GL_GRACE[0]} to {GL_GRACE[1]} minutes')
@@ -146,6 +166,14 @@ def _gl_clean_settings(c,given,old):
    if v:
     try: v=clean_path(v)
     except ValueError: raise ValueError('settings: version_file is a path in the project, such as server.py or package.json') from None
+  elif k=='stage_branch':
+   v=_gl_text(v,'stage_branch')
+   if v and (not BRANCH_RE.fullmatch(v) or PROPOSAL_BRANCH_RE.fullmatch(v)):
+    raise ValueError('settings: stage_branch is a branch name such as hub/next (hub/ and 12 hex letters is kept for pull requests), or empty for off')
+  elif k=='signing_key_file':
+   v=_gl_text(v,'signing_key_file',300)
+   if v and (not v.startswith('/') or '..' in v.split('/')):
+    raise ValueError("settings: signing_key_file is the full path of a private key file on the hub's computer, such as /run/secrets/git_signing_key, or empty")
   elif k=='author_name': v=_gl_text(v,'author_name',100)
   elif k=='author_email':
    v=_gl_text(v,'author_email',200)
@@ -246,7 +274,34 @@ def _gl_after(c,project_id,revision,old,new,holder):
 def _gl_token(row):
  try: return unseal(row['token'],'git-token:'+row['project'])
  except SealError: raise GitError('The link\'s token can no longer be opened (the hub\'s web token changed): enter the token again on the link','auth') from None
-def _gl_remote(row): return Remote(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']))
+def _gl_key_text(c,row,s):
+ """The private key the link signs with (1.86.0): read from signing_key_file when it is set, else the sealed key saved on the link. GitError
+ kind auth (so the owner hears at once) when there is none or it cannot be read; never quotes the file."""
+ if s['signing_key_file']:
+  try:
+   with open(s['signing_key_file'],'rb') as f: data=f.read(SIGN_FILE_MAX+1)
+  except OSError as e:
+   raise GitError(f"The signing key file {s['signing_key_file']} cannot be read ({e.__class__.__name__}): check the path, and that the hub may read it",'auth') from None
+  if len(data)>SIGN_FILE_MAX: raise GitError('The signing key file is too large to be a private key','auth')
+  return data
+ r=c.execute('SELECT key FROM git_link_signing WHERE project=?',(row['project'],)).fetchone()
+ if not r or not r['key']: raise GitError('Signing is on, but the link has no signing key: add one on the link, or turn signing off','auth')
+ try: return unseal(r['key'],'git-signing-key:'+row['project'])
+ except SealError: raise GitError("The link's signing key can no longer be opened (the hub's web token changed): add it on the link again",'auth') from None
+def _gl_signer_for(row):
+ """A function that loads the link's signer when a commit is made, or None when the link does not sign. Loaded late, so a missing key
+ stops only the commits, never reading the branch or deciding pull requests."""
+ with connect() as c: s=_gl_settings(c,row)
+ if not s['sign'] or row['provider']!='github': return None
+ def signer():
+  with connect() as c: text=_gl_key_text(c,row,s)
+  try: return load_key(text)
+  except ValueError as e: raise GitError(f'{e}: fix the signing key on the link, or turn signing off','auth') from None
+ return signer
+def _gl_remote(row):
+ remote=Remote(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']),signer=_gl_signer_for(row))
+ remote.hub_project=row['project']
+ return remote
 def _gl_bytes(h): return b''.join(iter_blob(h))
 def _gl_utf8(data):
  if data is None or b'\x00' in data: return None
@@ -280,20 +335,62 @@ def _gl_saver(c,project_id,rev):
  meta['_created']=m[1] if m else time.time()
  return (r['key'] if r else ''),(r['session'] if r else meta.get('session','')),meta
 def _gl_when(t): return time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(t))
+PART_RE=re.compile(r'\s*[\(\[]?\b(?:part|step)\s+\d+\s*(?:of|/)\s*\d+\b[\)\]]?[\s:,.-]*',re.I)
+def _gl_subject_line(text,room=72):
+ """A subject line of at most `room` characters: the text's first line, cut at the end of a clause (. ; : , or a dash) when it is too long,
+ else at a word. Returns (subject, cut): cut is True when part of the first line did not fit."""
+ first=' '.join((text or '').strip().split('\n',1)[0].split())
+ if len(first)<=room: return first,False
+ head=first[:room+1]; best=0
+ for sep in ('. ','; ',': ',' - ',', ',' ('):
+  i=head.rfind(sep)
+  if i>room//3: best=max(best,i)
+ cut=head[:best] if best else (head.rsplit(' ',1)[0] if ' ' in head else head[:room])
+ return cut.rstrip(' ,;:-(.'),True
+def _gl_topic(summary):
+ t=PART_RE.sub(' ',' '.join(str(summary or '').split('\n',1)[0].split())).strip(' -:,.')
+ return t or 'Saved in the hub'
+def _gl_scrub(msg):
+ """Anything in the message that looks like a secret becomes [redacted] (1.88.0): a summary an agent wrote is not checked when it is saved."""
+ try:
+  from hubstore.secret_checks import find
+  for v in sorted({f[3] for f in find(msg) if f[3]},key=len,reverse=True): msg=msg.replace(v,'[redacted]')
+ except Exception: pass
+ return msg
 def _gl_message(c,row,s,revs):
- """(message, author) of the commit for these hub revisions (oldest first): one revision's summary, or each revision's line."""
+ """(message, author) of the commit for these hub revisions (oldest first). When a README refresh wrote the message for a version among them
+ (hub 1.88.0, hubstore/readme_refresh.py), that message leads; else one revision's summary, or for several a subject that names the version
+ and the main change, with each revision's line below."""
  pid=row['project']; lines=[]; last=None
  for rev in revs:
   key,session,meta=_gl_saver(c,pid,rev); last=(key,session,meta,rev)
   lines.append((rev,_key_label(c,key) if key else 'the hub',' '.join(str(meta.get('summary') or 'Saved in the hub').split())))
  key,session,meta,rev=last
- if len(revs)==1:
+ listed='\n'.join(f'- r{r} {who}: {_cut(text,150)}' for r,who,text in lines[-30:])+(f'\n- and {len(lines)-30} earlier' if len(lines)>30 else '')
+ try:
+  from hubstore.readme_refresh import commit_message_for, version_at
+  written=commit_message_for(c,pid,revs[0],revs[-1])
+ except Exception: written=''; version_at=None
+ if written:
+  msg=written+(f'\n\nHub revisions {revs[0]} to {revs[-1]}:\n'+listed if len(revs)>1 else '')
+ elif len(revs)==1:
   text=str(meta.get('summary') or 'Saved in the hub').strip()
   first,_,rest=text.partition('\n')
-  msg=_cut(first.strip() or 'Saved in the hub',72)+('\n\n'+_cut(rest.strip(),4000) if rest.strip() else '')
+  subject,was_cut=_gl_subject_line(first.strip() or 'Saved in the hub')
+  body='\n\n'.join(x for x in ((' '.join(first.split()) if was_cut else ''),rest.strip()) if x)
+  msg=subject+('\n\n'+_cut(body,4000) if body else '')
  else:
-  msg=f'Hub revisions {revs[0]} to {revs[-1]}\n\n'+'\n'.join(f'- r{r} {who}: {_cut(text,150)}' for r,who,text in lines[-30:])
-  if len(lines)>30: msg+=f'\n- and {len(lines)-30} earlier'
+  topics=list(dict.fromkeys(_gl_topic(t) for _,_,t in lines))
+  topics=[t for t in topics if t!='Saved in the hub'] or topics
+  main=topics[0] if len(topics[0])>=20 else max(topics[:5],key=len)   # a short first summary ("fix") says less than a longer one
+  more=len(topics)-1
+  v=version_at(c,pid,revs[-1]) if version_at else ''
+  before=version_at(c,pid,revs[0]-1) if version_at and revs[0]>1 else ''
+  head=f'Version {v}: ' if v and v!=before else ''
+  tail=f' (+{more} more)' if more else ''
+  subject,_=_gl_subject_line(main,72-len(head)-len(tail))
+  msg=head+subject+tail+f'\n\nHub revisions {revs[0]} to {revs[-1]}:\n'+listed
+ msg=_gl_scrub(msg)
  trailers=[f'Hub-Revision: {revs[-1]}',f'Hub-Project: {pid}']
  if s['who_trailers']:
   agent=c.execute('SELECT agent FROM agent_status WHERE device=? AND session=? ORDER BY updated DESC',(key,session)).fetchone() if key and session else None
@@ -311,8 +408,15 @@ def _gl_push(row,s,remote,upto=None):
  the owner approved, when the link asks before sending). Returns commits made."""
  pid=row['project']; folder=row['folder']; made=0; sha=row['synced_sha']; done=row['synced_rev']
  with connect() as c: latest=project(c,pid)['revision']
+ newest=latest
  if upto is not None: latest=min(latest,upto)
  if latest-done>SQUASH_OVER: return _gl_reconcile(row,s,remote,sha,squash=True)
+ if latest>done+1 and latest==newest:   # 1.88.0: a README refresh wrote this version's commit message: the held revisions go as one commit with it
+  try:
+   from hubstore.readme_refresh import message_waits
+   with connect() as c: waits=message_waits(c,pid,done)
+  except Exception: waits=False
+  if waits: return _gl_reconcile(row,s,remote,sha,squash=True,upto=upto)
  for rev in range(done+1,latest+1):
   if made>=PUSH_PER_TICK: break
   with connect() as c:
@@ -342,12 +446,152 @@ def _gl_push(row,s,remote,upto=None):
 WORKFLOWS='.github/workflows/'
 def _gl_commit(remote,paths,*args,**kw):
  """remote.commit, saying what to fix when GitHub turns away a commit that changes .github/workflows (1.85.1): a fine-grained token needs
- Workflows: read and write for that, besides Contents, and GitHub's own answer does not say so."""
- try: return remote.commit(*args,**kw)
+ Workflows: read and write for that, besides Contents, and GitHub's own answer does not say so. A signed commit's verification is kept
+ (1.86.0)."""
+ try: out=remote.commit(*args,**kw)
  except GitError as e:
   if remote.provider!='github' or e.kind not in ('auth','missing','refused','other') or not any(gp.startswith(WORKFLOWS) for gp in paths): raise
   raise GitError(f"{e} This commit changes files in {WORKFLOWS}: GitHub takes those only from a token with Workflows: read and write "
    "(a fine-grained token) or the workflow scope (a classic token). Add it to the token, enter it on the link again, and the link sends it.",e.kind,e.status) from None
+ if remote.verification is not None and getattr(remote,'hub_project',''): _gl_signed(remote.hub_project,remote.verification)
+ return out
+SIGN_HELP={
+ 'unknown_key':"The signature is good, but no GitHub account has this key as a signing key. Add the link's public key (Settings, Git link, "
+  'Signing) to your GitHub account as a Signing key (Settings, SSH and GPG keys, New SSH key, key type Signing Key).',
+ 'no_user':"GitHub found no account with the commits' author email. Set author_email on the link to an email verified on the account that "
+  'holds the signing key.',
+ 'unverified_email':"The commits' author email is not verified on the GitHub account that holds the signing key: verify it there, or set "
+  'author_email on the link to one that is.',
+ 'bad_email':"The commits' author email is not one GitHub accepts: set author_email on the link to an email verified on your account."}
+def _gl_signed(project_id,v):
+ """Keep what GitHub made of the newest signed commit, and alert the owner once each time it starts showing Unverified for a new reason."""
+ now=time.time(); reason=v['reason'] if v['as_signed'] or v['verified'] else 'changed'
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  was=c.execute('SELECT alerted FROM git_link_signing WHERE project=?',(project_id,)).fetchone()
+  c.execute('INSERT INTO git_link_signing(project,verified,as_signed,commit_sha,checked) VALUES(?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET '
+            'verified=excluded.verified,as_signed=excluded.as_signed,commit_sha=excluded.commit_sha,checked=excluded.checked',(project_id,reason,int(v['as_signed']),v['sha'],now))
+  alert=not v['verified'] and (was is None or was['alerted']!=reason)
+  c.execute('UPDATE git_link_signing SET alerted=? WHERE project=?',('' if v['verified'] else reason,project_id))
+  row=_gl_row(c,project_id)
+ if alert and row:
+  why=SIGN_HELP.get(reason) or ('GitHub stored the commit differently from what the hub signed, so the signature does not match it.' if reason=='changed'
+   else f'GitHub could not verify the signature ({reason}).')
+  _gl_alert(project_id,f"Git link: GitHub shows the hub's commits as Unverified ({reason})",f'{_gl_where(row)}: {why} The commits are made as usual.')
+  _gl_problem(project_id,row,'git_link_unverified',why,outcome='failed',reason=reason)
+
+# ---- branch mode (1.86.0) -----------------------------------------------------------------------------------------------------------------
+def _gl_stage_row(c,project_id): return c.execute('SELECT * FROM git_stages WHERE project=?',(project_id,)).fetchone()
+def _gl_stage_key(head,branch,changes):
+ return hashlib.sha256(json.dumps([head,branch,sorted([gp,git_blob_id(d) if d is not None else ''] for gp,d in changes.items())]).encode()).hexdigest()
+def _gl_stage_drop(row,remote,close=True):
+ """Forget the staged commit, delete its branch and close its pull request: branch mode was turned off, or Git already holds what it held."""
+ with connect() as c:
+  st=_gl_stage_row(c,row['project'])
+  c.execute('DELETE FROM git_stages WHERE project=?',(row['project'],))
+ if not st: return
+ if close and st['number']:
+  try: remote.pr_close(st['number'])
+  except GitError: pass
+ try: remote.branch_delete(st['branch'])
+ except GitError: pass
+def _gl_stage(row,s,remote,head,rev,changes,modes,msg,author,files):
+ """Branch mode: the hub's side goes to the staging branch as one commit on top of the linked branch, replacing what was staged before, and
+ is merged by _gl_stage_check once its checks pass. The same changes on the same head are staged once. Returns commits made."""
+ pid=row['project']; branch=s['stage_branch']; key=_gl_stage_key(head,branch,changes)
+ with connect() as c: st=_gl_stage_row(c,pid)
+ if st and st['key']==key: return _gl_stage_check(row,s,remote,head)
+ if st and st['branch']!=branch: _gl_stage_drop(row,remote); st=None
+ sha,parent=_gl_commit(remote,changes,head,changes,msg,author,author,modes,branch=branch,force=True)
+ number=st['number'] if st and st['state']!='closed' else None
+ with connect() as c:
+  c.execute('INSERT OR REPLACE INTO git_stages(project,branch,sha,parent,key,revision,number,url,state,detail,since,checked,alerted,files) '
+            "VALUES(?,?,?,?,?,?,?,?,'pending','',?,0,'',?)",(pid,branch,sha,parent,key if parent==head else '',rev,number,st['url'] if number else '',time.time(),json.dumps(files)))
+ _gl_stage_check(row,s,remote,head)   # request mode opens its pull request at once, so checks that run on pull requests start
+ return 1
+def _gl_stage_request(row,remote,st):
+ """Open the pull request that carries the staged commit into the linked branch (or find the one already open). Returns (number, url)."""
+ body=(f"The hub's Git link stages its changes on {st['branch']} and merges this request into {row['branch']} once its checks pass. "
+       f"Do not push to {st['branch']}: the hub replaces it with each change it stages.")
+ try: return remote.pr_open(st['branch'],f"Hub changes for {row['branch']}",body)
+ except GitError as e:
+  if e.kind!='refused': raise
+  found=remote.pr_find(st['branch'])
+  if not found: raise
+  return found
+def _gl_stage_note(row,st,state,detail,now,tag='',title='',body=''):
+ """Keep where the staged commit stands; alert the owner once per staged commit for each tag (failed, none, blocked, closed)."""
+ pid=row['project']; tags=[t for t in (st['alerted'] or '').split(',') if t]; alert=bool(tag) and tag not in tags
+ if alert: tags.append(tag)
+ with connect() as c:
+  c.execute('UPDATE git_stages SET state=?,detail=?,checked=?,alerted=? WHERE project=? AND sha=?',(state,_cut(detail,300),now,','.join(tags),pid,st['sha']))
+ if alert:
+  _gl_alert(pid,title,body,also=('alerts','deploys'))
+  _gl_problem(pid,row,'git_stage_'+tag,body,outcome='refused' if tag in ('blocked','closed') else 'failed',branch=st['branch'],sha=st['sha'][:12],revision=st['revision'])
+def _gl_stage_check(row,s,remote,head,now=None):
+ """Branch mode: one look at the staged commit. Its checks passed: the linked branch moves forward to it (stage_merge fast_forward) or its
+ pull request is merged (request), and the next look records it as sent. Checks failed, or none reported within ci_grace minutes: the owner
+ hears once and the linked branch stays as it is. Nothing merges without passing checks. Returns 0 (commits made)."""
+ now=time.time() if now is None else now; pid=row['project']
+ with connect() as c: st=_gl_stage_row(c,pid)
+ if not st or not st['key'] or st['parent']!=head or st['state']=='closed': return 0   # stale: staged again with the hub's side at the next look
+ if st['state']=='blocked' and now-st['checked']<BLOCKED_RETRY: return 0
+ forge='GitHub' if row['provider']=='github' else 'GitLab'; where=_gl_where(row)
+ if s['stage_merge']=='request':
+  if not st['number']:
+   number,url=_gl_stage_request(row,remote,st)
+   with connect() as c:
+    c.execute('UPDATE git_stages SET number=?,url=? WHERE project=? AND sha=?',(number,_cut(url,300),pid,st['sha'])); st=_gl_stage_row(c,pid)
+  pr=remote.pr_get(st['number'])
+  if pr['state']=='merged': _gl_stage_landed(row,st,remote); return 0
+  if pr['state']=='closed':
+   _gl_stage_note(row,st,'closed','',now,'closed',f"Git link: the hub's pull request into {row['branch']} was closed",
+    f"Someone closed {st['url'] or 'the pull request'} at {forge}, so these changes stay out of {row['branch']}. The hub stages and asks again with the next change it sends.")
+   return 0
+  if pr['sha'] and pr['sha']!=st['sha']:   # someone pushed to the staging branch: what passes there is not what the hub staged
+   with connect() as c: c.execute("UPDATE git_stages SET key='',state='stale',checked=? WHERE project=?",(now,pid)); c.execute('UPDATE git_links SET reconcile=1 WHERE project=?',(pid,))
+   return 0
+ state,detail=remote.ci(st['sha'])
+ if state=='failed':
+  _gl_stage_note(row,st,'failed',detail,now,'failed',f'Checks failed on the staged changes ({where})',
+   f"Failed: {detail or 'a check'}. {row['branch']} stays as it is. Fix it and save again: the hub stages the new revision on {st['branch']} and merges it once its checks pass.")
+  return 0
+ if state=='none' and now-st['since']>=s['ci_grace']*60:
+  _gl_stage_note(row,st,'no_checks','',now,'none',f'No checks on the staged changes ({where})',
+   f"No checks reported on {st['branch']} in {s['ci_grace']} minutes, so nothing merges into {row['branch']}. Run your checks on pushes to {st['branch']}"
+   f"{' or on pull requests' if s['stage_merge']=='request' else ''}, or turn branch mode off on the link.")
+  return 0
+ if state!='passed': _gl_stage_note(row,st,'pending' if state=='pending' else 'waiting',detail,now); return 0
+ try:
+  if s['stage_merge']=='request': remote.pr_merge(st['number'],s['merge_method'],sha=st['sha'])
+  else: remote.move(st['sha'])
+ except GitError as e:
+  if e.kind=='moved':   # the linked branch moved on: stage on top of it again
+   with connect() as c: c.execute("UPDATE git_stages SET key='',state='stale',checked=? WHERE project=?",(now,pid)); c.execute('UPDATE git_links SET reconcile=1 WHERE project=?',(pid,))
+   return 0
+  if e.kind not in ('refused','auth','missing'): raise
+  hint=(f"If {row['branch']} is protected, set the link's stage_merge to request: the hub then merges through a pull request." if s['stage_merge']!='request'
+        else f"Check the pull request at {forge} (required reviews or other rules), and that the token may merge pull requests.")
+  _gl_stage_note(row,st,'blocked',str(e),now,'blocked',f"Git link could not merge the staged changes into {row['branch']}",f'{e} Their checks passed. {hint}')
+  return 0
+ _gl_stage_landed(row,st,remote)
+ return 0
+def _gl_stage_landed(row,st,remote):
+ """The staged commit is in the linked branch: record its files and revisions as sent, delete the staging branch, and look again at once."""
+ pid=row['project']
+ try: files=json.loads(st['files'] or '{}')
+ except ValueError: files={}
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  link=_gl_row(c,pid)
+  for gp,(blob,h,mode) in files.items(): _gl_map_set(c,pid,gp,blob,h,mode)
+  _gl_record(c,pid,[r for r in range(link['synced_rev']+1,st['revision']+1) if r>0],st['sha'])
+  c.execute('DELETE FROM git_conflicts WHERE project=?',(pid,))   # the hub's side is in Git now: nothing settled waits
+  c.execute('DELETE FROM git_stages WHERE project=?',(pid,))
+  c.execute('UPDATE git_links SET synced_sha=?,synced_rev=max(synced_rev,?),reconcile=1,next_try=0 WHERE project=?',(st['sha'],st['revision'],pid))
+ try: remote.branch_delete(st['branch'])
+ except GitError: pass
+ GL_WAKE.set()
 def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
  """Git moved (or this is the first sync, or the hub is far behind): compare both sides with what they last agreed on, file by file. Git's
  changes are saved to the hub as one revision, the hub's are sent as one commit, a file both changed is merged line by line, and a clash pauses
@@ -427,10 +671,13 @@ def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
   c.executemany('DELETE FROM git_conflicts WHERE project=? AND path=?',[(pid,gp) for gp,k in keep.items() if k=='hub' and gp not in pushes])
   skip=sorted(set(json.loads(row['skipped'] or '[]'))-set(imports)|set(skipped))
   c.execute("UPDATE git_links SET synced_sha=?,reconcile=1,skipped=?,why=CASE WHEN why='conflict' THEN '' ELSE why END WHERE project=?",(head,json.dumps(skip[:200]),pid))
- # 2. The hub's side into Git: one commit.
+  staged=_gl_stage_row(c,pid)
+ # 2. The hub's side into Git: one commit (in branch mode, staged first and merged once its checks pass).
  changes={gp:_gl_bytes(h) if h else None for gp,h in pushes.items() if h or gp in G}
  changes.update({gp:data for gp,(data,g,h) in merged.items()})
- if changes and not send: return 0   # the hub's side waits for the owner's yes to a push offer (reconcile stays 1, so it is compared again then)
+ if staged and not changes: _gl_stage_drop(row,remote)   # Git holds what was staged, or the hub went back: nothing is left to merge
+ if changes and not send:   # the hub's side waits for the owner's yes to a push offer (reconcile stays 1, so it is compared again then)
+  return _gl_stage_check(row,s,remote,head) if staged else 0   # what was staged was approved: it still merges once its checks pass
  made=0; sha=head
  with connect() as c: revs=list(range(row['synced_rev']+1,rev+1)) or [rev]
  if changes:
@@ -438,6 +685,10 @@ def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
   modes={gp:G[gp][1] for gp in changes if gp in G}
   if not head:   # an empty repository has no branch to build on: the owner makes the first commit there
    raise GitError(f"The branch {row['branch']} has no commit yet: make a first commit there (a README is enough)",'missing')
+  if s['stage_branch']:
+   files={gp:[git_blob_id(d) if d is not None else None,pushes[gp] if gp in pushes else hashlib.sha256(d).hexdigest(),(G.get(gp) or (None,'100644'))[1]]
+          for gp,d in changes.items()}
+   return _gl_stage(row,s,remote,head,rev,changes,modes,msg,author,files)
   sha,parent=_gl_commit(remote,changes,head,changes,msg,author,author,modes); made=1
   if parent!=head: sha=head   # GitLab added it after commits we did not read: read the branch again
   with connect() as c:
@@ -514,6 +765,10 @@ def _gl_sync(project_id):
  remote=_gl_remote(row)
  head=remote.head()
  if head is None: raise GitError(f"The branch {row['branch']} is gone from {row['repo']}, or the token cannot see it",'missing')
+ with connect() as c: staged=_gl_stage_row(c,project_id); latest=project(c,project_id)['revision']
+ if staged and not s['stage_branch']: _gl_stage_drop(row,remote); staged=None   # branch mode turned off: send straight to the branch again
+ if s['stage_branch'] and (staged or (send and row['synced_rev']<latest)):   # branch mode never commits to the linked branch itself
+  return _gl_reconcile(row,s,remote,head,send=send,upto=upto)
  if head!=row['synced_sha'] or (row['reconcile'] and send): return _gl_reconcile(row,s,remote,head,send=send,upto=upto)
  if not send: return 0
  return _gl_push(row,s,remote,upto=upto)
@@ -525,7 +780,8 @@ def _gl_ok(project_id,now):
   s=_gl_settings(c,row)
   sending=(s['push']!='offer' or _gl_approved(c,row) is not None) and not _gl_readme(c,project_id)   # waiting for a yes or a README refresh: look at the branch at the usual pace
   behind=row['state']=='on' and sending and (row['reconcile'] or row['synced_rev']<latest)
-  c.execute("UPDATE git_links SET fails=0,alerted=0,last_error='',last_ok=?,last_try=?,next_try=? WHERE project=?",(now,now,now+(1 if behind else s['poll']),project_id))
+  wait=min(s['poll'],STAGE_POLL) if _gl_stage_row(c,project_id) else 1 if behind else s['poll']   # 1.86.0: a staged commit waits for its checks
+  c.execute("UPDATE git_links SET fails=0,alerted=0,last_error='',last_ok=?,last_try=?,next_try=? WHERE project=?",(now,now,now+wait,project_id))
  if row['alerted']: _gl_alert(project_id,f'Git link working again: {_gl_where(row)}','The hub reached the repository again and the link is in step.')
 def _gl_failed(project_id,e,now):
  kind=getattr(e,'kind','other')
@@ -569,7 +825,7 @@ def git_links_tick(now=None,project_id=''):
 def _gl_prune(now):
  with connect() as c:
   c.execute('DELETE FROM git_links WHERE project NOT IN (SELECT id FROM projects)')
-  for t in ('git_link_files','git_link_revs','git_ci','git_ci_holds','git_conflicts','git_proposals','git_push_offers'):
+  for t in ('git_link_files','git_link_revs','git_ci','git_ci_holds','git_conflicts','git_proposals','git_push_offers','git_stages','git_link_signing'):
    c.execute(f'DELETE FROM {t} WHERE project NOT IN (SELECT project FROM git_links)')
   c.execute('DELETE FROM git_proposal_files WHERE proposal NOT IN (SELECT id FROM git_proposals)')
   c.execute('DELETE FROM git_link_revs WHERE rowid IN (SELECT rowid FROM (SELECT rowid,row_number() OVER (PARTITION BY project ORDER BY revision DESC) AS n FROM git_link_revs) WHERE n>?)',(REVS_KEPT,))
@@ -994,7 +1250,7 @@ def _gl_view(c,row,full=False):
   settled=c.execute("SELECT count(*) FROM git_conflicts WHERE project=? AND keep<>''",(row['project'],)).fetchone()[0],   # settled, waiting for their side to cross
   open_requests=c.execute("SELECT count(*) FROM git_proposals WHERE project=? AND state='open'",(row['project'],)).fetchone()[0],
   ci_gate=s['ci_gate'],waiting_for_checks=c.execute('SELECT count(*) FROM git_ci_holds WHERE project=?',(row['project'],)).fetchone()[0],
-  push=s['push'],offer=_gl_offer_view(c,row,s),readme=_gl_readme(c,row['project']))
+  push=s['push'],offer=_gl_offer_view(c,row,s),readme=_gl_readme(c,row['project']),stage=_gl_stage_view(c,row),signing=_gl_signing_view(c,row,s,full))
  if full:
   out['settings']=s; out['mode']='multi' if _multi_user(c) else 'single'
   out['skipped']=json.loads(row['skipped'] or '[]')
@@ -1003,6 +1259,34 @@ def _gl_view(c,row,full=False):
   out['requests']=[_gl_proposal_view(c,r) for r in c.execute('SELECT * FROM git_proposals WHERE project=? ORDER BY created DESC LIMIT 30',(row['project'],))]
   out['commits']=[dict(revision=r['revision'],commit=r['sha'][:12],at=r['at']) for r in c.execute('SELECT * FROM git_link_revs WHERE project=? ORDER BY revision DESC LIMIT 20',(row['project'],))]
   out['checks']=[dict(commit=r['sha'][:12],state=r['state'],detail=r['detail'],checked=r['checked']) for r in c.execute('SELECT * FROM git_ci WHERE project=? ORDER BY checked DESC LIMIT 20',(row['project'],))]
+ return out
+def _gl_stage_view(c,row):
+ """Branch mode (1.86.0): the staged commit waiting for its checks (None when nothing is staged). state pending or waiting (checks
+ running or not reported yet), failed, no_checks, blocked (the forge refused the merge), closed (someone closed its pull request) or stale
+ (staged again at the next look)."""
+ st=_gl_stage_row(c,row['project'])
+ if not st: return None
+ return dict(branch=st['branch'],commit=st['sha'][:12],revision=st['revision'],state=st['state'],detail=st['detail'] or None,since=st['since'],
+  checked=st['checked'] or None,request=st['url'] or None)
+def _gl_signing_view(c,row,s,full=False):
+ """Signing (1.86.0): whether it is on, where the key comes from, and what GitHub made of the newest signed commit. The full view adds the
+ public key to add to GitHub as a Signing key, and its fingerprint (never the private key)."""
+ sg=c.execute('SELECT * FROM git_link_signing WHERE project=?',(row['project'],)).fetchone()
+ saved=bool(sg and sg['key'])
+ out=dict(on=bool(s['sign']),source='file' if s['signing_key_file'] else 'saved' if saved else None,
+  last=dict(verified=sg['verified']=='valid',reason=sg['verified'],commit=(sg['commit_sha'] or '')[:12],at=sg['checked']) if sg and sg['checked'] else None)
+ if not full: return out
+ if s['signing_key_file']:
+  try:
+   with open(s['signing_key_file'],'rb') as f: k=load_key(f.read(SIGN_FILE_MAX+1)[:SIGN_FILE_MAX])
+   out.update(public=k.public,fingerprint=k.fingerprint,problem=None)
+  except OSError as e: out.update(public=None,fingerprint=None,problem=f'The file cannot be read ({e.__class__.__name__})')
+  except ValueError as e: out.update(public=None,fingerprint=None,problem=str(e))
+ elif saved:
+  ok=sealed_ok(sg['key'],'git-signing-key:'+row['project'])
+  out.update(public=sg['public'],fingerprint=sg['fingerprint'],problem=None if ok else "The saved key can no longer be opened (the hub's web token changed): add it again")
+ else: out.update(public=None,fingerprint=None,problem='No key yet: paste one, or give a key file' if s['sign'] else None)
+ out['saved_key']=saved
  return out
 def _gl_choices(c):
  """What a rule may name: this hub's keys (never their secrets), computers and agents seen, and on a hub for more than one person its people
@@ -1033,7 +1317,8 @@ def git_link_get(project_id: str):
   if row: out['linked']=True
   out['choices']=_gl_choices(c)
  return out
-def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',token: str | None=None,api: str='',folder: str='',settings: dict | None=None,allow_local: bool | None=None):
+def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',token: str | None=None,api: str='',folder: str='',settings: dict | None=None,allow_local: bool | None=None,
+                 signing_key: str | None=None):
  """Admin (portal), fresh sign-in only: link a project to a GitHub or GitLab branch, or change its link. provider github or gitlab; repo
  owner/name (GitHub) or the project's path or id (GitLab); branch an existing branch with at least one commit; token a fine-grained GitHub token
  (Contents and Pull requests read and write, Commit statuses and Checks read, and Workflows read and write when the project holds
@@ -1051,13 +1336,27 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
  with ci_gate), push_by (1.81.0, with push offer: version, the default, asks once for each version of the project, when its newest revision
  passed, and lets revisions that keep the version Git has wait for the next one; revision asks for each revision that passes) and
  version_file (where the version is read: '' looks in VERSION, version.txt, package.json, pyproject.toml, Cargo.toml, setup.cfg, setup.py,
- then a VERSION or __version__ line in the top folder's .py files; a project with none is offered by revision). Changing the repository, branch or folder starts over: the next look compares both sides file by file."""
+ then a VERSION or __version__ line in the top folder's .py files; a project with none is offered by revision), stage_branch and stage_merge
+ (1.86.0, branch mode: '' sends straight to the linked branch; a branch name such as hub/next puts the hub's changes there first, as one
+ commit on top of the linked branch, and merges them once their checks pass: fast_forward moves the linked branch to that commit, request
+ merges a pull request with merge_method; GitLab needs request; with no checks reported within ci_grace minutes nothing merges and the owner
+ hears), sign (1.86.0, GitHub only: sign the hub's commits with an SSH key, so GitHub shows them Verified once its public key is added to
+ the account as a Signing key) and signing_key_file (where that key is read on the hub's computer, such as a Docker secret; '' uses the key
+ saved on the link). signing_key: paste a private SSH key with no passphrase (ed25519, RSA or ECDSA) to save it sealed on the link
+ ('git-signing-key:<project>', never shown again; the answer shows its public key), or '' to delete the saved key. Changing the repository,
+ branch or folder starts over: the next look compares both sides file by file."""
  now=time.time()
  if not isinstance(project_id,str): raise ValueError('project_id is text')
  for name,v in (('provider',provider),('repo',repo),('branch',branch),('api',api),('folder',folder)):
   if not isinstance(v,str): raise ValueError(f'{name} is text')
  if token is not None and (not isinstance(token,str) or not 8<=len(token.strip())<=500 or any(ch.isspace() for ch in token.strip())): raise ValueError('token: paste the whole token, with no spaces')
  if allow_local is not None and not isinstance(allow_local,bool): raise ValueError('allow_local must be true or false')
+ signer=None
+ if signing_key is not None:
+  if not isinstance(signing_key,str): raise ValueError('signing_key is text: the private key file as it is, or empty to delete the saved key')
+  if signing_key.strip():
+   try: signer=load_key(signing_key)
+   except ValueError as e: raise ValueError(f'signing_key: {e}') from None
  with connect() as c:
   project(c,project_id); old=_gl_row(c,project_id)
   new=dict(provider=provider or (old['provider'] if old else ''),repo=(repo or (old['repo'] if old else '')).strip().strip('/'),branch=(branch or (old['branch'] if old else '')).strip(),
@@ -1071,6 +1370,20 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
    except ValueError: raise ValueError('folder: a folder of the repository, such as services/api') from None
    if _gl_private(new['folder']): raise ValueError('folder: that folder never crosses (a private folder)')
   merged=_gl_clean_settings(c,settings,json.loads(old['settings']) if old else {})
+  eff=dict(GL_DEFAULTS,**merged)
+  if eff['stage_branch'] and eff['stage_branch']==new['branch']: raise ValueError('settings: stage_branch is another branch than the linked one, such as hub/next')
+  if new['provider']=='gitlab' and eff['sign']: raise ValueError("settings: sign works with GitHub links (GitLab's API takes no commit signature)")
+  if new['provider']=='gitlab' and eff['stage_branch'] and eff['stage_merge']!='request':
+   raise ValueError("settings: on GitLab, branch mode merges through a merge request: set stage_merge to request (GitLab's API cannot move a branch)")
+  has_saved=bool(c.execute("SELECT 1 FROM git_link_signing WHERE project=? AND key<>''",(project_id,)).fetchone())
+ if eff['sign']:
+  if eff['signing_key_file']:
+   try:
+    with open(eff['signing_key_file'],'rb') as f: load_key(f.read(SIGN_FILE_MAX+1)[:SIGN_FILE_MAX])
+   except OSError as e: raise ValueError(f"settings: signing_key_file cannot be read on the hub's computer ({e.__class__.__name__}): check the path, and that the hub may read it") from None
+   except ValueError as e: raise ValueError(f'settings: signing_key_file: {e}') from None
+  elif not (signer or (has_saved and signing_key is None)):
+   raise ValueError('settings: sign needs a key: paste one (signing_key) or give signing_key_file')
  api_url=api_address(new['provider'],new['api'],new['allow_local'])   # refuses this computer, link-local and (unless allowed) private addresses
  secret=token.strip() if token is not None else None
  if old is None and not secret: raise ValueError('token: a new link needs the token it uses')
@@ -1093,20 +1406,27 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
    c.execute('UPDATE git_links SET provider=?,api=?,repo=?,branch=?,folder=?,token=?,settings=?,allow_local=?,web=?,fails=0,alerted=0,last_error=\'\',next_try=0 WHERE project=?',
              (new['provider'],new['api'],new['repo'],new['branch'],new['folder'],sealed_token,json.dumps(merged),int(new['allow_local']),web,project_id))
    if where_changed:   # another place in Git: compare both sides again from scratch
-    for t in ('git_link_files','git_link_revs','git_conflicts','git_push_offers'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
+    for t in ('git_link_files','git_link_revs','git_conflicts','git_push_offers','git_stages'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
     c.execute("UPDATE git_links SET synced_sha=NULL,synced_rev=0,reconcile=1,skipped='[]',state='on',why='' WHERE project=?",(project_id,))
+   c.execute("UPDATE git_stages SET state='pending',checked=0 WHERE project=? AND state='blocked'",(project_id,))   # the owner may have fixed what refused the merge
+  if signer:
+   c.execute("INSERT INTO git_link_signing(project,key,public,fingerprint,added) VALUES(?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET key=excluded.key,"
+             "public=excluded.public,fingerprint=excluded.fingerprint,added=excluded.added,verified='',commit_sha='',checked=NULL,alerted=''",
+             (project_id,seal(signing_key.strip().replace('\r\n','\n')+'\n','git-signing-key:'+project_id),signer.public,signer.fingerprint,now))
+  elif signing_key is not None:
+   c.execute("UPDATE git_link_signing SET key='',public='',fingerprint='',added=NULL WHERE project=?",(project_id,))
  GL_WAKE.set()
  return git_link_get(project_id)
 def git_link_remove(project_id: str):
- """Admin (portal): unlink a project from Git. Nothing changes in Git or in the hub's files; open pull requests stay open at the forge, and
- deploys that waited only for checks go now. The sealed token is deleted."""
+ """Admin (portal): unlink a project from Git. Nothing changes in Git or in the hub's files; open pull requests (and a staging branch) stay at
+ the forge, and deploys that waited only for checks go now. The sealed token and signing key are deleted."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if not _gl_row(c,project_id): raise ValueError('This project is not linked to Git')
   for h in c.execute('SELECT task,owner FROM git_ci_holds WHERE project=?',(project_id,)).fetchall():
    if not h['owner']: _gl_release(c,h['task'])
   c.execute('DELETE FROM git_links WHERE project=?',(project_id,))
-  for t in ('git_link_files','git_link_revs','git_ci','git_ci_holds','git_conflicts','git_push_offers'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
+  for t in ('git_link_files','git_link_revs','git_ci','git_ci_holds','git_conflicts','git_push_offers','git_stages','git_link_signing'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
   c.execute("DELETE FROM git_proposal_files WHERE proposal IN (SELECT id FROM git_proposals WHERE project=?)",(project_id,))
   c.execute('DELETE FROM git_proposals WHERE project=?',(project_id,))
  return dict(removed=True,project=project_id)
@@ -1150,7 +1470,9 @@ def git_link_status(project_id: str,session: str='',auth: str=''):
  changes with git_propose as a pull request, which reaches the hub only once merged; block, no saves from here), with why.
  Also whether deploys wait for the checks on their commit (ci_gate), files in conflict, and your own recent pull requests. push offer: your
  saves reach Git only once a revision passed and the owner approved sending it (offer says where that stands). readme (hub 1.84.0): the README
- refresh that holds the push after a version rise, until the README is saved (None when nothing holds it)."""
+ refresh that holds the push after a version rise, until the README is saved (None when nothing holds it). stage_branch and stage (hub
+ 1.86.0, branch mode): the hub's changes wait on that branch until their checks pass, then merge into the linked branch; stage says where the
+ staged commit stands. signed: the hub signs its commits."""
  with connect() as c:
   project(c,project_id); row=_gl_row(c,project_id)
   if not row: return dict(linked=False,project=project_id)
@@ -1159,4 +1481,5 @@ def git_link_status(project_id: str,session: str='',auth: str=''):
   mine=[_gl_proposal_view(c,r) for r in c.execute('SELECT * FROM git_proposals WHERE project=? AND key=? ORDER BY created DESC LIMIT 10',(project_id,auth or ''))]
  return dict(linked=True,project=project_id,provider=row['provider'],repo=row['repo'],branch=row['branch'],folder=row['folder'],web=row['web'],
   state=row['state'],why=row['why'] or None,synced_revision=v['synced_revision'],latest_revision=v['latest_revision'],behind=v['behind'],
-  may=action,may_why=why,ci_gate=s['ci_gate'],ci_to_merge=s['ci_to_merge'],conflicts=v['conflicts'],my_requests=mine,push=s['push'],offer=v['offer'],readme=v['readme'])
+  may=action,may_why=why,ci_gate=s['ci_gate'],ci_to_merge=s['ci_to_merge'],conflicts=v['conflicts'],my_requests=mine,push=s['push'],offer=v['offer'],readme=v['readme'],
+  stage_branch=s['stage_branch'] or None,stage=v['stage'],signed=v['signing']['on'])

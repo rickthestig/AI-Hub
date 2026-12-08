@@ -192,10 +192,16 @@ OPS.update(git_link_status=store.git_link_status,git_propose=store.git_propose) 
 # tasks. Agents' last results (agent_status results) and the owner's reply to one (agent_reply: a quick task back to that key).
 ADMIN.update({f.__name__:f for f in (store.board_settings,store.board_settings_set,store.board_agent_set,store.board_agent_remove,store.board_usage_set,
  store.board_task_add,store.board_list,store.board_task_get,store.board_task_set,store.board_task_fix,store.board_task_remove,store.board_controller_test,
- store.board_run_now,store.board_agents,store.agent_results_list,store.agent_reply,store.board_agent_order,store.board_task_reply)})   # 1.79.0: board_agent_order; 1.81.0: board_task_reply
-UNAUDITED+=('board_settings','board_list','board_task_get','board_agents','agent_results_list')
-DEVICE.update(board_add=store.board_add,board_list=store.board_list,board_task_get=store.board_task_get,usage_left_report=store.usage_left_report,
+ store.board_run_now,store.board_agents,store.agent_results_list,store.agent_reply,store.board_agent_order,store.board_task_reply,store.board_completed)})   # 1.79.0: board_agent_order; 1.81.0: board_task_reply; 1.89.0: board_completed
+UNAUDITED+=('board_settings','board_list','board_task_get','board_agents','agent_results_list','board_completed')
+DEVICE.update(board_add=store.board_add,board_list=store.board_list,board_completed=store.board_completed,board_task_get=store.board_task_get,usage_left_report=store.usage_left_report,
  usage_limit_hit=store.usage_limit_hit)   # device_id: the calling key; 1.81.0: usage_limit_hit
+# 1.87.0: the tools board work needs, approved per project (hubstore/board_tools.py). Approving is the approvals inbox's (approval_approve, kind
+# tools); the portal edits a waiting list and takes a tool off a project. Any key that may read a project reads its list (the AI Hub client
+# gives Claude Code the approved ones in a board task's folder).
+ADMIN.update(board_tools_edit=store.board_tools_edit,project_tools_remove=store.project_tools_remove,project_tools_get=store.project_tools_get)
+UNAUDITED+=('project_tools_get',)
+DEVICE.update(project_tools_get=store.project_tools_get)
 # 1.64.0: what agents and models each computer has (hubstore/agent_catalog.py): the client reports them; the board picks its leader and workers from them.
 DEVICE.update(agent_models_report=store.agent_models_report)
 # 1.65.0: admin API keys (hubstore/admin_api.py; the scripts' side and the metrics endpoint are hubweb/admin_api_web.py): Settings, Security, Admin API.
@@ -238,3 +244,10 @@ UNAUDITED+=('memory_check_settings','memory_check_log')
 # it, refresh now, let the push go without waiting, and answer a refresh that asks for a rebuild. Reading is not written to the older portal log.
 ADMIN.update({f.__name__:f for f in (store.readme_refresh_get,store.readme_refresh_set,store.readme_refresh_now,store.readme_refresh_release,store.readme_refresh_rewrite)})
 UNAUDITED+=('readme_refresh_get',)
+# 1.90.0: the dependency tracker (hubstore/deps.py, docs/dependencies.md): a project's Settings tab, Dependencies. Owners keep the list (by hand,
+# from the project's files, or a scan on the board), choose when it is checked (after a save, on a schedule, both or by hand) and mute an issue.
+# Any key that may read a project reads its list (project_deps_get, also an MCP tool). Reading is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.deps_get,store.deps_set,store.deps_entry_set,store.deps_entry_remove,store.deps_mute,store.deps_read_files,
+ store.deps_find,store.deps_check_now,store.project_deps_get)})
+UNAUDITED+=('deps_get','project_deps_get')
+DEVICE.update(project_deps_get=store.project_deps_get)

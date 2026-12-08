@@ -39,6 +39,22 @@ class ReadmeVersionTests(unittest.TestCase):
   self.assertEqual(rr._verdict('Done.\n**README: rewrite needed - the layout predates the board and Git link.**'),('rewrite','the layout predates the board and Git link'))
   self.assertEqual(rr._verdict('README: rewritten'),('refreshed',''))
   self.assertEqual(rr._verdict('No verdict line at all'),('refreshed',''))
+  self.assertEqual(rr._verdict('README: full run needed - the board is a new main area'),('rewrite','the board is a new main area'))
+  self.assertEqual(rr._verdict('README: full README run needed: new layout'),('rewrite','new layout'))
+  self.assertEqual(rr._verdict('README: full run done'),('refreshed',''))
+ def test_the_commit_message_block(self):
+  ans=('Refreshed.\nBEGIN COMMIT MESSAGE\n```\nRelease 1.87.0: add release notes and full README runs to the refresh, so pushes describe themselves '
+   'better than before\n\n- The refresh writes the commit message\nCo-authored-by: Someone <a@b.c>\nSigned-off-by: x\nHub-Revision: 4\n\n\n\n- Release notes\n```\n'
+   'END COMMIT MESSAGE\nREADME: refreshed')
+  m=rr._commit_message(ans); subject,_,body=m.partition('\n\n')
+  self.assertLessEqual(len(subject),rr.SUBJECT_MAX); self.assertTrue(subject.startswith('Release 1.87.0: add release notes'))
+  self.assertFalse(subject.endswith(' '))
+  self.assertEqual(body,'- The refresh writes the commit message\n\n- Release notes')
+  for bad in ('Co-authored','Signed-off','Hub-Revision','```'): self.assertNotIn(bad,m)
+  self.assertEqual(rr._commit_message('no block here'),'')
+  self.assertEqual(rr._commit_message('BEGIN COMMIT MESSAGE\nAdd a key\n\napi_key = "sk-live-9f8e7d6c5b4a39281706f5e4d3c2b1a0"\nEND COMMIT MESSAGE'),'')  # aihub:allow-secret (made-up test value)
+  two='BEGIN COMMIT MESSAGE\nFirst try\nEND COMMIT MESSAGE\n**BEGIN COMMIT MESSAGE**\nAdd the board\n**END COMMIT MESSAGE**'
+  self.assertEqual(rr._commit_message(two),'Add the board')
 
 class ReadmeRefreshTests(unittest.TestCase):
  """A project the owner turned it on for, with no Git link."""
@@ -60,13 +76,20 @@ class ReadmeRefreshTests(unittest.TestCase):
   got=tasks(self.p); self.assertEqual(len(got),1); t=got[0]
   self.assertEqual((t['title'],t['kind'],t['size'],t['status']),('Refresh the README for 1.5.0','task','small','todo'))
   for part in ('it was last brought up to date for 1.4.0',f'since_revision={r0}',f'up to {r}','README files to keep current: README.md',
-               'cross agent, cross computer','pause: wait for their saves','lock_files','"README: refreshed"','README: rewrite needed'):
+               'cross agent, cross computer','pause: wait for their saves','lock_files','"README: refreshed"','README: full run needed',
+               'minor edits','docs/releases/1.5.0.md','BEGIN COMMIT MESSAGE','No co-author'):
    self.assertIn(part,t['detail'])
   self.assertEqual(store.board_task_get('web',t['id'])['created_by_label'],'README refresh')
   g=store.readme_refresh_get(self.p); self.assertEqual([(x['state'],x['to_version']) for x in g['runs']],[('refreshing','1.5.0')])
   self.assertTrue(g['holds_push'])
-  finish(t['id'],'Added the new sections.\nREADME: refreshed'); rr.readme_refresh_tick()
+  finish(t['id'],'Added the new sections.\nBEGIN COMMIT MESSAGE\nRelease 1.5.0: add the new sections\n\nWhy: a test\nEND COMMIT MESSAGE\nREADME: refreshed')
+  rr.readme_refresh_tick()
   g=store.readme_refresh_get(self.p); self.assertEqual(g['runs'][0]['state'],'done'); self.assertFalse(g['holds_push'])
+  self.assertEqual(g['runs'][0]['commit_subject'],'Release 1.5.0: add the new sections'); self.assertFalse(g['runs'][0]['full'])
+  with store.connect() as c:
+   self.assertEqual(rr.commit_message_for(c,self.p,r,r),'Release 1.5.0: add the new sections\n\nWhy: a test')
+   self.assertEqual(rr.commit_message_for(c,self.p,r+1,r+5),''); self.assertTrue(rr.message_waits(c,self.p,r-1)); self.assertFalse(rr.message_waits(c,self.p,r))
+   self.assertEqual(rr.version_at(c,self.p,r),'1.5.0')
   self.assertEqual(g['refreshed_version'],'1.5.0')
   save(self.p,{'server.py':pyver('1.6.0')}); rr.readme_refresh_tick()
   t2=tasks(self.p)[-1]; self.assertIn(f"since_revision={g['refreshed_revision']}",t2['detail']); self.assertIn('last brought up to date for 1.5.0',t2['detail'])
@@ -80,16 +103,17 @@ class ReadmeRefreshTests(unittest.TestCase):
   finish(t['id'],'Refreshed.\nREADME: rewrite needed - the README predates the board, Git link and multi-user hub.'); rr.readme_refresh_tick()
   g=store.readme_refresh_get(self.p); run=g['runs'][0]
   self.assertEqual((run['state'],run['why']),('rewriting','the README predates the board, Git link and multi-user hub')); self.assertTrue(g['holds_push'])
-  r2=tasks(self.p)[-1]; self.assertEqual((r2['title'],r2['size']),('Rebuild the README for 1.5.0','big'))
-  self.assertIn('the README predates the board',r2['detail']); self.assertIn('"README: rewritten"',r2['detail'])
-  finish(r2['id'],'Rebuilt it.\nREADME: rewritten'); rr.readme_refresh_tick()
+  r2=tasks(self.p)[-1]; self.assertEqual((r2['title'],r2['size']),('Full README run for 1.5.0','big'))
+  for part in ('the README predates the board','"README: full run done"','fullest, best-made version','animated','made-up sample data','upload_part',
+               'docs/releases/1.5.0.md','BEGIN COMMIT MESSAGE'): self.assertIn(part,r2['detail'])
+  finish(r2['id'],'Rebuilt it.\nREADME: full run done'); rr.readme_refresh_tick()
   g=store.readme_refresh_get(self.p); self.assertEqual(g['runs'][0]['state'],'done'); self.assertFalse(g['holds_push'])
  def test_rewrite_ask_waits_for_the_owner(self):
   self.on(rewrite='ask'); save(self.p,{'server.py':pyver('1.5.0')}); rr.readme_refresh_tick(); t=tasks(self.p)[0]
   alerts=[]
   with unittest.mock.patch.object(rr,'notify_event',lambda e,title,body='',**k: alerts.append(title)):
    finish(t['id'],'README: rewrite needed - out of date'); rr.readme_refresh_tick()
-  self.assertEqual(alerts,[f"README of {store.get_project(self.p,history=False)['name']} needs a rebuild?"])
+  self.assertEqual(alerts,[f"README of {store.get_project(self.p,history=False)['name']} needs a full run?"])
   run=runs(self.p)[0]; self.assertEqual(run['state'],'asking'); self.assertTrue(store.readme_refresh_get(self.p)['holds_push'])
   with self.assertRaisesRegex(ValueError,'not waiting'): store.readme_refresh_rewrite(self.p,'rr_nope')
   g=store.readme_refresh_rewrite(self.p,run['id'],rebuild=False); self.assertEqual(g['runs'][0]['state'],'done'); self.assertFalse(g['holds_push'])
@@ -121,13 +145,30 @@ class ReadmeRefreshTests(unittest.TestCase):
    rr.readme_refresh_tick(now=time.time()+rr.WAIT_ALERT+5); rr.readme_refresh_tick(now=time.time()+rr.WAIT_ALERT*2)
   self.assertEqual(len(alerts),1); self.assertIn('waits for an agent',alerts[0])
  def test_settings_are_checked_and_a_named_version_file_is_used(self):
-  for bad,msg in ((dict(trigger='weekly'),'trigger'),(dict(rewrite='never'),'rewrite'),(dict(readmes=[]),'readmes'),(dict(readmes=['../x']),'Invalid'),
+  for bad,msg in ((dict(trigger='weekly'),'trigger'),(dict(rewrite='sometimes'),'rewrite'),(dict(full_next='yes'),'full_next'),
+                  (dict(commit_message=None),'commit_message'),(dict(release_notes='docs/{version}/{version}.md'),'release_notes'),
+                  (dict(release_notes='notes/{name}.md'),'release_notes'),(dict(release_notes='../x/{version}.md'),'Invalid'),(dict(readmes=[]),'readmes'),(dict(readmes=['../x']),'Invalid'),
                   (dict(on='yes'),'on is'),(dict(hold_push=1),'hold_push'),(dict(guidance='x'*2000),'guidance'),(dict(colour='red'),'unknown')):
    with self.assertRaisesRegex(ValueError,msg): store.readme_refresh_set(self.p,bad)
   save(self.p,{'app/VERSION':'2.0.0\n'})
   g=self.on(version_file='app/VERSION',readmes=['README.md','docs/README.md']); self.assertEqual((g['version_file'],g['version']),('app/VERSION','2.0.0'))
   save(self.p,{'server.py':pyver('9.0.0')}); rr.readme_refresh_tick(); self.assertEqual(tasks(self.p),[])
   save(self.p,{'app/VERSION':'2.1.0\n'}); rr.readme_refresh_tick(); self.assertIn('README.md, docs/README.md',tasks(self.p)[0]['detail'])
+ def test_never_full_run_the_box_and_full_run_now(self):
+  self.on(rewrite='never',release_notes=''); save(self.p,{'server.py':pyver('1.5.0')}); rr.readme_refresh_tick(); t=tasks(self.p)[0]
+  self.assertNotIn('full run needed',t['detail']); self.assertIn('do not ask for one',t['detail']); self.assertNotIn('Release notes:',t['detail'])
+  finish(t['id'],'README: full run needed - big change'); rr.readme_refresh_tick()
+  self.assertEqual(runs(self.p)[0]['state'],'done'); self.assertEqual(len(tasks(self.p)),1)   # never: no full run unless asked
+  g=self.on(full_next=True); self.assertTrue(g['settings']['full_next'])
+  save(self.p,{'server.py':pyver('1.6.0')}); rr.readme_refresh_tick(); t=tasks(self.p)[-1]
+  self.assertEqual((t['title'],t['size']),('Full README run for 1.6.0','big')); self.assertIn('the owner asked for one',t['detail'])
+  g=store.readme_refresh_get(self.p); self.assertFalse(g['settings']['full_next']); self.assertTrue(g['runs'][0]['full']); self.assertEqual(g['runs'][0]['state'],'rewriting')
+  finish(t['id'],'BEGIN COMMIT MESSAGE\nRelease 1.6.0: rebuild the README\nEND COMMIT MESSAGE\nREADME: full run done'); rr.readme_refresh_tick()
+  g=store.readme_refresh_get(self.p); self.assertEqual((g['runs'][0]['state'],g['runs'][0]['commit_subject']),('done','Release 1.6.0: rebuild the README'))
+  g=store.readme_refresh_now(self.p,full=True); self.assertEqual(g['runs'][0]['state'],'rewriting'); self.assertEqual(tasks(self.p)[-1]['size'],'big')
+  self.on(commit_message=False); finish(tasks(self.p)[-1]['id'],'BEGIN COMMIT MESSAGE\nAnother\nEND COMMIT MESSAGE\nREADME: full run done'); rr.readme_refresh_tick()
+  g=store.readme_refresh_get(self.p); self.assertIsNone(g['runs'][0]['commit_subject'])
+  with store.connect() as c: self.assertEqual(rr.commit_message_for(c,self.p,0,10**6),'')
  def test_the_operations_are_wired(self):
   for op in ('readme_refresh_get','readme_refresh_set','readme_refresh_now','readme_refresh_release','readme_refresh_rewrite'): self.assertIn(op,operations.ADMIN)
   self.assertIn('readme_refresh_get',operations.UNAUDITED)
@@ -184,6 +225,28 @@ class ReadmeEachSaveTests(ReadmeBase):
   self.own_save({'README.md':'# App 1.1\n'}); self.tick(); self.assertEqual(len(self.forge.log()),self.n)
   finish(t['id'],'README: refreshed'); rr.readme_refresh_tick(); self.tick()
   self.assertEqual(self.forge.files()['server.py'],pyver('1.1.0')); self.assertEqual(self.forge.files()['README.md'],'# App 1.1\n')
+ def test_the_refresh_writes_the_commit_message_and_the_held_revisions_go_as_one_commit(self):
+  self.own_save({'server.py':pyver('1.1.0')},'Hub 1.1.0: add the board (part 1 of 2)'); self.tick()
+  self.own_save({'board.py':'x\n'},'Hub 1.1.0: add the board (part 2 of 2)')
+  rr.readme_refresh_tick(); t=tasks(self.p)[0]
+  self.own_save({'README.md':'# App 1.1\n','docs/releases/1.1.0.md':'Adds the board.\n'},'README for 1.1.0'); self.tick(); self.assertEqual(len(self.forge.log()),self.n)
+  finish(t['id'],'Done.\nBEGIN COMMIT MESSAGE\nRelease 1.1.0: add the agent board\n\n- A board where agents take tasks\nCo-authored-by: A Bot <bot@example.com>\n'
+   'END COMMIT MESSAGE\nREADME: refreshed')
+  rr.readme_refresh_tick(); self.tick()
+  log=self.forge.log(); self.assertEqual(len(log),self.n+1); m=log[0]['message']
+  self.assertTrue(m.startswith('Release 1.1.0: add the agent board\n\n- A board where agents take tasks\n\nHub revisions '),m)
+  self.assertIn('README for 1.1.0',m); self.assertNotIn('co-authored',m.lower()); self.assertIn(f'Hub-Revision: {rev(self.p)}',m)
+  self.assertEqual(self.forge.files()['docs/releases/1.1.0.md'],'Adds the board.\n')
+  self.own_save({'b.txt':'y\n'},'Small fix'); self.tick(); self.assertEqual(self.forge.log()[0]['message'].split('\n')[0],'Small fix')   # used once
+ def test_without_a_written_message_the_fallback_names_the_version_and_the_change(self):
+  store.readme_refresh_set(self.p,dict(hold_push=False))
+  with unittest.mock.patch.object(git_link,'SQUASH_OVER',1):
+   self.own_save({'server.py':pyver('1.1.0')},'Hub 1.1.0: a much better search across every project and its files (part 1 of 2)')
+   self.own_save({'s.py':'x\n'},'Hub 1.1.0: a much better search across every project and its files (part 2 of 2)')
+   self.own_save({'t.py':'x\n'},'fix'); self.tick()
+  m=self.forge.log()[0]['message']; subject=m.split('\n')[0]
+  self.assertTrue(subject.startswith('Version 1.1.0: Hub 1.1.0: a much better search'),subject); self.assertTrue(subject.endswith('(+1 more)'),subject)
+  self.assertLessEqual(len(subject),72); self.assertNotIn('part 1',subject)
  def test_send_without_waiting(self):
   self.own_save({'server.py':pyver('1.1.0')}); self.tick(); self.assertEqual(len(self.forge.log()),self.n)
   store.readme_refresh_release(self.p); self.tick(); self.assertEqual(self.forge.files()['server.py'],pyver('1.1.0'))
