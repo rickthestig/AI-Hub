@@ -21,7 +21,7 @@ class MemoryTidyTests(unittest.TestCase):
  def setUp(self):
   store.memory_settings(90); self.p=store.create_project('Tidy '+tag())['id']; self.t=tag()
  def test_a_new_memory_is_not_on_the_queue(self):
-  store.memory_save(self.p,'fresh-'+self.t,'The deploy runs from the home server on Fridays '+self.t)
+  store.memory_save(self.p,'fresh-'+self.t,'The deploy runs from eg-server on Fridays '+self.t)
   self.assertIsNone(_item(_queue(),'fresh-'+self.t,self.p))
  def test_old_and_never_found_memories_are_listed_with_why(self):
   store.memory_save(self.p,'old-'+self.t,'Use the blue staging bucket for uploads '+self.t); _age(self.p,'old-'+self.t,200)

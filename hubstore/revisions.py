@@ -1,5 +1,5 @@
 """Checkpoints (new revisions), diffs, restore, pruning, project archive and delete."""
-import base64, hashlib, json, time
+import base64, hashlib, json, sqlite3, time
 from hubstore.blobs import _b64_size, _check_hash, _drop_blobs, _sizes, _unreferenced
 from hubstore.db import connect
 from hubstore.deploys import _forget
@@ -56,7 +56,7 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
   absent=[path for path,h in hashes.items() if h not in sizes]
   if absent: raise ValueError('Blobs not uploaded yet: '+', '.join(sorted(absent)[:20]))
   total+=sum(sizes[h] for h in set(hashes.values()))
-  if not unlimited and total>MAX_CHECKPOINT: raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
+  if not unlimited and (any(sizes[h]>MAX_FILE for h in set(hashes.values())) or total>MAX_CHECKPOINT): raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
   for path,h in hashes.items():
    if path not in others or h==manifest.get(path): manifest[path]=h
    elif h!=base.get(path): conflicts.append(_conflict(path,'changed by others since your base, and a file sent by hash (binary or stored in parts) is not merged',base,manifest))
@@ -186,18 +186,57 @@ def _file_diff(c,path,old,new,a,b,context):
  lines=unified_lines(sides[0].splitlines(),sides[1].splitlines(),f'{path} (revision {a})',f'{path} (revision {b})',n=max(0,min(int(context),20)),lineterm='')
  text='\n'.join(lines); out['truncated']=len(text)>MAX_DIFF_TEXT; out['diff']=text[:MAX_DIFF_TEXT]
  return out
-def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',session: str='',auth: str=''):
+def _restore_pick(paths):
+ """The files a per-file restore names (1.68.0): None for a whole-revision restore, else the sorted, de-duplicated clean paths."""
+ if paths is None: return None
+ if not isinstance(paths,list) or not paths or len(paths)>MAX_FILES: raise ValueError(f'paths must list 1 to {MAX_FILES} files')
+ return sorted({clean_path(x) for x in paths})
+def _restore_plan(old,new,picked):
+ """A per-file restore's new manifest (the latest one, with each picked file as it was in the old revision, or gone when that revision did not
+ have it) and the picked files that actually change. A path that is in neither revision is refused."""
+ missing=[x for x in picked if x not in old and x not in new]
+ if missing: raise ValueError(_cut('Not in either revision: '+', '.join(missing[:3])+(f' and {len(missing)-3} more' if len(missing)>3 else ''),400))
+ out=dict(new); changed=[]
+ for x in picked:
+  if old.get(x)==new.get(x): continue
+  changed.append(x)
+  if x in old: out[x]=old[x]
+  else: out.pop(x,None)
+ return out,changed
+def _restore_what(revision,paths):
+ """What a restore tries, for the removal guard's ask and its refusal: the whole revision, or the files it brings back."""
+ if paths is None: return f'restore revision {revision}'
+ if len(paths)==1: return f'restore {paths[0]} from revision {revision}'
+ return f"restore {len(paths)} files ({', '.join(paths[:3])}{' and more' if len(paths)>3 else ''}) from revision {revision}"
+def restore_revision(project_id: str,revision: int,base_revision: int,summary: str='',model: str='',device: str='',session: str='',auth: str='',paths: list[str] | None=None):
  """Bring back the files of an earlier revision by saving them as a NEW checkpoint on top of the latest one. Nothing is deleted: the revisions in between
  stay in the history, so a restore can itself be undone. base_revision must be the current revision (get it first); a stale one is rejected as a conflict.
+ paths: restore only these files from that revision (the restore preview's per-file Restore): each comes back as it was there, one that revision did
+ not have is removed, and every other file stays as it is in the latest revision. Leave it out to restore the whole revision.
  session: your agent session id (the one you give agent_status), recorded with the save. When project_rule says removals_need_yes, a key's restore
  is refused until the owner allows removals in the portal."""
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if any(not isinstance(v,str) or len(v)>200000 for v in (summary,model,device)): raise ValueError('Invalid checkpoint text')
- if revision!=base_revision: removal_gate(project_id,auth,f'restore revision {revision}')
+ picked=_restore_pick(paths)
+ if picked is not None and revision!=base_revision:
+  with connect() as c:   # check the files first, so a mistyped path or a no-op does not ask the owner for a yes
+   project(c,project_id); _,changed=_restore_plan(_manifest(c,project_id,revision),_manifest(c,project_id,base_revision),picked)
+  if changed: removal_gate(project_id,auth,_restore_what(revision,changed))
+ elif revision!=base_revision: removal_gate(project_id,auth,_restore_what(revision,None))
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
   if p['revision']!=base_revision: raise ValueError(f"Conflict: server revision is {p['revision']}; pull and reconcile before saving")
   manifest=_manifest(c,project_id,revision)
+  if picked is not None:
+   latest=_manifest(c,project_id,base_revision); manifest,changed=_restore_plan(manifest,latest,picked)
+   if not changed: return {'revision':base_revision,'unchanged':True,'files':len(latest),'restored_paths':[]}
+   now=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(project_id,base_revision)).fetchone()
+   now=json.loads(now[0]) if now else {}   # a few files change: the latest revision's notes still describe the project
+   default=f'Restored {changed[0]} from revision {revision}' if len(changed)==1 else f'Restored {len(changed)} files from revision {revision}'
+   metadata=dict(summary=summary.strip() or default,prompt=now.get('prompt',''),next_steps=now.get('next_steps',''),model=model,device=device,event_id='',
+                 restored_from=revision,restored_files=len(changed),restored_paths=changed[:50])
+   rev=base_revision+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
+   return {'revision':rev,'restored_from':revision,'restored_paths':changed,'files':len(manifest),**answer_details(warnings)}
   if revision==base_revision or manifest==_manifest(c,project_id,base_revision): return {'revision':base_revision,'unchanged':True,'files':len(manifest)}
   old=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(project_id,revision)).fetchone()
   old=json.loads(old[0]) if old else {}
@@ -246,13 +285,26 @@ def project_archive(project_id: str,archived: bool=True):
   if archived: c.execute('INSERT OR IGNORE INTO project_flags VALUES(?,?)',(project_id,time.time()))
   else: c.execute('DELETE FROM project_flags WHERE project=?',(project_id,))
  return {'archived':bool(archived)}
-PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
+PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
+# Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
+# rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
+_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status')
+def _del_maybe(c,sql,args):
+ try: c.execute(sql,args)
+ except sqlite3.OperationalError: pass
 def _project_delete_in(c,project_id):
  """Delete a project inside the caller's transaction; returns the stored files its history used, for _drop_blobs. A legal hold refuses it."""
  hold_refuse(c,project_id,'deleted'); hashes=set()
  for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
  c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
  for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
+ for table in _PROJECT_MAYBE: _del_maybe(c,f'DELETE FROM {table} WHERE project=?',(project_id,))
+ _del_maybe(c,'DELETE FROM memory_marks WHERE scope=?',(project_id,))
+ _del_maybe(c,"DELETE FROM usage_budget_alerts WHERE budget IN (SELECT id FROM usage_budgets WHERE scope='project' AND target=?)",(project_id,))
+ _del_maybe(c,"DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))
+ _del_maybe(c,"DELETE FROM storage_alerts WHERE target=? OR quota IN (SELECT id FROM storage_quotas WHERE scope='project' AND target=?)",(project_id,project_id))
+ _del_maybe(c,"DELETE FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))
+ _del_maybe(c,"DELETE FROM storage_measure WHERE scope='project' AND target=?",(project_id,))
  c.execute('DELETE FROM search_files WHERE project=?',(project_id,))
  c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
  c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record

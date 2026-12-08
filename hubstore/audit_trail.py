@@ -20,17 +20,32 @@ Settings live in meta 'audit_trail' and only the owner (the portal) reads or cha
 Forwarding starts from the entries recorded after it is set up (Export covers the earlier ones) and keeps its own place per destination.
 
 The older portal audit log (the audit table, audit_list) stays as it was, for older portal pages and a rollback; its lines are copied into
-the trail once, when the trail is first created."""
-import csv, hashlib, io, ipaddress, json, re, socket, threading, time, urllib.error, urllib.parse, urllib.request
+the trail once, when the trail is first created.
+
+Refusals and failures (hub 1.83.0, docs/pending/audit-problems.md): every refused or failed entry carries detail.reason (one word from
+AT_REASONS: why it was stopped, for the filters) and detail.why (the hub's own message, up to AT_WHY characters with anything that looks like
+a secret removed). Work that fails away from any request (a deploy or run on a computer, a handoff another computer failed or declined, a
+board task that needs the owner, a Git link that cannot sync or whose checks failed, a routine, a backup, a declined approval) is recorded with
+audit_trail_problem, under the key, computer and agent behind it. audit_trail_problems counts them by reason, operation, agent, computer and
+person for the portal's Problems view."""
+import csv, hashlib, http.client, io, ipaddress, json, re, socket, ssl, threading, time, urllib.error, urllib.parse, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut, _info, _pc
 from hubstore.holders import _key_label, _person_of
 from hubstore.holds import HELD_PROJECTS, HELD_USERS
 from hubstore.lookups import _multi_user
+from hubstore.redact import redact
 
 AT_DEFAULTS=dict(reads='auto',keep_days=365,max_rows=500000)
 AT_READS=('auto','on','off')
 AT_OUTCOMES=('ok','refused','failed')
+AT_PROBLEMS='problems'     # the outcome filter for refused or failed
+# Why an entry was refused or failed (detail.reason). The portal shows each in words (static/js/audit.js AUDIT_REASONS).
+AT_REASONS=('permission','guardrail','rate_limited','locked','secret','stale_base','removal_guard','legal_hold','git_link','quota','save_check',
+ 'key','sign_in','declined','deploy','handoff','board','git','routine','backup','invalid','error','many_refused')
+AT_FAILURES=('deploy','handoff','board','git','routine','backup','invalid','error')   # the reasons of a failure; the rest are refusals
+AT_WHY=500                 # longest why (the hub's message) kept in an entry's detail
+AT_KEEP=('reason','why','guardrail','status','error_type')   # detail fields kept whole when the rest of a long detail is cut
 AT_KINDS=('change','read','sign-in')
 AT_TEXT=200                # longest text kept in one field
 AT_DETAIL=2000             # longest detail (JSON) kept
@@ -85,23 +100,77 @@ def _at_insert(c,fields):
  row['hash']=_at_hash(last_hash,row); row['prev']=last_hash
  c.execute('INSERT INTO audit_trail(id,at,kind,outcome,op,target,project,key,key_label,person,user,session,agent,computer,address,via,detail,prev,hash) VALUES(:id,:at,:kind,:outcome,:op,:target,:project,:key,:key_label,:person,:user,:session,:agent,:computer,:address,:via,:detail,:prev,:hash)',row)
  return row
-def audit_trail_record(op,outcome='ok',kind='change',key='',target='',project='',session='',agent='',address='',via='',detail=None,key_label='',at=None):
+def audit_trail_record(op,outcome='ok',kind='change',key='',target='',project='',session='',agent='',address='',via='',detail=None,key_label='',at=None,
+ computer='',person=''):
  """Record one entry and return its id. key: the authenticated key ('web' for the portal, '' when no known key was presented, with key_label
- saying what was: 'Unknown key'). detail: a small dict of what was done, already free of secrets (hubweb/audit_web.py builds it)."""
+ saying what was: 'Unknown key'). detail: a small dict of what was done, already free of secrets (hubweb/audit_web.py builds it). computer and
+ person, when given, name them where the key does not (a background failure on a computer whose key was removed)."""
  if outcome not in AT_OUTCOMES: raise ValueError('outcome must be ok, refused or failed')
  if kind not in AT_KINDS: raise ValueError('kind must be change, read or sign-in')
  text=json.dumps(detail,sort_keys=True,ensure_ascii=False,default=str) if detail else ''
  raw=text; limit=AT_DETAIL-40
  while len(text)>AT_DETAIL:   # quotes inside the cut text are escaped again, so shrink it until the whole fits
-  text=json.dumps({'cut':_cut(raw,limit)},ensure_ascii=False); limit=limit*3//4
+  keep={k:detail[k] for k in AT_KEEP if isinstance(detail,dict) and k in detail}   # 1.83.0: why it was refused stays whole
+  text=json.dumps(dict(keep,cut=_cut(raw,max(limit-len(json.dumps(keep)),40))),sort_keys=True,ensure_ascii=False); limit=limit*3//4
  with _AT_LOCK, connect() as c:
   c.execute('BEGIN IMMEDIATE')
   who=_at_who(c,key)
   if key_label: who['key_label']=key_label
+  if computer: who['computer']=computer
+  if person: who['person']=person
   fields=dict(at=round(time.time() if at is None else float(at),3),kind=kind,outcome=outcome,op=_at_text(op,80),target=_at_text(target),project=_at_text(project,80),
    key=_at_text(key,80),session=_at_text(session,120),address=_at_text(address,80),via=_at_text(via,20),detail=text,
    **{k:_at_text(v,120) for k,v in who.items() if k!='agent'},agent=_at_text(agent or who['agent'],60))
   return _at_insert(c,fields)['id']
+# ---- refusals and failures (1.83.0) ------------------------------------------------------------------------------------------------------
+def audit_trail_why(text,limit=AT_WHY):
+ """The hub's message for a refusal or failure as an entry keeps it: one line, anything that looks like a secret removed, at most limit."""
+ return _at_text(redact(str(text or '')),limit)
+def audit_trail_reason(error):
+ """(outcome, reason) for an exception an operation raised: refused when a rule, a lock, a check or a person stopped it, failed otherwise.
+ An exception may name its reason itself (audit_reason); otherwise its class and the start of its message do."""
+ own=getattr(error,'audit_reason',None)
+ text=str(error); name=type(error).__name__
+ g=getattr(error,'guardrail',None)
+ if own in AT_REASONS: return ('failed' if own in AT_FAILURES else 'refused'),own
+ if g: return 'refused','rate_limited' if g=='rate' else 'guardrail'
+ if name=='Held': return 'refused','legal_hold'
+ for start,reason in (('Locked:','locked'),('Secret:','secret'),('Conflict:','stale_base'),('Git link: nothing saved','git_link'),('Storage quota:','quota'),
+                      ('Guardrail:','guardrail')):
+  if text.startswith(start): return 'refused',reason
+ if text.startswith('Git link:'): return 'failed','git'   # the forge said no or could not be reached
+ if isinstance(error,PermissionError):
+  return 'refused','removal_guard' if 'before files are removed' in text else 'permission'
+ if name=='Refused': return 'refused','save_check'   # a save check registered in hubstore/save_hooks.py
+ if isinstance(error,(ValueError,TypeError,LookupError)): return 'failed','invalid'
+ return 'failed','error'
+_AT_LATER=[]          # problems found inside another transaction, recorded by audit_trail_flush (the audit thread, and each list or export)
+_AT_LATER_MAX=2000
+AT_PROBLEM_FAILED=[0] # problems that could not be recorded since the hub started (shown with the web side's count)
+def audit_trail_problem(op,outcome='failed',reason='error',why='',key='',target='',project='',session='',agent='',computer='',person='',via='hub',
+                        detail=None,key_label='',later=False):
+ """Record that background work was refused or failed, under the key, computer and agent behind it. Never raises: a problem that cannot be
+ written is counted. later=True when the caller is inside a transaction of its own (the entry is written by audit_trail_flush)."""
+ if outcome not in ('refused','failed'): outcome='failed'
+ if reason not in AT_REASONS: reason='error'
+ d=dict(detail or {}); d['reason']=reason
+ if why: d['why']=audit_trail_why(why)
+ fields=dict(op=op,outcome=outcome,kind='change',key=key or '',target=target or '',project=project or '',session=session or '',agent=agent or '',
+  computer=computer or '',person=person or '',via=via,detail=d,key_label=key_label or '',at=time.time())
+ if later:
+  with _AT_LOCK:
+   if len(_AT_LATER)<_AT_LATER_MAX: _AT_LATER.append(fields)
+   else: AT_PROBLEM_FAILED[0]+=1
+  return None
+ try: return audit_trail_record(**fields)
+ except Exception: AT_PROBLEM_FAILED[0]+=1; return None
+def audit_trail_flush():
+ """Write the problems recorded with later=True. Returns how many."""
+ with _AT_LOCK: pending=_AT_LATER[:]; _AT_LATER.clear()
+ for f in pending:
+  try: audit_trail_record(**f)
+  except Exception: AT_PROBLEM_FAILED[0]+=1
+ return len(pending)
 def _at_import_legacy():
  """Copy the older portal audit log into the trail once, oldest first, so the trail starts with everything the hub already knew."""
  with _AT_LOCK, connect() as c:
@@ -152,13 +221,49 @@ def audit_trail_settings():
  return dict(settings=_at_public(s),reads_now=s['reads']=='on' or (s['reads']=='auto' and multi),multi=multi,entries=n,oldest=oldest,
   head=dict(id=head_id,hash=head_hash),forward={k:{f:v for f,v in (fw.get(k) or {}).items() if f in ('cursor','last_ok','last_error','failures','sent')} for k in ('syslog','webhook') if s.get(k)},
   who=sorted({r[0] for r in recent if r[0]})[:200],ops=sorted({r[1] for r in recent if r[1]})[:300])
+_AT_SHARED=ipaddress.ip_network('100.64.0.0/10')
+def _at_ip_blocked(ip,allow_private=False,allow_loopback=False):
+ """Why audit forwarding must not reach this IP, or ''. Always blocks cloud metadata/link-local, unspecified, multicast and reserved."""
+ if ip.version==6 and ip.ipv4_mapped: ip=ip.ipv4_mapped
+ if ip.is_unspecified: return 'that address is unspecified and cannot be reached'
+ if ip.is_link_local: return 'that is a link-local address (such as a cloud metadata service) and cannot be reached'
+ if ip.is_multicast or ip.is_reserved: return 'that address is reserved and cannot be reached'
+ if ip.is_loopback:
+  return '' if allow_loopback else 'that is this computer itself and cannot be reached'
+ if not allow_private:
+  local=ip.is_private or (ip.version==4 and ip in _AT_SHARED)
+  if local or not ip.is_global: return 'that address is on a private or non-global network and cannot be reached'
+ return ''
+def _at_check_host(host,kind,allow_private=False,allow_loopback=False):
+ low=host.lower().rstrip('.')
+ try: ip=ipaddress.ip_address(low)
+ except ValueError: ip=None
+ if ip is not None:
+  why=_at_ip_blocked(ip,allow_private=allow_private,allow_loopback=allow_loopback)
+  if why: raise ValueError(f'{kind}: {why}')
+ elif not allow_loopback and (low=='localhost' or low.endswith('.localhost')):
+  raise ValueError(f'{kind}: that is this computer itself and cannot be reached')
+ elif not allow_private and low.endswith(('.internal','.local','.lan','.home.arpa')):
+  raise ValueError(f'{kind}: a private local hostname cannot be used here')
+def _at_resolve(host,port,socktype,allow_private=False,allow_loopback=False):
+ try: infos=socket.getaddrinfo(host,port,socket.AF_UNSPEC,socktype)
+ except (socket.gaierror,UnicodeError): raise OSError(f'could not look up {host}') from None
+ if not infos: raise OSError(f'could not look up {host}')
+ for info in infos:
+  ip=ipaddress.ip_address(info[4][0].split('%')[0])
+  why=_at_ip_blocked(ip,allow_private=allow_private,allow_loopback=allow_loopback)
+  if why: raise OSError(f'{host} points to a refused address: {why}')
+ return infos[0]
 def _at_syslog(v):
  if not isinstance(v,dict): raise ValueError('syslog must be {host, port, protocol}')
  host=v.get('host'); port=v.get('port',514); proto=v.get('protocol','udp')
  if not isinstance(host,str) or not HOST_RE.fullmatch(host.strip()): raise ValueError('syslog host must be a host name or an IP address')
  if isinstance(port,bool) or not isinstance(port,int) or not 1<=port<=65535: raise ValueError('syslog port must be a whole number from 1 to 65535')
  if proto not in ('udp','tcp'): raise ValueError('syslog protocol must be udp or tcp')
- return dict(host=host.strip().strip('[]'),port=port,protocol=proto)
+ clean=host.strip().strip('[]')
+ # Allow private LAN SIEMs and local UDP syslog forwarders, while blocking cloud metadata/link-local everywhere and loopback TCP SSRF.
+ _at_check_host(clean,'syslog',allow_private=True,allow_loopback=(proto=='udp'))
+ return dict(host=clean,port=port,protocol=proto)
 def _at_webhook(v,old):
  if not isinstance(v,dict): raise ValueError('webhook must be {url, header}')
  url=v.get('url'); url=url.strip() if isinstance(url,str) else ''
@@ -167,6 +272,7 @@ def _at_webhook(v,old):
  except ValueError: raise ValueError('webhook: the port is not a number')
  if not url or len(url)>1000 or any(ch.isspace() or ord(ch)<32 for ch in url) or p.scheme!='https' or not p.hostname or p.username or p.password:
   raise ValueError('webhook: the address must start with https:// and hold no user name or password (put a token in the header instead)')
+ _at_check_host(p.hostname,'webhook',allow_private=False,allow_loopback=False)
  header=v.get('header')
  if header is None and old and old.get('url')==url: header=old.get('header','')   # the same address again keeps the saved header
  header=header.strip() if isinstance(header,str) else ''
@@ -207,18 +313,24 @@ def _at_number(v,name):
  if v is None or v=='': return None
  if isinstance(v,bool) or not isinstance(v,(int,float)): raise ValueError(f'{name} must be a number')
  return v
-def _at_where(q='',outcome='',kind='',who='',project='',op='',since=None,until=None,before_id=None,after_id=None):
+def _at_where(q='',outcome='',kind='',who='',project='',op='',since=None,until=None,before_id=None,after_id=None,reason=''):
  where=[]; args=[]
- for name,value in (('q',q),('who',who),('project',project),('op',op)):
+ for name,value in (('q',q),('who',who),('project',project),('op',op),('reason',reason)):
   if not isinstance(value,str) or len(value)>200: raise ValueError(f'{name} must be text of at most 200 characters')
- if outcome:
-  if outcome not in AT_OUTCOMES: raise ValueError('outcome must be ok, refused or failed')
+ if outcome==AT_PROBLEMS: where.append("outcome IN ('refused','failed')")   # 1.83.0: refused or failed
+ elif outcome:
+  if outcome not in AT_OUTCOMES: raise ValueError('outcome must be ok, refused, failed or problems')
   where.append('outcome=?'); args.append(outcome)
+ if reason:
+  if reason not in AT_REASONS: raise ValueError('reason must be one of: '+', '.join(AT_REASONS))
+  where.append('detail LIKE ?'); args.append('%"reason": "'+reason+'"%')   # detail is JSON with sorted keys and the usual separators
  if kind:
   if kind not in AT_KINDS: raise ValueError('kind must be change, read or sign-in')
   where.append('kind=?'); args.append(kind)
  like=lambda s:'%'+s.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
- if who.strip(): where.append("(key=? OR key_label LIKE ? ESCAPE '\\' OR person LIKE ? ESCAPE '\\' OR session=? OR address=?)"); args+= [who.strip(),like(who.strip()),like(who.strip()),who.strip(),who.strip()]
+ if who.strip():   # 1.83.0: also an agent or a computer, by name or part of it
+  where.append("(key=? OR key_label LIKE ? ESCAPE '\\' OR person LIKE ? ESCAPE '\\' OR session=? OR address=? OR agent LIKE ? ESCAPE '\\' OR computer LIKE ? ESCAPE '\\')")
+  w=who.strip(); args+=[w,like(w),like(w),w,w,like(w),like(w)]
  if project.strip(): where.append('project=?'); args.append(project.strip())
  if op.strip(): where.append('op=?'); args.append(op.strip())
  if q.strip():
@@ -235,12 +347,14 @@ def _at_row(r,full=False):
  if full: out['prev']=r['prev']; out['hash']=r['hash']
  else: out['hash']=r['hash'][:12]
  return out
-def audit_trail_list(q='',outcome='',kind='',who='',project='',op='',since=None,until=None,before_id=None,after_id=None,limit=100):
+def audit_trail_list(q='',outcome='',kind='',who='',project='',op='',since=None,until=None,before_id=None,after_id=None,limit=100,reason=''):
  """Admin (portal): entries matching the filters, newest first (oldest first with after_id, for the live feed). q searches every text field;
- who matches a key id, a key's or person's name (part of it), a session or an address. since and until are Unix times. Page back with before_id
+ who matches a key id, a key's or person's name (part of it), a session, an address, or an agent's or computer's name (part of it). outcome
+ ok, refused, failed, or problems for refused or failed; reason one of AT_REASONS. since and until are Unix times. Page back with before_id
  (the smallest id shown); `more` says there are older matches."""
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=AT_PAGE: raise ValueError(f'limit must be a whole number from 1 to {AT_PAGE}')
- where,args=_at_where(q,outcome,kind,who,project,op,since,until,before_id,after_id)
+ where,args=_at_where(q,outcome,kind,who,project,op,since,until,before_id,after_id,reason)
+ audit_trail_flush()
  order='ASC' if after_id is not None else 'DESC'
  with connect() as c:
   rows=c.execute(f'SELECT * FROM audit_trail{where} ORDER BY id {order} LIMIT ?',(*args,limit+1)).fetchall()
@@ -251,12 +365,14 @@ def _at_csv_cell(v):
  v='' if v is None else str(v)
  return "'"+v if v[:1] in ('=','+','-','@','\t','\r') else v
 def _at_iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(t))+f'.{int(round((t%1)*1000)):03d}Z'
-def audit_trail_export(format='csv',q='',outcome='',kind='',who='',project='',op='',since=None,until=None,limit=AT_EXPORT):
+def audit_trail_export(format='csv',q='',outcome='',kind='',who='',project='',op='',since=None,until=None,limit=AT_EXPORT,reason=''):
  """Admin (portal): the matching entries as a CSV or JSON file (oldest first, at most 50000; `truncated` says there were more: narrow the
- dates). Each entry carries its hash and the one before it, so the file can be checked against the chain. Exporting is itself recorded."""
+ dates). Each entry carries its hash and the one before it, so the file can be checked against the chain. Exporting is itself recorded.
+ The CSV has reason and why columns (1.83.0) taken from the detail, so a spreadsheet can sort refusals and failures without reading JSON."""
  if format not in ('csv','json'): raise ValueError('format must be csv or json')
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=AT_EXPORT: raise ValueError(f'limit must be a whole number from 1 to {AT_EXPORT}')
- where,args=_at_where(q,outcome,kind,who,project,op,since,until)
+ where,args=_at_where(q,outcome,kind,who,project,op,since,until,reason=reason)
+ audit_trail_flush()
  with connect() as c:
   rows=c.execute(f'SELECT * FROM (SELECT * FROM audit_trail{where} ORDER BY id DESC LIMIT ?) ORDER BY id',(*args,limit+1)).fetchall()
   head_id,head_hash=_at_head(c)
@@ -265,17 +381,42 @@ def audit_trail_export(format='csv',q='',outcome='',kind='',who='',project='',op
  stamp=time.strftime('%Y%m%d-%H%M%S',time.gmtime())
  if format=='json':
   content=json.dumps(dict(exported=_at_iso(time.time()),head=dict(id=head_id,hash=head_hash),truncated=truncated,
-   filters={k:v for k,v in dict(q=q,outcome=outcome,kind=kind,who=who,project=project,op=op,since=since,until=until).items() if v not in ('',None)},
+   filters={k:v for k,v in dict(q=q,outcome=outcome,kind=kind,who=who,project=project,op=op,since=since,until=until,reason=reason).items() if v not in ('',None)},
    entries=[dict(e,time=_at_iso(e['at'])) for e in entries]),ensure_ascii=False,indent=1)
  else:
   buf=io.StringIO(); w=csv.writer(buf)
-  cols=['id','time','outcome','kind','op','target','project','person','key_label','key','session','agent','computer','address','via','detail','prev','hash']
+  cols=['id','time','outcome','kind','op','target','project','person','key_label','key','session','agent','computer','address','via','reason','why','detail','prev','hash']
   w.writerow(cols)
   for e in entries:
+   d=e['detail'] if isinstance(e['detail'],dict) else {}
    w.writerow([_at_csv_cell(x) for x in (e['id'],_at_iso(e['at']),e['outcome'],e['kind'],e['op'],e['target'],e['project'],e['person'],e['key_label'],e['key'],
-    e['session'],e['agent'],e['computer'],e['address'],e['via'],json.dumps(e['detail'],ensure_ascii=False,sort_keys=True) if e['detail'] else '',e['prev'],e['hash'])])
+    e['session'],e['agent'],e['computer'],e['address'],e['via'],d.get('reason',''),d.get('why',''),
+    json.dumps(e['detail'],ensure_ascii=False,sort_keys=True) if e['detail'] else '',e['prev'],e['hash'])])
   content=buf.getvalue()
  return dict(filename=f'audit-trail-{stamp}.{format}',mime='text/csv' if format=='csv' else 'application/json',content=content,count=len(entries),truncated=truncated)
+AT_PROBLEM_ROWS=20000   # most refused or failed entries one summary reads
+def audit_trail_problems(days=7,project=''):
+ """Admin (portal): refused and failed entries over the last `days` (1 to 365), counted by reason, operation, agent, computer and person,
+ with the newest ten. truncated says more than AT_PROBLEM_ROWS matched: the counts cover the newest of them."""
+ if isinstance(days,bool) or not isinstance(days,(int,float)) or not 1<=days<=365: raise ValueError('days must be a number from 1 to 365')
+ if not isinstance(project,str) or len(project)>200: raise ValueError('project must be text of at most 200 characters')
+ audit_trail_flush()
+ since=time.time()-days*86400
+ where="WHERE outcome IN ('refused','failed') AND at>=?"+(' AND project=?' if project else '')
+ args=(since,project) if project else (since,)
+ with connect() as c:
+  rows=c.execute(f'SELECT * FROM audit_trail {where} ORDER BY id DESC LIMIT ?',(*args,AT_PROBLEM_ROWS+1)).fetchall()
+ truncated=len(rows)>AT_PROBLEM_ROWS; rows=rows[:AT_PROBLEM_ROWS]
+ counts={k:{} for k in ('reason','op','agent','computer','person','outcome')}
+ for r in rows:
+  e=_at_row(r); d=e['detail'] if isinstance(e['detail'],dict) else {}
+  for k,v in (('reason',d.get('reason') or 'unknown'),('op',e['op']),('agent',e['agent'] or 'none'),('computer',e['computer'] or 'none'),
+              ('person',e['person'] or e['key_label'] or 'unknown'),('outcome',e['outcome'])):
+   v=str(v)[:120]; counts[k][v]=counts[k].get(v,0)+1
+ top=lambda m:[dict(name=k,count=n) for k,n in sorted(m.items(),key=lambda x:(-x[1],x[0]))[:15]]
+ return dict(days=days,project=project,total=len(rows),truncated=truncated,refused=counts['outcome'].get('refused',0),failed=counts['outcome'].get('failed',0),
+  by_reason=top(counts['reason']),by_op=top(counts['op']),by_agent=top(counts['agent']),by_computer=top(counts['computer']),by_person=top(counts['person']),
+  newest=[_at_row(r) for r in rows[:10]],unrecorded=AT_PROBLEM_FAILED[0])
 def audit_trail_verify():
  """Admin (portal): check the whole chain. ok, how many entries were checked, the newest entry's id and hash (copy it somewhere else: a later
  check that does not reach it again shows the trail was rewritten), and the first entry where the chain breaks, if any."""
@@ -325,23 +466,31 @@ def _at_line(e,host):
  pri=13*8+SEVERITY.get(e['outcome'],6)
  msg=json.dumps(dict(e,time=_at_iso(e['at'])),separators=(',',':'),ensure_ascii=False,sort_keys=True)
  return f'<{pri}>1 {_at_iso(e["at"])} {host or "-"} aihub - audit - {msg}'.encode('utf-8')[:16000]
+class _AtPinnedHTTPS(http.client.HTTPSConnection):
+ def __init__(self,host,ip,port,timeout):
+  super().__init__(host,port,timeout=timeout,context=ssl.create_default_context()); self._ip=ip
+ def connect(self):
+  sock=socket.create_connection((self._ip,self.port),self.timeout)
+  self.sock=self._context.wrap_socket(sock,server_hostname=self.host)
 def _at_send_syslog(target,lines):
- """Send the lines; raises OSError when the server cannot be reached (the tests replace this)."""
- family=socket.AF_INET6 if ':' in target['host'] else socket.AF_INET
- try: ipaddress.ip_address(target['host'])
- except ValueError: family=socket.AF_UNSPEC
- info=socket.getaddrinfo(target['host'],target['port'],family,socket.SOCK_DGRAM if target['protocol']=='udp' else socket.SOCK_STREAM)[0]
+ """Send the lines; raises OSError when the server cannot be reached or resolves to a refused address (the tests replace this)."""
+ socktype=socket.SOCK_DGRAM if target['protocol']=='udp' else socket.SOCK_STREAM
+ info=_at_resolve(target['host'],target['port'],socktype,allow_private=True,allow_loopback=(target['protocol']=='udp'))
  with socket.socket(info[0],info[1]) as s:
   s.settimeout(AT_TIMEOUT); s.connect(info[4])
   for line in lines:
    if target['protocol']=='udp': s.send(line)
    else: s.sendall(str(len(line)).encode()+b' '+line)   # octet counting (RFC 6587)
 def _at_post(url,data,headers):
- """POST and return the HTTP status (the tests replace this)."""
- request=urllib.request.Request(url,data=data,headers={**headers,'Content-Type':'application/json','User-Agent':'AI-Hub-audit'},method='POST')
+ """POST to the verified IP (never following redirects) and return the HTTP status (the tests replace this)."""
+ u=urllib.parse.urlsplit(url); port=u.port or 443
+ info=_at_resolve(u.hostname,port,socket.SOCK_STREAM,allow_private=False,allow_loopback=False)
+ ip=info[4][0].split('%')[0]
+ conn=_AtPinnedHTTPS(u.hostname,ip,port,AT_TIMEOUT)
  try:
-  with _AT_OPENER.open(request,timeout=AT_TIMEOUT) as response: return response.status
- except urllib.error.HTTPError as e: return e.code
+  conn.request('POST',(u.path or '/')+('?'+u.query if u.query else ''),body=data,headers={**headers,'Content-Type':'application/json','User-Agent':'AI-Hub-audit'})
+  r=conn.getresponse(); r.read(65536); return r.status
+ finally: conn.close()
 def _at_deliver(name,target,entries,host):
  if name=='syslog': _at_send_syslog(target,[_at_line(e,host) for e in entries]); return
  headers={}

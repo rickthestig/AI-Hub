@@ -1,8 +1,9 @@
 """The hub's name, public address and sidebar links, each kept in one place.
 
 Address: configuration, read once when the hub starts, because it is the OAuth issuer and the passkey RP ID. PUBLIC_ORIGIN sets it (scheme and
-  host, no path); without it the hub uses DEFAULT_ORIGIN below. server.py, device_bundle.py, hubweb/oauth_store.py and hubweb/login_creds.py
-  all read ORIGIN from here, and release/build_package.py rewrites the DEFAULT_ORIGIN line for downloaded copies, so a new address is one line.
+  host, no path); without it the hub uses DEFAULT_ORIGIN below, a hub on this computer. server.py, device_bundle.py, hubweb/oauth_store.py and
+  hubweb/login_creds.py all read ORIGIN from here. The source names no real installation (hub 1.85.0): a hub on its own domain sets PUBLIC_ORIGIN,
+  as compose.yaml and deploy/home-deploy.py do for the original one, so the source and a downloaded copy start the same way.
 Name: an owner setting (portal Settings, then Name and links; ops hub_identity and hub_identity_set). It is the portal's tab title and sidebar
   name, the name on the sign-in, consent and setup pages, and the label passkeys and authenticator apps show for new sign-ins. AI_HUB_NAME
   sets the name a hub starts with (DEFAULT_NAME without it); the MCP server keeps that starting name, because it is fixed at start.
@@ -23,7 +24,7 @@ DEFAULT_ORIGIN='http://localhost:8080'
 ORIGIN=os.environ.get('PUBLIC_ORIGIN',DEFAULT_ORIGIN)
 MAX_NAME,MAX_LABEL,MAX_URL,MAX_LINKS=40,40,500,8
 _CONTROL=re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
-LEGACY_LINKS=[]
+LEGACY_LINKS=[{'label':'Server monitor','url':'/fleet/'}]
 
 def _line(value,limit,what):
  """One line of display text: spaces collapsed, no control characters, at most `limit` characters."""

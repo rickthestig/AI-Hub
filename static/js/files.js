@@ -139,10 +139,12 @@ async function showFileHistory(box,file){
 fileHistoryButton($('file-pane-download'),'file-pane-history','file-pane-body',()=>paneFile);
 fileHistoryButton($('download-file'),'file-dialog-history','file-dialog-body',()=>dialogFile);
 // File and section locks (static/js/locks.js), the agent scratchpad (static/js/scratchpad.js) and people (static/js/people.js), loaded from here so the
-// portal pages need no change.
-{const s=document.createElement('script');s.src=new URL('locks.js',document.currentScript.src).href;document.head.append(s)}
-{const s=document.createElement('script');s.src=new URL('scratchpad.js',document.currentScript.src).href;document.head.append(s)}
-{const s=document.createElement('script');s.src=new URL('people.js',document.currentScript.src).href;document.head.append(s)}
+// portal pages need no change (skipped when static/bundle-core.js already carries them).
+if(!window.__AIHUB_BUNDLED){
+{const s=document.createElement('script');s.src=new URL('locks.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
+{const s=document.createElement('script');s.src=new URL('scratchpad.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
+{const s=document.createElement('script');s.src=new URL('people.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
+}
 function downloadBundle(){if(!deviceBundle)return;const bytes=Uint8Array.from(atob(deviceBundle.zip_base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=el('a');a.href=url;a.download=deviceBundle.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 $('download-bundle').onclick=downloadBundle;
 $('token-form').onsubmit=run(async()=>{const button=$('token-form').querySelector('button');button.disabled=true;try{const t=await api('create_device_bundle',{label:$('device-name').value,user:($('device-person')||{}).value||''});deviceBundle=t;$('token-value').value=t.token;$('new-token').hidden=false;downloadBundle();await connections();notice('Device created. Your ZIP contains the client, instructions, and key. If the download did not start, use Download device ZIP again.')}finally{button.disabled=false}});

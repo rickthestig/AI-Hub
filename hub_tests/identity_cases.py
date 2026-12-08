@@ -105,10 +105,11 @@ class HubIdentityTests(unittest.TestCase):
  @unittest.skipUnless((ROOT/'release/build_package.py').is_file(),'a package does not ship its build script')
  def test_the_package_gets_its_own_address_and_no_old_link(self):
   build=(ROOT/'release/build_package.py').read_text(encoding='utf-8')
-  swaps=dict(re.findall(r'replace_once\(s,"((?:DEFAULT_ORIGIN|LEGACY_LINKS)=[^"]*)","([^"]*)"\)',build))
-  self.assertEqual(len(swaps),2,swaps)
+  swaps=dict(re.findall(r'replace_once\(p\.read_text\(\),"((?:DEFAULT_ORIGIN|LEGACY_LINKS)=[^"]*)","([^"]*)"\)',build))
+  self.assertEqual(list(swaps),["LEGACY_LINKS=[{'label':'Server monitor','url':'/fleet/'}]"],swaps)   # the address is neutral in the source itself (hub 1.85.0)
   text=(ROOT/'hubstore/identity.py').read_text(encoding='utf-8')
   for old,new in swaps.items(): self.assertEqual(text.count(old),1,old); text=text.replace(old,new)
   value=lambda name: ast.literal_eval(re.search('^'+name+'=(.+)$',text,re.M).group(1))
   self.assertEqual(value('DEFAULT_ORIGIN')+'/ai',re.search(r"^LOCAL='([^']+)'",build,re.M).group(1))   # the packaged client files' default hub
+  self.assertEqual(store.DEFAULT_ORIGIN,'http://localhost:8080')   # the source's own default: a hub on this computer, never a real installation
   self.assertEqual(value('LEGACY_LINKS'),[])

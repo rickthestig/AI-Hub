@@ -8,7 +8,7 @@ from starlette.routing import Route
 import store
 from hubweb import app_icons, audit_web, first_run, login_creds, oauth_page, oauth_store as o, portal_login
 NOSTORE={'Cache-Control':'no-store','Pragma':'no-cache'}
-PAGE_CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+PAGE_CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 def is_public(path): return path.startswith('/oauth/') or path.startswith('/.well-known/oauth-') or path.startswith('/.well-known/openid-configuration')
 async def _body(request,limit=65536):
  size=0; parts=[]
@@ -23,7 +23,11 @@ async def _json(request):
  except ValueError: raise o.OAuthError('invalid_request','Invalid JSON')
  if not isinstance(data,dict): raise o.OAuthError('invalid_request','Invalid JSON')
  return data
-def _ip(request): return request.headers.get('x-real-ip') or (request.client.host if request.client else '') or 'unknown'
+def _ip(request):
+ peer=request.client.host if request.client else ''
+ real=request.headers.get('x-real-ip','').strip()
+ forwarded=request.headers.get('cf-connecting-ip','').strip()
+ return store.key_request_ip(peer,real,forwarded) or peer or 'unknown'
 async def _finish(request,rid):
  """The operator signed in. A connector request becomes an authorization code; a portal request becomes a browser session (a cookie the page cannot read)."""
  req=await run_in_threadpool(o.get_request,rid)
@@ -46,14 +50,23 @@ def _signed_in(request,req):
  if o.is_portal(req): call.target='portal'; call.key='web'; call.detail['for']='portal'+(' (confirming it is you)' if req['client_id']=='portal-stepup' else '')
  else: call.target=_client_name(req)[:200]; call.detail['for']='connecting an app'
 def _err(e): return JSONResponse(dict(error=e.code,error_description=e.description),status_code=e.status if e.status!=302 else 400,headers=NOSTORE)
-def _page(page,status=200): return HTMLResponse(page,status_code=status,headers={**NOSTORE,'Content-Security-Policy':PAGE_CSP,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'})
+def _page(page,status=200): return HTMLResponse(page,status_code=status,headers={**NOSTORE,'Content-Security-Policy':PAGE_CSP,'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
 async def metadata(request):
  doc=o.metadata_protected_resource() if request.url.path.startswith('/.well-known/oauth-protected-resource') else o.metadata_authorization_server()
  return JSONResponse(doc,headers={'Cache-Control':'public, max-age=300'})
+def _validate_client_meta(meta):
+ """Validate RFC 7591 client metadata before spending a registration-window slot."""
+ uris=meta.get('redirect_uris') if isinstance(meta,dict) else None
+ if not isinstance(uris,list) or not 1<=len(uris)<=5 or not all(o.redirect_allowed(u) for u in uris):
+  raise o.OAuthError('invalid_redirect_uri','Redirect URIs must be Claude callbacks or loopback addresses')
+ method=meta.get('token_endpoint_auth_method','none')
+ if method not in ('none','client_secret_post','client_secret_basic'):
+  raise o.OAuthError('invalid_client_metadata','Unsupported token_endpoint_auth_method')
 async def register(request):
  try:
   meta=await _json_any(request)
   audit_web.note(request,'app_register',' '.join(str((meta or {}).get('client_name') or 'Unnamed client').split())[:80] if isinstance(meta,dict) else '')
+  _validate_client_meta(meta)
   if not await run_in_threadpool(portal_login.take_registration): raise o.OAuthError('access_denied','New connectors can be added only while you have opened a registration window in the portal (Connect devices, Apps, Allow a new app)',403)
   return JSONResponse(await run_in_threadpool(o.register_client,meta),status_code=201,headers=NOSTORE)
  except o.OAuthError as e: return _err(e)

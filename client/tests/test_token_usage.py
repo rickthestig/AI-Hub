@@ -212,6 +212,33 @@ class ClaudeTests(Base):
         self.run_hook('claude', self.payload)   # suppressed, prints nothing
         self.assertNotIn('files', json.loads((self.root / '.aihub' / 'usage-offsets.json').read_text()) if (self.root / '.aihub' / 'usage-offsets.json').exists() else {})
 
+    def test_empty_transcript_path_falls_back_to_claude_config_dir(self):
+        cfg = Path(self.tmp.name) / 'claude-cfg'
+        session = '11112222-3333-4444-5555-666677778888'
+        older = cfg / 'projects' / 'proj-a' / f'{session}.jsonl'
+        newer = cfg / 'projects' / 'proj-b' / f'{session}.jsonl'
+        self.write(older, [assistant('m1', 'claude-opus-5-5', self.now, inp=10, out=1)])
+        self.write(newer, [assistant('m2', 'claude-sonnet-5-5', self.now, inp=25, out=7)])
+        os.utime(older, (self.now - 100, self.now - 100))
+        os.utime(newer, (self.now - 10, self.now - 10))
+        # A directory or symlink with the same filename must be ignored even if newer.
+        (cfg / 'projects' / 'proj-dir' / f'{session}.jsonl').mkdir(parents=True)
+        sym_target = Path(self.tmp.name) / 'outside.jsonl'
+        self.write(sym_target, [assistant('m3', 'claude-haiku-5-5', self.now, inp=999, out=999)])
+        sym = cfg / 'projects' / 'proj-sym' / f'{session}.jsonl'
+        sym.parent.mkdir(parents=True)
+        sym.symlink_to(sym_target)
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(cfg)}):
+            self.run_hook('claude', {'transcript_path': '', 'session_id': session, 'cwd': str(self.root)})
+        got = self.entries()
+        self.assertEqual(set(got), {'claude-sonnet-5-5'})
+        self.assertEqual((got['claude-sonnet-5-5']['input'], got['claude-sonnet-5-5']['output'], got['claude-sonnet-5-5']['agent']), (25, 7, 'claude'))
+        # Invalid/short session id never falls back.
+        self.calls.clear()
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(cfg)}):
+            self.run_hook('claude', {'transcript_path': '', 'session_id': '../escape', 'cwd': str(self.root)})
+        self.assertEqual(self.calls, [])
+
 
 class CodexTests(Base):
     def setUp(self):
@@ -254,6 +281,90 @@ class CodexTests(Base):
         self.run_hook('codex', dict(self.payload, **{'thread-id': '0199ffff-0000-1111'}))
         self.run_hook('codex', dict(self.payload, **{'thread-id': '../x'}))
         self.assertEqual(self.calls, [])
+
+    def test_codex_via_claude_hook_dispatches_to_codex_tokens(self):
+        context = {'type': 'turn_context', 'payload': {'model': 'gpt-5-codex', 'cwd': str(self.root)}}
+        self.write(self.rollout, [context, self.count(1200, 700, 60)])
+        payload = {'agent': 'codex', 'session_id': '0199aaaa-bbbb-cccc', 'cwd': str(self.root), 'last_assistant_message': 'done'}
+        self.run_hook('claude', payload)
+        self.assertEqual(len(self.calls), 1)
+        e = self.calls[-1][1]['entries'][0]
+        self.assertEqual((e['model'], e['input'], e['cache_read'], e['output'], e['agent'], e['session']),
+                         ('gpt-5-codex', 500, 700, 60, 'codex', '0199aaaa-bbbb-cccc'))
+        # Non-claude/codex agent passed through hook claude reports nothing.
+        self.calls.clear()
+        self.run_hook('claude', {'agent': 'opencode', 'session_id': '0199aaaa-bbbb-cccc', 'cwd': str(self.root)})
+        self.assertEqual(self.calls, [])
+
+    def test_explicit_transcript_path_and_three_arg_compat(self):
+        custom = Path(self.tmp.name) / 'anywhere' / 'rollout-2026-12-04T01-02-03-0199dddd-eeee-ffff.jsonl'
+        context = {'type': 'turn_context', 'payload': {'model': 'gpt-5-codex'}}
+        self.write(custom, [context, self.count(900, 300, 45)])
+        # Explicit transcript_path without thread-id derives stable thread id from rollout filename.
+        self.run_hook('claude', {'agent': 'codex', 'transcript_path': str(custom), 'cwd': str(self.root)})
+        self.assertEqual(len(self.calls), 1)
+        e = self.calls[-1][1]['entries'][0]
+        self.assertEqual((e['model'], e['input'], e['cache_read'], e['output'], e['agent']), ('gpt-5-codex', 600, 300, 45, 'codex'))
+        self.assertIn('0199dddd-eeee-ffff', self.offsets()['codex'])
+        # Symlink transcript_path is ignored.
+        sym = Path(self.tmp.name) / 'anywhere' / 'link.jsonl'
+        sym.symlink_to(custom)
+        self.calls.clear()
+        self.run_hook('claude', {'agent': 'codex', 'transcript_path': str(sym), 'cwd': str(self.root)})
+        self.assertEqual(self.calls, [])
+        # Direct 3-arg call codex_tokens(thread, seen) remains backwards-compatible.
+        self.write(self.rollout, [context, self.count(500, 200, 20)])
+        entries, marks = aihub.codex_tokens('0199aaaa-bbbb-cccc', {})
+        self.assertEqual(len(entries), 1)
+        self.assertEqual((entries[0]['input'], entries[0]['cache_read'], entries[0]['output']), (300, 200, 20))
+        self.assertIn('0199aaaa-bbbb-cccc', marks['codex'])
+
+    def test_midnight_boundary_finds_tomorrow_rollout_folder(self):
+        tomorrow = time.localtime(time.time() + 86400)
+        tid = '0199bbbb-cccc-dddd'
+        rollout = self.home / 'sessions' / time.strftime('%Y/%m/%d', tomorrow) / f'rollout-2026-12-05T00-01-00-{tid}.jsonl'
+        context = {'type': 'turn_context', 'payload': {'model': 'gpt-5-codex'}}
+        self.write(rollout, [context, self.count(800, 500, 40)])
+        self.run_hook('codex', {'thread-id': tid, 'turn-id': 't1', 'cwd': str(self.root)})
+        self.assertEqual(len(self.calls), 1)
+        e = self.calls[-1][1]['entries'][0]
+        self.assertEqual((e['model'], e['input'], e['cache_read'], e['output'], e['agent']), ('gpt-5-codex', 300, 500, 40, 'codex'))
+
+
+class HelpersCompatTests(Base):
+    def test_usage_entry_and_day_totals_parameterization(self):
+        old = self.now - 100 * 86400
+        sums = {'input': 10, 'output': 5, 'cache_read': 0, 'cache_write': 0}
+        self.assertIsNone(aihub.usage_entry('claude-opus-5-5', sums, old, 'ev:1'))
+        got = aihub.usage_entry('claude-opus-5-5', sums, old, 'ev:1', max_age_days=400)
+        self.assertIsNotNone(got)
+        self.assertEqual(got['input'], 10)
+        self.assertIsNotNone(aihub.usage_entry('claude-opus-5-5', sums, old, 'ev:1', max_age_days=None))
+        totals = {f'm|2026-01-{d:02d}': [1, 1, 0, 0, old] for d in range(1, 32)}
+        totals.update({f'm|2026-02-{d:02d}': [1, 1, 0, 0, old] for d in range(1, 29)})
+        totals.update({f'm|2026-03-{d:02d}': [1, 1, 0, 0, old] for d in range(1, 12)})
+        self.assertEqual(len(totals), 70)
+        self.assertEqual(len(aihub.day_totals(totals)), 60)
+        self.assertEqual(len(aihub.day_totals(totals, keep=None)), 70)
+
+    def test_send_tokens_keeps_valid_projects_when_one_project_in_batch_is_rejected(self):
+        sent = []
+        def api(op, _retries=True, _timeout=60, **args):
+            self.calls.append((op, args))
+            entries = args['entries']
+            if any(e.get('project_id') == 'bad-proj' for e in entries):
+                raise RuntimeError('That project is not one this key may use')
+            sent.extend(entries)
+            return {'saved': len(entries)}
+        entries = [
+            {'model': 'claude-opus-5-5', 'input': 10, 'output': 2, 'cache_read': 0, 'cache_write': 0, 'at': self.now, 'event': 'e1', 'project_id': 'good-proj'},
+            {'model': 'claude-opus-5-5', 'input': 20, 'output': 3, 'cache_read': 0, 'cache_write': 0, 'at': self.now, 'event': 'e2', 'project_id': 'bad-proj'},
+            {'model': 'claude-opus-5-5', 'input': 30, 'output': 4, 'cache_read': 0, 'cache_write': 0, 'at': self.now, 'event': 'e3', 'project_id': ''},
+        ]
+        with patch.object(aihub, 'api', side_effect=api):
+            self.assertEqual(aihub.send_tokens(entries), '')
+        by_event = {e['event']: e['project_id'] for e in sent}
+        self.assertEqual(by_event, {'e1': 'good-proj', 'e2': '', 'e3': ''})
 
 
 if __name__ == '__main__':

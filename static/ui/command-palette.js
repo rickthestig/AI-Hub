@@ -5,42 +5,47 @@
 (() => {
 const U = window.AIHubUI, {$, el, cachedRead} = U;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-const VIEWS = [['projects', 'Projects'], ['connections', 'Connect devices'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
+const VIEWS = [['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Agent board'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
 const MAX = 40;
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [];
 let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
 const FOUND_KINDS = ['files', 'notes', 'memories', 'handoffs'];
 const call = fn => (typeof run === 'function' ? run(fn) : fn)();
-const tab = name => () => { const b = $(name + '-tab'); if (b) b.click(); };
+const navShown = id => { const b = $(id + '-tab'); return !!b && !b.hidden; };
+const settingsTabShown = key => { const b = $('settings-tabs-' + key); return !!b && !b.hidden; };
+const signinShown = () => { const b = $('signin-link'); return !!b && !b.hidden; };
+const may = op => typeof window.portalMay === 'function' ? window.portalMay(op) : true;
+const tab = name => () => { const b = $(name + '-tab'); if (b && !b.hidden) b.click(); };
 const focusLater = id => setTimeout(() => { const f = $(id); if (f) { if (window.revealIn) window.revealIn(f); f.focus(); if (f.select) f.select(); } }, 60);
-const settings = tab => () => { if (window.openHubSettings) window.openHubSettings(tab); };   // static/js/settings-page.js
+const settings = tab => () => { if (window.openHubSettings && settingsTabShown(tab)) window.openHubSettings(tab); };   // static/js/settings-page.js
 
 function actions() {
-  const out = VIEWS.map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
-  out.push(
-    {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }},
-    {group: 'Actions', label: 'Search everything: files, notes, memories, skills and handoffs', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }},
-    {group: 'Actions', label: 'Approve a computer\'s code', hint: 'Action', run: () => { tab('connections')(); focusLater('signin-code'); }},
-    {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }},
-    {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }},
-    {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }},
-    {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')},
-    {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', run: settings('security')},
-    {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', run: settings('approvals')},
-    {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: settings('security')},
-    {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')},
-    {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', run: settings('data')},   // hub 1.55.0
-    {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', run: settings('data')},   // hub 1.56.0
-    {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Page', run: () => location.assign('static/login-setup.html')},
-    {group: 'Actions', label: 'Add a passkey', hint: 'Page', run: () => location.assign('static/login-setup.html#passkeys')},
-    {group: 'Actions', label: 'Set up or change the password', hint: 'Page', run: () => location.assign('static/login-setup.html#password')},
-  );
+  const out = VIEWS.filter(([id]) => navShown(id)).map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
+  const add = (ok, item) => { if (ok) out.push(item); };
+  add(navShown('projects'), {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }});
+  add(navShown('projects') && may('search_everything'), {group: 'Actions', label: 'Search everything: files, notes, memories, skills and handoffs', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }});
+  add(navShown('connections'), {group: 'Actions', label: 'Approve a computer\'s code', hint: 'Action', run: () => { tab('connections')(); focusLater('signin-code'); }});
+  add(navShown('memories'), {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }});
+  add(navShown('skills'), {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }});
+  add(true, {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }});
+  add(true, {group: 'Actions', label: 'See-through panels', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open('glass'); }});   // 1.77.0
+  add(settingsTabShown('general'), {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')});
+  add(settingsTabShown('security'), {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', run: settings('security')});
+  add(settingsTabShown('approvals'), {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', run: settings('approvals')});
+  add(settingsTabShown('security'), {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: settings('security')});
+  add(settingsTabShown('projects'), {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')});
+  add(settingsTabShown('data'), {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', run: settings('data')});   // hub 1.55.0
+  add(settingsTabShown('data') && may('restore_sources'), {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', run: settings('data')});   // hub 1.56.0
+  add(signinShown(), {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Page', run: () => location.assign('static/login-setup.html')});
+  add(signinShown(), {group: 'Actions', label: 'Add a passkey', hint: 'Page', run: () => location.assign('static/login-setup.html#passkeys')});
+  add(signinShown(), {group: 'Actions', label: 'Set up or change the password', hint: 'Page', run: () => location.assign('static/login-setup.html#password')});
   const ps = U.getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
   for (const p of ps)
     out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0),
       run: () => call(() => openProject(p.id))});
-  for (const name of skillNames)
-    out.push({group: 'Skills', label: name, hint: 'Skill', run: () => call(async () => { tab('skills')(); await showSkill(name); })});
+  if (navShown('skills'))
+    for (const name of skillNames)
+      out.push({group: 'Skills', label: name, hint: 'Skill', run: () => call(async () => { tab('skills')(); await showSkill(name); })});
   return out;
 }
 
@@ -76,7 +81,7 @@ function results(q) {
 function findInHub(q) {
   clearTimeout(foundTimer);
   q = q.trim().toLowerCase();
-  if (q.length < 3 || typeof window.searchEverythingItems !== 'function') { found = []; foundFor = ''; return; }
+  if (q.length < 3 || typeof window.searchEverythingItems !== 'function' || !may('search_everything')) { found = []; foundFor = ''; return; }
   if (q === foundFor) return;
   const mine = ++foundSeq;
   foundTimer = setTimeout(() => {
@@ -164,6 +169,7 @@ function build() {
   document.body.append(dlg);
 }
 function loadSkills() {
+  if (!navShown('skills')) { skillNames = []; return; }
   if (typeof skillList !== 'undefined' && Array.isArray(skillList) && skillList.length) { skillNames = skillList.map(s => String(s.name)); return; }
   cachedRead('skill_catalog', {}, 60e3).then(r => {
     skillNames = (Array.isArray(r) ? r : (r && Array.isArray(r.skills) ? r.skills : [])).map(s => String(s.name || '')).filter(Boolean);

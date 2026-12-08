@@ -12,7 +12,10 @@ def usage_report(device_id,agent,resets=None):
   c.execute('INSERT OR REPLACE INTO usage_reports VALUES(?,?,?,?)',(device_id,agent,time.time(),resets))
  return {'saved':True}
 def usage_list():
- with connect() as c: return [dict(r) for r in c.execute('SELECT label,agent,observed,resets FROM usage_reports JOIN tokens ON device=tokens.id ORDER BY observed DESC')]
+ from hubstore.task_routing import spent_scopes   # hub 1.81.0: where each report counts (per person on a hub for more than one person)
+ with connect() as c:
+  where=spent_scopes(c)
+  return [dict(r,counts=where.get(r['device'],'')) for r in c.execute('SELECT label,agent,observed,resets,device FROM usage_reports JOIN tokens ON device=tokens.id ORDER BY observed DESC')]
 def audit_record(operation,target,actor='web'):
  """The older portal log (Settings, Security): actor 'web' for the hub's own account, else who acted (a hub admin by name, hub 1.45.0)."""
  with connect() as c: c.execute('INSERT INTO audit(at,actor,operation,target) VALUES(?,?,?,?)',(time.time(),str(actor or 'web')[:120],operation,str(target)[:160]))

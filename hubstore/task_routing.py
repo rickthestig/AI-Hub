@@ -1,8 +1,9 @@
 """Task routing: send a quick task (a prompt handoff) to "auto" and the hub picks the key that takes it.
 
 The hub picks among the keys that listen for tasks (their AI Hub client polled within online_minutes), carry the tags the task needs, have the
-agent it asks for (as their client reports its agents), still have usage left for it (usage_reports, which the model switch writes when an agent
-runs out) and are not busy (open tasks under max_open). The owner sets the rest in the portal (task_inbox.py): hub-wide options, each key's mode,
+agent it asks for (as their client reports its agents), still have usage left for it (usage_reports, which the model switch, the agent that
+picks up after it (usage_limit_hit) and the board write when an agent runs out; hub 1.81.0: on a hub for one person an agent out of usage counts
+as out on every computer, on a hub for more than one person on all of that person's computers, unless usage_per_computer is on) and are not busy (open tasks under max_open). The owner sets the rest in the portal (task_inbox.py): hub-wide options, each key's mode,
 tags, priority and load, and ordered rules (first match wins) that prefer or limit keys by the task's words, sender, agent or tags, set the agent,
 or hold the task for the owner to assign. Nothing is tied to particular computers: with no rules, any listening computer may take one.
 
@@ -13,14 +14,15 @@ a release without this module only lets them expire. Defaults keep today's behav
 """
 import json, logging, sqlite3, time
 from hubstore.db import connect
+from hubstore.agent_catalog import _catalog
 from hubstore.formats import _pc
 from hubstore.inbox import _inbox_allows
-from hubstore.lookups import _client, _label
+from hubstore.lookups import _client, _label, _multi_user
 from hubstore.prompt_handoffs import ROUTE, _is_connector, _target_label
 from hubstore.settings import HANDOFF_DAYS
 
 # name: (default, (lowest, highest) for numbers)
-OPTIONS={'enabled':(True,None),'route_anyone':(False,None),'apps':(False,None),'usage_everywhere':(False,None),
+OPTIONS={'enabled':(True,None),'route_anyone':(False,None),'apps':(False,None),'usage_everywhere':(False,None),'usage_per_computer':(False,None),
  'online_minutes':(5,(1,1440)),'reroute_minutes':(10,(1,10080)),'max_open':(2,(0,50)),'usage_hours':(5,(1,168))}
 MAX_TRIES=10; SEEN_EVERY=30; PASS_EVERY=10; NOTE_REASONS=3
 EXPIRED,LIMITED,OFF,APP,SENDER='its key has expired','its key is limited to granted projects','routing is off there','apps are not routed to','it sent the task'
@@ -55,17 +57,46 @@ def _receivers(c,now,o):
  conf={r['device']:r for r in c.execute('SELECT * FROM routing_receivers')}
  load={r[0]:r[1] for r in c.execute("SELECT COALESCE(claimed_by,routed_to),count(*) FROM prompt_handoffs WHERE created>=? AND "
   "(status='claimed' OR (status='pending' AND to_device=? AND routed_to!='')) GROUP BY 1",(now-HANDOFF_DAYS*86400,ROUTE))}
- spent={}
+ spent={}; multi=_multi_user(c); people=_people(c) if multi else {}
  for r in c.execute('SELECT device,agent,observed,resets FROM usage_reports WHERE observed IS NOT NULL'):
   until=min(r['resets'] or r['observed']+o['usage_hours']*3600,r['observed']+7*86400)  # a report counts until its reset, or for usage_hours
-  if until>now: spent.setdefault('*' if o['usage_everywhere'] else r['device'],set()).add(r['agent'])
+  if until>now: spent.setdefault(_spent_scope(r['device'],o,multi,people),set()).add(r['agent'])
+ catalog=_catalog(c)   # 1.64.0: the agents and models each client reports (its enrollment list can be cut short)
  out=[]
  for r in c.execute('SELECT id,label,info,last_seen,enrolled,fingerprint,restricted,expires FROM tokens ORDER BY id'):
-  k=_client(r); s=conf.get(r['id'])
+  k=_client(r); s=conf.get(r['id']); cat=catalog.get(r['id'],{})
   out.append(dict(id=r['id'],label=r['label'],hostname=k['hostname'],pc=_pc(r['fingerprint']) if r['fingerprint'] else '',app=_is_connector(r['id']),
-   agents=k['agents'],restricted=bool(r['restricted']),expired=bool(r['expires'] and r['expires']<=now),seen=seen.get(r['id']),
+   agents=k['agents']+[a for a in cat if a not in k['agents']],restricted=bool(r['restricted']),expired=bool(r['expires'] and r['expires']<=now),seen=seen.get(r['id']),
    mode=s['mode'] if s else '',tags=_rjson(s['tags'],[]) if s else [],priority=s['priority'] if s else 0,max_open=s['max_open'] if s else None,
-   open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set()))))
+   open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
+   models={a:v['models'] for a,v in cat.items()},names={a:v['name'] for a,v in cat.items() if v['name']},
+   unattended={a for a,v in cat.items() if v['unattended']} if cat else None))
+ return out
+def _people(c):
+ """{key: its person on a multi-user hub}; keys with none (the owner's, the portal's) are the owner's ('')."""
+ return {r[0]:r[1] or '' for r in c.execute('SELECT token,user FROM token_users')}
+def _spent_scope(device,o,multi,people):
+ """Where an agent that ran out of usage on `device` counts as out (hub 1.81.0): everywhere with usage_everywhere; only there with
+ usage_per_computer; else on a hub for one person on every computer (one plan: the rest of that agent is most likely out too), on a hub for more
+ than one person on all of that person's computers and apps, never on someone else's."""
+ if o['usage_everywhere']: return '*'
+ if o['usage_per_computer']: return device
+ return 'person:'+people.get(device,'') if multi else '*'
+def spent_scope_text(c,device):
+ """Where a report from this key counts, in words (usage_limit_hit's answer)."""
+ o=_ropts(c); multi=_multi_user(c); scope=_spent_scope(device,o,multi,_people(c) if multi else {})
+ if scope=='*': return 'on every computer and app on this hub'
+ if scope.startswith('person:'): return 'on every computer and app of yours (not on other people\'s)'
+ return 'on this computer only'
+def spent_scopes(c):
+ """{key: where its usage reports count, in words for the admin} (the Status page's agent limits, hub 1.81.0)."""
+ o=_ropts(c); multi=_multi_user(c); people=_people(c) if multi else {}
+ names={r[0]:r[1] for r in c.execute('SELECT id,name FROM users')} if multi else {}
+ out={}
+ for (key,) in c.execute('SELECT DISTINCT device FROM usage_reports'):
+  scope=_spent_scope(key,o,multi,people)
+  out[key]=('counts on every computer and app' if scope=='*' else 'counts on this computer only' if not scope.startswith('person:') else
+   'counts on the owner\'s computers and apps' if scope=='person:' else 'counts on '+names.get(scope[7:],'that person')+'\'s computers and apps')
  return out
 def _listening(x,o,now): return bool(x['seen'] and x['seen']>=now-o['online_minutes']*60)
 def _hits(u,r,needs,asked,senders):
@@ -124,9 +155,11 @@ def _place(c,r,route,xs,o,rules,now):
  say=lambda text:(event+'; ' if event else '')+text
  if t['hold']: route['mode']='held'; return _rsave(c,r,'',t['agent'],route,now,say(f'Held in the task inbox by the rule "{t["rule"]}" for you to assign'))
  if route.get('mode') in ('held','assigned'): route['mode']='held'; return _rsave(c,r,'',t['agent'],route,now,say('Back in the task inbox for you to assign'))
- ok,why=[],{}
+ ok,why=[],{}; multi=_multi_user(c); people=_people(c) if multi else {}
  for x in xs:
-  w=_why_not(x,t,o,now) or ('' if _inbox_allows(c,x['id'],t['sender']) else CLOSED)   # the owner's inbox rules (Access settings)
+  allowed=_inbox_allows(c,x['id'],t['sender'])
+  if not allowed and multi and people.get(x['id'],'')!=people.get(t['sender'],''): continue   # 1.81.0: someone else's key: nothing about it in the note
+  w=_why_not(x,t,o,now) or ('' if allowed else CLOSED)   # the owner's inbox rules (Access settings)
   if w: why.setdefault(w,[]).append(x['label'])
   else: ok.append(x)
  if not ok: return _rsave(c,r,'',t['agent'],route,now,say('Waiting in the task inbox: '+_reasons(why)))

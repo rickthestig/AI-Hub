@@ -20,6 +20,7 @@ from hubstore.holders import _key_label
 from hubstore.lookups import _admin, project
 from hubstore.notify_events import alert_removal_asked
 from hubstore.policy import Forbidden
+from hubstore.teamwork import hub_mode as _hub_mode
 
 RG_WINDOWS=(15,60,240)   # the minutes the portal offers; removal_allow takes any whole number from 1 to RG_MAX_MINUTES
 RG_MAX_MINUTES=24*60
@@ -48,11 +49,11 @@ def removal_gate(project_id,auth,what,dry_run=False):
  with connect() as c:
   state=_rg_state(c,project_id)
   if not (state['on'] or person_waits(c,auth,'removals')) or state['allowed_until'] or removal_pass(c,project_id,auth): return   # 1.43.0: a person's own rule, a yes for this key
-  who=_key_label(c,auth)   # 1.43.0: another person's key also names them ("Sam (Sam's laptop)")
+  who=_key_label(c,auth); ask_id=0   # 1.43.0: another person's key also names them ("Sam (Sam's laptop)")
   if not dry_run:
-   c.execute('INSERT INTO removal_asks(project,at,who,what,key) VALUES(?,?,?,?,?)',(project_id,time.time(),_cut(who,120),_cut(what,RG_ASK_TEXT),auth))
+   ask_id=c.execute('INSERT INTO removal_asks(project,at,who,what,key) VALUES(?,?,?,?,?)',(project_id,time.time(),_cut(who,120),_cut(what,RG_ASK_TEXT),auth)).lastrowid or 0
    c.execute('DELETE FROM removal_asks WHERE project=? AND id NOT IN (SELECT id FROM removal_asks WHERE project=? ORDER BY at DESC,id DESC LIMIT ?)',(project_id,project_id,RG_ASKS_KEPT))
- if not dry_run: alert_removal_asked(project_id,who,auth)
+ if not dry_run: alert_removal_asked(project_id,who,auth,ask_id)   # 1.72.0: the ask, for the alert's Allow button (hubstore/allow_links.py)
  raise Forbidden(f'This project needs the owner\'s yes before files are removed or a revision is restored (you tried to {what}). '
                  'The owner can say yes in the portal (Settings, Approvals), then try again. Saving other changes still works.')
 def removal_what_checkpoint(deleted):
@@ -87,6 +88,44 @@ def removal_guard_get(project_id: str):
   project(c,project_id); state=_rg_state(c,project_id)
   asks=[dict(at=r['at'],who=r['who'],what=r['what']) for r in c.execute('SELECT at,who,what FROM removal_asks WHERE project=? ORDER BY at DESC,id DESC LIMIT ?',(project_id,RG_ASKS_KEPT))]
  return dict(state,windows=list(RG_WINDOWS),asks=asks)
+RG_BULK_MAX=500   # projects one removal_guard_set_many call may name
+def removal_guard_list():
+ """Admin: every project with whether its removals need the owner's yes, an open window (allowed_until) and how many asks wait, for the
+ Projects page's removal guard pop-up and Settings, Projects (hub 1.75.0). Newest project first, as the Projects page lists them."""
+ now=time.time()
+ with connect() as c:
+  guard={r['project']:r for r in c.execute('SELECT project,since,allow_until FROM removal_guard')}
+  asks={r[0]:r[1] for r in c.execute('SELECT project,COUNT(*) FROM removal_asks GROUP BY project')}
+  out=[]
+  for r in c.execute('SELECT p.id,p.name,f.archived AS flag FROM projects p LEFT JOIN project_flags f ON f.project=p.id ORDER BY p.updated DESC'):
+   g=guard.get(r['id'])
+   until=g['allow_until'] if g and g['allow_until'] and g['allow_until']>now else None
+   out.append(dict(project_id=r['id'],name=r['name'],archived=bool(r['flag']),on=bool(g),since=g['since'] if g else None,allowed_until=until,
+                   asks=asks.get(r['id'],0) if g else 0))
+  mode=_hub_mode(c)
+ return dict(projects=out,on=sum(1 for p in out if p['on']),multi_user=mode=='multi',max=RG_BULK_MAX)
+def removal_guard_set_many(project_ids: list,on: bool=True):
+ """Admin: turn "Removals need your yes" on, or off, for several projects in one go (hub 1.75.0, the Projects page). The same rights as
+ removal_guard_set for each project (on a multi-user hub: owners and security admins). All or nothing: when one id is not a project, nothing
+ changes. Turning it off forgets those projects' asks, as it does for one project. Answers which projects changed and which already were so."""
+ if not isinstance(on,bool): raise ValueError('on must be true or false')
+ if not isinstance(project_ids,list) or not all(isinstance(p,str) and p for p in project_ids): raise ValueError('project_ids must be a list of project ids')
+ ids=list(dict.fromkeys(project_ids))
+ if not ids: raise ValueError('Pick at least one project')
+ if len(ids)>RG_BULK_MAX: raise ValueError(f'At most {RG_BULK_MAX} projects at once')
+ changed,unchanged=[],[]
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  missing=[p for p in ids if not c.execute('SELECT 1 FROM projects WHERE id=?',(p,)).fetchone()]
+  if missing: raise ValueError('Project not found: '+', '.join(_cut(p,60) for p in missing[:5])+(f' and {len(missing)-5} more' if len(missing)>5 else ''))
+  now=time.time()
+  for p in ids:
+   was=bool(c.execute('SELECT 1 FROM removal_guard WHERE project=?',(p,)).fetchone())
+   if was==on: unchanged.append(p); continue
+   if on: c.execute('INSERT INTO removal_guard(project,since,allow_until) VALUES(?,?,NULL)',(p,now))
+   else: c.execute('DELETE FROM removal_guard WHERE project=?',(p,)); c.execute('DELETE FROM removal_asks WHERE project=?',(p,))
+   changed.append(p)
+ return dict(on=on,changed=changed,unchanged=unchanged)
 def _rg_rule(c,project_id):
  """For project_rule (hubstore/access.py): what a key may know about this setting before it tries a removal."""
  state=_rg_state(c,project_id)

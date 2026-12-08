@@ -21,12 +21,13 @@ async function peopleList(fresh){
   return r;
 }
 function peopleForget(){peopleCache=null}   // the hub mode or the people changed: the pickers read them again
-// Team sign-in (hub 1.44.0): its panel under People, loaded from here so the portal pages need no change.
-{const s=document.createElement('script');s.src=new URL('sso.js',document.currentScript.src).href;document.head.append(s)}
-// Hub admins and break-glass (hub 1.45.0): the bar, the hidden sections and their panels under People, loaded the same way.
-{const s=document.createElement('script');s.src=new URL('admins.js',document.currentScript.src).href;document.head.append(s)}
-// Groups, offboarding and provisioning (hub 1.46.0): their panels under People and a project's groups, loaded the same way.
-for(const f of ['groups.js','scim.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;document.head.append(s)}
+// Team sign-in (hub 1.44.0), hub admins and break-glass (hub 1.45.0), and groups/offboarding/provisioning (hub 1.46.0),
+// loaded from here so the portal pages need no change (skipped when static/bundle-core.js already carries them).
+if(!window.__AIHUB_BUNDLED){
+{const s=document.createElement('script');s.src=new URL('sso.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
+{const s=document.createElement('script');s.src=new URL('admins.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
+for(const f of ['groups.js','scim.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;s.async=false;document.head.append(s)}
+}
 function peopleRefreshWork(){if(typeof locksRender==='function')locksRender();if(typeof scratchRender==='function')scratchRender()}   // a member change can end their locks and intents (hub 1.32.1)
 
 /* ---- Settings, People ---- */

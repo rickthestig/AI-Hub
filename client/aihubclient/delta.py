@@ -12,6 +12,7 @@ whole file, so this can only save time, never cost a wrong file. Settings live i
 """
 import base64
 import hashlib
+import http.client
 import json
 import mmap
 import os
@@ -158,21 +159,29 @@ def delta_download(hub,cfg,h,basis,dest,label):
  missing=sum(lengths[i] for i in range(count) if found[i] is None)
  if missing>size*hub.DELTA_SHARE: return False
  # Runs of the new file, in order: ('have', start, length, offset in basis) or ('get', start, length).
+ # Never coalesce a single 'get' run beyond the per-request byte cap (hub RANGES_MAX is 64 MiB).
+ cap=min(hub.DELTA_BATCH,64*1024*1024)
  runs=[]; at=0
  for i in range(count):
   if found[i] is None:
-   if runs and runs[-1][0]=='get': runs[-1][2]+=lengths[i]
-   else: runs.append(['get',at,lengths[i]])
+   left_b=lengths[i]; pos=at
+   while left_b:
+    if runs and runs[-1][0]=='get' and runs[-1][2]<cap:
+     take_b=min(left_b,cap-runs[-1][2]); runs[-1][2]+=take_b; pos+=take_b; left_b-=take_b
+    else:
+     take_b=min(left_b,cap); runs.append(['get',pos,take_b]); pos+=take_b; left_b-=take_b
   elif runs and runs[-1][0]=='have' and runs[-1][3]+runs[-1][2]==found[i]: runs[-1][2]+=lengths[i]
   else: runs.append(['have',at,lengths[i],found[i]])
   at+=lengths[i]
- # Segments of runs, each with at most DELTA_BATCH bytes (and DELTA_BATCH_RANGES ranges) to fetch: one request each, retried on its own.
+ # Segments of runs, each with at most cap bytes (and DELTA_BATCH_RANGES ranges) to fetch: one request each, retried on its own.
  segments=[]; seg=[]; want=0; ranges=0
  for run in runs:
+  if run[0]=='get' and seg and (want+run[2]>cap or ranges>=hub.DELTA_BATCH_RANGES):
+   segments.append(seg); seg=[]; want=0; ranges=0
   seg.append(run)
   if run[0]=='get':
    want+=run[2]; ranges+=1
-   if want>=hub.DELTA_BATCH or ranges>=hub.DELTA_BATCH_RANGES: segments.append(seg); seg=[]; want=0; ranges=0
+   if want>=cap or ranges>=hub.DELTA_BATCH_RANGES: segments.append(seg); seg=[]; want=0; ranges=0
  if seg: segments.append(seg)
  out=Path(dest); out=out.with_name(out.name+'.delta')
  url=cfg['url'].rstrip('/')+'/remote/blob/'+h+'/ranges'
@@ -186,13 +195,13 @@ def delta_download(hub,cfg,h,basis,dest,label):
     req=urllib.request.Request(url,data=body,headers={**hub.auth_headers(cfg),'Content-Type':'application/json','Content-Length':str(len(body))},method='POST')
     try: response=urllib.request.urlopen(req,timeout=300)
     except urllib.error.HTTPError as e: raise hub._fail(e) from e
-    except (urllib.error.URLError,OSError) as e: raise hub.TransientError('network error: '+str(e)) from e
+    except (urllib.error.URLError,OSError,http.client.HTTPException) as e: raise hub.TransientError('network error: '+str(e)) from e
    for run in segment:
     if run[0]=='have': f.write(data[run[3]:run[3]+run[2]]); continue
     left=run[2]
     while left:
      try: chunk=response.read(min(left,1<<20))
-     except (OSError,ValueError) as e: raise hub.TransientError('network error: '+str(e)) from e
+     except (OSError,ValueError,http.client.HTTPException) as e: raise hub.TransientError('network error: '+str(e)) from e
      if not chunk: raise hub.TransientError('the answer ended early')
      f.write(chunk); left-=len(chunk)
   finally:
@@ -202,7 +211,7 @@ def delta_download(hub,cfg,h,basis,dest,label):
    for k,segment in enumerate(segments,1):
     hub._retrying(lambda:fill(f,data,segment),f'{label} (changed parts {k}/{len(segments)})')
   if hub.sha256_file(out)!=h: raise RuntimeError('the assembled file does not match its checksum')
- except (RuntimeError,OSError,ValueError) as e:
+ except (RuntimeError,OSError,ValueError,http.client.HTTPException) as e:
   out.unlink(missing_ok=True); hub.log(f'{label}: downloading the whole file ({e})'); return False
  os.replace(out,dest)
  hub.log(f'{label}: fetched {missing/1048576:.2f} MiB of {size/1048576:.1f} MiB (only the changed parts)')

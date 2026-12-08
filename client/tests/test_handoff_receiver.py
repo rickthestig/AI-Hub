@@ -19,6 +19,41 @@ import modelswitch
 HANDOFF = {'id': 'incoming-1', 'project': 'demo', 'project_name': 'Demo', 'from_label': 'Other PC'}
 
 
+class FakePopen:
+    """Stands in for subprocess.Popen in a desktop question (client aihub-1.33.0 starts the question and watches it). Each script entry is one
+    process: (exit code, what it prints), ('hang', what it prints) for a question nobody answers, or an exception to raise on start."""
+    def __init__(self, script):
+        self.script, self.calls, self.killed = list(script), [], []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(argv)
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return FakeProc(self, argv, step if isinstance(step, tuple) else (step, ''))
+
+
+class FakeProc:
+    def __init__(self, owner, argv, step):
+        self.owner, self.argv, self.code = owner, argv, step[0]
+        self.stdout, self.returncode = io.StringIO(step[1]), None
+
+    def wait(self, timeout=None):
+        if self.code == 'hang':
+            import time
+            time.sleep(min(timeout or 0, 0.01))
+            raise subprocess.TimeoutExpired(self.argv, timeout)
+        self.returncode = self.code
+        return self.code
+
+    def poll(self):
+        return None if self.code == 'hang' else self.code
+
+    def kill(self):
+        self.owner.killed.append(self.argv)
+        self.code = -9
+
+
 class ReceiverTests(unittest.TestCase):
     def test_windows_popup_is_detached_and_deduplicated(self):
         with patch.object(aihub, 'api', return_value=[HANDOFF]), \
@@ -118,34 +153,35 @@ class ReceiverTests(unittest.TestCase):
             self.assertEqual(spawn.call_args.args[0][-4:], ['receive', '--id', 'incoming-1', '--ask'])
 
     def test_linux_question_uses_notification_action_then_dialog(self):
-        done = lambda code, out='': types.SimpleNamespace(returncode=code, stdout=out)
         with patch.object(aihub.sys, 'platform', 'linux'), \
              patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name), \
-             patch.object(aihub.subprocess, 'run') as run:
-            run.return_value = done(0, 'open\n')
-            self.assertTrue(aihub.receiver_message('Ready?', question=True))
-            self.assertIn('--action=open=Open', run.call_args.args[0])
-            run.return_value = done(0)  # dismissed
-            self.assertFalse(aihub.receiver_message('Ready?', question=True))
-            run.side_effect = [done(1), done(0)]  # notify-send without --action, then zenity Yes
-            self.assertTrue(aihub.receiver_message('Ready?', question=True))
-            self.assertEqual(run.call_args.args[0][0], 'zenity')
-            run.side_effect = [done(1), done(1)]  # zenity No
-            self.assertFalse(aihub.receiver_message('Ready?', question=True))
-            run.side_effect = None; run.return_value = done(0); run.reset_mock()
+             patch.object(aihub.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0, stdout='')) as run:
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(0, '7\nopen\n')])) as popen:
+                self.assertTrue(aihub.receiver_message('Ready?', question=True))
+                self.assertIn('--action=open=Open', popen.calls[0])
+                self.assertEqual(popen.calls[0][:2], ['notify-send', '-p'])  # prints its id, so it can be taken down
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(0, '7\n')])):  # dismissed
+                self.assertFalse(aihub.receiver_message('Ready?', question=True))
+            # notify-send without -p, then without --action, then zenity Yes
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(1, ''), (1, ''), (0, '')])) as popen:
+                self.assertTrue(aihub.receiver_message('Ready?', question=True))
+                self.assertNotIn('-p', popen.calls[1])
+                self.assertEqual(popen.calls[-1][0], 'zenity')
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(1, ''), (1, ''), (1, '')])):  # zenity No
+                self.assertFalse(aihub.receiver_message('Ready?', question=True))
+            run.reset_mock()
             self.assertFalse(aihub.receiver_message('Broken'))  # error message: one plain notification
             self.assertNotIn('--wait', run.call_args.args[0])
 
     def test_a_click_on_the_notification_itself_says_yes(self):
         """mako (Omarchy, Sway) shows no buttons: a click on the notification is its "default" action, and it must count as Open (aihub-1.23.0)."""
-        done = lambda code, out='': types.SimpleNamespace(returncode=code, stdout=out)
         with patch.object(aihub.sys, 'platform', 'linux'), \
-             patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name), \
-             patch.object(aihub.subprocess, 'run', return_value=done(0, 'default\n')) as run:
-            self.assertTrue(aihub.receiver_message('Ready?', question=True))
-            self.assertIn('--action=default=Open', run.call_args.args[0])
-            run.return_value = done(0, 'later\n')
-            self.assertFalse(aihub.receiver_message('Ready?', question=True))
+             patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name):
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(0, '3\ndefault\n')])) as popen:
+                self.assertTrue(aihub.receiver_message('Ready?', question=True))
+                self.assertIn('--action=default=Open', popen.calls[0])
+            with patch.object(aihub.subprocess, 'Popen', FakePopen([(0, '3\nlater\n')])):
+                self.assertFalse(aihub.receiver_message('Ready?', question=True))
 
     def test_whether_a_question_can_reach_a_screen(self):
         with patch.object(aihub.sys, 'platform', 'linux'), patch.object(aihub, 'receiver_gui_env'), \
@@ -246,7 +282,7 @@ class ReceiverTests(unittest.TestCase):
         cli = lambda spec: '/usr/bin/' + spec['bin']
         with patch.object(modelswitch, 'desktop_available', side_effect=lambda spec: 'chatgpt.desktop' if spec['bin'] == 'codex' else None), \
              patch.object(modelswitch, 'agent_bin', side_effect=cli):
-            self.assertEqual(modelswitch.launch_kind({}, codex), 'desktop')            # the home server: the app
+            self.assertEqual(modelswitch.launch_kind({}, codex), 'desktop')            # eg-server: the app
             self.assertEqual(modelswitch.launch_kind({}, opencode), 'terminal')        # always a terminal agent
             self.assertEqual(modelswitch.launch_kind({'launch_mode': 'terminal'}, codex), 'terminal')
             self.assertIsNone(modelswitch.launch_kind({'launch_mode': 'desktop'}, opencode))
@@ -475,7 +511,7 @@ class UpdateTests(unittest.TestCase):
 
 class UpdateKitTests(unittest.TestCase):
     """update_kit() pulls the Agent Kit project and runs its installer. Home, config and the kit folder all point into a temporary folder."""
-    KIT = {'id': 'ai-hub-agent-kit-test01', 'name': 'AI Hub Agent Kit', 'revision': 16, 'archived': False}
+    KIT = {'id': 'ai-hub-agent-kit-test01', 'name': 'AI Hub Agent Kit', 'revision': 16, 'archived': False, 'protected': True}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -785,34 +821,83 @@ class ReminderTests(unittest.TestCase):
 
 
 class QuestionAnswerTests(unittest.TestCase):
-    def ask(self, tools, **run):
+    def ask(self, tools, script, wait=900, **kw):
         with patch.object(aihub.sys, 'platform', 'linux'), patch.object(aihub, 'log') as log, \
              patch.object(aihub.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name if name in tools else None), \
-             patch.object(aihub.subprocess, 'run', **run) as runner:
-            self.run_mock, self.log = runner, log
-            return aihub.receiver_message('Ready?', question=True)
+             patch.object(aihub, 'QUESTION_WAIT', wait), \
+             patch.object(aihub.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0, stdout='')) as runner, \
+             patch.object(aihub.subprocess, 'Popen', FakePopen(script)) as popen:
+            self.popen, self.run_mock, self.log = popen, runner, log
+            return aihub.receiver_message('Ready?', question=True, **kw)
 
     def test_dismissed_notification_is_no_answer(self):
-        done = lambda out: types.SimpleNamespace(returncode=0, stdout=out)
-        self.assertIsNone(self.ask({'notify-send', 'zenity'}, return_value=done('')))     # closed without a button
-        self.run_mock.assert_called_once()                                                # and no second dialog
-        self.assertIs(self.ask({'notify-send'}, return_value=done('later\n')), False)      # "Not now" is a real no
-        self.assertIs(self.ask({'notify-send'}, return_value=done('open\n')), True)
+        self.assertIsNone(self.ask({'notify-send', 'zenity'}, [(0, '5\n')]))         # closed without a button
+        self.assertEqual(len(self.popen.calls), 1)                                     # and no second dialog
+        self.assertIs(self.ask({'notify-send'}, [(0, '5\nlater\n')]), False)          # "Not now" is a real no
+        self.assertIs(self.ask({'notify-send'}, [(0, '5\nopen\n')]), True)
+        self.assertIs(self.ask({'notify-send'}, [(1, ''), (0, 'open\n')]), True)       # a notify-send too old for -p is asked without it
+        self.assertNotIn('-p', self.popen.calls[1])
 
-    def test_timeout_is_no_answer(self):
-        for tools in ({'notify-send', 'zenity'}, {'zenity'}, {'kdialog'}):
+    def test_timeout_is_no_answer_and_the_question_comes_down(self):
+        for tools in ({'notify-send', 'zenity', 'gdbus'}, {'zenity'}, {'kdialog'}):
             with self.subTest(tools=tools):
-                self.assertIsNone(self.ask(tools, side_effect=subprocess.TimeoutExpired('ask', 900)))
-                self.run_mock.assert_called_once()
+                self.assertIsNone(self.ask(tools, [('hang', '9\n')], wait=0.05))
+                self.assertEqual(len(self.popen.calls), 1)
+                self.assertEqual(self.popen.killed, self.popen.calls)                 # the dialog or notify-send is ended
+                self.assertIn('nobody answered', self.log.call_args.args[0])
+                if 'notify-send' in tools:                                             # and the notification closed by its id
+                    self.assertEqual(self.run_mock.call_args.args[0][0], 'gdbus')
+                    self.assertEqual(self.run_mock.call_args.args[0][-1], '9')
+
+    def test_a_question_comes_down_once_what_it_asks_about_no_longer_waits(self):
+        checks = []
+        def waiting():
+            checks.append(1)
+            return len(checks) < 2
+        self.assertIsNone(self.ask({'notify-send', 'gdbus'}, [('hang', '42\n')], still_waiting=waiting))
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(self.popen.killed, self.popen.calls)
+        self.assertIn('org.freedesktop.Notifications.CloseNotification', self.run_mock.call_args.args[0])
+        self.assertEqual(self.run_mock.call_args.args[0][-1], '42')
+        self.assertIn('no longer waits', self.log.call_args.args[0])
+        # a check that fails counts as still waiting: the question then comes down only when nobody answers in time
+        self.assertIsNone(self.ask({'kdialog'}, ['hang'], wait=0.05, still_waiting=MagicMock(side_effect=RuntimeError('hub down'))))
+        self.assertEqual(self.popen.killed, self.popen.calls)
+        self.assertIn('nobody answered', self.log.call_args.args[0])
 
     def test_no_way_to_ask_is_no_answer(self):
-        self.assertIsNone(self.ask(set()))
-        self.run_mock.assert_not_called()
+        self.assertIsNone(self.ask(set(), []))
+        self.assertEqual(self.popen.calls, [])
         self.assertIn('No way to ask', self.log.call_args.args[0])
-        self.assertIsNone(self.ask({'zenity'}, side_effect=OSError('cannot start')))       # the only tool cannot run
+        self.assertIsNone(self.ask({'zenity'}, [OSError('cannot start')]))              # the only tool cannot run
 
     def test_dialog_no_is_a_real_no(self):
-        self.assertIs(self.ask({'kdialog'}, return_value=types.SimpleNamespace(returncode=1, stdout='')), False)
+        self.assertIs(self.ask({'kdialog'}, [(1, '')]), False)
+
+
+class CloseNoteTests(unittest.TestCase):
+    def test_close_note_uses_whichever_dbus_tool_is_here(self):
+        for tool, last in (('gdbus', '42'), ('busctl', '42'), ('dbus-send', 'uint32:42')):
+            with self.subTest(tool=tool), \
+                 patch.object(aihub.shutil, 'which', side_effect=lambda name, t=tool: '/usr/bin/' + name if name == t else None), \
+                 patch.object(aihub.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)) as run:
+                self.assertTrue(aihub.close_note('42'))
+                self.assertEqual(run.call_args.args[0][0], tool)
+                self.assertEqual(run.call_args.args[0][-1], last)
+        with patch.object(aihub.shutil, 'which', return_value='/usr/bin/gdbus'), patch.object(aihub.subprocess, 'run') as run:
+            self.assertFalse(aihub.close_note('42; rm -rf ~'))   # only a number ever reaches the command
+            self.assertFalse(aihub.close_note(''))
+            run.assert_not_called()
+
+    def test_a_project_handoff_question_comes_down_once_it_is_taken(self):
+        with patch.object(aihub, 'api', return_value=[HANDOFF]):
+            self.assertTrue(aihub.handoff_waiting('incoming-1'))
+        with patch.object(aihub, 'api', return_value=[dict(HANDOFF, my_state='opened')]):
+            self.assertFalse(aihub.handoff_waiting('incoming-1'))
+        with patch.object(aihub, 'api', return_value=[]):
+            self.assertFalse(aihub.handoff_waiting('incoming-1'))   # taken elsewhere, cancelled or expired
+        with patch.object(aihub, 'api', side_effect=RuntimeError('hub down')):
+            self.assertTrue(aihub.handoff_waiting('incoming-1'))    # cannot tell: leave it up
 
 
 class DetectedAgentsTests(unittest.TestCase):

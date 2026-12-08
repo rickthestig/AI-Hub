@@ -2,11 +2,13 @@
    devices, Skills or Settings after the # as you move (history.replaceState, so moving around adds no history entries), and opens the same
    place again when the page loads: a reload, a sign-in that comes back (base.js stepUp and the sign-in after a session ends pass the whole
    address as next), or an address someone kept. #project/<id>/<tab>/<revision> (the tab and revision only when not the overview or the
-   latest), #connections/<tab>, #skills/<tab>, #settings/<tab>, #memories, #status; Projects has none. Loaded before app.js, which calls
+   latest), #connections/<tab>, #board/<tab>, #skills/<tab>, #settings/<tab>, #memories, #status; Projects has none. #allow/<token> (hub
+   1.72.0) is a removal alert's Allow link: allow-link.js opens it on Settings, Approvals and it stays in the address while its panel is open. Loaded before app.js, which calls
    routeStart once the page is set up. Every top-level name here starts with route. */
 let routeReady=false,routeBusy=false;
 // The address part for where the page is now, or null while a project is still opening (nothing is written then).
 function routeHash(){
+  if(typeof allowLinkHash==='function'){const a=allowLinkHash();if(a)return a}
   const v=currentView;
   if(v==='detail'){
     if(!current||!current.id)return null;
@@ -55,8 +57,10 @@ async function routeGo(hash){
     if(b&&!b.hidden&&detailPane!==two)showPane(two);
     return true;
   }
+  if(kind==='allow'&&typeof allowLinkOpen==='function'){await allowLinkOpen(one);return true}
+  if(kind==='approvals'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,'approvals');return true}
   if(kind==='settings'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,one);return true}
-  const open={projects:()=>view('projects'),connections:()=>connections(),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
+  const open={projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
   if(!open)return false;
   const p=open();   // each view shows at once and fills in when the hub answers
   if(viewTabSets[kind])await routeTab(viewTabSets[kind],one);

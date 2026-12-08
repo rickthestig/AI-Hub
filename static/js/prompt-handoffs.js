@@ -117,5 +117,5 @@ setInterval(()=>promptRefresh(false),20000);
 document.addEventListener('visibilitychange',()=>promptRefresh(false));
 new MutationObserver(()=>promptRefresh(true)).observe(document.body,{attributes:true,attributeFilter:['data-view']});
 // Task inbox and routing, and routines and saved prompts, have their own scripts beside this one; loading them from here gives both looks
-// the panels without a change to either page.
-for(const f of ['task-inbox.js','routines.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;document.head.append(s)}
+// the panels without a change to either page (skipped when bundled).
+if(!window.__AIHUB_BUNDLED)for(const f of ['task-inbox.js','routines.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;s.async=false;document.head.append(s)}

@@ -1,0 +1,69 @@
+worker_processes auto;
+events { worker_connections 1024; }
+http {
+  include /etc/nginx/mime.types;
+  access_log off;
+  gzip on;
+  gzip_min_length 500;
+  gzip_types text/plain text/css application/javascript application/json image/svg+xml application/manifest+json;
+  # No Basic login and no injected key: the hub protects the portal itself, first with first-run setup, then with your own sign-in.
+  # X-Real-IP is overwritten with the real client address, because the hub's sign-in lockouts key on it. Behind your own proxy, set
+  # AI_TRUSTED_PROXY in .env to its address so that address is the forwarded client's (deploy/init.py writes the lines below; hub 1.85.0).
+  # __TRUSTED_PROXY__
+  server {
+    listen 8080;
+    server_name _;
+    absolute_redirect off;   # a redirect keeps the address the browser used (scheme and port of your own proxy)
+    client_max_body_size 72m;
+    proxy_read_timeout 300s;
+    location = / { return 302 __AI_HUB_PATH__/; }
+    location = __AI_HUB_PATH__ { return 302 __AI_HUB_PATH__/; }
+    location = /healthz { proxy_pass http://hub:8790/healthz; }
+    location = /.well-known/oauth-authorization-server__AI_HUB_PATH__ {
+      proxy_pass http://hub:8790/.well-known/oauth-authorization-server;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization "";
+    }
+    location = /.well-known/oauth-protected-resource__AI_HUB_PATH__/mcp {
+      proxy_pass http://hub:8790/.well-known/oauth-protected-resource;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization "";
+    }
+    location = __AI_HUB_PATH__/mcp {
+      proxy_pass http://hub:8790/mcp;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization $http_authorization;
+      proxy_buffering off;
+    }
+    location ^~ __AI_HUB_PATH__/remote/ {
+      rewrite ^__AI_HUB_PATH__/remote/(.*)$ /api/$1 break;
+      proxy_pass http://hub:8790;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Authorization $http_authorization;
+    }
+    location ^~ __AI_HUB_PATH__/static/ {
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header X-Frame-Options "DENY" always;
+      add_header Referrer-Policy "no-referrer" always;
+      add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+      proxy_pass http://hub:8790/static/;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+    }
+    location __AI_HUB_PATH__/ {
+      add_header Cache-Control "no-store" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header X-Frame-Options "DENY" always;
+      add_header Referrer-Policy "no-referrer" always;
+      add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+      proxy_pass http://hub:8790/;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+    }
+  }
+}

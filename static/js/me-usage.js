@@ -1,7 +1,8 @@
 /* Your usage, on a person's own page (hub 1.54.0; static/me.html, hubweb/sso_ops.py me_usage, hubstore/usage_cost.py me_usage_of). The tokens and
    cost your agents reported in a month by agent, project and model, your monthly budget and your storage quota, when the hub's owner shows people
-   their own usage. Costs are list prices; a budget alerts and never stops an agent. Uses me.js's helpers ($, el, notice, api, act). Classic script,
-   no inline code. */
+   their own usage. Costs are list prices; a budget alerts and never stops an agent. 1.71.0: Your usage alerts (me_usage_alerts,
+   hubstore/usage_alerts.py): lines on your own usage that alert you once when crossed, on your own alert destinations. Uses me.js's helpers
+   ($, el, notice, api, act, row, button, when). Classic script, no inline code. */
 'use strict';
 (()=>{
 const money=x=>x>0&&x<0.01?'under $0.01':'$'+x.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -39,5 +40,53 @@ async function show(month){
   $('me-usage-note').textContent=u.note;
 }
 $('me-usage-month').onchange=act(null,()=>show($('me-usage-month').value));
-show('');
+// ---- your usage alerts (hub 1.71.0) ----
+const METERS=[['','Any limit'],['five_hour','The 5-hour limit'],['seven_day','The 7-day limit'],['spend_limit','A spend limit'],['monthly','A monthly limit'],['credits','Credits']];
+const FIELDS={
+  left:[['percent','At or under this share left (%)','number',{min:1,max:99,step:1,value:10}],['agent','Agent (empty: any)','text',{maxlength:64}],['meter','Which limit','select',METERS]],
+  amount:[['metric','Measured in','select',[['cost','Dollars'],['tokens','Tokens']]],['amount','Amount','number',{min:0,step:'any',required:''}],['period','In','select',[['day','A day'],['week','A week (from Monday)'],['month','A month']]]],
+  quiet:[['hours','Not seen for this many hours','number',{min:1,max:720,step:1,value:24}]],
+  busy:[['measure','Counting','select',[['saves','Saves'],['tokens','Tokens']]],['amount','This many or more in a day','number',{min:1,step:1,required:''}],['times','And this many times your usual day (empty: any)','number',{min:1.5,max:100,step:'any'}]]};
+function fields(kind){
+  const box=$('me-ua-fields');box.replaceChildren();
+  for(const [name,label,type,opts] of FIELDS[kind]||[]){
+    const id='me-ua-f-'+name,l=el('label',label);l.htmlFor=id;
+    let input;
+    if(type==='select'){input=el('select');for(const [v,t] of opts){const o=el('option',t);o.value=v;input.append(o)}}
+    else{input=el('input');input.type=type;input.autocomplete='off';for(const [k,v] of Object.entries(opts))input.setAttribute(k,String(v))}
+    input.id=id;input.dataset.setting=name;box.append(l,input);
+  }
+}
+function settings(kind){
+  const out={};
+  for(const i of $('me-ua-fields').querySelectorAll('[data-setting]')){const v=i.value.trim();if(i.type!=='number')out[i.dataset.setting]=v;else if(v!=='')out[i.dataset.setting]=Number(v)}
+  if(kind==='busy'&&!out.times)out.times=0;
+  return out;
+}
+async function alerts(){
+  let r;
+  try{r=await api('me_usage_alerts')}
+  catch(x){$('me-ua').hidden=true;return}   // an older hub, or no longer shown
+  if(!r.shown){$('me-ua').hidden=true;return}
+  $('me-ua').hidden=false;$('me-ua-note').textContent=r.note;
+  const kind=$('me-ua-kind');
+  if(!kind.options.length){for(const k of r.kinds){const o=el('option',k.label);o.value=k.id;kind.append(o)}fields(kind.value)}
+  const about=$('me-ua-about'),was=about.value;
+  about.replaceChildren(...[['person','All my usage'],...r.keys.map(k=>['key:'+k.id,k.label])].map(([v,t])=>{const o=el('option',t);o.value=v;return o}));
+  if([...about.options].some(o=>o.value===was))about.value=was;
+  const rules=r.rules.map(x=>row(x.name,[x.kind_label,!x.enabled?'turned off':x.paused,x.crossed?'crossed now':''].filter(Boolean).join(' · '),
+    button(x.enabled?'Turn off':'Turn on','',async()=>{await api('me_usage_alert_set',{id:x.id,kind:x.kind,scope:x.scope,target:x.target,settings:x.settings,enabled:!x.enabled});await alerts()}),
+    button('Remove','',async()=>{if(!confirm(`Remove your usage alert "${x.name}"?`))return;await api('me_usage_alert_remove',{id:x.id});notice('Usage alert removed.');await alerts()})));
+  $('me-ua-rules').replaceChildren(...(rules.length?rules:[el('p','None yet. For example: when your agents have 10% of a limit left, or when you pass $20 in a day.','muted small-note')]));
+  $('me-ua-add').hidden=r.rules.length>=r.max;
+  const recent=r.recent.map(a=>row(a.title,when(a.at)+' · '+a.body));
+  $('me-ua-recent').replaceChildren(...(recent.length?recent:[el('p','None yet.','muted small-note')]));
+}
+$('me-ua-kind').onchange=()=>fields($('me-ua-kind').value);
+$('me-ua-form').onsubmit=act($('me-ua-save'),async()=>{
+  const kind=$('me-ua-kind').value,about=$('me-ua-about').value,key=about.startsWith('key:')?about.slice(4):'';
+  const r=await api('me_usage_alert_set',{kind,scope:key?'key':'person',target:key,settings:settings(kind)});
+  notice(r.crossed?'Usage alert added. It is already crossed, so it alerts now.':'Usage alert added.');await alerts();
+});
+show('').then(alerts);
 })();

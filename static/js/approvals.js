@@ -4,7 +4,8 @@
    or memory change has Show changes, which opens the diff dialog (history.js) with what a yes would change. Approving and changing a rule ask you to confirm your
    sign-in, like the access settings. A computer's sign-in is approved only with the code its screen shows, so its row opens that box.
    settings-page.js calls approvalsBuild and approvalsLoad; an alert tapped on a phone opens this tab (#approvals). Every top-level name here
-   starts with approvals or APPROVALS. */
+   starts with approvals or APPROVALS. The Projects front page shows the same list in a small panel (static/js/approvals-widget.js, hub 1.82.0): it
+   uses approvalsRow for its buttons, approvalsLoad repaints it after each decision, and approvalsFocusOn opens this tab at one item. */
 const APPROVALS_DEPLOYS=[['auto','At once'],['approve','After I approve each one'],['granted','At once from keys granted to the project, others after I approve']];
 const APPROVALS_PEOPLE_DEPLOYS=[['approve','It waits for my yes'],['rule','It follows the project\'s rule']];
 const APPROVALS_REVIEW=[['off','Never: changes reach everyone at once'],['others','Changes from people who are not hub maintainers'],['all','Every key\'s changes, except keys you trust']];   // 1.52.0 (hubstore/review_rules.py)
@@ -34,31 +35,36 @@ function approvalsCount(n){
   b.textContent='Approvals'+(n?` (${n})`:'');b.setAttribute('aria-label',n?`Approvals, ${n} waiting`:'Approvals');
   if(typeof settingsTabs!=='undefined'&&settingsTabs)settingsTabs.move();
 }
+const APPROVALS_GIT_CHECKS={passed:'checks passed',failed:'checks failed',pending:'checks running',none:'no checks reported'};
 function approvalsRow(item){
   const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title'),actions=el('span',undefined,'row-actions');
-  const kinds={deploy:['Deploy','warn'],removal:['Removal','danger'],signin:['Sign-in','warn'],update:['Update','warn'],skill:['Skill','info'],memory:['Memory','info']},[word,tone]=kinds[item.kind]||[item.kind,'warn'];
-  const content=item.kind==='skill'||item.kind==='memory';
+  row.dataset.approvalId=item.id;   // 1.82.0: the front page's panel opens this tab at one item (approvalsFocusOn)
+  const kinds={deploy:['Deploy','warn'],removal:['Removal','danger'],signin:['Sign-in','warn'],update:['Update','warn'],skill:['Skill','info'],memory:['Memory','info'],git:['Pull request','info'],tracker:['Issue','info']},[word,tone]=kinds[item.kind]||[item.kind,'warn'];
+  const content=item.kind==='skill'||item.kind==='memory',push=item.kind==='git'&&item.offer===true;   // 1.63.0: a Git link's push offer
   const what=item.what.charAt(0).toUpperCase()+item.what.slice(1);
-  head.append(pill(word,tone),' ',el('strong',what));
+  head.append(pill(push?'Git push':word,tone),' ',el('strong',what));
   const facts=[item.project_name,item.asked_by?'asked by '+item.asked_by:'',item.summary?'“'+item.summary+'”':'',ago(item.at)];
   if(content&&item.stale)facts.push(item.kind==='skill'?'another version was published after this one was proposed':'the memory changed after this was proposed');
   if(item.kind==='removal')facts.push(item.for_everyone?'a yes allows removals here for everyone for '+approvalsMinutes(item.allow_minutes):'a yes lets this key remove here for '+approvalsMinutes(item.allow_minutes));
+  if(item.checks)facts.push(item.checks.note||APPROVALS_GIT_CHECKS[item.checks.state]||'');   // 1.60.0: the Git link's checks on a pull request or on a deploy's commit
   info.append(head,el('small',facts.filter(Boolean).join(' · '),'muted'));
+  if(item.kind==='tracker'){for(const t of [item.excerpt,item.extra?'Added in the comment: '+item.extra:''])if(t)info.append(el('small',t,'muted'))}   // 1.66.0: what the issue asks (the tracker's text, redacted and cut)
   if(item.kind==='signin'){
     const go=el('button','Enter its code','sm');go.type='button';
     go.onclick=()=>{view('connections');setTimeout(()=>{const f=$('signin-code');if(f){if(window.revealIn)revealIn(f);f.focus()}},60)};
     actions.append(go);
   }else{
     const ok=el('button',item.kind==='removal'?'Allow':'Approve','sm'),no=el('button',item.kind==='removal'?'Dismiss':'Decline','danger-ghost sm');ok.type=no.type='button';
+    if((item.kind==='git'||item.kind==='tracker')&&typeof item.url==='string'&&/^https?:\/\//.test(item.url)){const a=el('a','Open it','button sm ghost');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';actions.append(a)}
     if(content){const look=el('button','Show changes','sm ghost');look.type='button';look.onclick=busyHandler(look,()=>approvalsShowChanges(item));actions.append(look)}
     ok.onclick=busyHandler(ok,async()=>{
-      const ask=content?`Approve: ${what}? `+(item.kind==='skill'?'Computers that follow it get it at their next sync.':'Every project and agent sees it at once.'):item.kind==='update'?`${item.what.charAt(0).toUpperCase()+item.what.slice(1)} on this hub? The updater installs it at its next pass, keeps the changes made on the hub's computer and rolls back by itself if the new version is not healthy.`:item.kind==='deploy'?`Let ${item.computer} ${item.what.startsWith('run ')?item.what.replace(' on '+item.computer,''):'pull revision '+item.revision} of ${item.project_name}? Its own after-pull steps run there.`:
+      const ask=content?`Approve: ${what}? `+(item.kind==='skill'?'Computers that follow it get it at their next sync.':'Every project and agent sees it at once.'):item.kind==='update'?`${item.what.charAt(0).toUpperCase()+item.what.slice(1)} on this hub? The updater installs it at its next pass, keeps the changes made on the hub's computer and rolls back by itself if the new version is not healthy.`:push?`Send revision ${item.revision} of ${item.project_name} to ${item.where}? The hub's changes become commits there.`:item.kind==='git'?`Merge pull request #${item.number} into the linked branch? Commits it adds come back into ${item.project_name} as a new revision.`:item.kind==='tracker'?`${what}? It starts at once, and how it ends is posted back to ${item.issue_key}.`:item.kind==='deploy'?`Let ${item.computer} ${item.what.startsWith('run ')?item.what.replace(' on '+item.computer,''):'pull revision '+item.revision} of ${item.project_name}? Its own after-pull steps run there.`:
         item.for_everyone?`Allow removals in ${item.project_name} for everyone for ${approvalsMinutes(item.allow_minutes)}?`:`Let ${item.asked_by} remove files and restore revisions in ${item.project_name} for ${approvalsMinutes(item.allow_minutes)}?`;
       if(!confirm(ask))return;
       await api('approval_approve',item.kind==='deploy'?{id:item.id,revision:item.revision}:{id:item.id});
-      notice(content?(item.kind==='skill'?'Approved. It is in the skill store now.':'Approved. The hub-wide memory is updated.'):item.kind==='update'?'Approved. It installs at the updater\'s next pass (Settings, Updates).':item.kind==='deploy'?`Approved. ${item.computer} pulls it at its next check-in.`:'Allowed. Ask the agent to try again.');await approvalsLoad();
+      notice(content?(item.kind==='skill'?'Approved. It is in the skill store now.':'Approved. The hub-wide memory is updated.'):item.kind==='update'?'Approved. It installs at the updater\'s next pass (Settings, Updates).':push?'Approved. The link sends it to Git within seconds.':item.kind==='git'?'Merged. It comes back into the project at the link\'s next look.':item.kind==='tracker'?'Approved. The work starts within seconds.':item.kind==='deploy'?`Approved. ${item.computer} pulls it at its next check-in.`:'Allowed. Ask the agent to try again.');await approvalsLoad();
     });
-    no.onclick=busyHandler(no,async()=>{await api('approval_decline',{id:item.id});notice(content?'Declined. The change is dropped.':item.kind==='update'?'Declined. Later checks do not offer it again (Settings, Updates).':item.kind==='deploy'?'Declined. The computer keeps what it has.':'Dismissed.');await approvalsLoad()});
+    no.onclick=busyHandler(no,async()=>{await api('approval_decline',{id:item.id});notice(content?'Declined. The change is dropped.':item.kind==='update'?'Declined. Later checks do not offer it again (Settings, Updates).':push?'Declined. It stays in the hub; the next revision that passes asks again.':item.kind==='git'?'Declined. The pull request is closed and its branch deleted.':item.kind==='tracker'?'Declined. Nothing starts from that issue.':item.kind==='deploy'?'Declined. The computer keeps what it has.':'Dismissed.');await approvalsLoad()});
     actions.append(ok,no);
   }
   row.append(info,actions);
@@ -85,10 +91,25 @@ async function approvalsShowChanges(item){
   if(!$('diff-dialog').open)openDialog($('diff-dialog'));
   if(d.files.length===1)box.firstChild.click();
 }
+// 1.82.0: the item to show when this tab has loaded, picked on the Projects front page (static/js/approvals-widget.js).
+let approvalsFocusId='';
+function approvalsFocusOn(id){approvalsFocusId=String(id||'')}
+function approvalsFocusShow(list){
+  if(!approvalsFocusId)return;
+  const id=approvalsFocusId;approvalsFocusId='';
+  const row=[...list.children].find(r=>r.dataset&&r.dataset.approvalId===id);
+  if(!row){notice('That one is no longer waiting: it was decided already, or it ran out.');return}
+  row.tabIndex=-1;
+  requestAnimationFrame(()=>{
+    row.scrollIntoView({block:'center',behavior:typeof motionOK==='function'&&motionOK()?'smooth':'auto'});row.focus({preventScroll:true});
+    row.classList.remove('approval-flash');void row.offsetWidth;row.classList.add('approval-flash');
+  });
+}
 function approvalsWaiting(inbox){
   const list=$('approvals-waiting');if(!list)return;
   list.replaceChildren(...inbox.waiting.map(approvalsRow));
   if(!inbox.waiting.length)list.append(el('p','Nothing is waiting for your yes.','muted small-note'));
+  approvalsFocusShow(list);
   const done=$('approvals-decided');
   done.replaceChildren(...inbox.decided.map(d=>{
     const p=el('p',undefined,'small-note');
@@ -202,11 +223,12 @@ function approvalsRules(s){
   box.replaceChildren(...parts);
 }
 async function approvalsLoad(){
-  if(!$('approvals-waiting'))return;
+  if(!$('approvals-waiting')){if(typeof approvalsWidgetLoad==='function')await approvalsWidgetLoad();return}   // 1.82.0: a decision on the front page before Settings, Approvals was opened
   const [inbox,s]=await Promise.all([api('approvals_inbox'),api('approvals_settings'),projects.length?null:api('list_projects').then(l=>{projects=l})]);
   approvalsWaiting(inbox);approvalsRules(s);approvalsCount(inbox.count);
+  if(typeof approvalsWidgetPaint==='function')approvalsWidgetPaint(inbox);   // 1.82.0: the Projects front page's panel shows the same list
 }
 // An alert tapped on a phone or computer opens this tab: a new window comes with #approvals, an open one gets a message from static/sw.js.
 function approvalsOpen(){if(typeof openHubSettings==='function')openHubSettings('approvals')}
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.open==='approvals')approvalsOpen()});
-addEventListener('DOMContentLoaded',()=>{if(location.hash==='#approvals'){history.replaceState(null,'',location.pathname+location.search);setTimeout(approvalsOpen,0)}});
+addEventListener('DOMContentLoaded',()=>{if(typeof routeStart!=='function'&&location.hash==='#approvals'){history.replaceState(null,'',location.pathname+location.search);setTimeout(approvalsOpen,0)}});

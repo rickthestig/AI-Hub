@@ -175,7 +175,7 @@ class DeviceBundleUrlTests(unittest.TestCase):
   import device_bundle
   src=(Path(device_bundle.__file__).parent/'client'/'aihub.py').read_bytes()
   self.assertIn(device_bundle.CLIENT_DEFAULT.encode(),src)  # else the swap below would silently do nothing
-  home=device_bundle.CLIENT_DEFAULT.rsplit('/ai',1)[0]; host=urllib.parse.urlsplit(home).netloc.encode()  # the default hub (production, or localhost in the release package)
+  home=device_bundle.CLIENT_DEFAULT.rsplit('/ai',1)[0]; host=urllib.parse.urlsplit(home).netloc.encode()  # the default hub: a hub on this computer (hub 1.85.0)
   for origin in (home,'https://hub.example.net:8443'):
    with um.patch.object(device_bundle,'ORIGIN',origin): made=device_bundle.create_device_bundle('bundle-url')
    try:

@@ -19,7 +19,9 @@
 }
 /* ---- Colours: the accent and a light tint of the surfaces, from static/palettes.css (kept in this browser only; works with every theme),
    and an optional texture behind the page in the palette's colours (any texture with any palette; none by default). The page itself links
-   palettes.css and holds the .hub-texture layer, and static/js/theme-boot.js sets the saved choices before the page is drawn. ---- */
+   palettes.css and holds the .hub-texture layer, and static/js/theme-boot.js sets the saved choices before the page is drawn.
+   1.77.0: See-through panels (off by default) let the page show through the sidebar, panels, tiles and pop-ups, each colour theme no more
+   than keeps text readable (portal_tests/palette_contrast.py works out the levels), with or without a blur behind them. ---- */
 {
   const GROUPS=[['Gradients',[['default','Default'],['violet','Violet Daybreak'],['peach','Peach Sunrise'],['sakura','Sakura Pond'],['lagoon','Lagoon Morning'],['sunflower','Sunflower Noon'],['bamboo','Bamboo Light'],['camellia','Camellia Dusk'],['orchid','Orchid Twilight'],['star','Star River']]],
     ['More gradients',[['indigo','Indigo Hour'],['cedar','Cedar Smoke'],['moonhaze','Moon Haze'],['kyoto','Kyoto Dusk'],['harbor','Harbor Dawn'],['moss','Moss Light'],['yuzu','Yuzu Grove'],['aurora','Aurora Field'],['sage','Sage Horizon'],['kelp','Kelp Forest'],['lowtide','Low Tide'],['fuji','Fuji Morning'],['snow','Snow Country'],['lantern','Lantern Dusk'],['tottori','Tottori Dunes'],['autumn','Autumn Ridge'],['persimmon','Persimmon Haze'],['plumember','Plum Ember'],['shrine','Shrine Gate'],['redhorizon','Red Horizon']]],
@@ -27,25 +29,32 @@
   // Texture ids and names: the same list, in the same order, as EFFECTS in portal_tests/palette_contrast.py.
   const TEXTURES=[['none','None'],['hatching','Hatching'],['flow','Flow lines'],['grain','Film grain'],['digits','Digits'],['rings','Rings'],['engraving','Engraving'],['triangles','Triangles'],['led','LED dots'],['hexdots','Hex dots'],['fluted','Fluted glass'],['waves','Waves'],['contours','Contours'],['ascii','ASCII'],['braille','Braille'],['mezzotint','Mezzotint'],['diamonds','Diamonds'],['bayer','Bayer dither'],['pixels','Pixel dither'],['scanlines','Scanlines'],['halftone','Halftone'],['voronoi','Voronoi mosaic'],['bokeh','Bokeh'],['pixelsort','Pixel sort'],['satin','Satin folds'],['stepped','Stepped bands']];
   const STRENGTHS=[['subtle','Subtle'],['bold','Bold']],PALETTES=GROUPS.flatMap(([,list])=>list),root=document.documentElement;
+  const GLASS=[['off','Off'],['light','Light'],['medium','Medium'],['strong','Strong']],BLUR=[['on','On'],['off','Off']];
+  // A system that asks for less transparency or more contrast gets solid panels whatever the choice (static/palettes.css): say so in the dialog.
+  const solidBySystem=matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
   // Pages without them (an older copy of a portal page) still get the stylesheet and the layer, a moment later.
-  if(!document.querySelector('link[href$="palettes.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='static/palettes.css';document.head.append(css)}
+  if(!window.__AIHUB_BUNDLED&&!document.querySelector('link[href*="palettes.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='static/palettes.css';document.head.append(css)}
   if(!document.querySelector('.hub-texture')){const layer=document.createElement('div');layer.className='hub-texture';layer.setAttribute('aria-hidden','true');layer.append(document.createElement('i'));document.body.prepend(layer)}
   const read=(key,list,fallback)=>{let v=fallback;try{v=localStorage.getItem(key)||fallback}catch(e){}return list.some(([k])=>k===v)?v:fallback};
   const save=(key,v)=>{try{localStorage.setItem(key,v)}catch(e){}};
-  let pick=read('aihub-palette',PALETTES,'default'),tex=read('aihub-texture',TEXTURES,'none'),strength=read('aihub-texture-strength',STRENGTHS,'subtle');
+  let pick=read('aihub-palette',PALETTES,'default'),tex=read('aihub-texture',TEXTURES,'none'),strength=read('aihub-texture-strength',STRENGTHS,'subtle'),glass=read('aihub-glass',GLASS,'off'),blur=read('aihub-glass-blur',BLUR,'on');
   const btn=document.createElement('button');btn.id='palette-toggle';btn.type='button';btn.className='ghost sm';
   let dlg=null;
   const name=(list,k)=>list.find(([x])=>x===k)[1];
   const apply=()=>{
     if(pick==='default')delete root.dataset.palette;else root.dataset.palette=pick;
-    root.dataset.texture=tex;root.dataset.textureStrength=strength;
+    root.dataset.texture=tex;root.dataset.textureStrength=strength;root.dataset.glass=glass;root.dataset.glassBlur=blur;
     btn.textContent='Colours · '+name(PALETTES,pick);
-    btn.setAttribute('aria-label','Colours: '+name(PALETTES,pick)+(tex==='none'?'':', texture '+name(TEXTURES,tex)+' ('+strength+')')+'. Activate to choose another.');
+    btn.setAttribute('aria-label','Colours: '+name(PALETTES,pick)+(tex==='none'?'':', texture '+name(TEXTURES,tex)+' ('+strength+')')+(glass==='off'?'':', see-through panels '+name(GLASS,glass).toLowerCase())+'. Activate to choose another.');
     if(dlg){
       for(const b of dlg.querySelectorAll('.palette-pick'))b.setAttribute('aria-pressed',String(b.dataset.palette===pick));
       for(const b of dlg.querySelectorAll('.texture-pick'))b.setAttribute('aria-pressed',String(b.dataset.texture===tex));
       for(const b of dlg.querySelectorAll('.strength-row button'))b.setAttribute('aria-pressed',String(b.dataset.strength===strength));
       dlg.querySelector('.strength-row').hidden=tex==='none';
+      for(const b of dlg.querySelectorAll('.glass-row button'))b.setAttribute('aria-pressed',String(b.dataset.glass===glass));
+      for(const b of dlg.querySelectorAll('.blur-row button'))b.setAttribute('aria-pressed',String(b.dataset.blur===blur));
+      dlg.querySelector('.blur-row').hidden=glass==='off';
+      dlg.querySelector('.glass-system').hidden=!solidBySystem.matches;
     }
   };
   const picker=(cls,key,k,label,swatch,set)=>{
@@ -54,7 +63,14 @@
     b.onclick=()=>{set(k);apply()};
     return b;
   };
-  const open=()=>{
+  // A row of chips: one choice of several (See-through, Blur behind).
+  const chips=(cls,label,id,list,key,set)=>{
+    const row=el('div',undefined,'choice-row '+cls);row.setAttribute('role','group');row.setAttribute('aria-labelledby',id);
+    const l=el('span',label);l.id=id;row.append(l);
+    for(const [k,text] of list){const b=el('button',text,'chip');b.type='button';b.dataset[key]=k;b.onclick=()=>{set(k);apply()};row.append(b)}
+    return row;
+  };
+  const open=focus=>{
     if(!dlg){
       dlg=document.createElement('dialog');dlg.id='palette-dialog';dlg.setAttribute('aria-labelledby','palette-title');
       const h=el('h2','Colours');h.id='palette-title';
@@ -63,6 +79,11 @@
         grid.append(el('h3',group,'palette-group'));
         for(const [k,label] of list)grid.append(picker('palette-pick','palette',k,label,'pal-swatch pal-'+k,v=>{pick=v;save('aihub-palette',v)}));
       }
+      const glassHead=el('h3','See-through panels','palette-group');glassHead.id='glass-label';grid.append(glassHead);
+      grid.append(el('p','Lets the page and its texture show through the sidebar, panels, tiles and pop-ups. Each colour theme lets through only as much as keeps text readable.','muted small-note glass-note'));
+      grid.append(chips('glass-row','See-through','glass-level-label',GLASS,'glass',v=>{glass=v;save('aihub-glass',v)}));
+      grid.append(chips('blur-row','Blur behind','glass-blur-label',BLUR,'blur',v=>{blur=v;save('aihub-glass-blur',v)}));
+      grid.append(el('p','Your system asks for less transparency or more contrast, so panels stay solid here whatever you pick.','muted small-note glass-note glass-system'));
       const texHead=el('h3','Texture','palette-group');texHead.id='texture-label';grid.append(texHead);
       const row=el('div',undefined,'strength-row');row.setAttribute('role','group');row.setAttribute('aria-labelledby','strength-label');
       const rowLabel=el('span','Strength');rowLabel.id='strength-label';row.append(rowLabel);
@@ -75,15 +96,17 @@
       for(const [k,label] of TEXTURES)grid.append(picker('texture-pick','texture',k,label,'tex-swatch tex-'+k,v=>{tex=v;save('aihub-texture',v)}));
       const actions=el('div',undefined,'actions'),close=el('button','Done','primary');close.type='button';close.onclick=()=>dlg.close();
       actions.append(close);
-      dlg.append(h,el('p','Kept in this browser only. Every colour theme works with the Auto, Dark and Light themes, and any texture goes with any colour theme.','muted small-note'),grid,actions);
+      dlg.append(h,el('p','Kept in this browser only. Every colour theme works with the Auto, Dark and Light themes, and any texture and see-through level goes with any colour theme.','muted small-note'),grid,actions);
       dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
       document.body.append(dlg);
     }
     apply();
     if(!dlg.open)dlg.showModal();
-    (dlg.querySelector('.palette-pick[aria-pressed=true]')||dlg.querySelector('.palette-pick')).focus();
+    const first=focus==='glass'?dlg.querySelector('.glass-row button[aria-pressed=true]'):dlg.querySelector('.palette-pick[aria-pressed=true]');
+    (first||dlg.querySelector('.palette-pick')).focus();
   };
-  btn.onclick=open;
+  btn.onclick=()=>open();
+  solidBySystem.addEventListener('change',apply);
   $('theme-toggle').after(btn);
   apply();
   window.aihubColours={open};

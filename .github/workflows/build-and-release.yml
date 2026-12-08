@@ -1,0 +1,153 @@
+name: Build and release
+# Every push to main runs the tests and a test build of the container image. When both pass and the VERSION line in server.py names a
+# version that has no release yet (and is later than the latest release), it releases that version: release.yml builds the image for
+# linux/amd64 and linux/arm64, pushes it to ghcr.io and signs it and its SBOMs, then this workflow publishes the GitHub release, tagged with
+# the version (such as 1.75.0), with the SBOMs and, where the repository holds release/build_package.py, the package ZIP and its checksum.
+# A push that keeps the same VERSION is only tested and built, so no push makes a second release of one version.
+# The release is published here, not left to the release event, because a release made with the workflow's own token starts no other
+# workflow. Publishing a release by hand still runs release.yml, as before. Run this workflow by hand (Actions, Build and release, Run
+# workflow, on main) to try again after a failed release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-and-release-${{ github.ref }}   # one at a time, so two pushes cannot both release one version
+  cancel-in-progress: false
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max   # the release build starts from these layers
+  version:
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.decide.outputs.tag }}
+      release: ${{ steps.decide.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: decide
+        name: Is this a new version?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}" server.py)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::server.py has no VERSION='X.Y.Z' line (found '$version')"; exit 1
+          fi
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+          release=true; why="$version has no release yet"
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            release=false; why="only main is released"
+          elif out=$(gh api "repos/$GH_REPO/git/ref/tags/$version" 2>&1); then
+            release=false; why="the tag $version already exists"
+          elif ! printf '%s' "$out" | grep -q 'HTTP 404'; then
+            echo "::error::GitHub did not say whether the tag $version exists: $out"; exit 1
+          else
+            latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+            if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              release=false; why="$version is not later than the latest release, $latest"
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Release: $release ($why)"
+          echo "Release: **$release** ($why)" >> "$GITHUB_STEP_SUMMARY"
+  image:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      tested: true
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+  release:
+    needs: [version, image]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # create the release and its tag
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tags and commits since the last release, for the notes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sboms-${{ needs.version.outputs.tag }}
+          path: dist
+      - name: Package
+        run: |
+          set -euo pipefail
+          if [ ! -f release/build_package.py ]; then
+            echo "No release/build_package.py here: the release carries GitHub's source archive, which update.py checks against the commit's files."
+            exit 0
+          fi
+          # The hub revision this commit came from, which the Git link writes into its commits (Hub-Revision: N); empty when a person pushed it.
+          revision=$(git log -1 --format=%B "$GITHUB_SHA" | grep -Eo 'Hub-Revision: *[0-9]+' | grep -Eo '[0-9]+' | sort -n | tail -n 1 || true)
+          images=()
+          if [ -d docs/images ]; then images=(--images docs/images); fi
+          AI_SOURCE_REVISION="$revision" python release/build_package.py "$RUNNER_TEMP/package" "${images[@]}"
+          cp "$RUNNER_TEMP/package/ai-workspace-hub-test.zip" "$RUNNER_TEMP/package/ai-workspace-hub-test.zip.sha256" dist/
+      - name: Notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu   # not pipefail: head may stop git log early
+          previous=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          {
+            echo "Hub $TAG, published by the Build and release workflow once the tests and the image build passed on ${GITHUB_SHA:0:12}."
+            echo
+            if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
+              echo "**Changes since $previous**"
+              echo
+              git log --no-merges --format='%s' "$previous..$GITHUB_SHA" | cut -c1-200 | sed 's/^/- /' | head -n 60
+              echo
+            fi
+            echo "**Verify:** the image on ghcr.io is signed with cosign, and its SPDX and CycloneDX SBOMs are attached with their Sigstore bundles."
+            echo "docs/security-overview.md (Release integrity) shows the cosign commands."
+          } > "$RUNNER_TEMP/notes.md"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A release $TAG appeared meanwhile; adding the files to it."
+            gh release upload "$TAG" --clobber dist/*
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Hub $TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest dist/*
+          fi
+          echo "Published release **$TAG** on ${GITHUB_SHA:0:12}." >> "$GITHUB_STEP_SUMMARY"

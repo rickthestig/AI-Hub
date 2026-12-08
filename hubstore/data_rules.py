@@ -321,6 +321,9 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'budgets',"SELECT * FROM usage_budgets WHERE scope='person' AND target=?",(user,))
   ex.rows(c,'storage_quotas',"SELECT * FROM storage_quotas WHERE scope='person' AND target=?",(user,))
   ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE user=? ORDER BY at DESC',(user,))
+  ex.rows(c,'usage_alerts',"SELECT id,kind,scope,target,settings,enabled,created,updated,owner=? AS their_own FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user,user))   # 1.71.0
+  ex.rows(c,'usage_alerts_sent','SELECT rule,at,title,body FROM usage_alert_log WHERE owner=? OR person=? ORDER BY at DESC',(user,user))
+  _maybe(ex,c,'memory_checks','SELECT at,total,counts,names,title,body,sent FROM memory_check_log WHERE person=? ORDER BY at DESC',(user,))   # 1.80.0
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
@@ -364,24 +367,26 @@ def project_data_delete(project_id: str,confirm: str='',_actor=None):
   quotas=[r[0] for r in c.execute("SELECT id FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))]
   c.executemany('DELETE FROM storage_alerts WHERE quota=?',[(q,) for q in quotas]); c.execute("DELETE FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))
   c.execute("DELETE FROM storage_measure WHERE scope='project' AND target=?",(project_id,)); c.execute('DELETE FROM storage_alerts WHERE target=?',(project_id,))
-  c.execute('DELETE FROM hold_copies WHERE project=?',(project_id,))
+  c.execute(f'DELETE FROM hold_copies WHERE project=? AND user NOT IN {HELD_USERS}',(project_id,))   # a person's open hold keeps its copies
   freed=_drop_blobs(c,_unreferenced(c,hashes),True)
  _alert('Project and its data deleted',f"{by} deleted the project {p['name']} and its data ({counts['revisions']} revision{'s' if counts['revisions']!=1 else ''}). Its audit trail entries stay for the trail's kept days.")
  return dict(state='deleted',id=project_id,name=p['name'],counts=counts,audit_kept=audit,bytes=freed)
 _PERSON_TABLES=('project_members','group_members','token_users','hub_admins','person_offboards','scim_users','hold_keys')
-_PERSON_MAYBE=('sso_identities','sso_invites','sso_members','sso_sessions','notify_person_targets','oauth_person_codes')   # made by modules that may not be loaded
+_PERSON_MAYBE=('sso_identities','sso_invites','sso_members','sso_sessions','notify_person_targets','oauth_person_codes','memory_check_people')   # made by modules that may not be loaded (1.80.0: a person's own weekly memory check switch)
 def _person_counts(c,user,keys):
  marks=_in(keys)
  return dict(memberships=_count(c,'SELECT COUNT(*) FROM project_members WHERE user=?',(user,)),groups=_count(c,'SELECT COUNT(*) FROM group_members WHERE user=?',(user,)),
   sign_in_links=_count(c,'SELECT COUNT(*) FROM sso_identities WHERE user=?',(user,)),alert_destinations=_count(c,'SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)),
   token_reports=_count(c,'SELECT COUNT(*) FROM usage_tokens WHERE user=?',(user,)),
   quick_tasks=_count(c,f"SELECT COUNT(*) FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks})",(*keys,*keys,*keys)),
-  budgets_and_quotas=_count(c,"SELECT COUNT(*) FROM usage_budgets WHERE scope='person' AND target=?",(user,))+_count(c,"SELECT COUNT(*) FROM storage_quotas WHERE scope='person' AND target=?",(user,)))
+  budgets_and_quotas=_count(c,"SELECT COUNT(*) FROM usage_budgets WHERE scope='person' AND target=?",(user,))+_count(c,"SELECT COUNT(*) FROM storage_quotas WHERE scope='person' AND target=?",(user,)),
+  usage_alerts=_count(c,"SELECT COUNT(*) FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user)))   # 1.71.0
 def person_data_delete(user: str,confirm: str='',_actor=None):
  """Admin (portal), multi-user hubs, owners: delete a person and their personal records. They must be offboarded first (Settings, People),
  so they hold no key and no admin role. Without confirm it changes nothing and says what would go and what stops it (state preview). With
  confirm set to their name it deletes their account, memberships and groups, sign-in links, invites and sessions, their own alert
- destinations, guardrail rule, budgets and quotas, token reports and the quick tasks their keys sent or got. What they made in projects stays
+ destinations, guardrail rule, budgets and quotas, usage alerts (their own and the ones about them), token reports and the quick
+ tasks their keys sent or got. What they made in projects stays
  (saves, memories, scratchpad posts, handoffs), labelled with their keys' names, and their audit trail entries stay for the trail's kept
  days. Refused while a legal hold covers them."""
  by=admin_name(_actor)
@@ -406,12 +411,17 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    c.executemany(f'DELETE FROM {alerts} WHERE {col}=?',[(i,) for i in ids]); c.execute(f"DELETE FROM {scope_table} WHERE scope='person' AND target=?",(user,))
   c.execute("DELETE FROM storage_measure WHERE scope='person' AND target=?",(user,))
   c.execute('DELETE FROM usage_budget_alerts WHERE who=?',(user,))
+  mine=[r[0] for r in c.execute("SELECT id FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user))]   # 1.71.0: their own usage alerts and the ones about them (hubstore/usage_alerts.py)
+  c.executemany('DELETE FROM usage_alert_state WHERE rule=?',[(i,) for i in mine]); c.execute('DELETE FROM usage_alert_state WHERE who=?',(user,))
+  c.execute("DELETE FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user)); c.execute('DELETE FROM usage_alert_log WHERE owner=? OR person=?',(user,user))
   c.execute('DELETE FROM guardrail_rules WHERE subject=?',('person:'+user,))
   for t in _PERSON_TABLES: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
   for t in _PERSON_MAYBE:
    try: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
    except sqlite3.OperationalError: pass
-  c.execute('DELETE FROM hold_copies WHERE user=?',(user,))
+  try: c.execute('DELETE FROM memory_check_log WHERE person=?',(user,))   # 1.80.0: their own weekly memory checks (hubstore/memory_check.py)
+  except sqlite3.OperationalError: pass
+  c.execute(f'DELETE FROM hold_copies WHERE user=? AND project NOT IN {HELD_PROJECTS}',(user,))   # a project's open hold keeps its copies
   c.execute('DELETE FROM users WHERE id=?',(user,))
  _alert('Person and their data deleted',f"{by} deleted {u['name']} and their personal records. What they made in projects stays; their audit trail entries stay for the trail's kept days.")
  return dict(state='deleted',id=user,name=u['name'],counts=counts,audit_kept=audit)

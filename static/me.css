@@ -20,3 +20,7 @@
 #me-usage-panel .panel-heading select{width:auto;min-width:150px;margin-top:0}
 #me-usage-panel h3{margin:var(--s4) 0 var(--s1)}
 #me-usage-panel .row-info strong,#me-usage-panel .row-info small{overflow-wrap:anywhere}
+.me-chat-code{font-size:1.05rem;letter-spacing:.04em;padding:10px 12px;border:1px dashed var(--line-2,#8888);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+/* Your usage alerts (static/js/me-usage.js, hub 1.71.0): under Your usage. */
+#me-ua details{margin:var(--s2,8px) 0}
+#me-ua-fields{margin:0}

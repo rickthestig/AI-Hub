@@ -35,7 +35,8 @@ function tabBar(id,label,tabs,onSelect){
     b.onkeydown=e=>{
       const shown=buttons.filter(x=>!x.hidden),n=shown.length,k=shown.indexOf(b);   // a tab hidden with t.show is skipped
       let j=null;
-      if(e.key==='ArrowRight')j=(k+1)%n;else if(e.key==='ArrowLeft')j=(k-1+n)%n;else if(e.key==='Home')j=0;else if(e.key==='End')j=n-1;
+      const down=bar.getAttribute('aria-orientation')==='vertical'?'ArrowDown':'ArrowRight',up=down==='ArrowDown'?'ArrowUp':'ArrowLeft';   // the Settings side menu runs down (1.74.0)
+      if(e.key===down)j=(k+1)%n;else if(e.key===up)j=(k-1+n)%n;else if(e.key==='Home')j=0;else if(e.key==='End')j=n-1;
       if(j!==null){e.preventDefault();t.select(shown[j].dataset.tab,true)}
     };
   });
@@ -117,10 +118,13 @@ viewTabs('connections','Connect devices sections',[['computers','Computers'],['a
   if(n.querySelector('#signin-form,#token-form,a[href$="client/aihub.py"]'))return 'add';
   return 'computers';
 });
-/* ---- Skills: Library, Add skills, Who gets which ---- */
-viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills'],['sharing','Who gets which']],n=>{
-  if(n.id==='skill-subs-panel')return 'sharing';
-  if(n.parentNode&&n.parentNode.classList.contains('columns'))return 'add';
+/* ---- The agent board (static/js/board.js; its own view since hub 1.62.0): Tasks, Agents, Agent results. Its leader and settings are on
+   Settings, Tasks and board since 1.74.0. ---- */
+viewTabs('board','Board sections',[['tasks','Tasks'],['agents','Sub agents'],['results','Agent results']],
+  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents'})[n.id]||'tasks');
+/* ---- Skills: Library, Add skills. Who gets which is on Settings, Skills and memories since 1.74.0 ---- */
+viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']],n=>{
+  if(n.id==='skill-subs-moved'||n.parentNode&&n.parentNode.classList.contains('columns'))return 'add';
   return 'library';
 });
 // The access settings moved to Settings, Security: say so where they were, under Your computers.
@@ -135,7 +139,15 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills'],
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['security','Security'],['approvals','Approvals'],['projects','Projects'],['teamwork','Teamwork'],['people','People'],['data','Data'],['updates','Updates']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Updates: static/js/updates.js (1.48.0)
+const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0)
+// 1.74.0: on a wide window the tabs are a side menu in four groups (the hub, access, work, usage); a gap opens above each group's first tab.
+const SETTINGS_GROUPS=['security','projects','usage'];
+// 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
+// settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
+const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
+  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects']];   // 1.75.0: static/js/removal-guard-bulk.js
+function settingsSlot(id){return $('settings-slot-'+id)}
+const settingsWide=matchMedia('(min-width:1180px)');
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
 const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes through and says whose lock it touched'],['enforce','Enforce: the save is refused']];
 const TEAMWORK_LOCK_KEYS=['locks','lock_minutes','lock_max','release_on_stop'];
@@ -165,11 +177,14 @@ function settingsBuild(){
     if(changed)anim($('settings-pane-'+key),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
     run(()=>settingsLoad(key))();
   });
-  v.replaceChildren(settingsTabs.wrap);
+  v.replaceChildren(settingsTabs.wrap);v.classList.add('settings-page');
   for(const [k] of SETTINGS_TABS){
     const p=el('div',undefined,'pane');p.id='settings-pane-'+k;p.setAttribute('role','tabpanel');p.setAttribute('aria-labelledby','settings-tabs-'+k);p.hidden=k!=='general';
     $('settings-tabs-'+k).setAttribute('aria-controls',p.id);v.append(p);
   }
+  for(const k of SETTINGS_GROUPS)$('settings-tabs-'+k).classList.add('tab-group-start');
+  const turn=()=>{settingsTabs.bar.setAttribute('aria-orientation',settingsWide.matches?'vertical':'horizontal');settingsTabs.move()};
+  turn();settingsWide.addEventListener('change',turn);
   // General: the hub's name and links (hub-identity.js keeps the dialog), and the switches from the Settings menu.
   const hub=settingsPanel('general','settings-identity','Name, logo and links','For everyone who opens this hub. The name shows in the browser tab, the sidebar and on the sign-in pages; your logo in the sidebar, on each person\'s page and on the sign-in pages, and your icon in the tab; the links show under the sections.');
   const summary=el('div',undefined,'rows');summary.id='settings-identity-summary';
@@ -189,10 +204,13 @@ function settingsBuild(){
   if(typeof guardrailsBuild==='function')guardrailsBuild();   // Stop every agent and Agent guardrails (static/js/guardrails.js, hub 1.42.0)
   if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
   if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
+  if(typeof adminApiBuild==='function')adminApiBuild();   // Admin API and metrics: keys for scripts and scrapers (static/js/admin-api.js, hub 1.65.0)
   if(typeof approvalsBuild==='function')approvalsBuild();   // Approvals: waiting for your yes, what waits, recently decided (static/js/approvals.js, hub 1.43.0)
   if(typeof updatesBuild==='function')updatesBuild();   // Updates from GitHub: this hub, the available update, how updates install (static/js/updates.js, hub 1.48.0)
   if(typeof dataRulesBuild==='function')dataRulesBuild();   // Data: retention times, legal holds, export or delete a project or a person (static/js/data-rules.js, hub 1.55.0)
   if(typeof restoresBuild==='function')restoresBuild();   // Data: restore one project or one person from a backup (static/js/restores.js, hub 1.56.0)
+  if(typeof integrationsBuild==='function')integrationsBuild();   // Integrations: event webhooks, Slack and Teams chat actions, the daily digest (static/js/integrations.js, hub 1.59.0)
+  if(typeof trackersBuild==='function')trackersBuild();   // Integrations: issue trackers, work from a Jira or Linear issue (static/js/trackers.js, hub 1.66.0)
   const audit=settingsPanel('security','settings-audit','Audit trail','Every change and every refused call on this hub, newest first.');
   const list=el('div');list.id='audit-list';audit.append(list);
   // Projects: the state page defaults for every project without its own, and a way into one project's Settings tab.
@@ -326,10 +344,27 @@ function settingsBuild(){
     notice('These follow the defaults again.');await settingsLoad('teamwork');
   });
   multi.append(mform,mnote);
+  // 1.74.0: a place on its tab for each settings panel another script builds (SETTINGS_SLOTS), after the panels the tab's own scripts made.
+  for(const [id,pane] of SETTINGS_SLOTS){const d=el('div',undefined,'settings-slot');d.id='settings-slot-'+id;$('settings-pane-'+pane).append(d)}
+  for(const [pane,text] of [['tasks','How the hub hands out work: tasks sent to Auto, and the agent board\'s leader and settings. Which agents take board work stays on the Board, under Agents.'],
+    ['skills','Which computers and apps get which skills, and when a memory nobody touched is flagged.'],
+    ['usage','Alerts, budgets, quotas, prices, and when usage is flagged. What was used is on Status: press a figure there for the breakdown.']]){
+    const p=el('p',text,'muted small-note settings-intro');$('settings-pane-'+pane).prepend(p);
+  }
+  // Clean up unreferenced files moved here from Status (the panel is in the page markup; status.js still runs its buttons).
+  const gc=$('gc-preview')&&$('gc-preview').closest('.panel');
+  if(gc){gc.id='gc-panel';settingsSlot('gc-panel').append(gc)}
   // Settings, People: built by static/js/people.js, shown only on a multi-user hub.
   settingsTabs.show('people',false);
   if(typeof approvalsBuild!=='function')settingsTabs.show('approvals',false);   // an older page without static/js/approvals.js
-  else api('approvals_inbox').then(i=>approvalsCount(i.count)).catch(()=>{});
+  else (typeof portalWho==='function'?portalWho():Promise.resolve(null)).then(w=>{
+    if(typeof portalMay!=='function'||portalMay('approvals_inbox',w))api('approvals_inbox').then(i=>approvalsCount(i.count)).catch(()=>{});
+  });
+  if(typeof portalWho==='function')portalWho().then(w=>{
+    if(!w||w.hub_account)return;
+    const sn=$('settings-signin');if(sn)sn.hidden=true;
+    if(w.role!=='owner'){const ch=$('settings-identity-change');if(ch)ch.hidden=true}
+  });
   api('teamwork_settings').then(t=>settingsTabs.show('people',t.mode==='multi')).catch(()=>{});
   if(typeof adminsApply==='function')adminsApply();   // a narrower hub admin's tabs (static/js/admins.js, hub 1.45.0), if it loaded first
   return v;
@@ -348,8 +383,10 @@ async function settingsLoad(key){
   if(key==='general'){
     const box=$('settings-mirrors');
     box.replaceChildren(...['theme-toggle','palette-toggle','look-toggle','motion-toggle'].map(settingsMirror).filter(Boolean));
-    const s=await api('hub_identity').catch(()=>null),sum=$('settings-identity-summary');
-    $('settings-identity-change').disabled=!s||!$('identity-toggle');
+    const [s,w]=await Promise.all([api('hub_identity').catch(()=>null),typeof portalWho==='function'?portalWho():null]),sum=$('settings-identity-summary');
+    const canEdit=!!s&&!!$('identity-toggle')&&(typeof portalMay!=='function'||portalMay('hub_identity_set',w));
+    $('settings-identity-change').disabled=!canEdit;
+    $('settings-identity-change').hidden=!canEdit;
     if(!s){sum.replaceChildren(el('p','This hub cannot change its name here.','muted small-note'));return}
     const name=el('p');name.append(el('span','Name: ','muted'),el('strong',s.name));
     const links=el('p');links.append(el('span','Sidebar links: ','muted'),s.links.length?s.links.map(l=>l.label).join(', '):'none');
@@ -358,7 +395,7 @@ async function settingsLoad(key){
     sum.replaceChildren(name,...(b?[look]:[]),links);
   }else if(key==='security'){
     const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
-    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
+    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -372,21 +409,30 @@ async function settingsLoad(key){
     pick.replaceChildren(...list.filter(p=>!p.archived).concat(list.filter(p=>p.archived)).map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
     if([...pick.options].some(o=>o.value===keep))pick.value=keep;else if(current&&[...pick.options].some(o=>o.value===current.id))pick.value=current.id;
     $('settings-project-open').disabled=!pick.options.length;
+    if(typeof removalBulkLoad==='function')await removalBulkLoad();   // 1.75.0: the removal guard summary on this tab
   }else if(key==='approvals'){
     if(typeof approvalsLoad==='function')await approvalsLoad();
   }else if(key==='data'){
     if(typeof dataRulesLoad==='function')await dataRulesLoad();
-    else $('settings-pane-data').replaceChildren(el('p','Reload the page to see the data settings.','muted small-note'));
+    else $('settings-pane-data').prepend(el('p','Reload the page to see the data settings.','muted small-note'));
     if(typeof restoresLoad==='function')await restoresLoad();
+    await settingsMoved('data');
+  }else if(key==='integrations'){
+    if(typeof integrationsLoad==='function')await integrationsLoad();
+    else $('settings-pane-integrations').replaceChildren(el('p','Reload the page to see the integrations.','muted small-note'));
+    if(typeof trackersLoad==='function')await trackersLoad();   // 1.66.0
   }else if(key==='updates'){
     if(typeof updatesLoad==='function')await updatesLoad();
+  }else if(key==='tasks'||key==='skills'||key==='usage'){
+    await settingsMoved(key);
   }else if(key==='people'){
     await settingsPeople();
   }else if(key==='teamwork'){
     const t=await api('teamwork_settings').catch(()=>null);
     $('settings-teamwork-saves').hidden=!t;
     const modes=!!(t&&t.modes),multi=!!(t&&t.mode==='multi');   // a hub before 1.32.0 has one mode
-    $('settings-teamwork-hubmode').hidden=!modes;
+    const w=typeof portalWho==='function'?await portalWho():null;
+    $('settings-teamwork-hubmode').hidden=!modes||(typeof portalMay==='function'&&!portalMay('hub_mode_set',w));
     settingsTabs.show('people',multi&&modes);
     if(!t)return;
     if(modes){
@@ -421,6 +467,38 @@ async function settingsLoad(key){
     $('teamwork-scratch-note').textContent=sown.length?'You changed '+sown.length+' of these; the rest follow the defaults.':
       'Using the defaults: on, entries kept 7 days, an intent lasts an hour, and a save that changes what someone else said they are changing gets a warning.';
   }
+}
+/* 1.74.0: the tabs that hold panels other scripts build (SETTINGS_SLOTS). Each panel is made and filled by its own script, as on the page it
+   came from; a panel the hub or this session cannot use stays out. */
+async function settingsMoved(key){
+  const w=typeof portalWho==='function'?await portalWho():null,may=op=>typeof portalMay!=='function'||portalMay(op,w);
+  const jobs=[];
+  if(key==='data'){
+    if(typeof offsiteRefresh==='function'&&may('offsite_get'))jobs.push(offsiteRefresh(true));
+    const gc=$('gc-panel');if(gc)gc.hidden=!may('gc_blobs');
+    if($('storage-chart')&&!$('storage-chart').dataset.fed&&may('hub_status'))jobs.push(api('hub_status').then(()=>{$('storage-chart').dataset.fed='1'}));   // the stored-content bar (static/ui/storage-chart.js) fills from it
+  }else if(key==='tasks'){
+    if(typeof inboxRefresh==='function'&&may('routing_get'))jobs.push(inboxRefresh(true));
+    if(typeof boardSettings==='function'&&typeof boardPanel==='function'&&may('board_settings')){
+      boardPanel();   // the board's own panels (static/js/board.js); its settings go to this tab
+      jobs.push((async()=>{if(typeof boardRoster==='function'&&typeof boardAgentsState!=='undefined'&&!boardAgentsState)await boardRoster();await boardSettings()})());
+    }
+  }else if(key==='skills'){
+    if(typeof renderSkillSubs==='function'&&may('skill_subscriptions'))jobs.push((async()=>{
+      if(typeof skillList!=='undefined'&&!skillList.length)[skillList,skillTagList]=await Promise.all([api('skill_catalog'),api('skill_tags_list')]);   // the Which list
+      await renderSkillSubs();
+    })());
+    if(typeof staleSetting==='function'&&may('memory_settings'))jobs.push(api('memory_settings').then(c=>{memoryStaleDays=c.stale_days;staleSetting();$('memory-stale-days').value=String(memoryStaleDays)}));
+  }else if(key==='usage'){
+    if(typeof usageAlertsRefresh==='function'&&may('usage_alerts'))jobs.push(usageAlertsRefresh());
+    if(typeof usageCostRefresh==='function'&&may('usage_cost'))jobs.push(usageCostRefresh());
+    if(typeof usageDaysRefresh==='function'&&may('usage_days'))jobs.push(usageDaysRefresh());
+  }
+  await Promise.all(jobs.map(j=>Promise.resolve(j).catch(e=>notice(e.message,true))));
+  const pane=$('settings-pane-'+key);let none=pane.querySelector(':scope>.settings-none');
+  const shown=[...pane.querySelectorAll(':scope>.panel,:scope>.settings-slot>.panel')].some(n=>!n.hidden);
+  if(!shown&&!none){none=el('p','Nothing to set here on this hub.','muted small-note settings-none');pane.append(none)}
+  if(none)none.hidden=shown;
 }
 function settingsMulti(t){
   const box=$('settings-teamwork-multi'),c=t.choices||{},shown=t.mode==='multi'&&TEAMWORK_MULTI.every(([k])=>c[k]);
@@ -467,3 +545,88 @@ document.addEventListener('click',e=>{
   e.preventDefault();
   if(a.dataset.paneLink)showPane(a.dataset.paneLink,true);else openHubSettings(a.dataset.settingsLink);
 });
+/* ---- 1.74.0: pages keep what matters at a glance; the breakdowns open in a pop-up (a wide dialog, both looks). A pop-up is made once and keeps
+   its contents: the scripts that fill a panel keep filling it there. popupBody(key) is where another script puts a panel it builds later. ---- */
+const popups={};
+function popupMake(key,title,note){
+  if(popups[key])return popups[key];
+  const d=el('dialog',undefined,'wide popup');d.id='popup-'+key;d.setAttribute('aria-labelledby','popup-'+key+'-title');
+  const head=el('div',undefined,'dialog-head'),h=el('h2',title);h.id='popup-'+key+'-title';head.append(h);
+  if(note)head.append(el('p',note,'muted'));
+  const body=el('div',undefined,'dialog-body');body.id='popup-'+key+'-body';
+  const acts=el('div',undefined,'actions'),close=el('button','Close');close.type='button';close.id='popup-'+key+'-close';
+  acts.append(el('span',undefined,'spacer'),close);
+  d.append(head,body,acts);
+  const p={key,dialog:d,body,opener:null};
+  close.onclick=()=>shut(d);
+  d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});
+  d.addEventListener('click',e=>{   // a press outside the box closes it, as the other wide dialogs do
+    if(e.target!==d)return;
+    const r=d.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shut(d);
+  });
+  d.addEventListener('close',()=>{const o=p.opener;p.opener=null;if(o&&o.isConnected&&typeof o.focus==='function')o.focus()});
+  document.body.append(d);
+  return popups[key]=p;
+}
+function popupHold(key,title,node,note){const p=popupMake(key,title,note);if(node&&node.parentNode!==p.body)p.body.append(node);return p}
+function popupBody(key){return popups[key]?popups[key].body:null}
+function popupOpen(key,from){
+  const p=popups[key];if(!p)return;
+  p.opener=from||document.activeElement;
+  openDialog(p.dialog);
+}
+function popupClose(key){const p=popups[key];if(p)shut(p.dialog)}
+function popupCloseAll(){for(const p of Object.values(popups))shut(p.dialog)}
+/* A figure that opens its breakdown: key is a pop-up, or settings:<tab> for a tab of this page. */
+function popupTile(tile,key,what){
+  const toSettings=key.startsWith('settings:');
+  tile.classList.add('stat-pop');tile.tabIndex=0;tile.setAttribute('role','button');
+  if(!toSettings)tile.setAttribute('aria-haspopup','dialog');
+  const go=()=>toSettings?openHubSettings(key.slice(9)):popupOpen(key,tile);
+  tile.onclick=go;
+  tile.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}};
+  tile.append(el('span',what||(toSettings?'Open in Settings':'Details'),'stat-more'));
+  return tile;
+}
+// Status: the overview figures stay; device tasks, handoffs and reported agent limits open from their figures. Clean up and off-disk copies are
+// on Settings, Data; usage alerts, budgets, quotas, prices and flags on Settings, Usage and alerts.
+{
+  const sv=$('status-view');
+  const tasks=$('task-list')&&$('task-list').closest('.panel'),hand=$('status-handoffs')&&$('status-handoffs').closest('.panel');
+  if(tasks)popupHold('tasks','Recent device tasks',tasks,'Syncs, deploys and other work sent to your computers. Failed ones stay at the top.');
+  if(hand)popupHold('handoffs','Recent handoffs',hand,'Work handed from one computer or app to another.');
+  const lim=$('usage-list');
+  if(lim){
+    const was=lim.closest('details');
+    popupHold('limits','Reported agent limits',lim,'When an agent last said it reached a usage limit, and when it expects it to reset.');
+    if(was)was.remove();
+  }
+  popupMake('usage-days','Usage by day','What each computer, app and person did each day.');
+  popupMake('usage-cost','Usage and cost','Tokens and cost your agents reported. Budgets, quotas and prices are in Settings, Usage and alerts.');
+  if(sv)for(const c of sv.querySelectorAll(':scope>.columns'))if(!c.children.length)c.remove();
+  const more=sv&&sv.querySelector('.status-more');
+  if(more&&!$('status-moved')){
+    const p=el('p',undefined,'muted small-note moved-note');p.id='status-moved';
+    const link=(text,tab)=>{const b=el('button',text,'link-button');b.type='button';b.dataset.settingsLink=tab;return b};
+    p.append('Press a figure for its breakdown. Clean up and off-disk copies are in ',link('Settings, Data','data'),'; usage alerts, budgets and flags in ',
+      link('Settings, Usage and alerts','usage'),'.');
+    more.prepend(p);
+  }
+}
+// Memories: at a glance and the library stay; adding a memory and the tidy-up list open from buttons under the summary.
+{
+  const add=$('memory-form')&&$('memory-form').closest('.panel'),tidy=$('memory-tidy-panel'),sum=$('memory-summary');
+  const cols=add&&add.parentNode;
+  if(add)popupHold('memory-add','Add a memory',add,'One durable fact, hub-wide or for one project. Never store passwords or keys here.');
+  if(cols&&cols.classList.contains('columns'))cols.classList.add('one-col');
+  if(tidy)popupHold('memory-tidy','Memories to check',tidy);
+  if(sum&&!$('memory-glance-actions')){
+    const row=el('div',undefined,'actions start');row.id='memory-glance-actions';
+    const a=el('button','Add a memory','primary sm');a.type='button';a.id='memory-add-open';a.setAttribute('aria-haspopup','dialog');
+    a.onclick=()=>popupOpen('memory-add',a);
+    const t=el('button','Memories to check','sm');t.type='button';t.id='memory-tidy-open';t.setAttribute('aria-haspopup','dialog');
+    t.onclick=()=>popupOpen('memory-tidy',t);
+    row.append(a,t);sum.after(row);
+  }
+}

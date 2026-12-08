@@ -1,17 +1,182 @@
-"""SQLite connection setup and the core schema (projects, checkpoints, blobs, tokens, tasks, handoffs, ...)."""
-import sqlite3
-from hubstore.settings import DB
+"""SQLite connection setup and the core schema (projects, checkpoints, blobs, tokens, tasks, handoffs, ...). With AI_DB_URL set, connect()
+hands out PostgreSQL connections instead (hubstore/pgdb.py), which take the same SQL and behave the same way."""
+import os, sqlite3, threading
+from hubstore.settings import DB, DB_URL
+
+PG = bool(DB_URL)   # PostgreSQL storage (docs/postgres-and-standby.md); SQLite otherwise
+
+_LOCAL = threading.local()
+_STATE_LOCK = threading.Lock()
+_GEN = 0
+_WRITE_SEQ = 0
+
+def _bump_write_seq():
+ global _WRITE_SEQ
+ with _STATE_LOCK:
+  _WRITE_SEQ += 1
+  return _WRITE_SEQ
+
+def write_seq():
+ """Monotonic counter incremented whenever any hubstore connection commits or modifies rows in this process."""
+ return _WRITE_SEQ
+
+def _db_key():
+ path = str(DB)
+ if path == ':memory:': return (':memory:', None, None)
+ try:
+  st = os.stat(path)
+  return (path, st.st_dev, st.st_ino)
+ except OSError:
+  return (path, None, None)
+
+def cache_token():
+ """Process-local invalidation key combining the active DB file identity and in-process write sequence."""
+ return (_db_key(), _WRITE_SEQ)
+
+class _ThreadSlot:
+ """Holds one thread's cached SQLite connection and closes it cleanly when the thread exits."""
+ __slots__ = ('conn',)
+ def __init__(self, conn=None): self.conn = conn
+ def drop(self):
+  c = self.conn
+  self.conn = None
+  return c
+ def __del__(self):
+  c = self.conn
+  self.conn = None
+  if c is not None:
+   c._real_close()
+
+def _slot_conn():
+ slot = getattr(_LOCAL, 'slot', None)
+ return slot.conn if slot is not None else None
+
+def _set_slot(conn):
+ slot = getattr(_LOCAL, 'slot', None)
+ if conn is None:
+  if slot is not None: slot.conn = None
+  return
+ if slot is None: _LOCAL.slot = _ThreadSlot(conn)
+ else: slot.conn = conn
+
+def close_cached():
+ """Close this thread's cached SQLite handle and mark every other thread's cached handle stale (for DB swaps, restores, and tests)."""
+ global _GEN
+ with _STATE_LOCK:
+  _GEN += 1
+ if PG:
+  pgdb.close_idle()
+  return
+ slot = getattr(_LOCAL, 'slot', None)
+ c = slot.drop() if slot is not None else None
+ if c is not None:
+  if c._in_use:
+   c._pooled = False
+  else:
+   c._real_close()
 
 class Connection(sqlite3.Connection):
- """`with connect() as c` already commits or rolls back; it now also closes, so requests do not leave open connections for the garbage collector."""
+ """Thread-local pooled SQLite connection: `with connect() as c` commits or rolls back and returns the handle to this thread's slot
+ (keeping its 64 MiB cache and parsed schema warm) instead of closing it. Nested checkouts open an independent handle that closes on exit."""
+ _pooled = False
+ _in_use = False
+ _pool_key = None
+ _pool_gen = 0
+ _changes_at_checkout = 0
+
+ def _real_close(self):
+  self._pooled = False
+  self._in_use = False
+  try: super().close()
+  except Exception: pass
+
+ def _evict(self):
+  if _slot_conn() is self:
+   _set_slot(None)
+  self._real_close()
+
+ def commit(self):
+  super().commit()
+  if self.total_changes != self._changes_at_checkout:
+   _bump_write_seq()
+   self._changes_at_checkout = self.total_changes
+
+ def close(self):
+  try:
+   changed = self.total_changes != self._changes_at_checkout
+  except Exception:
+   changed = False
+  if changed:
+   _bump_write_seq()
+   try: self._changes_at_checkout = self.total_changes
+   except Exception: pass
+  if self._pooled:
+   try:
+    if self.in_transaction: self.rollback()
+   except Exception:
+    self._evict()
+    return
+   if self._pool_gen != _GEN or self._pool_key != _db_key():
+    self._evict()
+    return
+   self._in_use = False
+   return
+  self._in_use = False
+  super().close()
+
  def __exit__(self, *exc):
-  try: return super().__exit__(*exc)
-  finally: self.close()
+  try:
+   res = super().__exit__(*exc)
+   try:
+    if self.total_changes != self._changes_at_checkout:
+     _bump_write_seq()
+     self._changes_at_checkout = self.total_changes
+   except Exception: pass
+   return res
+  finally:
+   self.close()
+
 def connect():
+ if PG:
+  c = pgdb.connect()
+  c.row_factory = sqlite3.Row
+  return c
+ key = _db_key()
+ gen = _GEN
+ existing = _slot_conn()
+ if existing is not None and not existing._in_use:
+  if existing._pool_gen == gen and existing._pool_key == key and key[0] != ':memory:':
+   try:
+    if existing.in_transaction: existing.rollback()
+    existing.row_factory = sqlite3.Row
+    existing._in_use = True
+    existing._changes_at_checkout = existing.total_changes
+    return existing
+   except sqlite3.Error:
+    existing._evict()
+  else:
+   existing._evict()
  c = sqlite3.connect(DB, timeout=30, factory=Connection)
  c.row_factory = sqlite3.Row
  c.execute('PRAGMA foreign_keys=ON')
+ c.execute('PRAGMA cache_size=-65536')
+ c.execute('PRAGMA temp_store=MEMORY')
+ c.execute('PRAGMA journal_size_limit=67108864')   # the WAL file shrinks back to 64 MiB after a checkpoint (a big upload grew it)
+ c._in_use = True
+ c._pool_gen = gen
+ c._changes_at_checkout = c.total_changes
+ key = _db_key()
+ c._pool_key = key
+ if key[0] != ':memory:' and _slot_conn() is None:
+  c._pooled = True
+  _set_slot(c)
+ else:
+  c._pooled = False
  return c
+if PG:
+ from hubstore import pgdb
+ pgdb.on_change = _bump_write_seq
+ pgdb.write_seq = write_seq
 with connect() as c:
  c.executescript('''PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0,updated REAL NOT NULL);
@@ -113,4 +278,11 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS person_offboards_user ON person_offboards(user,at);
  CREATE TABLE IF NOT EXISTS scim_users(user TEXT PRIMARY KEY,user_name TEXT NOT NULL COLLATE NOCASE UNIQUE,external_id TEXT NOT NULL DEFAULT '',data TEXT NOT NULL DEFAULT '{}',
   active INTEGER NOT NULL DEFAULT 1,created REAL NOT NULL,updated REAL NOT NULL);
+ CREATE INDEX IF NOT EXISTS checkpoints_created ON checkpoints(created);
+ CREATE TABLE IF NOT EXISTS blob_sizes(hash TEXT PRIMARY KEY,size INTEGER NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS blobs_ai AFTER INSERT ON blobs BEGIN INSERT OR REPLACE INTO blob_sizes(hash,size) VALUES(NEW.hash,length(NEW.data)); END;
+ CREATE TRIGGER IF NOT EXISTS blobs_ad AFTER DELETE ON blobs BEGIN DELETE FROM blob_sizes WHERE hash=OLD.hash; END;
+ CREATE TRIGGER IF NOT EXISTS blobs_au AFTER UPDATE OF data ON blobs BEGIN INSERT OR REPLACE INTO blob_sizes(hash,size) VALUES(NEW.hash,length(NEW.data)); END;
  ''')
+ if not c.execute('SELECT 1 FROM blobs LIMIT 1').fetchone():
+  c.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('blob_sizes_ready','1')")

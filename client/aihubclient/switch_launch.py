@@ -5,8 +5,10 @@ program, and reads its settings and helpers through it (ms.CONFIG, ms.api, ...):
 patch them on modelswitch. modelswitch.py keeps a function under each of these names that loads this module and passes itself.
 """
 import hashlib
+import html
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -14,6 +16,46 @@ import sys
 from pathlib import Path
 from urllib.parse import quote as urlquote
 from urllib.parse import urlencode
+
+# Windows runs a .cmd or .bat program (an npm shim such as claude.cmd or codex.cmd) through cmd.exe, which reads its command line again: a
+# newline ends it, and quotes, %, !, ^, &, |, <, > or parentheses in an argument can start other commands (Python's subprocess cannot quote
+# for cmd.exe). So such a program gets only arguments cmd_safe passes, and the hand-off text itself waits in a file (client aihub-1.26.1).
+
+
+def via_cmd(ms, program):
+    """True when Windows would run this program through cmd.exe: a .cmd or .bat file."""
+    return os.name == 'nt' and str(program or '').lower().endswith(('.cmd', '.bat'))
+
+
+def cmd_safe(ms, arg):
+    """True when cmd.exe cannot misread arg: only letters, digits, spaces and _ . : / \\ @ + ~ # { } [ ] ' -"""
+    return re.fullmatch(r"[\w .:/\\@+~#{}\[\]'-]*", str(arg)) is not None
+
+
+def prompt_file_for(ms, root):
+    folder = root / '.aihub' if (root / '.aihub').is_dir() else ms.STATE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / 'handoff-prompt.txt'
+
+
+def pointer(ms, root, prompt_file):
+    """One short line as the opening prompt: no newlines or separators for cmd.exe or a terminal launcher to misread."""
+    return f'Continue the coding task in {root}. First read {prompt_file} which contains the handoff and current request.'
+
+
+def cmd_argv(ms, spec, entry, session, line, program):
+    """argv for an agent that cmd.exe runs, with `line` as its opening prompt when every argument is safe for cmd.exe, else without it
+    (passed False: the caller hands the prompt over another way). A model name or session id cmd.exe could misread is refused."""
+    argv, passed = ms.build_argv(spec, entry, line, session)
+    argv[0] = program
+    if passed and all(ms.cmd_safe(a) for a in argv[1:]):
+        return argv, True
+    argv, _ = ms.build_argv({**spec, 'prompt': None}, entry, '', session)
+    argv[0] = program
+    for arg in argv[1:]:
+        if not ms.cmd_safe(arg):
+            raise OSError(f'{program} runs through cmd.exe, which could misread the argument {arg!r}; it was not started')
+    return argv, False
 
 
 def start_desktop(ms, spec, entry, prompt, root):
@@ -31,6 +73,15 @@ def start_desktop(ms, spec, entry, prompt, root):
         command = command.get(sys.platform)
     if command:
         values = {'{path}': str(root), '{prompt}': prompt, '{prompt_file}': str(prompt_file)}
+        if ms.via_cmd(shutil.which(command[0]) or command[0]):
+            # cmd.exe runs this launcher: the prompt itself never goes on its command line (see cmd_safe).
+            values['{prompt}'] = ms.pointer(root, prompt_file)
+            for key in ('{path}', '{prompt_file}'):
+                if key in command and not ms.cmd_safe(values[key]):
+                    raise RuntimeError(f"{spec['name']} desktop launcher runs through cmd.exe, which could misread {values[key]!r}. "
+                                       f'Continuation prompt saved in {prompt_file}.')
+            if not ms.cmd_safe(values['{prompt}']):
+                command = [arg for arg in command if arg != '{prompt}']
         argv = [values.get(arg, arg) for arg in command]
         passed = '{prompt}' in command or '{prompt_file}' in command
         kwargs = dict(cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -105,7 +156,7 @@ def to_clipboard(ms, text):
 def notify(ms, title, text):
     if shutil.which('notify-send'):
         try:
-            subprocess.run(['notify-send', '-a', 'AI Hub', title, text], timeout=5,
+            subprocess.run(['notify-send', '-a', 'AI Hub', '--', html.escape(str(title), quote=False), html.escape(str(text), quote=False)], timeout=5,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             pass
@@ -126,7 +177,7 @@ def terminal_command(ms, conf, cwd, inner):
         # shell metacharacters in paths must remain literal arguments.
         return list(inner)
     if sys.platform == 'darwin':
-        script = f'tell application "Terminal" to do script {json.dumps("cd " + shlex.quote(str(cwd)) + " && " + shlex.join(inner))}'
+        script = f'tell application "Terminal" to do script {json.dumps("cd " + shlex.quote(str(cwd)) + " && " + shlex.join(inner), ensure_ascii=False)}'
         return ['osascript', '-e', script, '-e', 'tell application "Terminal" to activate']
     for prefix in (['xdg-terminal-exec'], ['foot'], ['alacritty', '-e'], ['kitty'], ['ghostty', '-e'],
                    ['wezterm', 'start', '--'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xterm', '-e']):
@@ -167,14 +218,16 @@ def spawn_window(ms, conf, cwd, inner):
 def start_in_window(ms, conf, spec, entry, prompt, root, session=''):
     """Open a terminal agent in its own terminal window: for a background caller that has no terminal to hand over. session: a conversation
     to carry on (see build_argv)."""
-    folder = root / '.aihub' if (root / '.aihub').is_dir() else ms.STATE_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    prompt_file = folder / 'handoff-prompt.txt'
+    prompt_file = ms.prompt_file_for(root)
     prompt_file.write_text(prompt + '\n', encoding='utf-8')
-    # One short line as the opening prompt: no newlines or separators for a terminal launcher to misread. The full text stays in the file.
-    argv, passed = ms.build_argv(spec, entry, f'Continue the coding task in {root}. First read {prompt_file} which contains the handoff and current request.',
-                                 session)
-    argv[0] = ms.agent_bin(spec) or argv[0]  # the window does not get a shell's PATH
+    # One short line as the opening prompt; the full text stays in the file. On Windows the line passes Windows Terminal (where ; starts
+    # another tab) and, for a .cmd agent, cmd.exe: a line either could misread is not passed (the prompt goes on the clipboard).
+    program = ms.agent_bin(spec) or spec['bin']  # the window does not get a shell's PATH
+    if os.name == 'nt':
+        argv, passed = ms.cmd_argv(spec, entry, session, ms.pointer(root, prompt_file), program)
+    else:
+        argv, passed = ms.build_argv(spec, entry, ms.pointer(root, prompt_file), session)
+        argv[0] = program
     if not passed:
         ms.to_clipboard(prompt)
     if not ms.spawn_window(conf, root, argv):
@@ -194,9 +247,16 @@ def start_agent(ms, spec, entry, prompt, root, session='', background=False):
     if background:
         return ms.start_in_window(conf, spec, entry, prompt, Path(root), session)
     argv, passed = ms.build_argv(spec, entry, prompt, session)
+    argv[0] = ms.agent_bin(spec) or argv[0]
+    if ms.via_cmd(argv[0]):
+        # cmd.exe would cut the hand-off at its first newline and could run text from it: the agent gets one line pointing at the file.
+        prompt_file = ms.prompt_file_for(root)
+        prompt_file.write_text(prompt + '\n', encoding='utf-8')
+        argv, passed = ms.cmd_argv(spec, entry, session, ms.pointer(root, prompt_file), argv[0])
+        if passed:
+            print(f"{spec['name']} starts with a short opening prompt; the full continuation prompt is in {prompt_file}")
     if not passed:
-        prompt_file = (root / '.aihub' if (root / '.aihub').is_dir() else ms.STATE_DIR) / 'handoff-prompt.txt'
-        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        prompt_file = ms.prompt_file_for(root)
         prompt_file.write_text(prompt + '\n', encoding='utf-8')
         copied = ms.to_clipboard(prompt)
         print(f"\n{spec['name']} cannot be started with an opening prompt from here.")
@@ -245,7 +305,7 @@ def launch(ms, root, exhausted, entry_text, session=''):
         entry = ms.pick_next(conf, exhausted, set(), {k for k, _, _ in ms.detect(conf)}) or conf['chain'][0]
     spec = reg[entry['agent']]
     note = Path(record.get('note') or (root / '.aihub' / 'handoff.md'))
-    info = {'from_label': reg.get(exhausted, {}).get('name', exhausted or 'another agent'),
+    info = {'from': exhausted or '', 'from_label': reg.get(exhausted, {}).get('name', exhausted or 'another agent'),
             'reason': record.get('reason', 'manual switch'), 'root': str(root), 'backup': backup_line + '.'}
     prompt = ms.continuation_prompt(info, note, enrolled)
     print(f'\nOpening {ms.entry_label(entry, reg)}...\n')

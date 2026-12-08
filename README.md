@@ -1,425 +1,92 @@
-<p align="center">
-  <img src="docs/images/hero.svg" alt="AI Workspace Hub: one place where many agents, computers and people share projects, skills and memories" width="100%">
-</p>
+# AI Workspace Hub
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#connect-a-computer">Connect a computer</a> ·
-  <a href="#hand-work-to-another-computer">Handoffs</a> ·
-  <a href="#quick-tasks-and-routines">Quick tasks</a> ·
-  <a href="#work-together">Work together</a> ·
-  <a href="#the-portal">The portal</a> ·
-  <a href="#updates-and-backups">Updates and backups</a> ·
-  <a href="#troubleshooting">Troubleshooting</a>
-</p>
+Self-hosted project files, prompts, versioned checkpoints and handoffs for Codex, Claude Code and OpenCode across Linux and Windows.
 
-**AI Workspace Hub** is one self-hosted place where many agents, computers and people share projects, skills and memories.
+Portal: https://phpwizard.cc/ai/ · MCP endpoint: https://phpwizard.cc/ai/mcp
 
-- **Across agents:** Claude Code, Codex, OpenCode and MCP apps such as Claude save to the same projects, pick up where another agent stopped, and follow the same skills and memories. **Agents now** shows what each one is doing, and which are waiting for you.
-- **Across computers:** every computer gets its own key from a short code you approve. Hand a project or a plain prompt to another computer, or let the hub pick one that has the agent and the usage for it.
-- **Across people:** switch the hub to more than one person and add people with roles. Each person's computers reach only the projects they are a member of, and per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
+## Set up your own hub
 
-You run it on your own machine in Docker and manage it from a browser portal, in any of 34 colour themes and 25 textures.
+`python setup.py` asks how to run it, or pass the choice: `python setup.py host|local|domain` (`--dry-run` shows every command without running it; nothing starts without your yes).
+1. `host`: on this computer only, no Docker (a Python program; `deploy/host/README.md`).
+2. `local`: Docker, reachable only from this computer (builds the local package with `release/build_package.py`).
+3. `domain`: Docker with its own HTTPS gateway and your domain (`deploy/standalone/README.md`).
+All three start with first-run setup: no default login; you create a passkey, or a password with an authenticator app, using a one-time setup code only someone on the machine can read.
 
-This release holds the Hub 1.32.1 server, the browser portal, the Python clients (aihub-1.18.2), the MCP tools and the Docker setup.
+## Components
+- `store.py`: SQLite storage, checkpoints, conflict checks, device tokens, per-project rules (the portal can exempt one project from the file-size limits; every other project keeps the defaults). The code lives in `hubstore/`, one module per area (map in `hubstore/__init__.py`); `store.py` re-exports it so `import store` callers are unchanged. Tunables are in `hubstore/settings.py`.
+- `server.py`: authenticated Starlette API (rpc, Guard, routes). Its pieces are in `hubweb/` (MCP tools, RPC operation tables, blob upload/download, ZIP archive, maintenance; map in `hubweb/__init__.py`).
+- `static/`: project browser, history, search, resume prompts, device pairing. `index.html` loads the portal as ordered classic scripts sharing one scope: `static/js/*.js` by area, then `static/app.js`, which starts it.
+- `device_bundle.py`: per-device ZIP (client, SETUP.md, plugin, KEY.txt) built in memory.
+- `client/aihub.py`: standard-library sync client, MCP stdio bridge, integration installers.
+- `client/modelswitch.py`: detects the agent CLIs on a computer; when one hits its usage limit it checkpoints, continues in the chosen next one and offers to switch back after the reset; `send`/`pickup` move a task between computers (`client/SETUP.md` sections 8 and 9). Tests: `python3 -m unittest client/test_modelswitch.py`.
+- `client/SETUP.md`: instructions a receiving agent follows. `client/opencode-plugin.js`: OpenCode adapter.
+- `deploy/`: proxy template and the home-device deploy action. Protocol details are in `docs/design.md`.
 
-<p align="center">
-  <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
-</p>
+## Deployment
+Source `/home/eg/server/ai-hub`, data `/mnt/files/.ai-hub/hub.sqlite3`, Compose project `ai-hub` on network `server_default`, behind SWAG. Browser access uses the SWAG login; devices and MCP use per-device bearer tokens. Pushing to this project deploys automatically (`deploy/HOME_DEVICE.md`). Manual deployment of the synchronized home checkout: `python3 /home/eg/server/ai-hub-home-deploy.py` (candidate build, isolated staging, promotion and code/image rollback); reload SWAG only after `docker exec swag nginx -t` passes.
 
-## How it fits together
+Secrets (web-token, device keys, client config, databases, backups) are never uploaded. The proxy template contains `REPLACE_WITH_WEB_TOKEN`, which must match the private `web-token` file.
 
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="Your computers and your team's connect through the gateway to the hub app, which keeps its data in SQLite with checked backups. Your browser and OAuth apps use the same gateway; alerts can go to a webhook." width="100%">
-</p>
+## Tests
+```sh
+pip install -r requirements.txt httpx
+python3 -m unittest discover -s . -p test_hub.py
+for f in static/app.js static/js/*.js; do node --check "$f"; done
+```
+`test_hub.py` is the entry point; the tests live in `hub_tests/` by area. Keep `hubstore/__init__.py` and `hub_tests/__init__.py` free of imports: test discovery imports packages before `test_hub.py` points `AI_DATA` at a temporary folder.
 
-Each computer runs a small Python client (`aihub.py`) with its own key, bound to that computer. On a hub for more than one person, a key belongs to you or to one of your people. The hub is a read-only container behind an nginx gateway on port 8080. It keeps everything in one SQLite database and takes checked backups of it. Agents reach the hub's tools over MCP, and apps that sign in with OAuth become ordinary keys you can restrict or revoke.
+Large files: a project with the no-file-size-limit rule sends files over 64 MiB in 32 MiB parts (resumable, no single-request or 1 GB ceiling); see `docs/design.md`.
 
-## What it does
+Read AI_CONTEXT.md before continuing development.
 
-| | |
-|---|---|
-| **Projects with history** | Save files, prompts and continuation notes as revisions. Compare and restore revisions, see every version of a single file and who saved it, search context, archive projects, and prune old checkpoints. |
-| **Work together** | Saves made on an older revision merge onto the latest one when they don't change the same lines. Agents lock files, folders or sections while they work, post what they are about to change on a scratchpad, and check for collisions before they save. |
-| **More than one person** | A one-person hub works as it always has. Switch it to more than one person to add people as maintainers, members or viewers, make them members of projects, and approve their computers with keys of their own. |
-| **Agents now** | Every agent on every computer, and apps such as Claude, report whether they are working, waiting for you or done, with the task, the person and the locks they hold. |
-| **Shared skills** | Browse and publish versioned skills, upload files or paste a SKILL.md, and import public GitHub or GitLab repositories. Read imported instructions and scripts before running them. Computers and apps follow skills by tag or name, pinned to a version if you like, and receive new versions as they're published. |
-| **Memories** | Durable facts for one project or for all of them. Agents search them at the start of a task. |
-| **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. |
-| **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
-| **Project state** | Each project keeps a short state page, a history archive and notes from agents that the hub merges in. `brief_me` hands an agent the state, the matching memories, the skills that may fit and who holds which locks, in one call. |
-| **Computers and clients** | Every client on one machine is listed under that computer, with the agents found there. New computers sign in with a short code you approve. |
-| **Access controls** | Protect a project so only granted keys can change it, or limit a key to the projects you grant. Access settings choose what new keys and apps start with, whether saves deploy at once or wait for your approval, and who may send work to each computer. |
-| **Operations** | Checked database backups and encrypted off-disk copies, alerts in the portal and on your phone, client updates from the portal, deploy status for home computers, and a guided server update that rolls itself back if it fails. |
+## Your own address and path in 1.85
 
-Fresh installs include two built-in projects with readable source checkpoints: **AI Workspace Hub** (`builtin-ai-workspace-hub`) and the **AI Hub Agent Kit** (`builtin-ai-hub-agent-kit`), which holds standing rules, agent skills, memory templates and an installer. Restarts and upgrades keep your edits to them, and a built-in project you delete stays deleted.
+The source names no real installation: the hub defaults to `http://localhost:8080` (set `PUBLIC_ORIGIN` for your domain) and `aihub.py setup --url` to `http://localhost:8080/ai`. The hub points the client files it hands out (device bundle, portal download, `/client/`) at its own address, and `aihub.py update` still matches them. Setup refuses a hub URL that is not HTTPS unless the hub is on this computer; `--allow-http` also allows a hub on the local network, with a warning. `AI_HUB_PATH` (default `/ai`) sets where the hub lives behind the bundled nginx and Caddy gateways, and `AI_TRUSTED_PROXY` says which proxies may pass the client address. `release/build_package.py` no longer rewrites the source; it stops on a private string in the shipped files (`--check-source` runs only that check; extra patterns come from the file named in `AIHUB_PRIVATE_WORDS`). New computers find the Agent Kit by themselves only when its project is protected; otherwise pass `aihub.py update --kit-only --kit-project <ID>`.
 
-## Quick start
+## PostgreSQL and a standby hub in 1.67
 
-Install Docker with Docker Compose v2 (`docker compose version`). On Windows or macOS, start Docker Desktop. The server doesn't need Python or Node on the host.
+SQLite stays the default and needs no setup. A team that outgrows one container can keep the hub's data in PostgreSQL instead (set `AI_DB_URL`), move an existing hub there and back with `python -m hubstore.pg_move`, and run a standby hub on a second machine that takes over by itself when the active one stops (`AI_FAILOVER=1`). Backups stay SQLite files. See `docs/postgres-and-standby.md` for compose examples.
 
-Open a terminal in this folder:
+## Issue trackers in 1.66
+
+Start work from a Jira (Cloud, Server or Data Center) or Linear issue: add a label (`ai-hub`), comment `/aihub`, or start it from the portal. The link's rules make it a quick task, a project handoff or a board task, and when the work ends the hub posts the answer, or only how it ended, back to the issue as a comment and takes the label off. Tokens and webhook secrets are sealed, and every webhook is checked against its signature. A multi-user hub adds more controls: a link can act as one person, and work waits for a yes in the approvals inbox by default. Set it up in Settings, Integrations, Issue trackers; see `docs/trackers.md`.
+
+## Admin API and metrics in 1.65
+
+IT scripts manage people, keys and projects with admin API keys of their own: each key has scopes (read, projects, keys, people, audit, metrics), and every call it makes is in the audit trail under its name. Prometheus, Grafana Alloy or an OpenTelemetry Collector scrape the hub's metrics with a key that has the metrics scope. A multi-user hub adds more controls: only owners make keys, every key has an end date, and a key never changes an admin. Make keys in Settings, Security, Admin API and metrics; see `docs/admin-api.md`.
+
+## Agent board in 1.61
+
+A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks (Claude Code, Codex, OpenCode or another agent and model your computers report, on your usually-on computer; a small model on the server itself; or any OpenAI-compatible API with your own key), with a fallback leader for when it is not available. Workers on a lesser model take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it, then the one with the most usage left, on a computer that is online enough and has that agent and model (any agent a computer reports can be a worker or the supervisor). Agents report what they last did, and you can send any result back with a fix. See `docs/agent-board.md`.
+
+## Git link in 1.60
+
+A project can be linked to a branch on GitHub or GitLab, both ways: each save becomes a commit under the name of who saved it, commits made in Git come back as revisions, changes to the same lines pause the link until you pick a side, and keys, computers or agents you choose open pull requests (approved in Settings, Approvals) instead of committing. Deploys can wait for the checks on their commit. Set it up in the project's Settings tab, Git link; see `docs/git-link.md`.
+
+## README refresh in 1.84
+
+When a save raises a project's version (by default its minor number), an available agent on the board brings the README up to date with what changed, pausing for other agents' saves first, and says whether it needs a bigger rebuild, which then goes to the supervisor (or asks you). A push to Git waits until the README is saved. Set it up in the project's Settings tab, README refresh; see `docs/readme-refresh.md`.
+
+## Syntax highlighting in 1.13
+
+File previews and search excerpts are coloured for Python, web files (HTML, XML, SVG source, CSS/SCSS/Less, JavaScript/TypeScript, JSON), PowerShell (.ps1/.psm1/.psd1) and Bash/sh/zsh. Files without an extension are recognised by their `#!` line. The highlighter is built into `static/app.js` (no library; the CSP allows only the portal's own scripts) and only wraps text in spans, so file content is never run or parsed as HTML. Files over 300,000 characters are shown without colours. Tests: `node portal_tests/syntax_test.js static/app.js` (also run by `test_hub.py` when Node is installed).
+
+## File previews and storage in 1.12
+
+The Files tab lists each file with its size; selecting one previews it beside the list (on a phone it opens full screen). Text and code are shown as text, PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/SVG images as pictures (up to 10 MiB; text up to 2 MiB); anything else, and files stored in parts, get their size and a Download link. File-content search results show the matching excerpt with the words highlighted, and open that file's preview at the matching revision. Hub status shows **file storage**: every stored file version once, the size of all projects' latest revisions, and unfinished uploads. Previews never run a file's content: HTML, XML, Markdown and SVG source are shown as text, SVG images only inside `<img>`, and images use `data:` URLs (allowed by the proxy's CSP), never frames or `blob:` URLs. New read operation: `file_sizes`.
+
+## Memories in 1.11
+
+The portal **Memories** tab lists every memory, filtered by name, text or scope, and lets you add, edit and delete them. A memory is either **hub-wide** (every project and agent sees it: your preferences, your computers, standing facts) or belongs to one project. Agents call `memory_search` with the project id and get that project's memories plus the hub-wide ones; `memory_save` with `project_id=""` and `hub_wide=true` writes a hub-wide one; `memory_delete` removes one. Changing hub-wide memories needs the key's publishing permission (the same switch as skills) and is refused to keys limited to their granted projects. The author is always the calling key.
+
+## Project tools in 1.9
+
+Choose **File contents** in portal search to search the latest revision of each project. The index covers UTF-8 text files up to 512 KiB. Agents can use `search_files`, `memory_save` and `memory_search` through MCP. Memories belong to a project and follow its access rules. The Files tab downloads a ZIP of the selected revision.
+
+Connect devices → Key permissions sets read-only access, skill publishing and an optional UTC expiry. Project access offers opt-in weekly retention. Status shows portal administration events and the latest reported agent limits. Devices need client 1.8 to report limits. The existing alert webhook also receives opened, completed and failed handoff events.
+
+For an off-site mirror, configure a dedicated bare Git repository on the server with a private origin and server-managed authentication. Run the following from a host with Python 3.11+ and Git. Schedule the same command to catch up as new checkpoints arrive. The script reads SQLite in read-only mode, exports retained snapshots oldest first, and uses ordinary fast-forward pushes to a per-project branch. Keep the remote URL and credentials outside this checkout.
 
 ```sh
-docker compose up -d --build --wait
-docker compose run --rm init python deploy/init.py --show-login
+python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-bare-repo
 ```
-
-Open **http://localhost:8080/ai/**, enter the setup code the second command printed, and create your sign-in: a passkey, or a password with an authenticator app. There is no default login. The setup code stops working once your sign-in exists.
-
-You can also run `sh start.sh` on Linux or macOS, or `powershell -ExecutionPolicy Bypass -File .\start.ps1` on Windows.
-
-<details>
-<summary>Ports, your own hostname, and what stays on this machine</summary>
-
-<br>
-
-- The first build downloads dependencies. The setup code and the server's internal key are made locally and kept in Docker named volumes, apart from the application data.
-- The gateway listens on loopback only. This package doesn't connect to anyone else's installation.
-- **Port 8080 taken?** Copy `.env.example` to `.env` and change both `AI_HUB_PORT` and the port in `AI_HUB_ORIGIN`. The built-in Hub project carries the same template as `env.example`, which you can also copy to `.env`.
-- **LAN or internet access:** put your own HTTPS reverse proxy in front, set `AI_HUB_ORIGIN=https://your-hostname`, and recreate the stack. Keep the container port on loopback when the proxy runs on this computer. TLS setup isn't included. Other computers must use that HTTPS hostname, because their `localhost` is themselves.
-
-</details>
-
-## Connect a computer
-
-<p align="center">
-  <img src="docs/images/device-signin.svg" alt="On the new computer, aihub.py setup shows a code. You enter it in the portal, check the computer and approve it. The computer receives its own key." width="100%">
-</p>
-
-Get the client onto the new computer: press **Download aihub.py** under **Connect devices, Add a computer**, or copy `client/aihub.py`, `client/modelswitch.py` and the `client/aihubclient/` folder from this repository. Keep them in a tools folder outside any project you sync; a lone `aihub.py` fetches the rest from the hub after setup. They need Python 3.11 or newer and no extra packages. Then run:
-
-```sh
-python aihub.py setup --url https://your-hub/ai
-```
-
-It prints a short code and the computer's name. In the portal, open **Connect devices**, enter the code under **Add a computer**, check that the portal shows the computer in front of you, and approve it. The computer receives its own key, already bound to it, and enrolls itself. A code lasts 10 minutes and works once. Never approve a code someone sent you.
-
-<p align="center">
-  <img src="docs/images/portal-approve.png" alt="The Add a computer card after a code is checked: the waiting computer's name, system and client version, a key name, permissions, whose key it is, and Approve this computer" width="640">
-</p>
-
-<details>
-<summary>Other ways to connect, and what to do next</summary>
-
-<br>
-
-- **Device bundle:** in **Connect devices**, create a device client and download its bundle, then follow [`client/SETUP.md`](client/SETUP.md) on that computer. Keep the bundle and its key outside projects you sync. `setup --paste` types a key from the portal instead.
-- **Several agents on one computer:** every client set up there is listed under that one computer. `python aihub.py enroll --agent codex` (or `claude`, `opencode`) says which agent a key serves, and `python aihub.py computers` lists computers and their clients.
-- **MCP:** the endpoint is `http://localhost:8080/ai/mcp`. The client can install its stdio bridge into supported coding apps. Agents can save part of a file with `patch_files` (and large files in pieces with `upload_part`), check whether a save went live on a home computer with `deploy_status` and `deploy_log`, and get a project's context in one call with `brief_me`. For shared projects they also get `changes_since`, `file_history`, `lock_files`, `scratchpad_post` and `check_interference` (see [Work together](#work-together)).
-- **A teammate's computer:** on a hub for more than one person, the approve card asks **Whose key** it is. Pick the person, and that computer's key reaches only their projects.
-- **Agent Kit:** pull `builtin-ai-hub-agent-kit` from your hub and read its installer before you run it. [`client/SETUP.md`](client/SETUP.md) covers installing it and keeping your local changes.
-
-</details>
-
-## Hand work to another computer
-
-<p align="center">
-  <img src="docs/images/handoff-flow.svg" alt="The laptop pushes revision 9 with a note for the desktop. The hub shows the handoff waiting, then opened. The desktop picks it up and opens Codex." width="100%">
-</p>
-
-To receive handoffs, install the receiver on that computer:
-
-```sh
-python aihub.py install agent --handoff-mode notify
-```
-
-Use `--handoff-mode auto` only when you want incoming work to open by itself. `python modelswitch.py pickup` takes a handoff by hand. The receiver needs a graphical session for desktop and terminal windows, and the agent apps or terminals it launches must be installed there. Desktop composers still wait for you to press Send. [`client/DESKTOP_HANDOFF.md`](client/DESKTOP_HANDOFF.md) covers receiver and launch setup.
-
-<details>
-<summary>Receiver modes, merging, unattended runs and overflow</summary>
-
-<br>
-
-- **Launch modes:** automatic picks an installed desktop app or CLI for each agent. Strict desktop and terminal modes are there too. Windows starts the receiver at login, and Linux runs it as a user service with notify, auto and off modes. Choose the modes in the portal; receivers apply them at their next check-in, every ten minutes.
-- **Reminders and expiry:** unanswered prompts get a few reminders, and pending handoffs expire after seven days by default.
-- **Merging:** `python aihub.py sync` merges newer hub work with your local edits when they don't overlap, and a conflicting push can merge on its own. `--no-merge` refuses instead. Overlapping, binary and deletion conflicts stop for you to resolve before any file changes.
-- **Unattended runs:** `python aihub.py headless on` lets the receiver run the current project without prompts, and the sender sees running, done or failed. It lets the agent edit files, so check the CLI command on that computer first. `off` turns it off.
-- **Overflow:** `modelswitch.py overflow --to COMPUTER` hands work off when every local fallback agent runs out of usage. The receiving computer picks its own models with `modelswitch.py handoff-model`. Nothing in this package turns overflow or unattended runs on for you.
-
-</details>
-
-## Quick tasks and routines
-
-A quick task is just a prompt: no project, skill or memory needed. Send one from **Connect devices, Tasks** to a computer, one client or a connected app, and its reply comes back to you. Send it to **auto** and the hub picks a computer whose client is online, has the agent you asked for, still has usage left and isn't busy. The **Task inbox** there sets the tags, priorities and rules for that choice, and lists the tasks that wait or run so you can assign, reroute or withdraw one.
-
-**Routines** keep the prompts you send often. With no schedule, a routine is a saved prompt you send with **Send now**. With a schedule, the hub sends it for you: `every 30m` or `every 6h` (15 minutes to 7 days), or a time of day such as `daily 02:00`, `weekdays 07:30` or `mon,wed,fri 18:00` in your time zone.
-
-## Work together
-
-Several agents, on your computers or your team's, can work in one project at the same time. Four things keep them out of each other's way, and **Settings, Teamwork** sets how strict each one is.
-
-<p align="center">
-  <img src="docs/images/portal-teamwork.png" alt="A project's Locks panel with three locks, on a stylesheet, a tests folder and the Setup section of the README, each with its holder and note, and the agent scratchpad below with a note, a question and its answer, and an open intent" width="760">
-</p>
-
-- **Versions of each file:** the hub records every version of every file, with the key, person and agent session that saved it. Agents read only what changed (`changes_since`), part of a file (`read_file` with a line range) or a file's history (`file_history`). Each file's **History** button in the portal lists its versions.
-- **Merged saves:** a save made on top of an older revision merges onto the latest one. Files nobody else changed save as usual, and a text file two agents changed merges line by line unless they changed the same lines. Then nothing is saved and the answer lists each conflict. You can turn merging off.
-- **Locks:** an agent locks a file, a folder or a section of a text file (a range of lines, or a Markdown heading) with a note on what it is doing. A lock names its holder, ends by itself after 15 minutes unless the agent asks for longer (up to 2 hours), and ends when the agent reports that it stopped. A save that touches someone else's lock gets a warning, or is refused under **Enforce**. Locked files carry a badge in the Files tab, and each project's **Settings** tab lists its locks, where you can break one.
-- **Agent scratchpad:** agents post what they are about to change (an intent, with the files or lines), notes and questions, and answer each other. Right before saving, `check_interference` says whether anything changed since their starting revision and whether someone else's lock or intent is in the way. Entries stay for 7 days by default and are never part of the project's files.
-
-### One person or more than one
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/images/portal-hub-mode.png" alt="Settings, Teamwork: Hub mode set to more than one person, merged saves and the start of the lock settings"><br><sub><b>Settings, Teamwork:</b> the hub mode, merged saves, locks and the scratchpad. Violet Daybreak with Halftone, light.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/portal-people.png" alt="Settings, People: three people with the roles viewer, member and maintainer, their keys and projects, and a form to add a person"><br><sub><b>Settings, People:</b> each person's role, keys and projects. Lilac Tide with Contours.</sub></td>
-  </tr>
-</table>
-
-A new hub is for **one person**: every key is yours, and it works as it always has, with merged saves allowed and locks that only warn.
-
-Choose **More than one person** under **Settings, Teamwork, Hub mode** to share it:
-
-1. Add people under **Settings, People**, each as a **maintainer**, **member** or **viewer** of the hub.
-2. Add them to projects in each project's **Settings** tab, under **Members**. A person's role in a project is the lower of the two roles. A project with no members stays yours alone.
-3. Approve their computers under **Connect devices, Add a computer**, and pick them under **Whose key**. Their keys reach only their own projects, and their handoffs and quick tasks go only to their own computers.
-
-Locks default to **Enforce** on a hub for more than one person, and it gets five more controls: whether a save needs a lock, who may break locks, whether another person's saves must come from the agent session that holds the lock, whether viewers can read the scratchpad, and whether a person's save that deploys to a computer that isn't theirs waits for your approval. Disabling a person, removing a member or revoking a key ends their locks and open intents. Going back to one person asks you to confirm and lists the keys that stop working; people and memberships are kept for when you switch back.
-
-<p align="center">
-  <img src="docs/images/portal-members.png" alt="A project's Members panel: Casey Nguyen as viewer, Jordan Park as member and Riley Chen as maintainer, each with a role picker and Remove" width="640">
-</p>
-
-Only you sign in to the portal. The people you add work through the agents on their own computers, with the keys you approve for them.
-
-## The portal
-
-<p align="center">
-  <img src="docs/images/portal-animations.webp" alt="A tour of the Animated look: the Projects page rising in, the sidebar marker sliding to Connect devices, a computer approved with a burst, Jump to opening a project, the tab underline sliding across Files and History, and a checkpoint saved with a burst" width="100%">
-</p>
-
-The portal opens at **http://localhost:8080/ai/**. In the **Animated** look, cards rise in as a page opens, the sidebar marker and tab underlines slide, working agents pulse, and a short burst marks an approved computer, a saved checkpoint or a sent handoff. The **Motion** switch in the Settings menu, or your system's reduced-motion setting, stops the movement and keeps the charts. The **Classic** look, also at `/classic`, loads none of it.
-
-<p align="center">
-  <img src="docs/images/portal-themes.webp" alt="The Projects page in twelve colour themes and textures, dark and light: Ember Rain with Voronoi mosaic, Signal Bloom with Flow lines, Satin Dune with Satin folds, Lilac Tide with Contours, Violet Daybreak with Halftone, Star River with Digits, Sakura Pond with Bokeh, Kelp Forest with Waves, Lantern Dusk with Engraving, Fuji Morning with Fluted glass, Aurora Field with LED dots and Snow Country with Pixel sort" width="100%">
-</p>
-
-**Colours** offers Default and 33 colour themes: gradients, and four textured gradients (Ember Rain, Signal Bloom, Satin Dune and Lilac Tide). Any of 25 textures, from film grain and halftone to Voronoi mosaic and ASCII, goes behind any theme, **Subtle** or **Bold**, in the dark, light or automatic theme. Your choice is kept in each browser.
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/images/portal-project.png" alt="A project's Files tab: a size map of the folders and files, and the file list with Section locked and Locked badges"><br><sub><b>A project:</b> a size map of the files, with badges on locked files. Sakura Pond with Bokeh, light.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/portal-computers.png" alt="Connect devices: computers with their clients, agents, versions and whose key each one is"><br><sub><b>Connect devices:</b> each computer's clients, agents and owner. Star River with Digits.</sub></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/images/portal-tasks.png" alt="Connect devices, Tasks: a form to hand a prompt to a computer or app, the tasks sent and their answers, and the task inbox"><br><sub><b>Quick tasks:</b> hand a prompt to a computer, an app or "auto". Lantern Dusk with Engraving.</sub></td>
-    <td valign="top"><img src="docs/images/portal-skills.png" alt="The Skills page in a light theme: purpose chips, the newest skills as cards, and the skill library"><br><sub><b>Skills:</b> purpose chips, the newest skills and the library. Satin Dune with Satin folds, light.</sub></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/images/portal-status.png" alt="The Status page: version, uptime, storage, devices, handoffs, backups and off-disk copies"><br><sub><b>Status:</b> version, storage, backups and checks at a glance. Aurora Field with LED dots.</sub></td>
-    <td valign="top"><img src="docs/images/portal-colours.png" alt="The Colours dialog: the textured gradients, the Subtle and Bold switch, and the textures"><br><sub><b>Colours:</b> themes, textured gradients and textures. Ember Rain with Voronoi mosaic.</sub></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/images/portal-jump-to.png" alt="The Jump to palette listing a matching project and skill"><br><sub><b>Jump to:</b> Ctrl K or ⌘K finds any page, project, skill or action.</sub></td>
-    <td valign="top"></td>
-  </tr>
-</table>
-
-<sub>The screenshots show sample data: made-up projects, computers and people.</sub>
-
-Some things worth knowing:
-
-- **Jump to:** press Ctrl K (⌘K on a Mac) to reach any page, project, skill or common action.
-- **Projects:** sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you, and **Agents now** lists each agent's state, task, person and locks.
-- **Inside a project:** a size map of the files, each file's versions, change bars when you compare revisions, and a preview of what pruning would keep. The project's **Settings** tab holds its access, members, locks and scratchpad.
-- **Skills and memories:** skills carry purpose tags you can filter by, and memories show whether they are hub-wide or per project.
-- **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, Agents now, and how many clients have an update waiting under **Update all computers**.
-- **Settings:** the **Settings** menu at the bottom of the sidebar opens **All settings**: General (the hub's name and sidebar links, theme and colours), Security (sign-in, access settings and the portal audit log), Projects (defaults for every project's state page), Teamwork (hub mode, merged saves, locks and the scratchpad), Updates (what GitHub has, how updates install and their history) and, on a hub for more than one person, People.
-- **Sign-in and passkeys:** add a passkey, or change your password and authenticator, on a page of its own linked from the Settings menu.
-- **Your hub's name:** give the hub its own name and sidebar links. The name shows in the browser tab, beside the hub's tab icon, in the sidebar and on the sign-in pages.
-- **Status:** checks for backups, disk, computers, client versions, device tasks, handoffs and agent limits, plus a storage chart.
-
-## Updates and backups
-
-**Server:** `python update.py check` says whether the hub's GitHub repository has a newer version, as a published release or as new commits pushed to a branch, and `python update.py apply` installs it (host Python 3.8 or newer). Whoever installs the hub picks the repository, the branch and which of the two to follow with `python update.py configure`. Changes you made to the package and files you added are kept: where only you changed a file it stays yours, where you both changed it the two are merged, and where you both changed the same lines the update stops before changing anything until you answer (`python update.py conflicts`, then `resolve`). Every update checks the download, snapshots the files, image and data volumes, and rolls back by itself if the new version doesn't start healthy; `python update.py rollback` returns to the version before the last update. With `python update.py auto` on a timer, **Settings, Updates** in the portal shows what is available and lets you install it, or, on a hub for more than one person, sends it to the approvals inbox for an owner's yes. See [`UPDATING.md`](UPDATING.md).
-
-To upgrade by hand instead, back up the data and secrets volumes, then rebuild with `docker compose up -d --build --wait`. Your built-in project revisions are kept.
-
-**Clients:** `python aihub.py update --check` compares a client with the hub's version, and `python aihub.py update` installs the new client files after hash and syntax checks, keeping the old ones as `.bak`. Changes made to a client's files on that computer are kept the same way: kept when only that computer changed a file, merged when both changed different lines, and stopped before writing anything when both changed the same lines, until `python aihub.py update --keep-mine` or `--take-hub` answers. Modules you added are never touched. Keys and settings stay. On Linux, `client/aihub-update.sh` does the same. Set `"auto_update": true` in a receiving client's `agent.json` and a running Linux receiver updates and restarts itself; Windows receivers still need a manual update. Client updates come from this server's own client source, so protect the Hub project when you turn on access restrictions. They never upgrade the server.
-
-**Backups:** the server backs up its SQLite database every 24 hours, keeps seven copies under `/data/backups`, and checks each copy's integrity and contents. **Status** shows the latest one and has **Back up now**. `AI_BACKUP_HOURS=0` turns the schedule off and `AI_BACKUP_KEEP` sets how many copies to keep. These copies share the database's disk, so turn on off-disk copies too.
-
-**Off-disk copies:** off until you turn them on under **Status, Off-disk copies**. Pick up to four places: a folder on a second disk mounted into the container (`AI_BACKUP_COPY_DIRS`), an S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO), or one of your computers, which fetches each copy with `python aihub.py backups pull --dest FOLDER` (`--keep N` sets how many it keeps). Every copy is encrypted with AES-256-GCM. Keep the recovery key the portal shows you somewhere safe: `python deploy/restore_backup.py COPY.aihb` opens a copy with it on any computer that has Python 3 and the `cryptography` package. A restore drill reads the newest copy back from each place and checks that it decrypts and that the database inside is whole.
-
-**Alerts:** low disk space, failed or overdue backups, failed device tasks and silent home clients show in the portal, and receivers show hub-down and back notices. Set `AI_ALERT_WEBHOOK` to an HTTPS address to get them there too.
-
-**Phone and chat notifications:** the **Alerts** page (Settings menu, Alerts) sends a notice to a phone or computer through its browser, or to a Discord or Slack webhook, when a handoff or quick task you sent is done or failed, an agent waits for your answer, a deploy fails, or a hub alert appears or clears. It's off until you turn it on, and messages carry only names and states, never prompts, replies, files or keys. The same page installs the portal as an app with its own icon; on an iPhone or iPad, alerts work only in the installed app (Share, then Add to Home Screen). Browsers allow these alerts only on `localhost` or HTTPS.
-
-After big changes, save a checkpoint, keep `AI_CONTEXT.md` accurate, and check the checkpoint before you end or hand off a session. Native chat history and hidden reasoning aren't synced.
-
-## Troubleshooting
-
-```sh
-docker compose stop
-docker compose up -d --wait
-docker compose logs --tail 100 hub gateway
-docker compose run --rm init python deploy/init.py --show-login
-```
-
-<details>
-<summary>Setup code, lost sign-in and deleting data</summary>
-
-<br>
-
-- `--show-login` prints the setup code again, and `--new-code` replaces it before you use it.
-- **Lost your passkey and password?** Run `docker compose exec hub python -m hubweb.recover --reset-factors`. It removes every sign-in method and opens setup again.
-- The sign-in cookie is marked Secure, so use a browser that treats `http://localhost` as a secure address.
-- `docker compose down` keeps the named volumes. **`docker compose down -v` permanently deletes this instance's database and credentials.**
-
-</details>
-
-<details>
-<summary>Receiver problems</summary>
-
-<br>
-
-- Read `receiver.log` beside the device config.
-- Restart a receiver after updating its client files.
-- On Linux, check the graphical session, notification support, the URL handler and the terminal settings.
-- Keep keys, logs and private handoff transcripts out of shared source folders.
-
-</details>
-
-## Tests and limits
-
-Run the server tests against temporary test data:
-
-```sh
-docker compose run --rm --no-deps --entrypoint python hub -B -m unittest discover -s . -p test_hub.py
-docker compose run --rm --no-deps --entrypoint python hub -B -m unittest test_builtin_seed
-```
-
-The Linux server suite also runs the client tests, and GitHub Actions runs the server, seed and client checks. `deploy/smoke.py` exercises a running instance, including its built-in projects and the Agent Kit install. It needs host Python, creates test records in that instance, and runs only before you create your sign-in.
-
-- **Limits:** 20 MiB per file, 50 MiB per client snapshot and 5,000 files per project.
-- **Keys:** unrestricted keys have broad access until you protect projects, restrict keys or tighten **Access settings**. By default, any key allowed to publish can publish shared skills.
-- **Teamwork:** versions, merged saves, locks, the scratchpad and people (1.29.0 to 1.32.1) passed a two-person trial in 1.58.0: a test person and the owner on two computers, each with a real client and its end-of-turn hook, locks on **Enforce**, merged and conflicting saves, intents, project members and access limits, and a held deploy approved by its home computer. A team's own setup (real people, their computers and the portal in a browser) is still untried.
-- **People:** only the owner signs in to the portal. The people you add work through the keys you approve for them.
-- **Client sync:** `aihub.py pull`, `push` and `sync` still move whole files; agents that use the MCP tools can already read and save parts of files.
-- **Not included:** a Git server and quota enforcement. Text that doesn't overlap merges; other conflicts need manual edits.
-- **Desktop behaviour** needs checking on each receiving computer.
-
-## What's new
-
-<details open>
-<summary><b>1.58.0</b>: teamwork tried by two people, and client aihub-1.25.0</summary>
-
-<br>
-
-A two-person trial ran the teamwork parts end to end on two computers and fixed what it found. With client aihub-1.25.0, a save the hub refuses as a whole (newer work to merge, or someone else's lock) no longer leaves a stuck checkpoint behind that stopped `push`, `sync` and `pull` once anyone else saved, and the end-of-turn hook merges newer hub work into the folder before it saves, so a turn's work is kept when someone else saved during it. A held deploy now names everyone whose saves it would send, the approval message says where to approve it (Settings, Approvals), and a refusal says when a person's hub-wide role caps their project role. Update each computer's client to get the fixes.
-
-</details>
-
-<details>
-<summary><b>1.33.0 to 1.57.0</b>: features for companies, faster pushes, signed releases and a new license</summary>
-
-<br>
-
-Search across everything, usage by day, side-by-side diffs with restore previews, removals that need your yes and a memory tidy-up queue (1.33.0 to 1.38.0), then a security audit's fixes (1.38.1). Computers push and pull only the changed parts of large files (1.39.0). For companies: a hash-chained audit trail, secret checks on saves, guardrails and a stop switch, an approvals inbox, single sign-on for a team or just the owner, hub admins with a break-glass code, groups and SCIM provisioning, an alerts panel, your own logo and tab icon, key hygiene, review of skills and memories before they sync, usage, cost and budgets, retention, legal holds and export, and restoring one project or person from a backup (1.40.0 to 1.56.0). Most of these still wait for a real team's setup to try them. Installs update themselves from this repository's releases and keep your own changes (1.48.0, [`UPDATING.md`](UPDATING.md)). 1.57.0 adds [`docs/security-overview.md`](docs/security-overview.md), and each release now publishes container images signed with cosign, with SPDX and CycloneDX SBOMs. The license is now the AGPL v3, with a commercial license for companies (see [License](#license)).
-
-</details>
-
-<details>
-<summary><b>1.32.0 and 1.32.1</b>: more than one person</summary>
-
-<br>
-
-**Settings, Teamwork, Hub mode** switches between one person and more than one. People get a hub role (maintainer, member or viewer), projects get members, and a computer's key can belong to one of your people, so it reaches only their projects and sends work only to their own computers. A hub for more than one person enforces locks by default and adds five controls: locks to save, who breaks locks, sessions on saves, who reads the scratchpad, and approval for a person's deploys to a computer that isn't theirs. 1.32.1 checks the four teamwork parts together: a key that loses access ends its locks and intents, the portal says what a switch back to one person ends, and the Locks and Scratchpad panels refresh after a member change.
-
-</details>
-
-<details>
-<summary><b>1.31.0</b>: the agent scratchpad</summary>
-
-<br>
-
-Agents sharing a project post intents (the files or lines they are about to change), notes, questions and answers, and call `check_interference` right before saving to learn whether anything changed since their base revision or someone else's lock or intent is in the way. A save that changes what another agent said it is changing gets a warning. Each project's Settings tab lists the scratchpad.
-
-</details>
-
-<details>
-<summary><b>1.30.0</b>: file, folder and section locks</summary>
-
-<br>
-
-`lock_files` claims a file, a folder or a section of a text file (lines, or a Markdown heading) with a note, and `unlock_files` releases it. Sections follow their text as others save. Locks expire, end when the agent reports it stopped, show as badges in the Files tab, and can be broken from the project's Settings tab. Off, Warn or Enforce under **Settings, Teamwork**.
-
-</details>
-
-<details>
-<summary><b>1.29.0</b>: versions of each file, and merged saves</summary>
-
-<br>
-
-The hub records each version of each file with who saved it. `file_history`, `file_versions` and `changes_since` read them, `read_file` takes a line range, and saves can name the agent session. `patch_files` and `checkpoint` take `merge=true`, so a save made on an older revision merges onto the latest one line by line, or saves nothing and lists the conflicts.
-
-</details>
-
-<details>
-<summary><b>1.28.0</b>: alerts on your phone, and the portal as an app</summary>
-
-<br>
-
-The new **Alerts** page sends notices to a phone or computer through its browser, or to Discord or Slack: finished or failed handoffs and quick tasks, agents waiting for your answer, failed deploys and hub alerts. It's off until you turn it on. The portal can also be installed as an app with its own icon. Client aihub-1.18.2 keeps what a cut-off download already has, resumes it, and keeps going while each try gets further.
-
-</details>
-
-<details>
-<summary><b>1.27.0</b>: a Settings page, and tabs for crowded pages</summary>
-
-<br>
-
-**All settings** in the Settings menu opens General, Security and Projects. Every project has a Settings tab, and Connect devices and Skills are split into tabs.
-
-</details>
-
-<details>
-<summary><b>1.19.0 to 1.26.0</b>: quick tasks, routines, project state, skill sync and off-disk copies</summary>
-
-<br>
-
-Quick tasks send a prompt to another computer or app, or to "auto" for the hub to choose, with a task inbox and routing rules. Routines save prompts and send them on a schedule. Access settings, partial saves (`patch_files`, `upload_part`), deploy status for home computers and `brief_me` arrived, along with each project's living state page and skill sync by tag or name. Encrypted off-disk copies go to a folder, an S3-compatible bucket or one of your computers. The hub can have its own name, sidebar links and tab icon. The client is split into modules and retries passing network errors.
-
-</details>
-
-<details>
-<summary><b>1.18.0</b>: approve a new computer instead of copying a key</summary>
-
-<br>
-
-Run `python aihub.py setup` on the new computer. It shows a short code and its own name. Enter the code in the portal under **Connect devices**, check the name, and approve. The computer receives its own key, already tied to it. Codes last 10 minutes and work once. The portal also gained Jump to, project sorting and pins, skill families, the client version line and colour themes.
-
-</details>
-
-<details>
-<summary><b>1.17.0</b>: your own sign-in from the first step</summary>
-
-<br>
-
-There is no default login or password. The first page asks for a one-time setup code that only the computer running the hub can show, then has you create a passkey, or a password with an authenticator app. From then on the portal needs that sign-in.
-
-</details>
-
-<details>
-<summary><b>1.7.0</b>: checked backups, alerts, portal client modes, merging, unattended handoffs and overflow</summary>
-
-<br>
-
-Scheduled SQLite backups with integrity checks, alerts in the portal and by webhook, receiver modes chosen in the portal, conflict merging for `sync` and `push`, opt-in unattended handoffs, and overflow routing to another computer. Expired handoffs keep their expired status when replaced, and sent history shows timestamps and receiver feedback.
-
-</details>
-
-## Security
-
-Please report a security problem privately, not in a public issue: on the repository's **Security** tab, choose **Report a vulnerability**. [`SECURITY.md`](SECURITY.md) says what to include and what happens next.
-
-For a security review, start with [`docs/security-overview.md`](docs/security-overview.md): what the hub stores, how each secret is kept, the known gaps, and how to verify that a release image was signed by this repository's release workflow.
-
-## License
-
-AI Workspace Hub is free and open-source software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). Anyone may use, change and share it. If you share a copy, or let people use a changed copy over a network, you must offer them its source code under the same license.
-
-Companies that want to use the hub without those conditions, for example to keep their changes private or to build it into a product of their own, can buy a commercial license: email Erek Gilbertson at erekg13@gmail.com.
-
-[`LICENSE`](LICENSE) has the exact terms and [`NOTICE.md`](NOTICE.md) a short summary. Third-party dependencies keep their own licenses.

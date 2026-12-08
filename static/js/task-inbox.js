@@ -1,9 +1,11 @@
-/* Task inbox and routing on Connect devices: tasks sent to "Auto" wait here until the hub routes them, and the owner sets how it routes:
+/* Task inbox and routing: tasks sent to "Auto" wait on Connect devices until the hub routes them, and the owner sets how it routes (on Settings,
+   Tasks and board since 1.74.0):
    options, each computer's or app's mode, tags, priority and open-task limit, and ordered rules (the first that matches a task applies).
    prompt-handoffs.js loads this script, so both looks have it. The inbox refreshes with the task list; settings redraw on opening the view
    and after a save, so an edit in progress is never wiped. */
 const ROUTE_OPTIONS={enabled:'Route tasks sent to Auto',route_anyone:'Also route tasks sent to "Any computer or app"',
-  apps:'Apps such as Claude Duet may take routed tasks',usage_everywhere:'An agent out of usage is out on every computer (one plan everywhere)',
+  apps:'Apps such as Claude Duet may take routed tasks',usage_everywhere:'An agent out of usage is out for everyone on this hub (one shared plan)',
+  usage_per_computer:'An agent out of usage is out only on the computer that hit the limit (a plan per computer)',
   online_minutes:'Listening means its client looked within (minutes)',reroute_minutes:'Offer it elsewhere when not taken within (minutes)',
   max_open:'Open tasks per computer (0: no limit)',usage_hours:'A usage report with no reset time counts for (hours)'};
 const ROUTE_MODES=[['','Follow the options'],['on','Always a candidate'],['off','Never']];
@@ -21,7 +23,18 @@ function inboxPanel(){
   const list=el('div',undefined,'rows');list.id='inbox-list';
   const parts=[['inbox-receivers','Computers and apps'],['inbox-options','Options'],['inbox-rules','Rules']].map(([id,title])=>{
     const d=document.createElement('details');d.id=id;d.append(el('summary',title),el('div'));return d});
-  box.append(list,...parts);
+  box.append(list);
+  // 1.74.0: how the hub routes (computers and apps, options, rules) is on Settings, Tasks and board; the waiting tasks stay here. An older page
+  // keeps the three in this panel.
+  const slot=typeof settingsSlot==='function'&&settingsSlot('task-routing');
+  if(slot){
+    const r=el('article',undefined,'panel');r.id='task-routing';r.hidden=true;
+    r.append(el('h3','Task routing'),el('p','Who may take tasks sent to "Auto", and how the hub picks one. Your rules come first; the waiting tasks are on Connect devices, Tasks.','muted small-note'),...parts);
+    slot.append(r);
+    const note=el('p',undefined,'muted small-note moved-note');note.id='inbox-moved';
+    const go=el('button','Settings, Tasks and board','link-button');go.type='button';go.dataset.settingsLink='tasks';
+    note.append('How tasks are routed: ',go,'.');box.append(note);
+  }else box.append(...parts);
   const after=typeof promptPanel==='function'?promptPanel():$('prompt-handoffs');   // right under the quick tasks panel, made first if need be
   if(after)after.after(box);else $('connections-view').append(box);
   return box;
@@ -114,8 +127,14 @@ function rulesEditor(box){
   save.onclick=busyHandler(save,async()=>{await api('routing_set',{rules:[...list.children].map(r=>r.read())});notice('Routing rules saved.');await inboxRefresh(true)});
   box.replaceChildren(el('p','The first rule that matches a task applies. Computers and clients are saved by id, so renaming one keeps its rules.','muted small-note'),list,add,save);
 }
+// Showing: the inbox on Connect devices, or the routing settings on Settings, Tasks and board (1.74.0).
+function inboxShowing(){
+  if(currentView==='connections')return true;
+  const slot=typeof settingsSlot==='function'&&settingsSlot('task-routing'),pane=slot&&slot.closest('.pane');
+  return currentView==='settings'&&!!pane&&!pane.hidden;
+}
 async function inboxRefresh(full){
-  if(inboxBusy||document.hidden||currentView!=='connections')return;
+  if(inboxBusy||document.hidden||!inboxShowing())return;
   inboxBusy=true;
   try{
     const box=inboxPanel();
@@ -124,6 +143,7 @@ async function inboxRefresh(full){
       routeState=got;
       const recv=$('inbox-receivers').lastElementChild;recv.replaceChildren(...got.receivers.map(receiverRow));fold(recv,{keep:6,noun:'computers and apps',key:'inbox-receivers'});
       optionsForm($('inbox-options').lastElementChild);rulesEditor($('inbox-rules').lastElementChild);
+      if($('task-routing'))$('task-routing').hidden=false;
     }
     const list=$('inbox-list');list.replaceChildren(...rows.map(inboxRow));
     if(!rows.length)list.append(emptyState('ill-inbox','No routed tasks waiting.','Send a task to Auto above: it waits here until a computer takes it.',true));

@@ -25,15 +25,22 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'mode':'The hub switched between one person and several people',   # hub 1.49.0 (security)
  'budgets':'A monthly budget is close to or past its limit (Status, Usage and cost)',   # hub 1.54.0 (hubstore/usage_cost.py)
  'storage':'A project, a person or the hub is close to or past its storage quota',   # hub 1.54.0
- 'data':'A legal hold was placed or ended, the retention times changed, or a project\'s or person\'s data was exported or deleted (Settings, Data)'}   # hub 1.55.0 (hubstore/data_rules.py)
+ 'data':'A legal hold was placed or ended, the retention times changed, or a project\'s or person\'s data was exported or deleted (Settings, Data)',   # hub 1.55.0 (hubstore/data_rules.py)
+ 'digest':'Daily digest: the last 24 hours in a few lines, at the time set in Settings, Integrations (only where you tick it)',   # hub 1.59.0 (hubstore/chat_actions.py)
+ 'git':'A Git link paused on a conflict, cannot reach its repository, or a commit waiting to deploy failed its checks',   # hub 1.60.0 (hubstore/git_link.py)
+ 'board':'A task on the agent board needs you, or an item on it is done (Board)',   # hub 1.61.0 (hubstore/board.py)
+ 'usage':'A usage alert crossed its line: usage left low, tokens or cost over an amount, a computer gone quiet or a busy day (Status, Usage alerts)',   # hub 1.71.0 (hubstore/usage_alerts.py)
+ 'memories':'Weekly memory check: memories that may be stale, unused or doubled up, to keep, edit or delete (Settings, Skills and memories)'}   # hub 1.80.0 (hubstore/memory_check.py)
 NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
 # Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
 NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
  'deploys':'A deploy failed in a project you work in','approvals':'Something new waits for your yes in a project you maintain (a hub maintainer: also skill versions and hub-wide memory changes)',
  'keys':'A new key of yours was made (a computer, an app or a key you made), or one of your keys is due for replacement','networks':'One of your keys was used from a network it had not used before',
- 'budgets':'Your monthly budget, or one of your keys\' budgets, is close to or past its limit','storage':'Your storage is close to or past its quota'}   # hub 1.54.0
+ 'budgets':'Your monthly budget, or one of your keys\' budgets, is close to or past its limit','storage':'Your storage is close to or past its quota',   # hub 1.54.0
+ 'usage':'One of your usage alerts crossed its line, or one about your usage (your own page, Your usage)',   # hub 1.71.0
+ 'memories':'Your weekly memory check: memories of your projects that may be stale, unused or doubled up (your own page, Memories to check)'}   # hub 1.80.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
-NT_OPT_IN=('lock_refused','lock_broken','secrets')   # teamwork locks (hubstore/locks.py) and secret checks (secret_checks.py): only for a destination that ticks them
+NT_OPT_IN=('lock_refused','lock_broken','secrets','digest')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
 NT_MAX=30; NT_PERSON_MAX=10; NT_NAME_MAX=60; NT_URL_MAX=2000
 # Browser push services (Chrome and most others, Firefox, Edge, Safari): a subscription must point at one, never at any other address.

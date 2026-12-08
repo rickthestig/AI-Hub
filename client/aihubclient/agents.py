@@ -16,17 +16,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-def report_status(hub,root,agent,state,session='',task='',changed_only=False):
+def report_status(hub,root,agent,state,session='',task='',changed_only=False,result=''):
  """Tell the hub what an agent in this enrolled folder is doing: working, asking or stopped, and the task (first 200 characters of the prompt).
  Best effort: one quick try, never prints (Claude adds a UserPromptSubmit hook's output to the conversation), never fails the hook.
- changed_only: only correct an earlier report of this session, and only when the state differs (PostToolUse fires on every tool call)."""
+ changed_only: only correct an earlier report of this session, and only when the state differs (PostToolUse fires on every tool call).
+ result: with stopped, what the agent last did (its final answer, first 4000 characters): hub 1.61.0 shows it on Agents now and the Board, and
+ the owner can send a fix back (client aihub-1.27.0; an older hub is sent the report without it)."""
  with contextlib.suppress(Exception):
   session=session if re.fullmatch(r'[\w.:-]{1,128}',session or '') else ''
   seen_path=root/'.aihub'/'agent-status.json'; key=agent+':'+session
   try: seen=hub.load(seen_path)
   except (OSError,ValueError): seen={}
   if changed_only and seen.get(key,state)==state: return   # same state, or a session that never reported a prompt: nothing to correct
-  hub.api('agent_status_report',_retries=False,_timeout=3,agent=agent,state=state,session=session,project_id=hub.load(root/'.aihub'/'state.json')['project'],folder=root.name,task=' '.join(str(task).split())[:200])
+  result=str(result or '').strip()[:4000] if state=='stopped' else ''
+  hub.api_opt('agent_status_report',{'result':result} if result else {},_retries=False,_timeout=3,agent=agent,state=state,session=session,
+   project_id=hub.load(root/'.aihub'/'state.json')['project'],folder=root.name,task=' '.join(str(task).split())[:200])
   seen.pop(key,None); seen[key]=state; hub.save(seen_path,dict(list(seen.items())[-50:]))
 def agent_of(hub,payload,default):
  """The agent a hook speaks for: `agent` in the payload (the Agent Kit plugin runs the claude hooks for Codex too), else the hook's own."""
@@ -41,27 +45,38 @@ def status_hook(hub,client,root,payload,session):
   tool_input=payload.get('tool_input') if isinstance(payload.get('tool_input'),dict) else {}
   if payload.get('tool_name')=='Skill' and isinstance(tool_input.get('skill'),str) and hub.skills_module(): hub.skills_module().used(hub,tool_input['skill'])   # only skills the hub sync installed
  elif payload.get('state') in ('working','asking','stopped'): hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
-def remember_conversation(hub,root,agent,session,cwd='',transcript=''):
+def remember_conversation(hub,root,agent,session,cwd='',transcript='',prompt=''):
  """Note this computer's latest conversation of `agent` in the project folder (.aihub/conversations.json, which is never uploaded), so a handoff
- picked up here later carries on in it (modelswitch pickup). Leaves out unattended runs (AIHUB_UNATTENDED is set for them) and ids an agent
- could not reopen, writes at most once a minute for the same conversation and never fails the hook."""
+ picked up here later carries on in it (modelswitch pickup). Leaves out unattended runs (AIHUB_UNATTENDED is set for them), ids an agent
+ could not reopen and conversations the portal's Start fresh forgot (aihub-1.31.0), writes at most once a minute for the same conversation
+ and never fails the hook. prompt: the turn's prompt, whose first line titles a new conversation (aihubclient/conversations.py); when the
+ conversation changes, the hub hears of it at once (one quick try)."""
  if os.environ.get('AIHUB_UNATTENDED') or not re.fullmatch(r'[\w.:-]{1,128}',session or '') or session.startswith('handoff-'): return
  with contextlib.suppress(Exception):
+  if hub.conversation_dropped(root,session): return
   path=root/'.aihub'/'conversations.json'
   try: known=hub.load(path)
   except (OSError,ValueError): known={}
   known=known if isinstance(known,dict) else {}
   old=known.get(agent) if isinstance(known.get(agent),dict) else {}
-  if old.get('session')==session and time.time()-float(old.get('at') or 0)<60: return
+  same=old.get('session')==session
+  title=str(old.get('title') or '') if same else ''
+  if not title:
+   with contextlib.suppress(Exception): title=hub.conversation_title(prompt)
+  if same and time.time()-float(old.get('at') or 0)<60 and title==str(old.get('title') or ''): return
   where=Path(cwd).resolve() if cwd else root
-  known[agent]={'session':session,'at':time.time(),'cwd':str(where),'transcript':str(transcript or '')}
+  known[agent]={'session':session,'at':time.time(),'cwd':str(where),'transcript':str(transcript or ''),'title':title}
   hub.save(path,known)
+  if not same:
+   with contextlib.suppress(Exception): hub.report_conversations(quick=True)
 def hook(hub,client,payload):
  try: root=hub.root_at(payload.get('cwd') or payload.get('directory'))
  except RuntimeError: return
  hub.remember_folder(root)
  session=str(payload.get('session_id') or payload.get('thread-id') or payload.get('session') or '')
- if client!='claude-tool': hub.remember_conversation(root,hub.agent_of(payload,client.split('-')[0]),session,payload.get('cwd') or payload.get('directory') or '',payload.get('transcript_path') or '')
+ if client!='claude-tool':
+  first=payload.get('prompt') if isinstance(payload.get('prompt'),str) else '\n'.join(m for m in payload.get('input-messages') or [] if isinstance(m,str)) if isinstance(payload.get('input-messages'),list) else ''
+  hub.remember_conversation(root,hub.agent_of(payload,client.split('-')[0]),session,payload.get('cwd') or payload.get('directory') or '',payload.get('transcript_path') or '',first)
  if client in hub.STATUS_HOOKS: hub.status_hook(client,root,payload,session); return
  if client=='claude-prompt':
   prompt=payload.get('prompt','')
@@ -74,7 +89,7 @@ def hook(hub,client,payload):
  else:
   summary=payload.get('last_assistant_message','')
   if not prompt and (root/'.aihub'/'prompt.json').exists(): prompt=hub.load(root/'.aihub'/'prompt.json').get('prompt','')
- hub.report_status(root,hub.agent_of(payload,client),'stopped',session,prompt if client=='codex' else '',changed_only=client=='opencode')   # before the push: a slow push must not hide it
+ hub.report_status(root,hub.agent_of(payload,client),'stopped',session,prompt if client=='codex' else '',changed_only=client=='opencode',result=summary)   # before the push: a slow push must not hide it
  if client in ('claude','codex'): hub.report_tokens(root,client,payload,session)   # tokens this turn used (client aihub-1.24.0); never fails the hook
  if not summary: summary='Agent finished; inspect project files for changes.'
  next_steps=''
@@ -85,6 +100,8 @@ def hook(hub,client,payload):
 def mcp_bridge(hub):
  protocol='2025-11-25'
  for line in sys.stdin:
+  message=None
+  if not line.strip(): continue
   try:
    message=json.loads(line)
    if message.get('method')=='initialize': protocol=message.get('params',{}).get('protocolVersion',protocol)
@@ -93,11 +110,20 @@ def mcp_bridge(hub):
    with urllib.request.urlopen(req,timeout=300) as r:
     raw=r.read()
     if raw:
-     response=json.loads(raw)
-     print(json.dumps(response),flush=True)
+     ctype=(r.headers.get('Content-Type','') if getattr(r,'headers',None) else '').lower()
+     if 'text/event-stream' in ctype or raw.lstrip().startswith((b'event:',b'data:',b':')):
+      data_lines=[]
+      for sse_line in raw.decode('utf-8',errors='replace').splitlines()+['']:
+       if sse_line.startswith('data:'): data_lines.append(sse_line[5:].lstrip(' '))
+       elif not sse_line.strip() and data_lines:
+        payload='\n'.join(data_lines); data_lines=[]
+        if payload.strip(): print(json.dumps(json.loads(payload)),flush=True)
+     else:
+      response=json.loads(raw)
+      print(json.dumps(response),flush=True)
   except Exception as e:
    print('AI Workspace MCP: '+str(e),file=sys.stderr)
-   if isinstance(locals().get('message'),dict) and 'id' in message:
+   if isinstance(message,dict) and 'id' in message:
     print(json.dumps({'jsonrpc':'2.0','id':message['id'],'error':{'code':-32603,'message':str(e)}}),flush=True)
 def install(hub,which):
  import shutil, shlex
@@ -106,7 +132,7 @@ def install(hub,which):
   if path.exists(): shutil.copy2(path,path.with_name(path.name+'.aihub-backup-'+str(time.time_ns())))
  def quoted_command(parts):
   # Claude's command hooks run in a shell; forward slashes work on Windows too.
-  if os.name=='nt': return ' '.join('"'+p.replace('\\','/')+'"' for p in parts)
+  if os.name=='nt': return ' '.join('"'+p.replace('\\','/').replace('"','\\"')+'"' for p in parts)
   return shlex.join(parts)
  if which=='claude':
   path=Path.home()/'.claude'/'settings.json'; cfg=hub.load(path) if path.exists() else {}; backup(path)
@@ -140,6 +166,9 @@ def install(hub,which):
   with urllib.request.urlopen(urllib.request.Request(hub.load(hub.CONFIG)['url'].rstrip('/')+'/remote/client-plugin',headers=hub.auth_headers(hub.load(hub.CONFIG))),timeout=30) as r: source=r.read().decode()
   source=source.replace("process.env.AIHUB_CLIENT",json.dumps(script)).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(python))
   plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
+ elif which=='agy':
+  r=subprocess.run(['agy','mcp','add','ai-workspace','--',python,script,'mcp'],capture_output=True,text=True)
+  if r.returncode: raise RuntimeError('agy mcp add failed: '+(r.stderr or r.stdout).strip())
  print('Installed integration for',which,'— restart the app. Only enrolled projects will sync.')
  try: hub.enroll(which)  # record on the hub that this agent runs on this computer through this client
  except Exception as e: hub.log('Not enrolled on the hub yet ('+str(e)+'); run: aihub.py enroll --agent '+which)

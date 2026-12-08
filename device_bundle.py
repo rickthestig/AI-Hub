@@ -2,18 +2,22 @@ import base64, io, os, re, zipfile
 from pathlib import Path
 import store
 
-# The hub URL written into client/aihub.py (the setup default) and client/SETUP.md: the default address (hubstore/identity.py) under /ai, which is
-# also what release/build_package.py writes into the packaged client files. A bundle swaps it for the address of the hub that made it, so a
-# standalone hub (deploy/standalone) hands out clients that point at itself.
+# The hub URL written into client/aihub.py (the setup default) and client/SETUP.md: the default address (hubstore/identity.py, a hub on this
+# computer) under /ai. Every way this hub hands those files out swaps it for the address of the hub itself (pointed_here): a device ZIP,
+# `aihub.py update` (hubweb/clients.py) and the portal's download links (server.py, /client/). So no copy points at another installation.
 CLIENT_DEFAULT=store.DEFAULT_ORIGIN+'/ai'
 ORIGIN=store.ORIGIN   # PUBLIC_ORIGIN, or the default address
+POINTED=('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')   # the client files that name the hub's address
 def hub_url(): return ORIGIN.rstrip('/')+os.environ.get('PUBLIC_PREFIX','/ai').rstrip('/')
+def pointed_here(data: bytes) -> bytes:
+ """A client file's bytes with its default hub address made this hub's own (hub 1.85.0)."""
+ return data.replace(CLIENT_DEFAULT.encode(),hub_url().encode())
 
 def create_device_bundle(label: str,user: str=''):
  """Create a revocable device token and an in-memory client ZIP; no plaintext token is saved on the server. On a multi-user hub `user` makes the
  key another person's (Settings, People); without it the key is the owner's."""
  base_url=hub_url()
- files={name:(Path(__file__).parent/'client'/name).read_bytes().replace(CLIENT_DEFAULT.encode(),base_url.encode()) for name in ('aihub.py','modelswitch.py','SETUP.md','opencode-plugin.js')}
+ files={name:pointed_here((Path(__file__).parent/'client'/name).read_bytes()) for name in POINTED}
  here=Path(__file__).parent/'client'  # the client package (aihubclient/: prompt handoffs) rides along, so a new computer has all of it
  files.update({f.relative_to(here).as_posix():f.read_bytes() for f in sorted((here/'aihubclient').rglob('*.py'))})
  device=store.tokens_create(label,user)

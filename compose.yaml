@@ -1,61 +1,34 @@
-name: ai-workspace-test
+name: ai-hub
 services:
-  init:
-    image: ai-workspace-test:local
-    build: .
-    user: "0:0"
-    command: [python, deploy/init.py]
-    environment:
-      PUBLIC_ORIGIN: ${AI_HUB_ORIGIN:-http://localhost:8080}
-    volumes:
-      - data:/data
-      - secrets:/secrets
   hub:
-    image: ai-workspace-test:local
     build: .
     restart: unless-stopped
     user: "1000:1000"
-    depends_on:
-      init:
-        condition: service_completed_successfully
     environment:
+      PUBLIC_ORIGIN: https://phpwizard.cc
       AI_DATA: /data
-      AI_BACKUP_HOURS: ${AI_BACKUP_HOURS:-24}
-      AI_BACKUP_KEEP: ${AI_BACKUP_KEEP:-7}
-      AI_BACKUP_COPY_DIRS: ${AI_BACKUP_COPY_DIRS:-}   # folders offered for off-disk copies (see .env.example)
-      AI_ALERT_WEBHOOK: ${AI_ALERT_WEBHOOK:-}
-      WEB_TOKEN_FILE: /secrets/web-token
-      AI_SETUP_CODE_FILE: /secrets/setup-code
-      PUBLIC_ORIGIN: ${AI_HUB_ORIGIN:-http://localhost:8080}
     volumes:
-      - data:/data
-      - secrets:/secrets:ro
-      # - /mnt/other-disk/ai-hub-copies:/offsite   # a second disk for off-disk copies; then set AI_BACKUP_COPY_DIRS=/offsite
+      - /mnt/files/.ai-hub:/data
+      - ./web-token:/run/secrets/web_token:ro
+    networks:
+      server:
+        aliases: [ai-hub]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=512m,mode=1777"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    cpus: 4
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz')"]
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      retries: 20
-  gateway:
-    image: nginx:stable-alpine
-    restart: unless-stopped
-    depends_on:
-      hub:
-        condition: service_healthy
-    ports:
-      - "${AI_HUB_BIND:-127.0.0.1}:${AI_HUB_PORT:-8080}:8080"
-    volumes:
-      - secrets:/secrets:ro
-    command: [nginx, -c, /secrets/nginx.conf, -g, "daemon off;"]
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-volumes:
-  data:
-  secrets:
+      retries: 3
+networks:
+  server:
+    external: true
+    name: server_default

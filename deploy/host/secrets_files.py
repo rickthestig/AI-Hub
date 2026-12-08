@@ -1,5 +1,6 @@
 """Create and show the hub's two secret files: the web token (internal, never shown) and the first-run setup code.
 Input: config. Output: files in secrets_dir, readable only by this user where the OS supports it."""
+import contextlib
 import os
 import secrets
 from pathlib import Path
@@ -9,10 +10,24 @@ CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'  # 31 easy-to-read characters;
 
 def _write_private(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + '.new')
-    tmp.write_text(text + '\n', encoding='utf-8')
     if os.name != 'nt':
-        tmp.chmod(0o600)
+        os.chmod(path.parent, 0o700)
+    tmp = path.with_name(path.name + '.new')
+    data = (text + '\n').encode('utf-8')
+    if os.name != 'nt':
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+    else:
+        tmp.write_bytes(data)
     os.replace(tmp, path)
 
 

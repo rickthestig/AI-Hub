@@ -142,16 +142,16 @@ class Handoff(Base):
         self.assertEqual(self.windows[1][-1], 'opencode:')
 
     def test_when_every_model_was_tried_the_task_goes_to_the_overflow_computer(self):
-        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'LAPTOP2', 'agent': 'opencode'}})
+        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'CRINGEUS', 'agent': 'opencode'}})
         payload = {'cwd': str(self.project), 'error': 'rate_limit'}
         self.hook(payload)  # Claude out -> Codex
         state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
         sent = []
-        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: sent.append((op, kw)) or {'to_label': 'LAPTOP2 (computer)'}):
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: sent.append((op, kw)) or {'to_label': 'CRINGEUS (computer)'}):
             with mock.patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))), redirect_stderr(io.StringIO()) as err:
                 ms.main(['hook', 'codex'])  # Codex out too: nothing left on the list
-        self.assertIn('sent to LAPTOP2', err.getvalue()); self.assertEqual(len(self.windows), 1)  # no second window here
-        op, kw = sent[-1]; self.assertEqual((op, kw['to'], kw['agent']), ('handoff_create', 'LAPTOP2', 'opencode')); self.assertIn('out of usage', kw['note'])
+        self.assertIn('sent to CRINGEUS', err.getvalue()); self.assertEqual(len(self.windows), 1)  # no second window here
+        op, kw = sent[-1]; self.assertEqual((op, kw['to'], kw['agent']), ('handoff_create', 'CRINGEUS', 'opencode')); self.assertIn('out of usage', kw['note'])
         self.assertEqual(len(self.pushes), 2)  # the work was backed up before it was sent on
         # Without an overflow computer the list simply starts again, as before.
         self.chain('codex'); state = aihub.load(ms.STATE_FILE); state[key] = {**state[key], 'at': time.time() - 120, 'tried': ['codex:']}; aihub.save(ms.STATE_FILE, state)
@@ -214,10 +214,24 @@ class Handoff(Base):
 
 class SwitchBack(Base):
     def test_reset_time_is_read_from_the_message(self):
-        import time
+        from datetime import datetime, timezone
         now = time.mktime((2026, 11, 10, 10, 0, 0, 0, 0, -1))
         at = lambda h, m=0: time.mktime((2026, 11, 10, h, m, 0, 0, 0, -1)) + 120
-        self.assertEqual(ms.parse_reset('Usage limit reached. Your limit resets 3pm (America/Chicago)', now), at(15))
+        try:
+            from zoneinfo import ZoneInfo
+            chi = ZoneInfo('America/Chicago')
+        except Exception:
+            chi = None
+        if chi is not None:
+            chi_now = datetime(2026, 11, 10, 10, 0, tzinfo=chi).timestamp()
+            chi_3pm = datetime(2026, 11, 10, 15, 0, tzinfo=chi).timestamp() + 120
+            self.assertEqual(ms.parse_reset('Usage limit reached. Your limit resets 3pm (America/Chicago)', chi_now), chi_3pm)
+        else:
+            self.assertEqual(ms.parse_reset('Usage limit reached. Your limit resets 3pm (America/Chicago)', now), at(15))
+        utc_now = datetime(2026, 11, 10, 10, 0, tzinfo=timezone.utc).timestamp()
+        utc_3pm = datetime(2026, 11, 10, 15, 0, tzinfo=timezone.utc).timestamp() + 120
+        self.assertEqual(ms.parse_reset('Usage limit reached. Your limit resets 3pm (UTC)', utc_now), utc_3pm)
+        self.assertEqual(ms.parse_reset('Usage limit reached. Your limit resets 3pm', now), at(15))
         self.assertEqual(ms.parse_reset('resets at 15:30', now), at(15, 30))
         self.assertEqual(ms.parse_reset('limit resets 9am', now), at(9) + 86400)  # already past today: tomorrow
         self.assertEqual(ms.parse_reset('try again in 45 minutes', now), now + 45 * 60 + 120)
@@ -330,7 +344,7 @@ class SameConversation(Base):
     def test_low_usage_instruction_names_the_conversation(self):
         flag = {'kind': 'five_hour', 'left': 3, 'session': 'abc-123', 'transcript': '/t/abc-123.jsonl'}
         text = ms.low_instruction(flag, True, ms.load_config())
-        self.assertIn('--session abc-123 --transcript "/t/abc-123.jsonl"', text)
+        self.assertIn('--session abc-123 --transcript /t/abc-123.jsonl', text)
         self.assertNotIn('--session', ms.low_instruction({**flag, 'session': 'x; rm -rf ~'}, True, ms.load_config()))
 
     def test_low_usage_switch_keeps_the_session_and_switching_back_resumes_it(self):
@@ -383,19 +397,19 @@ class SameConversation(Base):
         self.assertEqual(self.back(), ('claude', ms.LAST_SESSION))  # its transcript was deleted: --resume would fail
 
     def test_work_sent_to_another_computer_comes_back_to_the_same_conversation(self):
-        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'LAPTOP2', 'agent': 'opencode'}})
+        aihub.save(ms.SWITCH_CONFIG, {'chain': [ms.parse_entry('codex')], 'launch_mode': 'terminal', 'overflow': {'to': 'CRINGEUS', 'agent': 'opencode'}})
         self.hook({'cwd': str(self.project), 'error': 'rate_limit', 'session_id': 's1'})  # Claude out -> Codex here
         state = aihub.load(ms.STATE_FILE); key = next(iter(state)); state[key]['at'] -= 120; aihub.save(ms.STATE_FILE, state)
-        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: {'to_label': 'LAPTOP2 (computer)'}), \
+        with mock.patch.object(ms.aihub, 'api', lambda op, **kw: {'to_label': 'CRINGEUS (computer)'}), \
              mock.patch.object(sys, 'stdin', io.StringIO(json.dumps({'cwd': str(self.project), 'error': 'rate_limit'}))), redirect_stderr(io.StringIO()):
             ms.main(['hook', 'codex'])  # Codex out too: sent to the other computer
         origin = aihub.load(ms.STATE_FILE)[key]['origin']
-        self.assertEqual((origin['agent'], origin['session'], origin['sent_to']), ('claude', 's1', 'LAPTOP2 (computer)'))
+        self.assertEqual((origin['agent'], origin['session'], origin['sent_to']), ('claude', 's1', 'CRINGEUS (computer)'))
         pulls = []
         with mock.patch.object(ms.aihub, 'sync', lambda root: pulls.append(root)):
             self.assertEqual(self.back(), ('claude', 's1'))
         self.assertEqual(pulls, [self.project]); self.assertEqual(len(self.pushes), 2)  # fetched the other computer's work, pushed nothing
-        self.assertIn('Worked meanwhile: another computer (LAPTOP2 (computer))', (self.project / '.aihub' / 'handoff.md').read_text())
+        self.assertIn('Worked meanwhile: another computer (CRINGEUS (computer))', (self.project / '.aihub' / 'handoff.md').read_text())
 
 
 class OtherComputer(Base):

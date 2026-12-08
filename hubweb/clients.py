@@ -5,7 +5,7 @@ from pathlib import Path
 import store
 
 # The client programs this hub was deployed with. `aihub.py update` installs them, so computers no longer need the files copied by hand.
-CLIENT_FILES=('aihub.py','modelswitch.py')
+CLIENT_FILES=('aihub.py','modelswitch.py','opencode-plugin.js')
 CLIENT_DIR=Path('client')  # where they are, relative to the hub's folder; tests point it at a temporary copy (the deploy gate mounts the source read-only)
 def _version(text): return tuple(int(x) for x in re.findall(r'\d+',str(text))[:3])
 def client_version():
@@ -18,10 +18,13 @@ def package_files():
  root=CLIENT_DIR/PACKAGE_DIR
  return sorted(f.relative_to(CLIENT_DIR).as_posix() for f in root.rglob('*.py')) if root.is_dir() else []
 def client_files(have: dict | None=None):
- """The current client version and its files (text and SHA-256). `have` maps file names to the SHA-256 the caller already has; matching files come back without text."""
+ """The current client version and its files (text and SHA-256). `have` maps file names to the SHA-256 the caller already has; matching files come back without text.
+ A file that names the default hub address names this hub's instead (device_bundle.pointed_here, hub 1.85.0), as in a device ZIP, so an update never
+ points a computer at another installation."""
+ from device_bundle import pointed_here   # device_bundle imports store only
  out={}
  for name in (*CLIENT_FILES,*package_files()):
-  data=(CLIENT_DIR/name).read_bytes(); digest=hashlib.sha256(data).hexdigest()
+  data=pointed_here((CLIENT_DIR/name).read_bytes()); digest=hashlib.sha256(data).hexdigest()
   out[name]=dict(sha256=digest) if isinstance(have,dict) and have.get(name)==digest else dict(sha256=digest,text=data.decode('utf-8'))
  return dict(client=client_version(),files=out)
 def client_latest():

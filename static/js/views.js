@@ -3,6 +3,7 @@
 const HEAD={  // [eyebrow, title, subtitle]: a plain view name only; empty parts are hidden
   projects:['','Projects',''],
   connections:['','Connect devices',''],
+  board:['','Agent board',''],   // static/js/board.js (hub 1.62.0: its own view)
   skills:['','Skills',''],
   memories:['','Memories',''],
   status:['','Hub status',''],
@@ -21,12 +22,12 @@ function moveNavIndicator(){
 }
 function view(name){
   const prev=currentView;currentView=name;
-  for(const v of ['projects','detail','connections','skills','memories','status','settings']){const n=$(v+'-view');if(n)n.hidden=v!==name}
+  for(const v of ['projects','detail','connections','board','skills','memories','status','settings']){const n=$(v+'-view');if(n)n.hidden=v!==name}
   $('projects-tab').classList.toggle('active',name==='projects'||name==='detail');
-  for(const v of ['connections','skills','memories','status'])$(v+'-tab').classList.toggle('active',name===v);
-  for(const id of ['projects-tab','connections-tab','skills-tab','memories-tab','status-tab']){const b=$(id);if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+  for(const v of ['connections','board','skills','memories','status'])$(v+'-tab').classList.toggle('active',name===v);
+  for(const id of ['projects-tab','connections-tab','board-tab','skills-tab','memories-tab','status-tab']){const b=$(id);if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
   for(const id of ['settings-toggle','settings-tab']){const b=$(id);if(!b)continue;b.classList.toggle('active',name==='settings'&&id==='settings-tab');if(name==='settings')b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}   // the Settings page: the sidebar's menu, or the phone's nav
-  $('new-project').hidden=['connections','skills','memories','status','settings'].includes(name);
+  $('new-project').hidden=['connections','board','skills','memories','status','settings'].includes(name);
   document.body.dataset.view=name;
   const h=HEAD[name];
   if(h){$('eyebrow').textContent=h[0];$('title').textContent=h[1];$('subtitle').textContent=h[2]}

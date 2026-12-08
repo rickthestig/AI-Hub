@@ -1,0 +1,18 @@
+[Unit]
+Description=Start the production AI Hub when its data drive and main Docker network are ready
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/eg/server/ai-hub
+ExecStartPre=/usr/bin/mountpoint -q /mnt/files
+ExecStartPre=/usr/bin/test -f /mnt/files/.ai-hub/hub.sqlite3
+ExecStartPre=/usr/bin/docker network inspect --format={{.Name}} server_default
+ExecStart=/usr/bin/flock --wait 900 /home/eg/server/.ai-hub-deploy.lock /usr/bin/docker compose -f /home/eg/server/ai-hub/compose.yaml up --detach --no-build --pull never --wait --wait-timeout 120 hub
+TimeoutStartSec=20min
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=default.target

@@ -34,6 +34,7 @@ async function keyHygieneReplace(k,box,reload){
   keyHygieneShow(r.token,`New key for ${r.label}. Copy it now: it is not shown again. On that computer run aihub.py setup --paste and paste it, or put it in its config.json as the token.`);
 }
 function keyHygieneShow(token,text){   // a new key's secret, once, at the top of Your computers
+  if(typeof popupCloseAll==='function')popupCloseAll();   // 1.74.0: Replace key can be pressed in a computer's Details pop-up; the key shows on the page
   const old=$('key-hygiene-shown');if(old)old.remove();
   const box=el('div',undefined,'key-hygiene-shown');box.id='key-hygiene-shown';
   const pre=el('pre',token,'admins-code');pre.setAttribute('aria-label','New key');

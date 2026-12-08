@@ -353,13 +353,14 @@ def _portal_key(c,user):
  c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(key,SSO_PORTAL_LABEL,_h(secrets.token_urlsafe(32)),time.time()))
  c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(key,user,time.time()))
  return key
-def sso_session_create(user,provider_id):
- """A browser session for a person who just signed in: returns (cookie value, portal key). Fresh for SSO_FRESH seconds."""
+def sso_session_create(user,provider_id,fresh_until=None):
+ """A browser session for a person who just signed in: returns (cookie value, portal key). Fresh for SSO_FRESH seconds unless fresh_until is given."""
  token=secrets.token_urlsafe(32); now=time.time()
+ fresh=now+SSO_FRESH if fresh_until is None else float(fresh_until)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); c.execute('DELETE FROM sso_sessions WHERE created<? OR last_seen<?',(now-SSO_ABSOLUTE,now-SSO_IDLE))
   key=_portal_key(c,user); c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,key))
-  c.execute('INSERT INTO sso_sessions VALUES(?,?,?,?,?,?,?)',(_h(token),user,provider_id,key,now,now,now+SSO_FRESH))
+  c.execute('INSERT INTO sso_sessions VALUES(?,?,?,?,?,?,?)',(_h(token),user,provider_id,key,now,now,fresh))
  return token,key
 def sso_session(token):
  """The person a cookie signs in, as {user, name, key, provider, fresh}, or None: an unknown or expired session, a one-person hub, a disabled
@@ -382,9 +383,10 @@ def sso_session(token):
 def sso_session_ref(token):
  """What a step-up keeps to find this session again (its hash): the callback comes back from the provider without the strict cookie."""
  return _h(token or '')
-def sso_session_refresh(ref,user):
- """A person signed in again (step-up): the session sso_session_ref named is fresh for another SSO_FRESH seconds. Only their own session."""
- with connect() as c: return c.execute('UPDATE sso_sessions SET fresh_until=? WHERE hash=? AND user=?',(time.time()+SSO_FRESH,str(ref or ''),user)).rowcount==1
+def sso_session_refresh(ref,user,fresh_until=None):
+ """A person signed in again (step-up): the session sso_session_ref named is fresh for another SSO_FRESH seconds (or until fresh_until). Only their own session."""
+ fresh=time.time()+SSO_FRESH if fresh_until is None else float(fresh_until)
+ with connect() as c: return c.execute('UPDATE sso_sessions SET fresh_until=? WHERE hash=? AND user=?',(fresh,str(ref or ''),user)).rowcount==1
 def sso_session_end(token):
  with connect() as c: c.execute('DELETE FROM sso_sessions WHERE hash=?',(_h(token or ''),))
 def sso_identity_of(user,provider_id):

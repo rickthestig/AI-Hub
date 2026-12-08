@@ -86,7 +86,16 @@ function subsPanel(){
     pin.value='';notice('Added. It reaches that computer the next time its client checks in.');await renderSkillSubs();
   });
   self.onchange=run(async()=>{self.disabled=true;try{await api('skill_subscriptions_setting',{self_service:self.checked})}catch(e){self.checked=!self.checked;throw e}finally{self.disabled=false}});
-  document.querySelector('#skills-view > .columns').after(p);   // under the two Add panels, above Newest skills and the library
+  const slot=typeof settingsSlot==='function'&&settingsSlot('skill-subs-panel');   // 1.74.0: on Settings, Skills and memories
+  if(slot){
+    slot.append(p);
+    const cols=document.querySelector('#skills-view > .columns');
+    if(cols&&!$('skill-subs-moved')){
+      const n=el('p',undefined,'muted small-note moved-note');n.id='skill-subs-moved';
+      const go=el('button','Settings, Skills and memories','link-button');go.type='button';go.dataset.settingsLink='skills';
+      n.append('Which computers and apps get which skills: ',go,'.');cols.after(n);
+    }
+  }else document.querySelector('#skills-view > .columns').after(p);   // under the two Add panels, above Newest skills and the library
   return p;
 }
 function fillOptions(s,opts){const was=s.value;s.replaceChildren();for(const [v,t] of opts){const o=el('option',t);o.value=v;s.append(o)}if(opts.some(o=>o[0]===was))s.value=was}

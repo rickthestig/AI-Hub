@@ -220,11 +220,13 @@ def _rs_bring(c,src,h):
   new=c.execute('INSERT INTO blobs(hash,data,created) VALUES(?,zeroblob(?),?)',(h,r[1],now)).lastrowid
   _rs_stream(src,'blobs',r[0],c,'blobs',new,digest); size=r[1]
  else:
-  b=src.execute('SELECT size,parts FROM big_blobs WHERE hash=? AND complete IS NOT NULL',(h,)).fetchone()
+  src_scoped='device_id' in _rs_cols(src,'big_blobs') and 'device_id' in _rs_cols(src,'big_parts')
+  b=src.execute('SELECT device_id,size,parts FROM big_blobs WHERE hash=? AND complete IS NOT NULL ORDER BY complete LIMIT 1' if src_scoped else 'SELECT size,parts FROM big_blobs WHERE hash=? AND complete IS NOT NULL',(h,)).fetchone()
   if not b: raise ValueError('The copy is missing a stored file this restore needs')
   c.execute('DELETE FROM big_parts WHERE hash=?',(h,)); c.execute('DELETE FROM big_blobs WHERE hash=?',(h,))   # an unfinished upload of the same file
   c.execute('INSERT INTO big_blobs(hash,size,parts,created,complete,device) VALUES(?,?,?,?,?,NULL)',(h,b['size'],b['parts'],now,now))
-  for p in src.execute('SELECT rowid,seq,length(data) FROM big_parts WHERE hash=? ORDER BY seq',(h,)).fetchall():
+  part_rows=src.execute('SELECT rowid,seq,length(data) FROM big_parts WHERE device_id=? AND hash=? ORDER BY seq',(b['device_id'],h)).fetchall() if src_scoped else src.execute('SELECT rowid,seq,length(data) FROM big_parts WHERE hash=? ORDER BY seq',(h,)).fetchall()
+  for p in part_rows:
    new=c.execute('INSERT INTO big_parts(hash,seq,data) VALUES(?,?,zeroblob(?))',(h,p[1],p[2])).lastrowid
    _rs_stream(src,'big_parts',p[0],c,'big_parts',new,digest)
   size=b['size']

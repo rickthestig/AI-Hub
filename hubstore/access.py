@@ -14,7 +14,7 @@ from hubstore.users import _person_created, _person_gate, _person_projects, _per
 # Blobs stay addressed by content hash alone: a restricted key that already knows a file's SHA-256 can fetch it.
 # On a multi-user hub another person's key also passes the member check (hubstore/users.py): it sees and uses only its person's member projects,
 # with what their role allows; the key's own limits still apply on top.
-WRITES=('memory_save','memory_delete','checkpoint','patch_files','restore_revision','task_create','project_state_configure','project_notes_merge','lock_files','unlock_files','scratchpad_post')  # what changes a project or makes its home device run something
+WRITES=('memory_save','memory_delete','checkpoint','patch_files','restore_revision','task_create','home_claim','home_release','project_state_configure','project_notes_merge','lock_files','unlock_files','scratchpad_post')  # what changes a project or makes its home device run something
 SENDS=('handoff_create','prompt_handoff_create','task_create')  # what hands work to a computer (the connector_sending setting)
 def _readable(c,device_id):
  """The projects a key may see, or None for every project: a restricted key's grants, another person's member projects, or both together."""
@@ -31,14 +31,19 @@ def allowed_hashes(device_id,hashes):
     found.update(wanted.intersection(json.loads(row[0]).values()))
   found.update(wanted.intersection(row[0] for row in c.execute('SELECT hash FROM staged_by WHERE device=?',(device_id,))))
   return found
-READ_OPS=set("list_projects get_project read_file file_sizes search_files search_context memory_search diff_revisions blobs_missing devices_list homes_list tasks_list skill_search skill_get skill_read_file skill_catalog skill_tags_list project_stats project_rule handoffs_list computers_list hub_status client_files handoffs_pending handoffs_sent alerts_pending blob_parts".split())
+READ_OPS=set("list_projects get_project read_file file_sizes search_files search_context memory_search diff_revisions blobs_missing devices_list homes_list tasks_list skill_search skill_get skill_read_file skill_catalog skill_tags_list project_stats project_rule handoffs_list computers_list hub_status client_files client_latest handoffs_pending handoffs_sent alerts_pending blob_parts".split())
 READ_OPS|={'memory_find','brief_me','deploy_status','deploy_log'}   # 1.21.0: ranked memory search, the one-call brief, deploy status and full task logs
 # A read-only key still identifies its computer and receives: it registers, reports usage, takes tasks and handoffs addressed to it.
 READ_OPS|={'device_register','device_enroll','usage_report','agent_status_report','tasks_claim','tasks_report','handoff_claim','handoff_report'}
 READ_OPS|={'me_info','me_keys','me_approvals','me_device_lookup'}   # 1.44.0: a person's own page (hubweb/sso_ops.py PERSON_READS)
 READ_OPS|={'me_alerts'}   # 1.49.0: a person's own alert settings (hubweb/sso_ops.py PERSON_READS)
 READ_OPS|={'usage_tokens_report','usage_mine','me_usage'}   # 1.54.0: a read-only key still reports the tokens it used and reads its own and its person's usage
+READ_OPS|={'me_chat_links'}   # 1.59.0: a person's own linked chat accounts (hubstore/chat_actions.py)
+READ_OPS|={'conversations_report','me_conversations'}   # 1.70.0: a read-only key still reports which conversation its agents carry on next; a person reads their own computers' (hubstore/conversations.py)
+READ_OPS|={'me_usage_alerts'}   # 1.71.0: a person reads their own usage alerts (hubstore/usage_alerts.py)
+READ_OPS|={'me_approval_link'}   # 1.72.0: a person reads what an alert's Allow link names (hubstore/allow_links.py)
 READ_OPS|={'me_review_diff'}   # 1.52.0: what a skill or memory change waiting for a hub maintainer would change
+READ_OPS|={'me_memory_check'}   # 1.80.0: a person reads their own weekly memory check (hubstore/memory_check.py)
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
 READ_OPS|={'offsite_pending','offsite_received'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
 # Prompt handoffs: a read-only key takes and answers the ones addressed to it and reads its own; sending one needs a key that may write.
@@ -58,7 +63,13 @@ READ_OPS|={'locks_list'}   # 1.30.0: a read-only key may see the locks, but taki
 READ_OPS|={'scratchpad_read','check_interference'}   # 1.31.0: a read-only key may read the scratchpad and check a change; posting is a write (scratchpad_post is in WRITES)
 READ_OPS|={'project_members'}   # 1.32.0: who else may use a project; changing members (project_member_set) and breaking a lock (lock_break) are writes
 READ_OPS|={'guardrails_mine'}   # 1.42.0: any key may read the guardrails it meets (hubstore/guardrails.py)
+READ_OPS|={'project_activity_summary'}   # lightweight checkpoint timestamps for portal sparklines (hubstore/projects.py)
 WRITES+=('lock_break','project_member_set')
+WRITES+=('git_propose',)   # 1.60.0: a pull request from the hub (hubstore/git_link.py)
+READ_OPS|={'git_link_status'}   # 1.60.0: whether a project is linked to Git and what this key may do there
+READ_OPS|={'board_list','board_task_get','usage_left_report','agent_models_report','usage_limit_hit'}   # 1.61.0: the agent board (hubstore/board.py); adding a task is a write that sends work
+WRITES+=('board_add',)
+SENDS+=('board_add',)
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
  if _admin(device_id): return
@@ -77,6 +88,7 @@ def authorize(device_id,op,args):
   limited=_restricted(c,device_id)
   # A prompt handoff carries no project, so the project rules below would let a restricted key send one: it may not (it can still answer them).
   if limited and op=='prompt_handoff_create': raise Forbidden('This key is restricted to its granted projects and cannot send prompt handoffs')
+  if limited and op=='board_add' and not pid: raise Forbidden('This key is restricted to its granted projects: name one of them for the board task')
   # Hub-wide memories reach every project, like skills: checked here, before the project rules below, which an empty project_id would skip.
   if op in MEMORY_OPS and isinstance(args,dict) and args.get('hub_wide'):
    if policy and policy['no_publish']: raise Forbidden('Publishing (skills and hub-wide memories) is disabled for this key')
@@ -106,12 +118,20 @@ def scoped(device_id,op,result):
   _project_created(device_id,result.get('id'))
   if not _admin(device_id):
    with connect() as c: _person_created(c,device_id,result.get('id'))
+ if op=='hub_status' and isinstance(result,dict) and not _admin(device_id):
+  with connect() as c: mine=_readable(c,device_id)
+  if mine is not None:
+   out={k:result[k] for k in ('version','client','uptime') if k in result}
+   out.update(projects=len(mine),alerts=[],warnings=[])
+   return out
  if _admin(device_id) or not isinstance(result,list): return result
  with connect() as c:
   mine=_readable(c,device_id)
   if mine is None: return result
   result=_person_scoped(c,device_id,op,result)
  key='id' if op=='list_projects' else 'project'
+ if op=='tasks_claim':
+  return [r for r in result if not isinstance(r,dict) or 'project' not in r or r['project'] in mine or (r['project']=='' and r.get('kind') in ('usage_backfill','update'))]
  return [r for r in result if not isinstance(r,dict) or key not in r or r[key] in mine]
 def project_protect(project_id: str,protected: bool=True):
  """Admin: protect a project (only the portal and keys granted to it can change it) or lift the protection. Reading is not affected."""

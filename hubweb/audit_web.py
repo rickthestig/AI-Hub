@@ -17,7 +17,13 @@ plain values (project, names, revision, counts and file names) by summary(). Rec
 the portal's Audit trail panel.
 
 Secret checks (hub 1.41.0, hubstore/secret_checks.py): an operation the checks warned about or refused gets one more entry, op secret_found
-(outcome ok when warned, refused when refused), naming the area, how many, their kinds and where (file or field, and line), never a value."""
+(outcome ok when warned, refused when refused), naming the area, how many, their kinds and where (file or field, and line), never a value.
+
+Refusals and failures (hub 1.83.0): every refused or failed entry names why in detail.reason (store.audit_trail_reason: permission, guardrail,
+locked, secret, stale_base, removal_guard, legal_hold, git_link, quota and so on; invalid or error when it failed) and keeps the hub's message
+in detail.why (up to 500 characters, secrets removed). A failed read or check-in by a key is recorded too, once per READ_REPEAT seconds for
+the same key, operation and target, so a client stuck in a loop cannot fill the trail. Background failures (deploys, handoffs, the board,
+Git links, routines, backups) are recorded by the store itself (store.audit_trail_problem)."""
 import inspect, threading, time
 
 import anyio
@@ -30,18 +36,20 @@ from hubweb.operations import UNAUDITED
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
 CHECKINS=frozenset({'device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
  'offsite_pending','skill_sync','client_files','client_latest','hub_status','blobs_missing','blob_parts','blob_signature','app_key_refreshed',
- 'usage_tokens_report'})
+ 'usage_tokens_report','report_usage'})
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',
  'skill_follow','skill_unfollow','skill_used','offsite_received','key_rotate_own'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
 READS=frozenset((set(READ_OPS)-_ACTS-CHECKINS)|(set(UNAUDITED)-{'hub_mode_set'})|{'handoffs_waiting','handoffs_sent','handoff_result','skill_get',
- 'skill_read_file','skill_search','prompt_handoff_get','prompt_handoffs_sent','audit_trail_list','audit_trail_settings','audit_trail_verify','memory_stale'})
-SIGN_IN=frozenset({'sign_in','sign_in_denied','portal_sign_out','app_register','app_connected','computer_key_asked','computer_key_issued','key_check','break_glass'})   # break_glass: hub 1.45.0
+ 'skill_read_file','skill_search','prompt_handoff_get','prompt_handoffs_sent','audit_trail_list','audit_trail_settings','audit_trail_verify','audit_trail_problems','memory_stale'})
+SIGN_IN=frozenset({'sign_in','sign_in_denied','portal_sign_out','app_register','app_connected','computer_key_asked','computer_key_issued','key_check','break_glass','chat_signature','admin_api_key','tracker_signature'})   # break_glass: hub 1.45.0; chat_signature: 1.59.0; admin_api_key: 1.65.0; tracker_signature: 1.66.0
 REFUSED_PER_MINUTE=30
 READ_REPEAT=600
 # Argument names whose values are never kept (any name containing one of these words), and the arguments that become their own columns.
 SECRET_WORDS=('password','secret','token','code','otp','body','content','prompt','reply','note','text','changelog','subscription','url','header',
- 'signature','base64','credential','info','question','answer','fingerprint','webhook','auth','_session_fresh')
+ 'signature','base64','credential','info','question','answer','fingerprint','webhook','auth','_session_fresh',
+ 'message','detail','result')   # 1.61.0: board task details, fix messages and agents' results (hubstore/board.py, agent_status.py)
+LINK_OPS=('approval_link_allow','approval_link_dismiss','me_approval_link_decide')   # 1.72.0 (hubstore/allow_links.py)
 OWN_COLUMNS=('project_id','session','agent','device','created_by','by','author','model','event_id','next_steps')
 FAILED=[0]   # entries that could not be written since the hub started
 
@@ -58,8 +66,11 @@ class Call:
  def __init__(self,scope):
   headers=dict(scope.get('headers') or [])
   real=headers.get(b'x-real-ip',b'').decode('ascii','replace').strip()
+  forwarded=headers.get(b'cf-connecting-ip',b'').decode('ascii','replace').strip()
   client=scope.get('client')
-  self.address=(real or (client[0] if client else '') or '')[:80]
+  peer=client[0] if client else ''
+  resolved=store.key_request_ip(peer,real,forwarded)
+  self.address=(resolved or peer or '')[:80]
   self.key=''; self.status=0; self.handled=False
   self.op=''; self.target=''; self.project=''; self.kind='change'; self.outcome=''; self.detail={}; self.key_label=''; self.throttle=False
 def of(scope): return scope.get('aihub_call') if isinstance(scope,dict) else None
@@ -71,12 +82,14 @@ def note(request,op,target='',kind=None,key=None,**detail):
  call.op=op; call.target=str(target)[:200]; call.kind=kind or kind_of(op)
  if key is not None: call.key=key
  call.detail.update({k:v for k,v in detail.items() if v not in (None,'')})
-def refuse(request,why):
+def refuse(request,why,reason='sign_in'):
  call=of(getattr(request,'scope',request))
- if call: call.outcome='refused'; call.detail['why']=str(why)[:200]
-def fail(request,why):
+ if call: call.outcome='refused'; call.detail['why']=store.audit_trail_why(why); call.detail['reason']=reason
+def fail(request,why,reason='error'):
  call=of(getattr(request,'scope',request))
- if call: call.outcome='failed'; call.detail['why']=str(why)[:200]
+ if call: call.outcome='failed'; call.detail['why']=store.audit_trail_why(why); call.detail['reason']=reason
+STATUS_REASONS={401:'sign_in',403:'permission',429:'rate_limited'}
+def _status_reason(status,outcome): return STATUS_REASONS.get(status,'permission') if outcome=='refused' else 'error'
 
 # ---- what an operation's arguments and result become -----------------------------------------------------------------------------------
 def _plain(v):
@@ -130,6 +143,9 @@ def summary(op,args,result=None):
  if not target and isinstance(result,dict) and isinstance(result.get('id'),str): target=result['id']
  project=args.get('project_id') if isinstance(args.get('project_id'),str) else ''
  if not project and op in ('approval_approve','approval_decline') and isinstance(result,dict) and isinstance(result.get('project'),str): project=result['project']   # the item's project
+ if op in LINK_OPS and isinstance(result,dict):   # 1.72.0: an alert's Allow link names its item and project in the result, never in what was sent
+  if isinstance(result.get('id'),str): target=result['id']
+  if isinstance(result.get('project'),str): project=result['project']
  session=args.get('session') if isinstance(args.get('session'),str) else ''
  agent=args.get('agent') if isinstance(args.get('agent'),str) else ''
  return target[:200],project,session,agent,detail
@@ -159,7 +175,8 @@ def flush_left_out(now=None):
     del _REFUSED[address]
   pending=_PENDING[:]; _PENDING.clear()
  for address,count,start in pending:
-  _write(dict(op='refused_calls_left_out',outcome='refused',kind='change',address=address,via='hub',detail=dict(count=count,minute_from=round(start)),key_label='Many refused calls'))
+  _write(dict(op='refused_calls_left_out',outcome='refused',kind='change',address=address,via='hub',detail=dict(count=count,minute_from=round(start),reason='many_refused',
+   why=f'{count} more refused calls from this address in one minute, past the {REFUSED_PER_MINUTE} recorded one by one'),key_label='Many refused calls'))
 def _repeat(key,op,target,now=None):
  now=time.time() if now is None else now
  with _LOCK:
@@ -181,7 +198,8 @@ def _write(fields):
  except Exception: FAILED[0]+=1; return False
 
 def _refusal(error):
- return isinstance(error,(store.Forbidden,PermissionError)) or (isinstance(error,ValueError) and str(error).startswith(('Locked:','Secret:')))
+ """Whether an operation's exception is a refusal (a rule, a lock, a check or a person stopped it) rather than a failure."""
+ return store.audit_trail_reason(error)[0]=='refused'
 def _found(result,error):
  """(findings, refused) when the secret checks (hubstore/secret_checks.py) warned about or refused this operation, else ([], False). A finding
  is a kind, a place (file or field) and a line: never a value."""
@@ -208,13 +226,17 @@ def done(call,op,args,result=None,error=None,via='rpc'):
  call.handled=True
  try:
   kind=kind_of(op,args)
-  outcome='ok' if error is None else 'refused' if _refusal(error) else 'failed'
-  if kind=='checkin' and outcome!='refused': return
+  outcome,reason=('ok','') if error is None else store.audit_trail_reason(error)
+  if kind=='checkin' and outcome=='ok': return
   target,project,session,agent,detail=summary(op,args,result)
-  if kind=='read' and outcome!='refused':
+  if kind=='read' and outcome=='ok':
    if call.key=='web' or not call.key or not _reads_on() or _repeat(call.key,op,target): return
+  if outcome=='failed' and kind in ('read','checkin'):   # 1.83.0: a key's failed read or check-in, once per READ_REPEAT seconds
+   if call.key=='web' or not call.key or _repeat(call.key,op,'failed:'+target): return
   if outcome=='refused' and not _allow_refused(call.address): return
-  if error is not None: detail['why']=str(error)[:200]
+  if error is not None:
+   detail['reason']=reason; detail['why']=store.audit_trail_why(error)
+   if outcome=='failed' and reason=='error': detail['error_type']=type(error).__name__[:60]
   if getattr(error,'guardrail',None): detail['guardrail']=error.guardrail   # 1.42.0: which guardrail refused it (stop, action, rate, paused)
   _write(dict(op=op,outcome=outcome,kind='read' if kind=='read' else 'change',key=call.key,target=target,project=project,session=session,agent=agent,
    address=call.address,via=via,detail=detail,key_label=call.key_label))   # key_label: a break-glass session (hub 1.45.0), else the key's own
@@ -230,7 +252,7 @@ def key_refused(call,token,status,message,path):
  try: key=store.audit_trail_key_of(token)
  except Exception: key=''
  _write(dict(op='key_check',outcome='refused',kind='sign-in',key=key,key_label='' if key else 'Unknown or expired key',target=path[:200],
-  address=call.address,via='http',detail=dict(why=str(message)[:200],status=status,**_guardrail_of(message))))
+  address=call.address,via='http',detail=dict(why=store.audit_trail_why(message),status=status,reason='guardrail' if _guardrail_of(message) else 'key',**_guardrail_of(message))))
 def _guardrail_of(message):
  """A key turned away by the guardrails (hubstore/guardrails.key_turned_away): which one, for the trail's filters."""
  text=str(message)
@@ -241,7 +263,7 @@ def request_refused(call,path,why,status=403):
  if call is None or call.handled: return
  call.handled=True
  if not _allow_refused(call.address): return
- _write(dict(op='request_refused',outcome='refused',kind='change',key=call.key,target=path[:200],address=call.address,via='http',detail=dict(why=str(why)[:200],status=status)))
+ _write(dict(op='request_refused',outcome='refused',kind='change',key=call.key,target=path[:200],address=call.address,via='http',detail=dict(why=store.audit_trail_why(why),status=status,reason=_status_reason(status,'refused'))))
 def finish(call,path):
  """After the answer went out: record what a handler noted, or a 401 or 403 nobody else recorded for a caller who presented a key."""
  if call is None or call.handled: return
@@ -252,6 +274,7 @@ def finish(call,path):
    if call.kind=='checkin' and outcome!='refused': return
    if (outcome=='refused' or call.throttle) and not _allow_refused(call.address): return
    if outcome!='ok' and 'status' not in call.detail: call.detail['status']=status
+   if outcome!='ok' and 'reason' not in call.detail: call.detail['reason']=_status_reason(status,outcome)
    _write(dict(op=call.op,outcome=outcome,kind='sign-in' if call.op in SIGN_IN else call.kind if call.kind in ('read','change') else 'change',key=call.key,
     key_label=call.key_label,target=call.target,project=call.project,address=call.address,via='http',detail=call.detail))
   elif call.status in (401,403) and call.key:

@@ -87,3 +87,37 @@ def update_request(include_kit: bool=False, created_by: str='web'):
   queued=[r for r in rows if include_kit or r not in pinned]
   for r in queued: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
  return {'queued':len(queued),'pinned':len(pinned)}
+def usage_backfill_request(days: int=400, device_id: str='', created_by: str='web'):
+ """Portal: ask enrolled computers to backfill past local token usage (up to `days`, clamped to keep_days).
+ One 'usage_backfill' task (project '', name str(days)) is queued per active enrolled device key (seen in the last 30 days), or for a single
+ device_id or computer id ('pc-...'). An already-pending usage_backfill task for the same device is reused (widening its day window if larger).
+ Older clients skip it; a computer can refuse with agent.json "remote_backfill": false. Returns {queued, days, devices}."""
+ if isinstance(days,bool) or not isinstance(days,int) or not 1<=days<=3650: raise ValueError('days must be a whole number from 1 to 3650')
+ if not isinstance(device_id,str): raise ValueError('device_id must be a device or computer id')
+ target=device_id.strip()
+ from hubstore.usage_cost import _uc_conf   # usage_cost loads after computers (store.py MODULES)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  days=min(days,_uc_conf(c)['keep_days'])
+  if target:
+   if target.startswith('pc-'):
+    rows=[r for r in _pc_clients(c,target) if r['enrolled']]
+    if not rows: raise ValueError('Device not found')
+   else:
+    r=c.execute('SELECT id FROM tokens WHERE id=?',(target,)).fetchone()
+    if not r: raise ValueError('Device not found')
+    rows=[r]
+  else:
+   rows=c.execute('SELECT id FROM tokens WHERE fingerprint IS NOT NULL AND enrolled IS NOT NULL AND last_seen>=? ORDER BY label',(time.time()-UPDATE_SEEN_DAYS*86400,)).fetchall()
+  devices=[]
+  for r in rows:
+   did=r['id']
+   existing=c.execute("SELECT id,name FROM tasks WHERE project='' AND target=? AND kind='usage_backfill' AND status='pending'",(did,)).fetchone()
+   if existing:
+    try: want=str(max(int(existing['name']),days))
+    except ValueError: want=str(days)
+    if want!=existing['name']: c.execute('UPDATE tasks SET name=? WHERE id=?',(want,existing['id']))
+   else:
+    _queue(c,'',did,'usage_backfill',str(days),None,str(created_by)[:64])
+   devices.append(did)
+ return {'queued':len(devices),'days':days,'devices':devices}

@@ -122,7 +122,60 @@ def me_usage(device_id: str,month: str=''):
  """Your own tokens and cost in a month (YYYY-MM, default this month) by agent, project and model, your budget and your storage, when the
  hub's owner shows people their own usage."""
  return store.me_usage_of(store.sso_me(device_id)['user'],month)
+# ---- a person's own chat accounts (hub 1.59.0, hubstore/chat_actions.py; their page's Chat accounts panel, static/js/me-chat.js) ----
+def me_chat_links(device_id: str):
+ """Your own Slack and Teams accounts linked to you here, whether you may link one (the owner's choice) and what you may do from chat."""
+ return store.me_chat_links(device_id)
+def me_chat_link_code(device_id: str,app: str=''):
+ """Fresh sign-in: a one-time code that links your own Slack or Teams account (app; empty for either) to you here. Type "link <code>" in
+ chat within ten minutes."""
+ return store.me_chat_link_code(device_id,app)
+def me_chat_link_remove(device_id: str,id: str):
+ """Unlink one of your own chat accounts."""
+ return store.me_chat_link_remove(device_id,id)
+# ---- a person's own computers' next conversations (hub 1.70.0, hubstore/conversations.py; their page's panel, static/js/me-conversations.js) ----
+def me_conversations(device_id: str):
+ """Which conversation each agent carries on next on your own computers, per project, with whether the next handoff there carries it on."""
+ return store.me_conversations_of(device_id)
+def me_conversation_fresh(device_id: str,computer: str,project_id: str,agent: str=''):
+ """Start fresh on one of your own computers: the next handoff picked up there for this project starts a new conversation (agent: that
+ agent's only; empty: every agent's). Only your own keys on that computer get the request."""
+ return store.me_conversation_fresh_of(device_id,computer,project_id,agent)
+# ---- a person's own usage alerts (hub 1.71.0, hubstore/usage_alerts.py; their page's Usage panel, static/js/me-usage.js) ----
+def me_usage_alerts(device_id: str):
+ """Your own usage alerts (about your own usage alone) and the latest alerts about you, when the hub's owner shows people their own usage."""
+ return store.me_usage_alerts_of(device_id)
+def me_usage_alert_set(device_id: str,kind: str,scope: str='person',target: str='',settings: dict | None=None,enabled: bool=True,id: str=''):
+ """Make one of your own usage alerts, or change one (id): kind left, amount, quiet or busy (settings as on the Status page); scope person
+ (all your own usage) or key (target: one of your own keys). It goes to your own alert destinations (the usage event)."""
+ return store.me_usage_alert_set_of(device_id,kind,scope,target,settings,enabled,id)
+def me_usage_alert_remove(device_id: str,id: str):
+ """Remove one of your own usage alerts."""
+ return store.me_usage_alert_remove_of(device_id,id)
+# ---- an alert's Allow link on a person's own page (hub 1.72.0, hubstore/allow_links.py; static/js/me-allow.js) ----
+def me_approval_link(device_id: str,token: str):
+ """What an alert's Allow link names (your page's #allow/<token>), when it is yours to decide: a removal waiting in a project you maintain,
+ not your own ask, while the hub's owner lets maintainers decide. Otherwise state not_yours and why. Opening it changes nothing."""
+ return store.approval_link_mine(device_id,token)
+def me_approval_link_decide(device_id: str,token: str,decision: str):
+ """Fresh sign-in: allow (decision approve) or dismiss (decline) the removal an alert's Allow link names, as in your approvals list. The
+ link works once."""
+ return store.approval_link_decide_mine(device_id,token,decision)
+# ---- a person's own weekly memory check (hub 1.80.0, hubstore/memory_check.py; their page's Memories to check, static/js/me-memories.js) ----
+def me_memory_check(device_id: str):
+ """Your own weekly memory check, when the hub's owner gives people theirs: when it runs, whether you get it, the memories you may change that
+ may be stale, unused or doubled up, and your latest summaries. It never deletes anything."""
+ return store.me_memory_check_of(device_id)
+def me_memory_check_set(device_id: str,on: bool):
+ """Turn your own weekly memory check off, or back on."""
+ return store.me_memory_check_set_of(device_id,on)
+def me_memory_keep(device_id: str,project_id: str,name: str,hub_wide: bool=False):
+ """Mark a memory you may change still true: it leaves your check until it is saved again or the stale period passes."""
+ return store.me_memory_keep_of(device_id,project_id,name,hub_wide)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
-                               me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage)}
-PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_key_rotate'})   # 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
-PERSON_READS={'me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage'}   # access.READ_OPS: a read-only rule never stops these
+                               me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
+                               me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
+                               me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
+                               me_memory_check,me_memory_check_set,me_memory_keep)}
+PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
+PERSON_READS={'me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check'}   # access.READ_OPS: a read-only rule never stops these

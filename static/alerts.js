@@ -15,13 +15,23 @@ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platform=
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let state=null,mine='',where=location.hash.slice(1),installer=null;
 
-const signinUrl=stepup=>'../oauth/portal?'+(stepup?'stepup=1&':'')+'next='+encodeURIComponent(location.pathname+(where?'#'+where:''));
-function stepupBanner(on){$('stepup-link').href=signinUrl(true);$('stepup').hidden=!on;if(on)$('stepup').scrollIntoView({block:'nearest'})}
+const back=()=>encodeURIComponent(location.pathname+(where?'#'+where:''));
+const safeUrl=u=>{
+ if(typeof u!=='string'||!u)return '';
+ try{const p=new URL(u,location.href);if(p.origin===location.origin&&(p.protocol==='http:'||p.protocol==='https:'))return p.pathname+p.search}catch(e){}
+ return '';
+};
+const signinUrl=(stepup,url)=>{
+ const u=stepup?safeUrl(url):'';
+ if(u)return u+(u.includes('?')?'&':'?')+'next='+back();
+ return '../oauth/portal?'+(stepup?'stepup=1&':'')+'next='+back();
+};
+function stepupBanner(on,url){$('stepup-link').href=signinUrl(true,url);$('stepup').hidden=!on;if(on)$('stepup').scrollIntoView({block:'nearest'})}
 async function api(op,args={}){
  const r=await fetch('../api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
  const d=await r.json().catch(()=>({}));
  if(r.status===401&&d.error==='Authentication required'){location.assign(signinUrl(false));throw Error('Signing in again...')}
- if(r.status===403&&d.stepup){stepupBanner(true);throw Error('Confirm it is you first (the button at the top), then try again.')}
+ if(r.status===403&&d.stepup){stepupBanner(true,d.url);throw Error('Confirm it is you first (the button at the top), then try again.')}
  if(!r.ok)throw Error(d.error||'Request failed');
  return d;
 }

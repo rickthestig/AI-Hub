@@ -19,7 +19,11 @@ the GNU AGPL v3 ([`LICENSE`](../LICENSE)) or a paid commercial license ([`NOTICE
 | Place | What is there | Protection |
 |---|---|---|
 | `<data>/hub.sqlite3` ([`hubstore/settings.py`](../hubstore/settings.py)) | Everything: project files and every saved revision, memories, skills, scratchpad, handoffs, quick-task prompts and replies, people, keys (as hashes), sign-in settings, the audit trail, usage and costs, computers' reported names, platforms and user names | The data volume is owned by the hub's user, mode 700 ([`deploy/init.py`](../deploy/init.py)). **Not encrypted by the hub**: use disk encryption on the host. |
-| `<data>/backups` ([`hubstore/backups.py`](../hubstore/backups.py)) | Verified copies of the database (by default every 24 hours, 7 kept) | Same disk, **not encrypted**. |
+| PostgreSQL instead, when `AI_DB_URL` is set (hub 1.67.0; [`hubstore/pgdb.py`](../hubstore/pgdb.py), [docs/postgres-and-standby.md](../docs/postgres-and-standby.md)) | The same as `hub.sqlite3` (which is then not used), plus the standby hubs' lease and names | As the database server protects it: the hub's role should own only the hub's database and not be a superuser. **Not encrypted by the hub**. The connection uses TLS when the address asks for it (`sslmode=verify-full` with `sslrootcert` checks the server); the hub refuses to send a plain password without TLS and never logs the address. |
+| Conversations table ([`hubstore/conversations.py`](../hubstore/conversations.py), hub 1.70.0) | Which agent conversation each computer carries on next, per project: a 12-character fingerprint of the conversation (a hash of its id, never the id), the folder relative to the project folder, the times and a short title of at most 80 characters | Inside the database above. Titles and folders go through the hub's secret stripping; an absolute folder, a drive letter or `..` is stored as empty. Transcripts, conversation ids, prompts and paths on the computer never reach the hub. Only a computer key reports, only for projects it can read; the portal lists them and each person sees only their own computers'. |
+| Usage alert tables ([`hubstore/usage_alerts.py`](../hubstore/usage_alerts.py), hub 1.71.0) | Usage alert rules (the kind, what they watch: the hub, a project, an agent, a key or a person, and the line), what each is crossed for now, and the alerts sent in the last 90 days (a title and a sentence naming a key or person and the usage numbers) | Inside the database above. An admin's alert goes to the owner's alert destinations and the webhooks that chose usage; a person's own rules and alerts reach only their own destinations, never a webhook. Deleting a person deletes their rules, the rules about them and their alerts. |
+| Allow link table ([`hubstore/allow_links.py`](../hubstore/allow_links.py), hub 1.72.0) | One row per removal alert's Allow link: the SHA-256 of its token (never the token), the ask and project it names, when it was made, ran out and was used, and who decided | Inside the database above. The token travels only in the alert (end-to-end encrypted for push; in the chat message for Slack, Teams and Discord). It opens a page and approves nothing: the yes needs the portal's fresh sign-in or a project maintainer's own fresh sign-in, works once and for 24 hours, and the audit trail never records the token. Rows are deleted a week after they run out. |
+| `<data>/backups` ([`hubstore/backups.py`](../hubstore/backups.py)) | Verified copies of the database (by default every 24 hours, 7 kept); SQLite files even on a PostgreSQL hub | Same disk, **not encrypted**. |
 | Off-disk copies ([`hubstore/offsite.py`](../hubstore/offsite.py)) | Off by default. Copies of a backup in another folder, an S3-compatible bucket or another computer | AES-256-GCM in 1 MiB chunks, each chunk authenticated with its place in the file ([`hubstore/offsite_crypt.py`](../hubstore/offsite_crypt.py)). |
 | The secrets volume ([`deploy/init.py`](../deploy/init.py)) | The web token, the setup code and the gateway's nginx.conf, written once at install | Files mode 444, mounted read-only into the hub and the gateway. |
 
@@ -38,11 +42,18 @@ the GNU AGPL v3 ([`LICENSE`](../LICENSE)) or a paid commercial license ([`NOTICE
 | Setup code | A file on the secrets volume, accepted only while no sign-in method works yet, with the password lockout. | [`hubweb/first_run.py`](../hubweb/first_run.py) |
 | Team sign-in (OIDC) client secret | **Stored as is** in the database (the hub must send it to the provider). Never returned to the portal. Sign-ins use state, nonce, PKCE and a browser binding cookie, and ID tokens are checked against the provider's published keys. | [`hubstore/sso.py`](../hubstore/sso.py), [`hubweb/oidc.py`](../hubweb/oidc.py) |
 | Provisioning (SCIM) tokens | Shown once; only a SHA-256 hash is stored. | [`hubstore/scim.py`](../hubstore/scim.py) |
+| Admin API keys (`aia_…`, hub 1.65.0) | Shown once; only a SHA-256 hash is stored. Each has scopes (fixed lists of operations), an end date (required, at most 365 days, on a multi-user hub; optional, at most 730, on a one-person hub), optional networks and calls a minute. They open only `/admin-api/`, never file contents, the hub account's sign-in, the hub mode, admin roles, break-glass, deletes, restores, provisioning tokens or admin API keys. On a multi-user hub only owners make or widen one, with a fresh sign-in, and a key never changes a hub admin, an admin's keys or the hub account's keys. Making, changing and revoking one is an alert. | [`hubstore/admin_api.py`](../hubstore/admin_api.py), [`hubweb/admin_api_web.py`](../hubweb/admin_api_web.py) |
 | Break-glass code | 160 random bits or more, shown once (whole or in two parts); only a salted HMAC is stored. Wrong codes lock the page. | [`hubstore/admins.py`](../hubstore/admins.py) |
 | Off-disk copy key | 32 random bytes **in the database**; the owner keeps it as the recovery key. It protects copies that leave the hub's disk, not the hub itself. | [`hubstore/offsite_crypt.py`](../hubstore/offsite_crypt.py) |
 | S3 bucket secret | **Stored as is** in the database; never returned to the portal. | [`hubstore/offsite_targets.py`](../hubstore/offsite_targets.py) |
+| PostgreSQL password (hub 1.67.0) | In the database address (`AI_DB_URL`), or better in a file the hub reads (`AI_DB_URL_FILE`, or `password_file` in the address) so it is in no environment variable. Never logged, never in the database or a backup. | [`hubstore/pgwire.py`](../hubstore/pgwire.py), [`hubstore/settings.py`](../hubstore/settings.py) |
 | Web Push sender (VAPID) key | **Stored as is** in the database. | [`hubstore/notify.py`](../hubstore/notify.py), [`hubstore/webpush.py`](../hubstore/webpush.py) |
 | Alert webhook addresses, the audit trail's webhook header | **Stored as is**; the portal shows them masked. | [`hubstore/notify.py`](../hubstore/notify.py), [`hubstore/audit_trail.py`](../hubstore/audit_trail.py) |
+| Event webhook addresses and signing secrets, Slack signing secret, Teams security token | **Sealed**: AES-256-GCM, with a key derived (HKDF-SHA256) from the web token file, so the database or a backup alone does not reveal them. A webhook's secret is shown once; the portal shows only a webhook's host and last characters, and never the chat secrets. | [`hubstore/sealed.py`](../hubstore/sealed.py), [`hubstore/webhooks.py`](../hubstore/webhooks.py), [`hubstore/chat_actions.py`](../hubstore/chat_actions.py) |
+| Agent board leader keys (any OpenAI-compatible API) | **Sealed** the same way, for `board-controller-key` (the leader) and `board-fallback-key` (the fallback, hub 1.62.0), each in its own meta row; never shown again or returned to the portal or an agent. A local model server (backend local) is called with no key unless the owner stores one. The hub calls a leader only to break products into tasks, only at the address the owner set, checked like a webhook's (https, no redirects, pinned, private networks only when the owner allows it); the tests never reach a real API. Changing the board's settings needs a fresh sign-in. What agents report they last did is stored with secret-looking values removed and kept like other agent activity. What each computer reports about its agents (hub 1.64.0: agent names, model ids and whether it can run unattended; never paths, keys or settings) is kept per key and removed with the key. | [`hubstore/board.py`](../hubstore/board.py), [`hubstore/agent_status.py`](../hubstore/agent_status.py), [`hubstore/agent_catalog.py`](../hubstore/agent_catalog.py) |
+| Git link tokens (GitHub or GitLab) | **Sealed** the same way, for `git-token:<project>`; never shown again or returned to the portal or an agent. The hub calls only the forge's own API, or an address the owner typed that is checked like a webhook's (no redirects, pinned to the checked address, private networks only when the owner allows it). Linking, a new token and new rules need a fresh sign-in. Files the hub never stores, keys, archives and databases never cross either way. | [`hubstore/git_link.py`](../hubstore/git_link.py), [`hubstore/git_remote.py`](../hubstore/git_remote.py) |
+| Issue tracker tokens and webhook secrets (Jira, Linear; hub 1.66.0) | **Sealed** the same way, for `tracker-token:<link>` and `tracker-hook:<link>`; never shown again or returned to the portal or an agent (a Jira webhook secret the hub makes is shown once). The hub calls only Linear's API or the Jira address the owner typed, checked like a webhook's (no redirects, pinned, private networks only when the owner allows it); the tests never reach a real tracker. Adding or changing a link needs a fresh sign-in. The issue text it reads is kept up to 12,000 characters, 90 days after the work ends; what goes back as a comment has secret-looking values removed, or is only how the work ended. | [`hubstore/trackers.py`](../hubstore/trackers.py), [`hubstore/tracker_remote.py`](../hubstore/tracker_remote.py) |
+| Chat link codes | Ten random characters, single use, 10 minutes; only a SHA-256 hash is stored. Wrong codes are limited per chat account and hub-wide. | [`hubstore/chat_actions.py`](../hubstore/chat_actions.py) |
 | A computer's own key | In the client's settings file, mode 600 on Linux and macOS. On Windows the file keeps the default permissions of the user's profile. | [`client/aihub.py`](../client/aihub.py) |
 
 ## What guards each request
@@ -62,6 +73,28 @@ the GNU AGPL v3 ([`LICENSE`](../LICENSE)) or a paid commercial license ([`NOTICE
 - **Audit trail**: every change and every refused call, with who, which key, from where and the outcome; no keys, passwords, file contents
   or prompts. Entries are hash-chained, so editing one breaks the chain; someone who can rewrite the database could rebuild it, so forward
   the trail to a syslog server or an HTTPS webhook ([`hubstore/audit_trail.py`](../hubstore/audit_trail.py)).
+- **Chat actions** (`/chat/slack`, `/chat/teams`): not behind the portal sign-in; each request must carry a valid Slack or Teams signature
+  less than five minutes old and not seen before, and acts only as the hub account its chat account was linked to with a one-time portal
+  code, with that account's current rights ([`hubstore/chat_actions.py`](../hubstore/chat_actions.py)).
+- **Admin API and metrics** (`/admin-api/v1`, hub 1.65.0): not behind the portal sign-in; each request needs an admin API key (`aia_…`)
+  and refuses the web token, sessions and computers' keys. Every operation it calls is an audit trail entry as "Admin API: <key name>",
+  refused ones too. `/admin-api/v1/metrics` needs the metrics scope and gives counts and times only, never a project's, file's or
+  person's name ([`hubstore/admin_api.py`](../hubstore/admin_api.py), [`hubweb/http_metrics.py`](../hubweb/http_metrics.py)). Behind SWAG
+  it needs its own `/ai/admin-api/` location (docs/admin-api.md).
+- **Issue tracker webhooks** (`/trackers/jira/<link>`, `/trackers/linear/<link>`, hub 1.66.0): not behind the portal sign-in; each request
+  must carry a valid signature with the link's webhook secret (`X-Hub-Signature` or `Linear-Signature`), be less than an hour (Jira) or
+  five minutes (Linear) old and not seen before; a link with no secret, or paused, answers 404. A webhook only names an issue: the hub reads
+  the issue itself with the link's token, ignores changes the link's own account made, may limit who starts work to named tracker accounts,
+  and on a multi-user hub acts as the hub account or one person and waits for a yes by default ([`hubstore/trackers.py`](../hubstore/trackers.py),
+  [`hubweb/tracker_web.py`](../hubweb/tracker_web.py)). Behind SWAG it needs its own `/ai/trackers/` location (docs/trackers.md).
+- **Event webhooks** send names and states only, signed (Standard Webhooks), and never to loopback, link-local or reserved addresses, nor to
+  private ones unless the owner allows it; redirects are not followed ([`hubstore/webhooks.py`](../hubstore/webhooks.py)).
+- **Legal holds**: copies kept for a hold stay until an owner clears them. Deleting a project keeps them, deleting a project's or a
+  person's data keeps the copies another open hold covers, and past usage totals outlive a deleted project
+  ([`hubstore/holds.py`](../hubstore/holds.py), [`hubstore/data_rules.py`](../hubstore/data_rules.py)).
+- **Hand-offs to agents on Windows**: an agent started through a `.cmd` or `.bat` shim gets only arguments `cmd.exe` cannot misread; the
+  hand-off text waits in a file the agent is pointed to, so it is never read as commands
+  ([`client/aihubclient/switch_launch.py`](../client/aihubclient/switch_launch.py)).
 
 ## Known gaps
 
@@ -75,7 +108,9 @@ Items marked *(open from the 1.38.1 audit)* wait on the owner's decision.
    host's interpreter runs that code before the tests pass. *(open from the 1.38.1 audit)*
 3. **Unattended agents load project settings**: a computer that takes quick tasks or unattended handoffs runs an agent in the project's
    folder, and agents read config from it (`.claude/settings.json` hooks, `.mcp.json`, `opencode.json`), so anyone who can write a shared
-   project can run commands there. *(open from the 1.38.1 audit)*
+   project can run commands there. *(open from the 1.38.1 audit)* Since hub 1.76.0 the board's own work runs unattended on your computers by
+   default, in a task folder of its own (never a project folder); turn asking on in the board's settings, or set `"board": "ask"` in a
+   computer's `agent.json`, to be asked first. Only the portal can send work to run so.
 4. **Portal sessions survive a password or authenticator change.** *(open from the 1.38.1 audit)*
 5. **Same-origin neighbours**: served under a path of a domain that hosts other sites, the portal shares their origin; give it a host name
    of its own. The main portal pages also send no Content-Security-Policy or frame-ancestors header (the sign-in, OAuth and break-glass pages
@@ -89,9 +124,16 @@ Items marked *(open from the 1.38.1 audit)* wait on the owner's decision.
 
 ## Release integrity
 
-Each GitHub release that is published runs [`.github/workflows/release.yml`](../.github/workflows/release.yml). It runs the tests, builds the
-container image for linux/amd64 and linux/arm64, pushes it to the GitHub Container Registry as `ghcr.io/<owner>/<repository>` (lower case),
-and then:
+Releases are made in two ways, and both build the image with [`.github/workflows/release.yml`](../.github/workflows/release.yml):
+
+- **On a push to main** (hub 1.78.0): [`.github/workflows/build-and-release.yml`](../.github/workflows/build-and-release.yml) runs the
+  tests and a test build of the image on every push to main. When both pass and the `VERSION` line in `server.py` names a version that has
+  no release yet and is later than the latest release, it runs `release.yml` and then publishes the release, tagged with that version (such
+  as `1.78.0`). A push that keeps the same version is only tested and built, so no version is released twice.
+- **By hand**: publishing a release runs `release.yml` itself, which runs the tests first.
+
+`release.yml` builds the container image for linux/amd64 and linux/arm64, pushes it to the GitHub Container Registry as
+`ghcr.io/<owner>/<repository>` (lower case), tagged with the version, its major and minor version and `latest`, and then:
 
 - signs the image by its digest with Sigstore cosign, keyless: GitHub's OIDC token proves which workflow signed it, and the signature is
   recorded in Sigstore's public transparency log, so there is no signing key to keep or leak;
@@ -104,12 +146,16 @@ The SBOM files describe the linux/amd64 image; each platform's own SBOM is in Bu
 ```sh
 cosign verify ghcr.io/OWNER/REPO:TAG \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/tags/'
+  --certificate-identity-regexp '^https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/(tags/.+|heads/main)$'
 cosign verify-attestation --type spdxjson ghcr.io/OWNER/REPO:TAG \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/tags/'
+  --certificate-identity-regexp '^https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/(tags/.+|heads/main)$'
 ```
 
-The certificate identity matches GitHub's repository name, whose case may differ from the image name. A release's SBOM file is checked with
+The certificate identity matches GitHub's repository name, whose case may differ from the image name. An image released by hand is signed
+from its tag (`release.yml@refs/tags/TAG`); one released on a push is signed from main (`release.yml@refs/heads/main`), because
+`release.yml` then runs inside `build-and-release.yml`. Images released before hub 1.78.0 match the tag form only. A release's SBOM file is checked with
 `cosign verify-blob --bundle <file>.sigstore.json` and the same two certificate options. Packages built with `release/build_package.py` are
-checked by their `MANIFEST.sha256` and `.zip.sha256` files, which are not signed.
+checked by their `MANIFEST.sha256` and `.zip.sha256` files, which are not signed. A release made on a push carries that package ZIP and its
+`.zip.sha256` when the repository holds `release/build_package.py`; otherwise `update.py` installs GitHub's source archive of the tagged
+commit and checks each file against the commit.

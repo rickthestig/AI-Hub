@@ -34,6 +34,7 @@ from hub_tests.agent_status_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_cases import *  # noqa: F401,F403
 from hub_tests.device_signin_client_cases import *  # noqa: F401,F403
 from hub_tests.host_cases import *  # noqa: F401,F403
+from hub_tests.setup_cases import *  # noqa: F401,F403
 from hub_tests.prompt_handoff_cases import *  # noqa: F401,F403
 from hub_tests.patch_cases import *  # noqa: F401,F403
 from hub_tests.deploy_cases import *  # noqa: F401,F403
@@ -62,6 +63,7 @@ from hub_tests.memory_tidy_cases import *  # noqa: F401,F403
 from hub_tests.security_audit_cases import *  # noqa: F401,F403
 from hub_tests.blob_delta_cases import *  # noqa: F401,F403
 from hub_tests.audit_trail_cases import *  # noqa: F401,F403
+from hub_tests.audit_problems_cases import *  # noqa: F401,F403
 from hub_tests.secret_check_cases import *  # noqa: F401,F403
 from hub_tests.guardrail_cases import *  # noqa: F401,F403
 from hub_tests.approvals_cases import *  # noqa: F401,F403
@@ -80,9 +82,34 @@ from hub_tests.retention_cases import *  # noqa: F401,F403
 from hub_tests.restore_cases import *  # noqa: F401,F403
 from hub_tests.supply_chain_cases import *  # noqa: F401,F403
 from hub_tests.teamwork_trial_cases import *  # noqa: F401,F403
+from hub_tests.chat_webhooks_cases import *  # noqa: F401,F403
+from hub_tests.p0_auth_cases import *  # noqa: F401,F403
+from hub_tests.p0_store_cases import *  # noqa: F401,F403
+from hub_tests.p1_auth_cases import *  # noqa: F401,F403
+from hub_tests.p1_store_cases import *  # noqa: F401,F403
+from hub_tests.perf_cases import *  # noqa: F401,F403
+from hub_tests.backfill_cases import *  # noqa: F401,F403
+from hub_tests.git_link_cases import *  # noqa: F401,F403
+from hub_tests.review_fixes_cases import *  # noqa: F401,F403
+from hub_tests.board_cases import *  # noqa: F401,F403
+from hub_tests.readme_refresh_cases import *  # noqa: F401,F403
+from hub_tests.admin_api_cases import *  # noqa: F401,F403
+from hub_tests.tracker_cases import *  # noqa: F401,F403
+from hub_tests.postgres_cases import *  # noqa: F401,F403  (1.67.0: PostgreSQL storage and the standby hub; server cases skip without PostgreSQL)
+from hub_tests.restore_file_cases import *  # noqa: F401,F403  (1.68.0: restore one file from the restore preview)
+from hub_tests.terminal_teamwork_cases import *  # noqa: F401,F403  (1.69.0: aihub.py lock, unlock, locks and scratchpad)
+from hub_tests.conversations_cases import *  # noqa: F401,F403  (1.70.0: which conversation each computer carries on next, Start fresh)
+from hub_tests.usage_alerts_cases import *  # noqa: F401,F403  (1.71.0: usage alerts and a person filter)
+from hub_tests.allow_links_cases import *  # noqa: F401,F403  (1.72.0: allow from the alert)
+from hub_tests.removal_guard_bulk_cases import *  # noqa: F401,F403  (1.75.0: the removal guard for several projects)
+from hub_tests.memory_check_cases import *  # noqa: F401,F403  (1.80.0: the weekly memory check)
+from hub_tests.glass_cases import *  # noqa: F401,F403  (1.77.0: see-through panels)
+from hub_tests.approvals_widget_cases import *  # noqa: F401,F403  (1.82.0: approvals on the Projects front page)
+from hub_tests.neutral_source_cases import *  # noqa: F401,F403  (1.85.0: a new install names no other installation)
+from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
-for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests):  # noqa: F405
+for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests):  # noqa: F405
     for _n, _f in list(vars(_mixin).items()):
         if callable(_f) and not _n.startswith('__'): setattr(EndToEnd, _n, _f)  # noqa: F405
 

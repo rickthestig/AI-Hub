@@ -40,8 +40,8 @@ class SettingsPageTests(unittest.TestCase):
 
  def test_the_script_builds_the_tabs_and_older_pieces_follow(self):
   js=read('static/js/settings-page.js')
-  for part in ("[['general','General'],['security','Security'],['approvals','Approvals'],['projects','Projects'],['teamwork','Teamwork'],['people','People'],['data','Data'],['updates','Updates']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
-               "['computers','Computers'],['add','Add a computer'],['apps','Apps'],['tasks','Tasks']","['library','Library'],['add','Add skills'],['sharing','Who gets which']",
+  for part in ("[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
+               "['computers','Computers'],['add','Add a computer'],['apps','Apps'],['tasks','Tasks']","['library','Library'],['add','Add skills']]",
                "access.id='security-access'","list.id='audit-list'","form.id='defaults-form'","api('project_state_defaults_get')","api('project_state_defaults',",
                'function revealIn(','function openHubSettings(',"$('settings-tab')"):
    self.assertIn(part,js)
@@ -60,6 +60,49 @@ class SettingsPageTests(unittest.TestCase):
   self.assertIn("'handoff', 'settings')",layout); self.assertIn('#settings-all',layout); self.assertIn("subtabs('settings-tabs'",layout)
   css=read('static/settings-menu.css'); self.assertIn('.tab-off{display:none!important}',css)
   self.assertIn('@media (max-width:760px){.subnav{flex-wrap:wrap}',css)   # six project tabs wrap on a phone instead of running off the window
+
+ def test_settings_moved_off_the_pages_and_breakdowns_open_in_a_pop_up(self):
+  """hub 1.74.0: the settings panels other scripts build sit on their Settings tab (SETTINGS_SLOTS) and the pages keep what matters at a glance;
+  the breakdowns open in a pop-up. Each script still builds its panel where it always did when the page has no place for it."""
+  js=read('static/js/settings-page.js')
+  slots=re.search(r"const SETTINGS_SLOTS=\[(.*?)\];",js,re.S).group(1)
+  tabs=set(re.findall(r"\['(\w+)','",re.search(r"const SETTINGS_TABS=\[(.*?)\];",js).group(1)))
+  pairs=re.findall(r"\['([\w-]+)','(\w+)'\]",slots)
+  self.assertEqual(len(pairs),10)   # 1.75.0: the removal guard summary on Settings, Projects
+  owners={'offsite':'offsite.js','task-routing':'task-inbox.js','board-settings':'board.js','skill-subs-panel':'skills.js','memory-stale-panel':'memories.js',
+          'usage-alerts':'usage-alerts.js','usage-cost-limits':'usage-cost.js','usage-days-flag-panel':'usage-days.js','gc-panel':'settings-page.js',
+          'removal-bulk-panel':'removal-guard-bulk.js'}
+  for slot,tab in pairs:
+   self.assertIn(tab,tabs,slot)
+   self.assertIn("settingsSlot('"+slot+"')",read('static/js/'+owners[slot]),slot)   # each panel goes to its place when there is one
+  for part in ('function popupMake(','function popupHold(','function popupBody(','function popupOpen(','function popupClose(','function popupCloseAll(',
+               'function popupTile(','function settingsMoved(',"popupHold('tasks',","popupHold('handoffs',","popupHold('limits',","popupMake('usage-days',",
+               "popupMake('usage-cost',","popupHold('memory-add',","popupHold('memory-tidy',","a.id='memory-add-open'","t.id='memory-tidy-open'","p.id='status-moved'",
+               "settingsTabs.select(tab||settingsTabs.current)","'tab-group-start'"):
+   self.assertIn(part,js)
+  status=read('static/js/status.js')
+  for key in ("'tasks'","'handoffs'","'limits'","'usage-days'","'usage-cost'","'settings:data'","'settings:usage'"):
+   self.assertIn(key,status)
+  self.assertNotIn('offsiteRefresh(true)',status)   # off-disk copies load on Settings, Data
+  self.assertIn("popTo('tasks', 'task-list')",read('static/ui/checks.js')); self.assertIn("popTo('handoffs', 'status-handoffs')",read('static/ui/checks.js'))
+  conn=read('static/js/connections.js')
+  for part in ('function connShow(','function connRedraw(',"popupMake('computer'","el('button','Details'","'computer-detail'",'`Comes back next ('):
+   self.assertIn(part,conn)
+  self.assertIn('popupCloseAll()',read('static/js/key-hygiene.js'))   # a secret check opens over the computer's pop-up, not under it
+  self.assertIn("popupClose('memory-add')",read('static/js/memories.js'))
+  self.assertIn('Memories to check (',read('static/js/memory-tidy.js'))
+  for name in ('offsite.js','task-inbox.js','board.js','skills.js'):
+   self.assertIn('settingsSlot(',read('static/js/'+name))
+  admins=read('static/js/admins.js')
+  roles=re.search(r"const adminsTabs=(\{.*?\});",admins).group(1)
+  for role in ('security','auditor'):
+   self.assertIn('usage',re.search(role+r":\[(.*?)\]",roles).group(1))   # they read the usage alerts, budgets and flags on Status before
+  css=read('static/settings-menu.css')
+  for part in ('.settings-slot:empty{display:none}','@media (min-width:1180px)','dialog.popup .dialog-body>.panel{','.stat.stat-pop','.stat-more{','.computer-detail'):
+   self.assertIn(part,css)
+  layout=read('portal_tests/layout_check.py')
+  for part in ('def popup(',"popup('tasks'","popup('memory-add'","popup('computer'"):
+   self.assertIn(part,layout)
 
  def test_reading_the_state_defaults_is_the_owners_and_changes_nothing(self):
   self.assertIn('project_state_defaults_get',operations.ADMIN); self.assertNotIn('project_state_defaults_get',operations.OPS)

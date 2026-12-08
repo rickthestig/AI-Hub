@@ -2,17 +2,21 @@
 handoff, a deploy report or an agent's status. A destination gets at most NT_RATE messages in NT_WINDOW seconds; a push subscription its service
 says is gone (404 or 410) is removed; one that fails NT_FAIL_LIMIT times in a row is paused until the owner turns it back on in the portal.
 Requests go only to the address a destination was saved with (hubstore/notify.py checks it), and redirects are not followed.
-Hub 1.49.0: an alert may name the people it is about (people=): their own destinations get it too, when the owner allows people's alerts."""
-import json, queue, threading, time, urllib.error, urllib.request
+Hub 1.49.0: an alert may name the people it is about (people=): their own destinations get it too, when the owner allows people's alerts.
+Hub 1.72.0: an alert may carry an Allow button (allow=, the token of a one-time link from hubstore/allow_links.py): a button on a phone's or
+computer's push alert (static/sw.js opens #allow/<token> on the portal, or me#allow/<token> on a person's own page for a person's own
+destination), and a link in a Slack, Teams or Discord alert to the same page at the hub's public address. The link only opens that page."""
+import json, queue, re, threading, time, urllib.error, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
-from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_people_on, _nt_person_rows, _nt_vapid, notify_wanted
+from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_people_on, _nt_person_rows, _nt_vapid, notify_wanted, notify_wanted_people
 from hubstore.redact import redact
 from hubstore.webpush import vapid_auth, wp_encrypt
 
 NT_QUEUE=queue.Queue(maxsize=200); NT_TIMEOUT=10; NT_TTL=24*3600; NT_FAIL_LIMIT=5; NT_RATE=30; NT_WINDOW=600; NT_TITLE_MAX=80; NT_BODY_MAX=300
 _NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']
+NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1.72.0)
 def notify_origin(url):
  """The hub's public https address: the contact push services may use when the owner set none (server.py sets it at start)."""
  _NT_ORIGIN[0]=url if isinstance(url,str) and url.startswith('https://') else ''
@@ -23,18 +27,24 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body='',also=(),people=()):
+def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow=''):
  msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
+ if isinstance(allow,str) and NT_ALLOW_RE.fullmatch(allow): msg['allow']=allow   # 1.72.0: the alert's Allow button
  if also: msg['also']=[e for e in also if e in NT_EVENTS]
  if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
+ if only_people: msg['only_people']=True
  return msg
-def notify_event(event,title,body='',also=(),people=()):
+def notify_event(event,title,body='',also=(),people=(),only_people=False,allow=''):
  """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
  the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
- whose own destinations get it too when they chose the event. Never raises and never waits: an alert must not break what it reports."""
+ whose own destinations get it too when they chose the event. only_people (1.71.0: a person's own usage alert): their destinations alone,
+ never the owner's. allow (1.72.0): the token of an Allow link (hubstore/allow_links.py), shown as a button or a link. Never raises and never
+ waits: an alert must not break what it reports."""
  try:
-  if event not in NT_EVENTS or not any(notify_wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people)); return True
+  if only_people and not people: return False
+  wanted=notify_wanted_people if only_people else notify_wanted
+  if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow)); return True
  except Exception: return False   # a full queue drops the alert
 def _nt_start():
  with _LOCK:
@@ -65,6 +75,7 @@ def notify_deliver(msg,only=None,force=False,person=False):
   if person: rows,theirs=[],c.execute('SELECT * FROM notify_person_targets WHERE id=?',(only,)).fetchall()
   else:
    rows=c.execute('SELECT * FROM notify_targets WHERE id=?',(only,)).fetchall() if only else c.execute('SELECT * FROM notify_targets WHERE enabled=1 ORDER BY created').fetchall()
+   if msg.get('only_people') and not (only or force): rows=[]   # 1.71.0: a person's own alert never reaches the owner's destinations
    people=msg.get('people') or []
    theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
   vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None
@@ -74,7 +85,7 @@ def notify_deliver(msg,only=None,force=False,person=False):
    chosen=json.loads(r['events'])
    always=msg['event'] in NT_ALWAYS and table=='notify_targets'   # an admin change or the break-glass account (hub 1.45.0): every destination of the owner's, never rate-limited away
    if not force and not always and (not any(e in chosen for e in (msg['event'],*msg.get('also',()))) or not _nt_room(r['id'])): continue
-   ok,status,error=_nt_send(r,msg,vapid,conf['contact'])
+   ok,status,error=_nt_send(r,msg,vapid,conf['contact'],table)
    _nt_result(r,ok,status,error,table); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
  return out
 class _NtNoRedirect(urllib.request.HTTPRedirectHandler):
@@ -87,26 +98,53 @@ def _nt_post(url,data,headers):
   with _NT_OPENER.open(request,timeout=NT_TIMEOUT) as response: return response.status
  except urllib.error.HTTPError as e: return e.code
 def _nt_teams_text(text): return text.replace('](','] (')   # a name never becomes a Markdown link in a card
-def _nt_hook_body(kind,msg):
- text=msg['title']+('\n'+msg['body'] if msg['body'] else '')
- if kind=='discord': return {'content':_cut(text,1900),'username':_nt_sender(),'allowed_mentions':{'parse':[]}}   # no @everyone, no pings
+NT_HINTS=[]   # hub 1.59.0: functions (kind, msg) giving one line to add to a Slack or Teams alert (hubstore/chat_actions.py: how to answer from chat)
+def _nt_hint(kind,msg):
+ for fn in NT_HINTS:
+  try:
+   line=fn(kind,msg)
+   if line: return _nt_text(line,120)
+  except Exception: pass   # a hint never stops an alert
+ return ''
+def _nt_allow_path(msg,table='notify_targets'):
+ """Where an alert's Allow button opens, under the hub's address (1.72.0): the portal's #allow/<token>, or a person's own page for their own
+ destination. '' when the alert has none."""
+ token=msg.get('allow')
+ if not (isinstance(token,str) and NT_ALLOW_RE.fullmatch(token)): return ''
+ return ('me' if table=='notify_person_targets' else '')+'#allow/'+token
+def _nt_allow_url(msg,table='notify_targets'):
+ """The Allow link for a chat alert: the hub's public https address and the page (1.72.0); '' without either, or when the address holds a
+ character that could break out of a Slack or Markdown link."""
+ path,origin=_nt_allow_path(msg,table),_NT_ORIGIN[0]
+ if not path or not origin.startswith('https://') or any(ch in origin for ch in '<>|()[] "\'\\`') or not origin.isprintable(): return ''
+ return origin.rstrip('/')+'/'+path
+def _nt_hook_body(kind,msg,table='notify_targets'):
+ hint=_nt_hint(kind,msg) if kind in ('slack','teams') else ''
+ text=msg['title']+('\n'+msg['body'] if msg['body'] else '')+('\n'+hint if hint else '')
+ link=_nt_allow_url(msg,table)   # 1.72.0: the Allow button, as a link that opens the hub's page at the ask
+ if kind=='discord': return {'content':_cut(text,1700 if link else 1900)+(f'\n[Allow](<{link}>)' if link else ''),'username':_nt_sender(),'allowed_mentions':{'parse':[]}}   # no @everyone, no pings
  if kind=='teams':   # hub 1.49.0: an Adaptive Card, which a Teams Workflows webhook posts in its channel (as the workflow's sender, so the hub names itself)
   body=[{'type':'TextBlock','text':_nt_teams_text(msg['title']),'weight':'Bolder','wrap':True}]
   if msg['body']: body.append({'type':'TextBlock','text':_nt_teams_text(msg['body']),'wrap':True})
+  if hint: body.append({'type':'TextBlock','text':_nt_teams_text(hint),'wrap':True})
   body.append({'type':'TextBlock','text':_nt_teams_text(_nt_sender()),'isSubtle':True,'size':'Small','wrap':True})
-  return {'type':'message','attachments':[{'contentType':'application/vnd.microsoft.card.adaptive','contentUrl':None,
-   'content':{'$schema':'http://adaptivecards.io/schemas/adaptive-card.json','type':'AdaptiveCard','version':'1.4','body':body}}]}
- return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')}   # Slack: no <!channel> or links from names
-def _nt_send_push(r,msg,vapid,contact):
+  card={'$schema':'http://adaptivecards.io/schemas/adaptive-card.json','type':'AdaptiveCard','version':'1.4','body':body}
+  if link: card['actions']=[{'type':'Action.OpenUrl','title':'Allow','url':link}]
+  return {'type':'message','attachments':[{'contentType':'application/vnd.microsoft.card.adaptive','contentUrl':None,'content':card}]}
+ return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')+(f'\n<{link}|Allow>' if link else '')}   # Slack: no <!channel> or links from names; the Allow link is the hub's own
+def _nt_send_push(r,msg,vapid,contact,table='notify_targets'):
  keys=json.loads(r['keys'])
- body=wp_encrypt(json.dumps({'title':msg['title'],'body':msg['body'],'event':msg['event']}).encode(),keys['p256dh'],keys['auth'])
+ data={'title':msg['title'],'body':msg['body'],'event':msg['event']}
+ allow=_nt_allow_path(msg,table)
+ if allow: data['allow']=allow   # 1.72.0: static/sw.js shows an Allow button that opens this page (end-to-end encrypted, like the rest)
+ body=wp_encrypt(json.dumps(data).encode(),keys['p256dh'],keys['auth'])
  subject=contact or _NT_ORIGIN[0] or 'mailto:owner@ai-hub.invalid'
  return _nt_post(r['endpoint'],body,{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream','TTL':str(NT_TTL),
   'Urgency':'high' if msg['event']=='asking' else 'normal','Authorization':vapid_auth(r['endpoint'],vapid['secret'],subject)})
-def _nt_send(r,msg,vapid,contact):
+def _nt_send(r,msg,vapid,contact,table='notify_targets'):
  try:
-  if r['kind']=='push': status=_nt_send_push(r,msg,vapid,contact)
-  else: status=_nt_post(r['endpoint'],json.dumps(_nt_hook_body(r['kind'],msg)).encode(),{'Content-Type':'application/json'})
+  if r['kind']=='push': status=_nt_send_push(r,msg,vapid,contact,table)
+  else: status=_nt_post(r['endpoint'],json.dumps(_nt_hook_body(r['kind'],msg,table)).encode(),{'Content-Type':'application/json'})
  except urllib.error.URLError as e: return False,0,_cut('Could not connect: '+str(e.reason),200)
  except Exception as e: return False,0,_cut(str(e) if isinstance(e,ValueError) else type(e).__name__,200)
  return (True,status,'') if 200<=status<300 else (False,status,f'HTTP {status}')

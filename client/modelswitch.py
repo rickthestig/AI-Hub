@@ -15,6 +15,8 @@ back the work up to the AI Hub and carry on in another agent/model installed on 
   modelswitch.py pickup                on that computer: fetch the project and open an agent on it
   modelswitch.py inbox                 list handoffs waiting for this computer
   modelswitch.py status                show the saved choice and what would run next
+  modelswitch.py usage [--agent NAME] [--report]   what this computer's own usage stats say about each agent (meters, limits hit,
+                                       switches); --report tells the AI Hub about the agents that are out, so its board waits for them
 
 Python 3.10+, standard library only. Lives next to aihub.py and reuses its connection.
 Nothing here reads or uploads keys. The transcript excerpt stays in .aihub/ (never uploaded).
@@ -38,6 +40,8 @@ DEFAULT_WATCH = ['five_hour', 'seven_day', 'spend_limit']  # add 'context' to al
 LOW_DIR = STATE_DIR / 'low'  # one small file per (session, meter window) that ran low; stops the same warning firing twice
 DEBOUNCE = 60          # seconds: a burst of failures from one stuck turn triggers one switch
 CASCADE_WINDOW = 6 * 3600  # within this window each new failure moves one step further down the list
+USAGE_LEFT_EVERY = 600     # seconds between the status line's reports of usage left (hub 1.61.0, the agent board; STATE_DIR/usage-left.json)
+USAGE_LEFT_STEP = 10
 
 # How to start each agent with an opening prompt. `prompt` and `model` are argument templates;
 # prompt None means the CLI has no flag for an interactive opening prompt (or it is not verified),
@@ -45,21 +49,26 @@ CASCADE_WINDOW = 6 * 3600  # within this window each new failure moves one step 
 # "agents" in switch.json. `verified` records whether the flags were checked against --help.
 AGENTS = {
     'claude':       dict(name='Claude Code', bin='claude', prompt=['{prompt}'], model=['--model', '{model}'],
-                         models=['opus', 'sonnet', 'haiku'], resume=['--resume', '{session}'], continue_=['--continue'],
+                         models=['opus', 'sonnet', 'haiku', 'fable', 'mythos'], resume=['--resume', '{session}'], continue_=['--continue'],
                          desktop={'scheme': 'claude'}, headless=['-p', '{prompt}', '--permission-mode', 'acceptEdits'], verified=True),
     'codex':        dict(name='Codex', bin='codex', prompt=['{prompt}'], model=['-m', '{model}'],
                          resume=['resume', '{session}'], continue_=['resume', '--last'],
-                         desktop={'scheme': 'codex'}, headless=['exec', '--sandbox', 'workspace-write', '--skip-git-repo-check', '{prompt}'], verified=True),
+                         desktop={'scheme': 'codex'}, headless=['exec', '--sandbox', 'workspace-write', '--skip-git-repo-check', '{prompt}'], verified=True,
+                         models_from='codex_config'),
     # `headless` runs the agent once without a person (unattended handoffs and quick tasks). Checked against the CLIs' own help and a run
     # outside a git repository (Dec 2026: claude 2.1.334, codex-cli 0.173.0, opencode 1.19.6). Codex dropped `exec --full-auto`, and outside a
     # git repository it refuses to start without --skip-git-repo-check (pickup and task folders are not repositories); `--sandbox
     # workspace-write` is what --full-auto set and older versions have it too. Override under agents.<name>.headless if a computer differs.
-    'opencode':     dict(name='OpenCode', bin='opencode', prompt=['--prompt', '{prompt}'], model=['-m', '{model}'],
+    # `models`: a fixed list of the names its --model takes (Claude Code's aliases; add more under agents.claude.models in switch.json);
+    # `list`: its own command that lists them (OpenCode's includes a bridge's models, such as vibe/mistral-large-4); `models_from`: read
+    # them from its own settings (Codex: the model and each profile's model in ~/.codex/config.toml, and its models cache). client aihub-1.29.0
+    'opencode':     dict(name='OpenCode', bin='opencode', prompt=['--prompt', '{prompt}'], model=None, headless_model=['-m', '{model}'],
                          resume=['--session', '{session}'], continue_=['--continue'],
                          list=['opencode', 'models'], headless=['run', '--auto', '{prompt}'], verified=True),
     'copilot':      dict(name='GitHub Copilot CLI', bin='copilot', prompt=['-i', '{prompt}'], model=['--model', '{model}'], verified=True),
     'agy':          dict(name='Antigravity', bin='agy', prompt=['-i', '{prompt}'], model=['--model', '{model}'],
-                         list=['agy', 'models'], verified=True),
+                         resume=['--resume', '{session}'], continue_=['--continue'],
+                         list=['agy', 'models'], headless=['-p', '{prompt}', '--mode', 'accept-edits'], verified=True),
     'pi':           dict(name='Pi', bin='pi', prompt=['{prompt}'], model=['--model', '{model}'], verified=True),
     'devin':        dict(name='Devin', bin='devin', prompt=['--', '{prompt}'], model=['--model', '{model}'],
                          list=['devin', 'models'], verified=True),
@@ -79,7 +88,10 @@ AGENTS = {
     'muse':         dict(name='Muse', bin='muse', prompt=None, model=None, verified=False),
     'aider':        dict(name='Aider', bin='aider', prompt=None, model=['--model', '{model}'], verified=False),
     'goose':        dict(name='Goose', bin='goose', prompt=None, model=None, verified=False),
+    'vibe':         dict(name='Mistral Vibe', bin='vibe', prompt=None, model=None, verified=False),
 }
+# Client aihub-1.32.0: an agent with no fixed list and no listing command still gets a model list, from its own --help and its own settings
+# files (model keys only); see aihubclient/model_lists.py. Turn that off with "discover_models": false in switch.json.
 
 
 def say(*a):
@@ -225,6 +237,7 @@ def quote(text, limit):
 LAST_SESSION = '--last--'  # a session value meaning "this agent's most recent conversation in the folder" (its `continue_` flags)
 CONVERSATIONS = 'conversations.json'  # in a project's .aihub folder: this computer's latest conversation per agent (never uploaded)
 SESSION_ID = re.compile(r'[\w.:-]{1,128}')  # a conversation id an agent's resume flags may be given
+SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')  # safe project / handoff identifier for local filenames
 
 
 # ---------------------------------------------------------------- another computer
@@ -290,6 +303,11 @@ def start_in_window(*args, **kwargs): return client_part('switch_launch').start_
 def start_agent(*args, **kwargs): return client_part('switch_launch').start_agent(HERE, *args, **kwargs)
 def launch(*args, **kwargs): return client_part('switch_launch').launch(HERE, *args, **kwargs)
 def spawn_detached(*args, **kwargs): return client_part('switch_launch').spawn_detached(HERE, *args, **kwargs)
+def via_cmd(*args, **kwargs): return client_part('switch_launch').via_cmd(HERE, *args, **kwargs)
+def cmd_safe(*args, **kwargs): return client_part('switch_launch').cmd_safe(HERE, *args, **kwargs)
+def prompt_file_for(*args, **kwargs): return client_part('switch_launch').prompt_file_for(HERE, *args, **kwargs)
+def pointer(*args, **kwargs): return client_part('switch_launch').pointer(HERE, *args, **kwargs)
+def cmd_argv(*args, **kwargs): return client_part('switch_launch').cmd_argv(HERE, *args, **kwargs)
 # aihubclient/switch_back.py
 def pick_next(*args, **kwargs): return client_part('switch_back').pick_next(HERE, *args, **kwargs)
 def transcript_tail(*args, **kwargs): return client_part('switch_back').transcript_tail(HERE, *args, **kwargs)
@@ -299,6 +317,7 @@ def write_note(*args, **kwargs): return client_part('switch_back').write_note(HE
 def backup(*args, **kwargs): return client_part('switch_back').backup(HERE, *args, **kwargs)
 def continuation_prompt(*args, **kwargs): return client_part('switch_back').continuation_prompt(HERE, *args, **kwargs)
 def out_of_usage(*args, **kwargs): return client_part('switch_back').out_of_usage(HERE, *args, **kwargs)
+def usage_line(*args, **kwargs): return client_part('switch_back').usage_line(HERE, *args, **kwargs)
 def plan_back(*args, **kwargs): return client_part('switch_back').plan_back(HERE, *args, **kwargs)
 def switch(*args, **kwargs): return client_part('switch_back').switch(HERE, *args, **kwargs)
 def parse_reset(*args, **kwargs): return client_part('switch_back').parse_reset(HERE, *args, **kwargs)
@@ -327,17 +346,23 @@ def cmd_pickup(*args, **kwargs): return client_part('switch_handoffs').cmd_picku
 # aihubclient/switch_usage.py
 def _lines(*args, **kwargs): return client_part('switch_usage')._lines(HERE, *args, **kwargs)
 def list_models(*args, **kwargs): return client_part('switch_usage').list_models(HERE, *args, **kwargs)
+def codex_models(*args, **kwargs): return client_part('switch_usage').codex_models(HERE, *args, **kwargs)
 def ollama_models(*args, **kwargs): return client_part('switch_usage').ollama_models(HERE, *args, **kwargs)
 def cmd_detect(*args, **kwargs): return client_part('switch_usage').cmd_detect(HERE, *args, **kwargs)
 def ask_chain(*args, **kwargs): return client_part('switch_usage').ask_chain(HERE, *args, **kwargs)
 def cmd_choose(*args, **kwargs): return client_part('switch_usage').cmd_choose(HERE, *args, **kwargs)
 def usage_metrics(*args, **kwargs): return client_part('switch_usage').usage_metrics(HERE, *args, **kwargs)
+def report_usage_left(*args, **kwargs): return client_part('switch_usage').report_usage_left(HERE, *args, **kwargs)
 def cmd_statusline(*args, **kwargs): return client_part('switch_usage').cmd_statusline(HERE, *args, **kwargs)
 def low_instruction(*args, **kwargs): return client_part('switch_usage').low_instruction(HERE, *args, **kwargs)
 def cmd_guard(*args, **kwargs): return client_part('switch_usage').cmd_guard(HERE, *args, **kwargs)
 def settle_low_flags(*args, **kwargs): return client_part('switch_usage').settle_low_flags(HERE, *args, **kwargs)
 def cmd_install(*args, **kwargs): return client_part('switch_usage').cmd_install(HERE, *args, **kwargs)
 def cmd_status(*args, **kwargs): return client_part('switch_usage').cmd_status(HERE, *args, **kwargs)
+# aihubclient/usage_here.py (client aihub-1.34.0, hub 1.81.0)
+def usage_stats(*args, **kwargs): return client_part('usage_here').stats(HERE, *args, **kwargs)
+def report_limit(*args, **kwargs): return client_part('usage_here').report(HERE, *args, **kwargs)
+def cmd_usage(*args, **kwargs): return client_part('usage_here').cmd_usage(HERE, *args, **kwargs)
 
 
 def main(argv=None):
@@ -377,6 +402,10 @@ def main(argv=None):
     sub.add_parser('statusline')
     g = sub.add_parser('guard'); g.add_argument('agent', nargs='?', default='claude'); g.add_argument('--event', default='')
     sub.add_parser('status')
+    us = sub.add_parser('usage', help="this computer's own usage stats per agent; --report tells the AI Hub about the agents that are out")
+    us.add_argument('--agent', default='', help='only this agent (claude, codex, opencode, ...)')
+    us.add_argument('--report', action='store_true', help='tell the AI Hub (usage_limit_hit) about each agent these stats show as out of usage')
+    us.add_argument('--json', action='store_true')
     args = p.parse_args(argv)
     if args.cmd == 'launch':
         try:
@@ -387,9 +416,11 @@ def main(argv=None):
                 input('Press Enter to close. ')
             code = 1
         sys.exit(code or 0)
-    {'detect': cmd_detect, 'choose': cmd_choose, 'install': cmd_install, 'hook': cmd_hook, 'now': cmd_now,
+    code = {'detect': cmd_detect, 'choose': cmd_choose, 'install': cmd_install, 'hook': cmd_hook, 'now': cmd_now,
      'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send, 'sent': cmd_sent, 'overflow': cmd_overflow, 'handoff-model': cmd_handoff_model,
-     'pickup': cmd_pickup, 'inbox': cmd_inbox, 'statusline': cmd_statusline, 'guard': cmd_guard}[args.cmd](args)
+     'pickup': cmd_pickup, 'inbox': cmd_inbox, 'statusline': cmd_statusline, 'guard': cmd_guard, 'usage': cmd_usage}[args.cmd](args)
+    if args.cmd == 'usage' and code:
+        sys.exit(code)
 
 
 if __name__ == '__main__':

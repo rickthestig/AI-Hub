@@ -203,7 +203,11 @@ def _send(r,how,now):
  try:
   h=prompt_handoff_create('web',r['prompt'],r['target'],r['agent'])
   outcome,handoff,detail='sent',h['id'],h.get('warning') or ''
- except (ValueError,PermissionError) as e: outcome,handoff,detail='failed','',str(e)   # gone, or its inbox does not take work from the portal
+ except (ValueError,PermissionError) as e:   # gone, or its inbox does not take work from the portal
+  outcome,handoff,detail='failed','',str(e)
+  from hubstore.audit_trail import audit_trail_problem, audit_trail_reason
+  audit_trail_problem('routine_failed',audit_trail_reason(e)[0],'routine',detail,key='web',target=r['name'] if 'name' in r.keys() else r['id'],agent=r['agent'] or '',
+   key_label='Routine',via='routine',detail=dict(routine=r['id'],how=how,sent_to=r['target'] or ''))   # 1.83.0
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if not c.execute('SELECT 1 FROM routines WHERE id=?',(r['id'],)).fetchone(): return dict(routine=r['id'],outcome=outcome,handoff=handoff,detail=detail)   # deleted meanwhile

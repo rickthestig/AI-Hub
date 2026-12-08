@@ -18,6 +18,7 @@ OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_p
  store.scratchpad_post,store.scratchpad_read,store.check_interference,   # the agent scratchpad and the interference check (hubstore/scratch.py), the same way
  store.project_members,store.project_member_set,store.lock_break)}   # project members and breaking a lock: the portal, and maintainers' keys on a multi-user hub (hubstore/users.py)
 OPS['client_files']=client_files; OPS['client_latest']=client_latest
+if hasattr(store,'project_activity_summary'): OPS['project_activity_summary']=store.project_activity_summary
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
 DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_status_report,store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent,store.alerts_pending,
  store.prompt_handoff_create,store.prompt_handoffs_poll,store.prompt_handoff_claim,store.prompt_handoff_report,store.prompt_handoff_reply,store.prompt_handoff_get,store.prompt_handoffs_sent,store.prompt_handoff_withdraw,
@@ -89,6 +90,9 @@ UNAUDITED+=('usage_days',)
 # Removals need the owner's yes (hubstore/removal_guard.py): the project's Settings tab turns it on and opens windows; reading it is not audited.
 ADMIN.update(removal_guard_set=store.removal_guard_set,removal_allow=store.removal_allow,removal_guard_get=store.removal_guard_get)
 UNAUDITED+=('removal_guard_get',)
+# 1.75.0: the same setting for several projects at once (the Projects page's pop-up, Settings, Projects); server.py records one audit line per project changed.
+ADMIN.update(removal_guard_set_many=store.removal_guard_set_many,removal_guard_list=store.removal_guard_list)
+UNAUDITED+=('removal_guard_list',)
 # Secret checks (hub 1.41.0, hubstore/secret_checks.py): any key reads the settings its saves meet; the owner changes them in Settings, Security,
 # and gives a project its own mode in the project's Settings tab.
 OPS['secret_check_settings']=store.secret_check_settings
@@ -102,16 +106,17 @@ UNAUDITED+=('memory_tidy',)
 def audit_trail_settings():
  """Admin: the audit trail's settings and state, with how many entries could not be written since the hub started (0 when all is well)."""
  from hubweb import audit_web   # here, not at the top: audit_web reads this module's UNAUDITED
- return dict(store.audit_trail_settings(),not_written=audit_web.FAILED[0])
+ return dict(store.audit_trail_settings(),not_written=audit_web.FAILED[0]+store.AT_PROBLEM_FAILED[0])
 def audit_trail_settings_set(reads=None,keep_days=None,max_rows=None,syslog=None,webhook=None):
  """Admin: change the audit trail's settings (hubstore/audit_trail.audit_trail_settings_set)."""
  from hubweb import audit_web
  out=store.audit_trail_settings_set(reads,keep_days,max_rows,syslog,webhook); audit_web.forget()
- return dict(out,not_written=audit_web.FAILED[0])
+ return dict(out,not_written=audit_web.FAILED[0]+store.AT_PROBLEM_FAILED[0])
 audit_trail_settings.__doc__=store.audit_trail_settings.__doc__; audit_trail_settings_set.__doc__=store.audit_trail_settings_set.__doc__
 ADMIN.update(audit_trail_list=store.audit_trail_list,audit_trail_export=store.audit_trail_export,audit_trail_verify=store.audit_trail_verify,
- audit_trail_settings=audit_trail_settings,audit_trail_settings_set=audit_trail_settings_set,audit_trail_forward_test=store.audit_trail_forward_test)
-UNAUDITED+=('audit_trail_list','audit_trail_verify','audit_trail_settings')
+ audit_trail_settings=audit_trail_settings,audit_trail_settings_set=audit_trail_settings_set,audit_trail_forward_test=store.audit_trail_forward_test,
+ audit_trail_problems=store.audit_trail_problems)   # 1.83.0: refusals and failures counted by reason, operation, agent, computer and person
+UNAUDITED+=('audit_trail_list','audit_trail_verify','audit_trail_settings','audit_trail_problems')
 # Agent guardrails and the stop switch (hub 1.42.0, hubstore/guardrails.py): the owner's, in Settings, Security, Agent guardrails. Every key may
 # read its own limits (guardrails_mine; also an MCP tool). Reading the panel is not written to the older portal log; every change, and every
 # press of the stop switch, is, and the audit trail records them too.
@@ -159,7 +164,7 @@ UNAUDITED+=('review_diff',)
 # page, model prices, soft monthly budgets and storage quotas. Computers and apps report what they used (usage_tokens_report: the client's hooks)
 # and read their own (usage_mine). Reading the view is not written to the older portal log; an export is.
 ADMIN.update({f.__name__:f for f in (store.usage_cost,store.usage_cost_export,store.usage_cost_settings,store.usage_cost_settings_set,store.usage_price_set,
- store.usage_budget_set,store.usage_budget_remove,store.storage_quota_set,store.storage_quota_remove)})
+ store.usage_budget_set,store.usage_budget_remove,store.storage_quota_set,store.storage_quota_remove,store.usage_backfill_request)})
 UNAUDITED+=('usage_cost','usage_cost_settings')
 DEVICE.update(usage_tokens_report=store.usage_tokens_report,usage_mine=store.usage_mine)
 # 1.55.0: retention, legal holds and data export (hubstore/holds.py, hubstore/data_rules.py): Settings, Data. Reading the tab is not written to
@@ -171,3 +176,65 @@ UNAUDITED+=('data_settings',)
 # written to the older portal log; opening one, every preview and every restore is (a preview reads a whole project out of a backup).
 ADMIN.update({f.__name__:f for f in (store.restore_sources,store.restore_open,store.project_restore,store.person_restore)})
 UNAUDITED+=('restore_sources',)
+# 1.59.0: event webhooks and chat actions (hubstore/webhooks.py, chat_actions.py; the chat apps' side is hubweb/chat_web.py): Settings, Integrations.
+# Owners manage them; every admin may link their own chat account (chat_link_code, as the one signed in). Reading is not written to the older
+# portal log; every change is, and the audit trail records them too, never with an address, a secret or a code (audit_web.SECRET_WORDS).
+ADMIN.update({f.__name__:f for f in (store.webhooks_list,store.webhook_add,store.webhook_set,store.webhook_secret_rotate,store.webhook_remove,store.webhook_test,
+ store.chat_settings,store.chat_settings_set,store.chat_link_code,store.chat_links_list,store.chat_link_remove,store.chat_digest_send_now)})
+UNAUDITED+=('webhooks_list','chat_settings','chat_links_list')
+# 1.60.0: the two-way Git link (hubstore/git_link.py, git_remote.py): a project's Settings tab, Git link. Owners manage it; the token is sealed and
+# never shown. Agents read the link and propose changes (OPS below: git_link_status, git_propose); approving a request is the approvals inbox's.
+ADMIN.update({f.__name__:f for f in (store.git_links_list,store.git_link_get,store.git_link_set,store.git_link_remove,store.git_link_pause,store.git_link_sync_now,store.git_link_resolve)})
+UNAUDITED+=('git_links_list','git_link_get')
+OPS.update(git_link_status=store.git_link_status,git_propose=store.git_propose)   # the hub names the key (server._rpc_args)
+# 1.61.0: the agent board (hubstore/board.py): the Board (its own view since 1.62.0). Owners manage the roster, settings and controller (its key is sealed and never
+# shown); computers and apps add tasks, read the board and report how much usage their agents have left; the hub hands the work out as quick
+# tasks. Agents' last results (agent_status results) and the owner's reply to one (agent_reply: a quick task back to that key).
+ADMIN.update({f.__name__:f for f in (store.board_settings,store.board_settings_set,store.board_agent_set,store.board_agent_remove,store.board_usage_set,
+ store.board_task_add,store.board_list,store.board_task_get,store.board_task_set,store.board_task_fix,store.board_task_remove,store.board_controller_test,
+ store.board_run_now,store.board_agents,store.agent_results_list,store.agent_reply,store.board_agent_order,store.board_task_reply)})   # 1.79.0: board_agent_order; 1.81.0: board_task_reply
+UNAUDITED+=('board_settings','board_list','board_task_get','board_agents','agent_results_list')
+DEVICE.update(board_add=store.board_add,board_list=store.board_list,board_task_get=store.board_task_get,usage_left_report=store.usage_left_report,
+ usage_limit_hit=store.usage_limit_hit)   # device_id: the calling key; 1.81.0: usage_limit_hit
+# 1.64.0: what agents and models each computer has (hubstore/agent_catalog.py): the client reports them; the board picks its leader and workers from them.
+DEVICE.update(agent_models_report=store.agent_models_report)
+# 1.65.0: admin API keys (hubstore/admin_api.py; the scripts' side and the metrics endpoint are hubweb/admin_api_web.py): Settings, Security, Admin API.
+# Owners make and change keys (a fresh sign-in); on a multi-user hub security admins may revoke and auditors read the list. Reading the list is not
+# written to the older portal log; every change is, and the audit trail never keeps a key's secret (audit_web.SECRET_WORDS: token).
+ADMIN.update({f.__name__:f for f in (store.admin_api_list,store.admin_api_create,store.admin_api_set,store.admin_api_revoke)})
+UNAUDITED+=('admin_api_list',)
+# 1.66.0: issue tracker links (hubstore/trackers.py; webhooks: hubweb/tracker_web.py): Settings, Integrations, Issue trackers. Work starts from a Jira
+# or Linear issue and what came of it is posted back as a comment. Owners add and change links (a fresh sign-in: tokens and signing secrets are
+# sealed and never shown, and the audit trail never keeps them: audit_web.SECRET_WORDS); auditors on a multi-user hub read the list.
+ADMIN.update({f.__name__:f for f in (store.tracker_links_list,store.tracker_link_set,store.tracker_link_remove,store.tracker_link_check,store.tracker_poll_now,
+ store.tracker_start,store.tracker_item_cancel)})
+UNAUDITED+=('tracker_links_list',)
+# 1.70.0: which conversation each computer's agents carry on next (hubstore/conversations.py; client aihub-1.31.0): the client reports it, the
+# Computers page lists it with a Start fresh button. Reading is not written to the older portal log; a Start fresh is. People see and start
+# fresh their own computers' on their own page (hubweb/sso_ops.py); auditors read and security admins may start fresh (hubstore/admins.py).
+DEVICE.update(conversations_report=store.conversations_report)
+ADMIN.update(conversations_list=store.conversations_list,conversation_fresh=store.conversation_fresh)
+UNAUDITED+=('conversations_list',)
+# 1.71.0: usage alerts (hubstore/usage_alerts.py): Status, Usage alerts. Rules on usage left, tokens or cost over a day, week or month, a computer
+# gone quiet and a busy day, each alerting once per crossing ('usage' alert and webhook category). Owners make and change them; auditors read
+# them on a multi-user hub (hubstore/admins.py). People make their own, about their own usage, on their own page (hubweb/sso_ops.py).
+# Reading is not written to the older portal log; every change is. usage_cost and usage_cost_export also take a person filter.
+ADMIN.update(usage_alerts=store.usage_alerts,usage_alert_set=store.usage_alert_set,usage_alert_remove=store.usage_alert_remove)
+UNAUDITED+=('usage_alerts',)
+# 1.72.0: Allow from the alert (hubstore/allow_links.py): the removal alert carries a one-time Allow link to the portal's #allow/<token>. Reading
+# what a link names is not written to the older portal log; a yes or a no through it is, and the audit trail records it (never the token). A
+# yes needs a fresh sign-in (portal_login.STEPUP), as approval_approve; the roles that decide approvals decide these (hubstore/admins.py). People
+# who decide in projects they maintain use their own page's me_approval_link and me_approval_link_decide (hubweb/sso_ops.py).
+ADMIN.update(approval_link=store.approval_link,approval_link_allow=store.approval_link_allow,approval_link_dismiss=store.approval_link_dismiss)
+UNAUDITED+=('approval_link',)
+# 1.80.0: the weekly memory check (hubstore/memory_check.py): Settings, Skills and memories. Once a week it runs the memory tidy-up queue and sends
+# a short summary ('memories' alert and webhook category); it only proposes, people keep, edit or delete. Owners change it and run it now;
+# reading it and its past checks is not written to the older portal log. On a multi-user hub people get their own check on their own page.
+ADMIN.update(memory_check_settings=store.memory_check_settings,memory_check_settings_set=store.memory_check_settings_set,
+ memory_check_now=store.memory_check_now,memory_check_log=store.memory_check_log)
+UNAUDITED+=('memory_check_settings','memory_check_log')
+# 1.84.0: README refresh on version rises (hubstore/readme_refresh.py, docs/readme-refresh.md): a project's Settings tab, README refresh. When a
+# save raises the version, an available agent on the board refreshes the README and the Git link holds its push until it is saved. Owners change
+# it, refresh now, let the push go without waiting, and answer a refresh that asks for a rebuild. Reading is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.readme_refresh_get,store.readme_refresh_set,store.readme_refresh_now,store.readme_refresh_release,store.readme_refresh_rewrite)})
+UNAUDITED+=('readme_refresh_get',)

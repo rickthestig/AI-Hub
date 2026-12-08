@@ -23,3 +23,52 @@ button.link-button:active:not(:disabled){transform:none}
 /* Phones: a tab bar with more tabs than fit (the project's six) wraps to a second row instead of running off the window; the selected
    tab is underlined on its own, because the sliding underline only follows one row. */
 @media (max-width:760px){.subnav{flex-wrap:wrap}.subnav .subnav-indicator{display:none}.subnav [role=tab][aria-selected=true]{box-shadow:inset 0 -2px 0 var(--accent)}}
+/* 1.74.0: settings that moved off the pages sit in places on their Settings tab (.settings-slot), after the tab's own panels. */
+.settings-slot:empty{display:none}
+.settings-slot>.panel{margin-top:var(--s5)}
+.settings-intro{margin:0 0 var(--s2)}
+.settings-none{margin-top:var(--s4)}
+/* A wide window: the Settings tabs are a side menu in four groups (the hub, access, work, usage), the chosen tab's panels beside it. */
+@media (min-width:1180px){
+  #settings-view.settings-page{display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:var(--s6);align-items:start}
+  #settings-view.settings-page>.subnav-wrap{grid-column:1;grid-row:1;position:sticky;top:var(--s4);margin:0;padding:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0}
+  #settings-view.settings-page>.pane{grid-column:2;grid-row:1;min-width:0}
+  #settings-tabs{flex-direction:column;gap:2px;overflow:visible}
+  #settings-tabs [role=tab]{justify-content:flex-start;text-align:left;width:100%;border-radius:var(--r-sm);padding:8px 12px;white-space:normal}
+  #settings-tabs [role=tab]:hover{background:var(--sunken)}
+  #settings-tabs [role=tab][aria-selected=true]{background:var(--surface);box-shadow:inset 3px 0 0 var(--accent),0 0 0 1px var(--line)}
+  #settings-tabs .subnav-indicator{display:none}
+  #settings-tabs .tab-group-start{margin-top:var(--s4);position:relative}
+  #settings-tabs .tab-group-start::before{content:"";position:absolute;left:12px;right:12px;top:calc(-1 * var(--s2) - 1px);border-top:1px solid var(--line)}
+}
+/* Pop-ups (popupMake in static/js/settings-page.js): a page's breakdown in a wide dialog. A panel moved into one loses its frame and its title,
+   which the pop-up's own heading carries. */
+dialog.popup .dialog-body>.panel{border:0;border-radius:0;box-shadow:none;padding:0;background:none;margin:0}
+dialog.popup .dialog-body>.panel>.eyebrow,dialog.popup .dialog-body>.panel>h2:first-of-type,dialog.popup .dialog-body>.panel>h3:first-of-type,
+dialog.popup .dialog-body>.panel>.panel-heading>:is(h2,h3){display:none}
+dialog.popup .dialog-body>.panel>.panel-heading{justify-content:flex-start}
+dialog.popup .dialog-body>.panel>:first-child:not(.eyebrow):not(h2):not(h3){margin-top:0}
+dialog.popup .dialog-body>*+*{margin-top:var(--s5)}
+/* A figure that opens its breakdown (popupTile). */
+.stat.stat-pop{cursor:pointer;transition:border-color var(--d2,.15s) ease,transform var(--d2,.15s) ease}
+.stat.stat-pop:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+.stat.stat-pop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stat-more{display:block;margin-top:6px;font-size:12px;font-weight:550;color:var(--accent-ink)}
+/* Memories: the buttons under At a glance. */
+#memory-glance-actions{margin-top:var(--s3);flex-wrap:wrap}
+/* Connect devices: a computer's Details pop-up, and the button on a computer's heading. */
+.computer-head>button{margin-left:auto;align-self:center}
+.computer-detail>p{margin:0 0 var(--s2)}
+.computer-detail .conv-next{padding:var(--s2) 0}
+.computer-detail-head{font-size:14px;margin:var(--s4) 0 var(--s2)}
+.computer-settings{flex-wrap:wrap;gap:var(--s2)}
+/* 1.75.0: the removal guard for several projects (static/js/removal-guard-bulk.js): the button beside Show archived, the mark on a guarded
+   project's card, and the pop-up's rows (a box to pick each project). */
+.toggle-row{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.card .badges .rg-mark{white-space:nowrap}
+.removal-bulk-picks,.removal-bulk-acts{flex-wrap:wrap;gap:var(--s2)}
+.removal-bulk-list{margin:var(--s3) 0;max-height:min(55vh,520px);overflow:auto}
+.removal-bulk-row{display:flex;align-items:center;gap:var(--s3);cursor:pointer}
+.removal-bulk-row>input{flex:none;width:18px;height:18px;margin:0}
+.removal-bulk-row .row-info{min-width:0}
+.removal-bulk-row .row-title{overflow-wrap:anywhere}

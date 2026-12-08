@@ -10,6 +10,14 @@ The prompt and the reply are data, never commands: what runs on the receiving co
 Own table (not `handoffs`, whose INSERT is positional and whose project and revision are required), so a rollback to the previous release is safe.
 A task sent to "auto" (or "auto:tag,tag") is routed by the hub: hubstore/task_routing.py picks the key that takes it (routed_to) and moves it on
 when that key declines it or is out of usage.
+A task may name the model wanted there (`model`, a loose name such as "sonnet" or "deepseek flash free", hub 1.61.0): clients from aihub-1.27.0
+use it when the agent there offers a model of that name, and otherwise run their own choice; older clients ignore it.
+A task the board hands out (hub 1.76.0) is marked `background`: clients from aihub-1.33.0 run it unattended with no question or notification,
+unless that computer's agent.json says "tasks": {"board": "ask"} (or "mode": "off"). Only the hub's own board sets it, and only on tasks from the
+portal (`web`); older clients ignore it and ask as before.
+A task the board hands out may be longer (`long`, hub 1.82.1): up to 120,000 characters instead of 20,000, since a computer's client writes
+every task to TASK.md in the task's own folder and points its agent there, never on a command line. The receivers' poll carries the first
+20,000 characters of such a task (with `prompt_length`); taking it, or reading it with prompt_handoff_get, gives it whole.
 """
 import re, secrets, time
 from hubstore.db import connect
@@ -22,7 +30,7 @@ from hubstore.notify_events import alert_prompt_handoff
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
-PROMPT_MAX=20000; REPLY_MAX=100000; DETAIL_MAX=500; LIST_PROMPT=300; LIST_REPLY=1500; KEEP_DAYS=30
+PROMPT_MAX=20000; BOARD_PROMPT_MAX=120000; REPLY_MAX=100000; DETAIL_MAX=500; LIST_PROMPT=300; LIST_REPLY=1500; KEEP_DAYS=30
 WAITING=('pending','claimed')
 FINISHED=('answered','failed','declined','cancelled','expired')
 REPORT_STATES=('shown','declined','running')
@@ -34,6 +42,7 @@ ROUTE='route'  # to_device of a task the hub routes (to="auto"): routed_to names
 AUTO_RE=re.compile(r'(?i)auto(?::(.*))?'); TAG_RE=re.compile(r'[a-z0-9][a-z0-9_.-]{0,31}'); MAX_TAGS=8
 # A failed answer that only says the receiver ran out of usage sends a routed task on to another computer instead of ending it.
 OUT_OF_USAGE=re.compile(r'(?i)out of usage|usage limit|rate.?limit|quota|limit reached')
+MODEL_RE=re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/@ +-]{0,99}')
 with connect() as c:
  c.executescript('''
  CREATE TABLE IF NOT EXISTS prompt_handoffs(id TEXT PRIMARY KEY,from_device TEXT NOT NULL,from_pc TEXT NOT NULL,to_device TEXT NOT NULL,prompt TEXT NOT NULL,
@@ -42,10 +51,13 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS prompt_handoffs_to ON prompt_handoffs(status,to_device);
  CREATE INDEX IF NOT EXISTS prompt_handoffs_from ON prompt_handoffs(from_device,finished);
  ''')
- # Task routing: who a routed task is with now, and its routing state (JSON). The INSERT names its columns, so an older release just ignores them.
+ # Task routing: who a routed task is with now, and its routing state (JSON); the model wanted (hub 1.61.0). The INSERT names its columns, so an
+ # older release just ignores them.
  have=[r[1] for r in c.execute('PRAGMA table_info(prompt_handoffs)')]
- for col in ('routed_to','route'):
+ for col in ('routed_to','route','model'):
   if col not in have: c.execute(f"ALTER TABLE prompt_handoffs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+ if 'background' not in have: c.execute('ALTER TABLE prompt_handoffs ADD COLUMN background INTEGER NOT NULL DEFAULT 0')   # hub 1.76.0
+ if 'project' not in have: c.execute("ALTER TABLE prompt_handoffs ADD COLUMN project TEXT NOT NULL DEFAULT ''")   # hub 1.81.0: the board task's project
 
 def _routing():
  from hubstore import task_routing  # it builds on this module, so it is loaded when first needed
@@ -102,7 +114,7 @@ def _target_label(c,target):
   return (rows[0]['label'] if rows else target[6:])+' (connector)'
  return _label(c,target)+(' (connector)' if _is_connector(target) else '')
 def _view(c,r,full=True):
- d=dict(r); d['kind']='prompt'; routed_to,route=d.pop('routed_to',''),d.pop('route','')
+ d=dict(r); d['kind']='prompt'; routed_to,route=d.pop('routed_to',''),d.pop('route',''); d['background']=bool(d.get('background'))
  d['from_label']='Web portal' if d['from_device']=='web' else _label(c,d['from_device'])
  if d['to_device']==ROUTE: _routing().route_describe(c,d,routed_to,route)
  else: d['to_label']=_target_label(c,d['to_device'])
@@ -145,6 +157,9 @@ def _hint(c,d,now):
  if d['status']!='pending' or d['to_device']==ROUTE: return ''
  if d['progress']=='shown':
   if d['detail']: return d['detail']   # the receiver could not ask (a computer with no desktop), in its own words
+  if d.get('background'):
+   return ("Board work should run in the background, but this computer's AI Hub client asked about it instead: update it (Update all computers, "
+           "or aihub.py update there; aihub-1.33.0 or newer runs board work with no question), or answer the question on its screen.")
   if d['created']<now-STUCK_MINUTES*60:
    return (f"The question is on {_target_label(c,d['progress_by']) if d['progress_by'] else 'the computer'}'s screen and nobody has answered it. "
            f"Answer it there, or run: aihub.py task run --id {d['id']}")
@@ -173,16 +188,29 @@ def _addressed(c,r,device_id):
  return (r['status']=='pending' and r['from_device']!=device_id and r['created']>=time.time()-HANDOFF_DAYS*86400 and _goes_to(r) in _mine(c,device_id)
   and _inbox_allows(c,device_id,r['from_device']))
 
-def prompt_handoff_create(device_id,prompt,to='',agent=''):
+def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=False,project='',long=False):
  """Device or connector: hand a task to another computer or a connector and get its reply back. `prompt` is the whole task (up to 20000
  characters): the receiver has nothing else, so say what to do and what to answer with. `to` is a computer (hostname or pc-… id), one client
  (name or key id), a connector (its name, e.g. "Claude", or key id), "auto" for the hub to pick by the owner's routing rules, who is online,
  their agents and usage left ("auto:gpu" also needs that tag), or empty for whichever computer or connector takes it first. `agent`
- optionally names the coding agent wanted there (e.g. codex). The answer carries `warning` when the target cannot take it yet, or `note`."""
+ optionally names the coding agent wanted there (e.g. codex), and `model` the model it should use (a loose name such as "sonnet"; clients from
+ aihub-1.27.0 use it when that agent offers it). The answer carries `warning` when the target cannot take it yet, or `note`. background (the
+ board's own tasks, from the portal only): clients from aihub-1.33.0 run it with no question or notification. project (the board's, from the
+ portal only, hub 1.81.0): the hub project the work is in; clients from aihub-1.34.0 save to it a patch the agent left when it could not save.
+ long (the board's, from the portal only, hub 1.82.1): the prompt may run to 120000 characters."""
  if not isinstance(prompt,str) or not prompt.strip(): raise ValueError('The prompt is empty')
- if len(prompt)>PROMPT_MAX: raise ValueError(f'The prompt is limited to {PROMPT_MAX} characters')
+ if not isinstance(long,bool): raise ValueError('long is true or false')
+ if long and (device_id or 'web')!='web': raise ValueError('Only the portal and its board send tasks longer than 20000 characters')
+ limit=BOARD_PROMPT_MAX if long else PROMPT_MAX
+ if len(prompt)>limit: raise ValueError(f'The prompt is limited to {limit} characters')
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
+ if not isinstance(model,str) or (model.strip() and not MODEL_RE.fullmatch(model.strip())): raise ValueError('model must be a model name such as sonnet')
+ model=model.strip()
  sender=device_id or 'web'; needs=_auto(to)
+ if not isinstance(background,bool): raise ValueError('background is true or false')
+ if background and sender!='web': raise ValueError('Only the portal and its board send tasks to run in the background')
+ if not isinstance(project,str) or len(project)>200: raise ValueError('project: a hub project id')
+ if project and sender!='web': raise ValueError('Only the portal and its board name a project for a task')
  found=secret_gate('handoffs',sender,dict(prompt=prompt))   # possible secrets in the prompt: warned or refused (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -190,8 +218,9 @@ def prompt_handoff_create(device_id,prompt,to='',agent=''):
   if needs is not None: target=ROUTE; _routing().route_check(c)   # routing only picks receivers whose inbox rule takes work from this sender
   else: target=_target(c,to,sender); _inbox_check(c,target,sender)   # the receiver's inbox rule (Access settings)
   now=time.time(); id=secrets.token_hex(8); _tidy(c,now)
-  c.execute('INSERT INTO prompt_handoffs(id,from_device,from_pc,to_device,prompt,agent,created,status) VALUES(?,?,?,?,?,?,?,?)',
-   (id,sender,'' if sender=='web' else _own_pc(c,sender),target,prompt,agent,now,'pending'))
+  if project and not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone(): raise ValueError('No such project: '+project)
+  c.execute('INSERT INTO prompt_handoffs(id,from_device,from_pc,to_device,prompt,agent,created,status,model,background,project) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+   (id,sender,'' if sender=='web' else _own_pc(c,sender),target,prompt,agent,now,'pending',model,int(background),project))
   if needs is not None: _routing().route_new(c,id,needs,agent)
   out=_view(c,_row(c,id))
   kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
@@ -200,7 +229,8 @@ def prompt_handoff_create(device_id,prompt,to='',agent=''):
 def prompt_handoffs_poll(device_id,since=0):
  """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
  anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
- `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time."""
+ `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time. A
+ waiting task longer than 20000 characters (from the board) comes cut to that, with prompt_length: prompt_handoff_claim gives it whole."""
  if isinstance(since,bool) or not isinstance(since,(int,float)): raise ValueError('since must be a number')
  _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
  with connect() as c:  # read-only otherwise: every receiver polls this
@@ -211,7 +241,9 @@ def prompt_handoffs_poll(device_id,since=0):
     (now-HANDOFF_DAYS*86400,device_id,*mine,ROUTE,*mine)).fetchall()
    for r in rows:
     if not _inbox_allows(c,device_id,r['from_device']): continue
-    d=_view(c,r); d['my_state']=d['progress'] if d['progress_by']==device_id else ''; waiting.append(d)
+    d=_view(c,r); d['my_state']=d['progress'] if d['progress_by']==device_id else ''
+    if len(d['prompt'])>PROMPT_MAX: d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],PROMPT_MAX-1)   # 1.82.1: a long board task; taking it gives it whole
+    waiting.append(d)
   replies=[_view(c,r) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND finished>? ORDER BY finished LIMIT 50',(device_id,float(since))).fetchall()]
  return dict(waiting=waiting,replies=replies,now=now)
 def prompt_handoff_claim(device_id,handoff_id):
@@ -234,7 +266,21 @@ def prompt_handoff_report(device_id,handoff_id,state,detail=''):
   if state=='declined' and r['to_device']==ROUTE and _routing().route_bounce(c,r,device_id,'declined it'): return {'reported':True,'rerouted':True}
   if state=='declined': c.execute("UPDATE prompt_handoffs SET status='declined',finished=?,detail=?,progress='',claimed_by=COALESCE(claimed_by,?) WHERE id=?",(time.time(),detail,device_id,handoff_id))
   else: c.execute('UPDATE prompt_handoffs SET progress=?,progress_by=?,detail=? WHERE id=?',(state,device_id,detail,handoff_id))
+ if state=='declined': _problem('prompt_handoff_declined','refused','declined',detail or 'Declined on that computer without a reason',device_id,r)
  return {'reported':True}
+def _problem(op,outcome,reason,why,device_id,r,later=False,**extra):
+ """1.83.0: a prompt handoff (a quick task, a routine's run or a board task) that a computer or app failed or declined, in the audit trail
+ under the key that did it, with the agent it was for and who sent it."""
+ from hubstore.audit_trail import audit_trail_problem
+ from hubstore.holders import _key_label
+ sent_by='Portal' if r['from_device']=='web' else ''
+ if not sent_by and not later:   # inside a transaction the sender's label waits: its key is named instead
+  try:
+   with connect() as c: sent_by=_key_label(c,r['from_device'])
+  except Exception: sent_by=''
+ audit_trail_problem(op,outcome,reason,why,key=device_id,target=r['id'],agent=r['agent'] or '',via='computer',later=later,
+  detail=dict(handoff=r['id'],sent_by=sent_by or r['from_device'],**extra))
+AUDIT_WHY=300   # characters of a failed reply kept as its why in the audit trail
 def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  """Device or connector: answer a prompt handoff. The reply goes back to the sender (up to 100000 characters; longer ones are cut). failed=true
  says the task could not be done, with the reason as the reply. A waiting one addressed to you is taken first, so one call is enough."""
@@ -247,15 +293,20 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  text=reply if len(reply)<=REPLY_MAX else reply[:REPLY_MAX].rstrip()+f'\n\n[reply cut at {REPLY_MAX} characters]'
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id); now=time.time()
-  if _addressed(c,r,device_id): c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
+  if _addressed(c,r,device_id):
+   from hubstore.guardrails import stopped_now
+   if stopped_now(): raise ValueError('Every agent is stopped: cannot claim a waiting prompt handoff')
+   c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
   elif not (r['status']=='claimed' and r['claimed_by']==device_id):
    raise ValueError('That prompt handoff already has an answer' if r['status'] in ('answered','failed') else 'That prompt handoff is not yours to answer')
   elif r['created']<now-HANDOFF_DAYS*86400: raise ValueError('That prompt handoff expired before it was answered')
   if failed and r['to_device']==ROUTE and OUT_OF_USAGE.search(text[:2000]) and _routing().route_bounce(c,_row(c,handoff_id),device_id,'is out of usage'):
+   _problem('prompt_handoff_failed','failed','handoff',text[:AUDIT_WHY],device_id,r,later=True,rerouted=True)   # inside this transaction: written just after
    return _view(c,_row(c,handoff_id),full=False)
   c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
   out=_view(c,_row(c,handoff_id),full=False)
  alert_prompt_handoff(device_id,failed,handoff_id)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
+ if failed: _problem('prompt_handoff_failed','failed','handoff',text[:AUDIT_WHY],device_id,r)   # the start of its reason, secrets removed by the trail
  return with_secrets(out,found)
 def _may_read(c,r,device_id):
  if not device_id or device_id=='web' or device_id in (r['from_device'],r['claimed_by']): return True

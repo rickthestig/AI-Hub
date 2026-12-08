@@ -1,0 +1,10 @@
+web-token
+KEY.txt
+*.zip
+backups/*
+*.sqlite3*
+__pycache__/*
+seed_skills.py
+.env
+deploy/host/config.json
+.venv

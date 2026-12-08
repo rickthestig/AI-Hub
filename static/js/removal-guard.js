@@ -3,13 +3,18 @@
    listed so you can see why. The portal itself is never stopped. */
 const REMOVAL_WINDOW_WORDS={15:'15 minutes',60:'1 hour',240:'4 hours'};
 async function renderRemovalGuard(){
-  const box=$('removal-guard');
+  const box=$('removal-guard'),panel=$('removal-guard-panel');
   if(!box||!current)return;
-  const project=current.id,g=await api('removal_guard_get',{project_id:project});
+  const project=current.id;
+  const w=typeof portalWho==='function'?await portalWho():null;
+  if(typeof portalMay==='function'&&!portalMay('removal_guard_get',w)){box.replaceChildren();if(panel)panel.hidden=true;return}
+  const g=await api('removal_guard_get',{project_id:project}).catch(()=>null);
   if(!current||current.id!==project)return;
+  if(!g){box.replaceChildren();if(panel)panel.hidden=true;return}
+  if(panel)panel.hidden=false;
   box.replaceChildren();
   const input=document.createElement('input');input.type='checkbox';input.checked=g.on;input.id='removal-guard-on';
-  input.onchange=run(async()=>{input.disabled=true;try{await api('removal_guard_set',{project_id:project,on:input.checked})}catch(e){input.checked=!input.checked;throw e}finally{input.disabled=false}await renderRemovalGuard()});
+  input.onchange=run(async()=>{input.disabled=true;try{await api('removal_guard_set',{project_id:project,on:input.checked})}catch(e){input.checked=!input.checked;throw e}finally{input.disabled=false}await renderRemovalGuard();if(typeof removalBulkLoad==='function')removalBulkLoad().catch(()=>{})});   // 1.75.0: the marks on the Projects page
   const row=el('label');row.append(input,' Ask me before agents and computers remove files or restore a revision');
   box.append(row);
   if(!g.on)return;

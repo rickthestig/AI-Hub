@@ -66,9 +66,14 @@ def memory_tidy(limit: int=TIDY_LIMIT):
  (at least NEVER_DAYS ago), or that may duplicate or contradict another memory (same name in another scope with other text, or mostly the same
  words), each with its reasons and the memories it is paired with. A memory marked still true (memory_review) after its last save stays off
  for the stale period. Possible duplicates and contradictions first, then most reasons, then the oldest touch. Returns {stale_days, never_days, items: [...], total, counts}."""
- limit=max(1,min(int(limit),200)); now=time.time()
+ limit=max(1,min(int(limit),200))
  with connect() as c:
   days=_stale_days(c); rows=_fresh(c,_all_memories(c),days)
+ return tidy_queue(rows,days,limit)
+def tidy_queue(rows,days,limit=TIDY_LIMIT):
+ """The queue over some memories only (rows from _all_memories, after _fresh): memory_tidy's for every memory, and the weekly memory check's
+ for one person's (hubstore/memory_check.py), so a pair is only ever made of memories that person may see."""
+ now=time.time()
  quiet=(days or QUIET_DAYS)*86400
  kept=lambda m:bool(m['reviewed']) and m['reviewed']>=(m['updated'] or 0) and now-m['reviewed']<quiet
  items={}

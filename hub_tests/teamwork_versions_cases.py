@@ -269,7 +269,7 @@ class TeamworkMcpTests:
   k=store.tokens_create('Connector: Teamwork '+tag()); h=self.mcp_headers(k['token'])
   tools={t['name']:t for t in self.mcp(h,'tools/list').json()['result']['tools']}
   self.assertLessEqual({'file_history','file_versions','changes_since','teamwork_settings'},set(tools))
-  for name,arg in (('patch_files','merge'),('patch_files','session'),('checkpoint','merge'),('checkpoint','dry_run'),('restore_revision','session'),('upload_part','session'),('read_file','start_line')):
+  for name,arg in (('patch_files','merge'),('patch_files','session'),('checkpoint','merge'),('checkpoint','dry_run'),('restore_revision','session'),('restore_revision','paths'),('upload_part','session'),('read_file','start_line')):
    self.assertIn(arg,tools[name]['inputSchema']['properties'],name)
   p=store.create_project('MCP versions '+tag())['id']; save(p,{'a.txt':BASE}); save(p,{'a.txt':BASE.replace('line 20\n','twenty\n')})
   r=self.call(h,'patch_files',project_id=p,base_revision=1,summary='merged over mcp',edits=[{'path':'a.txt','old':'line 1\n','new':'one\n'}],merge=True,session='duet-1')

@@ -12,6 +12,9 @@ def _pass(now=None):
 def _route(h): return store.prompt_handoff_get('web',h)['route']
 def _waiting(device_id): return [t['id'] for t in store.prompt_handoffs_poll(device_id)['waiting'] if t['to_device']=='route']  # not the "anyone" tasks other tests left
 
+def clear_usage():
+ with store.connect() as c: c.execute('DELETE FROM usage_reports')
+
 class TaskRoutingTests(unittest.TestCase):
  """Every test tags its own keys and sends to auto:<its tag>, so keys and tasks other tests leave in the shared database never interfere."""
  def setUp(self):
@@ -20,6 +23,7 @@ class TaskRoutingTests(unittest.TestCase):
   self.a,self.b,self.c=(store.tokens_create(l)['id'] for l in (self.la,self.lb,self.lc))
   for k,p in ((self.b,10),(self.c,0)): store.routing_receiver_set(k,tags=[self.t],priority=p)
   self.addCleanup(lambda: store.routing_set(options={k:d for k,(d,_) in task_routing.OPTIONS.items()},rules=[]))
+  clear_usage(); self.addCleanup(clear_usage)   # 1.81.0: on a hub for one person a report counts on every computer, so none may be left over
  def send(self,prompt='a job',needs='',agent='',sender=None): return store.prompt_handoff_create(sender or self.a,prompt,f'auto:{self.t}'+(','+needs if needs else ''),agent)
  def test_a_routed_task_goes_to_a_listening_key_that_has_the_tag_and_comes_back(self):
   _listen(self.b,self.c); since=time.time()-1
@@ -72,8 +76,11 @@ class TaskRoutingTests(unittest.TestCase):
   spent=self.send(agent='claude'); self.assertEqual(spent['route']['routed_to'],'')
   self.assertTrue(spent['note'].startswith(f'Waiting in the task inbox: {self.lb}: out of usage (claude)'),spent['note'])
   self.assertEqual(self.send(agent='codex')['route']['routed_to'],self.b)
-  store.usage_report(self.c,'codex',time.time()+3600); store.routing_set(options={'usage_everywhere':True})  # one plan on every computer
+  store.usage_report(self.c,'codex',time.time()+3600)   # 1.81.0: on a hub for one person it counts on every computer (one plan)
   self.assertEqual(self.send(agent='codex')['route']['routed_to'],'')
+  store.routing_set(options={'usage_per_computer':True})   # a plan per computer: only c is out
+  self.assertEqual(self.send(agent='codex')['route']['routed_to'],self.b)
+  store.routing_set(options={'usage_per_computer':False,'usage_everywhere':True}); self.assertEqual(self.send(agent='codex')['route']['routed_to'],'')
   store.usage_report(self.b,'claude',time.time()-60); store.routing_set(options={'usage_everywhere':False})  # its reset has passed
   self.assertEqual(self.send(agent='claude')['route']['routed_to'],self.b)
  def test_load_priority_and_tags(self):

@@ -271,7 +271,7 @@ class DataWiringTests(unittest.TestCase):
   called=set(re.findall(r"api\('([a-z_]+)'",js)); self.assertEqual(called,DataWiringTests.OPS)
   page=(ROOT/'static'/'js'/'settings-page.js').read_text(encoding='utf-8')
   self.assertIn("['data','Data']",page); self.assertIn('dataRulesLoad()',page); self.assertIn('dataRulesBuild()',page)
-  self.assertIn("'data']",(ROOT/'static'/'js'/'admins.js').read_text(encoding='utf-8'))
+  self.assertRegex((ROOT/'static'/'js'/'admins.js').read_text(encoding='utf-8'),r"'data'[,\]]")   # in the tab lists of the narrower admins
   self.assertIn('legal_hold_place',(ROOT/'portal_tests'/'layout_check.py').read_text())
   self.assertIn('sqlite3.IntegrityError',(ROOT/'server.py').read_text())
  def test_the_portal_reaches_the_calls(self):

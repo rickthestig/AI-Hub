@@ -30,7 +30,7 @@ function renderHistory(){
     if(h.revision===current.revision)head.append(pill('latest','success'));
     if(h.revision===current.selected_revision&&h.revision!==current.revision)head.append(pill('viewing','warn'));
     if(h.pruned)head.append(pill('pruned'));
-    if(m.restored_from)head.append(pill('restored from '+m.restored_from,'info'));
+    if(m.restored_from)head.append(pill((m.restored_files?`restored ${m.restored_files} file${m.restored_files===1?'':'s'} from `:'restored from ')+m.restored_from,'info'));
     if(!h.pruned){
       const c=el('button','Changes','sm ghost changes');c.type='button';
       c.title='What changed compared with the previous kept revision';
@@ -50,7 +50,9 @@ function renderHistory(){
 }
 /* ---- Diff dialog ----
    Unified or side by side (hub 1.35.0: the choice is remembered; narrow windows always get unified), and the restore preview: restoring a revision
-   first shows what the restore would bring back, take away and change compared with the latest files, with the Restore button in the dialog. */
+   first shows what the restore would bring back, take away and change compared with the latest files, with the Restore button in the dialog.
+   Hub 1.68.0: each file in the preview has its own Restore (Remove for a file that revision did not have), which saves just that file as a new
+   revision and keeps the preview open on what is left. */
 let diffState=null;
 let diffSideBySide=(()=>{try{return localStorage.getItem('aihub-diff-side')==='1'}catch(e){return false}})();
 const diffNarrow=matchMedia('(max-width:760px)');
@@ -61,15 +63,15 @@ async function showDiff(a,b,restore){
   const words=restore?{added:'comes back',removed:'removed',changed:'changed back'}:{added:'added',removed:'removed',changed:'changed'};
   $('diff-title').textContent=restore?`Restore revision ${restore}?`:`Changes: revision ${d.a} → ${d.b}`;
   $('diff-summary').replaceChildren(pill(d.added.length+' '+(restore?'come back':'added'),'success'),pill(d.removed.length+' removed','danger'),pill(d.changed.length+' '+words.changed,'info'),pill(d.unchanged+' unchanged'));
-  if(restore)$('diff-summary').append(el('span',` The files of revision ${restore} become a new revision on top of ${d.a}. Nothing leaves the history. Open a file to see what it changes.`,'restore-note'));
+  if(restore)$('diff-summary').append(el('span',` The files of revision ${restore} become a new revision on top of ${d.a}. Nothing leaves the history. Open a file to see what it changes, or restore just that file with its own button.`,'restore-note'));
   const box=$('diff-paths');
   box.replaceChildren();
   for(const kind of ['added','removed','changed']){
     for(const path of d[kind]){
       const btn=el('button',undefined,'file diff-'+kind);btn.type='button';
       btn.append(el('span',words[kind],'diff-kind'),el('span',path,'file-name'));
-      btn.onclick=busyHandler(btn,async()=>{for(const x of box.children)x.classList.toggle('selected',x===btn);await loadFileDiff(path)});
-      box.append(btn);
+      btn.onclick=busyHandler(btn,async()=>{for(const x of box.querySelectorAll('.file'))x.classList.toggle('selected',x===btn);await loadFileDiff(path)});
+      box.append(restore?diffRestoreRow(btn,kind,path,restore):btn);
     }
   }
   if(!d.added.length&&!d.removed.length&&!d.changed.length)box.append(emptyState('ill-search',restore?'Revision '+restore+' already matches the latest files.':'No file differences between these revisions.','',true));
@@ -81,6 +83,25 @@ async function showDiff(a,b,restore){
   if(!$('diff-dialog').open)openDialog($('diff-dialog'));
 }
 function diffRestoreButton(){return $('diff-restore')}
+/** A restore preview row: the file (opens its diff) and a button that restores just that file from the revision (removes it when that revision had none). */
+function diffRestoreRow(btn,kind,path,from){
+  const row=el('div',undefined,'diff-row');
+  const gone=kind==='removed';
+  const one=el('button',gone?'Remove':'Restore','sm ghost diff-one');one.type='button';
+  one.title=gone?`Remove ${path}: revision ${from} did not have it. It stays in the history.`:`Bring back ${path} as it was in revision ${from}, and nothing else`;
+  one.setAttribute('aria-label',gone?`Remove ${path}`:`Restore ${path} from revision ${from}`);
+  one.onclick=busyHandler(one,()=>restoreOneFile(path,from,gone));
+  row.append(btn,one);
+  return row;
+}
+async function restoreOneFile(path,from,gone){
+  if(!diffState||diffState.restore!==from)return;
+  if(gone&&!confirm(`Remove ${path}? Revision ${from} did not have it. It stays in the history, so it can be brought back.`))return;
+  const r=await api('restore_revision',{project_id:current.id,revision:from,base_revision:diffState.a,paths:[path]});
+  await openProject(current.id,from);   // stay on the revision being restored from: the latest moved on by one
+  await showDiff(current.revision,from,from);
+  notice(r.unchanged?`${path} already matches revision ${from}; nothing to restore.`:gone?`Removed ${path} as new revision ${r.revision}.`:`Restored ${path} from revision ${from} as new revision ${r.revision}.`);
+}
 $('diff-restore').onclick=busyHandler($('diff-restore'),async()=>{
   const from=diffState&&diffState.restore;
   if(!from)return;

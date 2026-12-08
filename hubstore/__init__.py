@@ -50,7 +50,7 @@ Module map, in import order (each imports only modules above it, so there are no
   audit_trail  the audit trail: every change and refused call with the person, key, agent and address, chained so tampering shows;
              filters, export, retention and forwarding to syslog or a webhook (hubweb/audit_web.py decides what is recorded)
   computers  computers, enrollment, home devices
-  agent_status  what each agent is doing now (working, asking, stopped)
+  agent_status  what each agent is doing now (working, asking, stopped), what it last did (results) and the owner's reply to it
   handoffs   continue a project on another computer
   prompt_handoffs  hand a task (a prompt alone) to a computer or a connector and get its reply back
   task_routing  route tasks sent to "auto": who listens, their tags, agents, usage left and load, and the owner's rules
@@ -71,6 +71,8 @@ Module map, in import order (each imports only modules above it, so there are no
   usage_days usage by day on the Status page: saves, handoffs, quick tasks and skill uses per computer, app and person, with quiet and busy flags
   removal_guard  removals need the owner's yes: a per-project setting; deleting files or restoring a revision by a key waits for a window the owner opens
   memory_tidy  the memory tidy-up queue: stale, never found, and possible duplicates or contradictions, for the Memories view (keep, edit, delete)
+  memory_check  the weekly memory check (hub 1.80.0): the tidy-up queue once a week at the owner's day and time, a short summary to the
+             'memories' alerts and webhooks, and on a multi-user hub each person's own check of the memories they may change; it only proposes
   approvals  one approvals inbox (hub 1.43.0): deploys and removals waiting for the owner's yes, and computers asking to sign in, in one list;
              the rules that make them wait in one place (the deploy and removal settings above, and per-person rules on a multi-user hub)
   sso        team sign-in (hub 1.44.0): OIDC providers, who signed in through which, groups to roles, people's browser sessions (hubweb/sso_web.py)
@@ -91,6 +93,27 @@ Module map, in import order (each imports only modules above it, so there are no
                  deletes and keep replaced memories, a project's or person's data as one export, and deleting it
   restores       restore one project or one person from a backup (hub 1.56.0): from the hub's backups or an off-disk copy, as a new
                  revision on top of the history, or a deleted project back whole; only adds, so legal holds keep everything
+  sealed         secrets sealed in the database (hub 1.59.0): AES-GCM with a key derived from the web token, for the chat apps'
+                 signing secrets and each event webhook's address and secret
+  webhooks       signed event webhooks (hub 1.59.0): saves, handoffs, approvals, locks and sign-ins from the audit trail, posted to
+                 the owner's own HTTPS receivers in the Standard Webhooks format, with retries, pausing and a guard on where they go
+  chat_actions   chat actions (hub 1.59.0): Slack and Teams commands checked by each app's signature, chat accounts linked to hub
+                 accounts with a one-time code, yes or no and quick tasks with that account's rights, and the daily digest
+  git_remote, git_link  the two-way Git link (hub 1.60.0): a project linked to a GitHub or GitLab branch, saves as commits under the
+                 saver's name, commits back as revisions, who may commit or must propose, pull requests in the approvals inbox, and a
+                 CI gate on deploys; git_remote is the only part that talks to the forge
+  board        the agent board (hub 1.61.0): backlog tasks handed to a roster of strong and worker agents as quick tasks, review and
+                 fixes, usage left per agent, and the task controller that breaks products into tasks (docs/agent-board.md)
+  admin_api    admin API keys and metrics (hub 1.65.0): scoped keys (aia_...) for IT's scripts, each scope a fixed list of operations, more
+                 controls on a multi-user hub, and the hub's gauges for Prometheus or OpenTelemetry (hubweb/admin_api_web.py is the HTTP side)
+  tracker_remote, trackers  the issue tracker link (hub 1.66.0): work starts from a Jira or Linear issue (a label, a comment command or the
+                 portal) and what came of it is posted back as a comment; tracker_remote is the only part that talks to the tracker, and
+                 hubweb/tracker_web.py takes the signed webhooks (docs/trackers.md)
+  pgwire, pgsql, pgdb, pg_copy, pg_move, ha  PostgreSQL storage (hub 1.67.0, only with AI_DB_URL): pgwire is the built-in client, pgsql
+                 translates the hub's SQLite SQL, pgdb is the sqlite3-like connection db.connect() returns, pg_copy exports backups as
+                 SQLite files and copies hubs in, pg_move is the move command, and ha runs standby hubs (docs/postgres-and-standby.md)
+  readme_refresh  README refresh on version rises (hub 1.84.0): when a save raises a project's version, an agent on the board refreshes
+                 its README (and rebuilds it when needed), and the Git link holds its push until then (docs/readme-refresh.md)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

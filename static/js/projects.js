@@ -23,7 +23,7 @@ function renderProjects(animate){
   const shown=projects.filter(p=>showArchived||!p.archived);
   const cards=[];
   for(const p of shown){
-    const card=el('button',undefined,'card'+(p.archived?' is-archived':''));card.type='button';
+    const card=el('button',undefined,'card'+(p.archived?' is-archived':''));card.type='button';card.dataset.pid=p.id;   // 1.75.0: static/js/removal-guard-bulk.js marks guarded cards
     const top=el('div',undefined,'card-top');
     const badges=el('span',undefined,'badges');
     if(p.archived)badges.append(pill('archived'));
@@ -42,6 +42,7 @@ function renderProjects(animate){
   }
   list.append(...cards);
   if(animate)reveal(cards);
+  if(typeof removalBulkMark==='function')removalBulkMark();
   if(!shown.length){
     if(projects.length)list.append(emptyState('ill-projects','Everything is archived.','Use "Show archived" to see archived projects.'));
     else list.append(emptyState('ill-projects','Your next session starts here.','Create a project, connect a device, and keep your progress between assistants.'));

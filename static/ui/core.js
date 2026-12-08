@@ -204,6 +204,53 @@ async function savesSince(since, known) {
   const all = await Promise.all(list.map(p => saves(p).catch(() => [])));
   return all.flat().filter(s => s.created >= since);
 }
+let activityCache = null, activityUnsupported = false;
+function clearActivityCache() { activityCache = null; }
+if (typeof W.api === 'function') {
+  onApi(op => {
+    if (op === 'list_projects' || op === 'checkpoint' || op === 'restore_revision' || op === 'delete_project' || op === 'prune_project') clearActivityCache();
+  });
+}
+/** One lightweight RPC for all projects' save timestamps over the last `days` days, shared by glance, cards and checks.
+    Returns `{project_id: [epoch_seconds, ...]}` or `null` if the hub does not support `project_activity_summary`. */
+function activitySummary(days = 30) {
+  if (activityUnsupported) return Promise.resolve(null);
+  const d = Math.max(1, Math.min(365, Math.round(days)));
+  if (activityCache && activityCache.days >= d && Date.now() - activityCache.t < 30e3) return activityCache.p;
+  const p = api('project_activity_summary', {days: d}).then(
+    r => (r && typeof r === 'object' && !Array.isArray(r) ? r : null),
+    err => {
+      if (err && /unknown operation/i.test(String(err.message || err))) activityUnsupported = true;
+      return null;
+    }
+  );
+  activityCache = {days: d, t: Date.now(), p};
+  p.then(r => { if (!r && activityCache && activityCache.p === p) activityCache = null; });
+  return p;
+}
+/** Save timestamps for one project over the last `days` days (1 shared RPC; falls back to `saves(p)` on older hubs). */
+async function activitySaves(p, days = 30) {
+  const summary = await activitySummary(Math.max(30, days));
+  if (summary) {
+    const list = Array.isArray(summary[p.id]) ? summary[p.id] : [];
+    return list.filter(t => typeof t === 'number').map(created => ({project: p.id, created}));
+  }
+  return saves(p);
+}
+/** Save timestamps across every visible project since `since` (1 shared RPC; falls back to `savesSince` on older hubs). */
+async function activitySavesSince(since, known) {
+  const needDays = Math.max(30, Math.ceil(Math.max(0, Date.now() / 1000 - since) / 86400) + 1);
+  const summary = await activitySummary(needDays);
+  if (summary) {
+    const out = [];
+    for (const [project, list] of Object.entries(summary)) {
+      if (!Array.isArray(list)) continue;
+      for (const created of list) if (typeof created === 'number' && created >= since) out.push({project, created});
+    }
+    return out;
+  }
+  return savesSince(since, known);
+}
 /** Saves per local calendar day for the last `days` days, oldest first; the last bucket is today so far. */
 function perDay(list, days, now = Date.now()) {
   const out = new Array(days).fill(0), today = new Date(now);
@@ -241,6 +288,6 @@ function growBars(bars) {
 Object.assign(U, {
   W, $, api, getCurrent, getProjects, reduceMotion, motionOn, onMotion, animate, startMotionSwitch,
   debounce, watch, onApi, cachedRead, onView, el, button, svg, play, plural, bytes, ago, whenVisible, onWidth, eachLimited,
-  panel, lastSeen, isOnline, ONLINE_S, saves, projectList, savesSince, perDay, barChart, growBars,
+  panel, lastSeen, isOnline, ONLINE_S, saves, projectList, savesSince, activitySummary, activitySaves, activitySavesSince, perDay, barChart, growBars,
 });
 })();

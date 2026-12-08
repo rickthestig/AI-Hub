@@ -1,0 +1,155 @@
+# Standalone gateway for the AI Hub: the same routes as deploy/ai-hub.subfolder.conf.template (SWAG), with automatic HTTPS.
+# AI_HUB_DOMAIN is the site address: "hub.example.com" (certificate from Let's Encrypt; ports 80 and 443 must be forwarded to this machine)
+# or "http://localhost" for a local test without TLS. There is no Basic login and no injected key: the hub protects the portal itself,
+# first with its first-run setup (which needs the setup code init.sh wrote), then with the passkey / password + authenticator you create there.
+# AI_HUB_PATH (default /ai) is the path the hub answers under; compose.standalone.yaml gives the hub the same value as PUBLIC_PREFIX.
+{
+	admin off
+}
+
+(upstream)
+{
+	header_up X-Real-IP {remote_host}   # overwrite whatever the client sent: the hub's sign-in lockouts key on it
+}
+
+{$AI_HUB_DOMAIN} {
+	encode zstd gzip
+	route {
+		redir / {$AI_HUB_PATH:/ai}/ 302
+		redir {$AI_HUB_PATH:/ai} {$AI_HUB_PATH:/ai}/ 301
+
+		# OAuth token endpoint: forwards client Authorization so OAuth 2.1 client_secret_basic works.
+		handle {$AI_HUB_PATH:/ai}/oauth/token {
+			header Cache-Control "no-store"
+			rewrite * /oauth/token
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+		# OAuth for MCP connectors: public by design, each endpoint protected by the hub's own sign-in or PKCE. No client Authorization reaches the app.
+		handle {$AI_HUB_PATH:/ai}/oauth/* {
+			header Cache-Control "no-store"
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+				header_up -Authorization
+			}
+		}
+		handle {$AI_HUB_PATH:/ai}/.well-known/* {
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+				header_up -Authorization
+			}
+		}
+		# RFC 8414 / RFC 9728 discovery under the host root (exact paths only).
+		handle /.well-known/oauth-authorization-server{$AI_HUB_PATH:/ai} {
+			rewrite * /.well-known/oauth-authorization-server
+			reverse_proxy ai-hub:8790 {
+				import upstream
+				header_up -Authorization
+			}
+		}
+		handle /.well-known/oauth-protected-resource{$AI_HUB_PATH:/ai}/mcp {
+			rewrite * /.well-known/oauth-protected-resource
+			reverse_proxy ai-hub:8790 {
+				import upstream
+				header_up -Authorization
+			}
+		}
+
+		# MCP: the client's own key. Host is set to the hub's internal name, which its MCP host allowlist always accepts, so any domain
+		# works without changing the hub.
+		handle {$AI_HUB_PATH:/ai}/mcp {
+			rewrite * /mcp
+			reverse_proxy ai-hub:8790 {
+				import upstream
+				header_up Host ai-hub:8790
+				flush_interval -1
+			}
+		}
+		# SCIM provisioning (hub 1.46.0): the identity provider's own provisioning token, made in the portal (Settings, People, Provisioning).
+		handle {$AI_HUB_PATH:/ai}/scim/* {
+			header Cache-Control "no-store"
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+		# Slack and Teams chat actions (hub 1.59.0): each request is signed with the app's own secret, which the hub checks.
+		handle {$AI_HUB_PATH:/ai}/chat/* {
+			header Cache-Control "no-store"
+			request_body {
+				max_size 64KB
+			}
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+		# The admin API and metrics endpoint (hub 1.65.0): each request carries an admin API key, which the hub checks.
+		handle {$AI_HUB_PATH:/ai}/admin-api/* {
+			header Cache-Control "no-store"
+			request_body {
+				max_size 2MB
+			}
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+		# Issue tracker webhooks (hub 1.66.0, docs/trackers.md): signed by Jira or Linear with the link's webhook secret.
+		handle {$AI_HUB_PATH:/ai}/trackers/* {
+			header Cache-Control "no-store"
+			request_body {
+				max_size 1MB
+			}
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+		# Device clients (aihub.py): the client's own key.
+		handle {$AI_HUB_PATH:/ai}/remote/* {
+			uri replace {$AI_HUB_PATH:/ai}/remote/ /api/ 1
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+
+		# Static portal assets: allow the hub's Cache-Control (immutable for ?v=<hash>, no-cache+ETag otherwise) instead of forcing no-store.
+		handle {$AI_HUB_PATH:/ai}/static/* {
+			header {
+				defer
+				X-Content-Type-Options "nosniff"
+				X-Frame-Options "DENY"
+				Referrer-Policy "no-referrer"
+				Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+			}
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+
+		# The portal.
+		handle {$AI_HUB_PATH:/ai}/* {
+			header {
+				defer
+				Cache-Control "no-store"
+				X-Content-Type-Options "nosniff"
+				X-Frame-Options "DENY"
+				Referrer-Policy "no-referrer"
+				Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+			}
+			uri strip_prefix {$AI_HUB_PATH:/ai}
+			reverse_proxy ai-hub:8790 {
+				import upstream
+			}
+		}
+
+		handle {
+			respond 404
+		}
+	}
+}

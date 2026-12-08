@@ -1,4 +1,4 @@
-/* Agents now: what each agent on each computer is doing (working, asking, stopped) and on which task, from agent_status_list.
+/* Agents now: what each agent on each computer is doing (working, asking, stopped), on which task and what it last did, from agent_status_list.
    Two places: a compact panel on the Projects front page (up to 6 rows, then "+N more") and the full list on Connect devices.
    Both show live sessions only: a stopped one leaves a minute after it stopped (its next prompt brings it back), a stale one after
    two hours, so the panel stays small however many sessions have run. Rows are kept by key and updated in place, so a state change
@@ -24,14 +24,15 @@ function nowLabel(r){const s=NOW_STATES[r.state]||[r.state,'neutral'];return r.s
 function nowRow(){
   const row=el('div',undefined,'now-row');row.setAttribute('role','listitem');
   const dot=el('span',undefined,'now-dot'),main=el('div',undefined,'now-main'),top=el('div',undefined,'now-top'),task=el('p','','now-task'),side=el('div',undefined,'now-side');
+  const done=el('p','','now-task now-result');done.hidden=true;   // hub 1.61.0: what it last did (its result), from client aihub-1.27.0
   dot.setAttribute('aria-hidden','true');
-  main.append(top,task);row.append(dot,main,side);
+  main.append(top,task,done);row.append(dot,main,side);
   return row;
 }
 function nowPaint(row,r){
   const [text,kind]=nowLabel(r),was=row.dataset.state,state=r.stale?'stale':r.state;
   row.dataset.state=state;row.classList.remove('is-working','is-asking','is-stopped','is-stale');row.classList.add('is-'+state);
-  const [dot,main,side]=row.children,[top,task]=main.children;
+  const [dot,main,side]=row.children,[top,task,done]=main.children;
   dot.title=text;
   const where=r.project_name||r.folder||'';
   top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',(r.person?r.person+' · ':'')+r.client_label,'muted now-client'));
@@ -43,6 +44,7 @@ function nowPaint(row,r){
     top.append(p);
   }
   task.textContent=r.task||'No prompt reported yet.';task.title=r.task||'';
+  done.textContent=r.result?'Last done: '+r.result:'';done.title=r.result||'';done.hidden=!r.result;
   side.replaceChildren(pill(text,kind),timeEl(r.updated));
   if(was&&was!==state&&motionOK()){row.classList.remove('now-changed');void row.offsetWidth;row.classList.add('now-changed')}   // one soft flash on a real change
 }
@@ -98,6 +100,8 @@ async function agentsNow(){
   if(!front&&!devices)return;
   nowBusy=true;
   try{
+    const w=typeof portalWho==='function'?await portalWho():null;
+    if(typeof portalMay==='function'&&!portalMay('agent_status_list',w))return;
     const rows=await api('agent_status_list');
     if(front)nowRender(nowPanel('now-front',b=>$('toggle-archived').parentNode.before(b),true),rows,true);
     if(devices)nowRender(nowPanel('now-devices',b=>$('computers-panel').after(b),false),rows,false);

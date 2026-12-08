@@ -137,7 +137,7 @@ def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict
   missing=sorted(path for path,h in uploaded.items() if h not in sizes)
   if missing: raise ValueError('Files not uploaded yet (finish upload_part first): '+', '.join(missing[:20]))
   total=sum(len(b) for b in data.values())+sum(sizes[h] for h in set(uploaded.values()))
-  if not unlimited and (any(len(b)>MAX_FILE for b in data.values()) or total>MAX_CHECKPOINT): raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
+  if not unlimited and (any(len(b)>MAX_FILE for b in data.values()) or any(sizes[h]>MAX_FILE for h in set(uploaded.values())) or total>MAX_CHECKPOINT): raise ValueError(f'Limit: {MAX_FILE>>20} MiB per file, {MAX_CHECKPOINT>>20} MiB per checkpoint')
   for path,b in data.items(): manifest[path]=hashlib.sha256(b).hexdigest()
   _check_manifest(manifest)
   if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')

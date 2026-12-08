@@ -40,7 +40,7 @@ class PartsStoreTests(unittest.TestCase):
   store.checkpoints_prune(p,keep_last=1,dry_run=False)
   self.assertFalse(present(h)); self.assertEqual(store.blob_parts(h)['have'],[])  # the parts went with the pruned revision
   stale=self.put(os.urandom(2000),skip=(1,))  # an upload that was never finished
-  with store.connect() as c: c.execute('UPDATE big_blobs SET created=created-30*86400 WHERE hash=?',(stale,))
+  with store.connect() as c: c.execute('UPDATE big_uploads SET created=created-30*86400 WHERE hash=?',(stale,))
   before=store.gc_blobs(dry_run=True)
   self.assertGreaterEqual(before['bytes'],1000); self.assertEqual(store.blob_parts(stale)['have'],[0])
   store.gc_blobs(dry_run=False)

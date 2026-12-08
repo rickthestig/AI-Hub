@@ -15,9 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WIDTHS = (2560, 1400, 390)
 SCHEMES = ('dark', 'light')
-VIEWS = ('projects', 'connections', 'skills', 'memories', 'status')
+VIEWS = ('projects', 'connections', 'board', 'skills', 'memories', 'status')
 DETAIL_TABS = ('overview', 'files', 'history', 'storage', 'handoff', 'settings')
-ROWS = '.search-row, .update-row, .actions, .row-actions, .panel-heading, .field-pair, .project-actions'
+ROWS = '.search-row, .update-row, .actions, .row-actions, .panel-heading, .field-pair, .project-actions, .diff-row'
 MIN_CONTROL = 40  # px: narrower than this an input or select cannot show its text
 
 PROBE = r'''([minControl, rows]) => {
@@ -117,7 +117,25 @@ def seed(store, server):
         for agent, state, session in (('claude', 'working', 'a1'), ('codex', 'asking', 'a2'), ('opencode', 'stopped', 'a3')):
             if getattr(store, 'agent_status_report', None):
                 store.agent_status_report(t['id'], agent, state, session + host, p, 'layout-check-folder-with-a-long-name',
-                                          'Make the sample page look right at every width ' + 'averyveryverylongunbrokenword' * 4)
+                                          'Make the sample page look right at every width ' + 'averyveryverylongunbrokenword' * 4,
+                                          **({'result': 'Changed src/app.py so the greeting fits ' + 'averyveryverylongunbrokenword' * 4}
+                                             if state == 'stopped' and getattr(store, 'agent_results_list', None) else {}))
+    # The agent board (hub 1.61.0; its own view since 1.62.0): a worker on the roster, tasks with long titles, a big one that waits for another
+    # and a product, so the Board lays out its columns, cards and roster.
+    if getattr(store, 'board_task_add', None):
+        ranked = {'rank': 1} if 'rank' in store.board_agent_set.__code__.co_varnames else {}   # hub 1.62.0: a preference
+        store.board_agent_set(t['id'], 'worker', agent='claude', model='sonnet', label='Server worker ' + 'averyveryverylongunbrokenword' * 2, **ranked)
+        # Hub 1.64.0: the agents and models this computer reports, long names included, and a worker that any computer with the agent may take.
+        if getattr(store, 'agent_models_report', None):
+            store.agent_models_report(t['id'], {'claude': {'name': 'Claude Code', 'models': ['opus', 'sonnet', 'haiku', 'fable', 'mythos'], 'unattended': True},
+                                                'opencode': {'name': 'OpenCode', 'unattended': True, 'models': ['opencode/deepseek-v4-flash-free',
+                                                             'vibe/mistral-large-4', 'vibe/glm-5.3'] + ['vibe/' + 'averyveryverylongunbrokenword' * 3 + str(n) for n in range(8)]}})
+            store.board_agent_set('', 'worker', agent='opencode', model='mistral large 4 ' + 'averyveryverylongunbrokenword' * 2, max_parallel=2)
+        # Hub 1.73.0: every new item goes to the leader first (kind item, the default), so the two ready tasks say kind task, and the item
+        # (its title long and unbroken) shows in the Items strip above the columns.
+        first = store.board_task_add('Make the greeting fit every width ' + 'averyveryverylongunbrokenword' * 3, 'Check it on a phone too.', p, kind='task')
+        store.board_task_add('Rework the layout of the sample page', '', p, size='big', priority=1, depends=[first['id']], kind='task')
+        store.board_task_add('A small shop for the sample ' + 'averyveryverylongunbrokenword' * 3, 'A page that lists three things and a basket ' + 'averyveryverylongunbrokenword' * 2, p, kind='product')
     # Scratchpad (hub 1.31.0): an open intent on a line range and an open question, so the project's Scratchpad panel has rows.
     if getattr(store, 'scratchpad_post', None):
         store.scratchpad_post(p, 'intent', 'Reworking the greeting so every width shows ' + 'averyveryverylongunbrokenword' * 3,
@@ -131,6 +149,11 @@ def seed(store, server):
         store.audit_trail_record('key_check', outcome='refused', kind='sign-in', key_label='Unknown or expired key', target='/api/rpc', address='198.51.100.23',
                                  via='http', detail={'why': 'Invalid token', 'status': 401})
         store.audit_trail_record('sign_in', kind='sign-in', key='web', target='portal', address='192.0.2.10', via='http', detail={'method': 'passkey'})
+    # Refusals and failures (hub 1.83.0): a long why, a reason pill and the seven-day summary line with its reason buttons.
+    if getattr(store, 'audit_trail_problem', None):
+        store.audit_trail_problem('checkpoint', 'refused', 'stale_base', 'Conflict: server revision is 41; ' + 'averyveryverylongunbrokenword' * 6, key=t['id'],
+                                  target=p, project=p, session='session-layout', agent='claude')
+        store.audit_trail_problem('task_failed', 'failed', 'deploy', 'Error: tests failed (2 of 40)', key=t['id'], target='sync revision 3', project=p, via='computer')
     # Secret checks (hub 1.41.0): a refused save with a found secret, so the trail lays out its row (where and how many, never the value).
     if getattr(store, 'secret_check_settings', None) and getattr(store, 'audit_trail_record', None):
         store.audit_trail_record('secret_found', outcome='refused', kind='change', key=t['id'], target=p, project=p, agent='claude', via='mcp',
@@ -198,6 +221,50 @@ def seed(store, server):
 
 checked = [0]  # views laid out and checked, counted as run() opens them
 
+# 1.77.0: see-through panels. One more round at each width and scheme with a colour theme, a Bold texture and See-through set to Strong (as
+# static/app.js saves them in this browser): the projects list, the Settings page and the Colours dialog, laid out and checked like the rest,
+# and a check that the sidebar really is see-through then, and solid again when the system asks for more contrast.
+GLASS_LOOK = {'aihub-palette': 'violet', 'aihub-texture': 'halftone', 'aihub-texture-strength': 'bold', 'aihub-glass': 'strong'}
+ALPHA = "s => { const m = getComputedStyle(document.querySelector(s)).backgroundColor.match(/[\\d.]+/g) || []; return m.length > 3 ? +m[3] : 1; }"
+
+
+def glass_pass(browser, url, out, problems):
+    for width in WIDTHS:
+        for scheme in SCHEMES:
+            page = browser.new_page(viewport={'width': width, 'height': 900}, color_scheme=scheme)
+            page.add_init_script('(look => { for (const [k, v] of Object.entries(look)) localStorage.setItem(k, v); })(' + json.dumps(GLASS_LOOK) + ')')
+            errors = []
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None)
+            page.on('dialog', lambda d: d.dismiss())
+            page.goto(url); page.wait_for_load_state('networkidle')
+
+            def check(where):
+                checked[0] += 1
+                page.wait_for_timeout(250)
+                tag = f'{width}px {scheme} see-through {where}'
+                page.screenshot(path=str(out / f'{width}-{scheme}-glass-{where}.png'), full_page=True)
+                for p in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag}: {p}')
+                errors.clear()
+
+            tag = f'{width}px {scheme} see-through'
+            if page.evaluate('document.documentElement.dataset.glass') != 'strong': problems.append(f'{tag}: html[data-glass] is not set from the saved choice')
+            if page.evaluate(ALPHA, 'aside') >= 1: problems.append(f'{tag}: the sidebar is solid with See-through set to Strong')
+            check('projects')
+            if page.is_visible('#settings-tab'): page.click('#settings-tab')
+            else: page.click('#settings-toggle'); page.click('#settings-all')
+            page.wait_for_load_state('networkidle'); check('settings')
+            page.evaluate('window.aihubColours.open("glass")'); page.wait_for_selector('#palette-dialog[open]')
+            if page.evaluate("document.activeElement && document.activeElement.dataset.glass") != 'strong': problems.append(f'{tag}: the Colours dialog did not open on the see-through choice')
+            check('colours-dialog')
+            page.click('#palette-dialog .actions button')
+            try:
+                page.emulate_media(contrast='more')
+                if page.evaluate(ALPHA, 'aside') < 1: problems.append(f'{tag}: the sidebar stays see-through when the system asks for more contrast')
+            except TypeError:
+                pass   # an older Playwright without the contrast option
+            page.close()
+
 
 def run(out, chromium):
     from playwright.sync_api import sync_playwright
@@ -237,11 +304,35 @@ def run(out, chromium):
                     for view in VIEWS:
                         page.click(f'#{view}-tab', force=True); page.wait_for_load_state('networkidle'); check(view)
                         subtabs(f'{view}-tabs', view)
+
+                    # 1.74.0: the breakdowns that open in a pop-up (static/js/settings-page.js): the Status figures (Status is the last view
+                    # above), the Memories buttons and a computer's Details on Connect devices, each opened, checked and closed.
+                    def popup(key, where, opener=None):
+                        if opener: page.click(opener)
+                        else: page.evaluate('k => popupOpen(k)', key)
+                        page.wait_for_selector(f'#popup-{key}[open]'); page.wait_for_load_state('networkidle'); check(where)
+                        page.click(f'#popup-{key}-close'); page.wait_for_selector(f'#popup-{key}:not([open])', state='attached')
+
+                    popup('tasks', 'status-popup-tasks', '#status-grid .stat-pop[aria-haspopup] >> nth=0')
+                    for key in ('handoffs', 'limits', 'usage-days', 'usage-cost'):
+                        popup(key, 'status-popup-' + key)
+                    # 1.75.0: the removal guard for several projects, from the button on the Projects page (the seed guards one project).
+                    page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
+                    popup('removal-bulk', 'projects-popup-removal-bulk', '#removal-bulk-open')
+                    page.click('#memories-tab', force=True); page.wait_for_load_state('networkidle')
+                    popup('memory-add', 'memories-popup-add', '#memory-add-open')
+                    popup('memory-tidy', 'memories-popup-tidy', '#memory-tidy-open')
+                    page.click('#connections-tab', force=True); page.wait_for_load_state('networkidle')
+                    page.click('#connections-tabs-computers'); page.wait_for_load_state('networkidle')
+                    popup('computer', 'connections-popup-computer', '#tokens .token-row .row-actions button:has-text("Details") >> nth=0')
                     # The Settings page: from the phone's section list, or the sidebar's Settings menu.
                     if page.is_visible('#settings-tab'): page.click('#settings-tab')
                     else: page.click('#settings-toggle'); page.click('#settings-all')
                     page.wait_for_load_state('networkidle'); check('settings')
                     subtabs('settings-tabs', 'settings')
+                    # 1.80.0: the weekly memory check's past checks, from its button on Settings, Skills and memories.
+                    page.click('#settings-tabs-skills'); page.wait_for_selector('#memory-check-past')
+                    popup('memory-check', 'settings-popup-memory-check', '#memory-check-past')
                     page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
                     page.click('.card >> nth=0'); page.wait_for_load_state('networkidle')
                     for tab in DETAIL_TABS:
@@ -252,12 +343,14 @@ def run(out, chromium):
                     page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
                     page.click('#project-list .card:has-text("Layout check project") >> nth=0'); page.wait_for_load_state('networkidle')
                     page.click('#tab-history'); page.click('#history .rev-link:text-is("Revision 1")'); page.wait_for_load_state('networkidle')
-                    page.click('#restore-revision'); page.wait_for_selector('#diff-dialog[open]'); check('restore-preview')
+                    page.click('#restore-revision'); page.wait_for_selector('#diff-dialog[open]')
+                    page.wait_for_selector('#diff-paths .diff-row .diff-one'); check('restore-preview')   # 1.68.0: each file has its own Restore (not pressed here: the project is reused)
                     page.click('#diff-paths .file >> nth=0'); page.wait_for_selector('#diff-file:not([hidden])'); check('restore-preview-file')
                     if page.is_visible('#diff-file .diff-flip'):
                         page.click('#diff-file .diff-flip'); page.wait_for_selector('#diff-file .sbs'); check('diff-side-by-side')
                     page.click('#close-diff')
                     page.close()
+            glass_pass(browser, url, out, problems)
             browser.close()
     finally:
         srv.should_exit = True
@@ -267,7 +360,7 @@ def run(out, chromium):
 
 def report(out, head, lines):
     """Keep the result where a deploy can still find it: problems.txt next to the screenshots, and the start of it on stderr, because
-    callers may keep only the end of the output (the the home server deploy's task result keeps its last 8000 characters)."""
+    callers may keep only the end of the output (the eg-server deploy's task result keeps its last 8000 characters)."""
     try: (out / 'problems.txt').write_text('\n'.join([head, *('  ' + l for l in lines)]) + '\n', encoding='utf-8')
     except OSError as e: print(f'(could not write {out / "problems.txt"}: {e})', file=sys.stderr)
     if lines:

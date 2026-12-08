@@ -17,7 +17,7 @@ import base64, bisect, hashlib, os, shutil, struct, tempfile, time, zlib
 from hubstore.access import allowed_hashes
 from hubstore.blobs import MAX_BLOB, _blob_rows, _check_hash, _sizes, put_blob_file
 from hubstore.db import connect
-from hubstore.lookups import _restricted
+from hubstore.lookups import _needs_staged, _restricted
 from hubstore.parts import blob_finish, blob_part_put
 from hubstore.settings import DATA, LOW_DISK
 
@@ -166,9 +166,9 @@ def blob_delta_put(h: str,base: str,size: int,body,device_id=None,limit=None):
     else: put(op[1])
   if written!=size: raise ValueError('The delta builds a file of another size')
   if digest.hexdigest()!=h: raise ValueError('Blob content does not match its hash')
-  if stored:   # the content is proven: record it as staged by this restricted key, as put_blob_file does
+  if stored:   # the content is proven: record it as staged by this scoped key, as put_blob_file does
    with connect() as c:
-    if device_id and _restricted(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))
+    if _needs_staged(c,device_id): c.execute('INSERT OR IGNORE INTO staged_by VALUES(?,?)',(device_id,h))
   elif size<=MAX_BLOB: put_blob_file(h,tmp,device_id)
   else:
    parts=-(-size//STORE_PART)

@@ -120,6 +120,8 @@ function startStorageChart() {
     actions.before(box);
     onApi((op, args, r) => {
         if (op === 'hub_status') {
+            if (args && args.include_storage === false)
+                return;
             if (r?.file_bytes == null) {
                 fig = null;
                 render();

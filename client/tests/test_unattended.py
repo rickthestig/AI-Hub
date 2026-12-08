@@ -108,9 +108,9 @@ class HeadlessReceiverTests(Base):
              patch.object(aihub, 'receiver_notice') as notice:
             aihub.receive_handoff('h1', headless=True)
             main.assert_called_once_with(['pickup', '--id', 'h1', '--headless']); report.assert_not_called(); self.message.assert_not_called()
-            main.side_effect = RuntimeError('Every model here is out of usage (Codex). Sent on to LAPTOP2.')
+            main.side_effect = RuntimeError('Every model here is out of usage (Codex). Sent on to CRINGEUS.')
             with self.assertRaises(RuntimeError): aihub.receive_handoff('h1', headless=True)
-            self.assertEqual(report.call_args.args[:2], ('h1', 'failed')); self.assertIn('Sent on to LAPTOP2', report.call_args.args[2]); notice.assert_called_once()
+            self.assertEqual(report.call_args.args[:2], ('h1', 'failed')); self.assertIn('Sent on to CRINGEUS', report.call_args.args[2]); notice.assert_called_once()
 
     def test_headless_command_marks_and_unmarks_the_project_without_claiming_home(self):
         aihub.save(self.temp / '.aihub' / 'state.json', {'project': 'demo', 'revision': 1, 'manifest': {}})
@@ -135,7 +135,7 @@ class HeadlessRunTests(Base):
         self.sent = []
         def api(op, **kw):
             if op == 'handoffs_pending': return [HANDOFF]
-            if op == 'handoff_create': self.sent.append(kw); return {'to_label': 'LAPTOP2 (computer)'}
+            if op == 'handoff_create': self.sent.append(kw); return {'to_label': 'CRINGEUS (computer)'}
             return HANDOFF
         stack.enter_context(patch.object(aihub, 'api', side_effect=api))
         self.run = stack.enter_context(patch.object(modelswitch.subprocess, 'run'))
@@ -182,10 +182,10 @@ class HeadlessRunTests(Base):
         with self.assertRaisesRegex(RuntimeError, 'stopped after'): modelswitch.main(['pickup', '--id', 'h1', '--headless'])
 
     def test_all_models_out_sends_the_task_to_the_overflow_computer(self):
-        self.conf(overflow={'to': 'LAPTOP2', 'agent': 'opencode'}); self.run.return_value = self.done(1, '429 Too Many Requests: rate limit')
-        with self.assertRaisesRegex(RuntimeError, 'out of usage.*Sent on to LAPTOP2'): modelswitch.main(['pickup', '--id', 'h1', '--headless'])
+        self.conf(overflow={'to': 'CRINGEUS', 'agent': 'opencode'}); self.run.return_value = self.done(1, '429 Too Many Requests: rate limit')
+        with self.assertRaisesRegex(RuntimeError, 'out of usage.*Sent on to CRINGEUS'): modelswitch.main(['pickup', '--id', 'h1', '--headless'])
         self.assertEqual(self.run.call_count, 2); self.assertEqual(len(self.sent), 1)
-        self.assertEqual((self.sent[0]['to'], self.sent[0]['agent'], self.sent[0]['project_id']), ('LAPTOP2', 'opencode', 'demo')); self.assertIn('finish the parser', self.sent[0]['note'])
+        self.assertEqual((self.sent[0]['to'], self.sent[0]['agent'], self.sent[0]['project_id']), ('CRINGEUS', 'opencode', 'demo')); self.assertIn('finish the parser', self.sent[0]['note'])
         self.conf(); self.sent.clear()
         with self.assertRaises(modelswitch.OutOfUsage): modelswitch.main(['pickup', '--id', 'h1', '--headless'])
         self.assertEqual(self.sent, [])  # no overflow computer set: nothing is sent anywhere
@@ -199,8 +199,8 @@ class HeadlessRunTests(Base):
         self.assertIn('deepseek-v4.1-flash-free', self.report.call_args.args[2])
 
     def test_overflow_and_handoff_model_commands(self):
-        self.conf(); modelswitch.main(['overflow', '--to', 'LAPTOP2'])
-        self.assertEqual(aihub.load(modelswitch.SWITCH_CONFIG)['overflow'], {'to': 'LAPTOP2', 'agent': 'opencode'})
+        self.conf(); modelswitch.main(['overflow', '--to', 'CRINGEUS'])
+        self.assertEqual(aihub.load(modelswitch.SWITCH_CONFIG)['overflow'], {'to': 'CRINGEUS', 'agent': 'opencode'})
         modelswitch.main(['handoff-model', 'opencode', 'mistral large 4', 'deepseek 4.1 flash'])
         self.assertEqual(aihub.load(modelswitch.SWITCH_CONFIG)['handoff_models'], {'opencode': ['mistral large 4', 'deepseek 4.1 flash']})
         modelswitch.main(['overflow', '--off']); modelswitch.main(['handoff-model', 'opencode'])

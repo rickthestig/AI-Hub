@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.aihub/
+__pycache__/
+*.pyc
+*.sqlite3*
+KEY.txt
+web-token
+*password*
+*.zip
+backups/

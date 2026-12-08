@@ -142,20 +142,29 @@ def _tokens(c,token_id):
  c.execute('UPDATE tokens SET hash=?,expires=? WHERE id=?',(store._hash_token(access),time.time()+ACCESS_SECONDS,token_id))
  return dict(access_token=access,token_type='Bearer',expires_in=ACCESS_SECONDS,refresh_token=refresh,scope='hub'),refresh
 def exchange_code(client,code,redirect_uri,verifier,resource=''):
+ digest=_h(str(code)); failure=None; body=None; token_id=None
  with store.connect() as c:
-  c.execute('BEGIN IMMEDIATE'); row=c.execute('SELECT * FROM oauth_codes WHERE hash=?',(_h(str(code)),)).fetchone()
-  c.execute('DELETE FROM oauth_codes WHERE hash=? OR expires<?',(_h(str(code)),time.time()))   # single use, and an expired code is not kept
-  if not row or row['expires']<time.time() or row['client_id']!=client['client_id'] or row['redirect_uri']!=redirect_uri: raise OAuthError('invalid_grant','Code is invalid, expired or already used')
-  if not _pkce_ok(verifier,row['challenge']): raise OAuthError('invalid_grant','PKCE verification failed')
-  if resource and resource.rstrip('/') not in (RESOURCE,ISSUER): raise OAuthError('invalid_target','Unknown resource')
-  who=c.execute('SELECT user FROM oauth_person_codes WHERE hash=?',(_h(str(code)),)).fetchone(); c.execute('DELETE FROM oauth_person_codes WHERE hash=?',(_h(str(code)),))
-  if who and not c.execute('SELECT 1 FROM users WHERE id=? AND disabled IS NULL',(who[0],)).fetchone(): raise OAuthError('invalid_grant','The person who approved this app is no longer on this hub')
-  token_id='oc_'+secrets.token_hex(8)
-  c.execute('INSERT INTO tokens(id,label,hash,created,expires) VALUES(?,?,?,?,?)',(token_id,('Connector: '+client['name'])[:100],_h(secrets.token_urlsafe(8)),time.time(),time.time()+ACCESS_SECONDS))
-  store._new_key(c,token_id,connector=True)   # the owner's starting permissions for apps (Access settings)
-  if who: c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(token_id,who[0],time.time()))   # their own app: their projects and role, named after them
-  body,refresh=_tokens(c,token_id)
-  c.execute('INSERT INTO oauth_grants VALUES(?,?,?,NULL,?,?,?)',(token_id,client['client_id'],_h(refresh),time.time()+REFRESH_SECONDS,row['resource'],time.time()))
+  c.execute('BEGIN IMMEDIATE'); now=time.time()
+  row=c.execute('SELECT * FROM oauth_codes WHERE hash=?',(digest,)).fetchone()
+  c.execute('DELETE FROM oauth_codes WHERE hash=? OR expires<?',(digest,now))   # single use, and an expired code is not kept
+  who=c.execute('SELECT user FROM oauth_person_codes WHERE hash=?',(digest,)).fetchone()
+  c.execute('DELETE FROM oauth_person_codes WHERE hash=? OR expires<?',(digest,now))
+  if not row or row['expires']<now or row['client_id']!=client['client_id'] or row['redirect_uri']!=redirect_uri:
+   failure=('invalid_grant','Code is invalid, expired or already used')
+  elif not _pkce_ok(verifier,row['challenge']):
+   failure=('invalid_grant','PKCE verification failed')
+  elif resource and resource.rstrip('/') not in (RESOURCE,ISSUER):
+   failure=('invalid_target','Unknown resource')
+  elif who and not c.execute('SELECT 1 FROM users WHERE id=? AND disabled IS NULL',(who[0],)).fetchone():
+   failure=('invalid_grant','The person who approved this app is no longer on this hub')
+  else:
+   token_id='oc_'+secrets.token_hex(8)
+   c.execute('INSERT INTO tokens(id,label,hash,created,expires) VALUES(?,?,?,?,?)',(token_id,('Connector: '+client['name'])[:100],_h(secrets.token_urlsafe(8)),now,now+ACCESS_SECONDS))
+   store._new_key(c,token_id,connector=True)   # the owner's starting permissions for apps (Access settings)
+   if who: c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(token_id,who[0],now))   # their own app: their projects and role, named after them
+   body,refresh=_tokens(c,token_id)
+   c.execute('INSERT INTO oauth_grants VALUES(?,?,?,NULL,?,?,?)',(token_id,client['client_id'],_h(refresh),now+REFRESH_SECONDS,row['resource'],now))
+ if failure: raise OAuthError(*failure)
  store.alert_key_new(token_id,'app')   # hub 1.49.0: the keys alert, once the app has its key
  return body
 def refresh_token(client,refresh):

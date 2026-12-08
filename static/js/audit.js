@@ -4,7 +4,10 @@
    long entries are kept, and a syslog server or webhook that gets a copy of each new entry. settings-page.js builds the panel (#settings-audit
    holding #audit-list) and calls auditTrailLoad when the Security tab opens; both looks load this script before settings-page.js. Every
    top-level name here starts with auditTrail or AUDIT_TRAIL. Entries hold text that agents and other people wrote (project and file names,
-   sessions, client names): it is only ever shown as text. */
+   sessions, client names): it is only ever shown as text.
+   Refusals and failures (hub 1.83.0): each says why (detail.reason, in words from AUDIT_TRAIL_REASONS, and the hub's own message), the
+   Result filter has "Refused or failed", a Reason filter narrows them, and a line above the list counts the last seven days' problems by
+   reason, with a button for each that filters to it. */
 const AUDIT_TRAIL_WORDS={checkpoint:'Saved files',patch_files:'Changed files',restore_revision:'Restored a revision',create_project:'Made a project',
   project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',skill_publish:'Published a skill',
   handoff_create:'Handed work to a computer',handoff_prompt:'Sent a quick task',handoff_to_device:'Handed work to a computer',lock_files:'Locked files',unlock_files:'Unlocked files',
@@ -16,9 +19,18 @@ const AUDIT_TRAIL_WORDS={checkpoint:'Saved files',patch_files:'Changed files',re
   audit_trail_forward_test:'Sent a test entry',secret_found:'Possible secret found',secret_check_settings_set:'Changed the secret checks',
   secret_check_project_set:'Changed a project\'s secret checks',
   agents_stop:'Stopped every agent',agents_resume:'Let agents run again',guardrail_key_set:'Changed a key\'s guardrails',guardrail_person_set:'Changed a person\'s guardrails',
-  guardrails_default_set:'Changed the default guardrails',agent_status:'Agent status',get_project:'Opened a project',read_file:'Read a file',list_projects:'Listed projects'};
+  guardrails_default_set:'Changed the default guardrails',agent_status:'Agent status',get_project:'Opened a project',read_file:'Read a file',list_projects:'Listed projects',
+  task_failed:'A deploy or run failed on a computer',handoff_failed:'A computer could not do handed work',handoff_declined:'A computer declined handed work',
+  prompt_handoff_failed:'An agent could not do a quick task',prompt_handoff_declined:'A quick task was declined',board_needs_you:'A board task needs you',
+  git_link_failed:'The Git link could not sync',git_link_paused:'The Git link paused on a conflict',git_checks_failed:'Checks failed in Git',
+  routine_failed:'A routine could not be sent',backup_failed:'A backup failed',offsite_copy_failed:'An off-disk copy failed',approval_declined:'Declined in Approvals'};
+const AUDIT_TRAIL_REASONS={permission:'Not allowed',guardrail:'Guardrail',rate_limited:'Too many calls',locked:'Locked by someone else',secret:'Possible secret',
+  stale_base:'Out of date: saved on an older revision',removal_guard:'Removal needs a yes',legal_hold:'Legal hold',git_link:'Git link rule',quota:'Storage quota',
+  save_check:'A save check',key:'Key turned away',sign_in:'Sign-in',declined:'Declined',deploy:'Deploy or run',handoff:'Handed work',board:'Agent board',
+  git:'Git sync or checks',routine:'Routine',backup:'Backup',invalid:'Bad request',error:'Error',many_refused:'Many refused calls'};
 const AUDIT_TRAIL_OUTCOMES={ok:['done','success'],refused:['refused','danger'],failed:['failed','warn']};
-const AUDIT_TRAIL_VIA={rpc:'API',mcp:'MCP tool',http:'web',hub:'the hub','earlier log':'older portal log',test:'test'};
+const AUDIT_TRAIL_VIA={rpc:'API',mcp:'MCP tool',http:'web',hub:'the hub','earlier log':'older portal log',test:'test',computer:'a computer',board:'the agent board',
+  git:'the Git link',routine:'a routine',approvals:'Approvals'};
 const AUDIT_TRAIL_READS=[['auto','Automatic: on when more than one person uses the hub'],['on','Always'],['off','Never']];
 const AUDIT_TRAIL_PAGE=50,AUDIT_TRAIL_LIVE_MS=3000;
 let auditTrailNow={built:false,newest:0,oldest:0,seq:0,timer:0,live:false,typing:0,shownUrl:'',names:{}};
@@ -43,13 +55,14 @@ function auditTrailBuild(){
   row.append(box,live);
   // Filters
   const filters=el('div',undefined,'audit-filters');filters.id='audit-trail-filters';
-  const outcome=auditTrailSelect('audit-trail-outcome',[['','Any result'],['ok','Went through'],['refused','Refused'],['failed','Failed']]);
+  const outcome=auditTrailSelect('audit-trail-outcome',[['','Any result'],['ok','Went through'],['problems','Refused or failed'],['refused','Refused'],['failed','Failed']]);
+  const reason=auditTrailSelect('audit-trail-reason',[['','Any reason'],...Object.entries(AUDIT_TRAIL_REASONS)]);
   const kind=auditTrailSelect('audit-trail-kind',[['','Everything'],['change','Changes'],['read','Reads'],['sign-in','Sign-ins and keys']]);
-  const who=auditTrailInput('audit-trail-who','text','Person, key, session or address');who.setAttribute('list','audit-trail-who-list');
+  const who=auditTrailInput('audit-trail-who','text','Person, key, agent, computer, session or address');who.setAttribute('list','audit-trail-who-list');
   const project=auditTrailSelect('audit-trail-project',[['','Every project']]);
   const op=auditTrailInput('audit-trail-op','text','For example checkpoint');op.setAttribute('list','audit-trail-op-list');
   const since=auditTrailInput('audit-trail-since','date'),until=auditTrailInput('audit-trail-until','date');
-  filters.append(auditTrailLabel('Result',outcome),auditTrailLabel('Kind',kind),auditTrailLabel('Who',who),auditTrailLabel('Project',project),
+  filters.append(auditTrailLabel('Result',outcome),auditTrailLabel('Reason',reason),auditTrailLabel('Kind',kind),auditTrailLabel('Who',who),auditTrailLabel('Project',project),
     auditTrailLabel('Operation',op),auditTrailLabel('From',since),auditTrailLabel('To',until));
   // Export and the chain check
   const acts=el('div',undefined,'actions start');
@@ -60,14 +73,15 @@ function auditTrailBuild(){
   const state=el('p','','muted small-note audit-state');state.id='audit-trail-state';
   const chain=el('p','','result audit-chain');chain.id='audit-trail-chain';chain.setAttribute('aria-live','polite');
   list.className='audit-entries';list.setAttribute('aria-label','Audit trail entries');
-  list.before(row,filters,acts,state,chain);
+  const problems=el('div',undefined,'audit-problems');problems.id='audit-trail-problems';problems.setAttribute('aria-live','polite');
+  list.before(row,filters,problems,acts,state,chain);
   const older=el('button','Load older');older.type='button';older.id='audit-trail-older';older.hidden=true;
   const olderRow=el('div',undefined,'actions start audit-older');olderRow.append(older);list.after(olderRow);
   olderRow.after(auditTrailSettingsBuild());
   // Wiring
   const reload=()=>{clearTimeout(auditTrailNow.typing);auditTrailNow.typing=setTimeout(()=>auditTrailRefresh().catch(e=>notice(e.message,true)),300)};
   q.oninput=reload;who.oninput=reload;op.oninput=reload;
-  for(const c of [outcome,kind,project,since,until])c.onchange=reload;
+  for(const c of [outcome,reason,kind,project,since,until])c.onchange=reload;
   live.onclick=()=>auditTrailLive(!auditTrailNow.live);
   older.onclick=busyHandler(older,auditTrailOlder);
   csv.onclick=busyHandler(csv,()=>auditTrailExport('csv'));json.onclick=busyHandler(json,()=>auditTrailExport('json'));
@@ -110,7 +124,7 @@ function auditTrailSettingsBuild(){
 }
 function auditTrailFilters(){
   const v=id=>$(id).value.trim(),day=(id,next)=>{const s=$(id).value;if(!s)return null;const t=new Date(s+'T00:00');if(next)t.setDate(t.getDate()+1);return t.getTime()/1000};
-  const f={q:v('audit-trail-q'),outcome:v('audit-trail-outcome'),kind:v('audit-trail-kind'),who:v('audit-trail-who'),project:v('audit-trail-project'),op:v('audit-trail-op')};
+  const f={q:v('audit-trail-q'),outcome:v('audit-trail-outcome'),reason:v('audit-trail-reason'),kind:v('audit-trail-kind'),who:v('audit-trail-who'),project:v('audit-trail-project'),op:v('audit-trail-op')};
   for(const k of Object.keys(f))if(!f[k])delete f[k];
   const since=day('audit-trail-since'),until=day('audit-trail-until',true);
   if(since!==null)f.since=since;if(until!==null)f.until=until;
@@ -126,16 +140,17 @@ function auditTrailWho(e){
   return [e.person,e.key_label&&e.key_label!==e.person?e.key_label:'',e.agent,e.computer,e.session?'session '+e.session:'',e.address?'from '+e.address:'',
     e.via?'via '+(AUDIT_TRAIL_VIA[e.via]||e.via):''].filter(Boolean).join(' · ')||'Nobody signed in';
 }
+function auditTrailReason(e){const r=(e.detail||{}).reason;return r?AUDIT_TRAIL_REASONS[r]||String(r).replace(/_/g,' '):''}
 function auditTrailDetail(e){
   const d=e.detail||{},parts=[];
-  if(d.why)parts.push(String(d.why));
+  if(d.why&&e.outcome==='ok')parts.push(String(d.why));   // a refusal's or failure's why has its own line
   if(e.project)parts.push('project '+auditTrailProjectName(e.project));
   for(const k of ['files','deleted','edits','paths']){
     const f=d[k];if(!f||!f.count)continue;
     parts.push(`${k==='deleted'?'removed ':''}${f.count} ${f.count===1?'file':'files'}: ${f.first.join(', ')}${f.count>f.first.length?', …':''}`);
   }
   for(const [k,v] of Object.entries(d)){
-    if(['why','files','deleted','edits','paths','status','name','project_id'].includes(k)||v===''||v===null||typeof v==='object'&&!Array.isArray(v))continue;
+    if(['why','reason','files','deleted','edits','paths','status','name','project_id'].includes(k)||v===''||v===null||typeof v==='object'&&!Array.isArray(v))continue;
     parts.push(k.replace(/_/g,' ')+' '+(Array.isArray(v)?v.join(', '):String(v)));
     if(parts.length>=9)break;
   }
@@ -146,9 +161,11 @@ function auditTrailEntry(e,fresh){
   const item=el('div',undefined,'audit-entry outcome-'+e.outcome+(fresh?' is-new':''));item.dataset.id=e.id;
   const top=el('div',undefined,'audit-top'),[word,tone]=AUDIT_TRAIL_OUTCOMES[e.outcome]||[e.outcome,'neutral'];
   top.append(pill(word,tone),el('strong',auditTrailWhat(e),'audit-op'));
+  if(e.outcome!=='ok'&&auditTrailReason(e))top.append(pill(auditTrailReason(e),'neutral'));
   if(e.kind==='read')top.append(pill('read','info'));else if(e.kind==='sign-in')top.append(pill('sign-in','info'));
   const when=timeEl(e.at,'both');when.classList.add('audit-when');top.append(when);
   item.append(top,el('p',auditTrailWho(e),'audit-who'));
+  const why=(e.detail||{}).why;if(why&&e.outcome!=='ok')item.append(el('p','Why: '+String(why),'audit-why'));
   const what=auditTrailDetail(e);if(what)item.append(el('p',what,'audit-what'));
   item.title=`Entry ${e.id}, hash ${e.hash}…`;
   return item;
@@ -243,6 +260,24 @@ async function auditTrailSettingsSave(){
   auditTrailFill(await api('audit_trail_settings_set',args));
   notice('Saved the audit trail settings.');
 }
+async function auditTrailProblems(){
+  const box=$('audit-trail-problems');if(!box)return;
+  const p=await api('audit_trail_problems',{days:7}).catch(()=>null);
+  if(!p){box.replaceChildren();return}
+  if(!p.total){box.replaceChildren(el('span','No refused or failed calls in the last 7 days.','muted'));return}
+  const head=el('span',`Last 7 days: ${p.refused} refused, ${p.failed} failed${p.truncated?' (counted from the newest)':''}.`);
+  const kids=[head];
+  for(const r of p.by_reason.slice(0,6)){
+    const b=el('button',`${AUDIT_TRAIL_REASONS[r.name]||r.name} · ${r.count}`);b.type='button';b.className='audit-chip';
+    b.title='Show only these';
+    b.onclick=()=>{$('audit-trail-outcome').value='problems';const pick=$('audit-trail-reason');pick.value=AUDIT_TRAIL_REASONS[r.name]?r.name:'';
+      auditTrailRefresh().catch(e=>notice(e.message,true))};
+    kids.push(b);
+  }
+  const agents=p.by_agent.filter(a=>a.name!=='none').slice(0,3);
+  if(agents.length)kids.push(el('span','Most from: '+agents.map(a=>`${a.name} (${a.count})`).join(', '),'muted'));
+  box.replaceChildren(...kids);
+}
 async function auditTrailLoad(){
   if(!auditTrailBuild())return;
   const pick=$('audit-trail-project'),keep=pick.value;
@@ -250,7 +285,7 @@ async function auditTrailLoad(){
   pick.replaceChildren(new Option('Every project',''),...list.map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
   auditTrailNow.names=Object.fromEntries(list.map(p=>[p.id,p.name]));
   if([...pick.options].some(o=>o.value===keep))pick.value=keep;
-  const [s]=await Promise.all([api('audit_trail_settings'),auditTrailRefresh()]);
+  const [s]=await Promise.all([api('audit_trail_settings'),auditTrailRefresh(),auditTrailProblems()]);
   auditTrailFill(s);
   if(auditTrailNow.live)auditTrailPoll();
 }

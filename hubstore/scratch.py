@@ -106,7 +106,8 @@ def _map_lines(c,path,start,end,base,current):
  if path not in current: return None
  a,b=_text(c,base.get(path)),_text(c,current.get(path))
  if a is None or b is None: return None
- return _moved_section(_opcodes(_lines(a),_lines(b)),start,end)
+ ops=_opcodes(_lines(a),_lines(b))
+ return None if ops is None else _moved_section(ops,start,end)
 def _int(name,v):
  if v is not None and (isinstance(v,bool) or not isinstance(v,int) or v<1): raise ValueError(f'{name} must be a whole number of at least 1')
  return v
@@ -199,7 +200,8 @@ def _check(c,project_id,base,new,holder,settings):
     if item.get('start_line') and path in base and path in new:
      if path not in texts: texts[path]=(_text(c,base[path]),_text(c,new[path]))
      old,now_=texts[path]
-     if old is not None and now_ is not None and not _touches_section(_opcodes(_lines(old),_lines(now_)),item['start_line'],item['end_line']): continue
+     ops=_opcodes(_lines(old),_lines(now_)) if old is not None and now_ is not None else None
+     if ops is not None and not _touches_section(ops,item['start_line'],item['end_line']): continue
     hit=item; break
    if hit: break
   if hit: out.append(f"Changes what {_who(r)} said they are changing ({_where(hit)}, intent {r['id']}): {_cut(r['text'],200)}")
@@ -227,7 +229,8 @@ def _after(c,project_id,revision,old,new,holder):
      if path not in texts: texts[path]=(_text(c,old[path]),_text(c,new[path]))
      a,b=texts[path]
      if a is not None and b is not None:
-      m=_moved_section(_opcodes(_lines(a),_lines(b)),i['start_line'],i['end_line'])
+      ops=_opcodes(_lines(a),_lines(b))
+      m=None if ops is None else _moved_section(ops,i['start_line'],i['end_line'])
       if m is None: i={'path':path}; moved=True
       elif m!=(i['start_line'],i['end_line']): i=dict(i,start_line=m[0],end_line=m[1]); moved=True
    key=(i['path'],i.get('start_line'),i.get('end_line'))
@@ -362,7 +365,9 @@ def _spans(old_text,new_text):
  """The base lines an edit changes, as [start, end] spans (1-based; an insertion counts the lines either side), or None for the whole file."""
  a,b=_lines(old_text),_lines(new_text); spans=[]
  if not a: return None
- for tag,i1,i2,_,_ in _opcodes(a,b):
+ ops=_opcodes(a,b)
+ if ops is None: return None
+ for tag,i1,i2,_,_ in ops:
   if tag=='equal': continue
   s,e=(i1+1,i2) if i2>i1 else (max(1,i1),max(1,min(len(a),i1+1)))
   if spans and s<=spans[-1][1]+1: spans[-1][1]=max(spans[-1][1],e)
@@ -424,7 +429,7 @@ def check_interference(project_id: str,base_revision: int,paths: list | None=Non
     a,b=_text(c,base[path]),_text(c,current[path])
     if a is not None and b is not None:
      ops=_opcodes(_lines(a),_lines(b))
-     f['touched_your_lines']=any(_touches_section(ops,*i['_base']) for i in ranged)
+     f['touched_your_lines']=True if ops is None else any(_touches_section(ops,*i['_base']) for i in ranged)
    if f['others'] and f.get('touched_your_lines'):
     conflict=True; reasons.append(f"{path}: the lines you named were changed since revision {base_revision} by "+', '.join(sorted({r['by'] for r in f['revisions'] if not r['mine']}) or {'someone else'}))
    elif ranged and f['op']=='delete' and f['others']:

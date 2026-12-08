@@ -177,7 +177,7 @@ label input,label textarea{margin-top:7px}
 .search-row>select{width:auto;flex:0 0 auto;margin:0;min-height:0;height:42px}
 .search-row>.badge{flex:none}
 .toggle-row{margin:0 0 var(--s4)}
-.toggle-row:has(button[hidden]){display:none}
+.toggle-row:not(:has(button:not([hidden]))){display:none}
 .result:empty{display:none}
 .result{font-size:var(--fs-sm);color:var(--text-2);background:var(--sunken);border:1px solid var(--line);border-left:3px solid var(--info);border-radius:var(--r-sm);padding:10px 14px;margin:var(--s3) 0}
 
@@ -305,7 +305,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .rev-link:hover{background:transparent;color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px}
 .rev-link:disabled{opacity:1;color:var(--muted)}
 .history-head .changes{margin-left:auto}
-.history-item p{white-space:pre-wrap;font-size:13.5px;margin:4px 0;color:var(--text-2)}
+.history-item p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;margin:4px 0;color:var(--text-2)}
 .history-item small{color:var(--faint);font-size:12px}
 .history-item.pruned p,.history-item.pruned .rev-link{color:var(--faint)}
 .history-item.pruned::before{border-style:dashed}
@@ -409,6 +409,10 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
 .diff-added .diff-kind{color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent)}
 .diff-removed .diff-kind{color:var(--danger);background:color-mix(in srgb,var(--danger) 14%,transparent)}
 .diff-changed .diff-kind{color:var(--info);background:color-mix(in srgb,var(--info) 14%,transparent)}
+/* restore preview (1.68.0): each file has its own Restore beside it */
+.diff-row{display:flex;align-items:center;gap:6px}
+.diff-row>.file{flex:1;min-width:0;width:auto}
+.diff-one{flex:none}
 /* diff viewer: two-number gutter, sticky file header */
 .diff{padding:0;margin-top:var(--s3);max-height:52vh;white-space:pre-wrap;line-height:1.6}
 .diff.plain{padding:16px 18px}
@@ -545,6 +549,16 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 #tokens>.token-row>.row-info{flex:1 1 0}
 #tokens>.token-row>.row-settings{flex:1 0 100%;max-width:none;justify-content:flex-start;padding-left:46px}
 .row-info small.row-set{color:var(--text-2)}
+/* Which conversation comes back next on a computer (hub 1.70.0). */
+.conv-next{display:flex;flex-direction:column;gap:4px;padding:2px 0 10px 46px;min-width:0;font-size:var(--fs-sm)}
+.row-info .conv-next{padding:6px 0 0}
+.conv-next+.token-row{border-top:0}
+.conv-lines{display:flex;flex-direction:column;gap:4px;min-width:0}
+.conv-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.conv-text{min-width:0;overflow-wrap:anywhere;color:var(--text-2)}
+.conv-title{color:var(--muted)}
+.conv-label{text-transform:none}
+.conv-next .fold-toggle{align-self:flex-start}
 .add-steps{margin:var(--s3) 0 var(--s4);padding-left:22px;display:flex;flex-direction:column;gap:var(--s4);font-size:var(--fs-sm);color:var(--text-2)}
 .add-steps>li{padding-left:4px}
 .add-steps>li::marker{color:var(--muted);font-weight:600}
@@ -560,6 +574,7 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 
 @media (max-width:760px){
   #tokens>.token-row>.row-settings{padding-left:0}
+  .conv-next{padding-left:0}
 }
 
 /* Wide screens: use the width instead of leaving a band of empty space, and scale the type up on very wide ones. */
@@ -631,6 +646,26 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
   .now-side{grid-column:2;justify-items:start;grid-auto-flow:column;justify-content:start;align-items:center;gap:8px}
 }
 @media (prefers-reduced-motion:reduce){.is-working .now-dot::after{animation:none;opacity:0}}
+/* Approvals on the Projects front page (static/js/approvals-widget.js, hub 1.82.0): sits above Agents now and matches it (small caps label,
+   tile padding, dense rows). An item's name is a button that opens Settings, Approvals at it; its buttons are that tab's own. On a phone the
+   buttons drop under the name. approval-flash marks the item opened from here in Settings, Approvals. */
+.approvals-widget{padding:var(--s4);border-radius:var(--r-md)}
+#projects-view .approvals-widget{margin:0 0 var(--s5)}
+.approvals-widget h2{margin:0;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.approvals-widget-summary{margin:2px 0 0;font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
+.approvals-widget.is-clear .approvals-widget-summary{color:var(--muted)}
+.approvals-widget-list{display:grid;gap:2px;margin-top:var(--s2);min-width:0}
+.approvals-widget-row{display:flex;align-items:center;gap:var(--s2) var(--s3);min-width:0;border-radius:var(--r-md)}
+.approvals-widget-open{flex:1;min-width:0;display:grid;justify-items:start;gap:2px;min-height:0;padding:6px 8px;border-color:transparent;background:none;text-align:left;white-space:normal;font-weight:400;color:var(--text)}
+.approvals-widget-open:hover{background:var(--surface-2);border-color:transparent}
+.approvals-widget-open:active:not(:disabled){transform:none}
+.approvals-widget-open .row-title strong{font-size:var(--fs-sm)}
+.approvals-widget-open small{font-size:12.5px;overflow-wrap:anywhere}
+.approvals-widget-row .row-actions{max-width:none;align-items:center}
+.approvals-widget-more{justify-self:start;margin:2px 0 0 4px}
+.approval-flash{animation:now-flash 1.6s var(--ease-out)}
+@media (max-width:760px){.approvals-widget-row{flex-wrap:wrap}.approvals-widget-row .row-actions{width:100%;justify-content:flex-start;padding:0 0 6px 8px}}
+@media (prefers-reduced-motion:reduce){.approval-flash{animation:none;outline:2px solid var(--accent);outline-offset:2px}}
 .now-more{justify-self:start;margin:2px 0 0 4px}
 /* Search across everything (static/js/search-all.js): a heading over each kind of hit. */
 .search-group{margin:14px 0 2px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
@@ -648,6 +683,11 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 #usage-cost details{margin-top:var(--s3)}
 #usage-cost details form{margin-top:var(--s2)}
 #usage-cost .small-note,#usage-cost .row-info small,#usage-cost .row-info strong{overflow-wrap:anywhere}  /* a model or agent name with no break points must not widen the page */
+/* Usage alerts on the Status page (static/js/usage-alerts.js, hub 1.71.0): the rules, adding one, and the latest alerts. */
+#usage-alerts h4{margin:var(--s5) 0 var(--s2)}
+#usage-alerts details{margin-top:var(--s3)}
+#usage-alerts details form{margin-top:var(--s2)}
+#usage-alerts .small-note,#usage-alerts .row-info small,#usage-alerts .row-info strong{overflow-wrap:anywhere}
 /* Removals need your yes (hub 1.36.0): the project Settings tab's panel */
 #removal-guard .removal-window{margin:var(--s2) 0 var(--s3)}
 #removal-guard .removal-window select{width:auto;min-width:120px}
@@ -689,6 +729,11 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 #audit-trail-settings{margin-top:var(--s4)}
 #audit-trail-settings h4{margin:var(--s4) 0 0;font-size:var(--fs-sm);font-weight:600;color:var(--text)}
 .audit-failing{color:var(--danger)}
+/* 1.83.0: why a call was refused or failed, and the last seven days' problems by reason */
+.audit-why{margin:0;font-size:var(--fs-sm);color:var(--text);overflow-wrap:anywhere}
+.audit-problems{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:var(--s2);font-size:var(--fs-sm);color:var(--text-2);min-width:0}
+.audit-problems:empty{display:none}
+.audit-chip{min-height:28px;padding:2px 10px;font-size:var(--fs-sm);border-radius:999px}
 /* One approvals inbox (hub 1.43.0, static/js/approvals.js): Settings, Approvals */
 #settings-pane-approvals .row-info{min-width:0;overflow-wrap:anywhere}
 #settings-pane-approvals .row-actions select,.approvals-add select{max-width:100%;min-width:0}
@@ -728,3 +773,50 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .restore-options label{margin:0;min-width:0}
 .restore-options select{max-width:100%}
 .restore-warning{border-left:3px solid var(--warn);padding-left:8px}
+/* The agent board (hub 1.61.0, static/js/board.js): columns that wrap on a narrow window, cards that open a task's whole story */
+.board-summary{margin:var(--s2) 0 0}
+.board-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:var(--s3);margin-top:var(--s4);align-items:start}
+.board-col{background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);min-width:0}
+.board-col-quiet{opacity:.7}
+.board-col-head{display:flex;justify-content:space-between;gap:var(--s2);font-size:var(--fs-sm);margin:0 0 var(--s2);padding:2px 4px}
+.board-count{color:var(--muted);font-variant-numeric:tabular-nums}
+.board-list{display:flex;flex-direction:column;gap:var(--s2)}
+.board-card{display:flex;flex-direction:column;align-items:stretch;gap:3px;text-align:left;width:100%;min-height:0;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text);font-weight:400;white-space:normal}
+.board-card:hover{border-color:var(--line-3)}
+.board-card .board-title{overflow-wrap:anywhere}
+.board-card small{font-size:12px;overflow-wrap:anywhere}
+.board-card time,.board-card .muted{color:var(--muted)}
+.board-note{color:var(--text-2)}
+/* hub 1.73.0: items the leader is breaking into tasks, or whose tasks are on the board, sit apart above the columns */
+.board-items{background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);margin-top:var(--s3);min-width:0}
+.board-item-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:var(--s2)}
+.board-item-tasks{margin:0;padding-left:1.2em;overflow-wrap:anywhere}
+.board-item-tasks li{margin:2px 0}
+.board-empty{margin:4px}
+#board-settings h3{margin-top:var(--s4)}
+.board-leader{border-top:1px solid var(--line);margin-top:var(--s4);padding-top:var(--s2)}
+.board-now{margin:var(--s2) 0 0}
+.board-presets button{white-space:normal;max-width:100%;text-align:left;justify-content:flex-start}
+.board-usage-list{margin:0;padding-left:1.2em;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.board-usage-form{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.board-settings-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.board-agent-form,.board-ctl,.board-usage{margin-top:var(--s3)}
+.board-presets{flex-wrap:wrap}
+.board-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
+.board-events{margin:0;padding-left:1.2em;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.board-events li{margin:2px 0}
+.board-fix{margin-top:var(--s4)}
+.board-result{border-top:1px solid var(--line);padding:10px 0}
+.board-result summary{cursor:pointer;overflow-wrap:anywhere}
+.board-result textarea{width:100%}
+/* 1.64.0: the agents and models your computers report, and model fields with a list of them */
+.board-installed{margin-top:var(--s4)}
+.board-installed small,.board-model-list,.board-installed summary{overflow-wrap:anywhere}
+#board-roster .row-info small{overflow-wrap:anywhere}   /* a model name with no break points (a roster entry's line, its reason) must not widen the page */
+.board-agent-form select,.board-ctl select,.board-agent-form input,.board-ctl input{min-width:0;max-width:100%}
+.board-agent-form label,.board-ctl label{min-width:0}
+.board-model{display:block;min-width:0}
+.board-model input{width:100%}
+.now-result{color:var(--muted);-webkit-line-clamp:1}
+/* Allow from the alert (hub 1.72.0): the one removal an alert's Allow link names, on top of Settings, Approvals and of a person's own page */
+.allow-link,.me-allow{border-color:var(--accent-line)}

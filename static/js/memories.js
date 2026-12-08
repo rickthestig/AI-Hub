@@ -1,5 +1,5 @@
 /* Memories: hub-wide and per project. Bodies are written by agents: rendered only as text. A memory nobody has saved, found by a search or
-   marked "Still true" for the owner's number of days (90 by default, set under At a glance) is flagged "not touched lately". */
+   marked "Still true" for the owner's number of days (90 by default, set on Settings, Skills and memories) is flagged "not touched lately". */
 /* ---- Memories: hub-wide (every project) and per project. Bodies are written by agents: rendered only as text. ---- */
 let memoryList=[],openMemory=null,memoryStaleDays=90;
 function memoryScope(m){return m.hub_wide?'Hub-wide':(m.project_name||m.project_id)}
@@ -51,16 +51,28 @@ function renderMemorySummary(){
   box.replaceChildren(...lines);
   staleSetting(box);
 }
-// How long until a memory nobody touched is flagged (0: never). Built once, under the summary.
+// How long until a memory nobody touched is flagged (0: never). Built once: on Settings, Skills and memories since 1.74.0 (a panel of its own),
+// under the summary on a page without that place.
 function staleSetting(box){
+  if(typeof memoryCheckPanel==='function')memoryCheckPanel();   // 1.80.0: the weekly memory check, beside it (static/js/memory-tidy.js)
   if($('memory-stale-form'))return;
+  const slot=typeof settingsSlot==='function'&&settingsSlot('memory-stale-panel');
+  if(!slot&&!box)return;
   const form=el('form',undefined,'prune-row');form.id='memory-stale-form';
   const days=document.createElement('input');days.type='number';days.min='0';days.max='3650';days.id='memory-stale-days';days.value=String(memoryStaleDays);
   const label=el('label','Flag memories untouched for (days, 0 = never)');label.append(days);
   const actions=el('div',undefined,'actions'),save=el('button','Save');save.type='submit';actions.append(save);
   form.append(label,actions);
-  form.onsubmit=busyHandler(save,async()=>{const r=await api('memory_settings',{stale_days:parseInt(days.value||'0',10)||0});notice(r.stale_days?`Memories not touched in ${r.stale_days} days are flagged.`:'Memories are no longer flagged.');await memories()});
-  box.after(form);
+  form.onsubmit=busyHandler(save,async()=>{
+    const r=await api('memory_settings',{stale_days:parseInt(days.value||'0',10)||0});memoryStaleDays=r.stale_days;
+    notice(r.stale_days?`Memories not touched in ${r.stale_days} days are flagged.`:'Memories are no longer flagged.');
+    if(currentView==='memories')await memories();
+  });
+  if(slot){
+    const p=el('article',undefined,'panel');p.id='memory-stale-panel';
+    p.append(el('h3','Memories not touched lately'),el('p','A memory nobody has saved, found by a search or marked still true for this many days is flagged on Memories, under Memories to check.','muted small-note'),form);
+    slot.append(p);
+  }else box.after(form);
 }
 async function memories(){
   view('memories');if(!memoryList.length)$('memory-list').replaceChildren(...skelCards(4));
@@ -105,5 +117,5 @@ $('memory-form').onsubmit=run(async()=>{
   const pid=$('memory-new-scope').value,name=$('memory-new-name').value.trim();
   if(memoryList.some(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide))&&!confirm(`A memory named "${name}" already exists there. Replace its text?`))return;
   await api('memory_save',{project_id:pid,name,body:$('memory-new-body').value,hub_wide:!pid});
-  $('memory-form').reset();notice('Saved '+name+'.');await memories();
+  $('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memories();
 });

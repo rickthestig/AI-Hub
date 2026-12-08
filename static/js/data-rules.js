@@ -10,7 +10,7 @@ const DATA_RULES_COUNTS={revisions:['revision','revisions'],memories:['memory','
   scratchpad:['scratchpad entry','scratchpad entries'],locks:['lock','locks'],members:['member or group','members and groups'],
   token_reports:['token report','token reports'],agents_now:['Agents now row','Agents now rows'],memberships:['project membership','project memberships'],
   groups:['group','groups'],sign_in_links:['sign-in link','sign-in links'],alert_destinations:['alert destination','alert destinations'],
-  quick_tasks:['quick task','quick tasks'],budgets_and_quotas:['budget or quota','budgets and quotas']};
+  quick_tasks:['quick task','quick tasks'],budgets_and_quotas:['budget or quota','budgets and quotas'],usage_alerts:['usage alert','usage alerts']};
 let dataRulesLast=null;
 function dataRulesRole(){   // static/js/admins.js (hub 1.45.0): the hub account and co-owners are owners
   if(typeof adminsWho==='undefined'||!adminsWho||adminsWho.hub_account)return 'owner';

@@ -10,7 +10,7 @@ for CACHE seconds. Provider errors become OIDCError, whose text is safe to show 
 import base64, hashlib, json, time, urllib.error, urllib.parse, urllib.request
 import jwt
 
-TIMEOUT=10; MAX_BYTES=1<<20; SKEW=120; CACHE=3600
+TIMEOUT=10; MAX_BYTES=1<<20; SKEW=120; CACHE=3600; FRESH_AUTH_MAX=300
 ALGORITHMS=['RS256','RS384','RS512','PS256','PS384','PS512','ES256','ES384','ES512']
 _CACHE={}   # (kind, address) -> (time fetched, value)
 class OIDCError(Exception):
@@ -66,10 +66,11 @@ def _keys(doc,fresh=False):
   _CACHE[('jwks',url)]=(time.time(),keys)
  return keys
 def pkce(verifier): return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-def auth_url(cfg,doc,redirect_uri,state,nonce,verifier,prompt=''):
- """Where to send the browser: the provider's sign-in, asking for a code with PKCE. prompt=login asks the person to sign in again (step-up)."""
+def auth_url(cfg,doc,redirect_uri,state,nonce,verifier,prompt='',max_age=None):
+ """Where to send the browser: the provider's sign-in, asking for a code with PKCE. prompt=login and max_age=0 ask the person to sign in again (step-up)."""
  q=dict(response_type='code',client_id=cfg['client_id'],redirect_uri=redirect_uri,scope=cfg['scopes'],state=state,nonce=nonce,code_challenge=pkce(verifier),code_challenge_method='S256')
  if prompt: q['prompt']=prompt
+ if max_age is not None: q['max_age']=str(int(max_age))
  end=doc['authorization_endpoint']
  return end+('&' if '?' in end else '?')+urllib.parse.urlencode(q)
 def exchange(cfg,doc,code,verifier,redirect_uri):
@@ -88,8 +89,17 @@ def exchange(cfg,doc,code,verifier,redirect_uri):
   err=str(body.get('error') or f'HTTP {status}')[:80]
   raise OIDCError(f'The provider refused the sign-in code ({err})')
  return body
-def verify(cfg,doc,id_token,nonce):
- """The ID token's claims once its signature, issuer, audience, times and nonce check out."""
+def auth_time_of(claims):
+ """The ID token's auth_time as a float, or None when absent or not a JSON number."""
+ at=claims.get('auth_time') if isinstance(claims,dict) else None
+ return float(at) if isinstance(at,(int,float)) and not isinstance(at,bool) else None
+def fresh_until(claims,window=FRESH_AUTH_MAX):
+ """When a sign-in from these claims stops being fresh (0.0 when auth_time is absent, from the future or older than window)."""
+ at=auth_time_of(claims); now=time.time()
+ if at is None or at>now+SKEW or now-at>window: return 0.0
+ return min(now,at)+window
+def verify(cfg,doc,id_token,nonce,max_age=None):
+ """The ID token's claims once its signature, issuer, audience, times and nonce check out. When max_age is set (step-up), auth_time must be present and recent."""
  try: head=jwt.get_unverified_header(id_token)
  except jwt.PyJWTError: raise OIDCError('The provider sent an ID token the hub cannot read') from None
  alg=head.get('alg'); kid=head.get('kid')
@@ -103,7 +113,13 @@ def verify(cfg,doc,id_token,nonce):
  if isinstance(aud,list) and len(aud)>1 and claims.get('azp')!=cfg['client_id']: raise OIDCError('The ID token was issued to another app (azp)')
  if 'azp' in claims and claims['azp']!=cfg['client_id']: raise OIDCError('The ID token was issued to another app (azp)')
  if not isinstance(claims.get('nonce'),str) or claims['nonce']!=nonce: raise OIDCError('The ID token does not belong to this sign-in (nonce)')
- if claims.get('iat',0)>time.time()+SKEW: raise OIDCError('The ID token is from the future')
+ now=time.time()
+ if claims.get('iat',0)>now+SKEW: raise OIDCError('The ID token is from the future')
+ if max_age is not None:
+  at=auth_time_of(claims)
+  if at is None: raise OIDCError('The sign-in provider did not report when you signed in (auth_time)')
+  if at>now+SKEW: raise OIDCError('The ID token authentication time is from the future')
+  if now-at>max_age: raise OIDCError('The sign-in at the provider is not recent enough; confirm it is you again')
  return claims
 def _pick(keys,kid,alg):
  kty='EC' if alg.startswith('ES') else 'RSA'
@@ -120,11 +136,11 @@ def userinfo(doc,access_token,sub):
  try: status,body=_json('GET',end,headers={'Authorization':'Bearer '+access_token},what='user information')
  except OIDCError: return {}
  return body if status==200 and body.get('sub')==sub else {}
-def claims_for(cfg,code,verifier,nonce,redirect_uri):
+def claims_for(cfg,code,verifier,nonce,redirect_uri,max_age=None):
  """The whole callback: exchange the code, check the ID token, add userinfo when the groups claim is missing. Returns the claims."""
  doc=discover(cfg['issuer'])
  tokens=exchange(cfg,doc,code,verifier,redirect_uri)
- claims=verify(cfg,doc,tokens['id_token'],nonce)
+ claims=verify(cfg,doc,tokens['id_token'],nonce,max_age=max_age)
  if cfg.get('groups_claim') and cfg['groups_claim'] not in claims:
   extra=userinfo(doc,tokens.get('access_token'),claims['sub'])
   if cfg['groups_claim'] in extra: claims=dict(claims,**{cfg['groups_claim']:extra[cfg['groups_claim']]})

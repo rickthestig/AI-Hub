@@ -65,10 +65,15 @@ async function secretChecksLoad(){
   secretChecksFill(await api('secret_check_settings'));
 }
 async function renderSecretChecksProject(){
-  const box=$('secret-checks-project');
+  const box=$('secret-checks-project'),panel=$('secret-checks-panel');
   if(!box||!current)return;
-  const project=current.id,g=await api('secret_check_project_get',{project_id:project});
+  const project=current.id;
+  const w=typeof portalWho==='function'?await portalWho():null;
+  if(typeof portalMay==='function'&&!portalMay('secret_check_project_get',w)){box.replaceChildren();if(panel)panel.hidden=true;return}
+  const g=await api('secret_check_project_get',{project_id:project}).catch(()=>null);
   if(!current||current.id!==project)return;
+  if(!g){box.replaceChildren();if(panel)panel.hidden=true;return}
+  if(panel)panel.hidden=false;
   const words=Object.fromEntries(SECRET_CHECKS_MODES);
   const pick=secretChecksSelect('secret-checks-project-mode',[['','Follow the hub ('+g.hub+')'],...SECRET_CHECKS_MODES]);
   pick.value=g.own;pick.setAttribute('aria-label','Secret checks for this project');

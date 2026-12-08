@@ -1,7 +1,9 @@
-/* Usage and cost (hubstore/usage_cost.py, hub 1.54.0): a panel on the Status page under Usage by day. The tokens and cost agents reported in one
+/* Usage and cost (hubstore/usage_cost.py, hub 1.54.0): a panel that opens from its figure on the Status page (before 1.74.0, under Usage by day;
+   since then the budgets, quotas, prices and settings are a panel of their own on Settings, Usage and alerts). The tokens and cost agents reported in one
    month, one row per project, agent, model, computer or app, or (several people) person, with a bar for each day; CSV export; the soft monthly
    budgets and storage quotas with their state; and, folded away, adding a budget or a quota, the model prices and the settings. Costs are list
-   prices. Both looks load this script, before status.js. Every top-level name here starts with usageCost or USAGE_COST. */
+   prices. 1.71.0: on a hub for more than one person, a Person filter shows one person's usage alone (the exports follow it). Both looks load
+   this script, before status.js. Every top-level name here starts with usageCost or USAGE_COST. */
 const USAGE_COST_GROUPS={project:'By project',agent:'By agent',model:'By model',key:'By computer or app',person:'By person'};
 const USAGE_COST_SCOPES={hub:'The whole hub',project:'A project',agent:'An agent',key:'A computer or app',person:'A person',people:'Each person'};
 const USAGE_COST_QSCOPES={hub:'The whole hub',project:'A project',projects:'Each project',person:'A person',people:'Each person'};
@@ -32,18 +34,35 @@ function usageCostPanel(){
   month.onchange=run(()=>usageCostRefresh());
   head.append(el('h3','Usage and cost'),month);
   const by=usageCostSelect('usage-cost-by','Group by',Object.entries(USAGE_COST_GROUPS));by.onchange=run(()=>usageCostRefresh());
-  const acts=el('div',undefined,'actions start'),all=el('button','Export every report','sm'),view=el('button','Export this view','sm');
-  all.type=view.type='button';
-  all.onclick=busyHandler(all,async()=>usageCostDownload(await api('usage_cost_export',{month:month.value,by:'entries'})));
-  view.onclick=busyHandler(view,async()=>usageCostDownload(await api('usage_cost_export',{month:month.value,by:by.value})));
-  acts.append(by,all,view);
+  const person=usageCostSelect('usage-cost-person','Person',[['','Everyone']]);person.hidden=true;person.onchange=run(()=>usageCostRefresh());
+  const acts=el('div',undefined,'actions start'),all=el('button','Export every report','sm'),view=el('button','Export this view','sm'),backfill=el('button','Backfill past tokens','sm');
+  all.type=view.type=backfill.type='button';
+  backfill.id='usage-cost-backfill';backfill.hidden=true;
+  backfill.title='Ask enrolled computers (client 1.26.0 or newer) to send past Claude Code and Codex token usage from their local transcripts';
+  all.onclick=busyHandler(all,async()=>usageCostDownload(await api('usage_cost_export',{month:month.value,by:'entries',person:person.value})));
+  view.onclick=busyHandler(view,async()=>usageCostDownload(await api('usage_cost_export',{month:month.value,by:by.value,person:person.value})));
+  backfill.onclick=busyHandler(backfill,async()=>{
+    const r=await api('usage_backfill_request',{days:400});
+    const n=Number(r&&r.queued)||0,days=(r&&r.days)||400;
+    notice(n?`Backfill queued for ${n} ${n===1?'computer':'computers'} (last ${days} days). Progress shows under Recent device tasks.`:'No enrolled computers were queued (none seen recently, or a backfill is already pending).');
+  });
+  acts.append(by,person,all,view,backfill);
   const sum=el('p','','muted small-note');sum.id='usage-cost-summary';
   const list=el('div',undefined,'rows');list.id='usage-cost-list';list.append(...skelRows(2));
   const budgets=el('div',undefined,'rows');budgets.id='usage-cost-budgets';
   const quotas=el('div',undefined,'rows');quotas.id='usage-cost-quotas';
   box.append(head,el('p','Tokens and cost your agents reported, priced at list prices (on a subscription plan: what the same work would cost through the API). Budgets alert; they never stop an agent.','muted small-note'),
-    sum,acts,list,el('h4','Monthly budgets'),budgets,usageCostBudgetForm(),el('h4','Storage quotas'),quotas,usageCostQuotaForm(),usageCostSettingsForm());
-  ($('usage-days')||$('status-grid')).after(box);
+    sum,acts,list);
+  const limits=[el('h4','Monthly budgets'),budgets,usageCostBudgetForm(),el('h4','Storage quotas'),quotas,usageCostQuotaForm(),usageCostSettingsForm()];
+  // 1.74.0: the report opens from its figure on Status, in a pop-up; budgets, quotas, prices and settings are on Settings, Usage and alerts.
+  // An older page keeps them all in this one panel on Status.
+  const home=typeof popupBody==='function'&&popupBody('usage-cost'),slot=typeof settingsSlot==='function'&&settingsSlot('usage-cost-limits');
+  if(slot){
+    const p=el('article',undefined,'panel');p.id='usage-cost-limits';
+    p.append(el('h3','Budgets, quotas and prices'),el('p','Budgets alert when spending reaches their warning share and again when used up; they never stop an agent. Quotas cap stored files. Prices turn reported tokens into cost.','muted small-note'),...limits);
+    slot.append(p);
+  }else box.append(...limits);
+  if(home)home.append(box);else ($('usage-days')||$('status-grid')).after(box);
   return box;
 }
 function usageCostRow(r,days,by){
@@ -205,9 +224,14 @@ async function usageCostRefresh(){
   usageCostBusy=true;
   try{
     usageCostPanel();
-    const month=$('usage-cost-month').value||'',by=$('usage-cost-by').value||'project';
-    const [r,s]=await Promise.all([api('usage_cost',{month,by}),api('usage_cost_settings')]);
+    const who=typeof portalWho==='function'?await portalWho():null;
+    const bf=$('usage-cost-backfill');
+    if(bf)bf.hidden=!(typeof portalMay!=='function'||portalMay('usage_backfill_request',who));
+    const month=$('usage-cost-month').value||'',by=$('usage-cost-by').value||'project',ps=$('usage-cost-person');
+    const view=()=>api('usage_cost',{month,by,person:ps.value});
+    const [r,s]=await Promise.all([view().catch(e=>{if(!ps.value)throw e;ps.value='';return view()}),api('usage_cost_settings')]);   // a person removed since: everyone
     usageCostLast=r;
+    usageCostOptions(ps,[['','Everyone'],...(r.people||[]).map(p=>[p.id,p.name])],false);ps.value=r.person||'';ps.hidden=r.mode!=='multi';
     usageCostOptions($('usage-cost-month'),r.months.map(m=>[m,new Date(m+'-15T12:00:00Z').toLocaleDateString(undefined,{month:'long',year:'numeric'})]),false);$('usage-cost-month').value=r.month;
     usageCostOptions($('usage-cost-by'),r.groups.map(g=>[g,USAGE_COST_GROUPS[g]]),false);$('usage-cost-by').value=r.by;
     for(const id of ['usage-budget-scope','usage-quota-scope'])usageCostOptions($(id),(id==='usage-budget-scope'?s.budget_scopes:s.quota_scopes).map(x=>[x,(id==='usage-budget-scope'?USAGE_COST_SCOPES:USAGE_COST_QSCOPES)[x]]),true);
@@ -215,15 +239,17 @@ async function usageCostRefresh(){
       const sc=$(scope).value;$(target).closest('label').hidden=!['project','key','person'].includes(sc);if(text)$(text).closest('label').hidden=sc!=='agent';
     }
     const t=r.totals,label=$('usage-cost-month').selectedOptions[0]?.textContent||r.month;
-    $('usage-cost-summary').textContent=t.reports?`${label}: ${usageCostMoney(t.cost)} for ${usageCostTokens(t.tokens)} tokens in ${t.reports} ${t.reports===1?'report':'reports'}.`
+    const one=r.person?(ps.selectedOptions[0]?.textContent||'One person')+', ':'';
+    $('usage-cost-summary').textContent=t.reports?`${one}${label}: ${usageCostMoney(t.cost)} for ${usageCostTokens(t.tokens)} tokens in ${t.reports} ${t.reports===1?'report':'reports'}.`
       +(r.unpriced.length?` Not priced (no price for the model): ${r.unpriced.map(u=>`${u.model}, ${usageCostTokens(u.tokens)} tokens`).join('; ')}.`:''):'';
     const list=$('usage-cost-list');list.replaceChildren();
     for(const x of r.rows)list.append(usageCostRow(x,r.days,r.by));
-    if(!r.rows.length)list.append(emptyState('ill-inbox','No tokens reported this month.','Computers with AI Hub client 1.24.0 or later report what Claude Code and Codex use after each turn; other agents can call report_usage.',true));
+    if(!r.rows.length&&r.person)list.append(emptyState('ill-inbox','No tokens reported for this person this month.','Pick Everyone to see the whole hub.',true));
+    else if(!r.rows.length)list.append(emptyState('ill-inbox','No tokens reported this month.','Computers with AI Hub client 1.24.0 or later report what Claude Code and Codex use after each turn; other agents can call report_usage.',true));
     else fold(list,{keep:6,noun:USAGE_COST_GROUPS[r.by].replace('By ','')+'s',key:'usage-cost'});
     const bl=$('usage-cost-budgets');bl.replaceChildren(...r.budgets.items.map(usageCostBudgetRow));
     if(!r.budgets.items.length)bl.append(el('p','No budgets yet. A budget alerts when spending reaches its warning share and again when it is used up.','muted small-note'));
-    if(!r.budgets.current&&r.budgets.items.length)bl.prepend(el('p','Budgets show this month\'s spending, whichever month the list above shows.','muted small-note'));
+    if(!r.budgets.current&&r.budgets.items.length)bl.prepend(el('p','Budgets show this month\'s spending, whichever month the usage report shows.','muted small-note'));
     const ql=$('usage-cost-quotas');ql.replaceChildren(...r.quotas.map(usageCostQuotaRow));
     if(!r.quotas.length)ql.append(el('p','No storage quotas yet.','muted small-note'));
     usageCostPrices(s.prices);

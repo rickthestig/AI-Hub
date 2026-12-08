@@ -113,7 +113,7 @@ class SearchContextTests(unittest.TestCase):
   hit=lambda *a,**k:[(h['project'],h['revision']) for h in store.search_context(*a,**k)]
   self.assertEqual(sorted(hit(f'alpha beta {t}')),sorted([(p,1),(q,1)])); self.assertEqual(sorted(hit(f'BETA   ALPHA {t.upper()}')),sorted([(p,1),(q,1)]))
   self.assertEqual(hit(f'alpha {t}',project_id=p),[(p,2),(p,1)]); self.assertEqual(hit(f'alpha gamma {t}'),[])
-  self.assertEqual(hit('café münster'),[(p,3)]); self.assertEqual(hit('CAFÉ'),[(p,3)]); self.assertEqual(hit('cafe'),[])  # accents are significant
+  self.assertEqual(hit('café münster'),[(p,3)]); self.assertEqual(hit('CAFÉ'),[(p,3)]); self.assertEqual(hit('cafe',project_id=p),[])  # accents are significant (in this project: hex in other tests' saves can hold 'cafe')
   self.assertEqual(hit(f'espresso {t}'),[(p,3)])  # the prompt is searched too
   self.assertEqual((hit(''),hit('   '),hit(None)),([],[],[]))
  def test_project_filter_and_limit(self):

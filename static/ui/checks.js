@@ -2,7 +2,7 @@
    device tasks, handoffs, agent limits), each with what to do about it; then saves per day over 14 days by computer count.
    Built from the reads the Status page already makes (hub_status, usage_list) plus computers_list and client_latest. */
 (() => {
-const {$, el, button, plural, ago, bytes, cachedRead, onApi, getProjects, savesSince, perDay, barChart, growBars, isOnline, lastSeen} = window.AIHubUI;
+const {$, el, button, plural, ago, bytes, cachedRead, onApi, getProjects, activitySavesSince, perDay, barChart, growBars, isOnline, lastSeen} = window.AIHubUI;
 const DAYS = 14;
 let box, list, chartBox, status = null, usage = [], seq = 0;
 
@@ -13,6 +13,8 @@ function older(mine, latest) {
 }
 const goTo = id => () => { const b = $(id); if (b) b.click(); };
 const scrollTo = id => () => { const n = $(id); if (n) n.scrollIntoView({behavior: 'smooth', block: 'start'}); };
+// 1.74.0: device tasks and handoffs open in a pop-up from the Status figures (static/js/settings-page.js); scroll only on an older page.
+const popTo = (key, id) => () => { if (typeof window.popupOpen === 'function' && document.getElementById('popup-' + key)) window.popupOpen(key); else scrollTo(id)(); };
 
 function row(kind, title, detail, action) {
   const r = el('li', 'check check-' + kind);
@@ -58,9 +60,9 @@ function checks(s, pcs, latest) {
       else out.push(['ok', pinned.length ? `Every client is on ${latest} or pinned` : `Every client is on ${latest}`, kept]);
     }
   }
-  if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} failed in the last 7 days`, 'The failed rows are marked in Recent device tasks.', ['Show', scrollTo('task-list')]]);
-  if (s.tasks_pending) out.push(['warn', `${plural(s.tasks_pending, 'device task')} waiting for a computer`, '', ['Show', scrollTo('task-list')]]);
-  if (s.handoffs_pending) out.push(['warn', `${plural(s.handoffs_pending, 'handoff')} not picked up yet`, 'The receiving computer picks it up when it next checks in.', ['Show', scrollTo('status-handoffs')]]);
+  if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} failed in the last 7 days`, 'The failed rows are marked in Recent device tasks.', ['Show', popTo('tasks', 'task-list')]]);
+  if (s.tasks_pending) out.push(['warn', `${plural(s.tasks_pending, 'device task')} waiting for a computer`, '', ['Show', popTo('tasks', 'task-list')]]);
+  if (s.handoffs_pending) out.push(['warn', `${plural(s.handoffs_pending, 'handoff')} not picked up yet`, 'The receiving computer picks it up when it next checks in.', ['Show', popTo('handoffs', 'status-handoffs')]]);
   for (const u of usage) {
     if (u.resets && u.resets > now) out.push(['warn', `${u.agent} on ${u.label} hit its usage limit`, `Expected to reset ${new Date(u.resets * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}`]);
   }
@@ -72,7 +74,7 @@ function checks(s, pcs, latest) {
 
 async function drawChart() {
   const mine = seq;
-  const list = await savesSince(Date.now() / 1000 - DAYS * 86400, getProjects()).catch(() => []);
+  const list = await activitySavesSince(Date.now() / 1000 - DAYS * 86400, getProjects()).catch(() => []);
   if (mine !== seq) return;
   const counts = perDay(list, DAYS), total = counts.reduce((a, b) => a + b, 0);
   const days = [];

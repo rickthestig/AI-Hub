@@ -5,6 +5,20 @@ from pathlib import Path
 DATA = Path(os.environ.get('AI_DATA', '/data'))
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'hub.sqlite3'
+# Storage: SQLite in DATA (the default, nothing to set up) or PostgreSQL when AI_DB_URL is set (postgres://user:password@host:5432/db;
+# AI_DB_URL_FILE names a file holding it instead, such as a Docker secret). AI_DB_POOL caps the hub's open database connections.
+# AI_FAILOVER=1 runs this hub as one of an active and standby pair sharing that database: one serves, the other waits and takes over
+# when the first stops renewing its lease (AI_FAILOVER_LEASE seconds, default 15). AI_NODE_NAME names this instance (default: host name).
+# Setup and the move from SQLite: docs/postgres-and-standby.md.
+def _db_url():
+ path = os.environ.get('AI_DB_URL_FILE', '').strip()
+ if path: return Path(path).read_text(encoding='utf-8').strip()
+ return os.environ.get('AI_DB_URL', '').strip()
+DB_URL = _db_url()
+DB_POOL = max(4, int(os.environ.get('AI_DB_POOL', 40)))
+FAILOVER = bool(DB_URL) and os.environ.get('AI_FAILOVER', '') == '1'
+FAILOVER_LEASE = max(5.0, float(os.environ.get('AI_FAILOVER_LEASE', 15)))
+NODE_NAME = (os.environ.get('AI_NODE_NAME', '') or __import__('socket').gethostname())[:64]
 # Limits are policy, not plumbing: the defaults match the documented 20 MiB per file / 50 MiB of new content per checkpoint.
 MAX_FILE = int(os.environ.get('AI_MAX_FILE_BYTES', 20 * 1024 * 1024))
 MAX_CHECKPOINT = int(os.environ.get('AI_MAX_CHECKPOINT_BYTES', 50 * 1024 * 1024))

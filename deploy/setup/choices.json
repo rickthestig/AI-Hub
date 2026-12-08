@@ -1,0 +1,8 @@
+[
+  {"key": "host", "title": "This computer only, no Docker",
+   "text": "Runs the hub as a Python program here. Simplest. Only this computer can reach it (127.0.0.1)."},
+  {"key": "local", "title": "Docker, this computer only",
+   "text": "Runs the hub in Docker behind a local gateway on this computer. Needs Docker. Not reachable from the network."},
+  {"key": "domain", "title": "Docker with your own domain",
+   "text": "Runs the hub in Docker with its own HTTPS gateway (automatic certificates). Needs Docker, a domain or dynamic-DNS name, and router port forwards 80/443."}
+]

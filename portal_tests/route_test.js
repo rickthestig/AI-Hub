@@ -14,7 +14,7 @@ els['status-tab']={hidden:false};
 var currentView='projects',current=null,detailPane='overview';
 function bar(keys){const t={current:keys[0],buttons:keys.map(k=>({dataset:{tab:k},hidden:false})),select(k){t.current=k;calls.push('tab '+k)}};tabBars.push(t);return t}
 var tabBars=[];
-var SETTINGS_TABS=[['general','General'],['security','Security'],['people','People']];
+var SETTINGS_TABS=[['general','General'],['security','Security'],['approvals','Approvals'],['people','People']];
 var settingsTabs=bar(SETTINGS_TABS.map(x=>x[0]));
 var viewTabSets={connections:bar(['computers','add','apps','tasks']),skills:bar(['library','add','sharing'])};
 function view(name){currentView=name;calls.push('view '+name)}
@@ -56,6 +56,12 @@ async function main(){
   // A link inside the page (the skip link's #main) opens nothing and the address goes back to the place.
   g("viewTabSets.connections.current='computers';connections();calls.length=0;location.hash='#main'");await g("listeners.hashchange()");await new Promise(r=>setTimeout(r,0));
   same(g('calls.filter(c=>!c.startsWith("url"))'),[],'#main opens nothing');same(g('location.hash'),'#connections','#main is put back');
+  // Push notification deep-link (#approvals): opens Settings, Approvals and normalizes to #settings/approvals.
+  g("view('projects');settingsTabs.current='general';calls.length=0");await g("routeRun('#approvals')");
+  same(g('calls.filter(c=>!c.startsWith("url"))'),['view settings','tab general','tab approvals'],'#approvals opens Settings, Approvals');
+  same(g('location.hash'),'#settings/approvals','#approvals normalizes to #settings/approvals');
+  g("view('projects');settingsTabs.current='general';calls.length=0;location.hash='#approvals'");await g("listeners.hashchange()");await new Promise(r=>setTimeout(r,0));
+  same(g('currentView'),'settings','hashchange #approvals opens settings');same(g('settingsTabs.current'),'approvals','hashchange #approvals selects approvals');
   // A section the admin cannot use, and a project that is gone: Projects, with the reason.
   g("els['status-tab'].hidden=true;view('projects');calls.length=0");await g("routeRun('#status')");
   same(g('currentView'),'projects','a hidden section is not opened');

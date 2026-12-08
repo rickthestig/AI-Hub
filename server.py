@@ -4,43 +4,48 @@ The pieces live in hubweb/ (map: hubweb/__init__.py) and the storage in hubstore
 The hub's public address and starting name come from hubstore/identity.py (PUBLIC_ORIGIN, AI_HUB_NAME); release/build_package.py rewrites the
 'ai-hub:8790' host in the MCP allowlist below by exact text: keep it as it is.
 """
-import contextlib, json, os, secrets, shutil, sqlite3, time
+import contextlib, gzip, hashlib, json, os, re, secrets, shutil, sqlite3, threading, time
 import urllib.parse
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import JSONResponse, FileResponse, Response
 from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
+from hubstore import ha   # 1.67.0: with a standby (AI_FAILOVER=1, docs/postgres-and-standby.md) wait here, before the database is touched
+ha.start()                # or the port is open, until this instance is the active hub; without one this returns at once
 import store
-from hubweb import audit_web, break_glass_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_web, sso_web
+from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_web, sso_web, tracker_web
+from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
 from hubweb.archive import project_zip
 from hubweb.bodies import BodyTooLarge, budget_from_env, busy_bodies, read_body, too_large
 from hubweb.clients import _latest, _noticed, _version, client_version  # noqa: F401  (_version: used by the tests)
 __all__=['app','OPS','VERSION','WEB_TOKEN','MAX_BODY','client_version','_version']  # what other code and the tests use
-from hubweb.maintenance import _alert_send, _audit, _maintenance, _routines
+from hubweb.maintenance import _alert_send, _audit, _board, _git, _integrations, _maintenance, _routines, _trackers
 from hubweb.operations import ADMIN, DEVICE, OPS, UNAUDITED
 from hubweb.sso_ops import PERSON, PERSON_STEPUP
 from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.58.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.85.1'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
 # Largest request body accepted: a full checkpoint (base64 inflates 50 MiB by a third) plus metadata. Keep nginx client_max_body_size at or above this.
 MAX_BODY=int(os.environ.get('AI_MAX_BODY_BYTES',72*1024*1024))
 BODIES=budget_from_env(os.environ)   # how many bytes of large bodies are held in memory at once (hubweb/bodies.py; the container has 512 MiB)
-mcp=FastMCP(store.DEFAULT_NAME,instructions=mcp_tools.INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urllib.parse.urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','hub:8790'],allowed_origins=[ORIGIN]))
+mcp=FastMCP(store.DEFAULT_NAME,instructions=mcp_tools.INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urllib.parse.urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','ai-hub:8790'],allowed_origins=[ORIGIN]))
 mcp_tools.register(mcp)
 
-def hub_status():
+def hub_status(include_storage: bool=True):
  """State of the hub: version, database size, free disk space, counts, device and task activity, warnings."""
- out=dict(version=VERSION,client=client_version(),**store.hub_status())
+ if not isinstance(include_storage,bool): raise ValueError('include_storage must be true or false')
+ out=dict(version=VERSION,client=client_version(),**store.hub_status(include_storage=include_storage))
  if first_run.is_open(): out['warnings']=list(out.get('warnings',[]))+[f'First-run setup is open: create your sign-in at {oauth_store.ISSUER}/oauth/setup.']
  elif not portal_login.required(): out['warnings']=list(out.get('warnings',[]))+['Portal sign-in is off: the portal is protected only by the proxy login. Turn it on under Connect devices.']
  return out
@@ -49,9 +54,9 @@ OPS['hub_status']=hub_status
 SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
 def _rpc_args(op,args,device):
  """The arguments a call really runs with: the hub, not the caller, names the acting device and the writer."""
- if op in DEVICE or op in PERSON: args=dict(args,device_id=device)   # PERSON: a person's own page (team sign-in, hubweb/sso_ops.py)
+ if op in DEVICE or op in PERSON or op in ('blob_parts','project_activity_summary'): args=dict(args,device_id=device)   # PERSON: a person's own page (team sign-in, hubweb/sso_ops.py); blob_parts/project_activity_summary: scoped to caller's key
  if op=='task_create': args=dict(args,created_by=device or 'web')
- if op in ('checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author) is the authenticated key, whatever the caller sent
+ if op in ('checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break','search_files','search_context','tasks_list','handoffs_list','git_propose','git_link_status'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author, or scoped reader) is the authenticated key, whatever the caller sent
  if op in ('memory_save','memory_delete'): args=dict(args,author=device or 'web')   # 1.52.0: a delete too, for the memory review rule
  if op in ('project_state_configure','project_notes_merge'): args=dict(args,by=device or 'web')
  return args
@@ -75,11 +80,14 @@ def _rpc_call(op,args,device,admin,choices,call=None,actor=None,by=''):
 def _rpc_run(op,args,device,admin,choices,actor=None,by=''):
  if actor and op in ADMIN: store.admin_preflight(actor,op,args)   # a narrower hub admin never acts on an admin or the hub account's keys
  store.authorize(device,op,args)  # protected projects and restricted keys; the portal is not limited
- if admin and op in ('login_passkey_remove','login_totp_remove'): portal_login.revoke_all()   # a removed factor must not leave sessions behind
  result=store.scoped(device,op,choices[op](**args))
+ if admin and op in ('login_passkey_remove','login_totp_remove','login_password_set'): portal_login.revoke_all()   # a changed or removed factor must not leave sessions behind
  if admin and op in ADMIN and op not in UNAUDITED:
-  target=args.get('project_id') or args.get('id') or args.get('name') or args.get('device_id')
-  store.audit_record(op,target or (result.get('id','') if isinstance(result,dict) else ''),by or 'web')
+  if op=='removal_guard_set_many' and isinstance(result,dict):   # 1.75.0: one line for each project it changed, as removal_guard_set would
+   for pid in result.get('changed',()): store.audit_record(op,pid,by or 'web')
+  else:
+   target=args.get('project_id') or args.get('id') or args.get('name') or args.get('device_id')
+   store.audit_record(op,target or (result.get('id','') if isinstance(result,dict) else ''),by or 'web')
  if op=='handoff_report' and args.get('state') in ('opened','done','failed'):
   _alert_send(f"Handoff {args['handoff_id']} {args['state']}")
  if op=='prompt_handoff_reply': _alert_send(f"Prompt handoff {args['handoff_id']} {'failed' if args.get('failed') else 'answered'}")
@@ -122,7 +130,7 @@ async def rpc(request):
   if admin and op in store.ADMIN_ACTOR_OPS: args=dict(args,_actor=actor)   # which admin decides (None: the hub's own account)
   if op=='portal_whoami' and admin: args=dict(args,_break_glass=bool(request.scope.get('break_glass')))
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
-  return JSONResponse(await run_in_threadpool(_rpc_call,op,_rpc_args(op,args,device),device,admin,choices,audit_web.of(request.scope),actor,by))
+  return JSONResponse(await run_in_threadpool(_rpc_call,op,_rpc_args(op,args,device),device,admin,choices,audit_web.of(request.scope),actor,by),headers={'Cache-Control':'no-store'})
  except store.RateLimited as e: return JSONResponse({'error':str(e)},status_code=429,headers={'Retry-After':str(e.retry_after)})   # the AI Hub client retries a 429
  except store.Forbidden as e: return JSONResponse({'error':str(e)},status_code=403)
  except (ValueError,TypeError,KeyError,AttributeError) as e: return JSONResponse({'error':str(e),**({'details':e.details} if getattr(e,'details',None) else {})},status_code=409 if str(e).startswith(('Conflict:','Locked:')) else 400)   # details: a merge's conflicts or the locks in the way (hubstore/save_hooks.Refused)
@@ -132,14 +140,135 @@ async def rpc(request):
  except sqlite3.OperationalError: return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
 
 async def plugin(request): return FileResponse('client/opencode-plugin.js')
-# The portal's pages and scripts carry no version in their names, so a browser must ask again each time (no-cache: it revalidates,
-# and an unchanged file costs a 304) or it keeps running the old portal after a deploy. Proxies in front may add stricter rules.
+# Unversioned portal pages and scripts revalidate (no-cache + ETag -> 304) so a deploy shows at once; versioned (?v=<hash>) static assets
+# and in-memory JS/CSS bundles use immutable long-lived caching. Proxies in front keep no-store on HTML and /api/*.
 REVALIDATE={'Cache-Control':'no-cache'}
-async def home(request): return FileResponse('static/index.html',headers=REVALIDATE)
-async def me_page(request): return FileResponse('static/me.html',headers=REVALIDATE)   # a person's own page (team sign-in, 1.44.0)
+IMMUTABLE={'Cache-Control':'public, max-age=31536000, immutable'}
+PORTAL_CSP="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+PORTAL_HEADERS={**REVALIDATE,'Content-Security-Policy':PORTAL_CSP,'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}
+
+_ROOT=Path(__file__).resolve().parent
+_STATIC=_ROOT/'static'
+STYLE_BUNDLE_FILES=('style.css','palettes.css','settings-menu.css')
+CORE_WAVE2_3_FILES=('js/locks.js','js/scratchpad.js','js/people.js','js/state.js','js/task-inbox.js','js/routines.js','js/offsite.js','js/sso.js','js/admins.js','js/groups.js','js/scim.js')
+UI_CSS_BUNDLE_FILES=('ui/ui.css','ui/extras.css')
+UI_JS_BUNDLE_FILES=tuple('ui/'+n+'.js' for n in ('core','spark-cards','file-map','change-bars','computer-strip','storage-chart','glance','checks','newest-skills','handoff-target','save-facts','memory-scopes','prune-preview','bursts','command-palette','project-order','skill-groups','client-versions','start'))
+_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-memories.js')
+_DEFER_SCRIPT_RE=re.compile(r'<script src="static/([^"]+)" defer></script>')
+_ASSET_LOCK=threading.Lock()
+_ASSET_STATE=None
+_ASSET_CHECK_AT=0.0
+
+def invalidate_asset_cache():
+ """Drop cached static bundles and versioned HTML so the next request rebuilds from disk."""
+ global _ASSET_STATE,_ASSET_CHECK_AT
+ with _ASSET_LOCK:
+  _ASSET_STATE=None; _ASSET_CHECK_AT=0.0
+
+def _core_js_files(index_text):
+ wave1=[m for m in _DEFER_SCRIPT_RE.findall(index_text) if m!='js/look.js']
+ out=[]
+ for rel in wave1:
+  if rel=='app.js':
+   for extra in CORE_WAVE2_3_FILES:
+    if extra not in out and (_STATIC/extra).is_file(): out.append(extra)
+  if rel not in out: out.append(rel)
+ for extra in CORE_WAVE2_3_FILES:
+  if extra not in out and (_STATIC/extra).is_file(): out.append(extra)
+ return tuple(out)
+
+def _files_sig(rels):
+ sig=[]
+ for rel in rels:
+  try:
+   st=(_STATIC/rel).stat()
+   sig.append((rel,st.st_mtime_ns,st.st_size))
+  except OSError:
+   sig.append((rel,0,0))
+ return tuple(sig)
+
+def _build_assets():
+ index_text=(_STATIC/'index.html').read_text(encoding='utf-8')
+ me_text=(_STATIC/'me.html').read_text(encoding='utf-8')
+ core_files=_core_js_files(index_text)
+ tracked=tuple(dict.fromkeys((*STYLE_BUNDLE_FILES,*core_files,*UI_CSS_BUNDLE_FILES,*UI_JS_BUNDLE_FILES,*_EXTRA_HASH_FILES)))
+ h=hashlib.sha256()
+ contents={}
+ for rel in tracked:
+  p=_STATIC/rel
+  raw=p.read_bytes() if p.is_file() else b''
+  contents[rel]=raw
+  h.update(rel.encode('utf-8')); h.update(b'\0'); h.update(raw); h.update(b'\0')
+ asset_hash=h.hexdigest()[:12]
+
+ def _concat_css(files):
+  parts=[f'/* === {rel} === */\n'+contents[rel].decode('utf-8') for rel in files if contents.get(rel)]
+  raw='\n'.join(parts).encode('utf-8')
+  return raw,gzip.compress(raw,compresslevel=6),'text/css; charset=utf-8',f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+
+ def _concat_js(files,preamble=''):
+  parts=[preamble] if preamble else []
+  for rel in files:
+   if contents.get(rel): parts.append(f'// === {rel} ===\n'+contents[rel].decode('utf-8')+'\n;')
+  raw='\n'.join(parts).encode('utf-8')
+  return raw,gzip.compress(raw,compresslevel=6),'application/javascript; charset=utf-8',f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+
+ bundles={
+  'bundle-style.css':_concat_css(STYLE_BUNDLE_FILES),
+  'bundle-core.js':_concat_js(core_files,f'window.__AIHUB_ASSET_V="{asset_hash}";window.__AIHUB_BUNDLED=1;'),
+  'bundle-ui.css':_concat_css(UI_CSS_BUNDLE_FILES),
+  'bundle-ui.js':_concat_js(UI_JS_BUNDLE_FILES),
+ }
+
+ def _rewrite_index(html_text):
+  style_tags=''.join(f'<link rel="stylesheet" href="static/{f}">' for f in STYLE_BUNDLE_FILES)
+  out=html_text.replace(style_tags,f'<link rel="stylesheet" href="static/bundle-style.css?v={asset_hash}">',1)
+  out=out.replace('<script src="static/js/theme-boot.js"></script>',f'<script src="static/js/theme-boot.js?v={asset_hash}"></script>',1)
+  injected=[False]
+  def _sub_defer(match):
+   rel=match.group(1)
+   if rel=='js/look.js': return f'<script src="static/js/look.js?v={asset_hash}" defer></script>'
+   if not injected[0]:
+    injected[0]=True
+    return f'<script src="static/bundle-core.js?v={asset_hash}" defer></script>'
+   return ''
+  out=_DEFER_SCRIPT_RE.sub(_sub_defer,out)
+  return out.encode('utf-8')
+
+ index_bundled=_rewrite_index(index_text)
+ classic_bundled=_rewrite_index(portal_look.classic_page(index_text))
+ me_bundled=re.sub(r'(src|href)="static/([^"#?]+)"',rf'\1="static/\2?v={asset_hash}"',me_text).encode('utf-8')
+ return dict(hash=asset_hash,sig=_files_sig(tracked),tracked=tracked,bundles=bundles,index_html=index_bundled,classic_html=classic_bundled,me_html=me_bundled)
+
+def _asset_state():
+ global _ASSET_STATE,_ASSET_CHECK_AT
+ now=time.monotonic()
+ st=_ASSET_STATE
+ if st is not None and now-_ASSET_CHECK_AT<1.0: return st
+ with _ASSET_LOCK:
+  st=_ASSET_STATE
+  if st is not None and now-_ASSET_CHECK_AT<1.0: return st
+  if st is not None and _files_sig(st['tracked'])==st['sig']:
+   _ASSET_CHECK_AT=now
+   return st
+  _ASSET_STATE=_build_assets()
+  _ASSET_CHECK_AT=now
+  return _ASSET_STATE
+
+def asset_hash():
+ """Current content hash for versioned static assets and in-memory JS/CSS bundles."""
+ return _asset_state()['hash']
+
+def _wants_html(request): return 'text/html' in request.headers.get('accept','').lower()
+async def home(request):
+ if _wants_html(request): return Response(_asset_state()['index_html'],media_type='text/html; charset=utf-8',headers={**PORTAL_HEADERS,'Vary':'Accept'})
+ return FileResponse('static/index.html',headers={**PORTAL_HEADERS,'Vary':'Accept'})
+async def me_page(request):
+ if _wants_html(request): return Response(_asset_state()['me_html'],media_type='text/html; charset=utf-8',headers={**PORTAL_HEADERS,'Vary':'Accept'})
+ return FileResponse('static/me.html',headers={**PORTAL_HEADERS,'Vary':'Accept'})   # a person's own page (team sign-in, 1.44.0)
 async def service_worker(request):
  """The portal's service worker (alerts and the installable app): served from the portal's own folder so it may act for every portal page."""
- return FileResponse('static/sw.js',media_type='application/javascript',headers=REVALIDATE)
+ return FileResponse('static/sw.js',media_type='application/javascript',headers={**REVALIDATE,'X-Content-Type-Options':'nosniff'})
 async def app_manifest(request):
  """The installable app's manifest (Install app, Add to Home Screen): the hub's own name (Settings, then Name and links), so a renamed hub installs
  under its name. Its addresses are relative to the portal, so it works under any path. With the owner's own icon (1.50.0) it lists only the
@@ -148,7 +277,7 @@ async def app_manifest(request):
  icons=[dict(src='app-icon/'+f+(f'?v={brand["version"]}' if brand['icon'] else ''),sizes=f'{s}x{s}',type='image/png',purpose='maskable' if m else 'any')
         for f,(s,m) in ICONS.items() if not (m and brand['icon'])]
  return JSONResponse(dict(name=name,short_name=name,description='Projects, handoffs, agents and alerts.',start_url='./',scope='./',display='standalone',
-  background_color='#0f2a1c',theme_color='#1e7a4c',icons=icons),media_type='application/manifest+json',headers=REVALIDATE)
+  background_color='#0f2a1c',theme_color='#1e7a4c',icons=icons),media_type='application/manifest+json',headers={**REVALIDATE,'X-Content-Type-Options':'nosniff'})
 async def app_icon_png(request):
  """One of the installable app's icons: the owner's own when they set one (1.50.0), else the hub's, drawn the first time it is asked for
  (hubweb/app_icons.py)."""
@@ -156,21 +285,66 @@ async def app_icon_png(request):
  if name not in ICONS: return JSONResponse({'error':'No such icon'},status_code=404)
  own=await run_in_threadpool(own_asset,name)
  if own: return Response(own[0],media_type=own[1],headers={**REVALIDATE,'ETag':f'"{own[2]}"','X-Content-Type-Options':'nosniff'})
- return Response(await run_in_threadpool(app_icon,name),media_type='image/png',headers=REVALIDATE)
+ return Response(await run_in_threadpool(app_icon,name),media_type='image/png',headers={**REVALIDATE,'X-Content-Type-Options':'nosniff'})
 _CLASSIC=[None,b'']   # (mtime of static/index.html, the classic page made from it)
 async def classic(request):
  """The classic view: the main page without the look layers (hubweb/portal_look.classic_page), made again whenever static/index.html changes."""
+ if _wants_html(request): return Response(_asset_state()['classic_html'],media_type='text/html; charset=utf-8',headers={**PORTAL_HEADERS,'Vary':'Accept'})
  at=os.stat('static/index.html').st_mtime_ns
  if _CLASSIC[0]!=at:
   with open('static/index.html',encoding='utf-8') as f: _CLASSIC[1]=portal_look.classic_page(f.read()).encode('utf-8')
   _CLASSIC[0]=at
- return Response(_CLASSIC[1],media_type='text/html; charset=utf-8',headers=REVALIDATE)
+ return Response(_CLASSIC[1],media_type='text/html; charset=utf-8',headers={**PORTAL_HEADERS,'Vary':'Accept'})
 class Revalidated(StaticFiles):
- """StaticFiles whose answers (200 or 304) tell the browser to check with the hub before reusing a cached copy."""
+ """StaticFiles with immutable long-lived caching when `?v=` matches the boot asset hash (and in-memory JS/CSS bundles on /static),
+ falling back to `no-cache` + ETag revalidation otherwise."""
+ def __init__(self,*a,bundles: bool=False,**kw):
+  super().__init__(*a,**kw)
+  self._bundles=bundles
  async def get_response(self,path,scope):
+  state=_asset_state() if self._bundles else None
+  q=urllib.parse.parse_qs(scope.get('query_string',b'').decode('ascii','replace'))
+  v=q.get('v',[''])[0]
+  immutable=bool(state and v and v==state['hash'])
+  cache_ctl=IMMUTABLE['Cache-Control'] if immutable else REVALIDATE['Cache-Control']
+  if self._bundles and path in state['bundles']:
+   raw,gz,media_type,etag=state['bundles'][path]
+   req_hdrs=dict(scope.get('headers') or ())
+   inm=req_hdrs.get(b'if-none-match',b'').decode('latin-1')
+   base_hdrs={'Cache-Control':cache_ctl,'ETag':etag,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Vary':'Accept-Encoding'}
+   if inm and (inm==etag or etag in [x.strip() for x in inm.split(',')]):
+    return Response(status_code=304,headers=base_hdrs)
+   use_gz='gzip' in req_hdrs.get(b'accept-encoding',b'').decode('latin-1').lower()
+   body=gz if use_gz else raw
+   if use_gz: base_hdrs['Content-Encoding']='gzip'
+   if scope.get('method')=='HEAD':
+    base_hdrs['Content-Length']=str(len(body))
+    return Response(b'',media_type=media_type,headers=base_hdrs)
+   return Response(body,media_type=media_type,headers=base_hdrs)
   response=await super().get_response(path,scope)
-  response.headers.setdefault('cache-control',REVALIDATE['Cache-Control'])
+  if response.status_code in (200,304): response.headers['cache-control']=cache_ctl
+  else: response.headers.setdefault('cache-control',REVALIDATE['Cache-Control'])
+  response.headers.setdefault('x-content-type-options','nosniff')
+  response.headers.setdefault('referrer-policy','no-referrer')
+  if path.lower().endswith('.html'):
+   response.headers.setdefault('content-security-policy',PORTAL_CSP)
+   response.headers.setdefault('x-frame-options','DENY')
   return response
+class ClientFiles(Revalidated):
+ """/client/: the portal's download links (Download aihub.py, SETUP.md). The files that name the default hub address name this hub's own instead
+ (device_bundle.pointed_here, hub 1.85.0), as a device ZIP and `aihub.py update` do."""
+ async def get_response(self,path,scope):
+  import device_bundle, mimetypes
+  if path not in device_bundle.POINTED or scope.get('method') not in ('GET','HEAD'): return await super().get_response(path,scope)
+  try: data=await run_in_threadpool(lambda: device_bundle.pointed_here((Path(self.directory)/path).read_bytes()))
+  except OSError: return await super().get_response(path,scope)
+  etag='"'+hashlib.sha256(data).hexdigest()[:32]+'"'
+  hdrs={'Cache-Control':REVALIDATE['Cache-Control'],'ETag':etag,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
+  inm=dict(scope.get('headers') or ()).get(b'if-none-match',b'').decode('latin-1')
+  if inm and etag in [x.strip() for x in inm.split(',')]: return Response(status_code=304,headers=hdrs)
+  media=mimetypes.guess_type(path)[0] or 'text/plain'
+  if scope.get('method')=='HEAD': return Response(b'',media_type=media,headers={**hdrs,'Content-Length':str(len(data))})
+  return Response(data,media_type=media,headers=hdrs)
 async def health(request):
  """Unauthenticated liveness probe. The plain form answers exactly {"ok": true} while the database responds (deploy checks compare that body) and 503 otherwise.
  ?full=1 adds the version, uptime and a low-disk flag; nothing here names projects, devices or paths. Details need a key: the hub_status operation."""
@@ -192,10 +366,27 @@ async def lifespan(app):
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_maintenance,args=(stop,),daemon=True,name='aihub-maintenance').start()
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_routines,args=(stop,),daemon=True,name='aihub-routines').start()   # the owner's scheduled routines
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_audit,args=(stop,),daemon=True,name='aihub-audit').start()   # audit trail: forwarding, retention (hubweb/audit_web.py)
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_integrations,args=(stop,),daemon=True,name='aihub-integrations').start()   # 1.59.0: event webhooks and the daily digest
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_git,args=(stop,),daemon=True,name='aihub-git').start()   # 1.60.0: the two-way Git links
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_board,args=(stop,),daemon=True,name='aihub-board').start()   # 1.61.0: the agent board
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_trackers,args=(stop,),daemon=True,name='aihub-trackers').start()   # 1.66.0: the issue tracker links
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,Mount('/static',Revalidated(directory='static')),Mount('/client',Revalidated(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+
+_NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/')
+class _SelectiveGZip:
+ """Apply GZipMiddleware(minimum_size=500) to text/JS/CSS/HTML/JSON routes while leaving binary blobs, ZIPs, offsite copies, icons, SSE (/mcp), and Range responses untouched."""
+ def __init__(self,app):
+  self.raw=app
+  self.gzip=GZipMiddleware(app,minimum_size=500,compresslevel=6)
+ async def __call__(self,scope,receive,send):
+  if scope['type']!='http': return await self.raw(scope,receive,send)
+  path=scope['path']
+  if path=='/mcp' or path.startswith(_NO_GZIP_PREFIXES) or any(k==b'range' for k,_ in scope.get('headers') or ()):
+   return await self.raw(scope,receive,send)
+  return await self.gzip(scope,receive,send)
 
 PORTAL_PAGES=('/','/classic','/sw.js')   # the portal's own pages, for a hub admin's browser (1.45.0)
 DOWNLOADS=('/api/blob/','/api/project/','/client/')   # a file, a project ZIP, the client: the portal's downloads, for a co-owner too
@@ -214,17 +405,35 @@ class Guard:
    await self.app(scope,receive,sent)
    if call.op: await run_in_threadpool(audit_web.finish,call,path)
    return
+  if chat_web.is_chat(path):   # 1.59.0: Slack's and Teams' requests, each proven by its app's own signature (hubstore/chat_actions.py), never by the portal's token, a session or a key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good signature lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
   if scim_web.is_scim(path):   # 1.46.0: the identity provider's provisioning (SCIM), protected by its own provisioning token, never by the portal's or a computer's
    scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good token lifts it
    await self.app(scope,receive,sent)
    if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
    return
+  if tracker_web.is_tracker(path):   # 1.66.0: Jira's and Linear's webhooks, each proven by the link's signing secret (hubstore/trackers.py), never by the portal's token, a session or a key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good signature lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
+  if admin_api_web.is_admin_api(path):   # 1.65.0: the admin API and metrics, protected by an admin API key (aia_...), never by the portal's token, a session or a computer's key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good key lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
+  is_static=scope['method'] in ('GET','HEAD') and (path.startswith(('/static/','/app-icon/')) or path in ('/manifest.webmanifest','/sw.js'))
   auth=headers.get(b'authorization',b'').decode('utf-8','replace')
   token=auth[7:] if auth[:7].lower()=='bearer ' else ''   # another scheme (SWAG's Basic) is no key at all
   token_is_web=secrets.compare_digest(token.encode(),WEB_TOKEN.encode())  # bytes: compare_digest rejects non-ASCII text
   web=fresh=by_session=False
-  if token_is_web or not token: web,fresh,by_session=await run_in_threadpool(portal_login.web_auth,headers,token_is_web)
-  glass=by_session and await run_in_threadpool(store.break_glass_session,portal_login.cookie_value(headers))   # 1.45.0: signed in with the break-glass code
+  if token_is_web or not token:
+   cached=portal_login.web_auth_cached(headers,token_is_web)
+   web,fresh,by_session=cached if cached is not None else await run_in_threadpool(portal_login.web_auth,headers,token_is_web)
+  glass=(not is_static) and by_session and await run_in_threadpool(store.break_glass_session,portal_login.cookie_value(headers))   # 1.45.0: signed in with the break-glass code
   if glass: call.key_label='Break-glass account'
   person=await run_in_threadpool(sso_web.person_auth,headers) if not web and (token_is_web or not token) else None   # 1.44.0: a person signed in with team sign-in (behind the proxy, which adds the web token it no longer honours)
   if person and path=='/' and scope['method']=='GET' and not person.get('admin'):   # their page, not the owner's portal (a hub admin's is the portal, 1.45.0)
@@ -232,10 +441,11 @@ class Guard:
   device=None
   target=await run_in_threadpool(first_run.entry) if not web and not token and not person and path in ('/',sso_web.ME) and scope['method']=='GET' else None   # first-run setup, or the sign-in page
   if target:
-   return await HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={target}"><title>Sign in</title><a href="{target}">Sign in</a>',status_code=401,headers={'Cache-Control':'no-store'})(scope,receive,send)
+   # 1.72.0: a small script goes to the sign-in page and keeps the place after the # (an alert's Allow link), which never reaches the hub; without scripts the refresh does
+   return await HTMLResponse(f'<!doctype html><meta charset="utf-8"><noscript><meta http-equiv="refresh" content="0;url={target}"></noscript><title>Sign in</title><a id="sign-in" href="{target}">Sign in</a><script src="{oauth_store.PREFIX}/oauth/assets/keep-place.js"></script>',status_code=401,headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})(scope,receive,send)
   if person:
    device=person['key']
-   if person['refused'] and path=='/api/rpc':   # the stop switch, or the owner paused this person's portal key
+   if person['refused'] and (path=='/api/rpc' or path.startswith(DOWNLOADS)):   # the stop switch, or the owner paused this person's portal key
     call.key=device; await run_in_threadpool(audit_web.request_refused,call,path,person['refused'])
     return await JSONResponse({'error':person['refused']},status_code=403)(scope,receive,send)
   elif not web:
@@ -286,8 +496,11 @@ class Guard:
     return JSONResponse({'error':'Invalid web request origin'},status_code=403)
   if person:   # their own page, its files, and /api/rpc: never the owner's portal, /mcp, blobs or downloads
    if (scope['method'] in ('GET','HEAD') and (path in (sso_web.ME,'/manifest.webmanifest','/sw.js') or path.startswith(('/static/','/app-icon/')))) or (path=='/api/rpc' and scope['method']=='POST'): return None   # /sw.js: their own alerts (1.49.0)
-   # 1.45.0: a hub admin also gets the portal's pages (its calls are checked against their role in rpc); a co-owner also its downloads
-   if person.get('admin') and scope['method'] in ('GET','HEAD') and (path in PORTAL_PAGES or (person['admin']=='owner' and path.startswith(DOWNLOADS))): return None
+   # 1.45.0: a hub admin also gets the portal's pages (its calls are checked against their role in rpc), and downloads of projects/blobs
+   # they may read (checked per key in project_zip and blob_get); a co-owner gets all portal downloads and blob uploads
+   if person.get('admin'):
+    if scope['method'] in ('GET','HEAD') and (path in PORTAL_PAGES or path.startswith(('/api/blob/','/api/project/')) or (person['admin']=='owner' and path.startswith('/client/'))): return None
+    if person['admin']=='owner' and scope['method']=='PUT' and path.startswith('/api/blob/'): return None
    return JSONResponse({'error':'Not available with team sign-in: use your page'},status_code=403)
   if oauth_store.is_connector(device) and path!='/mcp': return JSONResponse({'error':'This key is a connector key and may only use /mcp'},status_code=403)
   if not web and path not in ('/mcp','/api/rpc','/api/client-plugin') and not path.startswith(('/api/blob/','/api/offsite/')):
@@ -304,4 +517,5 @@ def _why(response):
  """The reason a refusal gives (its JSON error), for the audit trail."""
  try: return json.loads(response.body).get('error') or 'Not allowed'
  except (ValueError,AttributeError): return 'Not allowed on this path'
-app=Guard(inner)
+admin_api_web.VERSION[0]=VERSION
+app=http_metrics.Counted(Guard(_SelectiveGZip(inner)))   # 1.65.0: Counted times every answer for the metrics endpoint

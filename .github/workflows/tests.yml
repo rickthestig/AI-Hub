@@ -1,8 +1,9 @@
 name: Tests
 on:
   push:
+    branches-ignore: [main]   # a push to main is tested by build-and-release.yml, which runs these tests before it builds and releases
   pull_request:
-  workflow_call:   # release.yml runs these tests before it publishes an image
+  workflow_call:   # build-and-release.yml and release.yml run these tests before they build an image
 permissions:
   contents: read
 jobs:

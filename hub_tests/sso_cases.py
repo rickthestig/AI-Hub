@@ -51,7 +51,7 @@ class MockIdP:
   """The person signed in at the provider: a code for the hub, whose ID token answers the sign-in the hub started (start: its query)."""
   assert start['client_id']==self.client_id and start['code_challenge_method']=='S256' and 'openid' in start['scope'].split(), start
   now=int(time.time())
-  claims=dict(iss=self.issuer,aud=self.client_id,sub=sub,iat=now,exp=now+300,nonce=start['nonce'])
+  claims=dict(iss=self.issuer,aud=self.client_id,sub=sub,iat=now,exp=now+300,auth_time=now,nonce=start['nonce'])
   if groups is not None: claims['groups']=list(groups)
   if email: claims.update(email=email,email_verified=verified)
   if name: claims['name']=name

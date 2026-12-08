@@ -1,6 +1,7 @@
-"""Scheduled, verified copies of the database."""
+"""Scheduled, verified copies of the database. On PostgreSQL (hub 1.67.0) each copy is the same SQLite file, written from one snapshot of the
+PostgreSQL database by hubstore/pg_copy.py, so every backup tool and restore works the same on both kinds of storage."""
 import os, re, secrets, shutil, sqlite3, time
-from hubstore.db import connect
+from hubstore.db import PG, connect
 from hubstore.formats import file_size
 from hubstore.settings import BACKUP_DIR, BACKUP_HOURS, BACKUP_KEEP, DB
 
@@ -30,15 +31,21 @@ def backup_now():
  now=time.time(); error=''; name=''
  try:
   BACKUP_DIR.mkdir(parents=True,exist_ok=True)
-  size=sum(file_size(f) for f in (DB,DB.with_name(DB.name+'-wal')))
+  if PG:
+   with connect() as c: size=c.execute('SELECT pg_database_size(current_database())').fetchone()[0]
+  else: size=sum(file_size(f) for f in (DB,DB.with_name(DB.name+'-wal')))
   if shutil.disk_usage(BACKUP_DIR).free<2*size: raise OSError('not enough free disk space for a backup')
   tmp=BACKUP_DIR/('.partial-'+secrets.token_hex(4))
   try:
-   src=sqlite3.connect(DB,timeout=30); dst=sqlite3.connect(tmp)
-   try:
-    live=tuple(src.execute('SELECT (SELECT count(*) FROM projects),(SELECT count(*) FROM checkpoints)').fetchone())
-    src.backup(dst); dst.execute('PRAGMA journal_mode=DELETE'); dst.commit()  # one self-contained file, no -wal beside it
-   finally: dst.close(); src.close()
+   if PG:
+    from hubstore.pg_copy import export_sqlite
+    live=export_sqlite(tmp)
+   else:
+    src=sqlite3.connect(DB,timeout=30); dst=sqlite3.connect(tmp)
+    try:
+     live=tuple(src.execute('SELECT (SELECT count(*) FROM projects),(SELECT count(*) FROM checkpoints)').fetchone())
+     src.backup(dst); dst.execute('PRAGMA journal_mode=DELETE'); dst.commit()  # one self-contained file, no -wal beside it
+    finally: dst.close(); src.close()
    _backup_check(tmp,live)
    name=time.strftime('hub-%Y%m%d-%H%M%S.sqlite3',time.gmtime(now)); os.replace(tmp,BACKUP_DIR/name)
   finally:

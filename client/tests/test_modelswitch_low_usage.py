@@ -23,6 +23,7 @@ class LowUsageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp, \
              patch.object(m, 'LOW_DIR', Path(temp) / 'low'), \
+             patch.object(m, 'report_usage_left', return_value=False), \
              patch.object(m, 'load_config', return_value={'low_percent': 5, 'watch': ['five_hour']}):
             payload = {'session_id': 'test-session', 'cwd': temp,
                        'rate_limits': {'five_hour': {'used_percentage': 40, 'resets_at': 2000000000}}}

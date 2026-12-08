@@ -1,6 +1,6 @@
 /* Project cards: a line of saves per day over the last 30 days, drawn above each card's footer once the card scrolls into view. */
 (() => {
-const {$, el, getProjects, watch, whenVisible, perDay, saves, onWidth, play, plural, svg} = window.AIHubUI;
+const {$, el, getProjects, watch, whenVisible, perDay, activitySaves, onWidth, play, plural, svg} = window.AIHubUI;
 const DAYS = 30, H = 30;
 const drawnOnce = new Set();
 const drawn = new WeakMap();
@@ -58,7 +58,7 @@ function attach() {
         }
         const stop = whenVisible(box, () => {
             stop();
-            saves(p).then(list => { if (box.isConnected)
+            activitySaves(p, DAYS).then(list => { if (box.isConnected)
                 draw(box, perDay(list, DAYS), key); }).catch(() => box.remove());
         });
     });

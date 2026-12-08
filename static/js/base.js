@@ -62,14 +62,28 @@ const notice=(text,error=false)=>{
   const live=box.querySelectorAll('.toast:not(.leaving)');
   if(live.length>4)dismissToast(live[0]);
 };
-async function api(op,args={}){const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});const data=await r.json();if(r.status===401&&data.error==='Authentication required'){location.assign('oauth/portal?next='+stepUpBack());throw Error('Signing in again...')}if(r.status===403&&data.stepup){stepUp(data.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(data.error||'Request failed');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
+const API_BAD=Symbol('bad-json');
+async function api(op,args={}){const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){location.assign('oauth/portal?next='+stepUpBack());throw Error('Signing in again...')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
+let portalWhoPromise=null,portalWhoData=null;
+function portalWho(fresh){
+  if(fresh||!portalWhoPromise)portalWhoPromise=api('portal_whoami').then(w=>{portalWhoData=w;return w},()=>null);
+  return portalWhoPromise;
+}
+function portalMay(op,w=portalWhoData){
+  if(!w||w.hub_account)return true;
+  if(Array.isArray(w.hub_account_only)&&w.hub_account_only.includes(op))return false;
+  if(w.role==='owner'||w.ops==null)return true;
+  return Array.isArray(w.ops)&&w.ops.includes(op);
+}
 /* Changes that admit a new client or change how you sign in need a sign-in from the last few minutes (step-up). Offer it in this tab:
    the sign-in page comes straight back here, to the same view and tab (the whole address, with the # that static/js/route.js keeps, is the
    sign-in's next; hub 1.53.0), and the change is then made again by hand. */
 function stepUpBack(){return encodeURIComponent(location.pathname+location.hash)}
 function stepUp(url){   // url: a hub admin's team sign-in step-up (hub 1.45.0), which takes the same next
   if(!confirm('This change needs you to sign in again first. Sign in now? You come straight back to this page, then make the change again.'))return;
-  location.assign(url?url+(url.includes('?')?'&':'?')+'next='+stepUpBack():'oauth/portal?stepup=1&next='+stepUpBack());
+  let target='';
+  if(typeof url==='string'&&url){try{const p=new URL(url,location.href);if(p.origin===location.origin&&(p.protocol==='http:'||p.protocol==='https:'))target=p.pathname+p.search}catch(e){}}
+  location.assign(target?target+(target.includes('?')?'&':'?')+'next='+stepUpBack():'oauth/portal?stepup=1&next='+stepUpBack());
 }
 function run(fn){return async e=>{if(e)e.preventDefault();try{await fn(e)}catch(err){notice(err.message,true)}}}
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */

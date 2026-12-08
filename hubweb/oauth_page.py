@@ -45,7 +45,8 @@ def _static_bytes(name):
  except OSError: return b''
 ASSETS={'consent.css':(CSS,'text/css'),'consent.js':(JS,'text/javascript'),'palettes.css':(_static('palettes.css'),'text/css'),'theme-boot.js':(_static('js/theme-boot.js'),'text/javascript'),
         'favicon.svg':(_static('favicon.svg'),'image/svg+xml'),'favicon-32.png':(_static_bytes('favicon-32.png'),'image/png'),
-        'apple-touch-icon.png':(_static_bytes('apple-touch-icon.png'),'image/png')}
+        'apple-touch-icon.png':(_static_bytes('apple-touch-icon.png'),'image/png'),
+        'keep-place.js':(_static('js/keep-place.js'),'text/javascript')}   # 1.72.0: the sign-in redirect keeps the place after the # (server.py's Guard)
 # The portal's look on every page that uses consent.css (these sign-in pages and hubweb/setup_page.py): LOOK_HEAD goes after consent.css in
 # <head>, LOOK_LAYER (the texture layer) first in <body>. ICON_HEAD is the tab icon, the same files as the portal's static/favicon.svg,
 # favicon-32.png and apple-touch-icon.png (the PNG comes first with its size so browsers that read SVG icons still pick the SVG). Since 1.50.0
@@ -102,7 +103,7 @@ def portal(req,methods,stepup=False,setup=False,buttons=(),break_glass=False,nex
  comes back to next_path. break_glass: link the break-glass page (hub 1.45.0: a sealed code on a multi-user hub; never on the step-up page)."""
  head=f'<h1>Sign in to {html.escape(store.hub_name())}</h1><p>'+('Confirm it is you again to continue: this action admits a new client or changes how you sign in.' if stepup else 'Use your passkey, or your password and authenticator code.')+'</p>'
  own=[b for b in buttons if b.get('owner')]
- nxt='&next='+urllib.parse.quote(next_path,safe='/') if own and isinstance(next_path,str) and next_path else ''
+ nxt='&next='+urllib.parse.quote(next_path,safe='/') if isinstance(next_path,str) and next_path else ''
  if stepup: team=sso_links(own,more='&stepup=1'+nxt)
  else: team=sso_links(buttons,more=nxt)+(BREAK_GLASS if break_glass else '')
  if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(SETUP_FIRST if setup else (team or NONE_SET_UP)),req)

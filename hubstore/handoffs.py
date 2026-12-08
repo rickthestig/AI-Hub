@@ -90,15 +90,25 @@ def handoff_report(device_id,handoff_id,state,detail=''):
  if state not in HANDOFF_STATES: raise ValueError('state must be one of: '+', '.join(HANDOFF_STATES))
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  r=c.execute('SELECT to_device,from_device,claimed_by,status,created FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
-  if not r or r['from_device']==device_id or not (r['claimed_by']==device_id or (r['status']!='claimed' and r['to_device'] in ('',device_id,_own_pc(c,device_id) or device_id))): raise ValueError('No such handoff for this computer')
+  r=c.execute('SELECT to_device,from_device,claimed_by,status,created,project,agent FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
+  if not r or r['from_device']==device_id or not _inbox_allows(c,device_id,r['from_device']) or not (r['claimed_by']==device_id or (r['status']!='claimed' and r['to_device'] in ('',device_id,_own_pc(c,device_id) or device_id))): raise ValueError('No such handoff for this computer')
   status='expired' if r['status']=='pending' and r['created']<time.time()-HANDOFF_DAYS*86400 else r['status']
   if status in ('superseded','cancelled','expired'): raise ValueError(f'That handoff was {status}: it takes no more reports')
   if c.execute("SELECT 1 FROM handoff_reports WHERE handoff=? AND device=? AND state='done'",(handoff_id,device_id)).fetchone(): raise ValueError('That handoff is done: it takes no more reports')
   c.execute('INSERT INTO handoff_reports VALUES(?,?,?,?,?)',(handoff_id,time.time(),device_id,state,_cut(str(detail),500)))
   c.execute('DELETE FROM handoff_reports WHERE handoff=? AND at NOT IN (SELECT at FROM handoff_reports WHERE handoff=? ORDER BY at DESC LIMIT 20)',(handoff_id,handoff_id))
  alert_handoff(handoff_id,device_id,state)   # the owner's phone or chat, when alerts are on (hubstore/notify.py)
+ if state in ('failed','declined'):   # 1.83.0: in the audit trail under the computer that failed or declined it, with its reason
+  from hubstore.audit_trail import audit_trail_problem
+  audit_trail_problem('handoff_'+state,'failed' if state=='failed' else 'refused','handoff' if state=='failed' else 'declined',
+   str(detail) or f'The computer reported the handoff {state} without saying why',key=device_id,target=handoff_id,project=r['project'],agent=r['agent'],
+   via='computer',detail=dict(handoff=handoff_id,sent_by=_sender(r['from_device'])))
  return {'reported':True}
+def _sender(key):
+ from hubstore.holders import _key_label
+ try:
+  with connect() as c: return _key_label(c,key)
+ except Exception: return ''
 def handoffs_sent(device_id,limit=10):
  """Device: the handoffs this client sent, newest first, each with its status (pending, claimed, superseded, cancelled, expired) and the reports
  from the receiving computer."""
@@ -111,10 +121,28 @@ def handoff_claim(device_id,handoff_id):
   if sender and not _inbox_allows(c,device_id,sender[0]): raise ValueError('That handoff is no longer waiting for this computer')
   if c.execute("UPDATE handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=? AND status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=?",(device_id,time.time(),handoff_id,time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).rowcount!=1: raise ValueError('That handoff is no longer waiting for this computer')
   return _handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(handoff_id,)).fetchone())
-def handoffs_list(project_id: str='',limit: int=30):
+def handoffs_list(project_id: str='',limit: int=30,auth: str=''):
  """Recent handoffs between computers, newest first, each with its status: pending, claimed, superseded, cancelled or expired (still
  waiting after the handoff days ran out)."""
- with connect() as c: return [_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE ?='' OR project=? ORDER BY created DESC LIMIT ?",(project_id,project_id,max(1,min(int(limit),200)))).fetchall()]
+ lim=max(1,min(int(limit),200))
+ with connect() as c:
+  mine=None
+  if auth and auth!='web':
+   from hubstore.access import _readable
+   mine=_readable(c,auth)
+  if mine is not None:
+   if not mine or (project_id and project_id not in mine): return []
+   if not project_id:
+    if len(mine)<=500:
+     ps=sorted(mine); marks=','.join('?'*len(ps))
+     return [_handoff(c,r) for r in c.execute(f"SELECT * FROM handoffs WHERE project IN ({marks}) ORDER BY created DESC LIMIT ?",(*ps,lim)).fetchall()]
+    out=[]
+    for r in c.execute("SELECT * FROM handoffs ORDER BY created DESC"):
+     if r['project'] in mine:
+      out.append(_handoff(c,r))
+      if len(out)>=lim: break
+    return out
+  return [_handoff(c,r) for r in c.execute("SELECT * FROM handoffs WHERE ?='' OR project=? ORDER BY created DESC LIMIT ?",(project_id,project_id,lim)).fetchall()]
 def handoff_cancel(handoff_id: str):
  """Admin: withdraw a pending handoff."""
  with connect() as c:

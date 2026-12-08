@@ -55,8 +55,9 @@ def plan(here,staged):
   if None in texts: conflicts.append((name,'not text, changed here and on the hub')); continue
   text,places=merge(*texts)
   if places: conflicts.append((name,f'{places} place(s) changed here and on the hub')); continue
-  try: compile(text,name,'exec')
-  except (SyntaxError,ValueError) as e: conflicts.append((name,f'merged, but the result does not compile ({e.__class__.__name__})')); continue
+  if name.endswith('.py'):
+   try: compile(text,name,'exec')
+   except (SyntaxError,ValueError) as e: conflicts.append((name,f'merged, but the result does not compile ({e.__class__.__name__})')); continue
   write[name]=text.encode('utf-8'); merged.append(name)
  return write,kept,merged,conflicts
 def settle(staged,write,kept,conflicts,prefer):

@@ -1,7 +1,22 @@
 /* Connections: computers, clients, update requests, access settings. */
 /* ---- Connections ---- */
 let latestClient='';
-const openSettings=new Set();   // computers whose Settings line is open; kept while the page is open
+// 1.74.0: each key's row shows its name, state and a short line; its full line, settings, conversations and key care open in the Details
+// pop-up (popup 'computer', static/js/settings-page.js). connDetails holds what each Details shows; a reload redraws the open one.
+const connDetails=new Map();
+let connPopKey='';
+function connShow(key,from){
+  const d=connDetails.get(key);if(!d||typeof popupMake!=='function')return;
+  const p=popupMake('computer','');
+  if(!p.connWatch){p.dialog.addEventListener('close',()=>{connPopKey=''});p.connWatch=true}
+  connPopKey=key;$('popup-computer-title').textContent=d.title;p.body.replaceChildren(d.node);
+  popupOpen('computer',from);
+}
+function connRedraw(){   // after connections() rebuilt the rows: the open pop-up shows the new ones, or closes when its key is gone
+  if(!connPopKey)return;
+  const d=connDetails.get(connPopKey),body=typeof popupBody==='function'&&popupBody('computer');
+  if(d&&body){$('popup-computer-title').textContent=d.title;body.replaceChildren(d.node)}else if(typeof popupClose==='function')popupClose('computer');
+}
 function olderVersion(mine,latest){const n=v=>(String(v).match(/\d+/g)||[]).slice(0,3).map(Number);const a=n(mine),b=n(latest);for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)<(b[i]||0)}return false}
 $('update-all').onclick=busyHandler($('update-all'),async()=>{
   const kit=$('update-kit').checked;
@@ -28,14 +43,21 @@ function policyButton(t,withExpiry=true){   // withExpiry=false for approved app
 async function connections(){
   view('connections');
   if(!$('tokens').children.length||$('tokens').querySelector('.skel'))$('tokens').replaceChildren(...skelRows(2));
-  const [all,computers,latest]=await Promise.all([api('tokens_list'),api('computers_list'),api('client_latest').catch(()=>({client:''}))]);
+  const [all,computers,latest,convs]=await Promise.all([api('tokens_list'),api('computers_list'),api('client_latest').catch(()=>({client:''})),api('conversations_list').catch(()=>[])]);
   latestClient=latest.client||'';
-  $('tokens').replaceChildren();
+  $('tokens').replaceChildren();connDetails.clear();
   // Clients are listed under their computer: keys that presented the same signature belong to one computer.
-  const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[];   // approved apps have their own panel
+  const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[],shown=new Set();   // approved apps have their own panel; shown: computers with a head
   for(const pc of computers){
     const members=pc.clients.map(c=>byId[c.id]).filter(Boolean);
-    if(pc.id){const head=el('div',undefined,'computer-head');head.append(el('strong',pc.name),' ',el('small',`${pc.id} · ${members.length} client${members.length===1?'':'s'}`,'muted'));members[0].groupHead=head}
+    if(pc.id&&members.length){const head=el('div',undefined,'computer-head');head.append(el('strong',pc.name),' ',el('small',`${pc.id} · ${members.length} client${members.length===1?'':'s'}`,'muted'));members[0].groupHead=head;
+      const cv=conversationsNext(convs.filter(r=>r.computer===pc.id),pc.name,'conv-'+pc.id);shown.add(pc.id);
+      if(cv){   // which conversation comes back next on this computer: a button on its heading opens the list
+        const key='conv-'+pc.id,n=cv.lastChild.children.length;connDetails.set(key,{title:pc.name+': comes back next',node:cv});
+        const b=el('button',`Comes back next (${n})`,'sm ghost');b.type='button';b.setAttribute('aria-haspopup','dialog');b.onclick=()=>connShow(key,b);
+        head.append(b);fold(cv.lastChild,{keep:12,noun:'conversations',key});
+      }
+    }
     list.push(...members);
   }
   for(const t of Object.values(byId))if(!list.includes(t))list.push(t);
@@ -51,9 +73,11 @@ async function connections(){
     else if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
     const agents=[...new Set([t.info.agent,t.info.agents].filter(Boolean).join(',').split(',').filter(Boolean))];
-    info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted'));
-    // Revoke and a Settings button stay on the row; the rarely used controls sit on a line of their own under it.
-    const actions=el('span',undefined,'row-actions'),more=el('span',undefined,'row-actions row-settings');
+    info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.last_seen?'seen '+ago(t.last_seen):'never seen'].filter(Boolean).join(' · '),'muted'));
+    // Revoke and Details stay on the row; the full line, the settings, the conversations and key care open in the Details pop-up.
+    const detail=el('div',undefined,'computer-detail');
+    detail.append(el('p',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted small-note'));
+    const actions=el('span',undefined,'row-actions'),more=el('div',undefined,'actions start computer-settings');
     if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});more.append(u)}
     more.append(policyButton(t));
     const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
@@ -69,20 +93,53 @@ async function connections(){
       wish('handoffs','Incoming handoffs',[['','Handoffs: computer decides'],['notify','Handoffs: ask first'],['auto','Handoffs: open automatically'],['off','Handoffs: off']],t.info.handoff_mode),
       wish('launch','How agents open',[['','Agents: computer decides'],['auto','Agents: app, else terminal'],['desktop','Agents: desktop app only'],['terminal','Agents: terminal only']],t.info.launch_mode));
     more.append(restrict);
-    const gear=el('button','Settings','sm');gear.type='button';
-    const paint=()=>{const open=openSettings.has(t.id);more.hidden=!open;gear.setAttribute('aria-expanded',String(open));gear.title=open?'Hide this key\'s settings':'Permissions, handoffs, how agents open, project limits'};
-    gear.onclick=()=>{if(openSettings.has(t.id))openSettings.delete(t.id);else openSettings.add(t.id);paint()};
-    paint();
+    const gear=el('button','Details','sm');gear.type='button';gear.setAttribute('aria-haspopup','dialog');
+    gear.title='Its full line, permissions, handoffs, how agents open, project limits, conversations and key care';
+    gear.onclick=()=>connShow(t.id,gear);
     const set=[t.read_only?'read-only':t.can_publish?'can publish':'',t.restricted?'limited to granted projects':'',modes.handoffs?'handoffs: '+({notify:'ask first',auto:'open automatically',off:'off'}[modes.handoffs]||modes.handoffs):'',modes.launch?'agents: '+({auto:'app, else terminal',desktop:'desktop app only',terminal:'terminal only'}[modes.launch]||modes.launch):''].filter(Boolean);
-    if(set.length)info.append(el('small',set.join(' · '),'muted row-set'));
-    if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,info,more,connections);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
+    if(set.length)detail.append(el('p',set.join(' · '),'muted small-note row-set'));
+    const own=conversationsNext(convs.filter(r=>r.device===t.id&&!shown.has(r.computer)),t.label,'conv-'+t.id);   // a key on no computer of this list
+    if(own){detail.append(own);fold(own.lastChild,{keep:12,noun:'conversations',key:own.dataset.key})}
+    if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,detail,more,connections);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
+    detail.append(el('h3','Settings','computer-detail-head'),more);
+    connDetails.set(t.id,{title:t.label,node:detail});
     if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connections()});actions.append(w)}
     actions.append(gear,b);
-    row.append(icon('device','row-ico'),info,actions,more);
+    row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
   }
+  connRedraw();
   if(!list.length)$('tokens').append(emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
   await Promise.all([connectors(),signinWaiting(),$('security-access')?null:accessSettings()]);   // with the Settings page, Security loads them
+}
+/* Which conversation each agent carries on next on a computer, per project, and Start fresh (hub 1.70.0, hubstore/conversations.py). The hub
+   keeps only a short fingerprint, the folder inside the project, when it was last active and a short title; never the conversation itself. */
+function conversationsNext(rows,name,key){
+  const seen=new Set(),lines=el('div',undefined,'conv-lines');
+  for(const r of rows){
+    const id=[r.project,r.agent,r.ref].join('|');if(seen.has(id))continue;seen.add(id);
+    const line=el('div',undefined,'conv-line'),text=el('span',undefined,'conv-text');
+    text.append(el('strong',r.agent),' · '+[r.project_name||r.project,r.folder,'active '+ago(r.at)].filter(Boolean).join(' · '));
+    if(r.title)text.append(' ',el('span','“'+r.title+'”','conv-title'));
+    text.title='Conversation '+r.ref+(r.until?', carried on until '+new Date(r.until*1000).toLocaleDateString():'')+(r.reported?' (reported '+ago(r.reported)+')':'');
+    line.append(text);
+    if(!r.resumes)line.append(' ',pill(r.why==='off'?'starts new: always new here':'starts new: too old','neutral'));
+    else if(r.fresh){const p=pill('Start fresh asked','warn');p.title='The computer forgets this conversation when it next checks in';line.append(' ',p)}
+    else{
+      const b=el('button','Start fresh','sm');b.type='button';b.title='The next '+r.agent+' session on this computer for this project starts a new conversation';
+      b.onclick=run(async()=>{
+        if(!confirm(`Start fresh on ${name}? The next ${r.agent} session there on ${r.project_name||r.project} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`))return;
+        const q=await api('conversation_fresh',{computer:r.computer||r.device,project_id:r.project,agent:r.agent});
+        notice(`Asked ${q.name||name} to start fresh. It takes effect when the computer next checks in.`);await connections();
+      });
+      line.append(' ',b);
+    }
+    lines.append(line);
+  }
+  if(!lines.children.length)return null;
+  const box=el('div',undefined,'conv-next');box.dataset.key=key;
+  box.append(el('small','Comes back next','muted conv-label'),lines);
+  return box;
 }
 function windowText(p){return p.register_window?'Open for '+Math.ceil(p.register_window/60)+' more minute(s).':'Closed.'}
 async function connectors(){

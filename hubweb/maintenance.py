@@ -1,5 +1,5 @@
-"""Background work: scheduled backups and their off-disk copies, retention, alert bookkeeping, the optional alert webhook, and the audit trail's
-forwarding and retention."""
+"""Background work: scheduled backups and their off-disk copies, retention, alert bookkeeping, the optional alert webhook, the audit trail's
+forwarding and retention, (1.59.0) the event webhooks and the daily digest, (1.60.0) the two-way Git links and (1.66.0) the issue tracker links."""
 import contextlib, os, time
 
 import store
@@ -9,6 +9,9 @@ def _alert_send(text):
  if not ALERT_WEBHOOK.startswith('https://'): return
  import urllib.request
  with contextlib.suppress(Exception): urllib.request.urlopen(urllib.request.Request(ALERT_WEBHOOK,data=text.encode('utf-8'),headers={'Title':'AI Hub','User-Agent':'AIHub/1.1'}),timeout=15).close()
+def _problem(op,why):
+ """1.83.0: a scheduled backup or off-disk copy that failed, in the audit trail (the hub's own work: no key)."""
+ store.audit_trail_problem(op,'failed','backup',str(why),key_label='Scheduled backup',via='hub')
 def _maintenance(stop):
  """Background thread: the scheduled backup, and alert bookkeeping. Nothing here may take the server down."""
  wait=60
@@ -16,8 +19,11 @@ def _maintenance(stop):
   wait=300
   try:
    if store.backup_due():
-    with contextlib.suppress(ValueError): store.backup_now()  # a failure is recorded and becomes an alert
-   if store.offsite_due(): store.offsite_run()  # off-disk copies, when the owner turned them on (hubstore/offsite.py); errors are recorded
+    try: store.backup_now()
+    except ValueError as e: _problem('backup_failed',e)   # a failure is recorded and becomes an alert; 1.83.0: and an audit trail entry
+   if store.offsite_due():   # off-disk copies, when the owner turned them on (hubstore/offsite.py); errors are recorded
+    out=store.offsite_run()
+    if isinstance(out,dict) and out.get('error'): _problem('offsite_copy_failed',out['error'])
    store.retention_tick()
    for line in store.alerts_tick():
     _alert_send(line); store.alert_hub(line)   # the env webhook, and the owner's own alert destinations (hubstore/notify.py)
@@ -31,6 +37,8 @@ def _maintenance(stop):
   try: store.key_hygiene_tick()   # 1.51.0: replaced keys retire after their grace, and keys near their longest life are reminded (hubstore/key_hygiene.py)
   except Exception: pass
   try: store.usage_cost_tick()   # 1.54.0: old token reports go, and budget and storage quota alerts are sent (hubstore/usage_cost.py)
+  except Exception: pass
+  try: store.usage_alerts_tick()   # 1.71.0: usage alert rules are checked and what crossed its line alerts once (hubstore/usage_alerts.py)
   except Exception: pass
   try: store.data_rules_tick()   # 1.55.0: hourly, the retention tidies run with the owner's times, skipping what a legal hold covers (hubstore/data_rules.py)
   except Exception: pass
@@ -51,8 +59,53 @@ def _audit(stop):
  while not stop.wait(AUDIT_TICK):
   try: audit_web.flush_left_out()
   except Exception: pass
+  try: store.audit_trail_flush()   # 1.83.0: problems found inside other transactions (the board, prompt handoffs, approvals)
+  except Exception: pass
   try: store.audit_trail_forward_tick()
   except Exception: pass   # an unreachable destination is recorded on its state; a busy database is tried again at the next tick
   if time.time()-last_prune>=AUDIT_PRUNE:
    try: store.audit_trail_prune(); last_prune=time.time()
    except Exception: pass
+WEBHOOK_TICK=5        # seconds between looks for new events for the owner's event webhooks (hubstore/webhooks.py)
+DIGEST_TICK=30        # seconds between looks for the daily digest's time (hubstore/chat_actions.py)
+def _integrations(stop):
+ """Background thread (1.59.0): send new events to the event webhooks, the daily digest and (1.80.0) the weekly memory check at their times. Its own thread, so a slow
+ receiver never holds up the audit trail's forwarding."""
+ last_digest=0.0
+ while not stop.wait(WEBHOOK_TICK):
+  try: store.webhooks_tick()
+  except Exception: pass   # a receiver's fault is recorded on its webhook; a busy database is tried again at the next tick
+  if time.time()-last_digest>=DIGEST_TICK:
+   last_digest=time.time()
+   try: store.chat_digest_tick()
+   except Exception: pass
+   try: store.memory_check_tick()   # 1.80.0: the weekly memory check at its day and time (hubstore/memory_check.py)
+   except Exception: pass
+GIT_TICK=5            # seconds between looks for Git links that are due (each link polls its branch at its own interval; a save wakes it at once)
+def _git(stop):
+ """Background thread (1.60.0): the two-way Git links (hubstore/git_link.py). Its own thread, because a forge can be slow to answer."""
+ while not stop.is_set():
+  store.GL_WAKE.wait(GIT_TICK); store.GL_WAKE.clear()
+  if stop.is_set(): break
+  try: store.git_links_tick()
+  except Exception: pass   # a link's fault is recorded on the link; a busy database is tried again at the next tick
+TRACKER_TICK=15        # seconds between looks at the issue tracker links (a webhook, a decision or a change wakes it at once)
+def _trackers(stop):
+ """Background thread (1.66.0): the issue tracker links (hubstore/trackers.py) poll, read new issues, start work, see what ended and post it
+ back. Its own thread, because Jira or Linear can be slow to answer."""
+ while not stop.is_set():
+  store.TK_WAKE.wait(TRACKER_TICK); store.TK_WAKE.clear()
+  if stop.is_set(): break
+  try: store.trackers_tick()
+  except Exception: pass   # a link's fault is recorded on the link or its issue; a busy database is tried again at the next tick
+BOARD_TICK=15          # seconds between looks at the agent board (a change on the board wakes it at once)
+def _board(stop):
+ """Background thread (1.61.0): the agent board (hubstore/board.py) collects answers, checks in on work out and hands ready tasks to agents.
+ Its own thread, because asking an API task controller to break a product into tasks can take a minute."""
+ while not stop.is_set():
+  store.BOARD_WAKE.wait(BOARD_TICK); store.BOARD_WAKE.clear()
+  if stop.is_set(): break
+  try: store.board_tick()
+  except Exception: pass   # a task's fault is recorded on the task; a busy database is tried again at the next tick
+  try: store.readme_refresh_tick()   # 1.84.0: README refreshes after a version rise go on the board, and their ends let the Git link push
+  except Exception: pass

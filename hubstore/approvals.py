@@ -37,10 +37,10 @@ from hubstore.notify import _nt_conf
 from hubstore.policy import DEPLOYS, Forbidden, _policy, access_settings_set, deploy_rule_set
 from hubstore.removal_guard import RG_WINDOWS, removal_allow, removal_guard_set
 from hubstore.review_rules import review_count, review_rule_set, review_settings_view, review_trust_set
-from hubstore.tasks import _held_savers, deploy_approve, deploy_reject
+from hubstore.tasks import _actors_parse, _held_savers, deploy_approve, deploy_reject
 from hubstore.teamwork import _teamwork_values, teamwork_settings_set
 
-KINDS=('deploy','removal','signin','update','skill','memory')
+KINDS=('deploy','removal','signin','update','skill','memory','git','tracker')   # tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py)
 RULE_KINDS=('deploys','removals','people_deploys','approvals_by','skills','memories','review_trust')
 PERSON_KINDS=('deploys','removals')
 REMOVAL_PASS_MINUTES=60   # an approved removal: the key that asked may remove in that project this long
@@ -51,6 +51,7 @@ WHERE='Settings, Approvals'
 SOURCES={}   # kind -> function returning waiting items another layer owns (hubweb/device_signin.py adds 'signin', hubstore/updates.py 'update')
 DECIDERS={}  # kind -> function(ref,decision,by,actor) deciding one of those items; returns the item (hubstore/updates.py: hub updates)
 MINE_SOURCES={}   # kind -> function(c,person,keys) returning the waiting items of that kind a person decides on their own page (hubstore/reviews.py)
+DEPLOY_NOTES=[]   # function(c,item,task row) returning facts to add to a waiting deploy (hubstore/git_link.py: the checks on its commit)
 with connect() as c:
  c.execute('CREATE TABLE IF NOT EXISTS approval_rules(subject TEXT NOT NULL,kind TEXT NOT NULL,mode TEXT NOT NULL,since REAL NOT NULL,PRIMARY KEY(subject,kind))')
  c.execute('CREATE TABLE IF NOT EXISTS approval_grants(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,project TEXT NOT NULL,key TEXT NOT NULL,until REAL NOT NULL,since REAL NOT NULL)')
@@ -81,7 +82,7 @@ def approvals_mine_source(kind,fn):
  if kind in DECIDERS or kind in KINDS: MINE_SOURCES[kind]=fn
 
 # ---- what waits -------------------------------------------------------------------------------------------------------------------------
-def _deploy_items(c,task_id=None):
+def _deploy_items(c,task_id=None,_with_task=False):
  q="SELECT t.*,p.name AS project_name FROM tasks t LEFT JOIN projects p ON p.id=t.project WHERE t.status='held'"
  rows=c.execute(q+' AND t.id=?',(task_id,)).fetchall() if task_id else c.execute(q+' ORDER BY t.created').fetchall()
  out=[]
@@ -90,10 +91,17 @@ def _deploy_items(c,task_id=None):
   try: meta=json.loads(meta[0]) if meta else {}
   except (TypeError,ValueError): meta={}
   computer=_label(c,r['target'])
-  by=_label(c,r['created_by']) if r['kind']=='run' and r['created_by'] not in ('','checkpoint','home') else _held_savers(c,r['project'],r['target'],r['revision'],meta)   # 1.58.0: everyone whose saves it would send
+  if r['kind']=='run' and r['created_by'] not in ('','checkpoint','home'):
+   by=_key_label(c,r['created_by']) if c.execute('SELECT 1 FROM tokens WHERE id=?',(r['created_by'],)).fetchone() else _label(c,r['created_by'])
+  else: by=_held_savers(c,r['project'],r['target'],r['revision'],meta)   # 1.58.0: everyone whose saves it would send
   what=f"run {r['name']} on {computer}" if r['kind']=='run' else f"send revision {r['revision']} to {computer}" if r['revision'] else f"send work to {computer}"
-  out.append(dict(id='deploy:'+r['id'],kind='deploy',project=r['project'] or '',project_name=r['project_name'] or r['project'] or '',what=what,
-   asked_by=by or 'Unknown',at=r['created'],revision=r['revision'],summary=_cut(str(meta.get('summary') or ''),200),computer=computer,decide=['approve','decline']))
+  item=dict(id='deploy:'+r['id'],kind='deploy',project=r['project'] or '',project_name=r['project_name'] or r['project'] or '',what=what,
+   asked_by=by or 'Unknown',at=r['created'],revision=r['revision'],summary=_cut(str(meta.get('summary') or ''),200),computer=computer,decide=['approve','decline'])
+  for fn in DEPLOY_NOTES:
+   try: item.update(fn(c,item,r) or {})
+   except Exception: pass   # a note that fails leaves the item as it was
+  if _with_task: item['_task']=r
+  out.append(item)
  return out
 def _ask_row(c,ask_id):
  return c.execute('SELECT a.id,a.project,a.at,a.who,a.what,a.key,p.name AS project_name,g.allow_until FROM removal_asks a LEFT JOIN projects p ON p.id=a.project '
@@ -147,7 +155,17 @@ def _decided(item,decision,by='You (portal)',**extra):
   c.execute('INSERT INTO approval_decisions(at,kind,project,item,what,asked_by,decided_by,decision) VALUES(?,?,?,?,?,?,?,?)',
             (time.time(),item['kind'],item['project'],item['id'],_cut(item['what'],300),_cut(item['asked_by'],120),_cut(by,120),decision))
   c.execute('DELETE FROM approval_decisions WHERE id NOT IN (SELECT id FROM approval_decisions ORDER BY at DESC,id DESC LIMIT ?)',(DECISIONS_KEPT,))
+ if decision=='declined': _declined_problem(item,by)
  return dict(id=item['id'],kind=item['kind'],project=item['project'],decision=decision,asked_by=item['asked_by'],what=item['what'],**extra)
+def _declined_problem(item,by):
+ """1.83.0: what was declined goes in the audit trail as refused, under whoever asked for it (the decision itself is recorded under the
+ person who decided). Never raises."""
+ try:
+  from hubstore.audit_trail import audit_trail_problem
+  key=str(item.get('key') or '')
+  audit_trail_problem('approval_declined','refused','declined',f"{by} declined: {item['what']}",key=key,target=item['id'],project=item.get('project') or '',
+   key_label='' if key else _cut(str(item.get('asked_by') or ''),120),via='approvals',detail=dict(kind=item['kind'],asked_by=_cut(str(item.get('asked_by') or ''),120),decided_by=_cut(str(by),120)))
+ except Exception: pass
 def approval_approve(id: str,revision: int=0):
  """Admin (portal), fresh sign-in only: say yes to one waiting item from approvals_inbox. A deploy needs the `revision` you reviewed: a newer
  save waiting under the same deploy is never approved unseen. A removal lets the key that asked remove files and restore revisions in that
@@ -188,13 +206,20 @@ def _decline(id,by,actor=None):
   with connect() as c: items=_deploy_items(c,ref)
   if not items: raise _gone()
   deploy_reject(ref)
-  return _decided(items[0],'declined',by)
+  return _decided(dict(items[0],key=_task_key(ref)),'declined',by)
  if not ref.isdigit(): raise _gone()
  with connect() as c:
   r=_ask_row(c,int(ref))
   if not r: raise _gone()
   c.execute('DELETE FROM removal_asks WHERE id=?',(r['id'],))
- return _decided(_removal_item(r),'declined',by)
+ return _decided(dict(_removal_item(r),key=r['key'] or ''),'declined',by)
+def _task_key(task_id):
+ """The key that asked for a held run (a deploy held after a save names the people who saved instead)."""
+ try:
+  with connect() as c:
+   r=c.execute('SELECT created_by FROM tasks WHERE id=?',(task_id,)).fetchone()
+   return r[0] if r and c.execute('SELECT 1 FROM tokens WHERE id=?',(r[0] or '',)).fetchone() else ''
+ except Exception: return ''
 
 # ---- the rules --------------------------------------------------------------------------------------------------------------------------
 def _alerts(c):
@@ -286,10 +311,42 @@ def _mine(c,key):
  if person is None or person['disabled'] or not _multi_user(c) or _teamwork_values(c).get('approvals_by')!='maintainers': return None
  keys={r[0] for r in c.execute('SELECT token FROM token_users WHERE user=?',(person['id'],))}
  return person,_projects_of(c,person,'maintainer'),keys
+def _own_deploy(c,task,item,person,keys):
+ """Whether a held deploy/run task includes work or a request by `person` (checked by explicit key/person IDs, with legacy fallback for pre-migration rows)."""
+ pid=person['id']
+ if task is not None:
+  actor_keys,actor_users=_actors_parse(task['actors'] if 'actors' in task.keys() else None)
+  if pid in actor_users or any(k in keys or _key_person(c,k)==pid for k in actor_keys): return True
+  cb=task['created_by'] or ''
+  if cb and cb not in ('web','checkpoint','home') and (cb in keys or _key_person(c,cb)==pid): return True
+  rev=task['revision'] or 0
+  if task['kind']=='sync' and rev:
+   head=c.execute('SELECT pulled FROM deploy_heads WHERE project=? AND target=?',(task['project'],task['target'])).fetchone()
+   has_head=bool(head and head['pulled'] is not None and head['pulled']<rev)
+   if has_head:
+    for (fk,) in c.execute('SELECT DISTINCT key FROM file_versions WHERE project=? AND revision>? AND revision<=?',(task['project'],head['pulled'],rev)):
+     if fk and (fk in keys or _key_person(c,fk)==pid): return True
+   if ('actors' not in task.keys()) or task['actors'] is None:   # pre-migration task row without recorded actors
+    lo=head['pulled'] if has_head else rev-1
+    for (fk,) in c.execute('SELECT DISTINCT key FROM file_versions WHERE project=? AND revision>? AND revision<=?',(task['project'],lo,rev)):
+     if fk and (fk in keys or _key_person(c,fk)==pid): return True
+    labels={_key_label(c,k) for k in keys}; prefix=person['name']+' ('
+    for (raw_meta,) in c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision>? AND revision<=? ORDER BY revision LIMIT 200',(task['project'],lo,rev)):
+     try: m=json.loads(raw_meta) or {}
+     except (TypeError,ValueError): m={}
+     who=str(m.get('auth') or '')
+     if who and (who in labels or who.startswith(prefix)): return True
+  if ('actors' in task.keys()) and task['actors'] is not None: return False
+ # Legacy fallback when no structured task/actors data exists
+ labels={_key_label(c,k) for k in keys}; prefix=person['name']+' ('
+ parts=[p.strip() for p in str(item.get('asked_by','')).split(',') if p.strip()]
+ return any(p in labels or p.startswith(prefix) for p in parts)
 def _own(c,item,person,keys):
- """Whether a waiting item is this person's own ask: a removal asked by one of their keys, a deploy of a save one of their keys made."""
- if item['kind']=='removal': return item.get('_key') in keys
- return any(item['asked_by']==_key_label(c,k) for k in keys) or item['asked_by'].startswith(person['name']+' (')
+ """Whether a waiting item is this person's own ask: a removal asked by one of their keys, a deploy/run of work or a request by them."""
+ if item['kind']=='removal':
+  k=item.get('_key') or ''
+  return bool(k) and (k in keys or _key_person(c,k)==person['id'])
+ return _own_deploy(c,item.get('_task'),item,person,keys)
 def approvals_mine(key):
  """A person's own approvals list: deploys and removals waiting in the projects they maintain, and for a hub maintainer skill versions and
  hub-wide memory changes waiting under the review rules (hub 1.52.0), never asked by them. allowed is false (with why) when they decide
@@ -303,20 +360,21 @@ def approvals_mine(key):
    try: extra+=[dict(i,kind=kind) for i in (fn(c,person,keys) or []) if isinstance(i,dict)]
    except Exception: pass   # a source that fails leaves the rest of the list working
   if not projects and not extra and person['role']!='maintainer': return dict(allowed=False,why='You decide only in projects you maintain, and you maintain none.',waiting=[])
-  items=[i for i in _deploy_items(c) if i['project'] in projects]
+  items=[i for i in _deploy_items(c,_with_task=True) if i['project'] in projects]
   rows=c.execute('SELECT a.id,a.project,a.at,a.who,a.what,a.key,p.name AS project_name,g.allow_until FROM removal_asks a LEFT JOIN projects p ON p.id=a.project '
                  'LEFT JOIN removal_guard g ON g.project=a.project WHERE a.at>? AND a.key<>\'\' ORDER BY a.at,a.id',(time.time()-WAITING_DAYS*86400,)).fetchall()
   for r in rows:
    if r['project'] not in projects or (r['allow_until'] and r['allow_until']>time.time()) or removal_pass(c,r['project'],r['key']): continue
    items.append(dict(_removal_item(r),_key=r['key']))
-  waiting=[{k:v for k,v in i.items() if k!='_key'} for i in items if not _own(c,i,person,keys)]+extra
+  waiting=[{k:v for k,v in i.items() if not k.startswith('_')} for i in items if not _own(c,i,person,keys)]+extra
  waiting.sort(key=lambda i:i.get('at') or 0)
  return dict(allowed=True,waiting=waiting,count=len(waiting),projects=sorted(projects))
-def approval_decide_mine(key,id,decision,revision=0):
- """A person's yes or no to one item of approvals_mine (a fresh sign-in, hubweb/sso_ops.py). The decision names them."""
+def approval_decide_mine(key,id,decision,revision=0,via=''):
+ """A person's yes or no to one item of approvals_mine (a fresh sign-in, hubweb/sso_ops.py). The decision names them. via (hub 1.72.0): how
+ they answered, added to their name (' via the alert': an alert's Allow link, hubstore/allow_links.py)."""
  if decision not in ('approve','decline'): raise ValueError('decision must be approve or decline')
  mine=approvals_mine(key)
  if not mine['allowed']: raise Forbidden(mine['why'])
  if not any(i['id']==id for i in mine['waiting']): raise ValueError('No such request waiting for your yes: it may have been decided already, or it is not yours to decide')
- with connect() as c: by=(_person_of(c,key)[1] or _key_label(c,key))+' (maintainer)'   # the person's own name, even one with brackets in it
+ with connect() as c: by=(_person_of(c,key)[1] or _key_label(c,key))+' (maintainer)'+(via if isinstance(via,str) else '')   # the person's own name, even one with brackets in it
  return _approve(id,revision,by) if decision=='approve' else _decline(id,by)

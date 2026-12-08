@@ -2,7 +2,7 @@
    which computers are online, what is waiting for you, and the latest save. Reads: list_projects (the portal's own list),
    computers_list, hub_status, device_codes_waiting and the projects' save history. Every line that needs you opens the page to act on. */
 (() => {
-const {$, el, button, plural, ago, cachedRead, onApi, onView, getProjects, savesSince, perDay, barChart, growBars, isOnline, lastSeen, play} = window.AIHubUI;
+const {$, el, button, plural, ago, cachedRead, onApi, onView, getProjects, activitySavesSince, perDay, barChart, growBars, isOnline, lastSeen, play} = window.AIHubUI;
 const DAYS = 14;
 let box, tiles, seq = 0, grown = false;
 
@@ -87,11 +87,13 @@ function latestTile(list) {
 async function load() {
   const mine = ++seq;
   const since = Date.now() / 1000 - DAYS * 86400;
+  const w = typeof window.portalWho === 'function' ? await window.portalWho() : null;
+  const canCodes = typeof window.portalMay !== 'function' || window.portalMay('device_codes_waiting', w);
   const [pcs, status, codes, list] = await Promise.all([
     cachedRead('computers_list').catch(() => []),
-    cachedRead('hub_status').catch(() => ({})),
-    cachedRead('device_codes_waiting').catch(() => []),
-    savesSince(since, getProjects()).catch(() => []),
+    cachedRead('hub_status', {include_storage: false}).catch(() => cachedRead('hub_status')).catch(() => ({})),
+    canCodes ? cachedRead('device_codes_waiting').catch(() => []) : Promise.resolve([]),
+    activitySavesSince(since, getProjects()).catch(() => []),
   ]);
   if (mine !== seq || !box) return;
   const next = [savesTile(list), computersTile(Array.isArray(pcs) ? pcs : []), waitingTile(status || {}, Array.isArray(codes) ? codes : []), latestTile(list)];

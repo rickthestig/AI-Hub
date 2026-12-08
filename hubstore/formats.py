@@ -23,7 +23,7 @@ def _cut(text,limit):
 def _brief(meta,limit=300):
  """The short form of a checkpoint's metadata used in lists: who, what, and the ids clients match on. Never the full prompt or notes."""
  out=dict(summary=_cut(meta.get('summary',''),limit),model=meta.get('model',''),device=meta.get('device',''),event_id=meta.get('event_id',''))
- for k in ('auth','restored_from'):
+ for k in ('auth','restored_from','restored_files'):   # restored_files: a per-file restore (1.68.0)
   if meta.get(k): out[k]=meta[k]
  return out
 def _info(raw):

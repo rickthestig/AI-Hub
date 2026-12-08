@@ -9,7 +9,7 @@ function when(t){return t?new Date(t*1000).toLocaleString(undefined,{dateStyle:'
 async function api(op,args={}){
   const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
   const data=await r.json().catch(()=>({}));
-  if(r.status===401){location.assign('oauth/portal');throw Error('Signing in again...')}
+  if(r.status===401){location.assign('oauth/portal?next='+encodeURIComponent(location.pathname+location.hash));throw Error('Signing in again...')}   // next: back to this page and its #allow link (hub 1.72.0)
   if(r.status===403&&data.stepup&&data.url){if(confirm('Confirm it is you: sign in again with your provider. You come straight back to this page, then make the change again.'))location.assign(data.url+(data.url.includes('?')?'&':'?')+'next='+encodeURIComponent(location.pathname+location.hash));throw Error('Confirm it is you, then try again.')}   // next: back to this page (hub 1.53.0)
   if(!r.ok)throw Error(data.error||'Request failed');
   return data;
@@ -104,7 +104,7 @@ async function approvals(){
       shown.textContent=d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.';
       shown.hidden=false;
     })]:[];
-    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.stale?'changed since it was proposed':''].filter(Boolean).join(' · '),...look,
+    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):''].filter(Boolean).join(' · '),...look,
       button('Approve','primary',async()=>{await api('me_approval_decide',{id:i.id,decision:'approve',revision:i.revision||0});notice('Approved.');await approvals()}),
       button('Decline','danger-ghost',async()=>{await api('me_approval_decide',{id:i.id,decision:'decline'});notice('Declined.');await approvals()})));
     if(content)rows.push(shown);

@@ -59,3 +59,10 @@ def _foreign_work(c,writer,target):
  if not writer or writer=='web' or not _multi_user(c): return False
  who=_key_person(c,writer)
  return bool(who) and _key_person(c,target)!=who and _teamwork_meta(c).get('people_deploys','approve')!='rule'
+def _needs_staged(c,device_id):
+ """Whether this key's blob access is scoped (a restricted key, or another person's key on a multi-user hub), so its uploads must be recorded in staged_by."""
+ if not device_id or device_id=='web': return False
+ if _restricted(c,device_id): return True
+ if not _multi_user(c): return False
+ who=_key_person(c,device_id)
+ return bool(who and c.execute('SELECT 1 FROM users WHERE id=?',(who,)).fetchone())

@@ -22,8 +22,17 @@ HOOK_TIMEOUT=900  # seconds the agent hook may run; a large push must not be kil
 def log(*a): print(*a,file=sys.stderr,flush=True)
 def save(path,obj):
  path.parent.mkdir(parents=True,exist_ok=True)
- tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,indent=2),encoding='utf-8'); os.replace(tmp,path)
- if os.name!='nt': path.chmod(0o600)
+ data=json.dumps(obj,indent=2).encode('utf-8'); tmp=path.with_name(f'{path.name}.{os.getpid()}.tmp')
+ if os.name!='nt':
+  fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+  try:
+   os.fchmod(fd,0o600)
+   with os.fdopen(fd,'wb') as f: f.write(data)
+  except Exception:
+   with contextlib.suppress(OSError): tmp.unlink()
+   raise
+ else: tmp.write_bytes(data)
+ os.replace(tmp,path)
 def load(path): return json.loads(path.read_text(encoding='utf-8'))
 def machine_id():
  """A stable per-computer identifier, from the operating system where it offers one."""
@@ -57,7 +66,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.25.0'
+CLIENT='aihub-1.35.0'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -70,6 +79,57 @@ def detected_agents():
  except Exception: return []
  finally:
   with contextlib.suppress(ValueError): sys.path.remove(str(Path(__file__).resolve().parent))
+AGENT_KEY=re.compile(r'[a-z0-9][a-z0-9._-]{0,39}')   # what the hub takes as an agent's name (hubstore/agent_catalog.py)
+def agent_catalog():
+ """The agents installed here, each with its name, the models it offers here and whether it can run a task with nobody there, for the board's
+ leader and worker lists (hub 1.64.0): {"claude": {"name": "Claude Code", "models": ["opus", ...], "unattended": true}, ...}. Names and model ids
+ only, never paths, keys or settings. Kept within the hub's limits (40 agents, 400 models each, 2000 in all). Best effort: {} without
+ modelswitch.py."""
+ here=str(Path(__file__).resolve().parent)
+ try:
+  sys.path.insert(0,here)
+  import modelswitch
+  conf=modelswitch.load_config(); out={}; total=0
+  for k,spec,_ in modelswitch.detect(conf):
+   if not isinstance(k,str) or not AGENT_KEY.fullmatch(k) or len(out)>=40: continue
+   models=[]
+   with contextlib.suppress(Exception):
+    for m in modelswitch.list_models(spec) or []:
+     m=str(m).strip()
+     if m and len(m)<=120 and m.isprintable() and m not in models and len(models)<400 and total+len(models)<2000: models.append(m)
+   total+=len(models)
+   unattended=False
+   with contextlib.suppress(Exception): unattended=bool(modelswitch.headless_argv(spec,{'agent':k,'model':''},''))
+   name=''.join(ch for ch in str(spec.get('name') or k) if ch.isprintable())[:60].strip()
+   out[k]={'name':name,'models':models,'unattended':unattended}
+  return out
+ except Exception: return {}
+ finally:
+  with contextlib.suppress(ValueError): sys.path.remove(here)
+def report_agent_models(force=False):
+ """Tell the hub which agents and models this computer has (agent_models_report, hub 1.64.0). Looks again at most once an hour (listing OpenCode's
+ models runs `opencode models`), and sends when the list changed or a day has passed; force (enrollment) sends now. Quiet for a day on a hub
+ older than 1.64.0. Never raises: the receiver goes on either way. Returns what was sent, or None."""
+ try:
+  path=CONFIG.with_name('agent-models.json'); now=time.time()
+  try: st=load(path) if path.exists() else {}
+  except (ValueError,OSError): st={}
+  if not isinstance(st,dict): st={}
+  if not force and (now<st.get('quiet_until',0) or now-st.get('looked',0)<3600): return None
+  cat=agent_catalog(); digest=hashlib.sha256(json.dumps(cat,sort_keys=True).encode()).hexdigest()
+  st['looked']=now; sent=None
+  if force or digest!=st.get('digest') or now-st.get('sent',0)>86400:
+   try:
+    api('agent_models_report',_retries=False,_timeout=30,agents=cat)
+    st.update(digest=digest,sent=now); st.pop('quiet_until',None); sent=cat
+   except RuntimeError as e:
+    if 'Unknown operation' in str(e): st['quiet_until']=now+86400
+    else: st['looked']=0; log('Could not report the agents on this computer: '+str(e)[:200])
+  save(path,st)
+  return sent
+ except Exception as e:
+  with contextlib.suppress(Exception): log('Could not report the agents on this computer: '+str(e)[:200])
+  return None
 def enroll(agent=''):
  """Enroll this client under its computer. The computer is its signature (the fingerprint sent with every request); every client enrolled with the same
  signature appears under that computer on the hub, and a handoff sent to the computer reaches all of them."""
@@ -85,9 +145,10 @@ def enroll(agent=''):
  pc=r['computer']; others=[c['label'] for c in pc['clients'] if c['id']!=r['id']]
  print(f"Enrolled {r['label']} on computer {pc['name']} ({pc['id']})"+(f"; agents here: {info['agents']}" if info['agents'] else ''))
  print('Other clients on this computer: '+', '.join(others) if others else 'This is the first client enrolled on this computer.')
+ report_agent_models(force=True)   # hub 1.64.0: every agent here with its models, for the board
  if r.get('update'): print(r['update'])
  return r
-UPDATE_FILES=('aihub.py','modelswitch.py')
+UPDATE_FILES=('aihub.py','modelswitch.py','opencode-plugin.js')
 PACKAGE_DIR='aihubclient'  # modules of a split client; clients before aihub-1.12 ignore them, so the flat files must keep working without them
 KEEP_VERSIONS=3  # replaced versions kept under .client-versions/<version>/ for `update --rollback`
 def package_name_ok(name):
@@ -131,7 +192,9 @@ def rollback(version=''):
  src=here/'.client-versions'/version; staged={f.relative_to(src).as_posix():f.read_bytes() for f in src.rglob('*') if f.is_file()}
  for name,data in staged.items():
   if name not in UPDATE_FILES and not package_name_ok(name): raise RuntimeError('Saved version holds an unexpected file: '+name)
-  try: compile(data.decode('utf-8'),name,'exec')
+  try:
+   text=data.decode('utf-8')
+   if name.endswith('.py'): compile(text,name,'exec')
   except (SyntaxError,UnicodeDecodeError) as e: raise RuntimeError(f'{name} in saved version {version} does not compile ({e}); nothing was changed') from e
  save_version(here,list(staged)); install_files(here,staged)
  keep=keep_part()
@@ -150,7 +213,7 @@ def client_pin():
  return pin if isinstance(pin,str) and PIN_RE.fullmatch(pin) else ''
 def pin_client(version=''):
  """Keep this computer on one client version: the installed one, or (after putting it back) a version saved by an earlier update. `update`,
- agent.json "auto_update" and the portal's Update all computers then leave the client alone until `update --unpin`. The Agent Kit still updates."""
+ agent.json "auto_update" and the portal's Update all computers then leave the client alone until `update --unpin`. The Agent Kit is skipped too unless `update --kit-only --force-kit`."""
  here=Path(__file__).resolve().parent; installed=installed_version(here); version=version or installed
  if not PIN_RE.fullmatch(version): raise RuntimeError('A client version looks like aihub-1.15.0')
  if version!=installed:
@@ -188,8 +251,9 @@ def update(check=False,restart=True,prefer=''):
  for name,f in new.items():
   data=f['text'].encode('utf-8')
   if hashlib.sha256(data).hexdigest()!=f['sha256']: raise RuntimeError(name+' arrived damaged; nothing was changed')
-  try: compile(f['text'],name,'exec')
-  except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
+  if name.endswith('.py'):
+   try: compile(f['text'],name,'exec')
+   except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
   staged[name]=data
  write,kept,merged,conflicts=keep.plan(here,staged) if keep else (staged,[],[],[])
  if conflicts and prefer in ('mine','hub'): write,kept=keep.settle(staged,write,kept,conflicts,prefer); conflicts=[]
@@ -234,6 +298,8 @@ def enroll_prompt():
   else: log('AI Hub: this client is not enrolled under its computer yet. Run: python '+str(Path(__file__).resolve())+' enroll')
  except Exception as e: log('AI Hub: enrollment skipped: '+str(e))
 def auth_headers(cfg): return {'Authorization':'Bearer '+cfg['token'],'User-Agent':USER_AGENT,'X-AIHub-Fingerprint':fingerprint()}
+HEX64_RE=re.compile(r'[0-9a-f]{64}')
+def valid_hash(h): return isinstance(h,str) and bool(HEX64_RE.fullmatch(h))
 def sha256_file(path):
  h=hashlib.sha256()
  with open(path,'rb') as f:
@@ -264,6 +330,7 @@ def _request(cfg,data,timeout,length=None):
 def _put_blob(cfg,path,h,timeout,project=''):
  """Stream one file as raw bytes (no base64, no JSON). The hub checks the bytes against the hash in the URL. ?project names the project
  this upload is for, so a project the portal exempted from the file-size limits may exceed the default per-file cap."""
+ if not valid_hash(h): raise RuntimeError('Invalid blob hash: '+repr(h))
  with open(path,'rb') as f:
   headers={**auth_headers(cfg),'Content-Type':'application/octet-stream','Content-Length':str(os.fstat(f.fileno()).st_size)}
   url=cfg['url'].rstrip('/')+'/remote/blob/'+h+(('?project='+urllib.parse.quote(project)) if project else '')
@@ -273,6 +340,7 @@ PART_THRESHOLD=64*1024*1024  # larger files go up in parts when the hub supports
 def _put_parts(cfg,path,h,project,label=''):
  """Upload one large file as numbered parts and finish it. The hub is asked first which parts it already holds, so an interrupted upload
  continues where it stopped. Returns False when the hub predates uploads in parts (the caller then sends the file in one request)."""
+ if not valid_hash(h): raise RuntimeError('Invalid blob hash: '+repr(h))
  size=path.stat().st_size; parts=max(1,-(-size//PART_SIZE))
  try: state=api('blob_parts',hash=h)
  except RuntimeError as e:
@@ -294,6 +362,7 @@ def _download(cfg,h,dest,timeout=300,part=None):
  """Stream a blob to `dest`, verifying its hash on the fly. Raises Unsupported if the hub has no blob endpoint. The bytes go to `part` first
  (default: dest + '.part'), which a network failure leaves in place: the next attempt asks the hub for the rest only (an HTTP Range), so a cut
  connection or a restarted service resumes a large download instead of starting it again. A hub without ranges sends the whole file."""
+ if not valid_hash(h): raise RuntimeError('Invalid blob hash: '+repr(h))
  dest=Path(dest); part=Path(part) if part else dest.with_name(dest.name+'.part')
  headers=dict(auth_headers(cfg)); have=0
  with contextlib.suppress(OSError): have=part.stat().st_size
@@ -358,6 +427,18 @@ def _signin_post(url,path,body):
   except Exception: data={}
   e.close(); return e.code,(data if isinstance(data,dict) else {})
  except (urllib.error.URLError,socket.timeout,TimeoutError,ConnectionError,http.client.HTTPException) as e: raise TransientError('network error: '+str(e)) from e
+def hub_url_problem(url,allow_http=False):
+ """'' when this client may use url as its hub, else why not (aihub-1.35.0). HTTPS; plain HTTP to a hub on this computer; with allow_http
+ (setup --allow-http) also plain HTTP to one on the local network (a private address or a .local, .lan or .home.arpa name). Never a user name or password."""
+ import ipaddress
+ u=urllib.parse.urlsplit(url); host=(u.hostname or '').lower()
+ if u.username or u.password or u.scheme not in ('http','https') or not host: return 'The hub address must be https://host/path, with no user name or password'
+ if u.scheme=='https' or host in ('localhost','127.0.0.1','::1'): return ''
+ try: local=ipaddress.ip_address(host).is_private
+ except ValueError: local=host.endswith(('.local','.lan','.home.arpa')) or '.' not in host
+ if allow_http and local: return ''
+ return ('HTTPS is required except for a hub on this computer (localhost)'+('' if allow_http else '; for a hub on your local network, add --allow-http')
+         if local or not allow_http else 'Plain HTTP is only allowed to a hub on your local network; use HTTPS')
 def device_signin(url):
  """Device sign-in (hub 1.18): ask the hub for this computer's own key. Shows a short code to enter in the portal (Connect devices, Approve a
  new computer), waits for the approval and returns the hub's answer {access_token, device_id, label, mode}. The key comes already bound to this
@@ -514,8 +595,9 @@ def fetch_parts(here):
   if not package_name_ok(name) or 'text' not in f or (here/name).exists(): continue
   data=f['text'].encode('utf-8')
   if hashlib.sha256(data).hexdigest()!=f['sha256']: raise RuntimeError(name+' arrived damaged; nothing was changed')
-  try: compile(f['text'],name,'exec')
-  except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
+  if name.endswith('.py'):
+   try: compile(f['text'],name,'exec')
+   except SyntaxError as e: raise RuntimeError(f'{name} from the hub does not compile ({e}); nothing was changed') from e
   staged[name]=data
  if not staged: raise RuntimeError('The hub has no aihubclient/ modules for this client: run aihub.py update')
  install_files(here,staged); log('Fetched the client modules that were missing here: '+', '.join(sorted(staged)))
@@ -566,9 +648,22 @@ def usage_entry(*args,**kwargs): return client_part('token_usage').usage_entry(H
 def day_totals(*args,**kwargs): return client_part('token_usage').day_totals(HERE,*args,**kwargs)
 def claude_tokens(*args,**kwargs): return client_part('token_usage').claude_tokens(HERE,*args,**kwargs)
 def codex_tokens(*args,**kwargs): return client_part('token_usage').codex_tokens(HERE,*args,**kwargs)
+def backfill_tokens(*args,**kwargs): return client_part('token_usage').backfill_tokens(HERE,*args,**kwargs)
 # aihubclient/kit.py
 def kit_folder(*args,**kwargs): return client_part('kit').kit_folder(HERE,*args,**kwargs)
+def pinned_kit_project(*args,**kwargs): return client_part('kit').pinned_kit_project(HERE,*args,**kwargs)
+def pin_kit_project(*args,**kwargs): return client_part('kit').pin_kit_project(HERE,*args,**kwargs)
+def find_kit(*args,**kwargs): return client_part('kit').find_kit(HERE,*args,**kwargs)
 def update_kit(*args,**kwargs): return client_part('kit').update_kit(HERE,*args,**kwargs)
+# aihubclient/conversations.py (aihub-1.31.0, hub 1.70.0): which conversation each agent carries on next here, and the portal's Start fresh
+def conversation_resume_days(*args,**kwargs): return client_part('conversations').conversation_resume_days(HERE,*args,**kwargs)
+def conversation_folders(*args,**kwargs): return client_part('conversations').conversation_folders(HERE,*args,**kwargs)
+def conversation_title(*args,**kwargs): return client_part('conversations').conversation_title(HERE,*args,**kwargs)
+def conversation_agent_title(*args,**kwargs): return client_part('conversations').conversation_agent_title(HERE,*args,**kwargs)
+def conversation_entries(*args,**kwargs): return client_part('conversations').conversation_entries(HERE,*args,**kwargs)
+def report_conversations(*args,**kwargs): return client_part('conversations').report_conversations(HERE,*args,**kwargs)
+def conversation_dropped(*args,**kwargs): return client_part('conversations').conversation_dropped(HERE,*args,**kwargs)
+def conversation_fresh_task(*args,**kwargs): return client_part('conversations').conversation_fresh_task(HERE,*args,**kwargs)
 # aihubclient/receiver.py
 def command_list(*args,**kwargs): return client_part('receiver').command_list(HERE,*args,**kwargs)
 def receiver_python(*args,**kwargs): return client_part('receiver').receiver_python(HERE,*args,**kwargs)
@@ -577,16 +672,20 @@ def receiver_spawn(*args,**kwargs): return client_part('receiver').receiver_spaw
 def run_commands(*args,**kwargs): return client_part('receiver').run_commands(HERE,*args,**kwargs)
 def project_root(*args,**kwargs): return client_part('receiver').project_root(HERE,*args,**kwargs)
 def update_task(*args,**kwargs): return client_part('receiver').update_task(HERE,*args,**kwargs)
+def usage_backfill_task(*args,**kwargs): return client_part('receiver').usage_backfill_task(HERE,*args,**kwargs)
 def handle_task(*args,**kwargs): return client_part('receiver').handle_task(HERE,*args,**kwargs)
 def receiver_options(*args,**kwargs): return client_part('receiver').receiver_options(HERE,*args,**kwargs)
 def receiver_gui_env(*args,**kwargs): return client_part('receiver').receiver_gui_env(HERE,*args,**kwargs)
 def receiver_message(*args,**kwargs): return client_part('receiver').receiver_message(HERE,*args,**kwargs)
+def close_note(*args,**kwargs): return client_part('receiver').close_note(HERE,*args,**kwargs)
 def receiver_can_ask(*args,**kwargs): return client_part('receiver').receiver_can_ask(HERE,*args,**kwargs)
 def handoff_report(*args,**kwargs): return client_part('receiver').handoff_report(HERE,*args,**kwargs)
+def handoff_waiting(*args,**kwargs): return client_part('receiver').handoff_waiting(HERE,*args,**kwargs)
 def receive_handoff(*args,**kwargs): return client_part('receiver').receive_handoff(HERE,*args,**kwargs)
 SCOPE_PREFIX=None  # cached: the systemd-run words that start a receiver helper outside the service's cgroup ([] where none is needed or possible)
 CGROUP_FILE=Path('/proc/self/cgroup')
 BUSY_POLL=15; BUSY_LIMIT=6*3600  # a handoff whose folder another sync holds waits for it, checking every BUSY_POLL s, at most BUSY_LIMIT s
+QUESTION_WAIT=900; QUESTION_CHECK=20  # a desktop question comes down after QUESTION_WAIT s with no answer; every QUESTION_CHECK s it looks whether what it asks about still waits here (aihub-1.33.0)
 def scope_prefix(*args,**kwargs): return client_part('receiver').scope_prefix(HERE,*args,**kwargs)
 def sync_busy(*args,**kwargs): return client_part('receiver').sync_busy(HERE,*args,**kwargs)
 def wait_for_folder(*args,**kwargs): return client_part('receiver').wait_for_folder(HERE,*args,**kwargs)
@@ -604,18 +703,19 @@ def install_agent(*args,**kwargs): return client_part('receiver').install_agent(
 def build_parser():
  """The command line: one verb and its few options (the settings themselves live in the device config files)."""
  p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',type=Path,help='device config path (never uploaded)'); sub=p.add_subparsers(dest='cmd',required=True)
- setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt'); setup.add_argument('--paste',action='store_true',help='type a key from the portal instead of approving this computer in the portal'); setup.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
+ setup=sub.add_parser('setup'); setup.add_argument('--url',default='http://localhost:8080/ai'); setup.add_argument('--key-file',help='Read the device token from the downloaded KEY.txt'); setup.add_argument('--paste',action='store_true',help='type a key from the portal instead of approving this computer in the portal'); setup.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)'); setup.add_argument('--allow-http',action='store_true',help='allow plain http to a hub on your local network (the key is then sent unencrypted)')
  ep=sub.add_parser('enroll',help='enroll this client under its computer on the hub'); ep.add_argument('--agent',default='',help='agent this client serves (codex, claude, opencode)')
  sub.add_parser('computers',help='list computers and their clients (handoff targets)')
  up=sub.add_parser('update',help='install the client version the hub carries (aihub.py, modelswitch.py), then pull and reinstall the Agent Kit'); up.add_argument('--check',action='store_true',help='only say whether an update is available')
  up.add_argument('--no-kit',action='store_true',help='update the client only, not the Agent Kit'); up.add_argument('--kit-only',action='store_true',help='update the Agent Kit only')
+ up.add_argument('--kit-project',default='',metavar='PROJECT',help='pin and use this hub project ID for the Agent Kit'); up.add_argument('--force-kit',action='store_true',help='update the Agent Kit even when this computer is pinned to a client version')
  up.add_argument('--versions',action='store_true',help='list the client versions saved by earlier updates'); up.add_argument('--rollback',nargs='?',const='',metavar='VERSION',help='put back a saved client version (the newest when none is named)')
  up.add_argument('--pin',nargs='?',const='',metavar='VERSION',help='stay on the installed client version (or put back a saved one and stay on it): updates leave the client alone')
  up.add_argument('--unpin',action='store_true',help='follow the hub again: the next update installs the client the hub carries')
  up.add_argument('--keep-mine',action='store_true',help='where a file was changed here and on the hub on the same lines, keep this computer\'s version')
  up.add_argument('--take-hub',action='store_true',help='where a file was changed here and on the hub on the same lines, install the hub\'s (yours stays in .client-versions/)')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
- sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink'); sub.add_parser('rotate-key',help="replace this computer's hub key with a new one (the old one stops soon after)")
+ sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agy','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink'); sub.add_parser('rotate-key',help="replace this computer's hub key with a new one (the old one stops soon after)")
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
  ap.add_argument('--background',action='store_true')
  rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true'); rp.add_argument('--headless',action='store_true')
@@ -627,11 +727,27 @@ def build_parser():
  tk=sub.add_parser('task',help='prompt handoffs: send a task to another computer or a connector and get its answer back (aihub.py task -h)'); tk.add_argument('rest',nargs=argparse.REMAINDER)
  sk=sub.add_parser('skills',help='hub skills on this computer: sync the ones it follows, list, follow, unfollow (aihub.py skills -h)'); sk.add_argument('rest',nargs=argparse.REMAINDER)
  bk=sub.add_parser('backups',help="off-disk copies of the hub: fetch the encrypted copies the hub keeps for this computer (aihub.py backups -h)"); bk.add_argument('rest',nargs=argparse.REMAINDER)
+ us=sub.add_parser('usage',help='token usage: backfill past Claude Code and Codex transcripts to the hub (aihub.py usage -h)'); us.add_argument('rest',nargs=argparse.REMAINDER)
+ for verb,text in (('lock','claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),('unlock','release your locks (aihub.py unlock -h)'),
+                   ('locks','who holds which locks in a project (aihub.py locks -h)'),('scratchpad','read or post to a project\'s scratchpad: intents, notes, questions, done, and the collision check (aihub.py scratchpad -h)')):
+  sub.add_parser(verb,help=text,add_help=False).add_argument('rest',nargs=argparse.REMAINDER)
  hp=sub.add_parser('hook'); hp.add_argument('client',choices=['claude','claude-prompt','codex','opencode',*STATUS_HOOKS]); hp.add_argument('payload',nargs='?')
  return p
+OWN_OPTIONS=('lock','unlock','locks','scratchpad')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
+def split_verb(argv):
+ """(argv for build_parser, the verb's own arguments or None). For the verbs in OWN_OPTIONS everything after the verb goes to its module as
+ written, so `aihub.py locks --mine` and `aihub.py lock -h` reach aihubclient/teamwork.py."""
+ i=0
+ while i<len(argv):
+  a=argv[i]
+  if a=='--config': i+=2; continue
+  if a.startswith('--config='): i+=1; continue
+  return (argv[:i+1],argv[i+1:]) if a in OWN_OPTIONS else (argv,None)
+ return argv,None
 def main():
  global CONFIG,AGENT_CONFIG
- args=build_parser().parse_args()
+ argv,rest=split_verb(sys.argv[1:]); args=build_parser().parse_args(argv)
+ if rest is not None: args.rest=rest
  if args.config:
   CONFIG=args.config.expanduser().resolve(); AGENT_CONFIG=CONFIG.with_name('agent.json')
   os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
@@ -651,6 +767,8 @@ def main():
   if not skills: raise RuntimeError('Skill sync needs the aihubclient folder beside aihub.py: run aihub.py update')
   skills.main(HERE,args.rest or ['-h']); return
  if args.cmd=='backups': client_part('backups').main(HERE,args.rest or ['-h']); return
+ if args.cmd=='usage': client_part('token_usage').main(HERE,args.rest or ['-h']); return
+ if args.cmd in ('lock','unlock','locks','scratchpad'): client_part('teamwork').main(HERE,args.cmd,args.rest); return   # aihubclient/teamwork.py (aihub-1.30.0)
  if args.cmd=='agent':
   if args.background:
    logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)
@@ -668,8 +786,11 @@ def main():
   if args.keep_mine and args.take_hub: raise SystemExit('Choose --keep-mine or --take-hub, not both')
   if not args.kit_only and update(args.check,prefer='mine' if args.keep_mine else 'hub' if args.take_hub else '') and not args.check and not args.no_kit:
    # The client was just replaced: the kit step runs in the new program, so it follows the newest kit logic.
-   subprocess.run([sys.executable,str(Path(__file__).resolve()),'--config',str(CONFIG),'update','--kit-only']); return
-  if not args.no_kit: update_kit(args.check)
+   cmd=[sys.executable,str(Path(__file__).resolve()),'--config',str(CONFIG),'update','--kit-only']
+   if args.kit_project: cmd+=['--kit-project',args.kit_project]
+   if args.force_kit: cmd.append('--force-kit')
+   subprocess.run(cmd); return
+  if not args.no_kit: update_kit(args.check,force=args.force_kit,kit_project=args.kit_project)
   return
  if args.cmd=='computers':
   for pc in api('computers_list'):
@@ -679,9 +800,9 @@ def main():
     print(f"    {c['label']}  {c['id']}  "+('agents: '+', '.join(names) if names else 'agents unknown')+('' if c['enrolled'] else '  [not enrolled]'))
   return
  if args.cmd=='setup':
-  from urllib.parse import urlsplit
-  endpoint=urlsplit(args.url)
-  if endpoint.username or endpoint.password or endpoint.scheme not in ('http','https') or (endpoint.scheme=='http' and endpoint.hostname not in ('localhost','127.0.0.1','::1')): raise RuntimeError('HTTPS is required except for loopback testing')
+  why=hub_url_problem(args.url,args.allow_http)
+  if why: raise RuntimeError(why)
+  if urllib.parse.urlsplit(args.url).scheme=='http' and args.allow_http: print('Warning: plain HTTP. This computer\'s key travels unencrypted on your network; use HTTPS when the hub has an address with a certificate.')
   got=None if args.key_file or args.paste else device_signin(args.url)   # no key given: this computer asks the hub for its own
   if got: token=got['access_token']; print(f"Approved as {got.get('label','this computer')} ({got.get('mode','write')} access)")
   else:

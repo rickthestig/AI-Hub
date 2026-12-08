@@ -12,6 +12,7 @@ from hubstore.users import RANK, _members
 
 NT_ASK_QUIET=60   # one "waiting for you" alert per agent session in this many seconds
 _NT_ASKED={}
+ALLOW_LINKS=[]   # hub 1.72.0: a function (ask_id, project_id) giving the one-time token of a removal alert's Allow button (hubstore/allow_links.py)
 def _nt_project(c,project_id):
  r=c.execute('SELECT name FROM projects WHERE id=?',(project_id,)).fetchone()
  return r[0] if r else project_id
@@ -83,14 +84,19 @@ def alert_lock_broken(project_id,path,holder_label):
   with connect() as c: name=_nt_project(c,project_id)
   notify_event('lock_broken',f'Lock broken: {name}',f'The lock {holder_label} held on {path} in {name} was broken.')
  except Exception: pass
-def alert_removal_asked(project_id,who_label,key=''):
+def alert_removal_asked(project_id,who_label,key='',ask_id=0):
  """A key tried to remove files or restore a revision in a project whose removals need the owner's yes (hubstore/removal_guard.py). Since hub
  1.43.0 it is the approvals alert, which destinations that chose the older removal_asked event get too (once). key (hub 1.49.0): who asked,
- so the maintainers who may decide hear of it and the asker does not."""
+ so the maintainers who may decide hear of it and the asker does not. ask_id (hub 1.72.0): the ask recorded, so the alert carries an Allow
+ button, a one-time link to that ask on the hub's own page (hubstore/allow_links.py); it approves nothing by itself."""
  if not (notify_wanted('approvals') or notify_wanted('removal_asked')): return
  try:
   with connect() as c: name=_nt_project(c,project_id); people=_nt_deciders(c,'approvals',project_id,(key,))
-  notify_event('approvals',f'Removal needs your yes: {name}',f'{who_label} asked to remove files or restore a revision in {name}. Open Settings, Approvals in the hub to allow it.',also=('removal_asked',),people=people)
+  allow=''
+  if ask_id and ALLOW_LINKS:
+   try: allow=ALLOW_LINKS[0](ask_id,project_id) or ''
+   except Exception: allow=''   # the alert still goes, without the button
+  notify_event('approvals',f'Removal needs your yes: {name}',f'{who_label} asked to remove files or restore a revision in {name}. Open Settings, Approvals in the hub to allow it.',also=('removal_asked',),people=people,allow=allow)
  except Exception: pass
 def alert_deploy_held(c,project_id,target,kind,name,revision,writer):
  """A deploy started waiting for the owner's yes (hubstore/tasks.py, inside the save's transaction, with its connection)."""

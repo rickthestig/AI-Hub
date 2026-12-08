@@ -1,9 +1,9 @@
-/* Usage by day (hubstore/usage_days.py, hub 1.34.0): a panel on the Status page under the overview. One row per computer, app or person with
+/* Usage by day (hubstore/usage_days.py, hub 1.34.0): a panel that opens from its figure on the Status page (before 1.74.0, under the overview). One row per computer, app or person with
    what they did in the period (saves, handoffs, quick tasks, skill uses), a bar for each day, the models and agents behind the saves, and a flag
    for whoever has gone quiet or saves far more than usual. "When to flag" sets both limits. Both looks load this script, before status.js. */
 const USAGE_WORDS={saves:['save','saves'],handoffs_sent:['handoff sent','handoffs sent'],handoffs_taken:['handoff taken','handoffs taken'],
   tasks_sent:['quick task sent','quick tasks sent'],tasks_taken:['quick task taken','quick tasks taken'],skills_used:['skill use','skill uses']};
-let usageDaysBusy=false;
+let usageDaysBusy=false,usageDaysLast=null;
 function usageCount(field,n){return n+' '+USAGE_WORDS[field][n===1?0:1]}
 function usageDaysPanel(){
   let box=$('usage-days');
@@ -16,8 +16,7 @@ function usageDaysPanel(){
   head.append(el('h3','Usage by day'),range);
   const sum=el('p','','muted small-note');sum.id='usage-days-summary';
   const list=el('div',undefined,'rows');list.id='usage-days-list';list.append(...skelRows(2));
-  const more=document.createElement('details'),form=document.createElement('form');form.id='usage-days-flags';
-  more.append(el('summary','When to flag'),form);
+  const form=document.createElement('form');form.id='usage-days-flags';
   const pair=el('div',undefined,'field-pair');
   const quiet=document.createElement('input'),busy=document.createElement('input');
   for(const [input,id,max] of [[quiet,'usage-quiet-days',90],[busy,'usage-busy-saves',100000]]){input.id=id;input.type='number';input.min='0';input.max=String(max);input.step='1';input.required=true}
@@ -31,8 +30,15 @@ function usageDaysPanel(){
     notice(`Flags: quiet after ${r.quiet_days||'never'}${r.quiet_days?' day'+(r.quiet_days===1?'':'s'):''}, busy at ${r.busy_saves||'never'}${r.busy_saves?' saves a day':''}.`);
     await usageDaysRefresh();
   });
-  box.append(head,el('p','What each computer, app and person did each day: saves, handoffs, quick tasks and skill uses.','muted small-note'),sum,list,more);
-  $('status-grid').after(box);
+  box.append(head,el('p','What each computer, app and person did each day: saves, handoffs, quick tasks and skill uses.','muted small-note'),sum,list);
+  // 1.74.0: the report opens from its figure on Status, in a pop-up; when to flag is on Settings, Usage and alerts. An older page keeps both here.
+  const home=typeof popupBody==='function'&&popupBody('usage-days'),slot=typeof settingsSlot==='function'&&settingsSlot('usage-days-flag-panel');
+  if(slot){
+    const flags=el('article',undefined,'panel');flags.id='usage-days-flag-panel';
+    flags.append(el('h3','When usage is flagged'),el('p','A computer, app or person is flagged in Usage by day when it goes quiet for this long, or saves this much in one day.','muted small-note'),form);
+    slot.append(flags);
+  }else{const more=document.createElement('details');more.append(el('summary','When to flag'),form);box.append(more)}
+  if(home)home.append(box);else $('status-grid').after(box);
   return box;
 }
 function usageDaysRow(r,days){
@@ -67,7 +73,7 @@ async function usageDaysRefresh(){
   try{
     usageDaysPanel();
     const n=parseInt($('usage-days-range').value,10)||14;
-    const r=await api('usage_days',{days:n,tz_minutes:-new Date().getTimezoneOffset()});
+    const r=await api('usage_days',{days:n,tz_minutes:-new Date().getTimezoneOffset()});usageDaysLast=r;   // the Status figure reads it
     $('usage-quiet-days').value=String(r.settings.quiet_days);$('usage-busy-saves').value=String(r.settings.busy_saves);
     const list=$('usage-days-list');list.replaceChildren();
     const flagged=r.rows.filter(x=>x.flags.length).length;

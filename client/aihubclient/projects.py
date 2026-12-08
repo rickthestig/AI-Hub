@@ -59,7 +59,7 @@ def scan(hub,root,unlimited=False):
   names=set()
   for folder,dirs,files in os.walk(root,followlinks=False):
    dirs[:]=[d for d in dirs if d.lower() not in hub.SKIP and not (Path(folder)/d).is_symlink()]
-   names.update((Path(folder)/f).relative_to(root).as_posix() for f in files)
+   names.update((Path(folder)/f).relative_to(root).as_posix() for f in files if not (Path(folder)/f).is_symlink())
  # In non-Git .NET projects, identify generated paths from real project files.
  # Do not globally exclude 'bin': it can contain source scripts in other projects.
  dotnet_dirs={str(Path(n).parent).replace('\\','/') for n in names if n.lower().endswith(('.csproj','.fsproj','.vbproj'))} if not git_project else set()
@@ -72,6 +72,8 @@ def scan(hub,root,unlimited=False):
  for name in sorted(names):
   if any(name.casefold().startswith(prefix.casefold()) for prefix in generated): continue
   if not hub.safe_name(name) or any(fnmatch.fnmatch(name,p) for p in patterns): continue
+  cand=root/name
+  if any(c.is_symlink() for c in (cand,*cand.parents) if c!=root and root in c.parents): continue
   p=hub.local_path(root,name)
   if not p.exists(): continue
   if not p.is_file(): continue
@@ -191,9 +193,12 @@ def finish_pending(hub,root,state):
   # The hub refused the whole save and kept nothing (newer work to merge first, or someone else's lock): the files are still here, so the
   # record goes and the next push rebuilds it. Kept, it blocked push, sync and pull once anyone else saved (the two-person trial, hub 1.58.0).
   if str(e).startswith(('Conflict:','Locked:')) and pending.exists(): pending.unlink()
+  if str(e).startswith('Locked:'): raise RuntimeError(hub.client_part('teamwork').clean(e,True)) from e   # it names others' locks and notes: printed without control characters
   raise
  state.update(revision=result['revision'],manifest=record['manifest']); hub.save(root/'.aihub'/'state.json',state); pending.unlink()
  print('Saved checkpoint',result['revision'])
+ # The save checks' warnings (aihub-1.30.0): others' locks this save touched, with their holders and notes, intents it changed, possible secrets.
+ for w in (result.get('warnings') or []) if isinstance(result,dict) else []: print('Warning:',hub.client_part('teamwork').clean(w,True))
 def merge3(hub,base,local,remote):
  """Three-way merge of text, line by line. Returns (merged, clean): clean is False when both sides changed the same lines (or inserted at
  the same place) differently, and then `merged` is None. Changes in different parts of a file are combined."""
@@ -223,11 +228,16 @@ def sync(hub,root):
   stage=root/'.aihub'/'staging'; shutil.rmtree(stage,ignore_errors=True); stage.mkdir(parents=True)
   partial=root/'.aihub'/'partial'; partial.mkdir(parents=True,exist_ok=True)  # unfinished downloads, kept for the next try to resume
   try:
+   for name,h in theirs.items():
+    if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
    caps={'blob':True}; take={}; drop=[]; merged=[]; conflicts=[]
    def text_of(name,h,revision,tag):
+    if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
     dest=stage/(tag+'-'+hashlib.sha256(name.encode()).hexdigest()[:16]); hub.fetch_file(state['project'],name,h,revision,dest,caps,partial/h)
     if dest.stat().st_size>hub.MERGE_LIMIT: raise ValueError('too large to merge')
-    return dest.read_bytes().decode('utf-8')
+    raw=dest.read_bytes()
+    if b'\x00' in raw: raise ValueError('binary file')
+    return raw.decode('utf-8')
    for i,name in enumerate(sorted(names)):
     b,l,r=base.get(name),local.get(name),theirs.get(name)
     if l==r or r==b: continue  # same on both sides, or the hub did not touch it: this folder's version stands
@@ -239,19 +249,32 @@ def sync(hub,root):
     try:
      path=hub.local_path(root,name)
      if path.stat().st_size>hub.MERGE_LIMIT: raise ValueError('too large to merge')
-     text,clean=hub.merge3(text_of(name,b,state['revision'],'base'),path.read_bytes().decode('utf-8'),text_of(name,r,remote['revision'],'hub'))
+     local_raw=path.read_bytes()
+     if b'\x00' in local_raw: raise ValueError('binary file')
+     text,clean=hub.merge3(text_of(name,b,state['revision'],'base'),local_raw.decode('utf-8'),text_of(name,r,remote['revision'],'hub'))
     except (ValueError,RuntimeError) as e: conflicts.append(f'{name} ({e if isinstance(e,ValueError) and "too large" in str(e) else "not mergeable text, or its earlier version is no longer on the hub"})'); continue
     if not clean: conflicts.append(name+' (both sides changed the same lines)'); continue
     dest=stage/str(i); dest.write_bytes(text.encode('utf-8')); take[name]=dest; merged.append(name)
    shutil.rmtree(partial,ignore_errors=True)  # every download finished
    if conflicts: raise RuntimeError('Cannot combine the hub\'s revision '+str(remote['revision'])+' with this folder; nothing was changed. Settle these by hand (the hub\'s versions: get_project / read_file), then push:\n  '+'\n  '.join(conflicts))
    for name,h in local.items():  # nothing may have changed while downloading
-    if hub.sha256_file(hub.local_path(root,name))!=h: raise RuntimeError('File changed during sync: '+name)
-   for name,dest in take.items():
-    p=hub.local_path(root,name); p.parent.mkdir(parents=True,exist_ok=True); os.replace(dest,p)
+    p=hub.local_path(root,name)
+    if not p.is_file() or hub.sha256_file(p)!=h: raise RuntimeError('File changed during sync: '+name)
+   drop_set=set(drop)
+   for name in take:
+    p=hub.local_path(root,name)
+    if p.exists() and not p.is_file(): raise RuntimeError('Local directory blocks file: '+name)
+    for anc in p.parents:
+     if anc==root: break
+     if anc.exists() and not anc.is_dir() and anc.relative_to(root).as_posix() not in drop_set: raise RuntimeError('Local file blocks directory: '+name)
+   for name in drop:
+    p=hub.local_path(root,name)
+    if p.exists() and not p.is_file(): raise RuntimeError('Local directory blocks removal: '+name)
    for name in drop:
     p=hub.local_path(root,name)
     if p.exists(): p.unlink()
+   for name,dest in take.items():
+    p=hub.local_path(root,name); p.parent.mkdir(parents=True,exist_ok=True); os.replace(dest,p)
   finally: shutil.rmtree(stage,ignore_errors=True)
   state.update(revision=remote['revision'],manifest=theirs); hub.save(root/'.aihub'/'state.json',state)
   print(f"Synced to revision {remote['revision']}: {len(take)-len(merged)} file(s) taken from the hub, {len(merged)} merged, {len(drop)} removed"+(' ('+', '.join(merged)+')' if merged else ''))
@@ -266,6 +289,7 @@ def fetch_file(hub,project,name,h,revision,dest,caps,part=None,basis=None):
  """Download one file into `dest`: raw streaming from the blob endpoint, or the JSON read_file call on an older hub. `part` is where the
  streamed bytes wait until the file is whole; one left by an interrupted download is resumed. basis: this computer's copy of an earlier
  version, so only the changed parts are fetched (aihubclient/delta.py); an older hub, or anything that goes wrong there, fetches the whole file."""
+ if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash: '+repr(h))
  if caps['blob']:
   cfg=hub.load(hub.CONFIG)
   if basis and caps.get('delta',True) and not (part and Path(part).exists()):   # a whole download that was cut off resumes instead
@@ -282,6 +306,8 @@ def pull(hub,root):
   state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json')); remote=hub.api_opt('get_project',{'history':False},project_id=state['project'])
   targets=set(remote['manifest'])|set(state['manifest']); current={}; conflicts=[]
   if len({n.casefold() for n in targets})!=len(targets): raise RuntimeError('Case-colliding filenames cannot be synchronized across Windows/Linux')
+  for name,h in remote['manifest'].items():
+   if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
   for name in targets:
    p=hub.local_path(root,name)
    if p.exists() and not p.is_file(): raise RuntimeError('Local directory blocks file: '+name)

@@ -50,6 +50,7 @@ class RoutineStoreTests(unittest.TestCase):
         'store.connect().execute("SELECT count(*) FROM routines").fetchone()[0]]))')
   with tempfile.TemporaryDirectory() as d:
    env=dict(os.environ,AI_DATA=d,WEB_TOKEN_FILE=str(Path(d)/'web-token'),AI_BACKGROUND='0')
+   if store.PG: env['AI_DB_URL']=new_hub_database()   # a new hub on PostgreSQL is a new database, not a new folder
    out=subprocess.run([sys.executable,'-c',code],cwd=ROOT,env=env,capture_output=True,text=True,timeout=120)
   self.assertEqual(out.returncode,0,out.stderr); self.assertEqual(json.loads(out.stdout.strip().splitlines()[-1]),[[],[],0])
  def test_a_saved_prompt_goes_only_when_sent_and_its_answer_comes_back(self):

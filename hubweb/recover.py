@@ -16,8 +16,12 @@ def enable():
  return 'Portal sign-in is ON.' if first_run.enabled() else 'Portal sign-in is ON. Now remove the SWAG auth_basic lines AND the injected Authorization line together.'
 def disable(reset_factors=False):
  with store.connect() as c:
-  c.execute("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window')"); c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM oauth_requests')
-  if reset_factors: c.execute("DELETE FROM login_secrets WHERE kind IN ('password','totp','reg_challenge')"); c.execute('DELETE FROM login_passkeys')
+  c.execute("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window')")
+  c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM sso_sessions'); c.execute('DELETE FROM sso_requests')
+  c.execute('DELETE FROM break_glass_sessions'); c.execute('DELETE FROM oauth_requests')
+  if reset_factors:
+   c.execute("DELETE FROM login_secrets WHERE kind IN ('password','totp','reg_challenge')")
+   c.execute('DELETE FROM login_passkeys'); c.execute('DELETE FROM sso_owner')
  lc.clear_failures()
  note=''
  if first_run.enabled(): note=' Create a new sign-in at /ai/oauth/setup with the setup code.' if reset_factors else ' This hub has no other login: sign in again at /ai/oauth/portal (it turns sign-in back on when the hub restarts).'

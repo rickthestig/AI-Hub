@@ -6,7 +6,9 @@ program, and reads its settings and helpers through it (hub.CONFIG, hub.api, ...
 patch them on aihub. aihub.py keeps a function under each of these names that loads this module and passes itself.
 """
 import contextlib
+import errno
 import hashlib
+import html
 import io
 import os
 import shlex
@@ -14,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 def command_list(hub,value):
@@ -84,9 +87,22 @@ def update_task(hub,task,conf):
   out.write(r.stdout+r.stderr)
   if r.returncode: return 'failed',out.getvalue().strip()
  return 'done',out.getvalue().strip()
+def usage_backfill_task(hub,task,conf):
+ """A portal request to backfill past Claude Code and Codex token usage from local transcripts. agent.json "remote_backfill": false refuses."""
+ if conf.get('remote_backfill') is False: return 'skipped','Remote token backfill disabled in agent.json'
+ try: days=int(task.get('name') or 400)
+ except (TypeError,ValueError): days=400
+ days=max(1,min(3650,days))
+ res=hub.backfill_tokens(days=days)
+ summary=f"Backfilled {res['entries_sent']} token usage entries across {res['projects_matched']} project(s) from {res['files_scanned']} transcript file(s) (last {days} days)"
+ if res.get('skipped_old'): summary+=f"; {res['skipped_old']} older entries skipped"
+ if res.get('errors'): return 'failed',summary+'; errors: '+'; '.join(str(e) for e in res['errors'])
+ return 'done',summary
 def handle_task(hub,task,conf):
  """Do one hub task using only this device's agent.json. Returns (status, output)."""
  if task['kind']=='update': return hub.update_task(task,conf)
+ if task['kind']=='usage_backfill': return hub.usage_backfill_task(task,conf)
+ if task['kind']=='fresh': return hub.conversation_fresh_task(task,conf)   # portal: Start fresh (aihub-1.31.0, aihubclient/conversations.py)
  entry=conf['projects'].get(task['project'])
  if not entry: return 'skipped','This device has no local folder for the project (agent.json)'
  root=hub.project_root(entry)
@@ -126,31 +142,95 @@ def receiver_can_ask(hub):
  hub.receiver_gui_env()
  if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')): return False
  return any(shutil.which(t) for t in ('notify-send','zenity','kdialog'))
-def receiver_message(hub,text,question=False):
- """YES/NO question or an error message, shown on the desktop. A question answers True (yes), False (no) or None (dismissed, timed out, or no way
- to ask here): only a real no stops the receiver asking again."""
+def close_note(hub,note_id):
+ """Take a desktop notification down by the id notify-send -p printed (org.freedesktop.Notifications.CloseNotification), with whichever D-Bus
+ tool is here (client aihub-1.33.0): notify-send has no way to take one down, and a critical one stays on a GNOME screen until it is."""
+ note_id=str(note_id or '').strip()
+ if not note_id.isdigit(): return False
+ dest,path='org.freedesktop.Notifications','/org/freedesktop/Notifications'
+ for argv in (['gdbus','call','--session','--dest',dest,'--object-path',path,'--method',dest+'.CloseNotification',note_id],
+              ['busctl','--user','call',dest,path,dest,'CloseNotification','u',note_id],
+              ['dbus-send','--session','--type=method_call','--dest='+dest,path,dest+'.CloseNotification','uint32:'+note_id]):
+  if not shutil.which(argv[0]): continue
+  with contextlib.suppress(OSError,subprocess.SubprocessError):
+   if subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10).returncode==0: return True
+ return False
+def receiver_message(hub,text,question=False,still_waiting=None,wait=None,check=None):
+ """YES/NO question or an error message, shown on the desktop. A question answers True (yes), False (no) or None (dismissed, timed out, withdrawn,
+ or no way to ask here): only a real no stops the receiver asking again. A question comes down by itself after `wait` seconds (hub.QUESTION_WAIT)
+ with no answer, and as soon as still_waiting() (checked every `check` seconds, hub.QUESTION_CHECK) says what it asks about no longer waits
+ here (client aihub-1.33.0): the notification is closed or the dialog ended, so nothing is left on screen to answer."""
+ wait=hub.QUESTION_WAIT if wait is None else wait; check=hub.QUESTION_CHECK if check is None else check
+ def answered(ended):
+  """'done' once ended(seconds) says the question closed, 'timeout' after `wait` seconds, 'withdrawn' as soon as still_waiting() says no
+  (a failing check counts as still waiting)."""
+  deadline=time.monotonic()+wait
+  while True:
+   left=deadline-time.monotonic()
+   if left<=0: return 'timeout'
+   if ended(min(check,left)): return 'done'
+   if still_waiting is not None:
+    try: waiting=still_waiting()
+    except Exception: waiting=True
+    if not waiting: return 'withdrawn'
+ def exited(p):
+  def ended(seconds):
+   try: p.wait(timeout=seconds); return True
+   except subprocess.TimeoutExpired: return False
+  return ended
+ def down(p,how):
+  with contextlib.suppress(OSError,subprocess.SubprocessError):
+   if p.poll() is None: p.kill()
+   p.wait(timeout=5)
+  hub.log('A question came down unanswered: '+('nobody answered it in time' if how=='timeout' else 'what it asked about no longer waits here'))
  if sys.platform=='win32':
   import ctypes
   flags=(0x00000004 | 0x00000020 if question else 0x00000010) | 0x00010000  # foreground
-  return ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6
- run=lambda argv,wait: subprocess.run(argv,capture_output=True,text=True,timeout=wait,stdin=subprocess.DEVNULL)
+  if not question: return ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6
+  # The box runs in a thread of this helper, so that a question nobody answers, or one about a task that no longer waits, ends with the helper.
+  box={}
+  shown=threading.Thread(target=lambda:box.setdefault('yes',ctypes.windll.user32.MessageBoxW(None,text,'AI Hub handoff',flags)==6),daemon=True)
+  shown.start()
+  def ended(seconds):
+   shown.join(seconds); return not shown.is_alive()
+  return box.get('yes') if answered(ended)=='done' else None
  if not question:
   with contextlib.suppress(OSError,subprocess.SubprocessError):
-   if shutil.which('notify-send'): run(['notify-send','-a','AI Hub','-u','critical','AI Hub handoff',text],10)
+   if shutil.which('notify-send'):
+    subprocess.run(['notify-send','-a','AI Hub','-u','critical','--','AI Hub handoff',html.escape(text,quote=False)],capture_output=True,text=True,timeout=10,stdin=subprocess.DEVNULL)
   return False
  # A notification with an Open button where the notification service supports actions, else a dialog. "default" is what a click on the
  # notification itself does: mako (Omarchy, Sway) and others offer no buttons and act only on that one; GNOME and KDE show Open as well (aihub-1.23.0).
- tools=((['notify-send','-a','AI Hub','-u','critical','--wait','--action=default=Open','--action=open=Open','--action=later=Not now','AI Hub handoff',text],
-         lambda r:{'default':True,'open':True,'later':False}.get(r.stdout.strip())),
-        (['zenity','--question','--no-markup','--title=AI Hub handoff','--text='+text],lambda r:True),
-        (['kdialog','--title','AI Hub handoff','--yesno',text],lambda r:True))
- for argv,answer in tools:
+ # -p prints the notification's id first, so that it can be taken down; a notify-send too old for -p is asked again without it.
+ safe_text=html.escape(text,quote=False)
+ actions={'default':True,'open':True,'later':False}
+ note=['-a','AI Hub','-u','critical','--wait','--action=default=Open','--action=open=Open','--action=later=Not now','--','AI Hub handoff',safe_text]
+ if shutil.which('notify-send'):
+  for with_id in (True,False):
+   try: p=subprocess.Popen(['notify-send',*(['-p'] if with_id else []),*note],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+   except OSError: break
+   lines=[]
+   def read(out=p.stdout,into=lines):
+    with contextlib.suppress(OSError,ValueError,TypeError):
+     for line in out: into.append(line.strip())
+   reader=threading.Thread(target=read,daemon=True); reader.start()
+   how=answered(exited(p))
+   if how!='done':
+    if with_id: hub.close_note(next((x for x in lines if x.isdigit()),''))
+    down(p,how); return None
+   reader.join(5)
+   if p.returncode==0:
+    words=[x for x in lines if x]
+    if with_id and words and words[0].isdigit(): words=words[1:]
+    return actions.get(words[-1] if words else '')
+  # an old notify-send without --action falls through to a dialog
+ for argv in (['zenity','--question','--no-markup','--title=AI Hub handoff','--text='+text],['kdialog','--title','AI Hub handoff','--yesno',safe_text]):
   if not shutil.which(argv[0]): continue
-  try: r=run(argv,900)
-  except subprocess.TimeoutExpired: return None
+  try: p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   except OSError: continue
-  if r.returncode==0: return answer(r)
-  if argv[0]!='notify-send': return False  # declined; an old notify-send without --action falls through to a dialog
+  how=answered(exited(p))
+  if how!='done': down(p,how); return None
+  return p.returncode==0  # anything else is a no
  hub.log('No way to ask on this desktop (notify-send with actions, zenity or kdialog). Run: modelswitch.py pickup')
  return None
 def handoff_report(hub,handoff_id,state,detail=''):
@@ -174,6 +254,13 @@ def wait_for_folder(hub,handoff_id,lock,deadline):
    if row is None or row.get('my_state') in ('declined','failed','opened','running','done'): return False
   if time.time()>=deadline: raise RuntimeError('The project folder stayed busy with another sync for too long (see '+str(lock)+').')
   time.sleep(hub.BUSY_POLL)
+def handoff_waiting(hub,handoff_id):
+ """Whether a project handoff still waits for this computer, for its question on screen (client aihub-1.33.0): False once it was taken here or
+ elsewhere, declined, cancelled or expired; True when the hub cannot be asked just now."""
+ try: rows=hub.api('handoffs_pending',_retries=False,_timeout=20)
+ except Exception: return True
+ row=next((h for h in rows or [] if isinstance(h,dict) and h.get('id')==handoff_id),None)
+ return row is not None and row.get('my_state') not in ('declined','failed','opened','running','done')
 def receive_handoff(hub,handoff_id,ask=False,headless=False):
  """Runs on the receiving computer, outside the polling loop so a popup cannot block polling."""
  try:
@@ -184,7 +271,8 @@ def receive_handoff(hub,handoff_id,ask=False,headless=False):
    hub.log('Handoff is no longer pending: '+handoff_id); return
   if ask:
    hub.handoff_report(handoff_id,'shown')
-   answer=hub.receiver_message(f"{handoff['project_name']} from {handoff['from_label']} is ready.\n\nOpen the handoff in your coding agent?",question=True)
+   answer=hub.receiver_message(f"{handoff['project_name']} from {handoff['from_label']} is ready.\n\nOpen the handoff in your coding agent?",question=True,
+                               still_waiting=lambda:hub.handoff_waiting(handoff_id))
    if not answer:
     if answer is False: hub.handoff_report(handoff_id,'declined')  # no answer at all is asked again later
     return
@@ -204,13 +292,15 @@ def receive_handoff(hub,handoff_id,ask=False,headless=False):
   if headless: hub.log('Unattended handoff finished: '+handoff_id); return  # the run reported running/done itself
   hub.handoff_report(handoff_id,'opened',getattr(modelswitch,'LAST_OPENED',''))
   hub.log('Handoff opened: '+handoff_id+' (a desktop app waits for Send)')
- except Exception as e:
-  if 'no longer waiting for this computer' in str(e):  # another client here claimed it first: its report stands, nothing failed
+ except (Exception,SystemExit) as e:
+  if isinstance(e,SystemExit) and e.code in (0,None): return
+  msg=f'exit status {e.code}' if isinstance(e,SystemExit) else str(e)
+  if 'no longer waiting for this computer' in msg:  # another client here claimed it first: its report stands, nothing failed
    hub.log('Handoff '+handoff_id+' was taken by another AI Hub client on this computer'); return
-  hub.log('Handoff failed: '+str(e))
-  hub.handoff_report(handoff_id,'failed',str(e))
-  if headless: hub.receiver_notice('An unattended handoff did not finish:\n\n'+str(e)[:400])
-  elif sys.platform=='win32' or sys.platform.startswith('linux'): hub.receiver_message('Could not open the handoff:\n\n'+str(e)+'\n\nDetails: '+str(hub.CONFIG.with_name('receiver.log')))
+  hub.log('Handoff failed: '+msg)
+  hub.handoff_report(handoff_id,'failed',msg)
+  if headless: hub.receiver_notice('An unattended handoff did not finish:\n\n'+msg[:400])
+  elif sys.platform=='win32' or sys.platform.startswith('linux'): hub.receiver_message('Could not open the handoff:\n\n'+msg+'\n\nDetails: '+str(hub.CONFIG.with_name('receiver.log')))
   raise
 def announce_handoffs(hub,seen):
  """Ask on arrival (or open, in auto mode). `seen` maps handoff id -> {at, count, proc}. A question nobody answered is asked again every
@@ -253,8 +343,21 @@ def announce_tasks(hub,asked):
  except (RuntimeError,OSError): raise
  except Exception as e: hub.log('prompt handoffs: '+repr(e))
 def agent(hub,once=False,interval=30):
- """One Windows receiver per device config; repeated installs cannot duplicate popups."""
- if sys.platform!='win32': return hub.agent_loop(once,interval)
+ """One receiver per device config; repeated starts cannot duplicate popups or tasks."""
+ if sys.platform!='win32':
+  if once: return hub.agent_loop(once,interval)
+  import fcntl
+  lock_path=hub.CONFIG.with_name('receiver.lock'); lock_path.parent.mkdir(parents=True,exist_ok=True)
+  lock_f=open(lock_path,'a+',encoding='utf-8')
+  try:
+   try: fcntl.flock(lock_f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+   except OSError as e:
+    if e.errno in (errno.EACCES,errno.EAGAIN,errno.EWOULDBLOCK): hub.log('AI Hub receiver is already running'); return
+    raise
+   return hub.agent_loop(once,interval)
+  finally:
+   with contextlib.suppress(OSError): fcntl.flock(lock_f.fileno(),fcntl.LOCK_UN)
+   lock_f.close()
  import ctypes
  from ctypes import wintypes
  kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -285,6 +388,10 @@ def agent_loop(hub,once=False,interval=30):
     try: hub.log('AI Hub: replaced the hub key of '+hub.rotate_key())
     except (RuntimeError,OSError) as e: hub.log('Could not replace this computer\'s hub key: '+str(e))
   except (RuntimeError,OSError) as e: hub.log('Could not register this device: '+str(e))
+  report=getattr(hub,'report_agent_models',None)   # hub 1.64.0: the agents and models here, for the board (looks at most hourly, sends on change)
+  if report: report()
+  conversations=getattr(hub,'report_conversations',None)   # hub 1.70.0: which conversation each agent here carries on next (sends on change)
+  if conversations: conversations()
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()
  checked=checkin()
@@ -299,13 +406,15 @@ def agent_loop(hub,once=False,interval=30):
    if told: hub.receiver_notice('AI Hub is reachable again.')
    down=None; told=False
    conf=hub.agent_config()
+   restart=False
    for task in hub.api('tasks_claim'):
     hub.log(f"task {task['id']}: {task['kind']} {task['name']} {task['project']}")
     try: status,output=hub.handle_task(task,conf)
     except Exception as e: status,output='failed',str(e)
     hub.log(f'  -> {status}: {output.splitlines()[0] if output else ""}')
     hub.api('tasks_report',task_id=task['id'],status=status,result=output)
-    if task.get('restart') and not once: hub.restart_receiver()
+    if task.get('restart'): restart=True
+   if restart and not once: hub.restart_receiver()
   except (RuntimeError,OSError) as e:
    hub.log('agent: '+str(e))
    if once: raise
@@ -378,5 +487,6 @@ def install_agent(hub,handoff_mode='notify'):
  conf=hub.agent_config(); conf.setdefault('handoffs',{})['mode']=handoff_mode; hub.save(hub.AGENT_CONFIG,conf)
  print('Incoming handoffs will '+('open the desktop app automatically.' if handoff_mode=='auto' else 'show an Open handoff? notification.'))
  unit=Path.home()/'.config'/'systemd'/'user'/'aihub-agent.service'; unit.parent.mkdir(parents=True,exist_ok=True)
- unit.write_text('[Unit]\nDescription=AI Hub agent\nAfter=network-online.target\n\n[Service]\nExecStart='+shlex.join([sys.executable,str(Path(hub.__file__).resolve()),'agent'])+'\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n',encoding='utf-8')
+ exec_start=shlex.join([sys.executable,str(Path(hub.__file__).resolve()),'--config',str(hub.CONFIG.resolve()),'agent']).replace('%','%%')
+ unit.write_text('[Unit]\nDescription=AI Hub agent\nAfter=network-online.target\n\n[Service]\nExecStart='+exec_start+'\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n',encoding='utf-8')
  print('Wrote',unit); print('Start it with: systemctl --user daemon-reload && systemctl --user enable --now aihub-agent')

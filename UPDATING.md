@@ -44,6 +44,10 @@ python update.py configure --source auto
 - `branch`: every new commit pushed to the branch (the repository's default branch when `--branch` is empty).
 - `auto` (the default): the latest release, or the default branch when the repository has no releases.
 
+This repository releases each new version by itself: after a push to main, once the tests and a build of the image pass,
+`.github/workflows/build-and-release.yml` publishes a release tagged with the `VERSION` in `server.py` if that version has none yet. So
+`release` and `auto` follow every new version, and `branch` every commit, tested or not.
+
 `--package-dir FOLDER` names the folder inside the repository that holds the package, when it is not the
 root. `configure` with no options shows the current choice. The settings are kept in `update.json`.
 

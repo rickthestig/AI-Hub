@@ -24,6 +24,9 @@ class Base(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp()).resolve() / 'demo'
         (self.root / '.aihub').mkdir(parents=True)
         aihub.save(self.root / '.aihub' / 'state.json', {'project': 'demo', 'revision': 3, 'manifest': {}})
+        quiet = patch.object(aihub, 'report_conversations')   # never a real report to this computer's hub (aihub-1.31.0)
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def record(self, agent='claude', **fields):
         known = {agent: {'session': 'abc-123', 'at': time.time(), 'cwd': str(self.root), 'transcript': '', **fields}}

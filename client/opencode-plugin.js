@@ -76,7 +76,7 @@ function makeOnStatus({ directory, readMessages, log }) {
   const last = new Map();   // sessionID -> last reported state
   return async (event) => {
     const state = statusOf(event);
-    const session = event?.data?.sessionID || event?.properties?.sessionID || event?.properties?.info?.sessionID || '';
+    const session = event?.data?.sessionID || event?.properties?.sessionID || event?.properties?.id || event?.properties?.info?.sessionID || event?.properties?.info?.id || '';
     if (!state || !session || last.get(session) === state) return;
     last.set(session, state); if (last.size > 200) last.delete(last.keys().next().value);
     let prompt = '';

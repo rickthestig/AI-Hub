@@ -10,6 +10,12 @@ os.environ['WEB_TOKEN_FILE']=str(Path(_tmp)/'web-token'); Path(os.environ['WEB_T
 os.environ['PUBLIC_ORIGIN']='https://hub.test'
 os.environ['AI_SETUP_CODE_FILE']=str(Path(_tmp)/'no-setup-code')  # like the SWAG install: no first-run setup unless a test writes this file
 os.environ['AI_BACKGROUND']='0'  # no scheduled backups or alert bookkeeping behind the tests' back
+from hub_tests.pg_server import fresh_database as new_hub_database   # noqa: E402 (a second hub's own database when the suite runs on PostgreSQL)
+if os.environ.get('AIHUB_TEST_POSTGRES'):   # run the whole suite on PostgreSQL storage (hub_tests/pg_server.py says how)
+ from hub_tests.pg_server import fresh_database as _fresh_database
+ _url=_fresh_database(os.environ['AIHUB_TEST_POSTGRES'] if '://' in os.environ['AIHUB_TEST_POSTGRES'] else None)
+ if not _url: raise SystemExit('AIHUB_TEST_POSTGRES is set but no PostgreSQL server could be started')
+ os.environ['AI_DB_URL']=_url
 import store
 spec=importlib.util.spec_from_file_location('client',ROOT/'client'/'aihub.py'); client=importlib.util.module_from_spec(spec); spec.loader.exec_module(client)
 # The suite runs the real agent loop. It must never open a real "Open handoff?" dialog, notification or helper process on the computer running the tests.

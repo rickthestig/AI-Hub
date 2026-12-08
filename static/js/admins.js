@@ -4,25 +4,26 @@
    Settings, People: Admins (owners give, change and take away roles) and Break-glass (seal a one-time code, shown once, whole or in two parts).
    Loaded from people.js like sso.js; people.js calls adminsRender after ssoRender. On a one-person hub nothing here shows. Every top-level
    name here starts with admins. Names are people's own text, shown only as text. */
-let adminsWho=null,adminsSeq=0;
+var adminsWho=null,adminsSeq=0;
 const adminsRoles=[['owner','Co-owner'],['security','Security admin'],['people','People admin'],['auditor','Auditor']];
 // What a narrower admin sees: Settings tabs and sidebar sections. Their projects come through their own key, as any person's do.
-const adminsTabs={security:['general','security','approvals','people','data'],people:['general','people'],auditor:['general','security','approvals','people','data']};   // data: hub 1.55.0 (security admins place holds and export; auditors read)
+const adminsTabs={security:['general','security','approvals','people','data','usage','integrations'],people:['general','people','integrations'],auditor:['general','security','approvals','people','data','usage','integrations']};   // data: hub 1.55.0 (security admins place holds and export; auditors read); integrations: hub 1.59.0 (every admin links their own chat account; security admins and auditors read the settings); usage: hub 1.74.0 (the usage alerts, budgets and flags they read on Status before)
 const adminsNav={security:['projects-tab','status-tab','settings-tab'],people:['projects-tab','settings-tab'],auditor:['projects-tab','status-tab','settings-tab']};
 
-async function adminsStart(){
-  const w=await api('portal_whoami').catch(()=>null);   // a hub before 1.45.0: nothing to do
+async function adminsStart(fresh){
+  const w=await (typeof portalWho==='function'?portalWho(fresh):api('portal_whoami').catch(()=>null));   // a hub before 1.45.0: nothing to do
   if(!w)return;
   adminsWho=w;adminsBar();adminsApply();
 }
 function adminsIsOwner(){return !adminsWho||adminsWho.role==='owner'}
 function adminsApply(){
   const w=adminsWho;if(!w||w.hub_account)return;
-  const signin=$('signin-link');if(signin)signin.hidden=true;   // the hub account's own passkeys and password are not an admin's
+  for(const id of ['signin-link','settings-signin']){const n=$(id);if(n)n.hidden=true}   // the hub account's own passkeys and password are not an admin's
   if(w.role==='owner')return;
-  const alerts=$('alerts-link');if(alerts)alerts.hidden=true;
+  for(const id of ['alerts-link','look-toggle','identity-toggle','settings-identity-change']){const n=$(id);if(n)n.hidden=true}
+  const gc=$('gc-preview');if(gc){gc.hidden=true;const p=gc.closest('.panel');if(p)p.hidden=true}
   const keep=adminsNav[w.role]||[];
-  for(const id of ['projects-tab','connections-tab','skills-tab','memories-tab','status-tab','settings-tab']){const b=$(id);if(b&&!keep.includes(id))b.hidden=true}
+  for(const id of ['projects-tab','connections-tab','board-tab','skills-tab','memories-tab','status-tab','settings-tab']){const b=$(id);if(b&&!keep.includes(id))b.hidden=true}
   if(typeof settingsTabs!=='undefined'&&settingsTabs&&typeof SETTINGS_TABS!=='undefined'){
     const tabs=adminsTabs[w.role]||['general'];
     for(const [k] of SETTINGS_TABS)if(!tabs.includes(k))settingsTabs.show(k,false);
@@ -59,7 +60,7 @@ function adminsBar(){
     if(adminsIsOwner()&&!w.break_glass){
       const ack=el('button','Acknowledge','sm');ack.type='button';
       ack.onclick=busyHandler(ack,async()=>{if(!confirm('Acknowledge the break-glass use? Do this after checking the audit trail. Then seal a new code (Settings, People, Break-glass).'))return;
-        await api('break_glass_ack');notice('Acknowledged. Seal a new break-glass code next.');await adminsStart();adminsRenderAgain()});
+        await api('break_glass_ack');notice('Acknowledged. Seal a new break-glass code next.');await adminsStart(true);adminsRenderAgain()});
       acts.append(ack);
     }
     b.append(t,acts);rows.push(b);
@@ -154,7 +155,7 @@ function adminsGlass(g,bg,owner,pane){
     const acts=el('div',undefined,'actions start');
     if(bg.state==='used'){
       const ack=el('button','Acknowledge','primary');ack.type='button';
-      ack.onclick=busyHandler(ack,async()=>{if(!confirm('Acknowledge the break-glass use? Do this after checking the audit trail.'))return;await api('break_glass_ack');notice('Acknowledged. Seal a new code next.');await adminsStart();await adminsRender(pane)});
+      ack.onclick=busyHandler(ack,async()=>{if(!confirm('Acknowledge the break-glass use? Do this after checking the audit trail.'))return;await api('break_glass_ack');notice('Acknowledged. Seal a new code next.');await adminsStart(true);await adminsRender(pane)});
       acts.append(ack);
     }else{
       const split=el('label',undefined,'inline'),box=document.createElement('input');box.type='checkbox';box.id='admins-glass-split';split.append(box,' In two parts');

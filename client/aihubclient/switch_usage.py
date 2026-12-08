@@ -4,6 +4,7 @@ Moved out of modelswitch.py when the client was split (client aihub-1.17.0). Eve
 program, and reads its settings and helpers through it (ms.CONFIG, ms.api, ...): those are the live values, so tests can
 patch them on modelswitch. modelswitch.py keeps a function under each of these names that loads this module and passes itself.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -27,12 +28,38 @@ def _lines(ms, argv, timeout=20):
 
 
 def list_models(ms, spec):
-    """Model names an agent offers: a fixed list, or the output of its own listing command. None if unknown."""
-    if spec.get('models'):
-        return list(spec['models'])
-    if spec.get('list'):
-        return ms._lines(spec['list'])
-    return None
+    """Model names an agent offers here, None if none is known. Since client aihub-1.32.0 (hub 1.73.0) every source is merged: its fixed list,
+    its own listing command, its own settings (Codex), and for the other agents their --help and settings files (aihubclient/model_lists.py)."""
+    return ms.client_part('model_lists').list_models(ms, spec)
+
+
+def codex_models(ms, home=None):
+    """The models Codex is set up to use here: `model = "..."` at the top of its config.toml and in each [profiles.*], then the ids in its models
+    cache (models_cache.json, "slug"), if it keeps one. Read only; no other setting leaves the file. [] when there is none."""
+    root = Path(home or os.environ.get('CODEX_HOME') or (Path.home() / '.codex'))
+    found = []
+
+    def add(m):
+        m = str(m).strip()
+        if m and len(m) <= 120 and m.isprintable() and m not in found and len(found) < 400:
+            found.append(m)
+
+    with contextlib.suppress(OSError, UnicodeError):
+        for m in re.findall(r'^\s*model\s*=\s*["\']([^"\'\n]{1,120})["\']', (root / 'config.toml').read_text(encoding='utf-8')[:200000], re.M):
+            add(m)
+    cache = root / 'models_cache.json'
+    with contextlib.suppress(OSError, ValueError, RecursionError):
+        if cache.is_file() and cache.stat().st_size < 5 * 1024 * 1024:
+            stack = [json.loads(cache.read_text(encoding='utf-8'))]
+            while stack and len(found) < 400:
+                x = stack.pop()
+                if isinstance(x, dict):
+                    if isinstance(x.get('slug'), str):
+                        add(x['slug'])
+                    stack.extend(reversed(list(x.values())))
+                elif isinstance(x, list):
+                    stack.extend(reversed(x))
+    return found
 
 
 def ollama_models(ms):
@@ -148,6 +175,51 @@ def usage_metrics(ms, data):
     return out
 
 
+def report_usage_left(ms, metrics, now=None):
+    """Tell the hub how much of Claude Code's usage is left (hub 1.61.0: the agent board hands work to the agent with the most left). At most
+    every USAGE_LEFT_EVERY seconds, sooner when a meter moved by USAGE_LEFT_STEP points (never twice in a minute); one quick try that never
+    prints and never fails the status line. A hub that does not know usage_left_report (before 1.61.0) is left alone for a day.
+    Returns True when a report was sent."""
+    meters = {}
+    for kind in ('five_hour', 'seven_day', 'spend_limit'):
+        m = metrics.get(kind)
+        if not m or isinstance(m.get('left'), bool) or not isinstance(m.get('left'), (int, float)):
+            continue
+        resets = m.get('resets_at')
+        meters[kind] = {'left': round(max(0.0, min(100.0, float(m['left']))), 1),
+                        'resets_at': float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > 0 else None}
+    if not meters or not ms.aihub.CONFIG.exists():
+        return False
+    now = time.time() if now is None else now
+    try:
+        last = ms.aihub.load(ms.STATE_DIR / 'usage-left.json')
+    except (OSError, ValueError):
+        last = {}
+    last = last if isinstance(last, dict) else {}
+    with contextlib.suppress(TypeError, ValueError):
+        if now < float(last.get('quiet_until') or 0):
+            return False
+    sent = last.get('sent') if isinstance(last.get('sent'), dict) else {}
+    try:
+        age = now - float(last.get('at') or 0)
+    except (TypeError, ValueError):
+        age = now
+    moved = any(not isinstance(sent.get(k), (int, float)) or abs(m['left'] - float(sent[k])) >= ms.USAGE_LEFT_STEP for k, m in meters.items())
+    if age < 60 or (age < ms.USAGE_LEFT_EVERY and not moved):
+        return False
+    record = {'at': now, 'sent': {k: m['left'] for k, m in meters.items()}, 'meters': meters}   # meters: for `modelswitch.py usage` (aihub-1.34.0)
+    try:
+        ms.aihub.api('usage_left_report', _retries=False, _timeout=2, agent='claude', meters=meters)
+    except RuntimeError as e:
+        if 'Unknown operation' in str(e):
+            record['quiet_until'] = now + 86400
+    except Exception:  # offline or slow: tried again at the next report time
+        pass
+    with contextlib.suppress(OSError):
+        ms.aihub.save(ms.STATE_DIR / 'usage-left.json', record)
+    return True
+
+
 def cmd_statusline(ms, args):
     """Claude Code status line command: records what is left, arms the handoff when a watched meter is low,
     prints a short status. If an earlier status line was in place it is run too (switch.json "statusline_inner")."""
@@ -166,6 +238,8 @@ def cmd_statusline(ms, args):
         except (OSError, subprocess.SubprocessError):
             pass
     metrics = ms.usage_metrics(data)
+    with contextlib.suppress(Exception):
+        ms.report_usage_left(metrics)   # the agent board (hub 1.61.0); best effort
     threshold = float(conf['low_percent'])
     session = str(data.get('session_id') or '')
     cwd = data.get('cwd') or (data.get('workspace') or {}).get('current_dir') or os.getcwd()
@@ -177,8 +251,20 @@ def cmd_statusline(ms, args):
         label = {'five_hour': '5h', 'seven_day': '7d', 'spend_limit': '$', 'context': 'ctx'}[kind]
         bits.append(f"{label} {m['left']:.0f}% left")
         if kind in conf['watch'] and m['left'] <= threshold and session:
-            window = f"{kind}-{m['resets_at'] or 'session'}"
-            flag = ms.LOW_DIR / f"{hashlib.sha256((session + window).encode()).hexdigest()[:20]}.json"
+            flag = None
+            if m['resets_at'] is not None and ms.LOW_DIR.exists():
+                for existing in sorted(ms.LOW_DIR.glob('*.json')):
+                    try:
+                        rec = ms.aihub.load(existing)
+                    except (ValueError, OSError):
+                        continue
+                    if (rec.get('session') == session and rec.get('kind') == kind and rec.get('resets_at') is not None
+                            and abs(float(rec['resets_at']) - float(m['resets_at'])) <= 60):
+                        flag = existing
+                        break
+            if flag is None:
+                window = f"{kind}-{m['resets_at'] or 'session'}"
+                flag = ms.LOW_DIR / f"{hashlib.sha256((session + window).encode()).hexdigest()[:20]}.json"
             if not flag.exists():
                 try:
                     ms.aihub.save(flag, {'state': 'armed', 'kind': kind, 'left': m['left'], 'resets_at': m['resets_at'],
@@ -203,8 +289,13 @@ def cmd_statusline(ms, args):
 
 def low_instruction(ms, flag, enrolled, conf):
     kind, left = flag['kind'], flag['left']
-    me = f'python3 {Path(ms.__file__).resolve()}'
-    hub = f'python3 {Path(ms.aihub.__file__).resolve()}'
+    def q(val):
+        s = str(val)
+        if os.name == 'nt':
+            return '"' + s.replace('\\', '/').replace('"', '\\"') + '"'
+        return shlex.quote(s)
+    me = f'python3 {q(Path(ms.__file__).resolve())}'
+    hub = f'python3 {q(Path(ms.aihub.__file__).resolve())}'
     back = ''
     if flag.get('resets_at'):
         hours = max((float(flag['resets_at']) - time.time()) / 3600, 0.1)
@@ -221,10 +312,14 @@ def low_instruction(ms, flag, enrolled, conf):
                   f' then `{hub} status`; confirm it returned a revision and nothing is pending.']
     else:
         steps += ['3. This folder is not an AI Hub project, so there is nothing to push; make sure AI_CONTEXT.md or a handoff note is saved in the folder.']
-    same = f' --session {flag["session"]}' if re.fullmatch(r'[\w.-]+', str(flag.get('session') or '')) else ''
-    if same and flag.get('transcript') and '"' not in flag['transcript']:
-        same += f' --transcript "{flag["transcript"]}"'
-    steps += [f'4. Switch agents: `{me} now --from claude --new-window --reason "{ms.METER_NAMES.get(kind, kind)} at {left:.0f}% left"{back}{same}`'
+    sess = str(flag.get('session') or '')
+    same = f' --session {q(sess)}' if ms.SESSION_ID.fullmatch(sess) else ''
+    tr = flag.get('transcript')
+    if same and isinstance(tr, str) and tr and not any(c in tr for c in '\n\r\x00'):
+        if os.name != 'nt' or not any(c in tr for c in '"%!'):
+            same += f' --transcript {q(tr)}'
+    reason = f"{ms.METER_NAMES.get(kind, kind)} at {left:.0f}% left"
+    steps += [f'4. Switch agents: `{me} now --from claude --new-window --reason {q(reason)}{back}{same}`'
               ' (opens the next agent in a new window with the continuation prompt).',
               '5. Tell the user briefly that you switched and the checkpoint number. Then stop.']
     return '\n'.join(steps)
@@ -290,7 +385,7 @@ def cmd_install(ms, args):
 
     def cmd(*extra):
         parts = [sys.executable, me, *extra]
-        return ' '.join('"' + p.replace('\\', '/') + '"' for p in parts) if os.name == 'nt' else shlex.join(parts)
+        return ' '.join('"' + p.replace('\\', '/').replace('"', '\\"') + '"' for p in parts) if os.name == 'nt' else shlex.join(parts)
 
     def mine(entries):
         return [e for e in entries if any('modelswitch.py' in str(h.get('command', '')) for h in e.get('hooks', []))]

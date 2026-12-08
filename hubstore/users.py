@@ -124,7 +124,10 @@ def _person_gate(c,key,op,args,reads):
   raise Forbidden(f"{who} is a {person['role']} on this hub: only the owner and maintainers create projects, publish skills and change hub-wide memories"
                   +(' (members may propose skills and hub-wide memories when the owner turns on review, Settings, Approvals)' if review and person['role']=='member' else ''))
  pid=_project_of(c,op,args)
- if not pid: return
+ if not pid:
+  if op in ('blob_put','upload_part','blob_finish') and (person['role']=='viewer' or (person['role']!='maintainer' and not _projects_of(c,person,'member'))):
+   raise Forbidden(f"{who} is a viewer on this hub and cannot upload files" if person['role']=='viewer' else f"{who} has no writable project and cannot upload files")
+  return
  role=_effective(c,person,pid)
  if not role: raise Forbidden(f"{who} is not a member of that project: the owner or one of its maintainers can add them")
  need='maintainer' if op in MANAGE else 'viewer' if op in reads or op=='project_members' else 'member'

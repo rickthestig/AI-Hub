@@ -1,0 +1,165 @@
+location = /ai { return 301 /ai/; }
+location ^~ /ai/ {
+    # STAGE 1 (portal sign-in still off): keep BOTH of the next two lines and the proxy_set_header Authorization line below, exactly as before.
+    # STAGE 2 (portal sign-in turned on and tested, see deploy/HOME_DEVICE.md): delete the two auth_basic lines AND the Authorization line TOGETHER.
+    # Never remove only the basic-auth lines while the injected token stays and portal sign-in is off: that would make the portal public.
+    auth_basic "AI Workspace - existing SWAG login";
+    auth_basic_user_file /config/nginx/.htpasswd;
+    client_max_body_size 15000m;    # headroom for the per-project no-file-size-limit rule; the app still enforces its own limits below this
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/(.*)$ /$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization "Bearer REPLACE_WITH_WEB_TOKEN";
+
+    # Static portal JS/CSS/assets: let the backend's Cache-Control (immutable for ?v=<hash>, no-cache+ETag otherwise) pass through
+    # instead of forcing no-store. Inherits auth_basic from /ai/; in STAGE 2 remove this Authorization line together with /ai/'s.
+    location ^~ /ai/static/ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        include /config/nginx/proxy.conf;
+        include /config/nginx/resolver.conf;
+        set $ai_backend ai-hub;
+        rewrite ^/ai/(.*)$ /$1 break;
+        proxy_pass http://$ai_backend:8790;
+        proxy_set_header Authorization "Bearer REPLACE_WITH_WEB_TOKEN";
+    }
+    location = /ai/mcp {
+        auth_basic off;
+        include /config/nginx/proxy.conf;
+        include /config/nginx/resolver.conf;
+        set $ai_backend ai-hub;
+        rewrite ^/ai/mcp$ /mcp break;
+        proxy_pass http://$ai_backend:8790;
+        proxy_set_header Authorization $http_authorization;
+        proxy_buffering off;
+    }
+    location ^~ /ai/remote/ {
+        auth_basic off;
+        client_body_timeout 300s;   # large uploads over slow links; nginx's default is 60s between reads
+        # Read/send timeouts are supplied by SWAG proxy.conf (240s on this server).
+        include /config/nginx/proxy.conf;
+        include /config/nginx/resolver.conf;
+        set $ai_backend ai-hub;
+        rewrite ^/ai/remote/(.*)$ /api/$1 break;
+        proxy_pass http://$ai_backend:8790;
+        proxy_set_header Authorization $http_authorization;
+    }
+}
+
+# OAuth for MCP connectors (Claude Duet and similar). Public by design: the app protects each endpoint with its own sign-in (passkey, or password +
+# authenticator code) or PKCE. These are separate top-level locations so they do NOT inherit the web-token header the /ai/ block injects, and they
+# add no CSP of their own (the app sends the strict one for its sign-in page). Clear the Authorization header so no client value can reach the app.
+# OAuth token endpoint: forwards client Authorization so OAuth 2.1 client_secret_basic works.
+location = /ai/oauth/token {
+    auth_basic off;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/oauth/token$ /oauth/token break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization $http_authorization;
+}
+location ^~ /ai/oauth/ {
+    auth_basic off;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/oauth/(.*)$ /oauth/$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization "";
+}
+# SCIM provisioning (hub 1.46.0, docs/provisioning.md): your identity provider (Okta, Entra ID) sends its own provisioning token, made in the portal
+# (Settings, People, Provisioning). A separate top-level location so it does NOT get the basic login or the web-token header the /ai/ block injects;
+# the hub refuses any call without a valid provisioning token.
+location ^~ /ai/scim/ {
+    auth_basic off;
+    client_max_body_size 2m;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/scim/(.*)$ /scim/$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization $http_authorization;
+}
+# Slack and Teams chat actions (hub 1.59.0, docs/chat-and-webhooks.md): Slack signs each request with your app's signing secret, Teams with the
+# outgoing webhook's security token (in its Authorization header). A separate top-level location so it does NOT get the basic login or the
+# web-token header the /ai/ block injects; the hub refuses any request whose signature, time or replay check fails.
+location ^~ /ai/chat/ {
+    auth_basic off;
+    client_max_body_size 64k;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/chat/(.*)$ /chat/$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization $http_authorization;
+}
+# The admin API and metrics endpoint (hub 1.65.0, docs/admin-api.md): scripts and scrapers send an admin API key of their own (aia_...),
+# made in the portal (Settings, Security, Admin API and metrics). A separate top-level location so it does NOT get the basic login or the
+# web-token header the /ai/ block injects; the hub refuses any request without a valid admin API key.
+location ^~ /ai/admin-api/ {
+    auth_basic off;
+    client_max_body_size 2m;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/admin-api/(.*)$ /admin-api/$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization $http_authorization;
+}
+# The issue tracker webhooks (hub 1.66.0, docs/trackers.md): Jira and Linear post here when an issue gets the link's label or a comment, each
+# request signed with the link's webhook secret (X-Hub-Signature or Linear-Signature). A separate top-level location so it does NOT get the
+# basic login or the web-token header the /ai/ block injects; the hub refuses any request whose signature, time or replay check fails, and it
+# reads the issue itself with the link's own token.
+location ^~ /ai/trackers/ {
+    auth_basic off;
+    client_max_body_size 1m;
+    add_header Cache-Control "no-store" always;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/trackers/(.*)$ /trackers/$1 break;
+    proxy_pass http://$ai_backend:8790;
+}
+location ^~ /ai/.well-known/ {
+    auth_basic off;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^/ai/(\.well-known/.*)$ /$1 break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization "";
+}
+# RFC 8414 / RFC 9728 look under the host root with the path appended; exact matches only, so nothing else under /.well-known (ACME challenges) is touched.
+location = /.well-known/oauth-authorization-server/ai {
+    auth_basic off;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^ /.well-known/oauth-authorization-server break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization "";
+}
+location = /.well-known/oauth-protected-resource/ai/mcp {
+    auth_basic off;
+    include /config/nginx/proxy.conf;
+    include /config/nginx/resolver.conf;
+    set $ai_backend ai-hub;
+    rewrite ^ /.well-known/oauth-protected-resource break;
+    proxy_pass http://$ai_backend:8790;
+    proxy_set_header Authorization "";
+}

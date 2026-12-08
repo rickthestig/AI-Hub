@@ -25,6 +25,7 @@ from hubstore.holders import _holder_text, _key_label, _person_of
 from hubstore.holds import HELD_PROJECTS, HELD_USERS
 from hubstore.lookups import _admin, _granted, _restricted
 from hubstore.notify_send import notify_event
+from hubstore.policy import Forbidden
 from hubstore.save_hooks import Refused, register_after, register_check
 from hubstore.status import _file_storage
 from hubstore.teamwork import hub_mode
@@ -51,6 +52,7 @@ UB_MAX=200; SQ_MAX=200
 UB_AMOUNT_MAX=dict(cost=10_000_000.0,tokens=10**15)
 SQ_BYTES_MAX=2**50
 UC_CHECK_EVERY=60             # seconds between budget checks a report may start (the maintenance tick checks every few minutes anyway)
+UC_REPORTED=[]                # 1.71.0: called after each token report (hubstore/usage_alerts.py checks its rules); each must never raise
 # Anthropic's list prices in dollars per million tokens: input, output, cache read, cache write (5-minute). A newer hub adds the models it knows
 # without touching a price the owner changed or a model the owner removed (meta usage_prices_seeded keeps the names it already offered).
 # Claude Haiku 5.5 costs more above a 100K-token prompt (0.50 / 2.50); the hub keeps one price per model, the lower one.
@@ -186,7 +188,7 @@ def _may_use_project(c,key,pid):
  if _restricted(c,key) and pid not in _granted(c,key): return False
  theirs=_person_projects(c,key)
  return theirs is None or pid in theirs
-def _entry(c,key,e,now,checked):
+def _entry(c,key,e,now,checked,max_back=UC_BACK,back_days=40):
  if not isinstance(e,dict): raise ValueError('Each entry must be an object')
  unknown=set(e)-{'input','output','cache_read','cache_write','model','cost','project_id','agent','session','event','at'}
  if unknown: raise ValueError('Unknown field in an entry: '+sorted(unknown)[0])
@@ -206,21 +208,25 @@ def _entry(c,key,e,now,checked):
  if event and (not isinstance(event,str) or len(event)>UC_EVENT_MAX or not event.isprintable()): raise ValueError(f'event must be text of at most {UC_EVENT_MAX} characters')
  at=e.get('at')
  if at is None: at=now
- elif isinstance(at,bool) or not isinstance(at,(int,float)) or not now-UC_BACK<=at<=now+60: raise ValueError('at must be a time in the last 40 days (seconds since 1970)')
+ elif isinstance(at,bool) or not isinstance(at,(int,float)) or not now-max_back<=at<=now+60: raise ValueError(f'at must be a time in the last {back_days} days (seconds since 1970)')
  return dict(row,model=model,cost=None if cost is None else float(cost),project=pid,agent=_holder_text('agent',e.get('agent')),
   session=_holder_text('session',e.get('session')),event=event or 'r:'+secrets.token_hex(12),at=float(at))
-def usage_tokens_report(device_id,entries):
+def usage_tokens_report(device_id,entries,backfill: bool=False):
  """Device: report tokens this key's agents used. entries: up to 200 of {input, output, cache_read, cache_write (whole numbers of tokens),
  model, cost (dollars, when the agent knows it; otherwise the hub prices it), project_id, agent, session, event, at (seconds since 1970, at most
- 40 days back; default now)}. The same event from the same key replaces its earlier numbers, so resending is safe. Returns {saved}."""
+ 40 days back; default now)}. With backfill=True, `at` may reach back up to keep_days (for retroactive transcript backfill). The same event from
+ the same key replaces its earlier numbers, so resending is safe. Returns {saved}."""
  if not device_id or device_id=='web': raise ValueError('Usage is reported by a client or app key')
+ if not isinstance(backfill,bool): raise ValueError('backfill must be true or false')
  if not isinstance(entries,list) or not 1<=len(entries)<=UC_MAX_ENTRIES: raise ValueError(f'entries must be a list of 1 to {UC_MAX_ENTRIES} reports')
  now=time.time(); saved=0
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  back_days=_uc_conf(c)['keep_days'] if backfill else 40
+  max_back=back_days*UC_DAY
   user,_name=_person_of(c,device_id); label=_key_label(c,device_id); checked=set()
   for e in entries:
-   r=_entry(c,device_id,e,now,checked)
+   r=_entry(c,device_id,e,now,checked,max_back,back_days)
    if not any(r[k] for k in ('input','output','cache_read','cache_write')) and not r['cost']: continue   # nothing used (a synthetic message)
    c.execute('''INSERT INTO usage_tokens(at,key,label,user,agent,session,project,model,input,output,cache_read,cache_write,cost,event) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(key,event) DO UPDATE SET at=excluded.at,label=excluded.label,user=excluded.user,agent=excluded.agent,session=excluded.session,project=excluded.project,
@@ -229,6 +235,9 @@ def usage_tokens_report(device_id,entries):
    saved+=1
   c.execute('COMMIT')
  _check_soon()
+ for hook in UC_REPORTED:
+  try: hook()
+  except Exception: pass   # an alert must never fail the report that started it
  return {'saved':saved}
 def usage_report_one(device_id,input_tokens=0,output_tokens=0,model='',cache_read_tokens=0,cache_write_tokens=0,cost_usd=None,project_id='',agent='',session='',event_id=''):
  """One report (the report_usage MCP tool)."""
@@ -280,21 +289,37 @@ def _namer(c,by,multi):
  return name
 
 # ---- the monthly view ----
-def usage_cost(month: str='',by: str='project'):
+def _person_filter(c,person,multi):
+ """(where, args, name) of the person filter (1.71.0): '' is everyone; 'owner' the hub owner's own keys (no person); else a person's id.
+ A hub for more than one person only."""
+ if person in ('',None): return '',(),''
+ if not isinstance(person,str): raise ValueError('person must be a person id, owner, or empty for everyone')
+ if not multi: raise ValueError('The person filter is for a hub with several people')
+ if person=='owner': return " AND COALESCE(user,'')=''",(),'The hub owner'
+ r=c.execute('SELECT name FROM users WHERE id=?',(person,)).fetchone()
+ if not r: raise ValueError('Person not found')
+ return ' AND user=?',(person,),r[0]
+def _people_choices(c,multi):
+ if not multi: return []
+ return [dict(id='owner',name='The hub owner')]+[dict(id=r['id'],name=r['name']) for r in c.execute('SELECT id,name FROM users ORDER BY name COLLATE NOCASE,id')]
+def usage_cost(month: str='',by: str='project',person: str=''):
  """Admin (portal): tokens and cost in one month (YYYY-MM, default this month, in the hub's months: usage_cost_settings tz_minutes), one row per
  project, agent, model, key (computer or app) or, on a multi-user hub, person (by). Each row: tokens of each kind, cost (reported, or priced
  from usage_prices), unpriced_tokens (a model with no price), reports, and cost and tokens per day. Also the month's totals and days, the months
- that have reports, the models without a price, every budget with this month's spending, and every storage quota with what it measures."""
+ that have reports, the models without a price, every budget with this month's spending, and every storage quota with what it measures.
+ On a multi-user hub, person (1.71.0) shows one person's usage alone (their id, or owner for the hub owner's own keys); people lists the
+ choices. Budgets and quotas stay whole."""
  with connect() as c:
   multi=_multi(c); conf=_uc_conf(c)
   if by not in UC_GROUPS or (by=='person' and not multi): raise ValueError('by must be one of: '+', '.join(g for g in UC_GROUPS if multi or g!='person'))
+  where,args,_pname=_person_filter(c,person,multi)
   label,start,end=_month(month,conf['tz_minutes'])
   days=round((end-start)/UC_DAY); prices=_prices(c); cache={}
   rows={}; totals=_blank(); per_day=[dict(cost=0.0,tokens=0) for _ in range(days)]; unpriced={}
   labels={}
-  if by=='key': labels={r['key']:r['label'] for r in c.execute('SELECT key,label FROM usage_tokens WHERE at>=? AND at<? GROUP BY key',(start,end))}
+  if by=='key': labels={r['key']:r['label'] for r in c.execute(f'SELECT key,max(label) AS label FROM usage_tokens WHERE at>=? AND at<?{where} GROUP BY key',(start,end)+args)}
   name=_namer(c,by,multi)
-  for r in _sums(c,start,end,(by if by!='person' else 'user','day')):
+  for r in _sums(c,start,end,(by if by!='person' else 'user','day'),where,args):
    g=r[by if by!='person' else 'user'] or ''
    cost,un=_cost_of(r,prices,cache)
    if g not in rows: rows[g]=dict(_blank(),id=g,name=name(g,labels.get(g,'')),models=set(),per_day=[dict(cost=0.0,tokens=0) for _ in range(days)])
@@ -313,7 +338,8 @@ def usage_cost(month: str='',by: str='project'):
   return dict(month=label,by=by,mode='multi' if multi else 'single',tz_minutes=conf['tz_minutes'],start=start,end=end,days=daylabels,rows=out,
    totals=_round(totals),per_day=[dict(cost=round(x['cost'],4),tokens=x['tokens']) for x in per_day],months=months,
    unpriced=[dict(model=m or 'Unknown model',tokens=n) for m,n in sorted(unpriced.items(),key=lambda x:-x[1])],
-   budgets=_budget_status(c,label,start,end,multi),quotas=_quota_status(c,multi),groups=[g for g in UC_GROUPS if multi or g!='person'])
+   budgets=_budget_status(c,label,start,end,multi),quotas=_quota_status(c,multi),groups=[g for g in UC_GROUPS if multi or g!='person'],
+   person=person or '',people=_people_choices(c,multi))
 def _months(first,tz):
  """The months from the first report to now, newest first (at most 24)."""
  now=time.gmtime(time.time()+tz*60); y,m=now.tm_year,now.tm_mon; out=[]
@@ -321,20 +347,24 @@ def _months(first,tz):
  while len(out)<24 and (y,m)>=(low.tm_year,low.tm_mon):
   out.append(f'{y:04d}-{m:02d}'); y,m=(y-1,12) if m==1 else (y,m-1)
  return out or [f'{now.tm_year:04d}-{now.tm_mon:02d}']
-def usage_cost_export(month: str='',by: str='entries'):
+def _slug(name): return re.sub('[^a-z0-9]+','-',name.casefold()).strip('-')[:40] or 'person'
+def usage_cost_export(month: str='',by: str='entries',person: str=''):
  """Admin (portal): a month as CSV. by='entries': one line per report (time, person, key, agent, session, project, model, tokens of each kind,
  cost and whether it was reported, priced or unpriced; at most 50000, `truncated` says there were more); or by project, agent, model, key or
- person: one line per row of usage_cost. Cells a spreadsheet would run as a formula are kept as text."""
+ person: one line per row of usage_cost. Cells a spreadsheet would run as a formula are kept as text. person (1.71.0, multi-user hubs): one
+ person's usage alone, as in usage_cost."""
  if by!='entries':
-  view=usage_cost(month,by)
+  view=usage_cost(month,by,person)
+  who='' if not person else '-'+_slug(next((p['name'] for p in view['people'] if p['id']==person),'person'))
   buf=io.StringIO(); w=csv.writer(buf)
   w.writerow([UC_GROUP_WORDS[by],'id','input','output','cache_read','cache_write','tokens','cost_usd','unpriced_tokens','reports','models'])
   for r in view['rows']: w.writerow([_cell(x) for x in (r['name'],r['id'],r['input'],r['output'],r['cache_read'],r['cache_write'],r['tokens'],f"{r['cost']:.4f}",r['unpriced_tokens'],r['reports'],' '.join(r['models']))])
   t=view['totals']; w.writerow(['Total','',t['input'],t['output'],t['cache_read'],t['cache_write'],t['tokens'],f"{t['cost']:.4f}",t['unpriced_tokens'],t['reports'],''])
-  return dict(filename=f"usage-{view['month']}-by-{by}.csv",mime='text/csv',content=buf.getvalue(),count=len(view['rows']),truncated=False)
+  return dict(filename=f"usage-{view['month']}-by-{by}{who}.csv",mime='text/csv',content=buf.getvalue(),count=len(view['rows']),truncated=False)
  with connect() as c:
   conf=_uc_conf(c); label,start,end=_month(month,conf['tz_minutes'])
-  rows=c.execute('SELECT * FROM usage_tokens WHERE at>=? AND at<? ORDER BY at,id LIMIT ?',(start,end,UC_EXPORT_MAX+1)).fetchall()
+  where,args,pname=_person_filter(c,person,_multi(c)); who='' if not person else '-'+_slug(pname)
+  rows=c.execute(f'SELECT * FROM usage_tokens WHERE at>=? AND at<?{where} ORDER BY at,id LIMIT ?',(start,end)+args+(UC_EXPORT_MAX+1,)).fetchall()
   truncated=len(rows)>UC_EXPORT_MAX; rows=rows[:UC_EXPORT_MAX]
   prices=_prices(c); cache={}; projects={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects')}; people={r['id']:r['name'] for r in c.execute('SELECT id,name FROM users')}
   buf=io.StringIO(); w=csv.writer(buf)
@@ -345,7 +375,7 @@ def usage_cost_export(month: str='',by: str='entries'):
    w.writerow([_cell(x) for x in (time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(r['at'])),people.get(r['user'],'') if r['user'] else '',r['label'],r['key'],r['agent'],r['session'],
     projects.get(r['project'],'') if r['project'] else '',r['project'],r['model'],r['input'],r['output'],r['cache_read'],r['cache_write'],
     r['input']+r['output']+r['cache_read']+r['cache_write'],'' if un else f'{cost:.6f}','reported' if s['reported'] else 'unpriced' if un else 'priced',r['event'])])
- return dict(filename=f'usage-{label}-entries.csv',mime='text/csv',content=buf.getvalue(),count=len(rows),truncated=truncated)
+ return dict(filename=f'usage-{label}-entries{who}.csv',mime='text/csv',content=buf.getvalue(),count=len(rows),truncated=truncated)
 def _cell(v):
  """A spreadsheet runs a cell that starts with = + - @ as a formula: such text is kept as text with a leading apostrophe."""
  v='' if v is None else str(v)
@@ -669,9 +699,11 @@ def usage_mine(device_id,month: str=''):
  and the budgets that apply to it (its own, and on a multi-user hub its person's) with this month's share."""
  if not device_id or device_id=='web': raise ValueError('usage_mine is for a client or app key')
  with connect() as c:
-  conf=_uc_conf(c); multi=_multi(c); label,start,end=_month(month,conf['tz_minutes'])
-  total,by=_own(c,start,end,' AND key=?',(device_id,),_prices(c))
+  conf=_uc_conf(c); multi=_multi(c)
   user=_person_of(c,device_id)[0] if multi else None
+  if user and conf['people_see_own']!='on': raise Forbidden("The hub's owner does not show people their own usage.")
+  label,start,end=_month(month,conf['tz_minutes'])
+  total,by=_own(c,start,end,' AND key=?',(device_id,),_prices(c))
   cur,cs,ce=_month('',conf['tz_minutes'])
   budgets=[b for b in _budget_rows(c,cur,cs,ce,multi) if (b['scope']=='key' and b['target']==device_id) or (user and b['scope']=='person' and b['target']==user)]
   if user and not any(b['scope']=='person' for b in budgets):

@@ -81,11 +81,12 @@ async def sso_start(request):
   token=portal_login.cookie_value(dict(request.headers.raw)); who=await run_in_threadpool(store.sso_session,token)
   if not who or who['provider']!=pid: return _note('Sign in first','Your session ended. Sign in again.',401)
   purpose,ref='stepup',store.sso_session_ref(token)+' '+_next(q.get('next',''))   # next: the page (and #view) to come back to (hub 1.53.0)
- else: purpose='portal'
+ else: purpose,ref='portal',_next(q.get('next',''))
  try: doc=await run_in_threadpool(oidc.discover,cfg['issuer'])
  except oidc.OIDCError as e: return _note('Cannot sign in',str(e),502)
  state,nonce,verifier,binding=await run_in_threadpool(store.sso_request_begin,pid,purpose,ref)
- response=Response(status_code=302,headers={**NOSTORE,'Location':oidc.auth_url(cfg,doc,_redirect_uri(),state,nonce,verifier,'login' if stepup else '')})
+ is_stepup=purpose in ('stepup','owner_stepup')
+ response=Response(status_code=302,headers={**NOSTORE,'Location':oidc.auth_url(cfg,doc,_redirect_uri(),state,nonce,verifier,'login' if is_stepup else '',0 if is_stepup else None)})
  response.set_cookie(BINDING,binding,max_age=store.SSO_REQUEST_SECONDS,path=_binding_path(),httponly=True,secure=True,samesite='lax')
  return response
 
@@ -106,14 +107,16 @@ async def sso_callback(request):
   if req['purpose']=='stepup': call.detail['for']='portal (confirming it is you)'
  if q.get('error'): return _refused(request,'the provider answered '+q['error'][:60],'Not signed in',f"{cfg['name']} did not sign you in.",403)
  if q.get('iss') and q['iss']!=cfg['issuer']: return _refused(request,'the answer came from another issuer','Cannot sign in','The answer came from another sign-in provider.',400)
- try: claims=await run_in_threadpool(oidc.claims_for,cfg,q.get('code'),req['verifier'],req['nonce'],_redirect_uri())
+ is_stepup=req['purpose'] in ('stepup','owner_stepup')
+ try: claims=await run_in_threadpool(oidc.claims_for,cfg,q.get('code'),req['verifier'],req['nonce'],_redirect_uri(),oidc.FRESH_AUTH_MAX if is_stepup else None)
  except oidc.OIDCError as e: return _refused(request,str(e),'Cannot sign in',str(e),502)
  if req['purpose'] in OWNER_PURPOSES or await run_in_threadpool(store.sso_one_person): return await _owner_callback(request,req,cfg,claims,call)
  before=await run_in_threadpool(store.admins_snapshot)   # 1.45.0: a provider's group rules can make or unmake a hub admin
  try: who=await run_in_threadpool(store.sso_resolve,req['provider'],claims)
  except store.SSORefused as e: return _refused(request,e.why,'Not let in',str(e),403)
  await run_in_threadpool(store.admins_changed,before,f"Team sign-in ({cfg['name']})",'',call.address if call else '',who.get('changes') or ())
- home=o.ISSUER+('/' if await run_in_threadpool(store.admin_role_of,who['user']) else ME)   # a hub admin lands on the portal, everyone else on their page
+ is_admin=bool(await run_in_threadpool(store.admin_role_of,who['user']))
+ home=o.ISSUER+('/' if is_admin else ME)   # a hub admin lands on the portal, everyone else on their page
  if call:
   call.detail['person']=who['name']
   if who['changes']: call.detail['changes']='; '.join(who['changes'])[:200]
@@ -123,14 +126,16 @@ async def sso_callback(request):
   response=Response(status_code=302,headers={**NOSTORE,'Location':url})
  elif req['purpose']=='stepup':
   ref,_,nxt=req['ref'].partition(' ')   # a request from before hub 1.53.0 holds the session ref alone
-  if not await run_in_threadpool(store.sso_session_refresh,ref,who['user']):
+  if not await run_in_threadpool(store.sso_session_refresh,ref,who['user'],oidc.fresh_until(claims,store.SSO_FRESH)):
    return _refused(request,f"{who['name']} confirmed, but the session is gone or another person's",'Sign in again','You signed in as someone else, or your session ended. Sign in again.',403,o.ISSUER+'/oauth/portal')
   back=o.ORIGIN+nxt if _next(nxt) else home   # the page the change was made on, with its #view
   response=_page(oauth_page.note('Confirmed','Make the change again.',back,'Back to where you were' if back!=home else 'Back to the portal' if home.endswith('/') else 'Back to your page',refresh=back))
  else:
-  token,key=await run_in_threadpool(store.sso_session_create,who['user'],req['provider'])
+  token,key=await run_in_threadpool(store.sso_session_create,who['user'],req['provider'],oidc.fresh_until(claims,store.SSO_FRESH))
   if call: call.key=key
-  response=_page(oauth_page.note('Signed in',f"Welcome, {who['name']}.",home,'Open the portal' if home.endswith('/') else 'Open your page',refresh=home))
+  nxt=req['ref'] if req['purpose']=='portal' and _next(req['ref']) else ''
+  dest=o.ORIGIN+nxt if nxt and (is_admin or nxt==o.PREFIX+ME or nxt.startswith((o.PREFIX+ME+'#',o.PREFIX+ME+'?',o.PREFIX+'/static/'))) else home
+  response=_page(oauth_page.note('Signed in',f"Welcome, {who['name']}.",dest,'Continue' if dest!=home else ('Open the portal' if is_admin else 'Open your page'),refresh=dest))
   response.set_cookie(portal_login.COOKIE,token,max_age=store.SSO_ABSOLUTE,path=portal_login.PREFIX or '/',httponly=True,secure=True,samesite='strict')
  response.delete_cookie(BINDING,path=_binding_path())
  return response
@@ -162,12 +167,12 @@ async def _owner_callback(request,req,cfg,claims,call):
   response=Response(status_code=302,headers={**NOSTORE,'Location':url})
  elif purpose in ('owner_stepup','stepup'):   # stepup: a person's step-up from before the hub became one person's, never the owner's session
   ref,_,nxt=req['ref'].partition(' ')
-  if purpose=='stepup' or not await run_in_threadpool(portal_login.refresh_session_ref,ref):
+  if purpose=='stepup' or not await run_in_threadpool(portal_login.refresh_session_ref,ref,oidc.fresh_until(claims,portal_login.FRESH)):
    return _refused(request,'confirmed, but the portal session is gone','Sign in again','Your session ended. Sign in again.',401)
   home=o.ORIGIN+nxt if _next(nxt) else portal_page
   response=_page(oauth_page.note('Confirmed','Go back and try again.',home,'Back to the portal',refresh=home))
  else:
-  token=await run_in_threadpool(portal_login.create_session)
+  token=await run_in_threadpool(portal_login.create_session,None,oidc.fresh_until(claims,portal_login.FRESH))
   home=o.ORIGIN+req['ref'] if purpose=='portal' and _next(req['ref']) else portal_page
   response=_page(oauth_page.note('Signed in','Welcome back.',home,'Open the portal',refresh=home)); _cookie_session(response,token)
  response.delete_cookie(BINDING,path=_binding_path())

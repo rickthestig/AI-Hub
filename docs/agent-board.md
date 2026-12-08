@@ -1,0 +1,222 @@
+# The agent board
+
+Hub 1.61.0 (leader, fallback, preference and uptime: hub 1.62.0; agents and models from your computers: hub 1.64.0; every item broken
+into tasks first: hub 1.73.0). A backlog board whose tasks the hub hands to your agents, on this
+computer or any other. Whatever you add is an **item**: a **leader** (the task controller) breaks it into tasks and puts them in order
+before any of it reaches the board; a **fallback leader** does it when the leader is not available or has just failed. **Workers** on a lesser model take the small tasks and review finished
+work. A **supervisor** on a stronger model takes the big tasks and the ones that keep failing review. Work goes to the agent you prefer that
+can take it now, then the one with the most usage left, on a computer that is online enough and has that agent (and model). Agents fetch
+whatever tools a task needs themselves, so the board routes by agent, not by tools. The hub itself
+(on the server, always on) hands the tasks out, checks in on them and sends finished work for review. You can send any result back with your
+own message, and see what each agent last did.
+
+Open it in the portal: **Board** (its own section, with tabs Tasks, Agents, Leader and settings, Agent results).
+
+## 1. Put agents on the roster
+
+Nothing goes to an agent that is not on the roster. **Agents on your computers** lists every agent your computers report (Claude Code,
+Codex, OpenCode, Antigravity, any agent a computer describes in its `switch.json` ...), with the models each offers there and which computers
+have it; **Add as worker** or **Add as supervisor** puts one on the roster. Or open **Add an agent** and fill in:
+
+- **Computer or app**: *Any computer that has the agent (and model)*, so the board picks the computer each time (the one with the most usage
+  left, then online most, then least busy), or one that is listening for tasks (its AI Hub client runs `aihub.py tasks`, or a connected app
+  such as Claude Duet). You can also type a computer's name, one client's name or a connector's name.
+- **Tier**: *Worker* (a lesser model: small tasks and reviews) or *Supervisor* (big tasks, and what fails review).
+- **Agent** and **model**: which agent to run (claude, codex, opencode ...; needed for *any computer*) and which model it should use. The
+  model field lists the models your computers report for that agent; you can also type a loose name such as `sonnet`, `gpt sol`,
+  `deepseek flash free`, `mistral large 4` or `glm 5.3`, which finds the model whose name has every word. Leave the model empty to let the
+  computer choose. Computers with client aihub-1.27.0 or newer start the agent with that model; older ones ignore it.
+- **Tasks at once**, your **preference** (1 is your first choice; empty for none) and, if you like, **only these projects**.
+
+The same computer can be on the roster more than once, for example Claude with Opus as the supervisor and OpenCode with a free model as a
+worker. Nothing on the board is tied to particular computers or models: every hub sets up its own roster from what its computers report.
+
+**Agents and models (client aihub-1.29.0 or newer).** Each computer's AI Hub client reports the agents installed there, the models each
+offers and whether it can run a task with nobody there: Claude Code's model names (`opus`, `sonnet`, `haiku`, `fable`, `mythos`; add more
+under `agents.claude.models` in that computer's `switch.json`), every model `opencode models` lists (including models OpenCode reaches through a
+local bridge, such as Mistral or GLM models, on the computers that run the bridge), and the models in Codex's own `config.toml` and its profiles.
+Client aihub-1.32.0 fills in the other agents too (Copilot, Gemini, Cursor, Kimi, Grok, Kilo, Goose, Mistral Vibe ...): the models their own
+`--help` names, their own `models` command when the help lists one, and the model names in their own settings files (model keys only;
+client/SETUP.md, "Models for the agent board").
+It looks again at most once an hour and sends the list when it changes. A computer on an older client counts with the agents it
+named when it enrolled, and its models are not checked: the model field then says which computers to update (Connect devices, **Update
+all computers**). You can always type the exact model name instead.
+
+Each computer still decides whether a task runs: the board sends ordinary quick tasks from the portal, so a computer's own `agent.json`
+rules apply (ask the person there, or run unattended where it allows tasks from the portal).
+
+## 2. Preference, then availability
+
+Among the agents of a task's tier that can take it now, the board picks by **your preference** first, then **usage left**, then how much of
+the week the computer is online, then how busy it is. Set **Pick among agents by** to *Usage left, then your preference* to put usage first.
+The same order holds for supervisors and workers.
+
+An agent cannot take a task now when its computer is not listening, it is at its limit, it is out of usage or below the level you set, its
+computer was online less than **mostly online** percent of the last week (default 50; 0 turns it off), or the computer does not have the
+agent, cannot run it unattended or has no model like the one the entry names.
+
+**Uptime**: every five minutes the hub notes which computers are listening for tasks. A computer's uptime is the share of the last week it
+listened, and stays unknown (and is not held against it) for its first day.
+
+Tasks no longer list tools they need (hub 1.62.0 to 1.63.0 had that): the agents get whatever tools the work needs themselves.
+
+## 3. Usage left
+
+Levels come from:
+
+- the AI Hub client (aihub-1.27.0 or newer), which reports Claude Code's own five-hour and weekly meters as it runs;
+- any agent, with the MCP tool `usage_left_report`;
+- you, under **Usage left** (for a service that reports nothing);
+- a task's answer that says the agent is out of usage, which marks it empty until its reset (or for an hour);
+- an agent that ran out (hub 1.81.0): the AI Hub client (aihub-1.34.0) tells the hub when a switch or a task run hits a limit, and the agent
+  that takes over is asked to look at the computer's own usage stats (`modelswitch.py usage --agent NAME --report`) and report them, or to
+  call the MCP tool `usage_limit_hit`.
+
+Where an agent that ran out counts as out (hub 1.81.0): on a hub for one person, on every computer and app, since one plan most likely
+covers them all; on a hub for more than one person, on that person's computers and apps only, never on other people's. Task routing's
+options can widen it to everyone on the hub (one shared plan) or narrow it to the computer that hit the limit (a plan per computer). Only
+hub admins see these reports, on the Status page under agent limits, with where each one counts; a person's own task notes never mention
+another person's keys.
+
+## 4. The leader and the fallback
+
+**Leader and settings** picks the **leader**, the model that breaks every new item into tasks, and a **fallback leader** for when the leader
+is not available or has just failed on an item (that item then goes to the fallback at once). With neither set up, the **supervisor** on
+the roster (else a worker) breaks items down as a quick task; with no agent on the roster either, the item waits. Each can be:
+
+- **An agent on one of your computers (Claude Code, Codex, OpenCode ...)**: the leader's work goes to a computer as a quick task. Pick the
+  agent and its model from what your computers report (for example Claude Code with `opus`, `mythos` or `fable`, Codex with a GPT model,
+  or OpenCode with free DeepSeek, which needs no key), then a computer, or leave it on **Auto**: the computer that has that agent (and a
+  model like it) listening now and is online most of the week (at least the **usually on** percent you set, default 80), since the board
+  is meant to run around the clock.
+- **A model on this server or your own network (no key needed)**: any OpenAI-compatible model server the hub can reach, such as Ollama.
+  This is the leader installed with the hub: the hub on your server asks it directly, with no computer involved.
+- **A model API with your key**: any OpenAI-compatible chat API (presets for DeepSeek and OpenRouter, or your own address and model). You
+  type your own key: it is stored sealed and never shown again, each leader with its own. The hub calls the API only to break items into
+  tasks, through the same address guard as webhooks (https only; a server on your own network only when you tick that box).
+- **None**: you write the tasks yourself.
+
+**Test the leader** and **Test the fallback leader** make one real call (an API may charge a few tokens) or send one short test task. The
+line under each says where it would run now. You choose the models either way. Changing these settings needs a sign-in from the last few
+minutes.
+
+### A small model on the server (optional)
+
+To run the leader on the hub's own server with no key, add a model server beside the hub, for example Ollama in the same Docker Compose
+file (with `ollama:` under the file's top-level `volumes:`), pull a small model once, and pick the preset **A small model on this server**:
+
+```yaml
+  ollama:
+    image: ollama/ollama
+    volumes: [ollama:/root/.ollama]
+    restart: unless-stopped
+```
+
+Then run `docker compose exec ollama ollama pull qwen2.5:7b` and use the address `http://ollama:11434/v1` with model `qwen2.5:7b`. A model
+this small breaks simple items into tasks well enough; keep a stronger fallback (OpenCode or an API) for larger ones. The hub never
+installs or downloads a model by itself.
+
+## 5. Add work
+
+- **Add**: a title, as much detail as you like, the project the work is in, priority and any tasks it waits for. Anything from one fix
+  to a whole product is an **item**. The leader breaks it into tasks (up to 30) with sizes, priorities and which waits for which, and only
+  those tasks reach the board; the tasks keep the item's priority (if you changed it) and wait for what the item waits for.
+- **A small item stays one task**: when the leader answers with a single task, the item itself becomes that task, worded as the leader
+  wrote it, so a one-line fix is not split for nothing.
+- **Items** (above the columns) lists items being broken into tasks and those whose tasks are on the board ("3 of 5 tasks done"). Open
+  one to see what you asked for, the leader's answer and its tasks. An item is done when all of its tasks are.
+- **Add as one task**: an item still waiting to be broken down (for example with no leader and no agent set up) can go on the board as
+  one task, as you wrote it.
+- Agents add work too, with the MCP tool `board_add` (a restricted key only to its own projects): by default it is an item the leader
+  breaks into tasks; `kind` `task` adds one ready task as written, for an agent that has already done the breaking down.
+- The hub adds work itself for the README refresh (hub 1.84.0, docs/readme-refresh.md): when a save raises a project's version, a small
+  task created by *README refresh* asks a worker to bring the README up to date, and a big one asks the supervisor for a rebuild when needed.
+
+## 6. What happens to a task
+
+1. **To do** until the tasks it waits for are done and an agent of its tier can take it.
+2. **Underway** with that agent. A task nobody takes within the check-in time is withdrawn and offered to another agent. One that an agent
+   declines, cannot do or runs out of usage on goes to another; after three tries it needs you.
+3. **Review**. By default (hub 1.79.0) the leader reviews: a finished task of an item waits in Review until none of the item's tasks is
+   still to do or underway, then the leader gets all of them in one review (a task that is not part of an item goes to the leader alone).
+   You can pick a worker or the supervisor to review each task on its own instead, or nobody. The reviewer answers PASS or FIX with what to
+   change; a review of a whole item names the tasks to fix by number, and the ones it does not name are done.
+4. A FIX goes back to the agent that did it, with the notes. After the number of fix rounds you set, a worker's task moves up to the
+   supervisor, and a supervisor's to **Needs you**.
+5. **Done**. Open any card to read the result, the review and the history, **Reply to the agent**, **Approve**, **Cancel**,
+   **Mark done**, **Back to To do** or **Remove**.
+
+A task in **Needs you** that has an answer (its review could not go out, or came back unclear) has **Review again**, which sends it back to
+**Review** for another look. An item's card has it too when any of its tasks waits on you with an answer: they all go back, to be reviewed
+together (hub 1.82.1). A task the board hands to a computer may run to 120,000 characters (other quick tasks stay at 20,000): the computer
+writes it to TASK.md in the task's own folder and its agent reads it from there, so it never goes on a command line, and every AI Hub client
+already does this. Longer details and answers are cut to share the room, and every task of an item's review is still in it.
+
+### Replying to the agent (hub 1.81.0)
+
+Every task's card has **Reply to the agent**, whatever its state but cancelled. With an answer to fix, your reply sends it back to the agent
+that did it, as a fix. With no answer yet (waiting, or stuck after failing), it goes out again with your words beside what happened. While
+its work or review is out, your reply waits on the card and goes back with the answer as soon as it comes. An item not broken into tasks
+yet takes your reply to the leader; an item that has tasks lists them, and you open one to reply to its agent.
+
+### Changes an agent could not save (hub 1.81.0, client aihub-1.34.0)
+
+A task for a project asks its agent to save with `patch_files`. An agent that cannot (it has no AI Hub tools, or saving needs an approval
+nobody can give while it runs unattended) writes its whole change to `hub-changes.patch` in its run folder instead, with
+`hub-changes.json` (`{"base_revision": N, "summary": "..."}`) beside it. The computer's AI Hub client then saves that patch on the project
+with its own key, merged onto the latest revision, and the answer says which revision it became. Renames, binary files and paths outside the
+project are refused, and the answer says how to save it by hand: `aihub.py task save --id ID` on that computer (`--file` for a patch under
+another name, `--project` for a task from before 1.81.0, `--base` for the revision it was made on, `--dry-run` to check it first). Git link
+rules still apply: a key whose saves go to a pull request has its save refused.
+
+**Stop every agent** (Settings, Security) stops all hand-outs at once; answers already out are still collected.
+
+### In the background (hub 1.76.0, client aihub-1.33.0)
+
+Board work, the leader's breakdown on a computer included, runs in the background: the computer that takes it runs it with no question and
+no notification, and the board shows the answer when it comes back. To be asked first instead:
+
+- **For all board work**: tick **Ask on the computer before board work runs** in the board's settings.
+- **For one item or task**: tick **Ask on the computer before its work runs** when you add it, or open its card and press **Ask before it
+  runs** (or **Run in the background** to go back). An item's tasks follow the item. Work already out keeps how it was sent. Agents can pass
+  `ask` to `board_add` too.
+- **On one computer**: `"board": "ask"` under `"tasks"` in its `agent.json` asks about board work like any other task.
+
+Only the portal can send a task to run in the background. A computer with a client older than aihub-1.33.0 still asks; the portal's task
+list then says to update it (Update all computers, or `aihub.py update` there). Since aihub-1.33.0 a question on a computer's screen also
+comes down by itself once its task is taken, withdrawn or expires, and after 15 minutes with nobody answering; two AI Hub clients on one
+computer never ask about the same task at once. Notifications an older client left on screen stay until you clear them in the desktop's
+notification list.
+
+### Sub agents in your order, any agent when none can, one review per item (hub 1.79.0)
+
+- **Sub agents** (the Board's tab, formerly Agents) lists the agents that take board work in the order you prefer them: **Move up** and
+  **Move down** set it (supervisors and sub agents each have their own order). Of those that can take a task now, the first in your order
+  gets it (or the one with the most usage left, if you pick by usage). Agents can call `board_agent_order` with the ids in order.
+- **When none of them can take a task** (the list is empty, or every agent on it is offline, out of usage or lacks the agent), any agent
+  installed on your computers may take it: one board task at a time on each computer, only where its AI Hub client is aihub-1.33.0 or newer
+  (so it runs in the background) and runs that agent unattended, the one with the most usage left first. An agent on the list that is only
+  busy is waited for, so its limit holds. Turn this off with **When no sub agent on the list can take a task, any agent on your computers
+  may** in the board's settings. The card names the agent and computer, such as "codex on eg-server (any available agent)".
+- **One review per item**: Who reviews finished work is **The leader** by default. A board that had the old default (a worker) moves to it
+  once on updating; a supervisor or nobody stays as chosen. A task that depends on one waiting for that review goes ahead.
+
+## 7. What agents last did
+
+**What agents last did** lists the result each agent sent when it last finished (computers with client aihub-1.27.0 or newer send it with
+their stopped report; any agent can pass `result` to the MCP tool `agent_status`). Secret-looking values are removed before it is stored.
+**Send to that agent** hands your message back to the same computer and agent as a quick task, with that result. Agents now shows the
+same result under each agent.
+
+## On a hub for more than one person
+
+- **Who may add tasks**: only you, a project's maintainers, or its members (not viewers). Agents and people name the project they add to.
+- **Other people's tasks wait for a maintainer's yes**, on by default.
+- Board work goes only to the owner's own computers and apps, as every task the portal sends does. People see only their projects' tasks.
+
+## For agents
+
+MCP tools: `board_add`, `board_list`, `board_task_get`, `usage_left_report`, `usage_limit_hit`; `handoff_prompt` takes `model`;
+`agent_status` takes `result`.
+The same operations work over the RPC API for computer keys. A computer key reports its agents and models with `agent_models_report`
+(`{"claude": {"name": "Claude Code", "models": ["opus", ...], "unattended": true}}`; the AI Hub client does it by itself).

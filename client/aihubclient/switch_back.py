@@ -6,6 +6,7 @@ program, and reads its settings and helpers through it (ms.CONFIG, ms.api, ...):
 patch them on modelswitch. modelswitch.py keeps a function under each of these names that loads this module and passes itself.
 """
 import contextlib
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -129,6 +130,9 @@ def continuation_prompt(ms, info, note, enrolled):
     parts = [info.get('intro') or (f"You are taking over a coding task from another AI agent ({info['from_label']}) that stopped mid-work"
                                    f" because it ran out ({info['reason']})."),
              f"Work in {info['root']}.", f'First read {note} (what was in progress and what to do next).']
+    limit = ms.usage_line(info)
+    if limit:
+        parts.append(limit)
     if enrolled:
         parts.append(f"This folder is an AI Hub project ({info['backup'].rstrip('.')}). Then read AI_CONTEXT.md and .aihub/resume.md, and run"
                      f' `python3 {shlex.quote(script)} status`.')
@@ -144,9 +148,29 @@ def continuation_prompt(ms, info, note, enrolled):
     return ' '.join(parts)
 
 
+def usage_line(ms, info):
+    """For an agent taking over from one that ran out of usage (client aihub-1.34.0, hub 1.81.0): look at this computer's own usage stats for it
+    and tell the AI Hub, so its board and task routing hand that agent no work until it resets. '' for a switch made by choice."""
+    agent = info.get('from') or ''
+    if not agent or agent == 'unknown' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}', agent):
+        return ''
+    try:
+        ran_out = ms.out_of_usage(ms.load_config(), str(info.get('reason') or ''))
+    except Exception:
+        ran_out = str(info.get('reason') or '') == 'rate_limit'
+    if not ran_out:
+        return ''
+    me = Path(ms.__file__).resolve()
+    command = f'python3 "{me.as_posix()}"' if os.name == 'nt' else f'python3 {shlex.quote(str(me))}'
+    return (f'{info.get("from_label") or agent} ran out of usage. Before you carry on, tell the AI Hub, so its board and task routing give '
+            f'{agent} no work until its limit resets: run `{command} usage --agent {agent} --report`. It reads this computer\'s own usage stats '
+            f'for {agent} (what is left of each limit and when it resets) and reports them. If you have the AI Hub tools instead, look at those '
+            f'stats with `{command} usage --agent {agent}` and call usage_limit_hit with agent "{agent}" and the reset time they show.')
+
+
 def out_of_usage(ms, conf, reason):
     """The switch reason says the agent ran out (a limit error, or a meter that ran low), not that someone switched by choice."""
-    return reason == 'rate_limit' or reason.endswith('% left') or any(kind in reason for kind in conf['switch_on'])
+    return reason == 'rate_limit' or reason.endswith('% left') or any(kind in reason for kind in conf.get('switch_on') or ())
 
 
 def plan_back(ms, conf, record, now, exhausted, reason, session, transcript, wanted, back_hours, details, last_message, revision, cwd=''):
@@ -206,10 +230,12 @@ def switch(ms, cwd, exhausted, reason, last_message='', transcript='', session='
                            'next': entry, 'command': argv, 'already_tried': tried, 'overflow_to': overflow.get('to') if send_on else None,
                            'would_push': enrolled, 'new_window': new_window, 'launch_mode': conf['launch_mode']}, indent=2)
 
-    if enrolled and exhausted and (reason=='rate_limit' or reason.endswith('% left')):
+    if exhausted and ms.out_of_usage(conf, reason):
+        # The hub hears of it from the switch at once (one quick try; client aihub-1.34.0 also for a folder that is not a hub project), and the
+        # agent that takes over is asked to report what this computer's usage stats show (usage_line).
         resets = now + back_hours * 3600 if back_hours is not None else ms.parse_reset(f'{details} {last_message}', now)
-        with contextlib.suppress(RuntimeError, OSError):
-            ms.aihub.api('usage_report', agent=exhausted, resets=resets, _retries=False, _timeout=2)
+        with contextlib.suppress(Exception):
+            ms.report_limit(exhausted, resets, timeout=2)
 
     if send_on:
         ms.mark_context(root, info)
@@ -273,14 +299,38 @@ def switch(ms, cwd, exhausted, reason, last_message='', transcript='', session='
 
 def parse_reset(ms, text, now):
     """When a limit message says it resets, as a timestamp; None if it does not say. Understands "resets 3pm", "resets at 15:30",
-    "in 45 minutes" / "in 2 hours" and a ten-digit Unix time. Two minutes are added so the switch back does not arrive early."""
+    "resets 5pm (UTC)", "in 45 minutes" / "in 2 hours" and a ten-digit Unix time. Two minutes are added so the switch back does not arrive early."""
     text = text or ''
-    m = re.search(r'resets?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b', text, re.I)
+    m = re.search(r'resets?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(\s*([^)]+?)\s*\)|\s+(UTC|GMT|Z)(?:([+-]\d{1,2}(?::?\d{2})?))?(?=\b|$))?', text, re.I)
     if m and (m.group(3) or m.group(2)):
         hour, minute = int(m.group(1)), int(m.group(2) or 0)
         if m.group(3):
             hour = hour % 12 + (12 if m.group(3).lower() == 'pm' else 0)
         if hour < 24 and minute < 60:
+            tz_label = (m.group(4) or ((m.group(5) or '') + (m.group(6) or ''))).strip()
+            tz = None
+            if tz_label:
+                up = tz_label.upper()
+                if up in ('UTC', 'GMT', 'Z'):
+                    tz = timezone.utc
+                else:
+                    om = re.fullmatch(r'(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?', up)
+                    if om:
+                        sign = 1 if om.group(1) == '+' else -1
+                        mins = int(om.group(3) or 0)
+                        if mins < 60:
+                            with contextlib.suppress(ValueError):
+                                tz = timezone(timedelta(seconds=sign * (int(om.group(2)) * 3600 + mins * 60)))
+                    else:
+                        with contextlib.suppress(Exception):
+                            from zoneinfo import ZoneInfo
+                            tz = ZoneInfo(tz_label)
+            if tz is not None:
+                dt_now = datetime.fromtimestamp(now, tz)
+                at_dt = dt_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if at_dt <= dt_now:
+                    at_dt += timedelta(days=1)
+                return at_dt.timestamp() + 120
             t = time.localtime(now)
             at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hour, minute, 0, 0, 0, -1))
             return (at if at > now else at + 86400) + 120
@@ -390,8 +440,9 @@ def cmd_back(ms, args):
             if origin.get('sent_to'):
                 ms.aihub.sync(root)  # the other computer saved its work on the hub: combine it with this folder (stops on a real conflict)
             else:
+                ctx = root / 'AI_CONTEXT.md'
                 ms.aihub.push(root, f"Switching back to {spec['name']}: work done by {stand_in_label} while it was out.", '',
-                           (root / 'AI_CONTEXT.md').read_text(encoding='utf-8')[:100000] if (root / 'AI_CONTEXT.md').is_file() else '', stand_in)
+                           ctx.read_text(encoding='utf-8')[:100000] if ctx.is_file() and not ctx.is_symlink() else '', stand_in)
             revision = ms.aihub.load(state_path)['revision']
             backup_line = f"project {ms.aihub.load(state_path)['project']}, revision {revision}"
             if origin.get('revision') is not None and revision != origin['revision']:
@@ -460,7 +511,7 @@ def cmd_run(ms, args):
     spec = reg.get(args.agent)
     if not spec:
         raise RuntimeError('Unknown agent: ' + args.agent)
-    code = subprocess.call([spec['bin']] + args.args)
+    code = subprocess.call([ms.agent_bin(spec) or spec['bin']] + args.args)
     if not sys.stdin.isatty():
         sys.exit(code)
     answer = input(f"\n{spec['name']} exited (status {code}). Did it run out? Switch to the next model? [y/N] ").strip().lower()

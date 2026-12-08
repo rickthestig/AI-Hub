@@ -22,11 +22,17 @@ import argparse
 import contextlib
 import hashlib
 import json
+import re
 import shutil
 import time
 from pathlib import Path
 
 DEFAULT_DIRS = (('~/.claude', '~/.claude/skills'), ('~/.codex/skills', '~/.codex/skills'), ('~/.config/opencode/skills', '~/.config/opencode/skills'))
+SAFE_SKILL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+
+
+def safe_skill_name(name):
+    return isinstance(name, str) and bool(SAFE_SKILL_NAME.fullmatch(name)) and '..' not in name
 
 
 def _sha(data):
@@ -137,40 +143,68 @@ def sync(hub, by_hand=False):
     if not by_hand and settings(hub).get('sync') is False:
         return []
     state = load_state(hub)
-    have = {name: entry.get('version', 0) for name, entry in state['skills'].items() if isinstance(entry, dict)}
+    folders = dirs(hub)
+    have = {}
+    for name, entry in state['skills'].items():
+        if not isinstance(entry, dict) or not safe_skill_name(name):
+            continue
+        recorded_dirs = entry.get('dirs') if isinstance(entry.get('dirs'), dict) else {}
+        # If a newly configured folder does not have this skill yet, omit it from `have` so the hub sends its files.
+        missing_in_new_dir = any(str(base) not in recorded_dirs and not (base / name).exists() for base in folders)
+        if not missing_in_new_dir:
+            have[name] = entry.get('version', 0)
     try:
         answer = hub.api('skill_sync', have=have, include_files=True)
     except RuntimeError as e:
         if 'Unknown operation' in str(e):
             return ['this hub has no skill sync (it needs hub 1.22 or later)'] if by_hand else []
         raise
-    folders = dirs(hub)
     if not folders and (answer.get('skills') or by_hand):
         return ['no skill folder to install into: set agent.json "skills": {"dirs": [...]}, or install Claude Code (~/.claude)']
     lines = []
     for row in answer.get('skills', []):
         if not row.get('changed') or not isinstance(row.get('files'), dict):
             continue
-        name = row['name']
+        name = row.get('name')
+        if not safe_skill_name(name):
+            lines.append(f'{name!r}: skipped (unsafe skill name)')
+            continue
         entry = state['skills'].get(name) or {}
         done = dict(entry.get('dirs') or {})
+        updated = 0
+        skipped = 0
         for base in folders:
-            folder = base / name
+            base_resolved = base.resolve()
+            folder = (base / name).resolve()
+            if folder.parent != base_resolved:
+                lines.append(f'{name}: unsafe skill path in {base}')
+                skipped += 1
+                continue
             recorded = done.get(str(base))
             if recorded is None and folder.exists():
                 lines.append(f'{name}: {folder} exists and was not installed by the hub; left alone')
+                skipped += 1
                 continue
             if recorded is not None and folder.exists() and not untouched(folder, recorded):
                 lines.append(f'{name}: {folder} was edited here; left at the old version')
+                skipped += 1
                 continue
             try:
                 done[str(base)] = install(name, row['files'], folder, recorded or {})
+                updated += 1
             except (OSError, ValueError) as e:
                 lines.append(f'{name}: not installed in {base}: {e}')
-        if done:
+                skipped += 1
+        if updated and not skipped:
             state['skills'][name] = {'version': row['version'], 'pinned': bool(row.get('pinned')), 'dirs': done, 'at': time.time()}
-            lines.append(f"{name}: v{row['version']}" + (' (pinned)' if row.get('pinned') else '') + (f" (was v{entry['version']})" if entry.get('version') else ''))
+            old_v = entry.get('version')
+            lines.append(f"{name}: v{row['version']}" + (' (pinned)' if row.get('pinned') else '') + (f" (was v{old_v})" if old_v and old_v != row['version'] else ''))
+        elif updated:
+            state['skills'][name] = {'version': entry.get('version') or row['version'], 'pinned': bool(row.get('pinned')), 'dirs': done, 'at': time.time()}
+            lines.append(f"{name}: v{row['version']} installed in {updated} folder(s)")
     for name in answer.get('remove', []):
+        if not safe_skill_name(name):
+            continue
         entry = state['skills'].get(name) or {}
         kept = {}
         for base, recorded in (entry.get('dirs') or {}).items():

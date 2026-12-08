@@ -2,11 +2,19 @@
 /* ---- Status tab ---- */
 async function statusPage(){
   view('status');
-  if(typeof usageDaysRefresh==='function')usageDaysRefresh().catch(e=>notice(e.message,true));   // static/js/usage-days.js, beside the rest
-  if(typeof usageCostRefresh==='function')usageCostRefresh().catch(e=>notice(e.message,true));   // static/js/usage-cost.js (hub 1.54.0), under it
-  const usage=await api('usage_list');   // the portal audit log is on Settings, Security (static/js/settings-page.js)
-  $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():''))):[el('p','No limits reported yet.')]));
-  fold($('usage-list'),{keep:2,noun:'limits'});
+  const who=typeof portalWho==='function'?await portalWho():null;
+  const may=op=>typeof portalMay!=='function'||portalMay(op,who);
+  const gcBtn=$('gc-preview');
+  if(gcBtn){const canGc=may('gc_blobs');gcBtn.hidden=!canGc;const p=gcBtn.closest('.panel');if(p)p.hidden=!canGc}
+  // 1.74.0: usage by day and usage and cost open in a pop-up from their figures; usage alerts are on Settings, Usage and alerts.
+  const seq=++statusSeq,jobs=[];
+  if(typeof usageDaysRefresh==='function'&&may('usage_days'))jobs.push(usageDaysRefresh());   // static/js/usage-days.js
+  if(typeof usageCostRefresh==='function'&&may('usage_cost'))jobs.push(usageCostRefresh());   // static/js/usage-cost.js (hub 1.54.0)
+  if(typeof usageAlertsRefresh==='function'&&may('usage_alerts'))jobs.push(usageAlertsRefresh());   // static/js/usage-alerts.js (hub 1.71.0)
+  const usageDone=Promise.all(jobs.map(j=>Promise.resolve(j).catch(e=>notice(e.message,true))));
+  const usage=may('usage_list')?await api('usage_list'):[];   // the portal audit log is on Settings, Security (static/js/settings-page.js)
+  $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():'')+(r.counts?' · '+r.counts:''))):[el('p','No limits reported yet.')]));
+  fold($('usage-list'),{keep:8,noun:'limits'});
   if(!$('status-grid').children.length){
     $('status-grid').replaceChildren(...skelStats(12));
     $('status-handoffs').replaceChildren(...skelRows(2));$('task-list').replaceChildren(...skelRows(3));
@@ -21,40 +29,72 @@ async function statusPage(){
   $('status-grid').replaceChildren(
     stat('version',s.version,'',{count:false}),
     stat('uptime',dur(s.uptime),'',{count:false}),
-    stat('database size',fmtBytes(s.db_bytes)),
+    stat('database size',fmtBytes(s.db_bytes),'',{sub:s.storage&&s.storage.storage==='postgres'?'PostgreSQL':''}),
     stat('free disk',fmtBytes(s.free_bytes)),
     stat('projects',s.projects,'',{sub:s.archived?`${s.archived} archived`:''}),
     stat('checkpoints kept / pruned',`${s.checkpoints} / ${s.pruned}`),
     stat('file storage',s.file_bytes==null?'n/a':fmtBytes(s.file_bytes),'',{count:false,sub:s.file_bytes==null?'':`every version · latest revisions ${fmtBytes(s.file_bytes_latest)} in ${s.files_latest} file(s)${s.upload_bytes?` · ${fmtBytes(s.upload_bytes)} in unfinished uploads`:''}`}),
     stat('stored files',s.blobs),
     stat('devices seen in 24 h',`${s.devices_seen_24h} of ${s.devices}`),
-    stat('pending tasks',s.tasks_pending,s.tasks_pending?'warn':''),
-    stat('failed tasks (7 d)',s.tasks_failed_7d,s.tasks_failed_7d?'bad':''),
-    stat('pending handoffs',s.handoffs_pending,s.handoffs_pending?'info':''),
+    statusPop(stat('pending tasks',s.tasks_pending,s.tasks_pending?'warn':''),'tasks'),
+    statusPop(stat('failed tasks (7 d)',s.tasks_failed_7d,s.tasks_failed_7d?'bad':''),'tasks'),
+    statusPop(stat('pending handoffs',s.handoffs_pending,s.handoffs_pending?'info':''),'handoffs'),
     stat('skills',s.skills),
-    stat('memories',s.memories??0)
+    stat('memories',s.memories??0),
+    statusPop(stat('agent limits reported',usage.length,'',{sub:usage.length?'last '+ago(Math.max(...usage.map(r=>r.observed))):''}),'limits')
   );
   const bk=s.backup;
   if(bk)$('status-grid').append(stat('last backup',bk.last_ok?ago(bk.last_ok):'never',bk.last_error?'bad':bk.last_ok?'':'warn',{count:false,sub:bk.enabled?`${bk.count} kept · ${fmtBytes(bk.bytes)} · every ${bk.hours} h`:`${bk.count} kept · schedule off`}));
   const off=s.offsite;   // hub 1.26: off-disk copies (offsite.js shows the panel)
-  if(off)$('status-grid').append(stat('off-disk copies',!off.enabled?'off':off.last_ok?ago(off.last_ok):'never',off.last_error?'bad':off.enabled&&(!off.last_ok||!off.key_saved)?'warn':'',{count:false,sub:off.enabled?`${off.places} place${off.places===1?'':'s'}`+(off.key_saved?'':' · recovery key not saved'):off.places?`${off.places} place${off.places===1?'':'s'} set up`:'no places yet'}));
+  if(off)$('status-grid').append(statusPop(stat('off-disk copies',!off.enabled?'off':off.last_ok?ago(off.last_ok):'never',off.last_error?'bad':off.enabled&&(!off.last_ok||!off.key_saved)?'warn':'',{count:false,sub:off.enabled?`${off.places} place${off.places===1?'':'s'}`+(off.key_saved?'':' · recovery key not saved'):off.places?`${off.places} place${off.places===1?'':'s'} set up`:'no places yet'}),'settings:data','Set up in Settings'));
+  const ha=s.storage;   // hub 1.67.0: a standby hub on the same PostgreSQL database (docs/postgres-and-standby.md)
+  if(ha&&ha.failover)$('status-grid').append(stat('standby hubs',ha.standbys?`${ha.standbys} waiting`:'none waiting',ha.standbys?'':'warn',{count:false,sub:`active: ${ha.active||ha.node} · takes over within ${Math.round(ha.lease_seconds||15)} s`}));
   const warn=$('status-warnings');
   warn.replaceChildren();
   for(const w of s.warnings||[]){const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b)}
   if(bk){
     // Backups: a verified copy of the database, made on a schedule; this makes one now.
-    const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored';
-    now.onclick=run(async()=>{await api('backup_now');await statusPage()});
-    const line=el('div',undefined,'backup-line');line.append(now,el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
+    const line=el('div',undefined,'backup-line');
+    if(may('backup_now')){
+      const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored';
+      now.onclick=run(async()=>{await api('backup_now');await statusPage()});
+      line.append(now);
+    }
+    line.append(el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
   }
   warn.hidden=!(bk||(s.warnings&&s.warnings.length));
   renderTasks(tasks,devices);
-  const hb=$('status-handoffs');
+  const hb=$('status-handoffs');   // in the Recent handoffs pop-up since 1.74.0
   hb.replaceChildren();
   for(const h of handoffs)hb.append(handoffRow(h,true));
   if(!handoffs.length)hb.append(emptyState('ill-inbox','No handoffs yet.','',true));
-  fold(hb,{keep:2,noun:'handoffs'});
-  if(typeof offsiteRefresh==='function')await offsiteRefresh(true);
+  fold(hb,{keep:8,noun:'handoffs'});
+  await usageDone;statusUsageTiles(seq);
+}
+// 1.74.0: a figure that opens its breakdown (popupTile in static/js/settings-page.js); a plain figure on a page without pop-ups.
+let statusSeq=0;
+function statusPop(tile,key,what){return typeof popupTile==='function'?popupTile(tile,key,what):tile}
+// The usage figures, from what the usage scripts last loaded: saves by day, reported cost, and usage alerts crossed.
+function statusUsageTiles(seq){
+  const grid=$('status-grid');
+  if(seq!==statusSeq||!grid)return;   // a newer load came after this one
+  for(const n of grid.querySelectorAll('[data-usage-tile]'))n.remove();
+  const tiles=[],d=typeof usageDaysLast!=='undefined'?usageDaysLast:null,c=typeof usageCostLast!=='undefined'?usageCostLast:null,a=typeof usageAlertsLast!=='undefined'?usageAlertsLast:null;
+  if(d){
+    const n=d.days.length,flagged=d.rows.filter(x=>x.flags.length).length,all=d.rows.length+d.more;
+    tiles.push(statusPop(stat(`saves, last ${n} days`,d.totals.saves||0,flagged?'warn':'',{sub:all?`by ${all} ${all===1?'computer, app or person':'computers, apps and people'}`+(flagged?` · ${flagged} flagged`:''):'nothing yet'}),'usage-days'));
+  }
+  if(c){
+    const b=c.budgets.items,over=b.filter(x=>x.level==='over').length,near=b.filter(x=>x.level==='warn').length;
+    const month=new Date(c.month+'-15T12:00:00Z').toLocaleDateString(undefined,{month:'long'});
+    tiles.push(statusPop(stat('reported cost, '+month,usageCostMoney(c.totals.cost),over?'bad':near?'warn':'',{count:false,
+      sub:usageCostTokens(c.totals.tokens)+' tokens'+(c.person?' · one person':'')+(over?` · ${over} over budget`:near?` · ${near} near budget`:'')}),'usage-cost'));
+  }
+  if(a){
+    const crossed=a.rules.filter(r=>r.crossed&&!r.paused).length;
+    tiles.push(statusPop(stat('usage alerts crossed',crossed,crossed?'warn':'',{sub:a.rules.length?`of ${a.rules.length} set`:'none set yet'}),'settings:usage','Set them in Settings'));
+  }
+  for(const t of tiles){t.dataset.usageTile='1';grid.append(t)}
 }
 // The whole output of a finished device task (hub 1.21: deploy_log keeps it, secrets stripped) in place of the 300-character tail.
 function fullLogButton(id,pre){
@@ -97,13 +137,13 @@ function renderTasks(tasks,devices){
     }
     const st=el('td');st.append(pill(t.status));
     const when=el('td');when.append(timeEl(at));
-    tr.append(el('td',t.kind==='update'?'All (client update)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name?' · '+t.name:''}`),st,when,cell);
+    tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name?' · '+t.name:''}`),st,when,cell);
     body.append(tr);
   }
   table.append(thead,body);
   wrap.append(table);
   box.append(wrap);
-  fold(box,{keep:2,rows:[...body.children],noun:'device tasks',pin:r=>r.classList.contains('bad')});
+  fold(box,{keep:10,rows:[...body.children],noun:'device tasks',pin:r=>r.classList.contains('bad')});
 }
 let gcPreview=null;
 $('gc-preview').onclick=busyHandler($('gc-preview'),async()=>{
@@ -124,5 +164,5 @@ $('gc-run').onclick=busyHandler($('gc-run'),async()=>{
 });
 $('status-tab').onclick=run(statusPage);
 $('status-refresh').onclick=busyHandler($('status-refresh'),statusPage);
-// Off-disk copies (hub 1.26): its own script, loaded here so both looks have it.
-{const s=document.createElement('script');s.src=new URL('offsite.js',document.currentScript.src).href;document.head.append(s)}
+// Off-disk copies (hub 1.26): its own script, loaded here so both looks have it (skipped when bundled).
+if(!window.__AIHUB_BUNDLED){const s=document.createElement('script');s.src=new URL('offsite.js',document.currentScript.src).href;s.async=false;document.head.append(s)}

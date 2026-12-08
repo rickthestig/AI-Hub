@@ -16,4 +16,9 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   switch_handoffs modelswitch: send, overflow, inbox and pickup between computers
   switch_usage    modelswitch: status line, guard, install, status, detect, choose
   keep_changes    update: keep, merge or ask about changes made to the client's files on this computer (aihub-1.21.0)
+  teamwork        lock, unlock, locks and scratchpad: the hub's locks and agent scratchpad from a terminal (aihub-1.30.0, hub 1.30.0/1.31.0)
+  conversations   which conversation each agent carries on next here, for the portal, and its Start fresh (aihub-1.31.0, hub 1.70.0)
+  model_lists     the models each agent offers here, for the board: listing commands, --help, settings files (aihub-1.32.0, hub 1.73.0)
+  hub_patch       save a change a task run left as hub-changes.patch on its project (aihub-1.34.0, hub 1.81.0)
+  usage_here      the usage-limit stats this computer keeps, and reporting a limit to the hub (aihub-1.34.0, hub 1.81.0)
 """

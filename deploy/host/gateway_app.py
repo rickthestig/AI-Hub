@@ -4,6 +4,7 @@
   /.well-known/oauth-authorization-server/ai and /.well-known/oauth-protected-resource/ai/mcp -> the hub's own discovery paths
 The caller's address is written to X-Real-IP (any value the client sent is dropped), because the hub's sign-in lockouts key on it.
 Lifespan events pass straight through to the hub. Import it only after host.py has set the environment."""
+import ipaddress
 import sys
 from pathlib import Path
 
@@ -39,9 +40,34 @@ async def _not_found(send):
     await send({'type': 'http.response.body', 'body': b'Not found'})
 
 
+def _valid_ip(value):
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return ''
+
+
+def _is_loopback(ip):
+    try:
+        addr = ipaddress.ip_address(ip)
+        if getattr(addr, 'ipv4_mapped', None):
+            addr = addr.ipv4_mapped
+        return addr.is_loopback
+    except ValueError:
+        return False
+
+
 def _with_real_ip(scope, path):
     ip = (scope.get('client') or ('',))[0]
-    headers = [(k, v) for k, v in scope['headers'] if k != b'x-real-ip'] + [(b'x-real-ip', ip.encode())]
+    chosen = ip
+    if _is_loopback(ip):
+        hdrs = {k.lower(): v for k, v in scope['headers']}
+        for name in (b'x-real-ip', b'cf-connecting-ip'):
+            cand = _valid_ip(hdrs.get(name, b'').decode('ascii', 'replace'))
+            if cand:
+                chosen = cand
+                break
+    headers = [(k, v) for k, v in scope['headers'] if k.lower() != b'x-real-ip'] + [(b'x-real-ip', chosen.encode())]
     return dict(scope, path=path, raw_path=path.encode(), headers=headers)
 
 
@@ -55,4 +81,24 @@ async def app(scope, receive, send):
     path = map_path(scope['path'])
     if path is None:
         return await _not_found(send)
-    return await server.app(_with_real_ip(scope, path), receive, send)
+
+    async def secure_send(message):
+        if message['type'] == 'http.response.start':
+            hdrs = list(message.get('headers') or [])
+            names = {k.lower() for k, _ in hdrs}
+            ctype = b''.join(v for k, v in hdrs if k.lower() == b'content-type').lower()
+            if b'x-content-type-options' not in names:
+                hdrs.append((b'x-content-type-options', b'nosniff'))
+            if b'referrer-policy' not in names:
+                hdrs.append((b'referrer-policy', b'no-referrer'))
+            if b'cache-control' not in names and (path == '/api/rpc' or path.startswith('/api/')):
+                hdrs.append((b'cache-control', b'no-store'))
+            if b'text/html' in ctype:
+                if b'x-frame-options' not in names:
+                    hdrs.append((b'x-frame-options', b'DENY'))
+                if b'content-security-policy' not in names:
+                    hdrs.append((b'content-security-policy', server.PORTAL_CSP.encode()))
+            message = dict(message, headers=hdrs)
+        await send(message)
+
+    return await server.app(_with_real_ip(scope, path), receive, secure_send)

@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         self.notice = stack.enter_context(patch.object(aihub, 'receiver_notice', MagicMock()))
         stack.enter_context(patch.object(aihub, 'receiver_gui_env', MagicMock()))
         self.can_ask = stack.enter_context(patch.object(aihub, 'receiver_can_ask', MagicMock(return_value=True)))  # a desktop to ask on
+        stack.enter_context(patch.object(tasks, 'ASKING_DIR', self.temp / 'asking'))  # shared by the clients on one computer (aihub-1.33.0)
         stack.enter_context(contextlib.redirect_stdout(io.StringIO())); stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
         self.stack = stack
 
@@ -113,6 +114,43 @@ class PollTests(Base):
         for _ in range(4):
             tasks.poll(aihub.HERE, seen)
         self.assertEqual(self.spawn.call_count, 2)
+
+    def test_board_work_marked_to_run_in_the_background_runs_without_a_question(self):
+        board = {**TASK, 'id': 'b1', 'from_device': 'web', 'from_pc': '', 'from_label': 'Web portal', 'background': True}
+        forged = {**TASK, 'id': 'b2', 'background': True}  # only the portal can mark a task so: from anyone else it is asked about
+        plain = {**TASK, 'id': 'b3', 'from_device': 'web', 'from_pc': '', 'from_label': 'Web portal', 'background': False}
+        self.hub({'prompt_handoffs_poll': {'waiting': [board, forged, plain], 'replies': [], 'now': 1}})
+        for opts, expect in (({'mode': 'ask'}, {'b1': False, 'b2': True, 'b3': True}), ({'mode': 'ask', 'board': 'ask'}, {'b1': True, 'b2': True, 'b3': True}),
+                             ({'mode': 'off'}, {})):
+            with self.subTest(opts=opts):
+                self.settings(**opts); self.spawn.reset_mock()
+                aihub.CONFIG.with_name('tasks-state.json').unlink(missing_ok=True)   # what was asked before is kept: start afresh
+                tasks.poll(aihub.HERE, {})
+                runs = {c.args[0][-2] if c.args[0][-1] == '--ask' else c.args[0][-1]: c.args[0][-1] == '--ask' for c in self.spawn.call_args_list}
+                self.assertEqual(runs, expect)
+        self.settings(mode='ask', board='sometimes'); self.spawn.reset_mock()
+        tasks.poll(aihub.HERE, {}); self.spawn.assert_not_called()   # a mistyped setting takes nothing, and says why in the log
+        with self.assertRaisesRegex(RuntimeError, 'board'):
+            tasks.options(aihub.HERE)
+
+    def test_a_task_another_client_here_is_asking_about_is_left_to_it(self):
+        self.hub({'prompt_handoffs_poll': {'waiting': [TASK], 'replies': [], 'now': 1}})
+        lock = tasks.ASKING_DIR / 'p1.pid'; lock.parent.mkdir(parents=True); lock.write_text('4242', encoding='utf-8')
+        with patch.object(aihub, 'pid_alive', return_value=True):
+            tasks.poll(aihub.HERE, {}); self.spawn.assert_not_called()
+        with patch.object(aihub, 'pid_alive', return_value=False):   # that helper ended without cleaning up
+            tasks.poll(aihub.HERE, {}); self.assertEqual(self.spawn.call_count, 1)
+
+    def test_how_often_a_task_was_asked_about_outlasts_a_restart(self):
+        self.settings(mode='ask', reminders=0)
+        api = self.hub({'prompt_handoffs_poll': {'waiting': [TASK], 'replies': [], 'now': 1}})
+        tasks.poll(aihub.HERE, {}); self.assertEqual(self.spawn.call_count, 1)
+        tasks.poll(aihub.HERE, {}); self.assertEqual(self.spawn.call_count, 1)   # a new receiver (empty `seen`) does not ask again
+        state = aihub.load(aihub.CONFIG.with_name('tasks-state.json'))
+        self.assertEqual(state['asked']['p1']['count'], 1); self.assertEqual(state['since'], 1)
+        api.answers['prompt_handoffs_poll'] = {'waiting': [], 'replies': [], 'now': 2}
+        tasks.poll(aihub.HERE, {})
+        self.assertEqual(aihub.load(aihub.CONFIG.with_name('tasks-state.json'))['asked'], {})   # only tasks still waiting are kept
 
     def test_the_receiver_loop_survives_a_broken_answer(self):
         self.hub({'prompt_handoffs_poll': RuntimeError('boom')})
@@ -190,6 +228,45 @@ class RunTests(Base):
         api = self.hub(self.answers())
         self.assertFalse(tasks.run(aihub.HERE, 'p1', ms=fake_switch([], {})))  # no agent at all
         self.assertIn('No agent on this computer', api.ops('prompt_handoff_reply')[0]['reply'])
+
+    def test_the_question_comes_down_once_the_task_no_longer_waits_here(self):
+        api = self.hub(self.answers())
+        self.message.return_value = None
+        self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        waiting = self.message.call_args.kwargs['still_waiting']
+        self.assertTrue(waiting())
+        for answer, expect in (({**TASK, 'status': 'claimed', 'claimed_by': 'k2'}, False), ({**TASK, 'status': 'cancelled'}, False),
+                               (ValueError('No such prompt handoff'), False), (RuntimeError('hub down'), True)):
+            api.answers['prompt_handoff_get'] = answer
+            self.assertIs(waiting(), expect, answer)
+        self.assertFalse((tasks.ASKING_DIR / 'p1.pid').exists())   # and the question's claim is let go
+
+    def test_two_clients_on_one_computer_never_ask_about_one_task_at_once(self):
+        api = self.hub(self.answers())
+        lock = tasks.ASKING_DIR / 'p1.pid'; lock.parent.mkdir(parents=True); lock.write_text('4242', encoding='utf-8')
+        with patch.object(aihub, 'pid_alive', return_value=True):
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.message.assert_not_called(); self.assertEqual(api.calls, [])
+        self.assertEqual(lock.read_text(encoding='utf-8'), '4242')   # not ours to remove
+        self.message.return_value = False
+        with patch.object(aihub, 'pid_alive', return_value=False):   # stale: its helper ended without cleaning up
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.message.assert_called_once(); self.assertFalse(lock.exists())
+
+    def test_no_place_for_the_claim_still_asks(self):
+        self.hub(self.answers())
+        blocker = self.temp / 'blocker'; blocker.write_text('a file, not a folder', encoding='utf-8')
+        self.message.return_value = False
+        with patch.object(tasks, 'ASKING_DIR', blocker / 'asking'):
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.message.assert_called_once()
+
+    def test_an_older_program_beside_this_module_is_asked_the_old_way(self):
+        self.hub(self.answers())
+        old = MagicMock(side_effect=[TypeError("receiver_message() got an unexpected keyword argument 'still_waiting'"), False])
+        with patch.object(aihub, 'receiver_message', old):
+            self.assertFalse(tasks.run(aihub.HERE, 'p1', ask=True, ms=fake_switch(['codex'], {})))
+        self.assertEqual(old.call_count, 2); self.assertEqual(old.call_args.kwargs, {'question': True})
 
     def test_a_task_no_longer_waiting_is_left_alone(self):
         api = self.hub(self.answers(prompt_handoff_get={**TASK, 'status': 'cancelled'}))

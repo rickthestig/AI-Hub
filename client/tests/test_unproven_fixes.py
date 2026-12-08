@@ -105,7 +105,7 @@ class DownloadTests(Base):
         self.assertFalse(self.part.exists()); self.assertIn('Resuming a download at 2 MiB', self.err.getvalue())
 
     def test_an_answer_that_ends_early_without_an_error_is_kept_and_resumed(self):
-        # what a desktop's 2.8-hour pull of the 1.1 GiB file met: the stream just stopped, and 1.18.1 called that a checksum mismatch
+        # what funnypc's 2.8-hour pull of the 1.1 GiB file met: the stream just stopped, and 1.18.1 called that a checksum mismatch
         size = len(self.data); short = Answer(self.data[:size // 2], headers={'Content-Length': str(size)})
         with self.serve(short), self.assertRaisesRegex(aihub.TransientError, 'cut off at 1 of 3 MiB'): self.download()
         self.assertEqual(self.part.read_bytes(), self.data[:size // 2]); self.assertFalse(self.dest.exists())

@@ -1,4 +1,4 @@
-/* Off-disk copies on Status (hub 1.26): the hub's verified backups also go, encrypted, to up to four places the owner picks: a folder on another
+/* Off-disk copies (hub 1.26; on Settings, Data since 1.74.0, on Status before): the hub's verified backups also go, encrypted, to up to four places the owner picks: a folder on another
    disk that the server offers (AI_BACKUP_COPY_DIRS), an S3-compatible bucket, or one of the owner's computers, which fetches each copy with
    `aihub.py backups pull` (client aihub-1.18 or newer). Off until the owner adds a place and turns copies on; Copy now works before that, to try
    a place. The recovery key that opens every copy shows after a fresh sign-in (the portal asks for it). The restore drill reads a copy back,
@@ -20,8 +20,8 @@ function offsitePanel(){
   const plan=document.createElement('details');plan.id='offsite-plan';plan.append(el('summary','How often and how many'));
   plan.ontoggle=()=>{if(plan.open&&!plan.querySelector('form')&&offsiteLast)plan.append(offsitePlanForm(offsiteLast,()=>{plan.open=false;plan.querySelector('form')?.remove()}))};
   box.append(head,key,list,add,plan);
-  const after=$('status-grid');
-  if(after)after.after(box);else $('status-view').append(box);
+  const slot=typeof settingsSlot==='function'&&settingsSlot('offsite'),after=$('status-grid');   // 1.74.0: on Settings, Data
+  if(slot)slot.append(box);else if(after)after.after(box);else $('status-view').append(box);
   return box;
 }
 function offsiteField(label,input){const l=el('label',label);l.append(input);return l}
@@ -187,8 +187,17 @@ function offsiteKeyBox(cfg){
   line.append(show);
   box.append(line);
 }
+// Showing: on Settings, Data since 1.74.0 (static/js/settings-page.js keeps its place), on Status on a page without that place.
+function offsiteShowing(){
+  const slot=typeof settingsSlot==='function'&&settingsSlot('offsite');
+  if(!slot)return currentView==='status';
+  const pane=slot.closest('.pane');
+  return currentView==='settings'&&!!pane&&!pane.hidden;
+}
 async function offsiteRefresh(full,got){
-  if(offsiteBusy||document.hidden||currentView!=='status')return;
+  if(offsiteBusy||document.hidden||!offsiteShowing())return;
+  const w=typeof portalWho==='function'?await portalWho():null;
+  if(typeof portalMay==='function'&&!portalMay('offsite_get',w))return;
   offsiteBusy=true;
   try{
     const box=offsitePanel(),cfg=got||await api('offsite_get'),list=$('offsite-list');

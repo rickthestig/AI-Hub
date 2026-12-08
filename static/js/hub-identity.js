@@ -174,5 +174,5 @@
     const btn=el('button','Name, logo and links','ghost sm');btn.id='identity-toggle';btn.type='button';btn.hidden=true;
     btn.onclick=run(open);sep.before(btn);
   }
-  api('hub_identity').then(s=>{show(s);const b=$('identity-toggle');if(b)b.hidden=false},()=>{});   // a hub that cannot say keeps the page's name and no links
+  Promise.all([api('hub_identity'),typeof portalWho==='function'?portalWho():null]).then(([s,w])=>{show(s);const b=$('identity-toggle');if(b)b.hidden=typeof portalMay==='function'&&!portalMay('hub_identity_set',w)},()=>{});   // a hub that cannot say keeps the page's name and no links
 }

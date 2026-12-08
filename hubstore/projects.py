@@ -78,3 +78,18 @@ def read_file(project_id: str,path: str,revision: int | None=None,include_text: 
  out=dict(path=path,hash=h,size=len(data),revision=rev,text=text)
  if include_base64 or text is None: out['content_base64']=base64.b64encode(data).decode()
  return out
+def project_activity_summary(days: int=30,device_id=None):
+ """Lightweight save-activity summary across readable projects: {project_id: [created_timestamps...]} over the last `days` days (1 SQL query, no manifests)."""
+ if isinstance(days,bool) or not isinstance(days,(int,float)) or days<=0: raise ValueError('days must be a positive number')
+ cutoff=time.time()-min(float(days),3650.0)*86400
+ with connect() as c:
+  mine=None
+  if device_id and device_id!='web':
+   from hubstore.access import _readable
+   mine=_readable(c,device_id)
+  if mine is not None and not mine: return {}
+  out={}
+  for proj,created in c.execute('SELECT project,created FROM checkpoints WHERE created>=? ORDER BY created ASC',(cutoff,)):
+   if mine is not None and proj not in mine: continue
+   out.setdefault(proj,[]).append(created)
+ return out

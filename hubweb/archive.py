@@ -43,7 +43,11 @@ def revision_archive(manifest):
 async def project_zip(request):
  project_id=request.path_params['project']
  revision=request.path_params['revision']
- try: project=await run_in_threadpool(store.get_project,project_id,revision,False)
+ device=request.scope.get('device_id')
+ try:
+  if device: await run_in_threadpool(store.authorize,device,'get_project',{'project_id':project_id})
+  project=await run_in_threadpool(store.get_project,project_id,revision,False)
+ except store.Forbidden as exc: return JSONResponse({'error':str(exc)},status_code=403)
  except ValueError as exc: return JSONResponse({'error':str(exc)},status_code=404)
  audit_web.note(request,'project_download',project_id,kind='read',revision=revision)   # a whole project leaving the hub: always recorded
  filename=urllib.parse.quote(f'{project_id}-r{revision}.zip',safe='')

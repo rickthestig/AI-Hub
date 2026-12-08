@@ -71,8 +71,8 @@ def totp_begin():
  _put('totp',dict(secret=secret,active=False,last_step=0))
  name=store.hub_name(); label=urllib.parse.quote(f'{name} ({RP_ID})')   # what the authenticator app lists this code under
  return dict(secret=secret,uri=f'otpauth://totp/{label}?secret={secret}&issuer={urllib.parse.quote(name)}&digits=6&period=30')
-def _totp_take(code,activate=False):
- """True when `code` is the current (±1 step) code and its step was not used before; a used step is burned so a shoulder-surfed code is worthless."""
+def _totp_take(code,activate=False,burn=True):
+ """True when `code` is the current (±1 step) code and its step was not used before; a used step is burned (when burn=True) so a shoulder-surfed code is worthless."""
  code=str(code or '').strip().replace(' ','')
  if not (code.isdigit() and len(code)==6): return False
  with store.connect() as c:
@@ -82,7 +82,8 @@ def _totp_take(code,activate=False):
   if data['active']==activate: return False   # confirming needs a pending secret; signing in needs a confirmed one
   hit=[s for s in (now-1,now,now+1) if s>data['last_step'] and hmac.compare_digest(_totp_code(data['secret'],s),code)]
   if not hit: return False
-  data.update(last_step=max(hit),active=True); c.execute("UPDATE login_secrets SET data=?,updated=? WHERE kind='totp'",(json.dumps(data),time.time()))
+  if burn:
+   data.update(last_step=max(hit),active=True); c.execute("UPDATE login_secrets SET data=?,updated=? WHERE kind='totp'",(json.dumps(data),time.time()))
  return True
 def totp_confirm(code: str):
  """Finish enrolling the authenticator app with a code it shows."""
@@ -98,7 +99,7 @@ def password_login(password,code,ip=''):
  try:
   wait=lockout_seconds(ip)
   if wait: raise Locked(wait)
-  ok=_password_ok(password); ok=_totp_take(code) and ok   # both checks always run
+  pw_ok=_password_ok(password); ok=_totp_take(code,burn=pw_ok) and pw_ok   # both checks always run, but only a good password burns the TOTP step
   if ok: clear_failures(ip)
   else: note_failure(ip)
   return ok
@@ -155,7 +156,7 @@ def passkey_verify(challenge,credential_id,client_data_json,authenticator_data,s
   if not auth[32]&1 or not auth[32]&4: raise ValueError('User presence and verification are required')
   if not _verify_signature(unb64u(row['public_key']),unb64u(signature),auth+hashlib.sha256(raw_client).digest()): raise ValueError('Bad signature')
   counter=struct.unpack('>I',auth[33:37])[0]
-  if counter and counter<=row['counter']: raise ValueError('Passkey counter went backwards (cloned key?)')
+  if (counter or row['counter']) and counter<=row['counter']: raise ValueError('Passkey counter went backwards (cloned key?)')
   with store.connect() as c: c.execute('UPDATE login_passkeys SET counter=?,last_used=? WHERE id=?',(max(counter,row['counter']),time.time(),row['id']))
  except (ValueError,KeyError,TypeError):  # includes bad base64 and JSON
   return False   # no lockout and no failure count for passkeys: the challenge is single-use and a signature cannot be guessed, so strangers cannot lock the owner out this way

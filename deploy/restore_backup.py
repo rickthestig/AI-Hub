@@ -9,7 +9,8 @@ the cryptography package (pip install cryptography); nothing else from the hub, 
 
 To restore: stop the hub, move the old hub.sqlite3 (and any hub.sqlite3-wal and hub.sqlite3-shm beside it) out of the data folder, put the
 restored hub.sqlite3 in its place, and start the hub. Every project, memory, skill and setting comes back as it was when the backup was made;
-computers keep working with their keys.
+computers keep working with their keys. A hub on PostgreSQL (hub 1.67.0) takes the restored file with python -m hubstore.pg_move --from FILE
+--replace instead (docs/postgres-and-standby.md).
 """
 import argparse, getpass, sqlite3, sys
 from pathlib import Path
@@ -42,6 +43,7 @@ def main(argv=None):
         if tmp.exists(): tmp.unlink()
     print(f'Restored {out}: {projects} projects, {checkpoints} saves, integrity check ok.')
     print('To use it: stop the hub, move the old hub.sqlite3 (and hub.sqlite3-wal, hub.sqlite3-shm) out of the data folder, put this file there as hub.sqlite3, and start the hub.')
+    print(f'On a hub that stores its data in PostgreSQL (AI_DB_URL): stop the hub and run python -m hubstore.pg_move --from {out} --replace instead (docs/postgres-and-standby.md).')
     return 0
 
 if __name__=='__main__': sys.exit(main())
