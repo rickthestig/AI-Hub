@@ -303,7 +303,7 @@ def person_export(user: str,_actor=None):
  about one person as one JSON file (filename, mime, content, count, truncated): their account and admin role, keys (never a secret), the keys
  the hub can tie to them, memberships and groups, sign-in links and invites, their own alert destinations (no addresses), their guardrail rule,
  budgets and quotas, token reports, quick tasks and handoffs their keys sent or got, Agents now rows, audit trail entries, offboarding records,
- legal holds and kept copies."""
+ legal holds and kept copies, and their own widgets and page layouts."""
  with connect() as c:
   if not _multi(c): raise ValueError('Exporting a person is for a hub for more than one person (Settings, Teamwork, Hub mode)')
   u=_row(c,user); ex=_Export(); keys=_keys_ever(c,user); marks=_in(keys)
@@ -324,6 +324,8 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'usage_alerts',"SELECT id,kind,scope,target,settings,enabled,created,updated,owner=? AS their_own FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user,user))   # 1.71.0
   ex.rows(c,'usage_alerts_sent','SELECT rule,at,title,body FROM usage_alert_log WHERE owner=? OR person=? ORDER BY at DESC',(user,user))
   _maybe(ex,c,'memory_checks','SELECT at,total,counts,names,title,body,sent FROM memory_check_log WHERE person=? ORDER BY at DESC',(user,))   # 1.80.0
+  _maybe(ex,c,'widgets','SELECT id,spec,shared,created,updated FROM widget_defs WHERE owner=? ORDER BY created',(user,))   # 1.92.0: their own widgets and page layouts (hubstore/widgets.py)
+  _maybe(ex,c,'widget_layouts','SELECT page,layout,updated FROM widget_layouts WHERE person=?',(user,))
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
@@ -386,7 +388,7 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
  so they hold no key and no admin role. Without confirm it changes nothing and says what would go and what stops it (state preview). With
  confirm set to their name it deletes their account, memberships and groups, sign-in links, invites and sessions, their own alert
  destinations, guardrail rule, budgets and quotas, usage alerts (their own and the ones about them), token reports and the quick
- tasks their keys sent or got. What they made in projects stays
+ tasks their keys sent or got, and their own widgets and page layouts. What they made in projects stays
  (saves, memories, scratchpad posts, handoffs), labelled with their keys' names, and their audit trail entries stay for the trail's kept
  days. Refused while a legal hold covers them."""
  by=admin_name(_actor)
@@ -420,6 +422,12 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    try: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
    except sqlite3.OperationalError: pass
   try: c.execute('DELETE FROM memory_check_log WHERE person=?',(user,))   # 1.80.0: their own weekly memory checks (hubstore/memory_check.py)
+  except sqlite3.OperationalError: pass
+  try:   # 1.92.0: their own widgets (a shared one leaves everyone's pages) and page layouts (hubstore/widgets.py)
+   mine=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE owner=?',(user,))]
+   c.execute('DELETE FROM widget_defs WHERE owner=?',(user,)); c.execute('DELETE FROM widget_layouts WHERE person=?',(user,))
+   from hubstore.widgets import _wg_forget
+   for wid in mine: _wg_forget(c,wid)
   except sqlite3.OperationalError: pass
   c.execute(f'DELETE FROM hold_copies WHERE user=? AND project NOT IN {HELD_PROJECTS}',(user,))   # a project's open hold keeps its copies
   c.execute('DELETE FROM users WHERE id=?',(user,))

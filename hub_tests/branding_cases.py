@@ -125,7 +125,7 @@ class BrandingWebTests(unittest.TestCase):
   self.assertNotIn(data[:40],json.dumps(e))
  def test_every_page_links_the_tab_icon_from_oauth_assets(self):
   # index.html is served at /ai/ (and /ai/classic), me.html at /ai/me, the others at /ai/static/
-  for page,base in (('static/index.html',''),('static/me.html',''),('static/alerts.html','static/'),('static/login-setup.html','static/')):
+  for page,base in (('static/index.html',''),('static/me.html',''),('static/alerts.html','static/'),('static/login-setup.html','static/'),('static/setup-guide.html','static/'),('static/clashes.html','static/')):
    head=(ROOT/page).read_text(encoding='utf-8').split('</head>',1)[0]
    hrefs=re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"',head)
    self.assertEqual(sorted(posixpath.normpath(base+h) for h in hrefs),

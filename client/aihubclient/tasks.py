@@ -623,10 +623,15 @@ def main(hub, argv):
                 print(f"No answer yet ({d['status']}{', ' + d['progress'] if d.get('progress') else ''}). Later: aihub.py task show {made['id']}")
     elif args.verb == 'list':
         sent = hub.api('prompt_handoffs_sent', limit=20)
-        waiting = hub.api('prompt_handoffs_poll', since=time.time())['waiting']
+        polled = hub.api('prompt_handoffs_poll', since=time.time())
+        waiting, nearby = polled['waiting'], polled.get('nearby') or []   # nearby: hub 1.97.1
         print('Waiting here:' if waiting else 'No tasks are waiting here.')
         for d in waiting:
             _print_task(d)
+        if nearby:
+            print('Waiting for another app on this computer (run one here with: aihub.py task run --id ID):')
+            for d in nearby:
+                _print_task(d)
         print('Sent from here:' if sent else 'No tasks were sent from here.')
         for d in sent:
             _print_task(d)

@@ -23,7 +23,7 @@
 
 You run it on your own machine in Docker and manage it from a browser portal, in any of 34 colour themes and 25 textures.
 
-This release holds the Hub 1.90.0 server, the browser portal, the Python clients (aihub-1.36.0), the MCP tools and the Docker setup.
+This release holds the Hub 1.97.0 server, the browser portal, the Python clients (aihub-1.37.0), the MCP tools and the Docker setup.
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -50,6 +50,11 @@ Each computer runs a small Python client (`aihub.py`) with its own key, bound to
 | **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. |
 | **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
 | **Agent board** | A backlog board in its own Board section: add tasks, or describe a product that a leader you pick breaks into tasks. Workers on lesser models take small tasks and review finished work, a supervisor on a stronger model takes big tasks and what keeps failing review, and each task goes to the agent you prefer that can take it. Finished work moves to a Completed page you can browse by project, task or repeating job, and repeating jobs such as README refreshes wait in one group instead of crowding the columns. See [`docs/agent-board.md`](docs/agent-board.md). |
+| **Widgets** | Projects, Status and a person's own page start with a section of panels. **Customize** reorders them, makes them small or wide, takes built-in ones off (Right now's four tiles one by one) and builds your own from live data, links or a note, shown as a number, list, table or chart and narrowed to the rows where a column has a value, always showing only what the viewer may read. See [`docs/widgets.md`](docs/widgets.md). |
+| **Proposed changes** | An agent proposes edits instead of saving them, and nothing in the project changes until someone says yes. A project can require this of chosen keys, computers, agents, people or groups. Proposals show in Approvals with the diff, and a yes lands them as a new revision. See [`docs/proposed-changes.md`](docs/proposed-changes.md). |
+| **Setup guide** | A new hub offers a step-by-step guide to the choices it starts with: who uses it, name, sign-in, what new keys and apps may do, the board, updates, backups and alerts, Git link defaults, the Agent Kit and keeping your own copy on GitHub. A team hub adds people, admins and review. Open it from Settings, General; a hub already in use is never pushed into it. See [`docs/setup-guide.md`](docs/setup-guide.md). |
+| **Checks before going live** | Each project can require checks to pass before a home computer deploys a saved revision: files that must or must not be there, size limits, text that must or must not appear, files that parse, no keys or passwords, no known security issues in dependencies, or a command such as the tests that a computer you pick runs (`aihub.py checks`). A failed check holds the deploy and alerts you once; a yes in Approvals sends it anyway. Off until you add a check. See [`docs/live-checks.md`](docs/live-checks.md). |
+| **Clash screen** | When two agents change the same lines, the refused save is kept instead of lost. Open it on the clash screen, see the project's version beside the incoming one, and keep one side, both or your own text, or drop it. Clashes also show in Approvals, and an approved proposed change that no longer fits becomes a clash. Kept for 14 days by default. See [`docs/clashes.md`](docs/clashes.md). |
 | **Dependency tracker** | Each project's Settings tab lists the packages it uses and their versions, typed in, read from its own files or found by an agent on the board, and checks them against the public registries and the OSV database for newer versions and known security issues, after a save or on a schedule. Off until you turn it on for a project. See [`docs/dependencies.md`](docs/dependencies.md). |
 | **README refresh** | When a project's version rises, an agent on the board brings its README up to date and writes the version's commit message and release notes, and the push to Git waits for it. See [`docs/readme-refresh.md`](docs/readme-refresh.md). |
 | **Git link** | Link a project to a branch on GitHub or GitLab, both ways: each save becomes a commit, commits made in Git come back as revisions, and keys, computers or agents you choose open pull requests instead. Deploys can wait for the checks on their commit, the hub's changes can wait on a branch of their own until their checks pass, and its commits can carry an SSH signature that GitHub shows as Verified. The README refresh on a version rise also writes the version's commit message, which the push sends as one commit. See [`docs/git-link.md`](docs/git-link.md). |
@@ -232,7 +237,7 @@ The portal opens at **http://localhost:8080/ai/**. In the **Animated** look, car
 Some things worth knowing:
 
 - **Jump to:** press Ctrl K (⌘K on a Mac) to reach any page, project, skill or common action.
-- **Projects:** sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you, and **Agents now** lists each agent's state, task, person and locks.
+- **Projects:** starts with a section of panels (Status and your own page do too) that **Customize** lets you reorder, resize, remove or add to. Sort by last updated, name or most saves, and pin projects to the top. Alt+Left and Alt+Right move a pinned card. "Right now" shows today's saves, which computers are online and what is waiting for you, and **Agents now** lists each agent's state, task, person and locks.
 - **Inside a project:** a size map of the files, each file's versions, change bars when you compare revisions, and a preview of what pruning would keep. The project's **Settings** tab holds its access, members, locks and scratchpad.
 - **Skills and memories:** skills carry purpose tags you can filter by, and memories show whether they are hub-wide or per project.
 - **Connect devices:** tabs for Computers, Add a computer, Apps and Tasks, activity per computer, Agents now, and how many clients have an update waiting under **Update all computers**.
@@ -316,6 +321,69 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 ## What's new
 
 <details open>
+<summary><b>1.97.0</b>: charts, column filters and Right now's tiles</summary>
+
+<br>
+
+Widgets can now be drawn as **a chart** on Saves, Computers, Agents, Waiting for a yes, Quick tasks, Activity, Board and the Audit trail: bars or a line per day, or bars across or a donut by a column's values, in colours that follow the look and light or dark. **Only rows where** keeps just the rows that meet up to three conditions on a source's columns (contains, is, is not, does not contain), so "Outcome is failed" on the Audit trail keeps only failed entries, unlike a word search for "fail"; tables now head their columns. On Projects, **Customize** takes any of **Right now**'s four tiles off one by one (one always stays), and owners can set that in the layout people start with. See [`docs/widgets.md`](docs/widgets.md).
+
+</details>
+
+<details>
+<summary><b>1.96.0</b>: a clash screen for saves that collide</summary>
+
+<br>
+
+When a save made with `merge=true` is refused because another agent changed the same lines, the hub now keeps it as a clash instead of throwing it away. The new clash screen lists each file, shows every clashing part as the project's version beside the incoming one (the common base behind a fold), and lets you keep the project's, keep the incoming, take both in either order or write your own text. **Land it** saves one new revision under the saving agent's name; **Drop it** discards the change. A file that is binary or deleted on either side is picked whole, one side or the other. **Settings, Approvals** lists clashes with a link to the screen, and **Settings, Teamwork** has a **Clashes** panel to keep or stop keeping them (expiry 3 to 30 days, 14 by default). An approved proposed change that no longer applies becomes a clash instead of failing. Agents get `clashes_mine` and `clash_withdraw`, and saving the same files again from the same key and session drops the kept clash. On a hub for more than one person, maintainers settle clashes in their projects from their own page when Approvals lets maintainers decide. A clashing save is still refused exactly as before.
+
+</details>
+
+<details>
+<summary><b>1.95.0</b>: checks before going live</summary>
+
+<br>
+
+A project's **Settings** tab has a new panel, **Checks before going live**. A saved revision must pass its checks before a home computer deploys it: files that must or must not be there, size limits, text that must or must not appear, files that must parse (JSON, Python, TOML, YAML), no keys or passwords, no known security issues in its dependencies, or a command such as the tests, run on a computer you pick. **Settings, Projects** holds checks every project must pass. A failed check holds the deploy, alerts once per revision and shows in **Settings, Approvals**, where a yes sends it anyway; a check set to refuse turns away an agent's save at once (the portal's own saves are never turned away). Push offers to Git wait for the checks too. On a computer, `aihub.py checks add NAME "COMMAND"` sets up a command check (client aihub-1.37.0): the hub only names the check, and the computer runs its commands on a temporary copy of the revision. On a hub for more than one person, you choose who may send a failed revision anyway. Nothing changes until you add a check.
+
+</details>
+
+<details>
+<summary><b>1.94.0</b>: a setup guide for new hubs</summary>
+
+<br>
+
+**Settings, General, Setup guide** walks the owner through the choices a new hub starts with, one step at a time: who uses the hub, its name and logo, how you sign in (including your own sign-in provider for the one account), what new keys and apps may do (**Open** as installed, or **Careful**), the agent board, updates, backups and alerts, what a new Git link does, the Agent Kit on your computers, and keeping your own copy on GitHub. A hub for a team adds people, hub admins, review of skills and memories, teamwork defaults and records. Every button changes the same setting the Settings pages change, with the same checks, and no default changes. A fresh hub offers the guide in a small panel on Projects; a hub already in use is never pushed into it. See [`docs/setup-guide.md`](docs/setup-guide.md).
+
+</details>
+
+<details>
+<summary><b>1.93.0</b>: proposed changes that wait for review</summary>
+
+<br>
+
+An agent or computer can **propose a change** to a project instead of saving it (the MCP tools `propose_change`, `proposals_mine` and `proposal_withdraw`). The hub checks the edits against the latest revision, and nothing changes until someone approves. A proposed change shows in **Approvals** as a *Change*, on the Projects page widget, in Settings and, for maintainers, on their own page; **Show changes** gives the diff. A yes lands it as a new revision under the key that proposed it; a no drops it. A project's **Settings** tab has a new panel, **Changes wait for review** (off by default), to make chosen keys, computers, agents, people and groups propose instead of save, with separate defaults for the owner's keys and, on a hub for more than one person, everyone else's.
+
+</details>
+
+<details>
+<summary><b>1.92.0</b>: widgets you arrange and build</summary>
+
+<br>
+
+Projects, Status and a person's own page start with a section of panels, and **Customize** under it arranges the page for whoever presses it: reorder panels (Up and Down), make one small or wide, take a built-in panel off or put it back, add a widget, and reset the page. You can build a widget from **live data** (saves, projects, computers, agents, approvals, memories, skills, project state, a file, deploy status and more, shown as a number, list, bars, table or text), **links** (up to 20 https addresses) or **a note**. A widget only says what to read; the browser reads it with the viewer's own key or role, so nobody sees more than they could already. On a hub for more than one person, owners can share widgets, set the layout people start with for everyone or a group, lock a panel so it stays on everyone's page, and decide who builds and on which sources.
+
+</details>
+
+<details>
+<summary><b>1.91.0</b>: better search results, with one ranked list and older revisions of files on request</summary>
+
+<br>
+
+The **Everything** choice of the Projects search now shows one ranked list, best first, instead of six separate groups. A title that matches counts most, then the whole phrase, how often the words appear and how recent the hit is; projects rank a little higher and handoffs a little lower. The line above the list says how many matched, a chip per kind (All, Projects, Files, ...) narrows it, and each row says what it is. **Also search older revisions**, under the search box, adds file versions that are no longer current, each named by the newest revision that still holds it; a click opens that file as of that revision. Only text files within the full-text size limit of the newest 2000 checkpoints are read, at most 5000 versions and 64 MiB per search, and the results say when it stopped early; nothing new is stored. Jump to keeps its "Found in" groups.
+
+</details>
+
+<details>
 <summary><b>1.90.0</b>: a dependency tracker for each project, checked for newer versions and known security issues</summary>
 
 <br>

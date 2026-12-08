@@ -145,7 +145,7 @@ const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
 // settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
 const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
-  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects']];   // 1.75.0: static/js/removal-guard-bulk.js
+  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js
 function settingsSlot(id){return $('settings-slot-'+id)}
 const settingsWide=matchMedia('(min-width:1180px)');
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
@@ -153,6 +153,7 @@ const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes throu
 const TEAMWORK_LOCK_KEYS=['locks','lock_minutes','lock_max','release_on_stop'];
 const TEAMWORK_INTENT_SAVES=[['warn','Warn: the save goes through and says whose intent it changed'],['off','Off: no warning']];
 const TEAMWORK_SCRATCH_KEYS=['scratchpad','scratch_days','intent_minutes','intent_saves'];
+const TEAMWORK_CLASH_KEYS=['clashes','clash_days'];   // 1.96.0: the clash screen (static/clashes.html, hubstore/clashes.py)
 const TEAMWORK_MODES=[['single','One person: you and your agents'],['multi','More than one person: people, roles and project members']];
 // The multi-user settings (hub 1.32.0, docs/design-teamwork.md subtask 4): shown, and saved, only on a hub for more than one person.
 const TEAMWORK_MULTI=[
@@ -191,6 +192,12 @@ function settingsBuild(){
   const change=el('button','Change name, logo and links');change.id='settings-identity-change';change.type='button';
   change.onclick=()=>{const b=$('identity-toggle');if(b)b.click()};
   const row=el('div',undefined,'actions start');row.append(change);hub.append(summary,row);
+  // 1.94.0: the setup guide (static/setup-guide.html, hubweb/setup_guide.py): the choices a new hub starts with, one step at a time. Owners only.
+  if(typeof portalMay!=='function'||portalMay('setup_guide')){
+    const guide=settingsPanel('general','settings-setup-guide','Setup guide','Go through the choices a new hub starts with: who uses it, sign-in, what new keys and apps may do, the board, updates, backups and more. Nothing changes unless you pick something.');
+    const go=el('a','Open the setup guide','button');go.href='static/setup-guide.html';go.id='settings-setup-guide-open';
+    const grow=el('div',undefined,'actions start');grow.append(go);guide.append(grow);
+  }
   const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion are kept in this browser only. The look is one setting for the whole hub, and switching it reloads the page.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
   // Security: sign-in, the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
@@ -323,6 +330,29 @@ function settingsBuild(){
     notice('The scratchpad follows this hub\'s defaults again.');await settingsLoad('teamwork');
   });
   pad.append(sform,snote);
+  // Clashes (hub 1.96.0): a merged save refused on clashing lines is kept for a person to settle side by side on the clash screen.
+  const cl=settingsPanel('teamwork','settings-teamwork-clashes','Clashes','When two agents change the same lines of a file, the second save is refused so nothing is lost. With this on, the hub also keeps that save, and you pick what to keep from both sides on the clash screen, then land it as a new revision.');
+  cl.hidden=true;
+  const cform=el('form');cform.id='teamwork-clash-form';
+  const con=lpick('teamwork-clashes',[['keep','Keep them to settle on the clash screen'],['off','Off: the save is only refused']]),cdays=lpick('teamwork-clash-days',[]);
+  const csave=el('button','Save','primary');csave.type='submit';
+  const creset=el('button','Use the defaults');creset.id='teamwork-clash-reset';creset.type='button';
+  const copen=el('a','Open the clash screen','button');copen.href='static/clashes.html';
+  const cnote=el('p','','muted small-note');cnote.id='teamwork-clash-note';
+  const cacts=el('div',undefined,'actions start');cacts.append(csave,creset,copen);
+  cform.append(lpair(settingsField('Clashing saves',con),settingsField('An unsettled clash expires after',cdays)),cacts);
+  cform.onsubmit=busyHandler(csave,async()=>{
+    const now={clashes:con.value,clash_days:+cdays.value},was=cform._was||{},changed={};
+    for(const k of TEAMWORK_CLASH_KEYS)if(now[k]!==was[k])changed[k]=now[k];
+    if(!Object.keys(changed).length){notice('Nothing changed.');return}
+    await api('teamwork_settings_set',{settings:changed});
+    notice('Saved the clash settings.');await settingsLoad('teamwork');
+  });
+  creset.onclick=busyHandler(creset,async()=>{
+    await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_CLASH_KEYS.map(k=>[k,null]))});
+    notice('Clashes follow this hub\'s defaults again.');await settingsLoad('teamwork');
+  });
+  cl.append(cform,cnote);
   // The multi-user settings (hub 1.32.0): hidden on a one-person hub, which keeps the short list above.
   const multi=settingsPanel('teamwork','settings-teamwork-multi','More than one person','Only on a hub for more than one person. Your own saves from this portal are never refused by these.');
   multi.hidden=true;
@@ -410,6 +440,7 @@ async function settingsLoad(key){
     if([...pick.options].some(o=>o.value===keep))pick.value=keep;else if(current&&[...pick.options].some(o=>o.value===current.id))pick.value=current.id;
     $('settings-project-open').disabled=!pick.options.length;
     if(typeof removalBulkLoad==='function')await removalBulkLoad();   // 1.75.0: the removal guard summary on this tab
+    if(typeof liveChecksHubLoad==='function')await liveChecksHubLoad();   // 1.95.0: checks every project must pass before going live
   }else if(key==='approvals'){
     if(typeof approvalsLoad==='function')await approvalsLoad();
   }else if(key==='data'){
@@ -443,6 +474,15 @@ async function settingsLoad(key){
     $('teamwork-merge').value=t.settings.merge_saves;
     $('teamwork-mode').textContent=(t.mode==='multi'?'This hub is set up for more than one person.':'This hub is set up for one person (you) and your agents.')+(t.own.includes('merge_saves')?'':' Using the default.');
     const lp=$('settings-teamwork-locks'),c=t.choices||{};
+    $('settings-teamwork-clashes').hidden=!c.clashes;   // a hub before 1.96.0 keeps no clashes
+    if(c.clashes){
+      $('teamwork-clash-days').replaceChildren(...c.clash_days.map(d=>new Option(d+' days',String(d))));
+      const cf=$('teamwork-clash-form');cf._was={};
+      for(const [id,key] of [['teamwork-clashes','clashes'],['teamwork-clash-days','clash_days']]){$(id).value=String(t.settings[key]);cf._was[key]=t.settings[key]}
+      const cown=TEAMWORK_CLASH_KEYS.filter(k=>t.own.includes(k));
+      $('teamwork-clash-reset').hidden=!cown.length;
+      $('teamwork-clash-note').textContent=cown.length?'You changed '+cown.length+' of these; the rest follow the defaults.':'Using the defaults: clashing saves are kept, and one nobody settles expires after 14 days.';
+    }
     $('settings-teamwork-scratch').hidden=!c.scratchpad;   // a hub before 1.31.0 has no scratchpad
     lp.hidden=!c.locks;if(!c.locks)return;   // a hub before 1.30.0
     for(const [id,key] of [['teamwork-lock-minutes','lock_minutes'],['teamwork-lock-max','lock_max']])

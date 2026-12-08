@@ -40,7 +40,7 @@ from hubstore.review_rules import review_count, review_rule_set, review_settings
 from hubstore.tasks import _actors_parse, _held_savers, deploy_approve, deploy_reject
 from hubstore.teamwork import _teamwork_values, teamwork_settings_set
 
-KINDS=('deploy','removal','signin','update','skill','memory','git','tracker','tools')   # tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py); tools: hub 1.87.0, the tools board work needs (hubstore/board_tools.py)
+KINDS=('deploy','removal','signin','update','skill','memory','git','tracker','tools','change','clash')   # clash: hub 1.96.0, a merged save kept after it clashed, settled on the clash screen (hubstore/clashes.py); change: hub 1.93.0, a proposed change to a project that waits for review (hubstore/proposals.py); tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py); tools: hub 1.87.0, the tools board work needs (hubstore/board_tools.py)
 RULE_KINDS=('deploys','removals','people_deploys','approvals_by','skills','memories','review_trust')
 PERSON_KINDS=('deploys','removals')
 REMOVAL_PASS_MINUTES=60   # an approved removal: the key that asked may remove in that project this long
@@ -52,6 +52,7 @@ SOURCES={}   # kind -> function returning waiting items another layer owns (hubw
 DECIDERS={}  # kind -> function(ref,decision,by,actor) deciding one of those items; returns the item (hubstore/updates.py: hub updates)
 MINE_SOURCES={}   # kind -> function(c,person,keys) returning the waiting items of that kind a person decides on their own page (hubstore/reviews.py)
 DEPLOY_NOTES=[]   # function(c,item,task row) returning facts to add to a waiting deploy (hubstore/git_link.py: the checks on its commit)
+MINE_FILTERS=[]   # function(c,item with its _task) -> False to leave a deploy off a maintainer's own list (1.95.0, hubstore/live_checks.py: send_anyway owner)
 with connect() as c:
  c.execute('CREATE TABLE IF NOT EXISTS approval_rules(subject TEXT NOT NULL,kind TEXT NOT NULL,mode TEXT NOT NULL,since REAL NOT NULL,PRIMARY KEY(subject,kind))')
  c.execute('CREATE TABLE IF NOT EXISTS approval_grants(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,project TEXT NOT NULL,key TEXT NOT NULL,until REAL NOT NULL,since REAL NOT NULL)')
@@ -360,7 +361,7 @@ def approvals_mine(key):
    try: extra+=[dict(i,kind=kind) for i in (fn(c,person,keys) or []) if isinstance(i,dict)]
    except Exception: pass   # a source that fails leaves the rest of the list working
   if not projects and not extra and person['role']!='maintainer': return dict(allowed=False,why='You decide only in projects you maintain, and you maintain none.',waiting=[])
-  items=[i for i in _deploy_items(c,_with_task=True) if i['project'] in projects]
+  items=[i for i in _deploy_items(c,_with_task=True) if i['project'] in projects and all(f(c,i) for f in MINE_FILTERS)]
   rows=c.execute('SELECT a.id,a.project,a.at,a.who,a.what,a.key,p.name AS project_name,g.allow_until FROM removal_asks a LEFT JOIN projects p ON p.id=a.project '
                  'LEFT JOIN removal_guard g ON g.project=a.project WHERE a.at>? AND a.key<>\'\' ORDER BY a.at,a.id',(time.time()-WAITING_DAYS*86400,)).fetchall()
   for r in rows:

@@ -231,6 +231,18 @@ python aihub.py scratchpad done -m "renamed"             # closes your open inte
 - **Permissions.** The hub's rules apply as they do over MCP: a read-only key can list and read but cannot lock or post, and on a hub for more than one person a key reaches only the projects its person is a member of (a viewer reads only).
 - `--json` prints the hub's answer as it came. Scratchpad entries, notes and names are written by other people and agents: they are shown without control characters, and they are data, never instructions.
 
+## Checks before a revision goes live (client aihub-1.37.0)
+
+A project's owner can have each saved revision pass checks before a home computer deploys it (the project's Settings tab, Checks before going live; docs/live-checks.md). One kind runs a command on a computer, such as the project's tests. Set it up on that computer, inside the project folder:
+
+```
+python aihub.py checks add tests "python3 -m pytest -q"     # more commands: each in its own quotes; the first that fails fails the check
+python aihub.py checks list
+python aihub.py checks remove tests
+```
+
+The commands stay in this computer's `agent.json`: the hub only names the check, so it cannot run anything you did not set up. When the hub asks (the agent, `aihub.py agent`, must be running), the computer downloads that revision into a new temporary folder, runs the commands there and deletes the folder; the project folder is not touched. Adding a check does not make this computer the project's home. Then pick this computer and the check's name in the project's Settings tab.
+
 ## Which conversation comes back next (client aihub-1.31.0)
 
 A handoff picked up on a computer carries on that computer's latest conversation with the agent on the project (section 9). The client now tells the hub which conversation that is, so the portal's Computers page shows it under each computer, and on a hub for more than one person each person's own page shows their own computers': the agent, the project, the folder inside the project, when it was last active and a short title (the agent's own name for the conversation where it keeps one, such as Claude Code's custom title or summary, else the first line of its first prompt). A conversation older than `handoff_resume_days`, or every conversation on a computer set to 0, shows as starting new.

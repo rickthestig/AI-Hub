@@ -96,14 +96,14 @@ function nowRender(p,rows,compact){
 let nowBusy=false;
 async function agentsNow(){
   if(nowBusy||document.hidden)return;
-  const front=currentView==='projects',devices=currentView==='connections';
+  const front=currentView==='projects'&&!(window.AIHubWidgets&&AIHubWidgets.off('agents-now')),devices=currentView==='connections';   // 1.92.0: a person may take it off Projects (static/js/widgets.js)
   if(!front&&!devices)return;
   nowBusy=true;
   try{
     const w=typeof portalWho==='function'?await portalWho():null;
     if(typeof portalMay==='function'&&!portalMay('agent_status_list',w))return;
     const rows=await api('agent_status_list');
-    if(front)nowRender(nowPanel('now-front',b=>$('toggle-archived').parentNode.before(b),true),rows,true);
+    if(front)nowRender(nowPanel('now-front',b=>(window.AIHubWidgets&&AIHubWidgets.place('agents-now',b))||$('toggle-archived').parentNode.before(b),true),rows,true);
     if(devices)nowRender(nowPanel('now-devices',b=>$('computers-panel').after(b),false),rows,false);
   }catch(e){/* an older hub has no agent_status_list: show nothing */}
   finally{nowBusy=false}

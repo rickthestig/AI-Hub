@@ -1,10 +1,13 @@
 /* Projects: "Right now", one row of live facts above the project cards. Saves today and this week (with a 14-day bar chart),
    which computers are online, what is waiting for you, and the latest save. Reads: list_projects (the portal's own list),
-   computers_list, hub_status, device_codes_waiting and the projects' save history. Every line that needs you opens the page to act on. */
+   computers_list, hub_status, device_codes_waiting and the projects' save history. Every line that needs you opens the page to act on.
+   1.97.0: each tile comes off on its own (Customize, static/js/widgets.js: AIHubWidgets.hidden('right-now')); a tile taken off makes no read. */
 (() => {
 const {$, el, button, plural, ago, cachedRead, onApi, onView, getProjects, activitySavesSince, perDay, barChart, growBars, isOnline, lastSeen, play} = window.AIHubUI;
 const DAYS = 14;
-let box, tiles, seq = 0, grown = false;
+let box, tiles, seq = 0, grown = false, lastSig = '', busy = false;
+const W = () => window.AIHubWidgets;
+const hiddenParts = () => new Set(W() && typeof W().hidden === 'function' ? W().hidden('right-now') : []);
 
 function tile(cls, label) {
   const t = el('section', 'glance-tile ' + cls);
@@ -85,19 +88,24 @@ function latestTile(list) {
 }
 
 async function load() {
-  const mine = ++seq;
+  const mine = ++seq, off = hiddenParts();
+  lastSig = [...off].sort().join(','); busy = true;
   const since = Date.now() / 1000 - DAYS * 86400;
   const w = typeof window.portalWho === 'function' ? await window.portalWho() : null;
-  const canCodes = typeof window.portalMay !== 'function' || window.portalMay('device_codes_waiting', w);
+  const canCodes = !off.has('waiting') && (typeof window.portalMay !== 'function' || window.portalMay('device_codes_waiting', w));
+  const needSaves = !off.has('saves') || !off.has('latest');
   const [pcs, status, codes, list] = await Promise.all([
-    cachedRead('computers_list').catch(() => []),
-    cachedRead('hub_status', {include_storage: false}).catch(() => cachedRead('hub_status')).catch(() => ({})),
+    off.has('computers') ? Promise.resolve([]) : cachedRead('computers_list').catch(() => []),
+    off.has('waiting') ? Promise.resolve({}) : cachedRead('hub_status', {include_storage: false}).catch(() => cachedRead('hub_status')).catch(() => ({})),
     canCodes ? cachedRead('device_codes_waiting').catch(() => []) : Promise.resolve([]),
-    activitySavesSince(since, getProjects()).catch(() => []),
-  ]);
+    needSaves ? activitySavesSince(since, getProjects()).catch(() => []) : Promise.resolve([]),
+  ]).finally(() => { if (mine === seq) busy = false; });
   if (mine !== seq || !box) return;
-  const next = [savesTile(list), computersTile(Array.isArray(pcs) ? pcs : []), waitingTile(status || {}, Array.isArray(codes) ? codes : []), latestTile(list)];
+  const parts = {saves: () => savesTile(list), computers: () => computersTile(Array.isArray(pcs) ? pcs : []),
+    waiting: () => waitingTile(status || {}, Array.isArray(codes) ? codes : []), latest: () => latestTile(list)};
+  const next = Object.keys(parts).filter(k => !off.has(k)).map(k => parts[k]());
   const first = !tiles.children.length;
+  tiles.classList.toggle('is-partial', next.length < 4);
   tiles.replaceChildren(...next);
   box.hidden = false;
   if (first) next.forEach((n, i) => play(n, [{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'none'}], {duration: 320, delay: i * 50, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards'}));
@@ -112,9 +120,14 @@ function startGlance() {
   box.hidden = true;
   tiles = el('div', 'glance-grid');
   box.append(tiles);
-  anchor.after(box);
-  const again = () => load().catch(e => console.warn('[ui] right now', e));
+  if (!(window.AIHubWidgets && window.AIHubWidgets.place('right-now', box))) anchor.after(box);   // 1.92.0: in the widget section (static/js/widgets.js)
+  const again = () => (window.AIHubWidgets && window.AIHubWidgets.off('right-now') ? Promise.resolve() : load()).catch(e => console.warn('[ui] right now', e));
   onView('projects', again);
+  // 1.97.0: a tile taken off or put back, or Right now put back, draws it again (while Projects shows).
+  if (W() && typeof W().watch === 'function') W().watch(() => {
+    const sig = [...hiddenParts()].sort().join(',');
+    if (document.body.dataset.view === 'projects' && (sig !== lastSig || (box && box.hidden && !busy))) again();
+  });
   // A fresh project list (Refresh, a save, a new project) refreshes the facts.
   onApi(op => { if (op === 'list_projects' && document.body.dataset.view === 'projects') again(); });
 }

@@ -153,6 +153,7 @@
 /* ---- Projects: Right now ---- */
 .glance{margin:0 0 var(--s5);min-width:0}
 .glance-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:var(--s3);min-width:0}
+.glance-grid.is-partial{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}   /* 1.97.0: tiles taken off: the rest share the row */
 .glance-tile{display:flex;flex-direction:column;gap:6px;min-width:0;padding:var(--s4);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-1)}
 .glance-label{margin:0;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 .glance-big{margin:0;font-size:var(--fs-sm);line-height:1.2}

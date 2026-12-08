@@ -8,7 +8,7 @@ from hubstore.holds import hold_refuse, project_held
 from hubstore.holders import _key_label, holder as _holder
 from hubstore.lookups import _manifest, project
 from hubstore.removal_guard import removal_gate, removal_what_checkpoint
-from hubstore.save_hooks import Refused, answer_details, run_after, run_checks
+from hubstore.save_hooks import Refused, answer_details, kept_clash, run_after, run_checks
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.search import _index_files
 from hubstore.settings import MAX_CHECKPOINT, MAX_DIFF_FILE, MAX_DIFF_TEXT, MAX_FILE, MAX_FILES
@@ -43,12 +43,16 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
  for path in deleted: clean_path(path)
  removal_gate(project_id,auth,removal_what_checkpoint(deleted),dry_run)   # removals may need the owner's yes (hubstore/removal_guard.py)
  noted=secret_gate('saves',auth,dict(summary=summary,prompt=prompt,next_steps=next_steps),project_id) if auth else {}   # its notes (hubstore/secret_checks.py); the files are checked in _commit
+ try: return _checkpoint(project_id,base_revision,metadata,files,deleted,hashes,merge,dry_run,session,auth,unlimited,total,noted)
+ except Refused as e: raise kept_clash(e) from None   # a merged save refused on clashing lines may be kept for a person to settle (1.96.0)
+def _checkpoint(project_id,base_revision,metadata,files,deleted,hashes,merge,dry_run,session,auth,unlimited,total,noted):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id); who=_holder(auth,session,c=c)
-  dup=None if dry_run else _duplicate(c,project_id,event_id)
+  dup=None if dry_run else _duplicate(c,project_id,metadata['event_id'])
   if dup: return dup
   base,manifest,others=_merge_base(c,p,base_revision,merge,'pull and reconcile before saving')
   manifest=dict(manifest); conflicts=[]; merged=[]; touched=set(files)|set(hashes)|set(deleted)
+  sent=dict(files) if others and not dry_run else None   # kept by reference while merging, in case it clashes (1.96.0, hubstore/clashes.py)
   for path in deleted:
    if path in others and path in manifest: conflicts.append(_conflict(path,'changed by others since your base; deleting it would drop their change',base,manifest))
    else: manifest.pop(path,None)
@@ -74,12 +78,27 @@ def checkpoint(project_id: str,base_revision: int,summary: str,prompt: str='',ne
   info=_merge_info(p,base_revision,others,touched,merged)
   if conflicts:
    if dry_run: return {'dry_run':True,'would_merge':False,'conflicts':conflicts,**info}
-   raise _merge_refused(p['revision'],base_revision,conflicts)
+   err=_merge_refused(p['revision'],base_revision,conflicts)
+   err.keep=_clash_sent(c,sent,hashes,deleted,base,dict(project=project_id,base_rev=base_revision,against_rev=p['revision'],auth=auth,session=session,metadata=metadata,source='save'))
+   raise err
   _check_manifest(manifest)
   if dry_run: return {'dry_run':True,'would_be_revision':p['revision']+1,'files':len(manifest),**({'would_merge':True} if info else {}),**info}
   if info: metadata=dict(metadata,merged_base=base_revision)
   rev=p['revision']+1; warnings=_commit(c,project_id,rev,metadata,manifest,auth,holder=who)
  return with_secrets({'revision':rev,'files':len(manifest),**info,**answer_details(warnings)},noted)
+def _clash_sent(c,sent,hashes,deleted,base,ctx):
+ """What a checkpoint that clashed meant to save, for hubstore/clashes.py: each file as sent (bytes, None when deleted), with its base hash.
+ None when a file sent by hash is stored in parts."""
+ if sent is None: return None
+ try:
+  files={path:base64.b64decode(enc,validate=True) for path,enc in sent.items()}
+  for path,h in hashes.items():
+   row=c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
+   if not row: return None
+   files[path]=bytes(row[0])
+  for path in deleted: files.setdefault(path,None)
+  return dict(ctx,files=files,base={path:base.get(path) for path in files})
+ except ValueError: return None
 def _duplicate(c,project_id,event_id):
  """The earlier answer when a checkpoint with this event_id was already saved (a client retrying after a lost reply), else None."""
  if event_id:

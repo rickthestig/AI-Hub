@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import secrets
 import shutil
 import sqlite3
@@ -20,6 +21,9 @@ ROOT = Path('/home/eg/server')
 PROJECT = 'ai-workspace-hub-6e1994'
 STAGING = 'ai-hub-staging'
 NETWORK = 'ai-hub-staging-private'
+KEEP_BACKUPS = 30
+BACKUP_NAME = re.compile(r'[0-9]{8}-[0-9]{6}-r[0-9]+-[0-9a-f]{6}')
+GB = 1024**3
 
 SMOKE = r'''
 import base64, json, secrets, sqlite3, urllib.request, urllib.error
@@ -101,6 +105,7 @@ class Deployment:
         self.live=self.root/'ai-hub'
         self.database=Path('/mnt/files/.ai-hub/hub.sqlite3')
         self.record=self.root/'ai-hub-deployed.json'
+        self.space_margin=GB
 
     def snapshot(self, target):
         state=json.loads((self.source/'.aihub/state.json').read_text())
@@ -230,7 +235,8 @@ class Deployment:
             print('Promotion failed; restoring previous source and image. Live database is untouched.',flush=True)
             try:
                 # Preserve the failed tree for diagnosis; source rollback removes newly added files too.
-                self.live.rename(backup/'failed-source')
+                # shutil.move, not rename: the backups folder may be a link to another drive, and a rename cannot cross drives.
+                shutil.move(str(self.live),str(backup/'failed-source'))
                 shutil.copytree(backup/'source',self.live,symlinks=True)
                 self.recreate(previous)
                 if (backup/'deployed.json').exists(): shutil.copy2(backup/'deployed.json',self.record)
@@ -238,8 +244,35 @@ class Deployment:
                 raise RuntimeError(f'Promotion failed ({failure}); ROLLBACK FAILED ({rollback_failure}); backup {backup}. Live DB was not restored.') from failure
             raise RuntimeError(f'Promotion failed ({failure}); previous source/image restored and healthy. Backup {backup}. Live DB was not restored.') from failure
         print(f'Deployed revision {state["revision"]}; staging passed; image {image}; healthy; backup {backup}',flush=True)
+        self.prune_backups(backup)
+
+    def prune_backups(self, current, keep=KEEP_BACKUPS):
+        """After a deploy that went live: keep the newest `keep` backups (their names sort by time) and remove the older ones. Only folders
+        this script named are touched, never a link and never `current`. A fault here is printed and never fails a deploy that is live."""
+        try:
+            names=sorted(e.name for e in current.parent.iterdir() if BACKUP_NAME.fullmatch(e.name) and e.is_dir() and not e.is_symlink())
+            old=[n for n in names[:-keep] if n!=current.name]
+            for name in old: shutil.rmtree(current.parent/name)
+            if old: print(f'Removed {len(old)} deploy backup(s) older than the newest {keep}',flush=True)
+        except Exception as fault:
+            print(f'Old deploy backups were not pruned: {fault}',flush=True)
+
+    def check_space(self):
+        """Refuse before any work, with a plain message, when the disk would fill part way: staging writes two copies of the database
+        beside the root, and going live one more, with the source, to the backups folder (which may be a link to another drive)."""
+        size=self.database.stat().st_size if self.database.exists() else 0
+        backups=self.root/'ai-hub-deploy-backups'
+        needs={}
+        for path,amount in ((self.root,2*size+self.space_margin),(backups if backups.exists() else self.root,size+self.space_margin)):
+            first,total=needs.get(os.stat(path).st_dev,(path,0))
+            needs[os.stat(path).st_dev]=(first,total+amount)
+        for path,amount in needs.values():
+            free=shutil.disk_usage(path).free
+            require(free>=amount, f'Not enough free disk space on {path}: the deploy needs about {amount/GB:.1f} GB and {free/GB:.1f} GB '
+                    'is free. Free some space there (old deploy backups are in ai-hub-deploy-backups), then deploy again.')
 
     def deploy(self, stage_only=False):
+        self.check_space()
         with tempfile.TemporaryDirectory(prefix='ai-hub-candidate-',dir=self.root) as tmp:
             temp=Path(tmp); snapshot=temp/'snapshot'
             state=self.snapshot(snapshot)

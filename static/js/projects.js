@@ -56,10 +56,10 @@ async function runSearch(live){
   clearTimeout(searchTimer);
   const q=$('search').value.trim(),kind=$('search-kind').value,results=$('search-results'),mine=++searchSeq;
   if(!q)return clearSearch();
-  const key=kind+'\n'+q;
+  const older=kind==='search_everything'&&$('search-history').checked,key=kind+'\n'+older+'\n'+q;
   if(!results.children.length)results.append(...skelRows(2,'skel-row slim'));
   let rows;
-  try{rows=await api(kind,{query:q})}
+  try{rows=await api(kind,kind==='search_everything'?{query:q,top:40,history:older}:{query:q})}
   catch(e){
     if(mine!==searchSeq)return;
     results.replaceChildren();
@@ -68,7 +68,7 @@ async function runSearch(live){
   }
   if(mine!==searchSeq)return;   // a newer search (or a cleared box) came after this one
   const hits=[],words=searchWords(q);
-  if(kind==='search_everything'){   // static/js/search-all.js: grouped by kind
+  if(kind==='search_everything'){   // static/js/search-all.js: one ranked list
     const nodes=everythingResults(rows,words),fresh=!searchShown;
     searchShown=key;results.replaceChildren(...nodes);
     if(fresh)reveal(nodes.filter(n=>n.tagName==='BUTTON'));
@@ -107,7 +107,8 @@ $('search').oninput=()=>{
   searchTimer=setTimeout(run(()=>runSearch(true)),300);
 };
 $('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click()}};
-$('search-kind').onchange=run(()=>$('search').value.trim()?runSearch(true):undefined);
+$('search-kind').onchange=run(()=>{$('search-history-row').hidden=$('search-kind').value!=='search_everything';return $('search').value.trim()?runSearch(true):undefined});
+$('search-history').onchange=run(()=>$('search').value.trim()?runSearch(true):undefined);   // 1.91.0: also search older versions of files
 /* ---- Keyboard shortcuts: "/" focuses the visible search or filter field ---- */
 document.addEventListener('keydown',e=>{
   if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;

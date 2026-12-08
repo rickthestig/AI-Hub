@@ -6,7 +6,7 @@ from hub_tests.skill_fixtures import skill_files
 import store
 from hubstore import search_all
 from hubweb import operations
-__all__=['SearchEverythingTests','SearchEverythingServerTests']
+__all__=['SearchEverythingTests','SearchRankedTests','SearchEverythingServerTests']
 
 def word(): return 'zq'+tag()   # a word nothing else in the shared test database holds
 
@@ -64,6 +64,66 @@ class SearchEverythingTests(unittest.TestCase):
   for kinds in ([],['bogus'],'files',['files','nope']):
    with self.assertRaises(ValueError,msg=repr(kinds)): store.search_everything('word',kinds=kinds)
 
+class SearchRankedTests(unittest.TestCase):
+ """1.91.0: one ranked list across every group, and older versions of files on request."""
+ def test_one_ranked_list_best_first_across_kinds(self):
+  w=word(); p=store.create_project('Ledger '+w,'Keeps the books')['id']
+  save(p,{'notes/a.md':'Mentions '+w+' once.\n'},summary='Filed the papers')
+  store.memory_save(p,w,'A memory whose name is the query.')
+  store.memory_save(p,'other-'+tag(),'Only the body says '+w+'.')
+  got=store.search_everything(w)
+  ranked=got['ranked']
+  self.assertEqual({r['kind'] for r in ranked},{'projects','files','memories'})
+  self.assertEqual(len(ranked),sum(got['counts'].values()))
+  scores=[r['score'] for r in ranked]; self.assertEqual(scores,sorted(scores,reverse=True))
+  self.assertEqual((ranked[0]['kind'],ranked[0]['hit']['name']),('memories',w))   # its title is the query
+  names=[r['hit'].get('name') for r in ranked if r['kind']=='memories']
+  self.assertLess(names.index(w),[i for i,n in enumerate(names) if n!=w][0])   # a title match beats a body match
+  self.assertEqual(len(store.search_everything(w,top=2)['ranked']),2)
+  self.assertEqual(store.search_everything(w+' nothinglikethis')['ranked'],[])
+ def test_the_ranked_list_reaches_past_the_group_cap(self):
+  w=word(); p=store.create_project('Many '+w)['id']
+  for i in range(9): store.memory_save(p,f'n{i}-{w}','about '+w)
+  got=store.search_everything(w,limit=2,top=50,kinds=['memories'])
+  self.assertEqual((len(got['groups']['memories']),len(got['ranked'])),(2,9))
+ def test_recent_beats_old_when_all_else_is_equal(self):
+  w=word(); p=store.create_project('Ages '+w)['id']
+  store.memory_save(p,'old-'+w,'note '+w); store.memory_save(p,'new-'+w,'note '+w)
+  with store.connect() as c: c.execute('UPDATE memories SET updated=updated-? WHERE project=? AND name=?',(400*86400,p,'old-'+w))
+  ranked=store.search_everything(w,kinds=['memories'])['ranked']
+  self.assertEqual([r['hit']['name'] for r in ranked],['new-'+w,'old-'+w])
+ def test_older_versions_of_files_only_when_asked(self):
+  w=word(); p=store.create_project('History '+w)['id']
+  save(p,{'plan.md':'first draft with '+w+'\n','keep.md':'still says '+w+'\n'},summary='draft')
+  save(p,{'plan.md':'rewritten without it\n'},summary='rewrite')
+  save(p,{'other.md':'unrelated\n'},summary='more')
+  plain=store.search_everything(w)
+  self.assertNotIn(search_all.HISTORY_KIND,plain['groups']); self.assertNotIn('history',plain)
+  self.assertEqual([h['path'] for h in plain['groups']['files']],['keep.md'])
+  got=store.search_everything(w,history=True)
+  old=got['groups'][search_all.HISTORY_KIND]
+  self.assertEqual([(h['project'],h['path'],h['revision'],h['name']) for h in old],[(p,'plan.md',1,'History '+w)])   # keep.md is current: not repeated
+  self.assertIn(w,old[0]['snippet']); self.assertEqual(got['counts'][search_all.HISTORY_KIND],1)
+  self.assertFalse(got['history']['partial']); self.assertGreaterEqual(got['history']['versions'],1)
+  self.assertIn((search_all.HISTORY_KIND,'plan.md'),[(r['kind'],r['hit'].get('path')) for r in got['ranked']])
+  self.assertEqual(list(got['groups'])[-1],search_all.HISTORY_KIND)
+  only=store.search_everything(w,kinds=[search_all.HISTORY_KIND])
+  self.assertEqual(list(only['groups']),[search_all.HISTORY_KIND]); self.assertEqual(len(only['ranked']),1)
+  # the revision it names still holds that version, so the portal can open it there
+  self.assertIn(w,store.read_file(p,'plan.md',revision=old[0]['revision'])['text'])
+ def test_reading_older_versions_stops_at_its_budget(self):
+  w=word(); p=store.create_project('Budget '+w)['id']
+  for i in range(3): save(p,{'f.md':f'{w} version {i}\n'},summary=f's{i}')
+  keep=search_all.HISTORY_VERSIONS
+  try:
+   search_all.HISTORY_VERSIONS=1
+   got=store.search_everything(w,history=True,kinds=[search_all.HISTORY_KIND])
+  finally: search_all.HISTORY_VERSIONS=keep
+  self.assertTrue(got['history']['partial']); self.assertLessEqual(got['counts'][search_all.HISTORY_KIND],1)
+ def test_bad_options_are_refused(self):
+  for args in ({'top':'5'},{'top':True},{'history':'yes'},{'history':1},{'kinds':['old_files','bogus']}):
+   with self.assertRaises(ValueError,msg=repr(args)): store.search_everything('word',**args)
+
 class SearchEverythingServerTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -80,6 +140,8 @@ class SearchEverythingServerTests(unittest.TestCase):
   w=word(); p=store.create_project('Portal search '+w)['id']; store.memory_save(p,'m-'+w,'body '+w)
   got=self.rpc(self.web,'search_everything',query=w)
   self.assertEqual(got.status_code,200,got.text); self.assertEqual(got.json()['counts']['memories'],1)
+  got=self.rpc(self.web,'search_everything',query=w,history=True,top=5)
+  self.assertEqual(got.status_code,200,got.text); self.assertIn('old_files',got.json()['counts']); self.assertEqual({r['kind'] for r in got.json()['ranked']},{'projects','memories'})
   self.assertEqual(self.rpc(self.web,'search_everything',query='x').status_code,400)
   key=store.tokens_create('Search key '+tag())
   got=self.rpc({'Authorization':'Bearer '+key['token']},'search_everything',query=w)   # a client or connector key does not have the op
@@ -91,7 +153,11 @@ class SearchEverythingServerTests(unittest.TestCase):
    self.assertLess(html.index('static/js/search-all.js'),html.index('static/js/projects.js'),page)
   js=(ROOT/'static/js/search-all.js').read_text()
    # every kind the store returns has a heading, an icon and a way to open it
-  for kind in search_all.SEARCH_KINDS: self.assertIn(kind+':[',js)
+  for kind in search_all.ALL_KINDS: self.assertIn(kind+':[',js)
+  self.assertIn('res.ranked',js)   # 1.91.0: one ranked list
+  html=(ROOT/'static/index.html').read_text()
+  self.assertIn('<input id="search-history" type="checkbox">',html)
+  self.assertIn("$('search-history')",(ROOT/'static/js/projects.js').read_text())
   for opener in ('openFoundFile','openProject','showMemory','showSkill','showFoundTask'): self.assertIn(opener+'(',js)
   self.assertIn("kind==='search_everything'",(ROOT/'static/js/projects.js').read_text())
   palette=(ROOT/'static/ui/command-palette.js').read_text()

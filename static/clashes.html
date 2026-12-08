@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Clashes · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><link rel="stylesheet" href="clashes.css"><script src="js/theme-boot.js"></script><link rel="icon" href="../oauth/assets/favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="../oauth/assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../oauth/assets/apple-touch-icon.png"></head><body>
+<div class="hub-texture" aria-hidden="true"><i></i></div>
+<main class="login-setup cl-page">
+<nav class="ls-top" aria-label="Page"><a id="cl-back" class="button ghost sm" href="../">&larr; Back to the portal</a><a id="cl-all" class="button ghost sm" href="#" hidden>All clashes</a></nav>
+<h1>Clashes</h1>
+<p class="muted ls-lead">When two agents change the same lines of a file, the second save is refused so nothing is lost, and the hub keeps it here. Each clash shows the project's version and the incoming one side by side: pick what to keep for each part, then land it. It is saved as a new revision under the name of the agent that made it.</p>
+<div id="stepup" class="banner banner-warn ls-banner" hidden><span>Landing a clash needs a recent sign-in. Confirm it is you, and you come straight back here.</span><a id="stepup-link" class="button primary sm" href="../oauth/portal?stepup=1">Confirm it is you</a></div>
+<p id="note" role="status" aria-live="polite"></p>
+
+<section id="cl-list" class="panel" aria-labelledby="cl-list-h"><span class="eyebrow">WAITING</span><h2 id="cl-list-h">Clashes to settle</h2>
+<p id="cl-list-text" class="muted"></p>
+<div id="cl-rows" class="rows"></div></section>
+
+<section id="cl-detail" hidden aria-labelledby="cl-title">
+<div class="panel"><span class="eyebrow" id="cl-project">&hellip;</span><h2 id="cl-title">&hellip;</h2>
+<p id="cl-facts" class="muted"></p>
+<details id="cl-why-box" hidden><summary>What the agent said about this save</summary><p id="cl-why" class="cl-why"></p></details>
+<div class="cl-progress" aria-hidden="true"><i id="cl-bar"></i></div>
+<p id="cl-left" class="muted"></p>
+<div class="actions start"><button id="cl-land" class="primary" type="button">Land it</button><button id="cl-drop" class="ghost danger" type="button">Drop it</button></div></div>
+<div id="cl-files"></div>
+</section>
+</main><script src="clashes.js" defer></script></body></html>

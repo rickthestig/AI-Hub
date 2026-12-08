@@ -5,10 +5,12 @@ program, and reads its settings and helpers through it (hub.CONFIG, hub.api, ...
 patch them on aihub. aihub.py keeps a function under each of these names that loads this module and passes itself.
 """
 import base64
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -349,6 +351,32 @@ def link(hub,root,after_pull,actions):
  hub.save(hub.AGENT_CONFIG,conf)
  hub.api('device_register',info=hub.device_info()); hub.api('home_claim',project_id=state['project'])
  print(f"This computer is now the home of {state['project']}. Start the agent with: aihub.py agent  (or: aihub.py install agent)")
+def checks_set(hub,root,action,name='',commands=()):
+ """The checks this computer runs for the project in this folder before a revision goes live (client aihub-1.37.0, hub 1.95.0): `list`, `add
+ NAME "COMMAND" ["COMMAND" ...]` (each command runs in turn in a temporary copy of the revision; the first that fails fails the check) and
+ `remove NAME`. Local only: the hub runs one when the project's owner picks this computer and the name in the project's Settings tab, Checks
+ before going live, and it sends only the name. It does not make this computer the project's home. The agent (aihub.py agent) must be running."""
+ state=hub.load(root/'.aihub'/'state.json'); conf=hub.agent_config(); project=state['project']
+ entry=conf['projects'].get(project) or {}; checks=dict(entry.get('checks') or {})
+ if action=='list':
+  if not checks: print(f'No checks for {project} on this computer. Add one: aihub.py checks add NAME "COMMAND"')
+  for n,cmds in sorted(checks.items()): print(n+': '+' && '.join(' '.join(a) for a in hub.command_list(cmds)))
+  return
+ if not name or not re.fullmatch(r'[A-Za-z0-9._-]{1,64}',name):   # as the hub's names for actions and checks
+  raise RuntimeError('Name the check: letters, digits, . _ - (for example: tests)')
+ if action=='remove':
+  if name not in checks: raise RuntimeError(f'No check named {name} here')
+  checks.pop(name)
+ else:
+  if not commands or any(not c.strip() for c in commands): raise RuntimeError('Give the command to run, in quotes: aihub.py checks add tests "python3 -m pytest -q"')
+  checks[name]=hub.command_list([hub.split_command(c) for c in commands])
+ entry=conf['projects'].setdefault(project,{}); entry.setdefault('dir',str(root))
+ if checks: entry['checks']=checks
+ else: entry.pop('checks',None)
+ hub.save(hub.AGENT_CONFIG,conf)
+ with contextlib.suppress(RuntimeError,OSError): hub.api('device_register',info=hub.device_info())
+ if action=='remove': print(f'Removed the check {name} for {project} on this computer.')
+ else: print(f"The check {name} for {project} runs here when the hub asks. Pick this computer and {name} in the project's Settings tab, Checks before going live, and keep the agent running (aihub.py agent).")
 def headless_set(hub,root,on):
  """Mark the project in this folder for unattended handoffs on this computer, or unmark it. Local policy only: a sender cannot ask for it, and
  it does not make this computer the project's home."""

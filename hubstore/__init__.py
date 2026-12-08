@@ -119,6 +119,9 @@ Module map, in import order (each imports only modules above it, so there are no
   dep_remote, deps  the dependency tracker (hub 1.90.0): each project's dependencies with the versions in use (typed in, read from its
                  manifests or found by an agent on the board), checked for newer versions and known security issues after a save or on a
                  schedule; dep_remote is the only part that talks to the package registries and OSV (docs/dependencies.md)
+  widgets        widgets (hub 1.92.0): each person arranges the panels at the top of Projects, Status and their own page, takes built-in
+                 ones off, and builds their own (live data read with their own rights, links or a note); owners on a multi-user hub share
+                 them, set the layout people start with and lock some (docs/widgets.md)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

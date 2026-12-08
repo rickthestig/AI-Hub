@@ -35,7 +35,7 @@ class GuardrailStoreTests(unittest.TestCase):
   self.assertIn('guardrails_mine',tools)
   writes={'checkpoint','restore_revision','create_project','memory_save','memory_delete','patch_files','upload_part','lock_files','unlock_files',
           'lock_break','scratchpad_post','project_member_set','project_notes_merge','project_state_configure','skill_publish','handoff_to_device',
-          'handoff_prompt','git_propose','board_add'}
+          'handoff_prompt','git_propose','board_add','propose_change','proposal_withdraw','clash_withdraw'}   # 1.93.0: proposed changes; 1.96.0: kept clashes
   for name in tools-writes-gr.UNCOUNTED:   # what an MCP tool runs under another name is checked by store.authorize with the operation's name
    self.assertIn(name,store.READ_OPS|{'handoffs_waiting','handoff_result','handoff_take','handoff_reply','skill_follow','skill_used'},name)
   for op in set(operations.OPS)|set(operations.DEVICE):

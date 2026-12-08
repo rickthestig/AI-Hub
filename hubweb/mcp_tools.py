@@ -24,6 +24,8 @@ INSTRUCTIONS=(f"{store.DEFAULT_NAME} keeps shared projects and a shared SKILL ST
  "When several agents share a project, pass session (your agent_status session id) when you save; read just the part you need with read_file "
  "start_line and line_count, check what changed with file_versions or changes_since instead of re-reading everything, and save with merge=true "
  "on patch_files or checkpoint so a save made on an older revision is merged onto the latest one (file_history shows who changed a file). "
+ "If such a save is refused because someone else changed the same lines, the hub may keep it as a clash for a person to settle on its clash "
+ "screen; clashes_mine shows what became of yours, and clash_withdraw takes one back when you redo the change yourself. "
  "Before rewriting a whole file, a binary file or the same lines another agent may be changing, claim it with lock_files (a file, a folder ending "
  "in /, or a section by start_line and end_line or a Markdown heading; pass your session) and release it with unlock_files when you are done; "
  "locks_list and brief_me show who holds what, and a save that touches someone else's lock is warned or refused. "
@@ -258,3 +260,7 @@ def register(mcp):
  mcp_git.register(mcp)
  from hubweb import mcp_board   # 1.61.0: the agent board: add tasks, read the board, report usage left
  mcp_board.register(mcp)
+ from hubweb import mcp_proposals   # 1.93.0: changes that wait for review
+ mcp_proposals.register(mcp)
+ from hubweb import mcp_clashes   # 1.96.0: kept clashes, settled on the clash screen
+ mcp_clashes.register(mcp)

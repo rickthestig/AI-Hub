@@ -97,14 +97,15 @@ async function approvals(){
   panel.hidden=!r.allowed;if(!r.allowed)return;
   const rows=[];
   for(const i of r.waiting){
-    const content=i.kind==='skill'||i.kind==='memory',shown=el('pre',undefined,'me-diff');shown.hidden=true;
+    const content=i.kind==='skill'||i.kind==='memory'||i.kind==='change',shown=el('pre',undefined,'me-diff');shown.hidden=true;
     const look=content?[button('Show changes','ghost',async()=>{   // 1.52.0: what a yes to a skill version or hub-wide memory change would change
       if(!shown.hidden){shown.hidden=true;return}
       const d=await api('me_review_diff',{id:i.id});
-      shown.textContent=d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.';
+      shown.textContent=d.conflicts&&d.conflicts.length?'It no longer applies to the latest revision: '+d.conflicts.map(x=>x.path+' ('+x.reason+')').join('; '):d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.';
       shown.hidden=false;
     })]:[];
-    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.kind==='tools'?(i.tools||[]).map(x=>x.name+': '+(x.reason||'no reason given')).join('; '):'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):''].filter(Boolean).join(' · '),...look,
+    rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.kind==='tools'?(i.tools||[]).map(x=>x.name+': '+(x.reason||'no reason given')).join('; '):'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):'',i.live_checks?i.live_checks.note:''].filter(Boolean).join(' · '),...look,
+      ...(i.kind==='clash'?[Object.assign(el('a','Open the clash screen','button sm'),{href:'static/clashes.html?me=1#'+String(i.id).slice(6)})]:[]),   // 1.96.0: pick what to keep there first, then Approve lands it
       button('Approve','primary',async()=>{await api('me_approval_decide',{id:i.id,decision:'approve',revision:i.revision||0});notice('Approved.');await approvals()}),
       button('Decline','danger-ghost',async()=>{await api('me_approval_decide',{id:i.id,decision:'decline'});notice('Declined.');await approvals()})));
     if(content)rows.push(shown);

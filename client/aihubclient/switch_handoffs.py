@@ -268,10 +268,29 @@ def cmd_sent(ms, args):
             print('  not seen by the other computer yet')
 
 
+def tasks_waiting_note(ms):
+    """When no project handoff waits: the tasks (prompt handoffs) waiting here or for another app on this computer, with how to run one, since
+    a task's notification looks like a handoff's but pickup only takes projects. '' when there are none, or on a hub without tasks."""
+    try:
+        polled = ms.hub('prompt_handoffs_poll', since=time.time())
+    except Exception:
+        return ''
+    rows = [*(polled.get('waiting') or []), *(polled.get('nearby') or [])]
+    if not rows:
+        return ''
+    lines = ['Tasks are waiting instead (pickup takes projects; run a task with: aihub.py task run --id ID):']
+    for d in rows[:10]:
+        lines.append(f"  {d.get('id')}  from {d.get('from_label', '')} for {d.get('to_label', '')}: {' '.join(str(d.get('prompt', '')).split())[:80]}")
+    return '\n'.join(lines)
+
+
 def cmd_inbox(ms, args):
     rows = ms.hub('handoffs_pending')
     if not rows:
         print('No handoffs are waiting for this computer.')
+        note = tasks_waiting_note(ms)
+        if note:
+            print(note)
     for h in rows:
         print(f"{h['id']}  {h['project_name']} (revision {h['revision']}) from {h['from_label']}, "
               f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(h['created']))}" + (f"\n    {h['note']}" if h['note'] else ''))
@@ -285,7 +304,10 @@ def cmd_pickup(ms, args):
     if args.id:
         rows = [h for h in rows if h['id'] == args.id]
     if not rows:
-        print('No handoffs are waiting for this computer.')
+        print('No handoffs are waiting for this computer.' if not args.id else f'No handoff {args.id} is waiting for this computer.')
+        note = tasks_waiting_note(ms)
+        if note:
+            print(note)
         return
     h = rows[0]
     if len(rows) > 1 and sys.stdin.isatty():

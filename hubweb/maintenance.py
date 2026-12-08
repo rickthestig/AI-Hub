@@ -109,6 +109,15 @@ def _board(stop):
   except Exception: pass   # a task's fault is recorded on the task; a busy database is tried again at the next tick
   try: store.readme_refresh_tick()   # 1.84.0: README refreshes after a version rise go on the board, and their ends let the Git link push
   except Exception: pass
+LIVE_TICK=10           # seconds between looks at the checks before going live (a save, a computer's answer or Run again wakes it at once)
+def _live_checks(stop):
+ """Background thread (1.95.0): the checks before a save goes live (hubstore/live_checks.py) run on new revisions, wait for the computers that run
+ theirs, and let deploys go once they passed. Its own thread, so a large project's checks never hold up the other background work."""
+ while not stop.is_set():
+  store.LC_WAKE.wait(LIVE_TICK); store.LC_WAKE.clear()
+  if stop.is_set(): break
+  try: store.live_checks_tick()
+  except Exception: pass   # a busy database: the next look tries again
 DEPS_TICK=60           # seconds between looks at the dependency trackers (a save's quiet minutes, Check now or a finished scan wake it sooner)
 def _deps(stop):
  """Background thread (1.90.0): the dependency trackers (hubstore/deps.py) follow board scans and run the checks that are due. Its own thread,

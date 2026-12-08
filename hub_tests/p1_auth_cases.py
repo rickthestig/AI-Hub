@@ -93,7 +93,7 @@ class P1SecurityHeadersTests(unittest.TestCase):
         self.assertEqual(low.get('referrer-policy'), 'no-referrer', label)
 
     def test_server_portal_static_and_oauth_html_routes_emit_security_headers(self):
-        for path in ('/', '/classic', '/me', '/static/login-setup.html', '/static/alerts.html'):
+        for path in ('/', '/classic', '/me', '/static/login-setup.html', '/static/alerts.html', '/static/setup-guide.html', '/static/clashes.html'):
             r = self.http.get(path, headers=self.web)
             self.assertEqual(r.status_code, 200, path)
             self._assert_html_headers(r.headers, path)

@@ -251,3 +251,35 @@ ADMIN.update({f.__name__:f for f in (store.deps_get,store.deps_set,store.deps_en
  store.deps_find,store.deps_check_now,store.project_deps_get)})
 UNAUDITED+=('deps_get','project_deps_get')
 DEVICE.update(project_deps_get=store.project_deps_get)
+# 1.92.0: widgets (hubstore/widgets.py, docs/widgets.md, static/js/widgets.js): the panels at the top of Projects and Status, which each person
+# arranges and builds for themselves. Every admin role reads and arranges its own pages and builds on what it may read (hubstore/admins.py
+# _EVERY); sharing a widget and the hub-wide settings are owners' (deny by default). Reading and arranging your own page are not written to the
+# older portal log; building, deleting, sharing and the hub-wide settings are. People do the same on their own page (hubweb/sso_ops.py).
+ADMIN.update({f.__name__:f for f in (store.widgets_get,store.widget_save,store.widget_delete,store.widget_layout_set,store.widget_layout_reset,
+ store.widget_share,store.widgets_hub_set)})
+UNAUDITED+=('widgets_get','widget_layout_set','widget_layout_reset')
+# 1.93.0: changes that wait for review (hubstore/proposals.py, docs/proposed-changes.md): a project's Settings tab, Changes wait for review.
+# Owners (and security admins) turn it on and say which keys, computers, agents, people and groups must propose; any key that may save proposes
+# (propose_change), reads its own proposals and withdraws one; approving is the approvals inbox's (approval_approve, kind change), and review_diff
+# shows what a yes would change. Reading the rule is not written to the older portal log.
+ADMIN.update(change_review_get=store.change_review_get,change_review_set=store.change_review_set)
+UNAUDITED+=('change_review_get',)
+OPS.update(propose_change=store.propose_change,proposals_mine=store.proposals_mine,proposal_withdraw=store.proposal_withdraw)   # the hub names the key (server._rpc_args)
+# 1.94.0: the setup guide (hubweb/setup_guide.py, static/setup-guide.html, docs/setup-guide.md): Settings, General, Setup guide, and the front
+# page's offer on a fresh hub. It walks the owner through the choices a new hub starts with; every button calls the setting's own operation, so
+# the guide itself only remembers which steps were kept, changed or skipped. Owners only (deny by default). Reading it is not written to the
+# older portal log; a mark and finishing it are.
+# 1.95.0: checks before a save goes live (hubstore/live_checks.py, docs/live-checks.md): a project's Settings tab, Checks before going live, and
+# the hub-wide checks in Settings, Projects. Owners and security admins set them; an auditor reads them. Agents see a revision's checks in
+# deploy_status (live_checks). Reading them is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.live_checks_get,store.live_checks_set,store.live_checks_hub_get,store.live_checks_hub_set,store.live_checks_run_now)})
+UNAUDITED+=('live_checks_get','live_checks_hub_get')
+# 1.96.0: the clash screen (hubstore/clashes.py, docs/clashes.md, static/clashes.html): merged saves refused on clashing lines are kept; owners and
+# security admins read them and pick what to keep (landing and dropping are the approvals inbox's, kind clash); an auditor reads them. A key reads
+# and withdraws its own kept clashes. Reading is not written to the older portal log; picks are.
+ADMIN.update(clashes_list=store.clashes_list,clash_get=store.clash_get,clash_pick=store.clash_pick)
+UNAUDITED+=('clashes_list','clash_get')
+OPS.update(clashes_mine=store.clashes_mine,clash_withdraw=store.clash_withdraw)   # the hub names the key (server._rpc_args)
+from hubweb import setup_guide as _setup_guide   # noqa: E402 (here, beside the other 1.9x operations)
+ADMIN.update(_setup_guide.ADMIN)
+UNAUDITED+=_setup_guide.UNAUDITED

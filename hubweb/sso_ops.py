@@ -95,6 +95,12 @@ def me_approvals(device_id: str):
 def me_approval_decide(device_id: str,id: str,decision: str,revision: int=0):
  """Fresh sign-in: approve or decline one item of me_approvals. A deploy needs the revision you reviewed."""
  return store.approval_decide_mine(device_id,id,decision,revision)
+def me_clash_get(device_id: str,id: str):
+ """One clash you may settle (me_approvals, kind clash; hub 1.96.0, the clash screen): both sides of each clashing part and your picks."""
+ return store.clash_get_mine(device_id,id)
+def me_clash_pick(device_id: str,id: str,path: str,keep: str,region: int | None=None,text: str=''):
+ """Pick what to keep in one file of a clash you may settle (as clash_pick). Landing it is me_approval_decide."""
+ return store.clash_pick_mine(device_id,id,path,keep,region,text)
 def me_review_diff(device_id: str,id: str):
  """What approving one waiting skill version or hub-wide memory change of me_approvals would change (a hub maintainer's own page)."""
  return store.review_diff_mine(device_id,id)
@@ -172,10 +178,30 @@ def me_memory_check_set(device_id: str,on: bool):
 def me_memory_keep(device_id: str,project_id: str,name: str,hub_wide: bool=False):
  """Mark a memory you may change still true: it leaves your check until it is saved again or the stale period passes."""
  return store.me_memory_keep_of(device_id,project_id,name,hub_wide)
+# ---- a person's own widgets (hub 1.92.0, hubstore/widgets.py; their page's widget section, static/js/widgets.js) --------------------------------
+def me_widgets_get(device_id: str):
+ """Your own page's widgets: its layout (yours, your group's, everyone's or the built-in one), the built-in widgets, the widgets you may place
+ (yours and the shared ones, each with whether you may read what it shows) and what you may build on here."""
+ return store.me_widgets_get_of(device_id)
+def me_widget_save(device_id: str,spec: dict,id: str='',page: str=''):
+ """Build a widget (no id) or change one of yours: live data from what the hub's owners offer on people's pages, links or a note. page me puts
+ a new one at the top of your page."""
+ return store.me_widget_save_of(device_id,spec,id,page)
+def me_widget_delete(device_id: str,id: str):
+ """Delete one of your widgets."""
+ return store.me_widget_delete_of(device_id,id)
+def me_widget_layout_set(device_id: str,page: str,layout: dict):
+ """Arrange your own page (page me): which widgets show, in which order and how wide. A locked widget stays on."""
+ return store.me_widget_layout_set_of(device_id,page,layout)
+def me_widget_layout_reset(device_id: str,page: str):
+ """Forget your own arrangement of the page: it shows the one the hub's owners set, or the built-in one."""
+ return store.me_widget_layout_reset_of(device_id,page)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
                                me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
                                me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
                                me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
-                               me_memory_check,me_memory_check_set,me_memory_keep)}
+                               me_memory_check,me_memory_check_set,me_memory_keep,
+                               me_widgets_get,me_widget_save,me_widget_delete,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick)}
 PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
-PERSON_READS={'me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check'}   # access.READ_OPS: a read-only rule never stops these
+PERSON_READS={'me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
+ 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # access.READ_OPS: a read-only rule never stops these

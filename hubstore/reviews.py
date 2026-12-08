@@ -30,6 +30,7 @@ from hubstore.teamwork import _teamwork_values
 
 DIFF_MAX_LINES=3000    # per file; a longer diff is cut (truncated)
 REVIEW_WHERE={'skill':'Skill store','memory':'Hub-wide memories'}
+DIFF_SOURCES={}   # hub 1.93.0: kind -> function(ref) giving the same diff shape for another kind of waiting change (hubstore/proposals.py: change)
 
 def _review_latest(c,name):
  r=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone()
@@ -93,15 +94,17 @@ def _review_ref(id):
 def review_diff(id: str):
  """Admin (portal): what approving one waiting skill version or hub-wide memory change would change, against what is there now: the item
  (with stale when something changed after it was proposed), the paths added, removed and changed, and files: each changed path with its
- status and a unified diff (truncated when cut). A memory change has one path, the memory's name."""
+ status and a unified diff (truncated when cut). A memory change has one path, the memory's name. A proposed change to a project (change:…,
+ hub 1.93.0) is shown against the project's latest revision, with conflicts when it no longer applies there."""
+ if isinstance(id,str) and id.split(':',1)[0] in DIFF_SOURCES and ':' in id and id.split(':',1)[1]: return DIFF_SOURCES[id.split(':',1)[0]](id.split(':',1)[1])
  kind,ref=_review_ref(id)
  with connect() as c:
   r=c.execute('SELECT * FROM content_reviews WHERE id=? AND kind=?',(ref,kind)).fetchone()
   if not r: raise _gone()
   return _review_diff(c,r)
 def review_diff_mine(key,id):
- """A hub maintainer's own page: the same diff, for a change they may decide (approvals_mine)."""
- kind,ref=_review_ref(id)
+ """A hub maintainer's own page: the same diff, for a change they may decide (approvals_mine); a project maintainer's, for a proposed change."""
+ if not (isinstance(id,str) and id.split(':',1)[0] in DIFF_SOURCES): kind,ref=_review_ref(id)
  mine=approvals_mine(key)
  if not mine['allowed']: raise Forbidden(mine['why'])
  if not any(i['id']==id for i in mine['waiting']): raise ValueError('No such request waiting for your yes: it may have been decided already, or it is not yours to decide')

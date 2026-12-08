@@ -43,7 +43,9 @@ READ_OPS|={'conversations_report','me_conversations'}   # 1.70.0: a read-only ke
 READ_OPS|={'me_usage_alerts'}   # 1.71.0: a person reads their own usage alerts (hubstore/usage_alerts.py)
 READ_OPS|={'me_approval_link'}   # 1.72.0: a person reads what an alert's Allow link names (hubstore/allow_links.py)
 READ_OPS|={'me_review_diff'}   # 1.52.0: what a skill or memory change waiting for a hub maintainer would change
+READ_OPS|={'me_clash_get'}   # 1.96.0: a clash a project maintainer may settle (hubstore/clashes.py)
 READ_OPS|={'me_memory_check'}   # 1.80.0: a person reads their own weekly memory check (hubstore/memory_check.py)
+READ_OPS|={'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # 1.92.0: a person reads and arranges their own page's widgets (hubstore/widgets.py): a view setting, never a change to work
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
 READ_OPS|={'offsite_pending','offsite_received'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
 # Prompt handoffs: a read-only key takes and answers the ones addressed to it and reads its own; sending one needs a key that may write.
@@ -71,6 +73,10 @@ READ_OPS|={'board_list','board_completed','board_task_get','usage_left_report','
 READ_OPS|={'project_tools_get'}   # 1.87.0: the tools a project's board work may use (hubstore/board_tools.py)
 READ_OPS|={'project_deps_get'}   # 1.90.0: a project's dependencies as its tracker lists them (hubstore/deps.py)
 WRITES+=('board_add',)
+WRITES+=('propose_change','proposal_withdraw')   # 1.93.0: a change that waits for review (hubstore/proposals.py): proposing needs a key that may save
+READ_OPS|={'proposals_mine'}   # 1.93.0: a key's own proposed changes, and whether its saves in a project must be proposed
+READ_OPS|={'clashes_mine'}   # 1.96.0: a key's own kept clashes (hubstore/clashes.py)
+WRITES+=('clash_withdraw',)
 SENDS+=('board_add',)
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""

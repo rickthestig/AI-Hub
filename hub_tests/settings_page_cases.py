@@ -68,10 +68,10 @@ class SettingsPageTests(unittest.TestCase):
   slots=re.search(r"const SETTINGS_SLOTS=\[(.*?)\];",js,re.S).group(1)
   tabs=set(re.findall(r"\['(\w+)','",re.search(r"const SETTINGS_TABS=\[(.*?)\];",js).group(1)))
   pairs=re.findall(r"\['([\w-]+)','(\w+)'\]",slots)
-  self.assertEqual(len(pairs),10)   # 1.75.0: the removal guard summary on Settings, Projects
+  self.assertEqual(len(pairs),11)   # 1.75.0: the removal guard summary on Settings, Projects; 1.95.0: checks every project must pass
   owners={'offsite':'offsite.js','task-routing':'task-inbox.js','board-settings':'board.js','skill-subs-panel':'skills.js','memory-stale-panel':'memories.js',
           'usage-alerts':'usage-alerts.js','usage-cost-limits':'usage-cost.js','usage-days-flag-panel':'usage-days.js','gc-panel':'settings-page.js',
-          'removal-bulk-panel':'removal-guard-bulk.js'}
+          'removal-bulk-panel':'removal-guard-bulk.js','live-checks-hub-panel':'live-checks.js'}
   for slot,tab in pairs:
    self.assertIn(tab,tabs,slot)
    self.assertIn("settingsSlot('"+slot+"')",read('static/js/'+owners[slot]),slot)   # each panel goes to its place when there is one

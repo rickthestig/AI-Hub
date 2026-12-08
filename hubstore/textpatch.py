@@ -183,3 +183,54 @@ def merge3(base,ours,theirs):
  out+=_ending(b[pos:],no,nb)
  out=[l if l!=_line_key(l) or i==len(out)-1 else l+no for i,l in enumerate(out)]   # a line that is no longer last needs its line break
  return ''.join(out),[]
+def merge_regions(base,ours,theirs):
+ """merge3's work, kept in pieces for a person to settle (hub 1.96.0, the clash screen, hubstore/clashes.py): a list of segments in file order,
+ each {'same': text} (taken as is: unchanged, or changed on one side only, or changed the same way on both) or {'clash': [first, last], 'base':
+ text, 'ours': text, 'theirs': text} (both sides changed these base lines, first and last 1-based, last=first-1 for an insertion). join_regions
+ puts the file back together from a text for each clash. Returns None when the text is too repetitive to compare in time. Line endings follow
+ `ours`, as merge3's do."""
+ b=base.splitlines(keepends=True); o=ours.splitlines(keepends=True); t=theirs.splitlines(keepends=True)
+ nb,no,nt=newline(base),newline(ours),newline(theirs)
+ ho,ht=_hunks3(b,o),_hunks3(b,t)
+ if ho is None or ht is None: return None
+ hunks=[(s,e,l,'o') for s,e,l in ho]+[(s,e,l,'t') for s,e,l in ht]
+ parent=list(range(len(hunks)))   # changes that touch a change of the other side are one clash, and so on transitively
+ def root(i):
+  while parent[i]!=i: parent[i]=parent[parent[i]]; i=parent[i]
+  return i
+ for i,x in enumerate(hunks):
+  for j in range(i):
+   y=hunks[j]
+   if x[3]!=y[3] and _touches(x,y): parent[root(i)]=root(j)
+ byroot={}
+ for i,h in enumerate(hunks): byroot.setdefault(root(i),[]).append(h)
+ groups=[]
+ for hs in byroot.values():
+  mine=[h for h in hs if h[3]=='o']; other=[h for h in hs if h[3]=='t']
+  if mine and other and not (len(mine)==1 and len(other)==1 and _same_change(mine[0],other[0])):
+   groups.append((min(h[0] for h in hs),max(h[1] for h in hs),1,mine,other))
+  else:
+   for h in (mine or other): groups.append((h[0],h[1],0,[h],[]))
+ groups.sort(key=lambda g:(g[0],g[1],g[2]))
+ def side(s,e,hs,have):
+  out=[]; pos=s
+  for hs_,he,lines,_ in sorted(hs,key=lambda h:(h[0],h[1])):
+   out+=_ending(b[pos:hs_],no,nb); out+=_ending(lines,no,have); pos=max(pos,he)
+  return out+_ending(b[pos:e],no,nb)
+ segs=[]; same=[]; pos=0
+ for s,e,clash,mine,other in groups:
+  s=max(s,pos)
+  same+=_ending(b[pos:s],no,nb)
+  if not clash:
+   h=mine[0]; same+=_ending(h[2],no,no if h[3]=='o' else nt); pos=max(pos,e); continue
+  if same: segs.append({'same':''.join(same)}); same=[]
+  segs.append({'clash':[s+1,e],'base':''.join(_ending(b[s:e],no,nb)),'ours':''.join(side(s,e,mine,no)),'theirs':''.join(side(s,e,other,nt))})
+  pos=max(pos,e)
+ same+=_ending(b[pos:],no,nb)
+ if same: segs.append({'same':''.join(same)})
+ return segs
+def join_regions(pieces,nl='\n'):
+ """Put a file back together from merge_regions' pieces in order (a 'same' text, or the text picked for each clash). A piece that no longer ends
+ the file gets the line break it lacks (the last line of a side may have none)."""
+ pieces=[p for p in pieces if p]
+ return ''.join(p if i==len(pieces)-1 or p.endswith(('\n','\r')) else p+nl for i,p in enumerate(pieces))

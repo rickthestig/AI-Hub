@@ -341,6 +341,7 @@ def headless_argv(*args, **kwargs): return client_part('switch_handoffs').headle
 def run_headless(*args, **kwargs): return client_part('switch_handoffs').run_headless(HERE, *args, **kwargs)
 def headless_pickup(*args, **kwargs): return client_part('switch_handoffs').headless_pickup(HERE, *args, **kwargs)
 def cmd_sent(*args, **kwargs): return client_part('switch_handoffs').cmd_sent(HERE, *args, **kwargs)
+def tasks_waiting_note(*args, **kwargs): return client_part('switch_handoffs').tasks_waiting_note(HERE, *args, **kwargs)
 def cmd_inbox(*args, **kwargs): return client_part('switch_handoffs').cmd_inbox(HERE, *args, **kwargs)
 def cmd_pickup(*args, **kwargs): return client_part('switch_handoffs').cmd_pickup(HERE, *args, **kwargs)
 # aihubclient/switch_usage.py

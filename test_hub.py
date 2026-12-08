@@ -110,6 +110,11 @@ from hub_tests.memory_check_cases import *  # noqa: F401,F403  (1.80.0: the week
 from hub_tests.glass_cases import *  # noqa: F401,F403  (1.77.0: see-through panels)
 from hub_tests.approvals_widget_cases import *  # noqa: F401,F403  (1.82.0: approvals on the Projects front page)
 from hub_tests.neutral_source_cases import *  # noqa: F401,F403  (1.85.0: a new install names no other installation)
+from hub_tests.widget_cases import *  # noqa: F401,F403  (1.92.0: the widget section and builder)
+from hub_tests.proposals_cases import *  # noqa: F401,F403  (1.93.0: proposed changes wait for review)
+from hub_tests.setup_guide_cases import *  # noqa: F401,F403  (1.94.0: the setup guide a fresh hub offers)
+from hub_tests.live_checks_cases import *  # noqa: F401,F403  (1.95.0: checks before a save goes live)
+from hub_tests.clashes_cases import *  # noqa: F401,F403  (1.96.0: the clash screen)
 from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.

@@ -109,6 +109,27 @@ class PromptHandoffStoreTests(unittest.TestCase):
   d=store.tokens_create('PD-'+self.t)['id']
   with self.assertRaisesRegex(ValueError,'No such'): store.prompt_handoff_get(d,h)
   self.assertEqual([x['id'] for x in store.prompt_handoffs_sent(self.a)][:1],[h]); self.assertEqual(store.prompt_handoffs_sent(self.b),[])
+ def test_another_client_of_the_same_computer_may_take_it_by_hand(self):
+  """1.97.1: a task for one client (say Codex) can be shown and run by hand from another client of that computer (aihub.py task run --id),
+  listed there as nearby, never in its waiting list (only its own client asks about it); another computer still can't see it."""
+  fp='ab'*32; _bind(self.b,fp); sib=store.tokens_create('PSib-'+self.t)['id']; _bind(sib,fp)
+  h=store.prompt_handoff_create(self.a,'run me by hand',self.lb)['id']
+  poll=store.prompt_handoffs_poll(sib)
+  self.assertNotIn(h,[w['id'] for w in poll['waiting']]); self.assertIn(h,[n['id'] for n in poll['nearby']])
+  self.assertNotIn(h,[n['id'] for n in store.prompt_handoffs_poll(self.b)['nearby']])   # its own client has it as waiting, not nearby
+  self.assertIn(h,[w['id'] for w in store.prompt_handoffs_poll(self.b)['waiting']])
+  self.assertEqual(store.prompt_handoff_get(sib,h)['prompt'],'run me by hand')
+  self.assertEqual(store.prompt_handoffs_poll(self.c)['nearby'],[])
+  with self.assertRaisesRegex(ValueError,'No such'): store.prompt_handoff_get(self.c,h)
+  with self.assertRaisesRegex(ValueError,'no longer waiting'): store.prompt_handoff_claim(self.c,h)
+  self.assertEqual(store.prompt_handoff_claim(sib,h)['claimed_by'],sib)
+  self.assertNotIn(h,[n['id'] for n in store.prompt_handoffs_poll(sib)['nearby']])
+  self.assertNotIn(h,[w['id'] for w in store.prompt_handoffs_poll(self.b)['waiting']])
+  store.prompt_handoff_reply(sib,h,'done by hand')
+  self.assertEqual(store.prompt_handoff_get(self.a,h)['reply'],'done by hand')
+  other=store.prompt_handoff_create(self.a,'for the computer itself','pc-'+fp[:12])['id']   # a computer-wide task stays waiting for both
+  self.assertIn(other,[w['id'] for w in store.prompt_handoffs_poll(sib)['waiting']])
+  self.assertNotIn(other,[n['id'] for n in store.prompt_handoffs_poll(sib)['nearby']])
  def test_restricted_keys_get_only_what_is_addressed_to_them(self):
   direct=store.prompt_handoff_create(self.a,'for c',self.c)['id']; anyone=store.prompt_handoff_create(self.a,'for anyone')['id']
   store.device_restrict(self.c)

@@ -13,6 +13,8 @@ Each teamwork subtask adds its keys here:
   the scratchpad, viewers included; editors: only members who can change the project) and people_deploys (approve: work another person's
   save sends to a computer that is not theirs, such as the owner's deploy server, waits for the owner's approval; rule: follows the project's
   deploy setting like the owner's own saves).
+- hub 1.96.0, the clash screen (hubstore/clashes.py): clashes (keep or off: whether a merged save refused on clashing lines is kept for a
+  person to settle side by side) and clash_days (how long a kept clash waits before it expires). The same for both modes.
 Nothing new is a column: meta already exists, so a rollback is safe."""
 import json
 from hubstore.db import connect
@@ -20,18 +22,18 @@ from hubstore.lookups import _teamwork_meta
 
 HUB_MODES=('single','multi')
 LOCK_MINUTES=(5,10,15,30,60,120); LOCK_MAX=(30,60,120,240,480)
-SCRATCH_DAYS=(1,3,7,14,30); INTENT_MINUTES=(15,30,60,120,240,480)
+SCRATCH_DAYS=(1,3,7,14,30); CLASH_DAYS=(3,7,14,30); INTENT_MINUTES=(15,30,60,120,240,480)
 TEAMWORK_CHOICES=dict(merge_saves=('allow','never'),locks=('off','warn','enforce'),lock_minutes=LOCK_MINUTES,lock_max=LOCK_MAX,release_on_stop=('on','off'),
  scratchpad=('on','off'),scratch_days=SCRATCH_DAYS,intent_minutes=INTENT_MINUTES,intent_saves=('warn','off'),
  require_lock=('off','on'),lock_break_by=('owner','maintainers'),require_session=('on','off'),scratch_read=('members','editors'),
- people_deploys=('approve','rule'),approvals_by=('owner','maintainers'))
+ people_deploys=('approve','rule'),approvals_by=('owner','maintainers'),clashes=('keep','off'),clash_days=CLASH_DAYS)
 # Multi-user mode's extra controls (subtask 4). A one-person hub neither shows nor applies them, and refuses to save them.
 MULTI_ONLY=('require_lock','lock_break_by','require_session','scratch_read','people_deploys','approvals_by')
 # hubstore/holders.py reads require_session and hubstore/tasks.py people_deploys from the saved values directly, with these same defaults.
 # approvals_by (1.44.0): who decides the approvals inbox besides the owner (hubstore/approvals.py, people signed in with team sign-in).
 _MULTI_DEFAULTS=dict(require_lock='off',lock_break_by='owner',require_session='on',scratch_read='members',people_deploys='approve',approvals_by='owner')
 _LOCK_DEFAULTS=dict(lock_minutes=15,lock_max=120,release_on_stop='on')
-_SCRATCH_DEFAULTS=dict(scratchpad='on',scratch_days=7,intent_minutes=60,intent_saves='warn')   # the same for both modes (docs/design-teamwork.md, Settings at a glance)
+_SCRATCH_DEFAULTS=dict(scratchpad='on',scratch_days=7,intent_minutes=60,intent_saves='warn',clashes='keep',clash_days=14)   # the same for both modes (docs/design-teamwork.md, Settings at a glance)
 TEAMWORK_DEFAULTS=dict(single=dict(merge_saves='allow',locks='warn',**_LOCK_DEFAULTS,**_SCRATCH_DEFAULTS),multi=dict(merge_saves='allow',locks='enforce',**_LOCK_DEFAULTS,**_SCRATCH_DEFAULTS,**_MULTI_DEFAULTS))
 def _choice(key,value):
  """Whether value is one of key's choices: a bool is never a number of minutes."""
@@ -58,7 +60,9 @@ def teamwork_settings():
  (saving a file needs your own lock on it); lock_break_by owner (default: only the portal breaks locks) or maintainers (project maintainers may
  call lock_break too); require_session on (default: a save or lock from another person's key is the same holder as an agent's lock or intent
  only when the sessions match) or off; scratch_read members (default: viewers read the scratchpad too) or editors; people_deploys approve
- (default: what another person's save sends to someone else's computer waits for the owner's approval) or rule (the project's deploy setting)."""
+ (default: what another person's save sends to someone else's computer waits for the owner's approval) or rule (the project's deploy setting).
+ clashes (1.96.0): keep (default: a save with merge=true refused because both sides changed the same lines is kept, and waits in Approvals for a
+ person to pick what to keep on the clash screen) or off (refused and forgotten, as before); clash_days: how long a kept clash waits."""
  with connect() as c:
   saved=_teamwork_saved(c); mode=hub_mode(c)
   return dict(mode=mode,modes=list(HUB_MODES),settings=_teamwork_values(c),choices={k:list(v) for k,v in TEAMWORK_CHOICES.items() if mode=='multi' or k not in MULTI_ONLY},

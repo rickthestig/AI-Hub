@@ -10,7 +10,7 @@
 const APPROVALS_WIDGET_FRONT=4,APPROVALS_WIDGET_EVERY=30000;   // rows on the front page; how often it looks again while Projects shows
 const APPROVALS_WIDGET_KINDS={deploy:['deploy','deploys'],removal:['removal','removals'],signin:['computer asking to sign in','computers asking to sign in'],
   update:['hub update','hub updates'],skill:['skill version','skill versions'],memory:['memory change','memory changes'],git:['pull request','pull requests'],
-  push:['Git push','Git pushes'],tracker:['issue','issues']};
+  push:['Git push','Git pushes'],tracker:['issue','issues'],change:['proposed change','proposed changes'],clash:['clash to settle','clashes to settle']};
 let approvalsWidgetBox=null,approvalsWidgetBusy=false,approvalsWidgetAllowed=null,approvalsWidgetShown=false;
 function approvalsWidgetKind(item){const k=item.kind==='git'&&item.offer===true?'push':item.kind;return [k,APPROVALS_WIDGET_KINDS[k]||[String(k),String(k)]]}
 // What waits, by kind, oldest kind first: "1 deploy, 2 removals".
@@ -30,7 +30,8 @@ function approvalsWidgetPanel(){
   head.append(title,all);
   const list=el('div',undefined,'approvals-widget-list');list.id='approvals-widget-list';list.setAttribute('role','list');
   box.append(head,list);
-  const now=$('now-front');(now&&now.parentNode===anchor.parentNode.parentNode?now:anchor.parentNode).before(box);   // above Agents now: what needs you first
+  const now=$('now-front');
+  if(!(window.AIHubWidgets&&AIHubWidgets.place('approvals',box)))(now&&now.parentNode===anchor.parentNode.parentNode?now:anchor.parentNode).before(box);   // above Agents now: what needs you first; 1.92.0: in the widget section (static/js/widgets.js)
   return approvalsWidgetBox=box;
 }
 // One waiting item: its name opens it in Settings, Approvals; its buttons are Settings, Approvals' own.
@@ -61,6 +62,7 @@ function approvalsWidgetPaint(inbox){
 }
 async function approvalsWidgetLoad(){
   if(approvalsWidgetBusy||document.hidden||currentView!=='projects'||typeof approvalsRow!=='function')return;
+  if(window.AIHubWidgets&&AIHubWidgets.off('approvals'))return;   // 1.92.0: taken off Projects: no reads until it is put back
   approvalsWidgetBusy=true;
   try{
     const w=typeof portalWho==='function'?await portalWho():null;

@@ -18,6 +18,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.holders import _key_label
 from hubstore.lookups import _admin, project
+from hubstore.save_hooks import APPROVED
 from hubstore.notify_events import alert_removal_asked
 from hubstore.policy import Forbidden
 from hubstore.teamwork import hub_mode as _hub_mode
@@ -45,6 +46,7 @@ def removal_gate(project_id,auth,what,dry_run=False):
  """Stop a removal on a project that needs the owner's yes, unless the caller is the owner or a window is open. `what` says what the caller
  tried ('' means it removes nothing, and the call passes). Called by checkpoint, patch_files and restore_revision before their save begins."""
  if not what or _admin(auth) or not isinstance(project_id,str): return
+ if APPROVED.get()==project_id: return   # 1.93.0: a proposed change someone approved, removals shown (hubstore/proposals.py)
  from hubstore.approvals import person_waits, removal_pass   # here, not at the top: approvals comes later (store.py MODULES)
  with connect() as c:
   state=_rg_state(c,project_id)

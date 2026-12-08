@@ -9,7 +9,7 @@ from hubstore.formats import clean_path
 from hubstore.lookups import project
 from hubstore.removal_guard import removal_gate, removal_what_patch
 from hubstore.holders import holder as _holder
-from hubstore.save_hooks import answer_details
+from hubstore.save_hooks import Refused, answer_details, kept_clash
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.revisions import _check_manifest, _commit, _conflict, _duplicate, _merge_base, _merge_info, _merge_refused, _merged
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES
@@ -119,18 +119,39 @@ def patch_files(project_id: str,base_revision: int,summary: str,edits: list[dict
  if any(not isinstance(v,str) or len(v)>200000 for v in metadata.values()): raise ValueError('Invalid checkpoint text')
  removal_gate(project_id,auth,removal_what_patch(edits),dry_run)   # removals may need the owner's yes (hubstore/removal_guard.py)
  noted=secret_gate('saves',auth,dict(summary=summary,prompt=prompt,next_steps=next_steps),project_id) if auth else {}   # its notes; the files are checked in _commit
+ try: return _patch_files(project_id,base_revision,edits,metadata,noted,dry_run,merge,session,auth)
+ except Refused as e: raise kept_clash(e) from None   # a merged save refused on clashing lines may be kept for a person to settle (1.96.0)
+def _clash_payload(c,base,edits,ctx):
+ """What a merged save that clashed meant to save, for hubstore/clashes.py: each file it touched as these edits leave it on top of its own base
+ revision (bytes, or None when deleted), with the base's hash. None when the edits do not apply to their own base either, or a file is stored
+ in parts: then there is nothing a person could settle."""
+ try:
+  manifest,texts,done,_,_=_apply(c,base,edits)
+  files={}
+  for path in done:
+   if path in texts: files[path]=texts[path].encode('utf-8')
+   elif path not in manifest: files[path]=None
+   else:
+    row=c.execute('SELECT data FROM blobs WHERE hash=?',(manifest[path],)).fetchone()
+    if not row: return None
+    files[path]=bytes(row[0])
+  return dict(ctx,files=files,base={path:base.get(path) for path in files})
+ except (ValueError,PatchError): return None
+def _patch_files(project_id,base_revision,edits,metadata,noted,dry_run,merge,session,auth):
  with connect() as c:
   unlimited=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
   if not dry_run: c.execute('BEGIN IMMEDIATE')
   p=project(c,project_id); who=_holder(auth,session,c=c)
-  dup=None if dry_run else _duplicate(c,project_id,event_id)
+  dup=None if dry_run else _duplicate(c,project_id,metadata['event_id'])
   if dup: return dup
   base,current,others=_merge_base(c,p,base_revision,merge,'read the files again at that revision and redo the edits')
   manifest,texts,done,conflicts,merged=_apply(c,current,edits,base,others)
   info=_merge_info(p,base_revision,others,{e.get('path') for e in edits},merged)
   if conflicts:
    if dry_run: return {'dry_run':True,'would_merge':False,'conflicts':conflicts,'changed':done,**info}
-   raise _merge_refused(p['revision'],base_revision,conflicts)
+   err=_merge_refused(p['revision'],base_revision,conflicts)
+   err.keep=_clash_payload(c,base,edits,dict(project=project_id,base_rev=base_revision,against_rev=p['revision'],auth=auth,session=session,metadata=metadata,source='save'))
+   raise err
   data={path:text.encode('utf-8') for path,text in texts.items()}
   uploaded={path:h for path,h in manifest.items() if path in done and path not in data and done[path].startswith('replaced')}
   sizes=_sizes(c,uploaded.values())

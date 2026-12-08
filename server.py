@@ -18,21 +18,21 @@ from starlette.staticfiles import StaticFiles
 from hubstore import ha   # 1.67.0: with a standby (AI_FAILOVER=1, docs/postgres-and-standby.md) wait here, before the database is touched
 ha.start()                # or the port is open, until this instance is the active hub; without one this returns at once
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_guide, setup_web, sso_web, tracker_web
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
 from hubweb.archive import project_zip
 from hubweb.bodies import BodyTooLarge, budget_from_env, busy_bodies, read_body, too_large
 from hubweb.clients import _latest, _noticed, _version, client_version  # noqa: F401  (_version: used by the tests)
 __all__=['app','OPS','VERSION','WEB_TOKEN','MAX_BODY','client_version','_version']  # what other code and the tests use
-from hubweb.maintenance import _alert_send, _audit, _board, _deps, _git, _integrations, _maintenance, _routines, _trackers
+from hubweb.maintenance import _alert_send, _audit, _board, _deps, _git, _integrations, _live_checks, _maintenance, _routines, _trackers
 from hubweb.operations import ADMIN, DEVICE, OPS, UNAUDITED
 from hubweb.sso_ops import PERSON, PERSON_STEPUP
 from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.90.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.97.1'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -56,7 +56,7 @@ def _rpc_args(op,args,device):
  """The arguments a call really runs with: the hub, not the caller, names the acting device and the writer."""
  if op in DEVICE or op in PERSON or op in ('blob_parts','project_activity_summary'): args=dict(args,device_id=device)   # PERSON: a person's own page (team sign-in, hubweb/sso_ops.py); blob_parts/project_activity_summary: scoped to caller's key
  if op=='task_create': args=dict(args,created_by=device or 'web')
- if op in ('checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break','search_files','search_context','tasks_list','handoffs_list','git_propose','git_link_status'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author, or scoped reader) is the authenticated key, whatever the caller sent
+ if op in ('checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break','search_files','search_context','tasks_list','handoffs_list','git_propose','git_link_status','propose_change','proposals_mine','proposal_withdraw','clashes_mine','clash_withdraw'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author, or scoped reader) is the authenticated key, whatever the caller sent
  if op in ('memory_save','memory_delete'): args=dict(args,author=device or 'web')   # 1.52.0: a delete too, for the memory review rule
  if op in ('project_state_configure','project_notes_merge'): args=dict(args,by=device or 'web')
  return args
@@ -363,6 +363,7 @@ async def lifespan(app):
  for stale in store.DATA.glob('upload-*'):  # spooled uploads orphaned by a crash or restart
   with contextlib.suppress(OSError): stale.unlink()
  for line in await run_in_threadpool(first_run.on_start): print(line,flush=True)   # first-run setup notice, or a sign-in that must now be required
+ with contextlib.suppress(Exception): await run_in_threadpool(setup_guide.start)   # 1.94.0: a fresh hub offers the setup guide, one already in use does not (hubweb/setup_guide.py)
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_maintenance,args=(stop,),daemon=True,name='aihub-maintenance').start()
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_routines,args=(stop,),daemon=True,name='aihub-routines').start()   # the owner's scheduled routines
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_audit,args=(stop,),daemon=True,name='aihub-audit').start()   # audit trail: forwarding, retention (hubweb/audit_web.py)
@@ -371,6 +372,7 @@ async def lifespan(app):
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_board,args=(stop,),daemon=True,name='aihub-board').start()   # 1.61.0: the agent board
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_trackers,args=(stop,),daemon=True,name='aihub-trackers').start()   # 1.66.0: the issue tracker links
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_deps,args=(stop,),daemon=True,name='aihub-deps').start()   # 1.90.0: the dependency trackers
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_live_checks,args=(stop,),daemon=True,name='aihub-live-checks').start()   # 1.95.0: checks before a save goes live
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()

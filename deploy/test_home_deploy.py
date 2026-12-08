@@ -1,4 +1,5 @@
 """Deployment failure-path tests; no Docker or production access."""
+import errno
 import hashlib
 from contextlib import closing
 import importlib.util
@@ -20,6 +21,7 @@ class DeploymentTests(unittest.TestCase):
         self.root=Path(self.tmp.name); self.d=m.Deployment(self.root)
         self.d.live.mkdir(); self.d.source.mkdir(); (self.d.source/'.aihub').mkdir()
         self.d.database=self.root/'production.sqlite3'
+        self.d.space_margin=0
         with closing(sqlite3.connect(self.d.database)) as c, c: c.execute('CREATE TABLE projects(id TEXT)'); c.execute("INSERT INTO projects VALUES('original')")
         self.files={'server.py':'old source','store.py':'store','Dockerfile':'FROM scratch','compose.yaml':'services: {}','test_hub.py':'tests'}
         for name,text in self.files.items(): (self.d.live/name).write_text(text); (self.d.source/name).write_text(text)
@@ -99,6 +101,70 @@ class DeploymentTests(unittest.TestCase):
         snap,state=self.candidate()
         with patch.object(m,'command',return_value='previous'), patch.object(self.d,'recreate',side_effect=RuntimeError('unhealthy')):
             with self.assertRaisesRegex(RuntimeError,'ROLLBACK FAILED'): self.d.promote(snap,state,'candidate')
+
+    def test_rollback_works_when_backups_are_on_another_drive(self):
+        # The backups folder may be a link to another drive, where a rename fails with EXDEV: the rollback must copy instead.
+        snap,state=self.candidate()
+        def rename(*args,**kwargs): raise OSError(errno.EXDEV,'Invalid cross-device link')
+        with patch.object(m,'command',return_value='sha256:previous'),patch.object(self.d,'recreate',side_effect=[RuntimeError('candidate unhealthy'),None]), \
+             patch.object(os,'rename',side_effect=rename),patch.object(Path,'rename',side_effect=rename):
+            with self.assertRaisesRegex(RuntimeError,'previous source/image restored and healthy'): self.d.promote(snap,state,'sha256:candidate')
+        self.assertEqual((self.d.live/'server.py').read_text(),'old source')
+        self.assertFalse((self.d.live/'new.py').exists())
+        failed=next((self.root/'ai-hub-deploy-backups').iterdir())/'failed-source'
+        self.assertEqual((failed/'server.py').read_text(),'new source')
+
+    def test_backups_follow_a_link_to_another_folder(self):
+        elsewhere=self.root/'big-drive'; elsewhere.mkdir(); (self.root/'ai-hub-deploy-backups').symlink_to(elsewhere)
+        snap,state=self.candidate()
+        with patch.object(m,'command',return_value='sha256:previous'), patch.object(self.d,'recreate'): self.d.promote(snap,state,'sha256:candidate')
+        self.assertEqual(len(list(elsewhere.iterdir())),1)
+        self.assertTrue((self.root/'ai-hub-deploy-backups').is_symlink())
+
+    def test_success_keeps_only_the_newest_backups(self):
+        folder=self.root/'ai-hub-deploy-backups'; folder.mkdir()
+        old=[f'202601{day:02d}-000000-r{day}-abcdef' for day in range(1,m.KEEP_BACKUPS+6)]
+        for name in old: (folder/name).mkdir()
+        (folder/'notes-by-hand').mkdir(); (folder/'20260101-000000-r1').mkdir(); (folder/'readme.txt').write_text('keep')
+        (self.root/'target').mkdir(); (folder/'20260101-000001-r1-abcdef').symlink_to(self.root/'target')
+        snap,state=self.candidate()
+        with patch.object(m,'command',return_value='sha256:previous'), patch.object(self.d,'recreate'): self.d.promote(snap,state,'sha256:candidate')
+        current=Path(json.loads(self.d.record.read_text())['backup'])
+        kept=sorted(e.name for e in folder.iterdir() if m.BACKUP_NAME.fullmatch(e.name) and not e.is_symlink())
+        self.assertEqual(kept,old[-(m.KEEP_BACKUPS-1):]+[current.name])
+        self.assertTrue((current/'hub.sqlite3').exists())
+        for name in ('notes-by-hand','20260101-000000-r1','readme.txt','20260101-000001-r1-abcdef'): self.assertTrue((folder/name).exists(),name)
+        self.assertTrue((self.root/'target').is_dir())
+
+    def test_failed_deploy_prunes_nothing(self):
+        folder=self.root/'ai-hub-deploy-backups'; folder.mkdir()
+        for day in range(1,m.KEEP_BACKUPS+6): (folder/f'202601{day:02d}-000000-r{day}-abcdef').mkdir()
+        snap,state=self.candidate()
+        with patch.object(m,'command',return_value='sha256:previous'),patch.object(self.d,'recreate',side_effect=[RuntimeError('candidate unhealthy'),None]):
+            with self.assertRaises(RuntimeError): self.d.promote(snap,state,'sha256:candidate')
+        self.assertEqual(len(list(folder.iterdir())),m.KEEP_BACKUPS+6)
+
+    def test_a_pruning_fault_does_not_fail_a_live_deploy(self):
+        snap,state=self.candidate()
+        with patch.object(m,'command',return_value='sha256:previous'), patch.object(self.d,'recreate'), patch.object(m.shutil,'rmtree',side_effect=OSError('busy')):
+            folder=self.root/'ai-hub-deploy-backups'; folder.mkdir()
+            for day in range(1,m.KEEP_BACKUPS+3): (folder/f'202601{day:02d}-000000-r{day}-abcdef').mkdir()
+            self.d.promote(snap,state,'sha256:candidate')
+        self.assertEqual(json.loads(self.d.record.read_text())['revision'],2)
+
+    def test_not_enough_space_refuses_before_any_work(self):
+        free=lambda path: type('usage',(),{'free':10})()
+        with patch.object(m.shutil,'disk_usage',side_effect=free), patch.object(self.d,'snapshot') as snapshot:
+            with self.assertRaisesRegex(RuntimeError,'Not enough free disk space'): self.d.deploy()
+            snapshot.assert_not_called()
+
+    def test_space_is_counted_per_drive(self):
+        # The root needs two database copies and the backups folder one; on the same drive they add up.
+        size=self.d.database.stat().st_size
+        (self.root/'ai-hub-deploy-backups').mkdir()
+        with patch.object(m.shutil,'disk_usage',return_value=type('usage',(),{'free':3*size})()): self.d.check_space()
+        with patch.object(m.shutil,'disk_usage',return_value=type('usage',(),{'free':3*size-1})()):
+            with self.assertRaisesRegex(RuntimeError,'Not enough free disk space'): self.d.check_space()
 
     def test_staging_smoke_failure_cleans_isolated_resources(self):
         with closing(sqlite3.connect(self.d.database)) as db, db:

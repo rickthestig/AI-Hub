@@ -841,15 +841,17 @@ def _gl_gate(c,project_id):
  r=c.execute('SELECT settings FROM git_links WHERE project=?',(project_id,)).fetchone()
  return bool(r) and bool(_gl_settings(c,r)['ci_gate'])
 def _gl_gated(c,task_id,project_id,owner_hold,was_held,gate):
- """tasks._queue: remember the waiting sync, and whether the owner's yes is needed too (then passing checks do not send it on their own)."""
- if not gate: return
+ """tasks._queue: remember the waiting sync, and whether the owner's yes is needed too (then passing checks do not send it on their own).
+ 1.95.0: only when this link's own gate holds it (another gate may), and a task held before by another gate is not the owner's hold."""
+ if not gate or not _gl_gate(c,project_id): return
  r=c.execute('SELECT owner FROM git_ci_holds WHERE task=?',(task_id,)).fetchone()
- if r is None: c.execute('INSERT INTO git_ci_holds(task,project,owner,since) VALUES(?,?,?,?)',(task_id,project_id,int(bool(owner_hold or was_held)),time.time()))
+ if r is None: c.execute('INSERT INTO git_ci_holds(task,project,owner,since) VALUES(?,?,?,?)',(task_id,project_id,int(bool(owner_hold or (was_held and not _tasks.gate_others(c,task_id,'git')))),time.time()))
  elif owner_hold and not r['owner']: c.execute('UPDATE git_ci_holds SET owner=1 WHERE task=?',(task_id,))
 _tasks.GATES.append(_gl_gate); _tasks.GATED.append(_gl_gated)
+_tasks.GATE_HOLDS['git']=lambda c,task_id:bool(c.execute('SELECT 1 FROM git_ci_holds WHERE task=?',(task_id,)).fetchone())
 def _gl_release(c,task_id):
- c.execute("UPDATE tasks SET status='pending',created=? WHERE id=? AND status='held'",(time.time(),task_id))
  c.execute('DELETE FROM git_ci_holds WHERE task=?',(task_id,))
+ _tasks.gate_release(c,task_id,'git')   # 1.95.0: it goes once no other gate (the checks before going live) holds it
 def _gl_ci_row(c,project_id,sha): return c.execute('SELECT * FROM git_ci WHERE project=? AND sha=?',(project_id,sha)).fetchone()
 def _gl_checks(project_id,now=None,remote=None):
  """The CI gate's look at one project: a sync waiting only for checks goes once they pass, or (no_ci allow) when none were reported within
@@ -1049,14 +1051,20 @@ def _gl_approved(c,row):
  replaced at the next tick, and the newer revision is offered once it passes)."""
  o=c.execute("SELECT * FROM git_push_offers WHERE project=? AND state='approved' ORDER BY revision DESC LIMIT 1",(row['project'],)).fetchone()
  return o if o and not _gl_own_after(c,row['project'],o['revision']) else None
+PASSED_GATES=[]   # function(c,project_id,rev) -> when that revision passed them (0 with none), None while it has not (1.95.0: hubstore/live_checks.py)
 def _gl_passed(c,project_id,rev):
  """When this revision passed: went live on every home computer of the project (their after-pull steps, such as tests and a deploy,
- succeeded), or was saved, for a project no computer deploys. None while it has not."""
+ succeeded), or was saved, for a project no computer deploys. None while it has not. 1.95.0: and passed the project's checks before going
+ live, if it has any."""
+ at=0.0
+ for gate in PASSED_GATES:
+  got=gate(c,project_id,rev)
+  if got is None: return None
+  at=max(at,got)
  homes=[r[0] for r in c.execute('SELECT device FROM homes WHERE project=?',(project_id,))]
  if not homes:
   r=c.execute('SELECT created FROM checkpoints WHERE project=? AND revision=?',(project_id,rev)).fetchone()
-  return r[0] if r else None
- at=0.0
+  return max(at,r[0]) if r else None
  for d in homes:
   h=c.execute('SELECT live,live_at FROM deploy_heads WHERE project=? AND target=?',(project_id,d)).fetchone()
   if not h or (h['live'] or 0)<rev: return None

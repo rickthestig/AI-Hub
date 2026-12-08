@@ -103,6 +103,7 @@ def handle_task(hub,task,conf):
  if task['kind']=='update': return hub.update_task(task,conf)
  if task['kind']=='usage_backfill': return hub.usage_backfill_task(task,conf)
  if task['kind']=='fresh': return hub.conversation_fresh_task(task,conf)   # portal: Start fresh (aihub-1.31.0, aihubclient/conversations.py)
+ if task['kind']=='check': return check_task(hub,task,conf)   # a check before a revision goes live (aihub-1.37.0, hub 1.95.0)
  entry=conf['projects'].get(task['project'])
  if not entry: return 'skipped','This device has no local folder for the project (agent.json)'
  root=hub.project_root(entry)
@@ -123,6 +124,25 @@ def handle_task(hub,task,conf):
   ok,output=hub.run_commands(commands,root)
   return ('done' if ok else 'failed'),output
  return 'skipped','Unknown task kind '+str(task['kind'])
+def check_task(hub,task,conf):
+ """A check the hub asks for before a revision goes live (client aihub-1.37.0, hub 1.95.0): the commands this computer itself listed under that
+ name for the project ("checks" in agent.json, `aihub.py checks add`), run on that revision downloaded to a temporary folder, which is removed
+ afterwards. The project's own folder here is never touched. The hub sends the check's name, never a command."""
+ import tempfile
+ entry=conf['projects'].get(task['project'])
+ commands=((entry or {}).get('checks') or {}).get(task['name'])
+ if commands is None: return 'skipped',f"No check named '{task['name']}' for this project on this computer (in the project folder here: aihub.py checks add {task['name']} \"COMMAND\")"
+ work=Path(tempfile.mkdtemp(prefix='aihub-check-')).resolve()
+ try:
+  remote=hub.api('get_project',project_id=task['project'],revision=task['revision'],history=False)
+  caps={'blob':True}
+  for name,h in sorted(remote['manifest'].items()):
+   if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
+   dest=hub.local_path(work,name); dest.parent.mkdir(parents=True,exist_ok=True)
+   hub.fetch_file(task['project'],name,h,remote['revision'],dest,caps)
+  ok,output=hub.run_commands(commands,work)
+  return ('done' if ok else 'failed'),f"Checked revision {remote['revision']} ({len(remote['manifest'])} files) in a temporary folder\n"+output
+ finally: shutil.rmtree(work,ignore_errors=True)
 def receiver_options(hub):
  options=hub.agent_config().get('handoffs') or {}
  if not isinstance(options,dict) or options.get('mode','notify') not in ('notify','auto','off'): raise RuntimeError('agent.json handoffs.mode must be notify, auto or off')
@@ -231,7 +251,7 @@ def receiver_message(hub,text,question=False,still_waiting=None,wait=None,check=
   how=answered(exited(p))
   if how!='done': down(p,how); return None
   return p.returncode==0  # anything else is a no
- hub.log('No way to ask on this desktop (notify-send with actions, zenity or kdialog). Run: modelswitch.py pickup')
+ hub.log('No way to ask on this desktop (notify-send with actions, zenity or kdialog). Run: modelswitch.py pickup (a project) or aihub.py task list (a task)')
  return None
 def handoff_report(hub,handoff_id,state,detail=''):
  """Tell the sender what happened here (shown, declined, opened, failed). Never allowed to break the receiver: an older hub has no such operation."""

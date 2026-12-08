@@ -78,8 +78,10 @@ def _home(c,project_id,device,rev):
  if failed and state!='failed': out['note']='The last attempt failed; a newer one is queued or running.'
  out['state']=state
  return out
-HELD_NOTES=[]   # function(c,held task) returning facts about why it waits (hubstore/git_link.py: `checks`, the CI gate)
+HELD_NOTES=[]   # function(c,held task) returning facts about why it waits (hubstore/git_link.py: `checks`, the CI gate; live_checks.py: `live_checks`)
+STATUS_EXTRAS=[]   # function(c,project_id,revision) returning facts to add to deploy_status's answer (1.95.0, hubstore/live_checks.py)
 MESSAGES=dict(
+ live_checks="Waiting for the checks before going live: this project's checks run on each new revision, and what a save sends to its home computers waits until they pass (`live_checks` says how each stands). A check that fails keeps it waiting: fix it and save again, or the owner sends it anyway from the portal (Settings, Approvals).",
  checks="Waiting for the Git checks: the project's Git link holds what a save sends to its home computers until the checks on its commit pass (`checks` on each home says how they stand). The owner can send it anyway from the portal (Settings, Approvals).",
  live='Revision {rev} is live: every home device applied it (or a newer revision) and its after-pull commands succeeded.',
  deploying='A home device is applying it now. Ask again in a minute (wait_seconds waits for you); deploy_log shows the output so far once it finishes.',
@@ -100,11 +102,17 @@ def deploy_status(project_id: str,revision: int | None=None):
   if isinstance(rev,bool) or not isinstance(rev,int) or not 0<rev<=p['revision']: raise ValueError(f"revision must be 1 to {p['revision']}")
   homes=[r[0] for r in c.execute('SELECT device FROM homes WHERE project=? ORDER BY device',(project_id,))]
   rows=[_home(c,project_id,d,rev) for d in homes]
+  extra={}
+  for fn in STATUS_EXTRAS:
+   try: extra.update(fn(c,project_id,rev) or {})
+   except Exception: pass   # an extra that fails leaves the answer as it was
  states=[r['state'] for r in rows]
  state='no_home' if not rows else 'live' if all(s=='live' for s in states) else next(s for s in ('failed','deploying','waiting','approval','declined','unknown') if s in states)
  message=MESSAGES[state].format(rev=rev)
- if state=='approval' and all((r.get('checks') or {}).get('ci_only') for r in rows if r['state']=='approval'): message=MESSAGES['checks']
- return dict(project=project_id,revision=rev,latest=p['revision'],state=state,message=message,homes=rows)
+ waiting=[r for r in rows if r['state']=='approval']
+ if state=='approval' and all((r.get('checks') or r.get('live_checks')) and all((r.get(k) or {}).get('ci_only',True) for k in ('checks','live_checks')) for r in waiting):
+  message=MESSAGES['live_checks' if any(r.get('live_checks') for r in waiting) else 'checks']   # held only by a gate that lets it go on its own
+ return dict(project=project_id,revision=rev,latest=p['revision'],state=state,message=message,homes=rows,**extra)
 def deploy_log(task_id: str,offset: int | None=None,limit: int=20000,find: str=''):
  """The whole output of a device task (a deploy, a sync, a run action), with secrets stripped: deploy_status names the task. By default the last
  `limit` characters (up to 200000); pass offset to read from that character on (next_offset continues). `find` instead lists the lines that

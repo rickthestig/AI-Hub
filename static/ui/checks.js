@@ -116,10 +116,10 @@ function startChecks() {
   right.append(chartBox);
   head.append(left, right);
   box.append(head);
-  grid.after(box);
+  if (!(window.AIHubWidgets && window.AIHubWidgets.place('checks', box))) grid.after(box);   // 1.92.0: in the widget section (static/js/widgets.js)
   onApi((op, _a, r) => {
     if (op === 'usage_list' && Array.isArray(r)) usage = r;
-    if (op === 'hub_status' && r && document.body.dataset.view === 'status') { status = r; load().catch(e => console.warn('[ui] checks', e)); }
+    if (op === 'hub_status' && r && document.body.dataset.view === 'status') { status = r; if (!(window.AIHubWidgets && window.AIHubWidgets.off('checks'))) load().catch(e => console.warn('[ui] checks', e)); }
   });
 }
 window.AIHubUI.startChecks = startChecks;

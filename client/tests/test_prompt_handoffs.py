@@ -299,6 +299,32 @@ class CommandTests(Base):
             aihub.main()
         self.assertEqual(api.ops('prompt_handoff_withdraw'), [{'handoff_id': 'p3'}])
 
+    def test_list_shows_tasks_for_another_app_on_this_computer(self):
+        """aihub-1.37.1 with hub 1.97.1: a task addressed to another client here (say Codex) is listed with how to run it by hand."""
+        self.hub({'prompt_handoffs_sent': [], 'prompt_handoffs_poll': {'waiting': [], 'nearby': [{**TASK, 'id': 'p7', 'to_label': 'Codex'}], 'replies': [], 'now': 1}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tasks.main(aihub.HERE, ['list'])
+        self.assertIn('another app on this computer', out.getvalue()); self.assertIn('p7', out.getvalue())
+        self.assertIn('task run --id', out.getvalue())
+
+    def test_pickup_points_at_waiting_tasks_when_no_project_waits(self):
+        """modelswitch.py pickup takes projects only; with none waiting it lists the tasks waiting here instead of saying nothing is there."""
+        from aihubclient import switch_handoffs
+        answers = {'handoffs_pending': [], 'prompt_handoffs_poll': {'waiting': [{**TASK, 'id': 'p8'}], 'nearby': [], 'replies': [], 'now': 1}}
+        ms = types.SimpleNamespace(hub=lambda op, **a: answers[op], load_config=lambda: {}, registry=lambda conf: {})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            switch_handoffs.cmd_pickup(ms, types.SimpleNamespace(id=None))
+            switch_handoffs.cmd_inbox(ms, types.SimpleNamespace())
+        self.assertEqual(out.getvalue().count('aihub.py task run --id ID'), 2); self.assertIn('p8', out.getvalue())
+        answers['prompt_handoffs_poll'] = RuntimeError('Unknown operation')   # an older hub: just the old line
+        ms.hub = lambda op, **a: (_ for _ in ()).throw(answers[op]) if isinstance(answers[op], Exception) else answers[op]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            switch_handoffs.cmd_pickup(ms, types.SimpleNamespace(id=None))
+        self.assertEqual(out.getvalue().strip(), 'No handoffs are waiting for this computer.')
+
 
 if __name__ == '__main__':
     unittest.main()

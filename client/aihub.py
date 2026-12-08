@@ -66,7 +66,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.36.0'
+CLIENT='aihub-1.37.1'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -674,6 +674,8 @@ def project_root(*args,**kwargs): return client_part('receiver').project_root(HE
 def update_task(*args,**kwargs): return client_part('receiver').update_task(HERE,*args,**kwargs)
 def usage_backfill_task(*args,**kwargs): return client_part('receiver').usage_backfill_task(HERE,*args,**kwargs)
 def handle_task(*args,**kwargs): return client_part('receiver').handle_task(HERE,*args,**kwargs)
+def check_task(*args,**kwargs): return client_part('receiver').check_task(HERE,*args,**kwargs)
+def checks_set(*args,**kwargs): return client_part('projects').checks_set(HERE,*args,**kwargs)
 def receiver_options(*args,**kwargs): return client_part('receiver').receiver_options(HERE,*args,**kwargs)
 def receiver_gui_env(*args,**kwargs): return client_part('receiver').receiver_gui_env(HERE,*args,**kwargs)
 def receiver_message(*args,**kwargs): return client_part('receiver').receiver_message(HERE,*args,**kwargs)
@@ -720,6 +722,8 @@ def build_parser():
  ap.add_argument('--background',action='store_true')
  rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true'); rp.add_argument('--headless',action='store_true')
  lp=sub.add_parser('link'); lp.add_argument('--after-pull',action='append',default=[],metavar='CMD'); lp.add_argument('--action',action='append',default=[],metavar='NAME=CMD')
+ ck=sub.add_parser('checks',help='in a project folder: the checks this computer runs before a revision goes live: list, add NAME "COMMAND", remove NAME')
+ ck.add_argument('action',choices=['list','add','remove']); ck.add_argument('name',nargs='?',default=''); ck.add_argument('commands',nargs='*',metavar='COMMAND')
  hl=sub.add_parser('headless',help='in a project folder: handoffs for this project run unattended on this computer (no question; the agent does the task, saves and reports)'); hl.add_argument('state',choices=['on','off'])
  pushp=sub.add_parser('push'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed'); pushp.add_argument('--no-merge',action='store_true',help='fail when the hub has newer work instead of merging it in')
  sub.add_parser('sync',help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
@@ -816,7 +820,7 @@ def main():
   try: enroll(args.agent)  # first contact binds the key to this computer's signature and lists the client under it
   except RuntimeError as e: print('Not enrolled yet (no connection?):',e,'- run `aihub.py enroll` later')
   return
- if args.cmd in ('list','init','pull','push','sync','status','link'): enroll_prompt()
+ if args.cmd in ('list','init','pull','push','sync','status','link','checks'): enroll_prompt()
  if args.cmd=='list': print(json.dumps(api('list_projects'),indent=2)); return
  if args.cmd=='hook': hook(args.client,json.loads(args.payload or sys.stdin.read())); return
  if args.cmd=='init':
@@ -831,6 +835,7 @@ def main():
  if args.cmd=='sync': sync(root)
  if args.cmd=='link': link(root,args.after_pull,args.action)
  if args.cmd=='headless': headless_set(root,args.state=='on')
+ if args.cmd=='checks': checks_set(root,args.action,args.name,args.commands)
  if args.cmd=='unlink': unlink(root)
  if args.cmd=='push': (push if args.no_merge else push_merging)(root,args.summary,args.prompt,args.next_steps,allow_empty=args.allow_empty)
  if args.cmd=='retry':

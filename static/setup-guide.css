@@ -1,0 +1,25 @@
+/* Setup guide page (static/setup-guide.html, hub 1.94.0). It reuses the Sign-in and passkeys page's layout (login-setup.css); this file only adds
+   the progress bar, each step's facts and its choices (the CSP blocks style attributes). */
+#sg-steps>.panel{margin-top:var(--s5)}
+.sg-progress{height:6px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden;margin:var(--s2) 0 var(--s3)}
+.sg-progress>i{display:block;height:100%;width:0;background:var(--accent,var(--success));transition:width .3s}
+.sg-head{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.sg-head>h2{margin:0}
+.sg-now{display:grid;grid-template-columns:minmax(8rem,max-content) 1fr;gap:4px var(--s3);margin:var(--s3) 0;font-size:var(--fs-sm)}
+.sg-now>dt{color:var(--muted)}
+.sg-now>dd{margin:0;color:var(--text);overflow-wrap:anywhere}
+.sg-choices{margin-top:var(--s2)}
+.sg-field{margin-top:var(--s2)}
+.sg-links{margin-top:var(--s3)}
+.sg-foot{margin-top:var(--s3);border-top:1px solid var(--line);padding-top:var(--s3)}
+.sg-progress>i.w0{width:0%}
+.sg-progress>i.w10{width:10%}
+.sg-progress>i.w20{width:20%}
+.sg-progress>i.w30{width:30%}
+.sg-progress>i.w40{width:40%}
+.sg-progress>i.w50{width:50%}
+.sg-progress>i.w60{width:60%}
+.sg-progress>i.w70{width:70%}
+.sg-progress>i.w80{width:80%}
+.sg-progress>i.w90{width:90%}
+.sg-progress>i.w100{width:100%}

@@ -184,9 +184,15 @@ def _row(c,handoff_id):
  r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
  if not r: raise ValueError('No such prompt handoff')
  return r
+def _sibling(c,target,device_id):
+ """hub 1.97.1: a task addressed to one client of a computer may also be read and taken by hand by another client of the same computer
+ (`aihub.py task run --id ID` there), so a task its own client never takes is not stuck. Only its own client asks about it on screen."""
+ if not target or target==device_id or target.startswith(('pc-','label:')): return False
+ own=_own_pc(c,device_id)
+ return bool(own) and _own_pc(c,target)==own
 def _addressed(c,r,device_id):
- return (r['status']=='pending' and r['from_device']!=device_id and r['created']>=time.time()-HANDOFF_DAYS*86400 and _goes_to(r) in _mine(c,device_id)
-  and _inbox_allows(c,device_id,r['from_device']))
+ return (r['status']=='pending' and r['from_device']!=device_id and r['created']>=time.time()-HANDOFF_DAYS*86400
+  and (_goes_to(r) in _mine(c,device_id) or _sibling(c,_goes_to(r),device_id)) and _inbox_allows(c,device_id,r['from_device']))
 
 def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=False,project='',long=False):
  """Device or connector: hand a task to another computer or a connector and get its reply back. `prompt` is the whole task (up to 20000
@@ -230,7 +236,8 @@ def prompt_handoffs_poll(device_id,since=0):
  """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
  anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
  `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time. A
- waiting task longer than 20000 characters (from the board) comes cut to that, with prompt_length: prompt_handoff_claim gives it whole."""
+ waiting task longer than 20000 characters (from the board) comes cut to that, with prompt_length: prompt_handoff_claim gives it whole.
+ `nearby` (hub 1.97.1): tasks waiting for another client of this same computer, in short, which this key may also take by hand."""
  if isinstance(since,bool) or not isinstance(since,(int,float)): raise ValueError('since must be a number')
  _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
  with connect() as c:  # read-only otherwise: every receiver polls this
@@ -244,8 +251,16 @@ def prompt_handoffs_poll(device_id,since=0):
     d=_view(c,r); d['my_state']=d['progress'] if d['progress_by']==device_id else ''
     if len(d['prompt'])>PROMPT_MAX: d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],PROMPT_MAX-1)   # 1.82.1: a long board task; taking it gives it whole
     waiting.append(d)
+  nearby=[]
+  own=_own_pc(c,device_id)
+  others=[r['id'] for r in _pc_clients(c,own) if r['id']!=device_id] if own else []
+  if others:
+   keys=','.join('?'*len(others))
+   for r in c.execute(f"SELECT * FROM prompt_handoffs WHERE status='pending' AND created>=? AND from_device!=? AND (to_device IN ({keys}) OR (to_device=? AND routed_to IN ({keys}))) ORDER BY created LIMIT 20",
+                      (now-HANDOFF_DAYS*86400,device_id,*others,ROUTE,*others)).fetchall():
+    if _inbox_allows(c,device_id,r['from_device']): nearby.append(_view(c,r,full=False))
   replies=[_view(c,r) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND finished>? ORDER BY finished LIMIT 50',(device_id,float(since))).fetchall()]
- return dict(waiting=waiting,replies=replies,now=now)
+ return dict(waiting=waiting,nearby=nearby,replies=replies,now=now)
 def prompt_handoff_claim(device_id,handoff_id):
  """Device or connector: take a waiting prompt handoff, so nobody else takes it as well. Returns it whole."""
  with connect() as c:
@@ -314,7 +329,7 @@ def _may_read(c,r,device_id):
  return bool(own and own==r['from_pc']) or _addressed(c,r,device_id)
 def prompt_handoff_get(device_id,handoff_id):
  """The whole prompt handoff: prompt, status, progress and reply. Readable by the sender (and the other clients of its computer), by whoever took
- it, by keys it is still waiting for, and by the portal."""
+ it, by keys it is still waiting for (and, from 1.97.1, the other clients of their computer), and by the portal."""
  with connect() as c:
   r=_row(c,handoff_id)
   if not _may_read(c,r,device_id): raise ValueError('No such prompt handoff')

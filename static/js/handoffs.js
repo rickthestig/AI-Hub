@@ -100,7 +100,7 @@ async function renderDetailExtras(){
   renderHistory();
   renderProjectActions();
   resetPrune();
-  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null,typeof renderRemovalGuard==='function'?renderRemovalGuard():null,typeof renderGitLink==='function'?renderGitLink():null,typeof renderReadmeRefresh==='function'?renderReadmeRefresh():null,typeof renderDeps==='function'?renderDeps():null,typeof renderSecretChecksProject==='function'?renderSecretChecksProject():null,typeof renderBoardWork==='function'?renderBoardWork():null]);   // 1.89.0: renderBoardWork (static/js/board.js)
+  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null,typeof renderRemovalGuard==='function'?renderRemovalGuard():null,typeof renderChangeReview==='function'?renderChangeReview():null,typeof renderGitLink==='function'?renderGitLink():null,typeof renderReadmeRefresh==='function'?renderReadmeRefresh():null,typeof renderDeps==='function'?renderDeps():null,typeof renderLiveChecks==='function'?renderLiveChecks():null,typeof renderSecretChecksProject==='function'?renderSecretChecksProject():null,typeof renderBoardWork==='function'?renderBoardWork():null]);   // 1.89.0: renderBoardWork (static/js/board.js)
 }
 // Project state panel (static/js/state.js), loaded from here so the portal pages need no change (skipped when bundled).
 if(!window.__AIHUB_BUNDLED){const s=document.createElement('script');s.src=new URL('state.js',document.currentScript.src).href;s.async=false;document.head.append(s)}

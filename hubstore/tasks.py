@@ -11,6 +11,15 @@ from hubstore.settings import CLAIM_TTL, NAME_RE, TASK_KINDS
 
 GATES=[]   # function(c,project_id) -> True when what a save sends to a computer waits for more than the owner (hubstore/git_link.py: CI checks)
 GATED=[]   # function(c,task_id,project_id,owner_hold,was_held,gate) after a sync task was queued or folded into a waiting one (git_link.py)
+GATE_HOLDS={}   # gate name -> function(c,task_id): True while that gate still holds the task (1.95.0: two gates on one deploy, gate_release)
+REPORTED=[]   # function(c,task row,status,output) inside tasks_report's transaction; may return a function to call once it is committed (live_checks.py)
+def gate_others(c,task_id,me):
+ """Whether a gate other than `me` still holds this task."""
+ return any(fn(c,task_id) for name,fn in GATE_HOLDS.items() if name!=me)
+def gate_release(c,task_id,me):
+ """A gate's own hold on a task ended (its caller removed its own record and checked the owner's yes is not needed): the task goes once no
+ other gate holds it (hub 1.95.0: the checks before going live and the Git link's CI gate on one deploy)."""
+ if not gate_others(c,task_id,me): c.execute("UPDATE tasks SET status='pending',created=? WHERE id=? AND status='held'",(time.time(),task_id))
 def _ensure_tasks_schema(c):
  """Ensure `tasks` has the `actors` column (JSON {"keys": [...], "users": [...]}) tracking every key and person who contributed to a task."""
  if 'actors' not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:
@@ -100,7 +109,12 @@ def tasks_report(device_id,task_id,status,result=''):
  with connect() as c:
   if c.execute("UPDATE tasks SET status=?,finished=?,result=? WHERE id=? AND target=? AND status='running'",(status,time.time(),text[-8000:],task_id,device_id)).rowcount!=1: raise ValueError('No such running task for this device')
   _record(c,task_id,status,text)
-  t=dict(c.execute('SELECT * FROM tasks WHERE id=?',(task_id,)).fetchone()) if status=='failed' else None
+  row=c.execute('SELECT * FROM tasks WHERE id=?',(task_id,)).fetchone()
+  after=[got for fn in REPORTED if callable(got:=fn(c,row,status,text))]
+  t=dict(row) if status=='failed' and row['kind']!='check' else None   # a failed check is the checks' own alert (hubstore/live_checks.py)
+ for fn in after:
+  try: fn()
+  except Exception: pass
  if t: _task_failed(device_id,t,text)
  return {'reported':True}
 def _task_failed(device_id,t,text):
