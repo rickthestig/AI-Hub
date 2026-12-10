@@ -260,14 +260,18 @@ def _wg_load(r):
  try: spec=json.loads(r['spec'])
  except (TypeError,ValueError): spec={}
  return dict(id=r['id'],owner=r['owner'],spec=spec if isinstance(spec,dict) else {},shared=bool(r['shared']),created=r['created'],updated=r['updated'])
+def _wg_plugins(c,ctx=None):
+ """1.100.0: the widgets of plugins that are on (hubstore/plugins.py), for this viewer when ctx is given. Nobody saves, deletes or shares them."""
+ from hubstore.plugins import plugin_widget_rows
+ return plugin_widget_rows(c,ctx)
 def _wg_visible(c,ctx):
- """The widgets this viewer may place: their own and, on a multi-user hub, the shared ones."""
+ """The widgets this viewer may place: their own, on a multi-user hub the shared ones, and (1.100.0) those of plugins that are on."""
  if ctx['mode']=='multi': rows=c.execute('SELECT * FROM widget_defs WHERE owner=? OR shared=1 ORDER BY created',(ctx['person'],))
  else: rows=c.execute('SELECT * FROM widget_defs WHERE owner=? ORDER BY created',(ctx['person'],))
- return [_wg_load(r) for r in rows]
+ return [_wg_load(r) for r in rows]+_wg_plugins(c,ctx)
 def _wg_known(c,ctx,page,shared_only=False):
  ids=[i for i,_,_ in WG_DEFAULTS[page]]
- if shared_only: ids+=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE shared=1 ORDER BY created')]
+ if shared_only: ids+=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE shared=1 ORDER BY created')]+[w['id'] for w in _wg_plugins(c)]
  else: ids+=[w['id'] for w in _wg_visible(c,ctx)]
  return ids
 def _wg_hidden(page,hidden,strict=True):
@@ -316,6 +320,8 @@ def _wg_title(c,wid):
  for page in WG_DEFAULTS.values():
   for i,t,_ in page:
    if i==wid: return t
+ for w in _wg_plugins(c) if wid.startswith('p_') else ():
+  if w['id']==wid: return w['spec'].get('title') or 'That widget'
  r=c.execute('SELECT spec FROM widget_defs WHERE id=?',(wid,)).fetchone()
  try: return json.loads(r[0]).get('title') or 'That widget'
  except (TypeError,ValueError,AttributeError): return 'That widget'
@@ -351,7 +357,8 @@ def _wg_resolve(c,ctx,page,s):
   hidden=_wg_hidden(page,lay.get('hidden'),strict=False),came=came)
 def _wg_view(c,ctx,w,s,names):
  why=_wg_source_why(ctx,s,w['spec'].get('source')) if w['spec'].get('kind','data')=='data' else ''
- return dict(id=w['id'],spec=w['spec'],mine=w['owner']==ctx['person'],shared=w['shared'],by=names.get(w['owner'],'A removed person') if w['owner'] else 'the hub account',
+ by='the '+w['plugin_name']+' plugin' if w.get('plugin') else names.get(w['owner'],'A removed person') if w['owner'] else 'the hub account'
+ return dict(id=w['id'],spec=w['spec'],mine=w['owner']==ctx['person'] and not w.get('plugin'),shared=w['shared'],by=by,plugin=w.get('plugin',''),
   usable=not why,why=why,updated=w['updated'])
 def _wg_names(c): return {r[0]:r[1] for r in c.execute('SELECT id,name FROM users')}
 def _wg_answer(c,ctx):
@@ -373,6 +380,7 @@ def _wg_hub_view(c,s,names):
  groups.sort(key=lambda g:str(g['name']).lower())
  shared=[dict(id=w['id'],title=w['spec'].get('title',''),by=names.get(w['owner'],'A removed person') if w['owner'] else 'the hub account') for w in
   (_wg_load(r) for r in c.execute('SELECT * FROM widget_defs WHERE shared=1 ORDER BY created'))]
+ shared+=[dict(id=w['id'],title=w['spec'].get('title',''),by='the '+w['plugin_name']+' plugin',plugin=w['plugin']) for w in _wg_plugins(c)]   # 1.100.0
  return dict(locked=list(s['locked']),members_build=s['members_build'],member_sources=_wg_member_sources(s),
   member_sources_all=s['member_sources'] is None,offerable=[dict(id=k,label=v['label']) for k,v in WG_SOURCES.items() if v['me_op']],
   default_layouts=s['default_layouts'],group_layouts=s['group_layouts'],groups=groups,shared=shared,pages=[dict(id=p,name=n) for p,n in WG_PAGE_NAMES.items()])
@@ -485,11 +493,11 @@ def widgets_hub_set(locked: list | None=None,members_build: bool | None=None,mem
  _owner_actor(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); _wg_multi(c); ctx=_wg_portal(c,_actor); s=_wg_settings(c); left_out=[]
-  shared_ids=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE shared=1')]
+  shared_ids=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE shared=1')]+[w['id'] for w in _wg_plugins(c)]   # 1.100.0: plugin widgets lock like shared ones
   if locked is not None:
    if not isinstance(locked,list) or len(locked)>WG_LAYOUT_MAX or not all(isinstance(i,str) for i in locked): raise ValueError(f'locked is a list of up to {WG_LAYOUT_MAX} widget ids')
    for i in locked:
-    if i not in WG_DEFAULT_IDS and i not in shared_ids: raise ValueError(f'Lock built-in or shared widgets: {i[:40]} is neither')
+    if i not in WG_DEFAULT_IDS and i not in shared_ids: raise ValueError(f'Lock built-in, shared or plugin widgets: {i[:40]} is none of them')
    s['locked']=list(dict.fromkeys(locked))
   if members_build is not None:
    if not isinstance(members_build,bool): raise ValueError('members_build must be true or false')

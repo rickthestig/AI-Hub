@@ -10,7 +10,7 @@ import json, queue, re, threading, time, urllib.error, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
-from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_people_on, _nt_person_rows, _nt_vapid, notify_wanted, notify_wanted_people
+from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_open, _nt_people_on, _nt_person_rows, _nt_vapid, _nt_vapid_secret, notify_wanted, notify_wanted_people
 from hubstore.redact import redact
 from hubstore.webpush import vapid_auth, wp_encrypt
 
@@ -140,11 +140,14 @@ def _nt_send_push(r,msg,vapid,contact,table='notify_targets'):
  body=wp_encrypt(json.dumps(data).encode(),keys['p256dh'],keys['auth'])
  subject=contact or _NT_ORIGIN[0] or 'mailto:owner@ai-hub.invalid'
  return _nt_post(r['endpoint'],body,{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream','TTL':str(NT_TTL),
-  'Urgency':'high' if msg['event']=='asking' else 'normal','Authorization':vapid_auth(r['endpoint'],vapid['secret'],subject)})
+  'Urgency':'high' if msg['event']=='asking' else 'normal','Authorization':vapid_auth(r['endpoint'],_nt_vapid_secret(vapid),subject)})
 def _nt_send(r,msg,vapid,contact,table='notify_targets'):
  try:
   if r['kind']=='push': status=_nt_send_push(r,msg,vapid,contact,table)
-  else: status=_nt_post(r['endpoint'],json.dumps(_nt_hook_body(r['kind'],msg,table)).encode(),{'Content-Type':'application/json'})
+  else:
+   url=_nt_open(r)   # 1.99.0: sealed in the database
+   if not url: return False,0,'The hub can no longer open this address (its web token was replaced): enter it again'
+   status=_nt_post(url,json.dumps(_nt_hook_body(r['kind'],msg,table)).encode(),{'Content-Type':'application/json'})
  except urllib.error.URLError as e: return False,0,_cut('Could not connect: '+str(e.reason),200)
  except Exception as e: return False,0,_cut(str(e) if isinstance(e,ValueError) else type(e).__name__,200)
  return (True,status,'') if 200<=status<300 else (False,status,f'HTTP {status}')

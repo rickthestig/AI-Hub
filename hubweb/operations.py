@@ -74,6 +74,10 @@ UNAUDITED+=('people_list','hub_mode_set')
 ADMIN.update({f.__name__:f for f in (store.offsite_get,store.offsite_set,store.offsite_key,store.offsite_copy_now,store.offsite_drill)})
 DEVICE.update({f.__name__:f for f in (store.offsite_pending,store.offsite_received)})
 UNAUDITED+=('offsite_get',)
+# 1.102.0: encryption at rest and in transit (hubstore/atrest.py, hubweb/transport.py, docs/encryption.md): the owner sees it, turns it on or off
+# and reads the recovery key (fresh sign-in for both changes and the key).
+ADMIN.update({f.__name__:f for f in (store.atrest_status,store.atrest_set,store.atrest_recovery_key)})
+UNAUDITED+=('atrest_status',)
 def prompt_handoffs_list(limit: int=30):
  """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply; one a routine sent names it (routine)."""
  rows=store.prompt_handoffs_list(limit); names=store.routine_names([r['id'] for r in rows])
@@ -202,6 +206,8 @@ DEVICE.update(board_add=store.board_add,board_list=store.board_list,board_comple
 ADMIN.update(board_tools_edit=store.board_tools_edit,project_tools_remove=store.project_tools_remove,project_tools_get=store.project_tools_get)
 UNAUDITED+=('project_tools_get',)
 DEVICE.update(project_tools_get=store.project_tools_get)
+ADMIN.update(board_folder_allow=store.board_folder_allow,board_folder_remove=store.board_folder_remove)   # 1.98.0: folders outside a board task's own
+DEVICE.update(board_task_access=store.board_task_access)
 # 1.64.0: what agents and models each computer has (hubstore/agent_catalog.py): the client reports them; the board picks its leader and workers from them.
 DEVICE.update(agent_models_report=store.agent_models_report)
 # 1.65.0: admin API keys (hubstore/admin_api.py; the scripts' side and the metrics endpoint are hubweb/admin_api_web.py): Settings, Security, Admin API.
@@ -272,6 +278,11 @@ OPS.update(propose_change=store.propose_change,proposals_mine=store.proposals_mi
 # 1.95.0: checks before a save goes live (hubstore/live_checks.py, docs/live-checks.md): a project's Settings tab, Checks before going live, and
 # the hub-wide checks in Settings, Projects. Owners and security admins set them; an auditor reads them. Agents see a revision's checks in
 # deploy_status (live_checks). Reading them is not written to the older portal log.
+# 1.101.0: sharing a project with another hub (hubstore/peer_hubs.py, docs/peer-hubs.md): the project's Settings tab, Share with another hub. The host
+# shares (a key limited to the project, shown once in a code); the other hub links with that code and keeps both sides in step. Owners manage both.
+ADMIN.update({f.__name__:f for f in (store.peer_share_create,store.peer_shares_list,store.peer_share_set,store.peer_share_remove,store.peer_link_get,store.peer_links_list,
+ store.peer_link_set,store.peer_link_remove,store.peer_link_pause,store.peer_link_sync_now,store.peer_link_resolve)})
+UNAUDITED+=('peer_shares_list','peer_link_get','peer_links_list')
 ADMIN.update({f.__name__:f for f in (store.live_checks_get,store.live_checks_set,store.live_checks_hub_get,store.live_checks_hub_set,store.live_checks_run_now)})
 UNAUDITED+=('live_checks_get','live_checks_hub_get')
 # 1.96.0: the clash screen (hubstore/clashes.py, docs/clashes.md, static/clashes.html): merged saves refused on clashing lines are kept; owners and
@@ -283,3 +294,19 @@ OPS.update(clashes_mine=store.clashes_mine,clash_withdraw=store.clash_withdraw) 
 from hubweb import setup_guide as _setup_guide   # noqa: E402 (here, beside the other 1.9x operations)
 ADMIN.update(_setup_guide.ADMIN)
 UNAUDITED+=_setup_guide.UNAUDITED
+# 1.99.0: secrets stay on computers (hubstore/project_secrets.py, docs/secrets.md): a project's Settings tab, Secrets it needs, and the hub-wide
+# names in Settings, Security. The hub keeps names only, never a value; each computer fills them from its own store when an agent or a command
+# runs there for the project (client aihub-1.39.0, aihub.py secrets). Owners and security admins change the names; an auditor reads them. Any key
+# that may open a project reads its names (project_secrets_get, also an MCP tool); a computer asks which it may fill (secret_names_for) and says
+# which it has (secret_presence_report), never a value. Reading is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.project_secrets_get,store.project_secrets_set,store.hub_secrets_get,store.hub_secrets_set)})
+UNAUDITED+=('project_secrets_get','hub_secrets_get')
+DEVICE.update(project_secrets_get=store.project_secrets_get,secret_names_for=store.secret_names_for,secret_presence_report=store.secret_presence_report)
+# 1.100.0: plugins (hubstore/plugins.py, docs/plugins.md, static/js/plugins.js): Settings, Plugins. Owners install, turn on (approving each
+# permission), set up, update and remove; security admins may turn a plugin, or every plugin, off; auditors and security admins read the list
+# (hubstore/admins.py). A computer asks what a bundled plugin (the Agent Kit) puts on it with plugin_computer_get (the hub names the key).
+# Reading the list is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.plugins_list,store.plugin_check,store.plugin_install,store.plugin_turn_on,store.plugin_turn_off,store.plugin_remove,
+ store.plugin_settings_set,store.plugin_update_check,store.plugin_update_apply,store.plugins_hub_set,store.plugin_job_run_now,store.plugin_agent_task)})
+UNAUDITED+=('plugins_list',)
+DEVICE.update(plugin_computer_get=store.plugin_computer_get)

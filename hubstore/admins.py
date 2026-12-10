@@ -44,7 +44,7 @@ _READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','a
  'groups_list','updates_status','key_hygiene_settings','review_diff',
  'usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
  'board_settings','board_list','board_completed','board_task_get','board_agents','agent_results_list','admin_api_list','tracker_links_list','conversations_list','usage_alerts',
- 'approval_link','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get'})   # 1.84.0: a project's README refresh; 1.61.0: the agent board (hubstore/board.py); 1.65.0: admin API keys; 1.66.0: issue tracker links (changing them is owners'); 1.70.0: the conversations each computer carries on next (Start fresh: security)
+ 'approval_link','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get','project_secrets_get','hub_secrets_get','plugins_list','atrest_status'})   # 1.102.0: encryption status (no keys); 1.84.0: a project's README refresh; 1.61.0: the agent board (hubstore/board.py); 1.65.0: admin API keys; 1.66.0: issue tracker links (changing them is owners'); 1.70.0: the conversations each computer carries on next (Start fresh: security)
 ROLE_OPS=dict(
  auditor=_READS,
  people=_EVERY|frozenset({'people_list','tokens_list','sso_settings','person_add','person_set','project_member_set','sso_invite','sso_identity_remove','tokens_revoke','tokens_create',
@@ -53,14 +53,16 @@ ROLE_OPS=dict(
   'audit_trail_forward_test','deploy_approve','deploy_reject','deploy_rule_set','device_restrict','device_code_deny','guardrail_key_set','guardrail_person_set',
   'guardrails_default_set','key_policy','key_wake','tokens_revoke','project_protect','removal_guard_set','removal_guard_set_many','removal_allow','secret_check_settings_set',
   'secret_check_project_set','sso_provider_check','key_hygiene_set','key_rotate','key_nets_set','keys_revoke_all',
-  'legal_hold_place','project_export','person_export','admin_api_revoke','conversation_fresh','approval_link_allow','approval_link_dismiss','change_review_set','live_checks_set','live_checks_hub_set','live_checks_run_now','clash_pick'}))   # 1.72.0: an alert's Allow link (hubstore/allow_links.py)   # 1.55.0: placing a hold and exporting (hubstore/data_rules.py); ending one, retention and deletes are owners'
+  'legal_hold_place','project_export','person_export','admin_api_revoke','conversation_fresh','approval_link_allow','approval_link_dismiss','change_review_set','live_checks_set','live_checks_hub_set','live_checks_run_now','clash_pick','project_secrets_set','hub_secrets_set','plugin_turn_off','plugins_hub_set'}))   # 1.72.0: an alert's Allow link (hubstore/allow_links.py)   # 1.55.0: placing a hold and exporting (hubstore/data_rules.py); ending one, retention and deletes are owners'
 OWNERS_ONLY=frozenset({'admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','scim_settings','scim_settings_set','scim_token_create','scim_token_revoke',
  'data_retention_set','legal_hold_end','legal_hold_copies_clear','project_data_delete','person_data_delete',
  'restore_sources','restore_open','project_restore','person_restore','usage_backfill_request','admin_api_create','admin_api_set'})   # also listed nowhere above, so deny by default would do; said here for the reader
 ADMIN_ACTOR_OPS=frozenset({'portal_whoami','chat_link_code','admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','approval_approve','approval_decline','person_offboard','scim_token_create','key_rotate','key_nets_set','keys_revoke_all',
  'data_retention_set','legal_hold_place','legal_hold_end','legal_hold_copies_clear','project_export','person_export','project_data_delete','person_data_delete',
  'project_restore','person_restore','admin_api_create','admin_api_set','admin_api_revoke','approval_link_allow','approval_link_dismiss',
- 'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset','widget_share','widgets_hub_set'})   # server.py passes _actor
+ 'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset','widget_share','widgets_hub_set',
+ 'plugins_list','plugin_check','plugin_install','plugin_turn_on','plugin_turn_off','plugin_remove','plugin_settings_set','plugin_update_check','plugin_update_apply',
+ 'plugins_hub_set','plugin_job_run_now','plugin_agent_task'})   # server.py passes _actor (1.100.0: plugins)
 ADMIN_WATCH=frozenset({'admin_role_set','person_set','sso_identity_remove','sso_provider_remove','sso_provider_set','hub_mode_set','person_offboard'})   # may change who is an admin or can sign in
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')

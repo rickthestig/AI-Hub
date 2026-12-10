@@ -25,7 +25,8 @@ A board task for a project asks its agent to save its change itself; when it cou
 computer saves that patch on the project with its own key after the run and says so in the answer (client aihub-1.34.0, aihubclient/hub_patch.py);
 `aihub.py task save --id ID` saves one by hand.
 Before a board task for a project runs, the tools its project's owner approved in the portal go into the task's folder as Claude Code allow
-rules, nothing wider (client aihub-1.36.0, hub 1.87.0, aihubclient/task_tools.py).
+rules, nothing wider (client aihub-1.36.0, hub 1.87.0, aihubclient/task_tools.py). An unattended Claude Code run here has the claude.ai
+account's connectors turned off, so it uses this computer's own ai-workspace server that its rule allows (client aihub-1.40.1).
 """
 import argparse
 import contextlib
@@ -58,6 +59,14 @@ def _tools(hub, t, folder):
         return (task_tools or hub.client_part('task_tools')).apply(hub, t, folder)
     except Exception:  # noqa: BLE001
         return []
+
+
+def _run_env(hub, agent, allow, env):
+    """The environment for one run of `agent` (task_tools.run_env, client aihub-1.40.1); env as it was if that cannot be worked out."""
+    try:
+        return (task_tools or hub.client_part('task_tools')).run_env(agent, allow, env)
+    except Exception:  # noqa: BLE001
+        return env
 
 MODES = ('ask', 'auto', 'off')
 BOARD = ('auto', 'ask')
@@ -360,9 +369,11 @@ def _limit_hit(ms, agent, text):
         ms.report_limit(agent, ms.parse_reset(text[-4000:], time.time()), timeout=5)
 
 
-def run_agent(argv, cwd, minutes):
-    """(exit code or reason, stdout, stderr) of one non-interactive run."""
+def run_agent(argv, cwd, minutes, env=None):
+    """(exit code or reason, stdout, stderr) of one non-interactive run. env: the environment with the project's secrets (aihub-1.39.0)."""
     extra = {'creationflags': 0x08000000} if sys.platform == 'win32' else {}  # CREATE_NO_WINDOW: no console flashes up from the windowless receiver
+    if env is not None:
+        extra['env'] = env
     try:
         r = subprocess.run(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace',
                            timeout=minutes * 60, **extra)
@@ -376,6 +387,7 @@ def run_agent(argv, cwd, minutes):
 
 def _files_note(folder):
     made = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name not in ('TASK.md', 'run.log'))
+    made = [m for m in made if m != '.claude/settings.local.json']   # written by this client (task_tools), not by the agent
     if not made:
         return ''
     return f"\n\n(Files it made are in {folder} on {socket.gethostname()}: {', '.join(made[:20])}{' …' if len(made) > 20 else ''})"
@@ -416,13 +428,19 @@ def execute(hub, t, opts, ms=None):
         raise ValueError('Unsafe task id: ' + repr(t.get('id')))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'TASK.md').write_text(task_text(t), encoding='utf-8')
-    _tools(hub, t, folder)
+    allow = _tools(hub, t, folder)
     minutes = float(opts.get('minutes', MINUTES))
     busy = []
+    project = t.get('project') if isinstance(t.get('project'), str) else ''
+    use = 'board' if t.get('background') is True or str(t.get('id') or '').startswith('bt_') else 'tasks'
     for entry in entries:
         label = ms.entry_label(entry, reg)
         _report(hub, t['id'], 'running', f'{label} on {socket.gethostname()}')
-        code, out, err = run_agent(ms.headless_argv(reg[entry['agent']], entry, RUN_PROMPT), folder, minutes)
+        # aihub-1.39.0: the secrets the project lists for this kind of run and this agent, from this computer's own store (never the hub's)
+        env, values = _secret_env(hub, project, use, entry['agent'])
+        env = _run_env(hub, entry['agent'], allow, env)   # aihub-1.40.1: Claude Code without the claude.ai account's connectors
+        code, out, err = run_agent(ms.headless_argv(reg[entry['agent']], entry, RUN_PROMPT), folder, minutes, *([env] if env is not None else []))
+        out, err = _scrub(hub, out, values), _scrub(hub, err, values)
         with (folder / 'run.log').open('a', encoding='utf-8') as f:
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
         if code == 0:
@@ -435,6 +453,19 @@ def execute(hub, t, opts, ms=None):
         status = 'ended with status ' + str(code) if isinstance(code, int) else code
         raise RuntimeError(f'{label} {status}: {(err.strip() or out.strip())[-400:]}')
     raise RuntimeError('Every agent here is out of usage (' + ', '.join(busy) + ')')
+
+
+def _secret_env(hub, project, use, agent):
+    """(environment or None, values to scrub). A required secret this computer lacks stops the task with a line saying how to set it."""
+    fn = getattr(hub, 'secret_env', None)
+    if not fn or not project:
+        return None, []
+    return fn(project, use, agent)
+
+
+def _scrub(hub, text, values):
+    fn = getattr(hub, 'secret_scrub', None)
+    return fn(text, values) if fn and values else text
 
 
 def _hub_save(hub, t, folder):
@@ -452,6 +483,11 @@ def _hub_save(hub, t, folder):
             return ''
         return (f'\n\n(The run left {left[0]} in {folder} on {host} and did not save it on the hub. To save it on the project from there: '
                 f'aihub.py task save --id {t["id"]} --file {left[0]})')
+    held = getattr(hub, 'secrets_in', None)
+    found = held(patch.read_text(encoding='utf-8', errors='ignore')) if held else set()
+    if found:   # aihub-1.39.0: a value this computer keeps never goes to the hub
+        return (f'\n\n(The run left {hp.PATCH_FILE} in {folder} on {host}, but it holds the value of {", ".join(sorted(found))}, so it was not '
+                f'saved on the hub. Take the value out and read it from the environment instead, then: aihub.py task save --id {t["id"]})')
     _report(hub, t['id'], 'running', f'saving its change on the hub from {host}')
     try:
         r = hp.save(hub, project, patch, event_id='task-' + safe_id(t['id']), device=host)

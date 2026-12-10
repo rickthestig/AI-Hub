@@ -54,16 +54,21 @@ takes the big tasks and the ones that keep failing review.
   AI Hub client (aihub-1.33.0 or newer) runs it unattended with no question or notification. Only when you ask for one does a question show
   there first: for all board work (ask_first) or for one item or task (board_ask; an item's tasks follow it). A computer can still say no
   for itself (agent.json "tasks": {"board": "ask"} or "mode": "off").
-- Tools (hub 1.87.0, hubstore/board_tools.py): the leader also says which tools the work needs (commands, MCP servers, network hosts,
-  credentials). Tools the item's project has not been given make it wait for a person's OK (the approvals inbox, kind tools) before any of
-  its tasks goes out; an approved list is kept per project, so later items that need nothing new never ask. ask_tools turns the asking off.
+- Tools (hub 1.87.0, changed in 1.98.0, hubstore/board_tools.py): the leader also says which tools the work needs (commands, MCP servers,
+  network hosts, credentials). They are added to the project's list at once and its tasks go out; nothing waits for an OK on tools since
+  1.98.0. Use tools (setting use_tools, on by default, and the same choice per item or task) off: nothing is added and the work gets no tools
+  beyond its folder and the hub's own MCP server.
+- Folders (hub 1.98.0, hubstore/board_folders.py): a task that must read or change files outside its own folder asks (the leader names them,
+  or the worker ends its answer with NEED FOLDER lines) and waits for a person's OK on each (the approvals inbox, kind folder, or the task's
+  pop-up). Claude Code gets an allowed folder as rules in the task's folder (client aihub-1.38.0+).
 The stop switch (hubstore/guardrails.py) stops all delegation; the board keeps collecting answers. New tables only (board_tasks, board_events,
-board_agents, usage_levels; 1.62.0: board_ranks, board_uptime; 1.64.0: agent_models; 1.76.0: board_ask; 1.87.0: project_tools and board_tools, hubstore/board_tools.py); settings in meta 'board', the leaders' keys in meta 'board_key' and
+board_agents, usage_levels; 1.62.0: board_ranks, board_uptime; 1.64.0: agent_models; 1.76.0: board_ask; 1.87.0: project_tools and board_tools, hubstore/board_tools.py; 1.98.0: board_folders, hubstore/board_folders.py, and board_tools_use); settings in meta 'board', the leaders' keys in meta 'board_key' and
 'board_key_fallback'."""
 import json, re, secrets, threading, time
 from urllib.parse import urlsplit
 from hubstore.agent_catalog import model_matches
-from hubstore.board_tools import WAIT as TOOLS_WAIT, _clean_tools, tools_from_answer, tools_prompt_line, tools_record, tools_view, tools_wait
+from hubstore.board_folders import FOLDER_CARRY_ON, FOLDER_WAIT, folders_from_leader, folders_from_reply, folders_prompt_line, folders_record, folders_view, folders_wait
+from hubstore.board_tools import _clean_tools, tools_from_answer, tools_prompt_line, tools_record, tools_set_use, tools_use, tools_view
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc
 from hubstore.lookups import _key_person, _label, _multi_user
@@ -77,7 +82,7 @@ STATUSES=('todo','underway','review','needs_you','done','cancelled')
 OPEN=('todo','underway','review','needs_you')
 KINDS=('task','product','item'); SIZES=('small','big'); TIERS=('strong','worker')
 DEFAULTS=dict(running=True,review='leader',max_fixes=2,checkin_minutes=20,min_left=10,parallel=4,add_by='maintainers',people_need_yes=True,
- pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,ask_tools=True)   # ask_tools: hub 1.87.0 (hubstore/board_tools.py)
+ pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,use_tools=True)   # use_tools: hub 1.98.0 (ask_tools, 1.87.0, is gone)
 CHOICES=dict(review=('leader','worker','strong','off'),add_by=('owner','maintainers','members'),pick_by=('preference','usage'))
 RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100))
 MULTI_ONLY=('add_by','people_need_yes')   # shown and used only on a hub for more than one person
@@ -260,7 +265,7 @@ def _leader_set(c,cur,given,which):
 def board_settings_set(running: bool | None=None,review: str | None=None,max_fixes: int | None=None,checkin_minutes: int | None=None,
  min_left: int | None=None,parallel: int | None=None,add_by: str | None=None,people_need_yes: bool | None=None,controller: dict | None=None,
  fallback: dict | None=None,pick_by: str | None=None,usually_on: int | None=None,mostly_online: int | None=None,ask_first: bool | None=None,
- any_agent: bool | None=None,ask_tools: bool | None=None):
+ any_agent: bool | None=None,ask_tools: bool | None=None,use_tools: bool | None=None):
  """Admin: change the board's settings; leave out what stays. controller (the default leader) and fallback (used when the leader is not
  available or has just failed): {backend none|api|local|computer, base_url, model, allow_local (a model server on your own network; always on
  for local), computer (backend computer: a computer or client, or empty for the usually-on computer that has the agent), agent (an agent
@@ -274,12 +279,13 @@ def board_settings_set(running: bool | None=None,review: str | None=None,max_fix
  in one go; a task that is not part of an item goes to the leader alone; with no leader set up, the supervisor or any agent does it), worker,
  strong (each task reviewed on its own by that tier) or off. any_agent (hub 1.79.0): true (the default) lets any agent installed on a computer
  of yours take a task that no agent on the board's list can take now (none is just busy): one task at a time per computer, only where its AI
- Hub client (aihub-1.33.0 or newer) runs it in the background; false keeps board work to the list. ask_tools (hub 1.87.0): true (the
- default) makes an item whose leader names tools its project has not been given wait for your OK before any of its tasks goes out (the
- approvals inbox, kind tools); false lets it go ahead without them."""
+ Hub client (aihub-1.33.0 or newer) runs it in the background; false keeps board work to the list. use_tools (hub 1.98.0): true (the
+ default) adds the tools an item's leader names to its project's list at once, so the work may use them; false gives board work no tools
+ beyond its folder and the hub's own MCP server (each item or task can choose for itself: board_task_set use_tools). ask_tools (1.87.0) is
+ still accepted and does nothing: nothing waits for an OK on tools now; folders outside a task's own do (hubstore/board_folders.py)."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); s=_settings(c); multi=_multi_user(c)
-  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent),('ask_tools',ask_tools)):
+  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent),('ask_tools',ask_tools),('use_tools',use_tools)):
    if v is None: continue
    if not isinstance(v,bool): raise ValueError(f'{name} is true or false')
    s[name]=v
@@ -675,8 +681,17 @@ def _who(c,key):
  if not key or key=='web': return 'You (portal)'
  if key=='controller': return 'The leader'
  if key in REPEATING_JOBS: return REPEATING_JOBS[key]   # hub 1.84.0: hubstore/readme_refresh.py adds README refreshes; 1.89.0: dependency scans
+ if key.startswith('plugin:'):   # hub 1.100.0: a plugin's board job (hubstore/plugins.py)
+  from hubstore.plugins import plugin_label
+  return plugin_label(c,key[7:])
  return _label(c,key)
-def _job_label(job): return REPEATING_JOBS.get(job) or job.replace('-',' ').capitalize()
+def _job_label(job,c=None):
+ if job in REPEATING_JOBS: return REPEATING_JOBS[job]
+ if c is not None and job.startswith('pl-'):   # hub 1.100.0: a plugin's job, by its own title
+  from hubstore.plugins import plugin_job_label
+  name=plugin_job_label(c,job)
+  if name: return name
+ return job.replace('-',' ').capitalize()
 _RUN=("(id IN (SELECT task FROM board_repeating) OR product IN (SELECT task FROM board_repeating) OR created_by IN ("
  +','.join('?'*len(REPEATING_JOBS))+"))")
 def _runs(on):
@@ -702,8 +717,10 @@ def _view(c,r,full=False,agents=None,s=None):
   kids=c.execute("SELECT status,count(*) FROM board_tasks WHERE product=? GROUP BY status",(d['id'],)).fetchall()
   d['parts']={k:n for k,n in kids}
   if full: d['tasks']=[dict(id=k['id'],title=k['title'],status=k['status'],size=k['size'],answered=bool(k['answered'])) for k in c.execute("SELECT id,title,status,size,result!='' AS answered FROM board_tasks WHERE product=? ORDER BY created",(d['id'],))]   # answered: 1.82.1
- job=_job_of(c,r); d['job']=job; d['job_label']=_job_label(job) if job else ''   # 1.89.0: a run of a repeating job
- d['tools']=tools_view(c,d['id'],full)   # 1.87.0: the tools it asked for, and whether they wait for your OK
+ job=_job_of(c,r); d['job']=job; d['job_label']=_job_label(job,c) if job else ''   # 1.89.0: a run of a repeating job
+ d['tools']=tools_view(c,d['id'],full)   # 1.87.0: the tools it named
+ d['folders']=folders_view(c,d['id'],r['product'])   # 1.98.0: folders outside its own, asked for or allowed
+ d['use_tools']=tools_use(c,r,s)
  if full:
   d['events']=[dict(at=e['at'],text=e['text']) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
   d['replies']=[dict(at=e['at'],message=e['message']) for e in c.execute('SELECT at,message FROM board_replies WHERE task=? ORDER BY id',(d['id'],))]   # 1.81.0: waiting to go
@@ -731,7 +748,7 @@ def _may_add(c,key,project_id,s):
  if not role or role=='viewer': raise Forbidden('Viewers cannot add tasks to the board')
  return bool(s['people_need_yes'] and role!='maintainer')
 def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None,tools: list | None=None,repeating: str=''):
+ ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None):
  """Add an item to the board (device, connector or portal). kind item (the default; "product" is its older name): the leader breaks it into
  tasks before they reach the board, sized (small for a worker on a lesser model, big for the supervisor) and in order; a small item stays one
  task. kind task: add it as one ready task as written, skipping the leader (for an agent that already has one exact task; size says who takes
@@ -740,7 +757,8 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
  false runs it in the background; leave it out to follow the board's setting (in the background unless the owner turned asking on). Returns
  the item or task; on a hub for more than one person another person's may wait for a maintainer's yes (needs_yes). tools (hub 1.87.0, kind
  task only; for an item the leader names them): what the task needs, each {kind command|mcp|network|credential, name, reason}; tools its
- project has not been given make it wait for the owner's OK (the approvals inbox) before it goes out. repeating (hub 1.89.0): the name of
+ project has not been given are added to its list at once (hub 1.98.0), unless use_tools is false (this one gets no tools beyond its
+ folder). use_tools (hub 1.98.0): Use tools for this item or task; leave it out to follow the board setting. repeating (hub 1.89.0): the name of
  the repeating job this is one run of (lowercase letters, digits and dashes, such as dependency-scan or weekly-memory-check): it is held in the
  board's Repeating jobs group, not the columns, and its finished runs are listed under that job; an item's tasks follow it."""
  if not isinstance(repeating,str) or repeating and not JOB_RE.fullmatch(repeating): raise ValueError('repeating: the job\'s name, lowercase letters, digits and dashes (up to 40)')
@@ -763,18 +781,19 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
    (id,'product' if item else 'task',project_id,title,detail,'big' if item else size,priority,'todo',json.dumps(sorted(set(depends))),int(wait),device_id or 'web',now,now))
   _event(c,id,('Added by ' if item else 'Added as one ready task by ')+_who(c,device_id)+('; waits for a maintainer\'s yes' if wait else '; the leader breaks it into tasks' if item else ''),now)
   if ask is not None: _set_ask(c,id,ask)
-  if repeating: c.execute('INSERT OR REPLACE INTO board_repeating(task,job) VALUES(?,?)',(id,repeating)); _event(c,id,'A run of the repeating job '+_job_label(repeating),now)
-  if tools: tools_record(c,_row(c,id),tools,_who(c,device_id),now,s['ask_tools'])
+  if repeating: c.execute('INSERT OR REPLACE INTO board_repeating(task,job) VALUES(?,?)',(id,repeating)); _event(c,id,'A run of the repeating job '+_job_label(repeating,c),now)
+  if use_tools is not None: tools_set_use(c,id,use_tools)   # 1.98.0: Use tools for this one
+  if tools: tools_record(c,_row(c,id),tools,_who(c,device_id),now)
   out=_view(c,_row(c,id),True)
  BOARD_WAKE.set()
  return out
 def board_task_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None,tools: list | None=None,repeating: str=''):
+ ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None):
  """Admin (portal): add an item to the board; the leader breaks it into tasks (kind task adds one ready task as written). ask: true asks on
  the computer before its work runs, false runs it in the background; left out, the board's setting decides. tools (kind task, hub 1.87.0):
- what it needs; tools its project has not been given wait for your OK in the approvals inbox. repeating (hub 1.89.0): the repeating job it is
+ what it needs, added to its project's list (hub 1.98.0). use_tools (hub 1.98.0): false gives it no tools beyond its folder. repeating (hub 1.89.0): the repeating job it is
  a run of, so it waits in the board's Repeating jobs group instead of the columns."""
- return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating)
+ return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools)
 def _readable(c,key):
  if not key or key=='web': return None
  from hubstore.access import _readable as _r
@@ -826,7 +845,7 @@ def board_list(device_id='web',project_id: str='',done: int=20):
   for r in c.execute(f"SELECT t.id,t.kind,t.product,t.status,t.title,t.created_by,t.finished,t.updated,COALESCE(a.job,b.job,'') AS job,COALESCE(b.job,'') AS item_job FROM board_tasks t LEFT JOIN board_repeating a ON a.task=t.id LEFT JOIN board_repeating b ON b.task=t.product WHERE {run}{where}",(*rargs,*args)):
    if r['kind']=='task' and r['item_job']: continue   # an item's tasks count as the item
    job=r['job'] or r['created_by']
-   j=jobs.setdefault(job,dict(job=job,label=_job_label(job),open=0,needs_you=0,done=0,cancelled=0,last=None))
+   j=jobs.get(job) or jobs.setdefault(job,dict(job=job,label=_job_label(job,c),open=0,needs_you=0,done=0,cancelled=0,last=None))
    if r['status'] in OPEN: j['open']+=1; j['needs_you']+=r['status']=='needs_you'
    else:
     j[r['status']]+=1; at=r['finished'] or r['updated']
@@ -882,7 +901,7 @@ def board_task_get(device_id='web',id: str=''):
   if mine is not None and r['project'] and r['project'] not in mine: raise ValueError('No such board task')
   return _view(c,r,True)
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
- depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None):
+ depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None):
  """Admin: change a board task. status: todo (back to To do, from Needs you, Done or Cancelled; its count of tries starts again), cancelled
  (withdraws work out now), done (you accept it as it is), review (hub 1.82.1: a task in Needs you that has an answer goes back to Review, and
  for an item, each of its tasks in Needs you that has an answer does, so the leader or a reviewer looks again). approve=true: a person's task that waits for a yes may go ahead. as_task=true (hub
@@ -901,6 +920,9 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
   if ask is not None:
    _set_ask(c,id,ask); sets['updated']=now
    _event(c,id,('Asks on the computer before it runs' if ask else 'Runs in the background, with no question on the computer')+': set by you',now)
+  if use_tools is not None:   # hub 1.98.0: Use tools for this one
+   tools_set_use(c,id,use_tools); sets['updated']=now
+   _event(c,id,('Uses tools' if use_tools else 'Uses no tools beyond its folder and the hub')+': set by you',now)
   if approve is not None:
    if not isinstance(approve,bool): raise ValueError('approve is true or false')
    if approve and r['needs_yes']: sets['needs_yes']=0; _event(c,id,'Approved by you',now)
@@ -1026,7 +1048,7 @@ def board_task_remove(id: str):
    raise ValueError("Cancel the product first: some of its tasks are being worked on")
   for x in ids:
    c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
-   c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
+   c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
  return {'removed':len(ids)}
 
 # ---- prompts ----
@@ -1055,8 +1077,9 @@ def _fit(parts,tail):
 def _work_prompt(c,t,product):
  parts=['# A task from the AI Hub board','',"You are a worker agent. The hub's task controller handed you this task. Do it fully, then answer.",
   '',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'])]
- tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools approved for its project, and any that were not
+ tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools its project has, or that Use tools is off
  if tl: parts.append(tl)
+ parts.append(folders_prompt_line(c,t))   # 1.98.0: folders outside its own it may use, and how to ask
  if product: parts+=[f"This task is part of a larger piece of work, \"{product['title']}\":",'',_cut(product['detail'],DETAIL_MAX),'']
  tail=['When you finish, answer with what you did and the result: what changed, how you checked it, and anything left. '
   'If you cannot do it, say why in the answer.']
@@ -1107,8 +1130,12 @@ def _breakdown_prompt(c,t):
   'the numbers (1 is the first task) of tasks that must be finished first. priority is 1 (first) to 3.','',
   'Also list the tools the work calls for beyond reading and editing files: kind "command" for a program the agents run (python3, uv, npm, pytest '
   '...; a program name only, never a shell or a wildcard), "mcp" for an MCP server, "network" for a host it must reach, "credential" for the '
-  'name of an environment variable it reads (never a value). Give each a one-line reason. List only what the work really calls for; the owner '
-  'approves new tools before any task starts. Use "tools":[] when there are none.','',
+  'name of an environment variable it reads (never a value). Give each a one-line reason. List only what the work really calls for; they are '
+  'added to the project for its agents (unless the owner turned tools off). Use "tools":[] when there are none.','',
+  'A task that must read or change files outside its own folder (for example publishing into a web root) names them on that task: '
+  '"folders":[{"path":"/absolute/path","access":"read" or "write","reason":"why"}]. The owner allows each before that task starts. Name '
+  'the narrowest folder that will do; never a home folder as a whole, a system folder or a folder that holds keys. Leave folders out when '
+  'the work stays in its folder.','',
   'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
   '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
 def _reply_part(t,earlier):
@@ -1147,7 +1174,8 @@ def _tasks_from(text):
   size=x.get('size') if x.get('size') in SIZES else 'small'
   pr=x.get('priority') if x.get('priority') in (1,2,3) else 2
   dep=[d for d in x.get('depends') or [] if isinstance(d,int) and not isinstance(d,bool) and 1<=d<=len(tasks[:MAX_BREAKDOWN]) and d!=i+1]
-  out.append(dict(title=_cut(' '.join(x['title'].split()),TITLE_MAX),detail=_cut(str(x.get('detail') or ''),DETAIL_MAX),size=size,priority=pr,depends=dep))
+  out.append(dict(title=_cut(' '.join(x['title'].split()),TITLE_MAX),detail=_cut(str(x.get('detail') or ''),DETAIL_MAX),size=size,priority=pr,depends=dep,
+   folders=x.get('folders') if isinstance(x.get('folders'),list) else []))   # 1.98.0: folders outside its own
  return out
 
 # ---- the controller model (backend api) ----
@@ -1343,6 +1371,14 @@ def _collect(c,s,now,actions):
   if stage=='breakdown': _broken_down(c,t,reply,now); continue
   if item: _item_reviewed(c,t,reply,label,now,s,strong); continue
   if stage in ('','work','fix'):
+   asked,bad=folders_from_reply(reply)   # 1.98.0: NEED FOLDER lines: it waits for a person's OK, then goes out again
+   if asked or bad:
+    new,dropped=folders_record(c,t,asked,label,now)
+    if bad or dropped: _event(c,t['id'],_cut('Folders it asked for and cannot have: '+'; '.join(bad+dropped),EVENT_MAX),now)
+    if new:
+     _set(c,t['id'],now,status='todo',stage='fix',result=_cut(reply,RESULT_MAX),handoff='',tries=0,avoid='[]',note=FOLDER_WAIT,
+          fix=(t['fix']+'\n\n'+FOLDER_CARRY_ON) if t['stage']=='fix' and t['fix'] else FOLDER_CARRY_ON)
+     continue
    _set(c,t['id'],now,result=_cut(reply,RESULT_MAX),handoff='',tries=0,avoid='[]',note='',fix='')
    _event(c,t['id'],f'{label} finished it',now)
    if s['review']=='off': _done(c,_row(c,t['id']),now,'Done (review is off)')
@@ -1444,7 +1480,8 @@ def _broken_down(c,p,reply,now):
   _set(c,p['id'],now,kind='task',title=x['title'],detail=x['detail'] or p['detail'],size=x['size'],priority=prio(x),status='todo',stage='',
    handoff='',tries=0,avoid='[]',reviewer='',note='',result='',fix='')
   _event(c,p['id'],f'{who} kept it as one task'+('' if x['title']==p['title'] else ': "'+_cut(x['title'],120)+'"'),now)
-  tools_record(c,p,tools,who,now,_settings(c)['ask_tools'])
+  tools_record(c,p,tools,who,now)
+  folders_from_leader(c,p,tasks[0].get('folders'),who,now)   # 1.98.0
   return
  ids=['bt_'+secrets.token_hex(6) for _ in tasks]
  for i,(x,id) in enumerate(zip(tasks,ids)):
@@ -1452,9 +1489,10 @@ def _broken_down(c,p,reply,now):
   c.execute('INSERT INTO board_tasks(id,kind,project,product,title,detail,size,priority,status,depends,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
    (id,'task',p['project'],p['id'],x['title'],x['detail'],x['size'],prio(x),'todo',json.dumps(deps),'controller',now+i*1e-3,now))
   _event(c,id,'Made by the leader from "'+_cut(p['title'],80)+'"',now)
+  folders_from_leader(c,dict(id=id,product=p['id'],project=p['project'],created_by=p['created_by'],title=x['title']),x.get('folders'),who,now)   # 1.98.0
  _set(c,p['id'],now,status='underway',stage='',handoff='',tries=0,avoid='[]',result=_cut(reply,RESULT_MAX),note='',fix='')
  _event(c,p['id'],f'{who} broke it into {len(tasks)} tasks',now)
- tools_record(c,p,tools,who,now,_settings(c)['ask_tools'])
+ tools_record(c,p,tools,who,now)
 def _ready(c,t):
  """Whether every task t depends on is finished: done, or (1.79.0) finished and waiting to be reviewed with the rest of its item."""
  deps=_json(t['depends'],[])
@@ -1501,7 +1539,7 @@ def _plan(c,s,now):
   if review and s['review']=='leader' and t['product']:   # reviewed with the rest of its item (above)
    if t['stage']!='batch': _set(c,t['id'],now,stage='batch',reviewer='',note=WAIT_ITEM)
    continue
-  if not review and tools_wait(c,t): notes[t['id']]=TOOLS_WAIT; continue   # 1.87.0: its tools (or its item's) wait for the owner's OK
+  if not review and folders_wait(c,t): notes[t['id']]=FOLDER_WAIT; continue   # 1.98.0: a folder outside its own (or its item's) waits for the owner's OK
   if busy>=s['parallel']: notes.setdefault(t['id'],full); continue
   if review and s['review']=='off': _done(c,t,now,'Done (review is off)'); continue
   if review and s['review']=='leader': by_leader(t,'review',_review_prompt(c,t),[t['assignee']]); continue   # a task on its own: the leader reviews it

@@ -16,8 +16,9 @@ so a rollback is safe.
 """
 import hashlib, json, shutil, sqlite3, threading, time
 from hubstore.backups import BACKUP_RE, _backup_check, _meta, _meta_set, backup_now, backups_list
+from hubstore.atrest import recovery_key
 from hubstore.db import connect
-from hubstore.offsite_crypt import SUFFIX, decrypt_file, encrypt_file, key_id, new_key, recovery_text
+from hubstore.offsite_crypt import SUFFIX, decrypt_file, decrypt_stream, encrypt_file, key_id, new_key, recovery_text
 from hubstore.offsite_targets import Waiting, check_target, deliver, delivered, fetch_newest, label, outbox_tidy, public, same_disk, same_place
 from hubstore.settings import BACKUP_DIR, COPY_DIRS, DATA, STARTED
 
@@ -35,10 +36,7 @@ def _offsite_settings(c):
  out.update({k:v for k,v in saved.items() if k in OFFSITE_DEFAULTS})
  out['targets']=[t for t in out['targets'] if isinstance(t,dict) and t.get('id')][:OFFSITE_MAX_PLACES]
  return out
-def _copy_key(c,create=False):
- text=_meta(c,'offsite_key')
- if not text and create: key=new_key(); _meta_set(c,'offsite_key',key.hex()); return key
- return bytes.fromhex(text) if text else None
+def _copy_key(c,create=False): return recovery_key(c,create)   # also opens the data key for encrypted secrets and backups (hubstore/atrest.py)
 
 def _bounded(name,value,low,high,whole=False):
  if isinstance(value,bool) or not isinstance(value,(int,float)) or not low<=value<=high or (whole and int(value)!=value): raise ValueError(f'{name} must be {"a whole number " if whole else ""}from {low} to {high}')
@@ -110,15 +108,20 @@ def _fresh_backup(hours,now):
  kept=backups_list()
  if not kept or now-kept[0]['created']>hours*3600: return BACKUP_DIR/backup_now()['name']
  return BACKUP_DIR/kept[0]['name']
+def _copy_name(source): return source.name if source.name.endswith(SUFFIX) else source.name+SUFFIX
 def _encrypt(source,key,now):
  size=source.stat().st_size
  if shutil.disk_usage(DATA).free<2*size: raise OSError('not enough free disk space to encrypt a copy')
- WORK.mkdir(parents=True,exist_ok=True); name=source.name+SUFFIX; path=WORK/name
+ WORK.mkdir(parents=True,exist_ok=True); name=_copy_name(source); path=WORK/name
+ if source.name.endswith(SUFFIX):   # 1.102.0: the backup is already encrypted with the recovery key (hubstore/atrest.py): check it opens, send it as it is
+  shutil.copyfile(source,path)
+  with open(path,'rb') as f: plain=decrypt_stream(f,None,key)
+  return dict(path=path,name=name,bytes=path.stat().st_size,sha256=_sha(path),plain=plain,made=now)
  plain,sealed=encrypt_file(source,path,key)
  return dict(path=path,name=name,bytes=path.stat().st_size,sha256=sealed,plain=plain,made=now)
 def _deliver_all(cfg,source,key,now):
  """Encrypt once and deliver to every place that does not have this backup yet. Returns {target id: error}."""
- need=[t for t in cfg['targets'] if not delivered(t,source.name+SUFFIX)]
+ need=[t for t in cfg['targets'] if not delivered(t,_copy_name(source))]
  if not need: return {}
  copy=_encrypt(source,key,now); errors={}
  try:

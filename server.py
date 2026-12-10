@@ -19,6 +19,7 @@ from hubstore import ha   # 1.67.0: with a standby (AI_FAILOVER=1, docs/postgres
 ha.start()                # or the port is open, until this instance is the active hub; without one this returns at once
 import store
 from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_guide, setup_web, sso_web, tracker_web
+from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
 from hubweb.archive import project_zip
@@ -26,13 +27,14 @@ from hubweb.bodies import BodyTooLarge, budget_from_env, busy_bodies, read_body,
 from hubweb.clients import _latest, _noticed, _version, client_version  # noqa: F401  (_version: used by the tests)
 __all__=['app','OPS','VERSION','WEB_TOKEN','MAX_BODY','client_version','_version']  # what other code and the tests use
 from hubweb.maintenance import _alert_send, _audit, _board, _deps, _git, _integrations, _live_checks, _maintenance, _routines, _trackers
+from hubweb.maintenance import _peers   # 1.101.0: projects shared between two hubs
 from hubweb.operations import ADMIN, DEVICE, OPS, UNAUDITED
 from hubweb.sso_ops import PERSON, PERSON_STEPUP
 from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.97.1'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.102.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -373,6 +375,7 @@ async def lifespan(app):
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_trackers,args=(stop,),daemon=True,name='aihub-trackers').start()   # 1.66.0: the issue tracker links
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_deps,args=(stop,),daemon=True,name='aihub-deps').start()   # 1.90.0: the dependency trackers
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_live_checks,args=(stop,),daemon=True,name='aihub-live-checks').start()   # 1.95.0: checks before a save goes live
+ if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_peers,args=(stop,),daemon=True,name='aihub-peers').start()   # 1.101.0: projects shared between two hubs
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()
@@ -400,8 +403,12 @@ class Guard:
   if scope['type']!='http' or scope['path']=='/healthz': return await self.app(scope,receive,send)
   headers=dict(scope['headers']); path=scope['path']
   call=scope['aihub_call']=audit_web.Call(scope)   # the audit trail's view of this request (hubweb/audit_web.py)
+  wire=store.transport_cached() or await run_in_threadpool(store.transport_settings)   # 1.102.0: plain HTTP and HSTS (hubweb/transport.py)
+  hsts=wire[1] and transport.is_https(scope,headers)
   async def sent(message):
-   if message['type']=='http.response.start': call.status=message['status']
+   if message['type']=='http.response.start':
+    call.status=message['status']
+    if hsts: message=transport.with_hsts(message)
    await send(message)
   if oauth_web.is_public(path):  # OAuth discovery, registration, sign-in and token endpoints: public, each protected by its own sign-in or PKCE, never by the portal's web token
    scope['web_admin']=False; scope['device_id']=None; call.throttle=True   # anyone can call these: what they record is capped per address
@@ -458,6 +465,11 @@ class Guard:
     challenge={'WWW-Authenticate':f'Bearer resource_metadata="{oauth_store.ISSUER}/.well-known/oauth-protected-resource"'} if path=='/mcp' and status==401 else {}
     return await JSONResponse({'error':message},status_code=status,headers=challenge)(scope,receive,send)
   call.key=device or ('web' if web else '')
+  if device and not person and not web and wire[0]!='allow' and transport.is_plain(scope,headers):   # 1.102.0: a key that crossed the network unencrypted
+   if wire[0]=='refuse':
+    await run_in_threadpool(audit_web.request_refused,call,path,transport.REFUSED)
+    return await JSONResponse({'error':transport.REFUSED},status_code=403)(scope,receive,sent)
+   await run_in_threadpool(store.transport_record,device,call.address)
   if device and not person and not web:   # 1.49.0: a key used from a network it had not used before raises the networks alert (hubstore/key_networks.py)
    net,shown=store.key_network_of(call.address,headers.get(b'cf-connecting-ip',b'').decode('ascii','replace'))
    if net and not store.key_network_known(device,net): await run_in_threadpool(store.key_network_seen,device,net,shown,call.address)

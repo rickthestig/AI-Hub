@@ -15,9 +15,9 @@ def _caller(ctx):
  return who
 
 def board_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list[str] | None=None,kind: str='item',
- ask: bool | None=None,tools: list[dict] | None=None,repeating: str='',ctx: Context=None):
+ ask: bool | None=None,tools: list[dict] | None=None,repeating: str='',use_tools: bool | None=None,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'board_add',{'project_id':project_id})
- return store.board_add(who,title,detail,project_id,size,priority,depends,kind,ask,tools,repeating)
+ return store.board_add(who,title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools)
 board_add.__doc__=store.board_add.__doc__
 def board_list(project_id: str='',done: int=20,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'board_list',{'project_id':project_id})
@@ -47,5 +47,9 @@ def project_deps_get(project_id: str,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_deps_get',{'project_id':project_id})
  return store.project_deps_get(who,project_id)
 project_deps_get.__doc__=store.project_deps_get.__doc__
+def project_secrets_get(project_id: str,ctx: Context=None):
+ who=_caller(ctx); store.authorize(who,'project_secrets_get',{'project_id':project_id})
+ return store.project_secrets_get(who,project_id)
+project_secrets_get.__doc__=store.project_secrets_get.__doc__
 def register(mcp):
- for fn in (board_add,board_list,board_completed,board_task_get,usage_left_report,usage_limit_hit,project_tools_get,project_deps_get): mcp.tool()(fn)
+ for fn in (board_add,board_list,board_completed,board_task_get,usage_left_report,usage_limit_hit,project_tools_get,project_deps_get,project_secrets_get): mcp.tool()(fn)

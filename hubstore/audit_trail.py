@@ -15,7 +15,7 @@ Settings live in meta 'audit_trail' and only the owner (the portal) reads or cha
   reads       'auto' (off on a hub for one person, on with more than one person), 'on' or 'off': whether reads by keys are recorded too
   keep_days   how long entries are kept (1 to 3650, default 365)
   max_rows    the most entries kept (10000 to 5000000, default 500000)
-  syslog      {host, port, protocol udp or tcp}: each new entry is sent as one RFC 5424 line
+  syslog      {host, port, protocol udp, tcp or tls}: each new entry is sent as one RFC 5424 line
   webhook     {url (https), header 'Name: value' (optional, for example a SIEM's token)}: new entries are posted as JSON in batches
 Forwarding starts from the entries recorded after it is set up (Export covers the earlier ones) and keeps its own place per destination.
 
@@ -189,9 +189,27 @@ _at_import_legacy()
 # ---- settings -----------------------------------------------------------------------------------------------------------------------------
 HOST_RE=re.compile(r'[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\]|[0-9A-Fa-f:.]{2,45}')
 HEADER_NAME_RE=re.compile(r'[A-Za-z0-9-]{1,64}')
+AT_HEADER_PURPOSE='audit-webhook-header'
 def _at_settings(c):
  s=dict(AT_DEFAULTS); s.update({k:v for k,v in _at_meta(c,'audit_trail',{}).items() if k in ('reads','keep_days','max_rows','syslog','webhook')})
+ w=s.get('webhook')
+ if isinstance(w,dict) and w.get('header'):   # 1.99.0: the header (often a SIEM's token) is sealed in the database; an older hub's plain one reads as is
+  from hubstore.sealed import SEAL_PREFIX, SealError, unseal
+  if w['header'].startswith(SEAL_PREFIX):
+   try: s['webhook']=dict(w,header=unseal(w['header'],AT_HEADER_PURPOSE))
+   except SealError: s['webhook']=dict(w,header='',header_lost=True)
  return s
+def _at_stored(s):
+ """The settings as they are written: the webhook's header sealed."""
+ out={k:s[k] for k in ('reads','keep_days','max_rows','syslog','webhook') if s.get(k) is not None}
+ w=out.get('webhook')
+ if isinstance(w,dict):
+  w={k:v for k,v in w.items() if k!='header_lost'}
+  if w.get('header'):
+   from hubstore.sealed import seal
+   w['header']=seal(w['header'],AT_HEADER_PURPOSE)
+  out['webhook']=w
+ return out
 def audit_trail_reads_on():
  """Whether reads by keys are recorded now: the owner's choice, or on a hub for more than one person when left on auto."""
  with connect() as c:
@@ -203,7 +221,7 @@ def _at_public(s):
  out['syslog']=dict(s['syslog']) if s.get('syslog') else None
  if s.get('webhook'):
   w=s['webhook']; name,_,value=(w.get('header') or '').partition(':')
-  out['webhook']=dict(url=_at_url_shown(w['url']),header=(name.strip()+': …'+value.strip()[-4:]) if value.strip() else '')
+  out['webhook']=dict(url=_at_url_shown(w['url']),header=(name.strip()+': …'+value.strip()[-4:]) if value.strip() else '',**({'header_lost':True} if w.get('header_lost') else {}))
  else: out['webhook']=None
  return out
 def _at_url_shown(url):
@@ -259,7 +277,7 @@ def _at_syslog(v):
  host=v.get('host'); port=v.get('port',514); proto=v.get('protocol','udp')
  if not isinstance(host,str) or not HOST_RE.fullmatch(host.strip()): raise ValueError('syslog host must be a host name or an IP address')
  if isinstance(port,bool) or not isinstance(port,int) or not 1<=port<=65535: raise ValueError('syslog port must be a whole number from 1 to 65535')
- if proto not in ('udp','tcp'): raise ValueError('syslog protocol must be udp or tcp')
+ if proto not in ('udp','tcp','tls'): raise ValueError('syslog protocol must be udp, tcp or tls')
  clean=host.strip().strip('[]')
  # Allow private LAN SIEMs and local UDP syslog forwarders, while blocking cloud metadata/link-local everywhere and loopback TCP SSRF.
  _at_check_host(clean,'syslog',allow_private=True,allow_loopback=(proto=='udp'))
@@ -284,7 +302,7 @@ def _at_webhook(v,old):
  return dict(url=url,header=header)
 def audit_trail_settings_set(reads=None,keep_days=None,max_rows=None,syslog=None,webhook=None):
  """Admin (portal): change the trail's settings. reads: auto, on or off. keep_days: 1 to 3650. max_rows: 10000 to 5000000.
- syslog: {host, port, protocol udp or tcp}, or false to stop. webhook: {url, header}, or false to stop; the same url with no header keeps the
+ syslog: {host, port, protocol udp, tcp or tls (encrypted, 1.102.0)}, or false to stop. webhook: {url, header}, or false to stop; the same url with no header keeps the
  saved header. A destination starts with the entries recorded from now on."""
  with _AT_LOCK, connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -304,7 +322,7 @@ def audit_trail_settings_set(reads=None,keep_days=None,max_rows=None,syslog=None
    new=check(value)
    if new!=s.get(name): fw[name]=dict(cursor=head_id,failures=0,sent=0)
    s[name]=new
-  _at_meta_set(c,'audit_trail',{k:s[k] for k in ('reads','keep_days','max_rows','syslog','webhook') if s.get(k) is not None})
+  _at_meta_set(c,'audit_trail',_at_stored(s))
   _at_meta_set(c,'audit_trail_forward',fw)
  return audit_trail_settings()
 
@@ -476,11 +494,15 @@ def _at_send_syslog(target,lines):
  """Send the lines; raises OSError when the server cannot be reached or resolves to a refused address (the tests replace this)."""
  socktype=socket.SOCK_DGRAM if target['protocol']=='udp' else socket.SOCK_STREAM
  info=_at_resolve(target['host'],target['port'],socktype,allow_private=True,allow_loopback=(target['protocol']=='udp'))
- with socket.socket(info[0],info[1]) as s:
-  s.settimeout(AT_TIMEOUT); s.connect(info[4])
-  for line in lines:
-   if target['protocol']=='udp': s.send(line)
-   else: s.sendall(str(len(line)).encode()+b' '+line)   # octet counting (RFC 6587)
+ with socket.socket(info[0],info[1]) as raw:
+  raw.settimeout(AT_TIMEOUT); raw.connect(info[4])
+  s=ssl.create_default_context().wrap_socket(raw,server_hostname=target['host']) if target['protocol']=='tls' else raw   # 1.102.0: syslog over TLS (RFC 5425)
+  try:
+   for line in lines:
+    if target['protocol']=='udp': s.send(line)
+    else: s.sendall(str(len(line)).encode()+b' '+line)   # octet counting (RFC 6587, RFC 5425)
+  finally:
+   if s is not raw: s.close()
 def _at_post(url,data,headers):
  """POST to the verified IP (never following redirects) and return the HTTP status (the tests replace this)."""
  u=urllib.parse.urlsplit(url); port=u.port or 443

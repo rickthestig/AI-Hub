@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "agent-kit",
+  "name": "AI Hub Agent Kit",
+  "version": "1.0.0",
+  "description": "The AI Hub rules, workflow skill and memories for coding agents, installed on each computer by aihub.py update.",
+  "author": "AI Workspace Hub",
+  "default": "on",
+  "computer": {"dir": "builtin/agent-kit", "run": "install_kit.py"}
+}

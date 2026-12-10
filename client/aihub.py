@@ -66,7 +66,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.37.1'
+CLIENT='aihub-1.40.1'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -655,6 +655,12 @@ def pinned_kit_project(*args,**kwargs): return client_part('kit').pinned_kit_pro
 def pin_kit_project(*args,**kwargs): return client_part('kit').pin_kit_project(HERE,*args,**kwargs)
 def find_kit(*args,**kwargs): return client_part('kit').find_kit(HERE,*args,**kwargs)
 def update_kit(*args,**kwargs): return client_part('kit').update_kit(HERE,*args,**kwargs)
+def kit_plugin(*args,**kwargs): return client_part('kit').kit_plugin(HERE,*args,**kwargs)
+def has_project_kit(*args,**kwargs): return client_part('kit').has_project_kit(HERE,*args,**kwargs)
+def plugin_folder(*args,**kwargs): return client_part('kit').plugin_folder(HERE,*args,**kwargs)
+def install_bundled(*args,**kwargs): return client_part('kit').install_bundled(HERE,*args,**kwargs)
+def run_installer(*args,**kwargs): return client_part('kit').run_installer(HERE,*args,**kwargs)
+def kit_rel(*args,**kwargs): return client_part('kit').kit_rel(HERE,*args,**kwargs)
 # aihubclient/conversations.py (aihub-1.31.0, hub 1.70.0): which conversation each agent carries on next here, and the portal's Start fresh
 def conversation_resume_days(*args,**kwargs): return client_part('conversations').conversation_resume_days(HERE,*args,**kwargs)
 def conversation_folders(*args,**kwargs): return client_part('conversations').conversation_folders(HERE,*args,**kwargs)
@@ -684,6 +690,15 @@ def receiver_can_ask(*args,**kwargs): return client_part('receiver').receiver_ca
 def handoff_report(*args,**kwargs): return client_part('receiver').handoff_report(HERE,*args,**kwargs)
 def handoff_waiting(*args,**kwargs): return client_part('receiver').handoff_waiting(HERE,*args,**kwargs)
 def receive_handoff(*args,**kwargs): return client_part('receiver').receive_handoff(HERE,*args,**kwargs)
+# Secrets stay on computers (aihub-1.39.0, hub 1.99.0, aihubclient/secrets_local.py): a run's environment gets the names its project lists,
+# filled from this computer's own store; the values never go to the hub.
+def secret_env(project,use='',agent=''): return client_part('secrets_local').environ(HERE,project,use,agent)
+def secret_scrub(text,values): return client_part('secrets_local').scrub(text,values)
+def secrets_guard(root,paths): return client_part('secrets_local').guard(HERE,root,paths)
+def secrets_in(text): return client_part('secrets_local').guard_text(HERE,text)
+def report_secrets(force=False):
+ try: return client_part('secrets_local').report(HERE,force)
+ except Exception as e: log('Secrets: '+repr(e)[:200])
 SCOPE_PREFIX=None  # cached: the systemd-run words that start a receiver helper outside the service's cgroup ([] where none is needed or possible)
 CGROUP_FILE=Path('/proc/self/cgroup')
 BUSY_POLL=15; BUSY_LIMIT=6*3600  # a handoff whose folder another sync holds waits for it, checking every BUSY_POLL s, at most BUSY_LIMIT s
@@ -733,11 +748,12 @@ def build_parser():
  bk=sub.add_parser('backups',help="off-disk copies of the hub: fetch the encrypted copies the hub keeps for this computer (aihub.py backups -h)"); bk.add_argument('rest',nargs=argparse.REMAINDER)
  us=sub.add_parser('usage',help='token usage: backfill past Claude Code and Codex transcripts to the hub (aihub.py usage -h)'); us.add_argument('rest',nargs=argparse.REMAINDER)
  for verb,text in (('lock','claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),('unlock','release your locks (aihub.py unlock -h)'),
-                   ('locks','who holds which locks in a project (aihub.py locks -h)'),('scratchpad','read or post to a project\'s scratchpad: intents, notes, questions, done, and the collision check (aihub.py scratchpad -h)')):
+                   ('locks','who holds which locks in a project (aihub.py locks -h)'),('scratchpad','read or post to a project\'s scratchpad: intents, notes, questions, done, and the collision check (aihub.py scratchpad -h)'),
+                   ('secrets','keys and passwords this computer keeps for projects; the hub lists names only (aihub.py secrets -h)')):
   sub.add_parser(verb,help=text,add_help=False).add_argument('rest',nargs=argparse.REMAINDER)
  hp=sub.add_parser('hook'); hp.add_argument('client',choices=['claude','claude-prompt','codex','opencode',*STATUS_HOOKS]); hp.add_argument('payload',nargs='?')
  return p
-OWN_OPTIONS=('lock','unlock','locks','scratchpad')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
+OWN_OPTIONS=('lock','unlock','locks','scratchpad','secrets')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
 def split_verb(argv):
  """(argv for build_parser, the verb's own arguments or None). For the verbs in OWN_OPTIONS everything after the verb goes to its module as
  written, so `aihub.py locks --mine` and `aihub.py lock -h` reach aihubclient/teamwork.py."""
@@ -773,6 +789,7 @@ def main():
  if args.cmd=='backups': client_part('backups').main(HERE,args.rest or ['-h']); return
  if args.cmd=='usage': client_part('token_usage').main(HERE,args.rest or ['-h']); return
  if args.cmd in ('lock','unlock','locks','scratchpad'): client_part('teamwork').main(HERE,args.cmd,args.rest); return   # aihubclient/teamwork.py (aihub-1.30.0)
+ if args.cmd=='secrets': sys.exit(client_part('secrets_local').main(HERE,args.rest or ['-h']))   # aihubclient/secrets_local.py (aihub-1.39.0)
  if args.cmd=='agent':
   if args.background:
    logfile=CONFIG.with_name('receiver.log'); logfile.parent.mkdir(parents=True,exist_ok=True)

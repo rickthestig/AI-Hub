@@ -30,6 +30,8 @@ def _maintenance(stop):
   except Exception: pass  # for example a busy or missing database: try again at the next tick
   try: store.file_versions_backfill()   # per-file versions for revisions saved before 1.29.0 or by an older hub (hubstore/file_versions.py); a batch per tick
   except Exception: pass
+  try: store.plain_secrets_seal()   # 1.99.0: seal the secrets an older hub kept plain, once this run has been up 15 minutes (hubstore/project_secrets.py)
+  except Exception: pass
   try: store.locks_tick()   # expired locks end, ended ones are forgotten after 7 days (hubstore/locks.py)
   except Exception: pass
   try: store.scratch_tick()   # expired intents close, scratchpad entries older than the kept days go (hubstore/scratch.py)
@@ -44,12 +46,16 @@ def _maintenance(stop):
   except Exception: pass
   try: store.restore_tick()   # 1.56.0: off-disk copies opened for a restore go 30 minutes after their last use (hubstore/restores.py)
   except Exception: pass
+  try: store.plugins_update_tick()   # 1.100.0: newer releases of plugins with a GitHub source, as often as the owner set (hubstore/plugins.py)
+  except Exception: pass
 ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
 def _routines(stop):
  """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""
  while not stop.wait(ROUTINE_TICK):
   try: store.routines_tick()
   except Exception: pass  # a busy database: the routine is still due at the next look
+  try: store.plugins_tick()   # 1.100.0: plugins' board jobs that are due (hubstore/plugins.py)
+  except Exception: pass
 AUDIT_TICK=5          # seconds between sends of new audit trail entries to the owner's syslog server or webhook (hubstore/audit_trail.py)
 AUDIT_PRUNE=3600      # seconds between removals of entries older than the kept days
 def _audit(stop):
@@ -127,3 +133,12 @@ def _deps(stop):
   if stop.is_set(): break
   try: store.deps_tick()
   except Exception: pass   # a check's fault is recorded on the check; a busy database is tried again at the next tick
+PEER_TICK=5           # seconds between looks for links to another hub that are due (each link polls at its own interval; a save wakes it at once)
+def _peers(stop):
+ """Background thread (1.101.0): projects shared between two hubs (hubstore/peer_hubs.py). Its own thread, because the other hub can be slow to
+ answer."""
+ while not stop.is_set():
+  store.PEER_WAKE.wait(PEER_TICK); store.PEER_WAKE.clear()
+  if stop.is_set(): break
+  try: store.peer_links_tick()
+  except Exception: pass   # a link's fault is recorded on the link; a busy database is tried again at the next tick

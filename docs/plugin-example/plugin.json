@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "release-helper",
+  "name": "Release helper",
+  "version": "1.0.0",
+  "description": "A sample plugin: a widget with what waits on the board, a links widget, a release-notes agent and a weekly release check on the board.",
+  "author": "AI Workspace Hub",
+  "homepage": "https://example.com/release-helper",
+  "hub": ">=1.100.0",
+  "widgets": [
+    {"key": "board-now", "spec": {"kind": "data", "title": "Board right now", "source": "board", "display": "chart", "chart": "donut", "by": "where", "size": "small"}},
+    {"key": "release-links", "spec": {"kind": "links", "title": "Release links", "links": [{"label": "Keep a Changelog", "url": "https://keepachangelog.com/"}, {"label": "Semantic Versioning", "url": "https://semver.org/"}]}}
+  ],
+  "agents": [
+    {"key": "notes-writer", "name": "Release notes writer", "description": "Writes plain release notes from the changes since the last version.",
+     "instructions": "Read what changed since the project's last version (its revisions and their summaries). Write release notes for people who use the project: what they can do now, what changed for them and anything they must do. Leave out internal names. Save them as docs/releases/<version>.md in the project."}
+  ],
+  "jobs": [
+    {"key": "weekly-check", "title": "Weekly release check", "detail": "List what changed this week and whether it is ready to release: failing checks, open board tasks and dependencies with known issues. Do not release anything.",
+     "schedule": "mon 09:00", "kind": "task", "size": "small", "agent": "notes-writer", "project": "each"}
+  ]
+}

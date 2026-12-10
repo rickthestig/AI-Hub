@@ -131,7 +131,7 @@ class ProposalTests(unittest.TestCase):
   self.assertIn('propose_change',access.WRITES); self.assertIn('proposal_withdraw',access.WRITES); self.assertIn('proposals_mine',access.READ_OPS)
   for op in ('change_review_get','change_review_set'): self.assertIn(op,operations.ADMIN)
   self.assertIn('change_review_get',admins.ROLE_OPS['auditor']); self.assertIn('change_review_set',admins.ROLE_OPS['security'])
-  self.assertTrue(server.VERSION>='1.93.0')
+  self.assertGreaterEqual(tuple(int(x) for x in server.VERSION.split('.')),(1,93,0))   # by number: 1.100.0 is newer than 1.93.0
   js=(ROOT/'static/js/approvals.js').read_text(); self.assertIn("change:['Change'",js)
   self.assertIn("change:",(ROOT/'static/js/approvals-widget.js').read_text()); self.assertIn("'change'",(ROOT/'static/js/me.js').read_text())
   html=(ROOT/'static/index.html').read_text(); self.assertIn('id="change-review-panel"',html); self.assertIn('static/js/change-review.js',html)

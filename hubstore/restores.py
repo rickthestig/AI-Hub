@@ -32,7 +32,7 @@ from hubstore.file_versions import _marks, _marks_set
 from hubstore.holders import _key_label, _person_of
 from hubstore.holds import project_held, person_held
 from hubstore.offsite import _copy_key, _offsite_settings, _sha
-from hubstore.offsite_crypt import decrypt_file
+from hubstore.offsite_crypt import SUFFIX, decrypt_file
 from hubstore.offsite_targets import COPY_RE, OUTBOX, _folder, bucket, label
 from hubstore.revisions import _check_manifest, _commit
 from hubstore.save_hooks import answer_details
@@ -106,7 +106,21 @@ def _rs_open(source):
  if kind=='backup':
   path=BACKUP_DIR/name
   if not path.is_file(): raise ValueError('That backup is no longer kept (the hub keeps its newest AI_BACKUP_KEEP backups)')
-  return path,dict(source=source,kind='backup',where='Backups on the hub',name=name,made=_rs_made(name))
+  desc=dict(source=source,kind='backup',where='Backups on the hub',name=name,made=_rs_made(name))
+  if not name.endswith(SUFFIX): return path,desc
+  with connect() as c: key=_copy_key(c)   # 1.102.0: an encrypted backup (hubstore/atrest.py) is opened once into the work folder
+  if not key: raise ValueError('This hub has no recovery key, so it cannot open that encrypted backup (open it with the recovery key and deploy/restore_backup.py)')
+  out=RS_WORK/(hashlib.sha256(source.encode()).hexdigest()[:32]+'.sqlite3')
+  with _RS_LOCK:
+   _rs_tidy()
+   if out.is_file(): os.utime(out); return out,desc
+   RS_WORK.mkdir(parents=True,exist_ok=True); _rs_room(path.stat().st_size)
+   part=RS_WORK/('.open-'+secrets.token_hex(6))
+   try: decrypt_file(path,part,key); _backup_check(part,(0,0)); os.replace(part,out)
+   except (OSError,sqlite3.Error) as e: raise ValueError('Could not open that backup: '+(str(e) or type(e).__name__)[:300])
+   finally:
+    if part.exists(): part.unlink()
+  return out,desc
  with connect() as c:
   t=next((t for t in _offsite_settings(c)['targets'] if t['id']==tid),None)
   if not t: raise ValueError('That off-disk place is no longer set up (Status, Off-disk copies)')

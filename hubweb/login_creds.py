@@ -20,6 +20,14 @@ with store.connect() as _c:
  CREATE TABLE IF NOT EXISTS login_failures(ts REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS login_ip_failures(ip TEXT NOT NULL,ts REAL NOT NULL);
  ''')
+TOTP_PURPOSE='login-totp'   # hubstore/atrest.py purpose
+def _totp_field(c,convert):
+ """hubstore/atrest.py: the authenticator app's secret, rewritten encrypted or plain."""
+ r=c.execute("SELECT data FROM login_secrets WHERE kind='totp'").fetchone()
+ if not r: return
+ data=json.loads(r['data']); new=convert(data.get('secret',''),TOTP_PURPOSE)
+ if new!=data.get('secret'): data['secret']=new; c.execute("UPDATE login_secrets SET data=? WHERE kind='totp'",(json.dumps(data),))
+store.register('authenticator secret',_totp_field)
 def b64u(raw): return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
 def unb64u(text):
  if not isinstance(text,str) or len(text)>20000: raise ValueError('Invalid encoding')
@@ -68,7 +76,7 @@ def _totp_code(secret,step):
 def totp_begin():
  """Start enrolling an authenticator app: returns the secret and an otpauth:// URI. It counts only after totp_confirm."""
  secret=base64.b32encode(secrets.token_bytes(20)).decode().rstrip('=')
- _put('totp',dict(secret=secret,active=False,last_step=0))
+ _put('totp',dict(secret=store.atrest_put(secret,TOTP_PURPOSE),active=False,last_step=0))   # encrypted when encryption at rest is on
  name=store.hub_name(); label=urllib.parse.quote(f'{name} ({RP_ID})')   # what the authenticator app lists this code under
  return dict(secret=secret,uri=f'otpauth://totp/{label}?secret={secret}&issuer={urllib.parse.quote(name)}&digits=6&period=30')
 def _totp_take(code,activate=False,burn=True):
@@ -80,7 +88,9 @@ def _totp_take(code,activate=False,burn=True):
   if not r: return False
   data=json.loads(r['data']); now=int(time.time()//30)
   if data['active']==activate: return False   # confirming needs a pending secret; signing in needs a confirmed one
-  hit=[s for s in (now-1,now,now+1) if s>data['last_step'] and hmac.compare_digest(_totp_code(data['secret'],s),code)]
+  try: secret=store.atrest_get(data['secret'],TOTP_PURPOSE,c)   # opened here only; the stored value stays as it is
+  except store.AtRestLocked: return False
+  hit=[s for s in (now-1,now,now+1) if s>data['last_step'] and hmac.compare_digest(_totp_code(secret,s),code)]
   if not hit: return False
   if burn:
    data.update(last_step=max(hit),active=True); c.execute("UPDATE login_secrets SET data=?,updated=? WHERE kind='totp'",(json.dumps(data),time.time()))

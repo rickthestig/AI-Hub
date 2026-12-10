@@ -1,0 +1,225 @@
+/* Settings, Plugins (hub 1.100.0; hubstore/plugins.py, docs/plugins.md). Three panels:
+   - Plugins on this hub: the hub-wide switches (plugins on, installing from a file, installing from GitHub, how updates go in, how often
+     GitHub is checked). Security admins may only turn every plugin off.
+   - Add a plugin: a plugin.json or a ZIP, or a GitHub repository's latest release. Check shows everything it brings first (its agents' and
+     board jobs' whole text and the permissions it needs); Install keeps it off until an owner turns it on.
+   - Installed plugins: one row each with Turn on (ticking each permission it needs), Turn off, Settings (projects for its jobs, who may
+     place its widgets, which computers get its files, where the Agent Kit comes from, job schedules), Run now, Send work as one of its agents,
+     a waiting update, Remove and its recent log.
+   settings-page.js calls pluginsBuild and pluginsLoad. Every top-level name here starts with plugins or PLUGINS. */
+const PLUGINS_UPDATES=[['safe','Safe ones go in by themselves: no new permission and no new agent, job, link or note text'],['ask','Ask me before any update']];
+const PLUGINS_ORIGIN={bundled:'Comes with the hub',upload:'Uploaded',github:'From GitHub'};
+let pluginsSeq=0,pluginsLast=null;
+function pluginsWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function pluginsTick(id,text,on,disabled){const i=document.createElement('input');i.type='checkbox';i.id=id;i.checked=!!on;i.disabled=!!disabled;const l=el('label',undefined,'inline');l.append(i,' '+text);return l}
+function pluginsChecks(id,choices,chosen,disabled){
+  const box=el('span',undefined,'plugins-checks');box.id=id;box.style.display='flex';box.style.flexWrap='wrap';box.style.gap='.4em 1.2em';
+  for(const [v,t] of choices){const i=document.createElement('input');i.type='checkbox';i.value=v;i.checked=chosen.includes(v);i.disabled=!!disabled;const l=el('label',undefined,'inline');l.append(i,' '+t);box.append(l)}
+  return box;
+}
+function pluginsPicked(box){return [...box.querySelectorAll('input[type=checkbox]')].filter(i=>i.checked).map(i=>i.value)}
+function pluginsBuild(){
+  if($('plugins-hub')||!$('settings-pane-plugins'))return;
+  const h=settingsPanel('plugins','plugins-hub','Plugins on this hub','Plugins add widgets, agents and repeating board jobs without changing the hub\'s own code. Each one says what it needs, and works only after an owner approves each of those. Turning plugins off here stops every one at once.');
+  const hb=el('div');hb.id='plugins-hub-body';h.append(hb);
+  const a=settingsPanel('plugins','plugins-add','Add a plugin','Read a plugin before you install it: Check shows everything it brings, its agents\' and jobs\' whole text included. An installed plugin stays off until you turn it on. Plugins you add may not put files on computers; only the ones that come with the hub may.');
+  const ab=el('div');ab.id='plugins-add-body';a.append(ab);
+  const l=settingsPanel('plugins','plugins-list','Installed plugins');
+  const lb=el('div',undefined,'rows');lb.id='plugins-list-body';l.append(lb);
+}
+async function pluginsLoad(){
+  pluginsBuild();
+  if(!$('plugins-hub'))return;
+  const seq=++pluginsSeq;
+  const r=await api('plugins_list').catch(e=>({error:e.message||String(e)}));
+  if(seq!==pluginsSeq)return;
+  if(r.error){$('plugins-hub-body').replaceChildren(el('p','This hub cannot show plugins: '+r.error,'muted small-note'));$('plugins-add').hidden=$('plugins-list').hidden=true;return}
+  pluginsLast=r;
+  pluginsHub(r);pluginsAdd(r);pluginsList(r);
+}
+async function pluginsSave(op,args,said){const r=await api(op,args);notice(said);pluginsLast=r&&r.plugins?r:pluginsLast;await pluginsLoad();return r}
+/* ---- the hub-wide switches ---- */
+function pluginsHub(r){
+  const h=r.hub,owner=r.may.manage,box=$('plugins-hub-body');
+  const on=pluginsTick('plugins-on','Plugins work on this hub',h.on,!owner&&!(r.may.turn_off&&h.on));
+  const up=pluginsTick('plugins-upload','Owners may install plugins from a file',h.upload,!owner);
+  const gh=pluginsTick('plugins-github','Owners may install plugins from GitHub (and the hub looks there for updates)',h.github,!owner);
+  const upd=document.createElement('select');upd.id='plugins-updates';upd.disabled=!owner||r.mode==='multi';
+  for(const [v,t] of PLUGINS_UPDATES)upd.append(new Option(t,v));upd.value=r.mode==='multi'?'ask':h.updates;
+  const hours=document.createElement('input');hours.type='number';hours.min='0';hours.max='720';hours.id='plugins-check-hours';hours.value=String(h.check_hours);hours.disabled=!owner;
+  const save=el('button','Save');save.type='button';save.id='plugins-hub-save';save.hidden=!owner&&!r.may.turn_off;
+  save.onclick=busyHandler(save,async()=>{
+    const args={on:$('plugins-on').checked};
+    if(owner)Object.assign(args,{upload:$('plugins-upload').checked,github:$('plugins-github').checked,check_hours:Number(hours.value)||0,...(r.mode==='multi'?{}:{updates:upd.value})});
+    if(!args.on&&h.on&&!confirm('Turn every plugin off? Their widgets leave the pages and their agents and jobs stop until plugins are on again.'))return;
+    await pluginsSave('plugins_hub_set',args,args.on?'Plugin settings saved.':'Every plugin is off.');
+  });
+  const row=el('div',undefined,'actions start');row.append(save);
+  box.replaceChildren(on,up,gh,settingsField('Updates',upd),...(r.mode==='multi'?[el('p','A hub for more than one person asks an owner before any plugin update.','muted small-note')]:[]),settingsField('Look on GitHub for updates every (hours, 0: never)',hours),row);
+}
+/* ---- add a plugin ---- */
+function pluginsAdd(r){
+  const box=$('plugins-add-body'),panel=$('plugins-add');
+  panel.hidden=!r.may.manage;if(!r.may.manage)return;
+  if(!r.hub.upload&&!r.hub.github){box.replaceChildren(el('p','Installing plugins is turned off above.','muted small-note'));return}
+  const file=document.createElement('input');file.type='file';file.accept='.json,.zip,application/json,application/zip';file.id='plugins-file';
+  const repo=document.createElement('input');repo.type='text';repo.id='plugins-github-repo';repo.placeholder='owner/repository';repo.maxLength=140;repo.spellcheck=false;repo.autocomplete='off';
+  const out=el('div');out.id='plugins-preview';
+  const check=el('button','Check');check.type='button';check.id='plugins-check';
+  const parts=[];
+  if(r.hub.upload)parts.push(settingsField('plugin.json or a ZIP that holds one',file));
+  if(r.hub.github)parts.push(settingsField('Or a GitHub repository (its latest release)',repo));
+  const row=el('div',undefined,'actions start');row.append(check);
+  check.onclick=busyHandler(check,async()=>{
+    const args=await pluginsSource(file,repo);if(!args)return;
+    const p=await api('plugin_check',args);pluginsPreview(out,p,args);
+  });
+  box.replaceChildren(...parts,row,out);
+}
+async function pluginsSource(file,repo){
+  const f=file.files&&file.files[0],g=(repo.value||'').trim();
+  if(f&&g){notice('Pick a file or a GitHub repository, not both.');return null}
+  if(g)return {github:g};
+  if(!f){notice('Pick plugin.json or a ZIP, or name a GitHub repository.');return null}
+  if(f.size>4*1024*1024){notice('A plugin file is at most 4 MiB.');return null}
+  if(/\.zip$/i.test(f.name)){const b=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode(...b.subarray(i,i+0x8000));return {zip_b64:btoa(s)}}
+  return {manifest:await f.text()};
+}
+function pluginsPreview(out,p,args){
+  const head=el('p');head.append(el('strong',`${p.name} ${p.version}`),' ',el('span',`(${p.id})`,'muted'),p.author?' by '+p.author:'');
+  const body=[head];
+  if(p.description)body.push(el('p',p.description));
+  if(p.fetched_from)body.push(el('p','Read from '+p.fetched_from,'muted small-note'));
+  if(p.too_old)body.push(el('p',p.too_old,'banner banner-warn'));
+  if(p.installed)body.push(el('p',`A plugin with this id is already installed (${PLUGINS_ORIGIN[p.installed.origin]||p.installed.origin}, version ${p.installed.version}).`,'banner banner-warn'));
+  body.push(el('p','It needs: '+(p.needs.length?p.needs.map(k=>p.perm_text[k]).join('; '):'nothing'),'small-note'));
+  for(const w of p.widgets)body.push(el('p',`Widget: ${w.title} (${w.kind})`,'small-note'));
+  for(const a of p.agents){const d=el('details');d.append(el('summary',`Agent: ${a.name}`+(a.description?' · '+a.description:'')),el('pre',a.instructions||'(no instructions)','plugins-text'));body.push(d)}
+  for(const j of p.jobs){const d=el('details');d.append(el('summary',`Board job: ${j.title} · ${j.schedule} · ${j.project==='each'?'in each project you pick':'in no project'}`),el('pre',j.detail||'(no detail)','plugins-text'));body.push(d)}
+  const inst=el('button','Install (off until you turn it on)','primary');inst.type='button';inst.id='plugins-install';inst.disabled=!!(p.too_old||p.installed);
+  inst.onclick=busyHandler(inst,async()=>{await pluginsSave('plugin_install',args,`${p.name} is installed and off. Turn it on from its row when you are ready.`);out.replaceChildren()});
+  const row=el('div',undefined,'actions start');row.append(inst);body.push(row);
+  out.replaceChildren(...body);
+}
+/* ---- installed plugins ---- */
+function pluginsList(r){
+  const box=$('plugins-list-body');
+  if(!r.plugins.length){box.replaceChildren(el('p','No plugins yet.','muted small-note'));return}
+  box.replaceChildren(...r.plugins.map(p=>pluginsRow(p,r)));
+}
+function pluginsRow(p,r){
+  const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
+  head.append(el('strong',p.name),' ',el('span',p.version,'muted'),' ',p.active?pill('On','success'):p.state==='on'?pill('On, but plugins are off on this hub','warn'):pill('Off'));
+  if(p.state==='on'&&p.missing.length)head.append(' ',pill('Needs your OK: '+p.missing.join(', '),'warn'));
+  if(p.too_old)head.append(' ',pill(p.too_old,'danger'));
+  const what=[PLUGINS_ORIGIN[p.origin]||p.origin];
+  if(p.widgets.length)what.push(p.widgets.length+' widget'+(p.widgets.length>1?'s':''));
+  if(p.agents.length)what.push(p.agents.length+' agent'+(p.agents.length>1?'s':''));
+  if(p.jobs.length)what.push(p.jobs.length+' board job'+(p.jobs.length>1?'s':''));
+  if(p.computer)what.push(p.settings.kit_source&&p.settings.kit_source!=='bundled'?'computers get project '+p.settings.kit_source:'files for computers');
+  info.append(head,el('small',what.join(' · '),'muted'));
+  if(p.description)info.append(el('small',p.description,'muted'));
+  for(const j of p.jobs){
+    const runs=j.runs.map(x=>`${x.project||'no project'}: next ${x.next?pluginsWhen(x.next):'not planned'}, last ${pluginsWhen(x.last)}${x.note?' ('+x.note+')':''}`);
+    info.append(el('small',`${j.title} · ${j.off?'off':(j.schedule||'by hand only')}${runs.length?' · '+runs.join('; '):(j.project==='each'?' · pick projects in Settings':'')}`,'muted'));
+  }
+  if(p.pending)info.append(el('small',p.pending.error?'Update check: '+p.pending.error:`Version ${p.pending.version} waits${p.pending.new_perms.length?' and needs '+p.pending.new_perms.join(', '):''}${p.pending.text_changed?'; its agent or job text changed':''}.`,'muted'));
+  const acts=el('span',undefined,'row-actions'),owner=r.may.manage;
+  const extra=el('div');extra.id='plugins-extra-'+p.id;
+  const btn=(t,f,cls)=>{const b=el('button',t,'sm'+(cls?' '+cls:''));b.type='button';b.onclick=busyHandler(b,f);acts.append(b);return b};
+  if(owner&&(p.state!=='on'||p.missing.length))btn(p.state==='on'?'Approve':'Turn on',async()=>pluginsTurnOn(p,extra,r),'primary');
+  if(p.state==='on'&&r.may.turn_off)btn('Turn off',async()=>{if(!confirm(`Turn ${p.name} off? Its widgets leave the pages and its agents and jobs stop. Its settings are kept.`))return;await pluginsSave('plugin_turn_off',{id:p.id},`${p.name} is off.`)});
+  if(owner)btn('Settings',async()=>pluginsSettings(p,extra,r));
+  if(owner&&p.active&&(p.jobs.length||p.agents.length))btn('Use',async()=>pluginsUse(p,extra,r));
+  if(owner&&p.pending&&!p.pending.error)btn('Update to '+p.pending.version,async()=>pluginsUpdate(p,extra,r));
+  if(owner&&p.source&&p.source.github&&r.hub.github)btn('Look for an update',async()=>pluginsSave('plugin_update_check',{id:p.id},'Checked.'));
+  if(owner&&p.removable)btn('Remove',async()=>{if(!confirm(`Remove ${p.name}? Its widgets leave every page. Board tasks it added stay.`))return;await pluginsSave('plugin_remove',{id:p.id},`${p.name} is removed.`)},'danger');
+  if(p.log&&p.log.length){const d=el('details');d.append(el('summary','Recent changes'),...p.log.map(x=>el('p',`${pluginsWhen(x.at)} · ${x.event}${x.detail?' · '+x.detail:''}${x.by?' · '+x.by:''}`,'small-note')));info.append(d)}
+  row.append(info,acts);
+  const wrap=el('div');wrap.append(row,extra);return wrap;
+}
+function pluginsTurnOn(p,box,r){
+  const need=p.missing.length?p.missing:p.needs;
+  const ticks=pluginsChecks('plugins-approve-'+p.id,need.map(k=>[k,r.perms[k]]),[]);
+  const go=el('button',p.state==='on'?'Approve these':'Turn on','primary');go.type='button';
+  go.onclick=busyHandler(go,async()=>{
+    const picked=pluginsPicked(ticks);
+    if(picked.length<need.length){notice('Tick each permission to approve it, or leave the plugin off.');return}
+    await pluginsSave('plugin_turn_on',{id:p.id,approve:p.approved.concat(picked)},`${p.name} is on.`);
+  });
+  const row=el('div',undefined,'actions start');row.append(go);
+  box.replaceChildren(el('p',`${p.name} needs your OK for each of these:`,'small-note'),ticks,row);
+}
+function pluginsSettings(p,box,r){
+  const s=p.settings,c=r.choices,parts=[];
+  const proj=pluginsChecks('plugins-projects-'+p.id,c.projects.map(x=>[x.id,x.name]),s.projects);
+  if(p.jobs.some(j=>j.project==='each'))parts.push(el('p','Projects its board jobs run in:','small-note'),proj);
+  let groups=null;
+  if(r.mode==='multi'&&p.widgets.length){
+    groups=pluginsChecks('plugins-groups-'+p.id,[['everyone','Everyone']].concat(c.groups.map(g=>[g.id,g.name])),s.widgets_for==='everyone'?['everyone']:s.widgets_for);
+    parts.push(el('p','Who may place its widgets (owners always may):','small-note'),groups);
+  }
+  let comps=null,src=null;
+  if(p.computer){
+    comps=pluginsChecks('plugins-computers-'+p.id,[['all','Every computer']].concat(c.computers.map(x=>[x.id,x.name])),s.computers==='all'?['all']:s.computers);
+    src=document.createElement('select');src.id='plugins-kit-source-'+p.id;src.append(new Option('The files that came with this hub','bundled'));
+    for(const x of c.projects)src.append(new Option('Project: '+x.name,x.id));src.value=s.kit_source||'bundled';
+    parts.push(el('p','Computers that get its files (a computer that already uses its own kit project keeps it):','small-note'),comps,settingsField('Where computers get it',src));
+  }
+  const sched={};
+  for(const j of p.jobs){
+    const i=document.createElement('input');i.type='text';i.value=j.schedule||'';i.placeholder='by hand only';i.maxLength=60;
+    const off=pluginsTick('plugins-job-off-'+p.id+'-'+j.key,'Off',j.off);sched[j.key]=[i,off];
+    const line=settingsField(`${j.title} (e.g. "mon 09:00", "daily 02:00", "every 6h"; at most once an hour)`,i);line.append(off);parts.push(line);
+  }
+  const tz=document.createElement('input');tz.type='text';tz.value=s.tz||'UTC';tz.maxLength=64;
+  if(p.jobs.length)parts.push(settingsField('Time zone for its job times',tz));
+  if(!parts.length){box.replaceChildren(el('p','This plugin has nothing to set.','muted small-note'));return}
+  const save=el('button','Save settings','primary');save.type='button';
+  save.onclick=busyHandler(save,async()=>{
+    const args={id:p.id};
+    if(p.jobs.some(j=>j.project==='each'))args.projects=pluginsPicked(proj);
+    if(groups){const g=pluginsPicked(groups);args.widgets_for=g.includes('everyone')?'everyone':g}
+    if(comps){const g=pluginsPicked(comps);args.computers=g.includes('all')?'all':g;args.kit_source=src.value}
+    if(p.jobs.length){args.jobs={};for(const [k,[i,off]] of Object.entries(sched))args.jobs[k]={schedule:i.value.trim(),off:off.querySelector('input').checked};args.tz=tz.value.trim()||'UTC'}
+    await pluginsSave('plugin_settings_set',args,`${p.name}: settings saved.`);
+  });
+  const row=el('div',undefined,'actions start');row.append(save);
+  box.replaceChildren(...parts,row);
+}
+function pluginsUse(p,box,r){
+  const parts=[],projOpts=()=>{const s=document.createElement('select');s.append(new Option('No project',''));for(const x of r.choices.projects)s.append(new Option(x.name,x.id));return s};
+  for(const j of p.jobs){
+    const where=j.project==='each'?projOpts():null;
+    const go=el('button','Run now','sm');go.type='button';
+    go.onclick=busyHandler(go,async()=>{await api('plugin_job_run_now',{id:p.id,job:j.key,project_id:where?where.value:''});notice(`${j.title} is on the board.`);await pluginsLoad()});
+    const line=el('div',undefined,'actions start');line.append(el('span',j.title),...(where?[where]:[]),go);parts.push(line);
+  }
+  if(p.agents.length){
+    const who=document.createElement('select');for(const a of p.agents)who.append(new Option(a.name,a.key));
+    const title=document.createElement('input');title.type='text';title.maxLength=200;title.placeholder='What should it do?';
+    const detail=document.createElement('textarea');detail.rows=3;detail.maxLength=8000;
+    const where=projOpts();
+    const send=el('button','Send to the board','primary');send.type='button';
+    send.onclick=busyHandler(send,async()=>{
+      if(!title.value.trim()){notice('Say what it should do.');return}
+      await api('plugin_agent_task',{id:p.id,agent:who.value,title:title.value.trim(),detail:detail.value,project_id:where.value});
+      notice('Sent to the board. The leader breaks it into tasks.');box.replaceChildren();
+    });
+    const row=el('div',undefined,'actions start');row.append(send);
+    parts.push(settingsField('Agent',who),settingsField('Work',title),settingsField('More detail',detail),settingsField('Project',where),row);
+  }
+  box.replaceChildren(...parts);
+}
+function pluginsUpdate(p,box,r){
+  const nw=p.pending.new_perms;
+  const ticks=nw.length?pluginsChecks('plugins-update-'+p.id,nw.map(k=>[k,r.perms[k]]),[]):null;
+  const go=el('button','Put in version '+p.pending.version,'primary');go.type='button';
+  go.onclick=busyHandler(go,async()=>{
+    const picked=ticks?pluginsPicked(ticks):[];
+    if(ticks&&p.state==='on'&&picked.length<nw.length){notice('Tick each new permission to approve it.');return}
+    await pluginsSave('plugin_update_apply',{id:p.id,approve:picked},`${p.name} is now version ${p.pending.version}.`);
+  });
+  const row=el('div',undefined,'actions start');row.append(go);
+  box.replaceChildren(el('p',p.pending.text_changed?'Its agent or job text changed: check it with Add a plugin before you put it in.':'Only the version changed what it brings.','small-note'),...(ticks?[el('p','It needs these new permissions:','small-note'),ticks]:[]),row);
+}

@@ -7,7 +7,7 @@
 var adminsWho=null,adminsSeq=0;
 const adminsRoles=[['owner','Co-owner'],['security','Security admin'],['people','People admin'],['auditor','Auditor']];
 // What a narrower admin sees: Settings tabs and sidebar sections. Their projects come through their own key, as any person's do.
-const adminsTabs={security:['general','security','approvals','people','data','usage','integrations'],people:['general','people','integrations'],auditor:['general','security','approvals','people','data','usage','integrations']};   // data: hub 1.55.0 (security admins place holds and export; auditors read); integrations: hub 1.59.0 (every admin links their own chat account; security admins and auditors read the settings); usage: hub 1.74.0 (the usage alerts, budgets and flags they read on Status before)
+const adminsTabs={security:['general','security','approvals','people','data','usage','integrations','plugins'],people:['general','people','integrations'],auditor:['general','security','approvals','people','data','usage','integrations','plugins']};   // data: hub 1.55.0 (security admins place holds and export; auditors read); integrations: hub 1.59.0 (every admin links their own chat account; security admins and auditors read the settings); usage: hub 1.74.0 (the usage alerts, budgets and flags they read on Status before); plugins: hub 1.100.0 (security admins turn plugins off, auditors read)
 const adminsNav={security:['projects-tab','status-tab','settings-tab'],people:['projects-tab','settings-tab'],auditor:['projects-tab','status-tab','settings-tab']};
 
 async function adminsStart(fresh){

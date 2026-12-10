@@ -139,13 +139,13 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']]
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0)
+const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0); Plugins: static/js/plugins.js (1.100.0)
 // 1.74.0: on a wide window the tabs are a side menu in four groups (the hub, access, work, usage); a gap opens above each group's first tab.
 const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
 // settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
 const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
-  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js
+  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js
 function settingsSlot(id){return $('settings-slot-'+id)}
 const settingsWide=matchMedia('(min-width:1180px)');
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
@@ -212,12 +212,14 @@ function settingsBuild(){
   if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
   if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
   if(typeof adminApiBuild==='function')adminApiBuild();   // Admin API and metrics: keys for scripts and scrapers (static/js/admin-api.js, hub 1.65.0)
+  if(typeof encryptionBuild==='function')encryptionBuild();   // Encryption at rest and in transit (static/js/encryption.js, hub 1.102.0)
   if(typeof approvalsBuild==='function')approvalsBuild();   // Approvals: waiting for your yes, what waits, recently decided (static/js/approvals.js, hub 1.43.0)
   if(typeof updatesBuild==='function')updatesBuild();   // Updates from GitHub: this hub, the available update, how updates install (static/js/updates.js, hub 1.48.0)
   if(typeof dataRulesBuild==='function')dataRulesBuild();   // Data: retention times, legal holds, export or delete a project or a person (static/js/data-rules.js, hub 1.55.0)
   if(typeof restoresBuild==='function')restoresBuild();   // Data: restore one project or one person from a backup (static/js/restores.js, hub 1.56.0)
   if(typeof integrationsBuild==='function')integrationsBuild();   // Integrations: event webhooks, Slack and Teams chat actions, the daily digest (static/js/integrations.js, hub 1.59.0)
   if(typeof trackersBuild==='function')trackersBuild();   // Integrations: issue trackers, work from a Jira or Linear issue (static/js/trackers.js, hub 1.66.0)
+  if(typeof pluginsBuild==='function')pluginsBuild();   // Plugins: widgets, agents and board jobs added without changing the hub's code (static/js/plugins.js, hub 1.100.0)
   const audit=settingsPanel('security','settings-audit','Audit trail','Every change and every refused call on this hub, newest first.');
   const list=el('div');list.id='audit-list';audit.append(list);
   // Projects: the state page defaults for every project without its own, and a way into one project's Settings tab.
@@ -425,7 +427,7 @@ async function settingsLoad(key){
     sum.replaceChildren(name,...(b?[look]:[]),links);
   }else if(key==='security'){
     const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
-    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
+    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -452,6 +454,9 @@ async function settingsLoad(key){
     if(typeof integrationsLoad==='function')await integrationsLoad();
     else $('settings-pane-integrations').replaceChildren(el('p','Reload the page to see the integrations.','muted small-note'));
     if(typeof trackersLoad==='function')await trackersLoad();   // 1.66.0
+  }else if(key==='plugins'){
+    if(typeof pluginsLoad==='function')await pluginsLoad();
+    else $('settings-pane-plugins').replaceChildren(el('p','Reload the page to see the plugins.','muted small-note'));
   }else if(key==='updates'){
     if(typeof updatesLoad==='function')await updatesLoad();
   }else if(key==='tasks'||key==='skills'||key==='usage'){

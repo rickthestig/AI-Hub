@@ -38,7 +38,14 @@ def same_disk(t):
  """True when a folder target sits on the hub's own disk (often: the other disk is not mounted), so one dead drive would lose both."""
  try: return os.stat(t['path']).st_dev==os.stat(DATA).st_dev
  except (OSError,KeyError): return False
-def bucket(t): return Bucket(t['endpoint'],t['bucket'],t['region'],t['access_key'],t.get('secret',''),t.get('prefix',''))
+def bucket(t): return Bucket(t['endpoint'],t['bucket'],t['region'],t['access_key'],_open_secret(t),t.get('prefix',''))
+def _open_secret(t):
+ """A bucket's secret: sealed in the settings since 1.99.0 (hubstore/sealed.py, bound to the target), plain when an older hub saved it."""
+ from hubstore.sealed import SEAL_PREFIX, SealError, unseal
+ v=t.get('secret','') or ''
+ if not v.startswith(SEAL_PREFIX): return v
+ try: return unseal(v,'offsite-bucket:'+t['id'])
+ except SealError: raise ValueError('the hub can no longer open this bucket\'s secret (its web token was replaced): enter it again') from None
 
 def check_target(raw,old):
  """One target as the owner sent it, checked; `old` is the saved target with the same id (its secret is kept when none is sent)."""
@@ -54,9 +61,13 @@ def check_target(raw,old):
  elif kind=='bucket':
   t.update(endpoint=check_endpoint(raw.get('endpoint','')),bucket=str(raw.get('bucket') or '').strip(),region=str(raw.get('region') or 'auto').strip().lower(),
    prefix=check_prefix(raw.get('prefix','aihub/')),access_key=str(raw.get('access_key') or '').strip())
-  t['secret']=str(raw.get('secret') or '') or ((old or {}).get('secret','') if old and old.get('access_key')==t['access_key'] else '')
+  given=str(raw.get('secret') or '')
+  t['secret']=given or ((old or {}).get('secret','') if old and old.get('access_key')==t['access_key'] and old.get('id')==t['id'] else '')
+  if len(t['access_key'])>128 or len(given)>256: raise ValueError('That access key or secret is too long')
   bucket(t)   # every field checked the way it will be used
-  if len(t['access_key'])>128 or len(t['secret'])>256: raise ValueError('That access key or secret is too long')
+  if given:
+   from hubstore.sealed import seal
+   t['secret']=seal(given,'offsite-bucket:'+t['id'])   # 1.99.0: never stored plain
  else:
   t['device']=str(raw.get('device') or '').strip()
   with connect() as c:

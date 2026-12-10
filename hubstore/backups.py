@@ -1,11 +1,13 @@
 """Scheduled, verified copies of the database. On PostgreSQL (hub 1.67.0) each copy is the same SQLite file, written from one snapshot of the
 PostgreSQL database by hubstore/pg_copy.py, so every backup tool and restore works the same on both kinds of storage."""
 import os, re, secrets, shutil, sqlite3, time
+from hubstore.atrest import AtRestLocked, backup_encrypt_wanted
 from hubstore.db import PG, connect
+from hubstore.offsite_crypt import SUFFIX, encrypt_file
 from hubstore.formats import file_size
 from hubstore.settings import BACKUP_DIR, BACKUP_HOURS, BACKUP_KEEP, DB
 
-BACKUP_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3')
+BACKUP_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3(\.aihb)?')   # .aihb: encrypted with the recovery key (hub 1.102.0, hubstore/atrest.py)
 def _meta(c,key,default=''):
  r=c.execute('SELECT value FROM meta WHERE key=?',(key,)).fetchone()
  return r[0] if r else default
@@ -47,7 +49,16 @@ def backup_now():
      src.backup(dst); dst.execute('PRAGMA journal_mode=DELETE'); dst.commit()  # one self-contained file, no -wal beside it
     finally: dst.close(); src.close()
    _backup_check(tmp,live)
-   name=time.strftime('hub-%Y%m%d-%H%M%S.sqlite3',time.gmtime(now)); os.replace(tmp,BACKUP_DIR/name)
+   name=time.strftime('hub-%Y%m%d-%H%M%S.sqlite3',time.gmtime(now))
+   try:
+    with connect() as c: key=backup_encrypt_wanted(c)
+   except AtRestLocked: key=None   # the data key does not open (another web token): keep this backup plain rather than none
+   if key:   # 1.102.0: encrypted with the recovery key as soon as it passed its check; the plain copy never reaches its name
+    sealed=BACKUP_DIR/('.partial-'+secrets.token_hex(4)+SUFFIX)
+    try: encrypt_file(tmp,sealed,key); os.replace(sealed,BACKUP_DIR/(name+SUFFIX)); name+=SUFFIX
+    finally:
+     if sealed.exists(): sealed.unlink()
+   else: os.replace(tmp,BACKUP_DIR/name)
   finally:
    if tmp.exists(): tmp.unlink()
   for old in backups_list()[BACKUP_KEEP:]: (BACKUP_DIR/old['name']).unlink()

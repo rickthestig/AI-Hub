@@ -214,7 +214,7 @@ class RunTests(Base):
         api = self.hub(self.answers())
         ms = fake_switch(['claude', 'codex'], {})
         results = iter([(1, '', 'Usage limit reached'), (0, 'done', '')])
-        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes: next(results)):
+        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes, env=None: next(results)):
             self.assertTrue(tasks.run(aihub.HERE, 'p1', ms=ms))
         self.assertEqual([a['detail'].split(' on ')[0] for a in api.ops('prompt_handoff_report')], ['Claude', 'Codex'])
         self.assertEqual(api.ops('prompt_handoff_reply')[0]['reply'], 'done')

@@ -66,23 +66,45 @@ reason: a **command** (a program name such as `pytest` or `npm`; never a shell o
 program that can run other code (`python3`, `node`, `npm`, `uv`, `docker`, `git` ...) is marked so you know what a yes allows.
 
 - The approved list belongs to the **project**. A tool the project already has never asks again, and neither does the hub's own MCP server.
-- When the list has anything new, the item waits as **Needs your OK on tools**: none of its tasks goes out until you answer. Answer in
-  **Approvals** or on the item's pop-up: **Approve tools** adds them to the project's list (and lets any other item there that now needs
-  nothing new go ahead), **Edit tools** changes the list first, **Decline tools** lets its tasks go ahead without them, and the agent is told
-  which tools were not approved. Cancel the item to stop the work instead.
-- Approving needs a fresh sign-in in the portal and is written to the audit log. On a multi-user hub, a project's maintainers may approve on
-  their own page when Approvals are set to maintainers, but never for an item they added themselves. Only the portal can approve: no key,
-  agent or MCP tool can.
-- Board settings, **Ask for my OK before board work uses tools its project has not been given**, is on by default. Off: nothing waits, and
-  nothing is added to the project's list (its tasks run without the new tools, as before).
-- `project_tools_get` (MCP tool and client call) reads a project's approved list, what waits for an OK, and what each kind of agent does with
-  it. An agent adding a ready task with `board_add` (kind task) may pass `tools`; it waits the same way.
+- Since hub 1.98.0 nothing waits for an OK on tools: the tools the leader names are added to the project's list at once and its tasks go
+  out. The OK you give is on folders outside a task's own instead (below). Lists that waited under 1.87.0 were granted when 1.98.0 started.
+- **Use tools** (Board settings, on by default) gives board work the tools its leader names. Off, nothing is added to the project's list and
+  board work gets no tools beyond its folder and the hub's own MCP server (client aihub-1.38.0 or newer leaves the project's rules out). Each
+  item or task can choose for itself: a **Use tools** box in **Add to the board**, and **Use tools** or **Don't use tools** on its pop-up
+  (`board_task_set use_tools`). An agent's `board_add` takes `use_tools` too. The old setting `ask_tools` is still accepted and does nothing.
+- **Edit tools** on a pop-up changes an unfinished item's list; new ones join the project's list unless Use tools is off for it.
+  `project_tools_remove` takes one off the project again.
+- `project_tools_get` (MCP tool and client call) reads a project's list and what each kind of agent does with it. An agent adding a ready
+  task with `board_add` (kind task) may pass `tools`.
 
-What each agent does with the approved list: the AI Hub client (aihub-1.36.0) writes the project's commands and MCP servers into the task's
-folder as Claude Code allow rules (`.claude/settings.local.json`: `Bash(<name>:*)`, `mcp__<name>`), nothing wider and never a bypass; an MCP
-server still has to be set up on that computer. Codex (`--sandbox workspace-write`) and OpenCode (`run --auto`) have no per-folder allow
-list, so their runs are not narrowed per project, and the approval view says so. Network hosts and credential names are listed for the agent
-in the task itself; no agent here narrows them per project. Every task is also told which tools were approved and which were not.
+What each agent does with the list: the AI Hub client (aihub-1.36.0) writes the project's commands and MCP servers into the task's folder as
+Claude Code allow rules (`.claude/settings.local.json`: `Bash(<name>:*)`, `mcp__<name>`), nothing wider and never a bypass; an MCP server
+still has to be set up on that computer. Codex (`--sandbox workspace-write`) and OpenCode (`run --auto`) have no per-folder allow list, so
+their runs are not narrowed per project. Network hosts and credential names are listed for the agent in the task itself; no agent here
+narrows them per project.
+
+### Folders outside a task's own (hub 1.98.0, client aihub-1.38.0)
+
+Board work runs in its own task folder (`~/.config/ai-hub/tasks/<id>/` on the computer). When it must read or change files elsewhere, for
+example publishing a site into its web root, it asks, and you decide each folder:
+
+- A worker ends its answer with one line per folder: `NEED FOLDER: /absolute/path | read or write | why`. The task goes back to **To do**
+  and waits as **Waits for your OK on a folder outside its own**; nothing goes out until you answer. The leader can name folders on a task of
+  its breakdown too (`"folders": [...]`), and that task waits the same way.
+- Answer in **Approvals** (kind Folder) or on the task's pop-up: **Allow** or **Decline**. Allowed, the task goes out again and carries on
+  where it stopped, with the folder in its prompt. Declined, it goes on without it and is told not to ask again; a folder inside one you
+  declined is not asked for again either.
+- **Allow a folder** on a task's pop-up gives one before anyone asks; on an item it holds for all its tasks. **Remove** takes one off.
+  (`board_folder_allow`, `board_folder_remove`; portal only.)
+- Never allowed: the root, system folders (`/etc`, `/usr`, `C:/Windows` ...), a home folder as a whole or anything above one, folders that
+  hold keys (`.ssh`, `.gnupg`, `.aws`, `.claude` ...), the AI Hub client's own folder, wildcards, `~`, `..` and relative paths.
+- Reviews and breakdowns get every folder read only. On a multi-user hub a project's maintainers may decide on their own page, never for a
+  task they added.
+
+What the computer does: the AI Hub client (aihub-1.38.0) asks the hub what the task it took may use (`board_task_access`, only for a task its
+own key claimed), checks each folder again, and writes Claude Code rules in the task's folder: read gives `Read(//path/**)`; write gives
+`Read(//path/**)` and `Edit(//path/**)` and adds the folder to `additionalDirectories`, so the unattended run may change and delete files
+there. Windows paths are written as `//c/path`. Codex and OpenCode are not narrowed to folders: they run as they are set up on that computer.
 
 ## 3. Usage left
 

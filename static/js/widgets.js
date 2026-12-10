@@ -152,7 +152,8 @@ function card(page,id,s){
   if(!c||c.updated!==w.updated){
     const box=h('article',undefined,'panel widget-card');box.setAttribute('aria-label',w.spec.title);
     const head=h('div',undefined,'widget-head');head.append(h('h2',w.spec.title));
-    if(!w.mine&&state.mode==='multi')head.append(h('span','shared by '+w.by,'muted widget-meta'));
+    if(w.plugin)head.append(h('span','from '+w.by,'muted widget-meta'));   // 1.100.0: a plugin's widget
+    else if(!w.mine&&state.mode==='multi')head.append(h('span','shared by '+w.by,'muted widget-meta'));
     const body=h('div',undefined,'widget-body');
     box.append(head,body);s.replaceChildren(box);
     c={page,id,box,body,updated:w.updated,loaded:0,busy:false};cards.set(page+' '+id,c);
@@ -485,7 +486,7 @@ function customizeMine(page,box){
   lay.order.forEach((id,i)=>{
     const li=h('li',undefined,'widgets-order-row'),d=defaultOf(page,id),w=widgetOf(id);
     const info=h('span',undefined,'row-info');info.append(h('strong',titleOf(page,id)));
-    info.append(h('small',d?'Built in'+(d.locked||locked.has(id)?' · locked by the hub\'s owners':''):w?(w.mine?'Yours':'Shared by '+w.by)+(w.usable?'':' · '+w.why)+(locked.has(id)?' · locked by the hub\'s owners':''):'','muted'));
+    info.append(h('small',d?'Built in'+(d.locked||locked.has(id)?' · locked by the hub\'s owners':''):w?(w.mine?'Yours':w.plugin?'From '+w.by:'Shared by '+w.by)+(w.usable?'':' · '+w.why)+(locked.has(id)?' · locked by the hub\'s owners':''):'','muted'));
     const size=lay.size[id]||(d?'wide':(w&&w.spec.size)||'small');
     const acts=h('span',undefined,'row-actions');
     const up=btn('Up','ghost',()=>{const o=[...lay.order];[o[i-1],o[i]]=[o[i],o[i-1]];return redo({...lay,order:o})});up.disabled=i===0;up.setAttribute('aria-label','Move '+titleOf(page,id)+' up');
@@ -500,7 +501,7 @@ function customizeMine(page,box){
     list.append(li);
   });
   box.append(h('h3','On this page'),list);
-  const addable=[...lay.removed.map(id=>[id,'Put back: '+titleOf(page,id)]),...state.widgets.filter(w=>!lay.order.includes(w.id)).map(w=>[w.id,w.spec.title+(w.mine?'':' (shared by '+w.by+')')])];
+  const addable=[...lay.removed.map(id=>[id,'Put back: '+titleOf(page,id)]),...state.widgets.filter(w=>!lay.order.includes(w.id)).map(w=>[w.id,w.spec.title+(w.mine?'':w.plugin?' (from '+w.by+')':' (shared by '+w.by+')')])];
   if(addable.length){
     const sel=choose([['','Choose a widget'],...addable],''),row=h('div',undefined,'actions start');
     row.append(field('Add to this page',sel),btn('Add','',async()=>{if(!sel.value)return;await redo({...lay,order:[sel.value,...lay.order],removed:lay.removed.filter(x=>x!==sel.value)})}));
@@ -690,7 +691,7 @@ function hubPane(page,box){
     const builtIn=ALL_BUILT_IN[p]||[],cand=[...builtIn,...s.shared.map(w=>w.id)];
     const order=saved?saved.order.filter(i=>cand.includes(i)):[...builtIn],size=saved&&saved.size||{},removed=new Set(saved?saved.removed||[]:[]);
     const rows=[...order,...cand.filter(i=>!order.includes(i))];
-    const title=id=>{const w=s.shared.find(x=>x.id===id);return w?w.title+' (shared by '+w.by+')':BUILT_IN_NAMES[id]||id};
+    const title=id=>{const w=s.shared.find(x=>x.id===id);return w?w.title+(w.plugin?' (from '+w.by+')':' (shared by '+w.by+')'):BUILT_IN_NAMES[id]||id};
     const on={},wide={},partOn={},list=h('ol',undefined,'widgets-order'),hid=saved&&saved.hidden||{};
     const saveStart=async(ordered)=>{
       const o=ordered.filter(i=>on[i].checked);

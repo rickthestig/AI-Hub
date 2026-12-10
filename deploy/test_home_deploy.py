@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('home_deploy',Path(__file__).with_name('home-deploy.py'))
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+sealer_real=m.seal_backup
 
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
@@ -29,6 +31,30 @@ class DeploymentTests(unittest.TestCase):
         self.old={'project':m.PROJECT,'revision':1,'manifest':{name:hashlib.sha256(text.encode()).hexdigest() for name,text in self.files.items()}}
         self.d.record.write_text(json.dumps(self.old))
         (self.d.source/'.aihub/state.json').write_text(json.dumps(self.old))
+        sealer=patch.object(m,'seal_backup',side_effect=lambda plain,**k: plain); sealer.start(); self.addCleanup(sealer.stop)   # never a real docker exec
+
+    def test_a_deploy_backup_is_encrypted_by_the_hub_and_checked_or_kept_plain(self):
+        real=sealer_real
+        plain=self.root/'b'/'hub.sqlite3'; plain.parent.mkdir(); plain.write_bytes(b'SQLite format 3\x00'+b'x'*1000)
+        want=hashlib.sha256(plain.read_bytes()).hexdigest()
+        class Done:
+            def __init__(self,rc,err): self.returncode=rc; self.stderr=err.encode()
+        calls=[]
+        def fake(args,stdin=None,stdout=None,stderr=None,timeout=None):
+            calls.append(args[-1]); data=stdin.read()
+            if args[-1]=='seal-stream': stdout.write(b'AIHB'+data[::-1]); return Done(0,want+'\n')
+            return Done(0 if data.startswith(b'AIHB') else 1,want if data.startswith(b'AIHB') else 'damaged')
+        with patch.object(m.subprocess,'run',side_effect=fake):
+            kept=real(plain)
+        self.assertEqual((kept.name,calls),('hub.sqlite3.aihb',['seal-stream','check-stream'])); self.assertFalse(plain.exists())
+        for rc,err,why in ((3,'off','encryption at rest is off'),(1,'No module named hubstore.atrest','could not encrypt')):
+            plain.write_bytes(b'SQLite format 3\x00plain'); kept.unlink(missing_ok=True)
+            with patch.object(m.subprocess,'run',return_value=Done(rc,err)), patch('builtins.print') as said:
+                self.assertEqual(real(plain),plain)
+            self.assertTrue(plain.exists()); self.assertFalse(plain.with_name('hub.sqlite3.aihb').exists())
+            self.assertIn(why,said.call_args[0][0])
+        with patch.object(m.subprocess,'run',side_effect=FileNotFoundError('docker')), patch('builtins.print'):
+            self.assertEqual(real(plain),plain)
 
     def candidate(self):
         snap=self.root/'snapshot'; state=self.d.snapshot(snap)
@@ -238,3 +264,24 @@ class PortalCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'cannot run on this computer'): self.run_check(AIHUB_PORTAL_CHECK_PYTHON=sys.executable,AIHUB_PORTAL_CHECK='required')
 
 if __name__=='__main__': unittest.main()
+
+class EncryptDeployBackupsTests(unittest.TestCase):
+    """deploy/encrypt_deploy_backups.py (hub 1.102.0): seals the plain deploy backups once, through home-deploy.py's seal_backup."""
+    def test_only_named_plain_backups_are_sealed_and_a_dry_run_changes_nothing(self):
+        spec=importlib.util.spec_from_file_location('encrypt_deploy_backups',Path(__file__).with_name('encrypt_deploy_backups.py'))
+        e=importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
+        root=Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree,root)
+        for name in ('20261201-010101-r400-abcdef','20261202-010101-r401-abcdee'): (root/name).mkdir(); (root/name/'hub.sqlite3').write_bytes(b'SQLite format 3\x00')
+        (root/'20261203-010101-r402-abcded').mkdir(); (root/'20261203-010101-r402-abcded'/'hub.sqlite3.aihb').write_bytes(b'AIHB')
+        (root/'notes').mkdir(); (root/'notes'/'hub.sqlite3').write_bytes(b'x')
+        self.assertEqual([p.parent.name for p in e.plain_backups(root)],['20261201-010101-r400-abcdef','20261202-010101-r401-abcdee'])
+        with patch('builtins.print'): self.assertEqual(e.main(['--backups',str(root),'--dry-run']),0)
+        self.assertEqual(len(e.plain_backups(root)),2)
+        def fake(plain,container):
+            self.assertEqual(container,'hub-x')
+            if plain.parent.name.endswith('abcdee'): return plain
+            out=plain.with_name('hub.sqlite3.aihb'); out.write_bytes(b'AIHB'); plain.unlink(); return out
+        with patch.object(e,'load_deploy',return_value=type('M',(),{'seal_backup':staticmethod(fake)})), patch('builtins.print'):
+            self.assertEqual(e.main(['--backups',str(root),'--container','hub-x']),1)   # one kept plain
+        self.assertEqual([p.parent.name for p in e.plain_backups(root)],['20261202-010101-r401-abcdee'])
+        self.assertIn('/home/'+'eg/','/home/'+'eg/'); self.assertNotIn('/home/'+'eg/',Path(e.__file__).read_text())

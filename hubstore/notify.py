@@ -9,6 +9,7 @@ import hashlib, json, re, secrets, time
 from urllib.parse import urlsplit
 from hubstore.db import connect
 from hubstore.teamwork import hub_mode
+from hubstore.atrest import atrest_get, atrest_put, register
 from hubstore.webpush import vapid_new, wp_unb64
 
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
@@ -84,9 +85,20 @@ def _nt_vapid(c):
  r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
  if not r:
   secret,public=vapid_new()
-  c.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('notify_vapid',?)",(json.dumps({'secret':secret,'public':public}),))
+  c.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('notify_vapid',?)",(json.dumps({'secret':atrest_put(secret,NT_VAPID_PURPOSE,c),'public':public}),))
   r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
  return json.loads(r['value'])
+NT_VAPID_PURPOSE='notify-vapid'   # hubstore/atrest.py purpose (1.102.0)
+def _nt_vapid_secret(vapid,c=None):
+ """The push sender key's private half: kept encrypted when encryption at rest is on (hubstore/atrest.py), so the recovery key opens it too."""
+ return atrest_get(vapid['secret'],NT_VAPID_PURPOSE,c)
+def _nt_vapid_field(c,convert):
+ """hubstore/atrest.py: the push sender key, rewritten encrypted or plain."""
+ r=c.execute("SELECT value FROM meta WHERE key='notify_vapid'").fetchone()
+ if r:
+  v=json.loads(r['value']); new=convert(v.get('secret',''),NT_VAPID_PURPOSE)
+  if new!=v.get('secret'): v['secret']=new; c.execute("UPDATE meta SET value=? WHERE key='notify_vapid'",(json.dumps(v),))
+register('push sender key',_nt_vapid_field)
 def _nt_events(events,person=False):
  known=NT_PERSON_EVENTS if person else NT_EVENTS
  if events is None or events=='': return [e for e in known if e not in NT_OPT_IN]
@@ -109,11 +121,21 @@ def _nt_url(url,hosts,path,what,subdomains=False):
  if not url or len(url)>NT_URL_MAX or any(ch.isspace() or ord(ch)<32 for ch in url) or p.scheme!='https' or p.username or p.password or port not in (None,443) or not known or not p.path.startswith(path):   # path: one prefix or a tuple of them
   raise ValueError(f'{what}: the address must be https on '+' or '.join(hosts))
  return url
+def _nt_open(r):
+ """A destination's address. A webhook address works like a password, so since 1.99.0 it is sealed in the database (hubstore/sealed.py,
+ purpose alert-hook:<id>); one an older hub stored plain is read as it is until hubstore/project_secrets.plain_secrets_seal seals it.
+ '' when it no longer opens (the hub's web token was replaced): the portal asks for it again."""
+ from hubstore.sealed import SEAL_PREFIX, SealError, unseal
+ e=r['endpoint'] or ''
+ if r['kind']=='push' or not e.startswith(SEAL_PREFIX): return e
+ try: return unseal(e,'alert-hook:'+r['id'])
+ except SealError: return ''
 def _nt_where(kind,endpoint):
+ if not endpoint: return 'enter the address again (the hub can no longer open it)'
  host=urlsplit(endpoint).hostname or ''
  return host if kind=='push' else host+'/…'+endpoint[-4:]   # a webhook address works like a password: show only its end
 def _nt_view(r):
- return dict(id=r['id'],**({'user':r['user']} if 'user' in r.keys() else {}),kind=r['kind'],name=r['name'],where=_nt_where(r['kind'],r['endpoint']),events=json.loads(r['events']),enabled=bool(r['enabled']),
+ return dict(id=r['id'],**({'user':r['user']} if 'user' in r.keys() else {}),kind=r['kind'],name=r['name'],where=_nt_where(r['kind'],_nt_open(r)),events=json.loads(r['events']),enabled=bool(r['enabled']),
   created=r['created'],last_ok=r['last_ok'],last_error=r['last_error'],failures=r['failures'],
   fingerprint=hashlib.sha256(r['endpoint'].encode()).hexdigest()[:16] if r['kind']=='push' else '')
 _NT_WANT=[0.0,frozenset(),frozenset()]   # [until, the events some destination of the owner's wants, the events some person's destination wants]
@@ -154,6 +176,8 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   r=c.execute(f'SELECT id FROM {table} WHERE endpoint=?',(endpoint,)).fetchone()
+  if not r and kind!='push':   # a sealed address differs each time it is sealed: compare what each opens to
+   r=next((x for x in c.execute(f"SELECT id,kind,endpoint FROM {table} WHERE kind<>'push'").fetchall() if _nt_open(x)==endpoint),None)
   if r:   # the same phone, browser or webhook again: update it and turn it back on (a shared browser now alerts whoever subscribed it last)
    tid=r['id']
    c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid))
@@ -163,6 +187,9 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
    if (c.execute('SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)) if user else c.execute('SELECT COUNT(*) FROM notify_targets')).fetchone()[0]>=most:
     raise ValueError(f'At most {most} alert destinations: remove one first')
    tid=('np_' if user else 'nt_')+secrets.token_hex(6)
+   if kind!='push':
+    from hubstore.sealed import seal
+    endpoint=seal(endpoint,'alert-hook:'+tid)   # 1.99.0: never stored plain (SealError when the hub cannot read its web token)
    if user: c.execute('INSERT INTO notify_person_targets(id,user,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?,?)',(tid,user,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
    else: c.execute('INSERT INTO notify_targets(id,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?)',(tid,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
   r=c.execute(f'SELECT * FROM {table} WHERE id=?',(tid,)).fetchone()

@@ -125,10 +125,10 @@ def _access_step():
 def _board_step():
  b=store.board_settings()
  now=[('Board','Running' if b['running'] else 'Off'),('Before board work runs on a computer','Ask there first' if b['ask_first'] else 'Runs in the background'),
-      ('New tools for a project','Wait for your OK' if b.get('ask_tools') else 'Used without asking'),('Any installed agent may take work',_yes(b.get('any_agent')))]
+      ('Tools the leader names','Used (added to the project)' if b.get('use_tools',True) is not False else 'Not used'),('Folders outside a task\'s own','Each waits for your OK'),('Any installed agent may take work',_yes(b.get('any_agent')))]
  return _step('board','The agent board',
   'The board hands tasks to agents on your computers. As installed it runs that work in the background, with no question on the computer, '
-  'and asks you only when a project needs new tools. You can have each piece of work ask on the computer first, or turn the board off.',
+  'and asks you only when a task needs a folder outside its own. You can have each piece of work ask on the computer first, or turn the board off.',
   now=now,
   choices=[_choice('background','Run in the background (as installed)','Work starts on its own on a computer that has the agent.',b['running'] and not b['ask_first'],('board_settings_set',dict(running=True,ask_first=False))),
            _choice('ask','Ask on the computer first','Each piece of board work shows a question on the computer before it runs.',b['running'] and b['ask_first'],('board_settings_set',dict(running=True,ask_first=True))),

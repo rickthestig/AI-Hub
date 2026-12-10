@@ -3,6 +3,7 @@ import shutil, time
 from hubstore.backups import _backup_state, _meta_set
 from hubstore.db import connect
 from hubstore.lookups import _restricted
+from hubstore.atrest import atrest_alerts
 from hubstore.offsite import offsite_alerts
 from hubstore.settings import BACKUP_HOURS, DATA, LOW_DISK, SILENT_MINUTES, STARTED
 
@@ -18,6 +19,7 @@ def alerts():
    if b['last_error'] and b['last_attempt']>=b['last_ok']: add('backup-failed','error','The last database backup failed: '+b['last_error'])
    elif now-max(b['last_ok'],STARTED)>2*BACKUP_HOURS*3600: add('backup-stale','warn','No database backup has succeeded for '+str(round((now-max(b['last_ok'],STARTED))/3600))+' hours')
   for a in offsite_alerts(c,now): add(*a)   # off-disk copies: failed, overdue, drill failed, not fetched, recovery key not written down
+  for a in atrest_alerts(c,now): add(*a)   # 1.102.0: encrypted values do not open, recovery key not written down, keys over plain HTTP
   failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]

@@ -48,6 +48,7 @@ from hub_tests.identity_cases import *  # noqa: F401,F403
 from hub_tests.branding_cases import *  # noqa: F401,F403
 from hub_tests.routine_cases import *  # noqa: F401,F403
 from hub_tests.offsite_cases import *  # noqa: F401,F403
+from hub_tests.atrest_cases import *  # noqa: F401,F403
 from hub_tests.settings_page_cases import *  # noqa: F401,F403
 from hub_tests.notify_cases import *  # noqa: F401,F403
 from hub_tests.teamwork_versions_cases import *  # noqa: F401,F403
@@ -95,6 +96,7 @@ from hub_tests.review_fixes_cases import *  # noqa: F401,F403
 from hub_tests.board_cases import *  # noqa: F401,F403
 from hub_tests.board_completed_cases import *  # noqa: F401,F403
 from hub_tests.board_tools_cases import *  # noqa: F401,F403
+from hub_tests.board_folders_cases import *  # noqa: F401,F403
 from hub_tests.readme_refresh_cases import *  # noqa: F401,F403
 from hub_tests.deps_cases import *  # noqa: F401,F403
 from hub_tests.admin_api_cases import *  # noqa: F401,F403
@@ -115,6 +117,9 @@ from hub_tests.proposals_cases import *  # noqa: F401,F403  (1.93.0: proposed ch
 from hub_tests.setup_guide_cases import *  # noqa: F401,F403  (1.94.0: the setup guide a fresh hub offers)
 from hub_tests.live_checks_cases import *  # noqa: F401,F403  (1.95.0: checks before a save goes live)
 from hub_tests.clashes_cases import *  # noqa: F401,F403  (1.96.0: the clash screen)
+from hub_tests.project_secrets_cases import *  # noqa: F401,F403  (1.99.0: secrets stay on computers; the hub keeps names only and seals what it must hold)
+from hub_tests.plugin_cases import *  # noqa: F401,F403  (1.100.0: plugins)
+from hub_tests.peer_hubs_cases import *  # noqa: F401,F403  (1.101.0: sharing a project between two hubs)
 from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.

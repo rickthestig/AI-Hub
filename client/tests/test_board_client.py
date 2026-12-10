@@ -89,16 +89,19 @@ class ModelTests(unittest.TestCase):
 
     def test_execute_runs_the_model_the_board_asked_for(self):
         reg, argv = fake_ms(['opus', 'sonnet'])
-        ran = []
+        ran, envs = [], []
         ms = types.SimpleNamespace(load_config=lambda: {'chain': []}, registry=lambda conf: reg, headless_argv=argv,
                                    resolve_model=lambda spec, hints: next((m for m in spec.get('models') or [] if m in hints), ''),
                                    entry_label=lambda entry, reg: entry['agent'] + ':' + entry['model'], OUT_OF_USAGE=tasks.re.compile('usage limit'))
         temp = Path(tempfile.mkdtemp())
         with patch.object(aihub, 'CONFIG', temp / 'config.json'), patch.object(tasks, '_report', lambda *a, **k: None), \
-             patch.object(tasks, 'run_agent', lambda a, cwd, minutes: (ran.append(a), (0, 'answer', ''))[1]):
+             patch.object(tasks, 'run_agent', lambda a, cwd, minutes, env=None: (ran.append(a), envs.append(env), (0, 'answer', ''))[2]), \
+             patch.dict('os.environ', {'ENABLE_CLAUDEAI_MCP_SERVERS': ''}):
+            tasks.os.environ.pop('ENABLE_CLAUDEAI_MCP_SERVERS')
             answer = tasks.execute(aihub.HERE, {'id': 't1', 'agent': 'claude', 'model': 'sonnet', 'prompt': 'Do it', 'from_label': 'Board'}, {}, ms)
         self.assertTrue(answer.startswith('answer'))
         self.assertEqual(ran[0][-2:], ['--model', 'sonnet'])
+        self.assertEqual(envs[0]['ENABLE_CLAUDEAI_MCP_SERVERS'], 'false')   # client aihub-1.40.1: not the claude.ai account's connectors
 
 
 class UsageLeftTests(unittest.TestCase):

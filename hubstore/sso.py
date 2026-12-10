@@ -133,6 +133,16 @@ def sso_providers():
    invites=[dict(user=r['user'],name=people.get(r['user'],'A removed person'),provider=r['provider'],email=r['email'],created=r['created'])
             for r in c.execute('SELECT * FROM sso_invites ORDER BY created DESC')],
    roles=list(PERSON_ROLES),auth_methods=list(SSO_AUTH_METHODS),owner=_owner_links(c))
+def _sso_seal(secret,provider_id):
+ """A provider's client secret as it is stored (1.99.0): sealed (hubstore/sealed.py), bound to the provider."""
+ from hubstore.sealed import seal
+ return seal(secret,'sso-client:'+provider_id)
+def _sso_open(stored,provider_id):
+ """The client secret to send: opened when sealed, as is when an older hub stored it plain, '' when it no longer opens (enter it again)."""
+ from hubstore.sealed import SEAL_PREFIX, SealError, unseal
+ if not stored or not stored.startswith(SEAL_PREFIX): return stored or ''
+ try: return unseal(stored,'sso-client:'+provider_id)
+ except SealError: return ''
 def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secret: str | None=None,auth: str='client_secret_basic',
                      scopes: str='openid email profile',groups_claim: str='groups',email_domains=None,default_role: str='',rules: list | None=None,
                      sync: bool=True,create_people: bool=True,enabled: bool=True):
@@ -172,11 +182,13 @@ def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secr
   secret=client_secret if client_secret is not None else (old['secret'] if old else None)
   if auth!='none' and not secret: raise ValueError('This provider needs its client secret (or auth none for a public client)')
   if old:
+   if client_secret: secret=_sso_seal(client_secret,id)
    c.execute('UPDATE sso_providers SET data=?,secret=?,updated=? WHERE id=?',(json.dumps(data),secret if auth!='none' else None,now,id))
   else:
    if c.execute('SELECT COUNT(*) FROM sso_providers').fetchone()[0]>=SSO_MAX_PROVIDERS: raise ValueError(f'A hub keeps up to {SSO_MAX_PROVIDERS} sign-in providers')
    base=re.sub(r'[^a-z0-9]+','-',name.lower()).strip('-')[:24] or 'sso'
    id=base if SSO_ID_RE.fullmatch(base) and not _provider(c,base) else base[:20]+'-'+secrets.token_hex(2)
+   if secret and auth!='none': secret=_sso_seal(secret,id)
    c.execute('INSERT INTO sso_providers VALUES(?,?,?,?,?)',(id,json.dumps(data),secret if auth!='none' else None,now,now))
   return _view(_provider(c,id))
 def sso_provider_remove(id: str):
@@ -226,7 +238,7 @@ def sso_provider_config(provider_id,include_off=False):
   r=_provider(c,provider_id)
   if not r: return None
   d=json.loads(r['data'])
-  return dict(d,id=r['id'],secret=r['secret'] or '') if d.get('enabled') or include_off else None
+  return dict(d,id=r['id'],secret=_sso_open(r['secret'],r['id'])) if d.get('enabled') or include_off else None
 
 # ---- sign-ins in progress -----------------------------------------------------------------------------------------------------------------
 def sso_request_begin(provider,purpose,ref=''):

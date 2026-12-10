@@ -36,28 +36,41 @@ def _aad(header,index,last): return header+struct.pack('>IB',index,last)
 def _nonce(header,index): return header[13:21]+struct.pack('>I',index)   # the header's nonce prefix, then the chunk number
 def encrypt_file(src,dst,key):
     """Encrypt the file at src into dst. Returns (sha256 of src, sha256 of dst)."""
+    with open(src,'rb') as f, open(dst,'wb') as out:
+        result=encrypt_stream(f,out,key)
+        out.flush(); os.fsync(out.fileno())
+    return result
+def encrypt_stream(f,out,key):
+    """Encrypt what the readable binary f holds into the writable binary out (hub 1.102.0: a deploy backup is piped through the hub this way,
+    deploy/home-deploy.py). Returns (sha256 of what was read, sha256 of what was written)."""
     header=HEADER.pack(MAGIC,VERSION,key_id(key),secrets.token_bytes(8),CHUNK); box=AESGCM(key)
     plain=hashlib.sha256(); sealed=hashlib.sha256(header)
-    with open(src,'rb') as f, open(dst,'wb') as out:
-        out.write(header); block=f.read(CHUNK); index=0
-        while True:
-            following=f.read(CHUNK); last=0 if following else 1
-            plain.update(block)
-            ct=box.encrypt(_nonce(header,index),block,_aad(header,index,last))
-            frame=FRAME.pack(last,len(ct))+ct; out.write(frame); sealed.update(frame)
-            if last: break
-            block=following; index+=1
-            if index>=1<<32: raise ValueError('file too large to encrypt')
-        out.flush(); os.fsync(out.fileno())
+    out.write(header); block=_fill(f,CHUNK); index=0
+    while True:
+        following=_fill(f,CHUNK); last=0 if following else 1
+        plain.update(block)
+        ct=box.encrypt(_nonce(header,index),block,_aad(header,index,last))
+        frame=FRAME.pack(last,len(ct))+ct; out.write(frame); sealed.update(frame)
+        if last: break
+        block=following; index+=1
+        if index>=1<<32: raise ValueError('file too large to encrypt')
     return plain.hexdigest(),sealed.hexdigest()
+def _fill(f,size):
+    """Up to size bytes: a pipe can hand back less than asked before its end, so read until full or the end."""
+    parts=[]; got=0
+    while got<size:
+        data=f.read(size-got)
+        if not data: break
+        parts.append(data); got+=len(data)
+    return b''.join(parts)
 
 def _read(f,size,what):
-    data=f.read(size)
+    data=_fill(f,size)
     if len(data)!=size: raise ValueError(f'the copy is cut short ({what} missing)')
     return data
 def read_header(f):
     """The header of an open copy: (header bytes, key id, chunk size). Raises ValueError for a file that is not a copy."""
-    header=f.read(HEADER.size)
+    header=_fill(f,HEADER.size)
     if len(header)!=HEADER.size: raise ValueError('not an AI Hub backup copy (too short)')
     magic,version,kid,_,chunk=HEADER.unpack(header)
     if magic!=MAGIC: raise ValueError('not an AI Hub backup copy')
@@ -66,19 +79,22 @@ def read_header(f):
     return header,kid,chunk
 def decrypt_file(src,dst,key):
     """Decrypt the copy at src into dst. Returns the sha256 of what it wrote. Raises ValueError for a wrong key or a damaged or cut-short copy."""
+    with open(src,'rb') as f, open(dst,'wb') as out: return decrypt_stream(f,out,key)
+def decrypt_stream(f,out,key):
+    """Decrypt the copy that the readable binary f holds into out (None: check it only). Returns the sha256 of the plain bytes."""
     plain=hashlib.sha256()
-    with open(src,'rb') as f, open(dst,'wb') as out:
-        header,kid,chunk=read_header(f)
-        if kid!=key_id(key): raise ValueError('this recovery key does not match the copy (the copy was made with key '+kid.hex()[:8]+', this key is '+key_id(key).hex()[:8]+')')
-        box=AESGCM(key); index=0
-        while True:
-            last,size=FRAME.unpack(_read(f,FRAME.size,'a chunk header'))
-            if last not in (0,1) or not TAG<=size<=chunk+TAG: raise ValueError('the copy is damaged (bad chunk header)')
-            sealed=_read(f,size,'chunk data')
-            try: block=box.decrypt(_nonce(header,index),sealed,_aad(header,index,last))
-            except Exception: raise ValueError(f'the copy is damaged or was changed (chunk {index} does not check out)') from None
-            out.write(block); plain.update(block)
-            if last: break
-            index+=1
-        if f.read(1): raise ValueError('the copy has extra data after its last chunk')
+    header,kid,chunk=read_header(f)
+    if kid!=key_id(key): raise ValueError('this recovery key does not match the copy (the copy was made with key '+kid.hex()[:8]+', this key is '+key_id(key).hex()[:8]+')')
+    box=AESGCM(key); index=0
+    while True:
+        last,size=FRAME.unpack(_read(f,FRAME.size,'a chunk header'))
+        if last not in (0,1) or not TAG<=size<=chunk+TAG: raise ValueError('the copy is damaged (bad chunk header)')
+        sealed=_read(f,size,'chunk data')
+        try: block=box.decrypt(_nonce(header,index),sealed,_aad(header,index,last))
+        except Exception: raise ValueError(f'the copy is damaged or was changed (chunk {index} does not check out)') from None
+        if out is not None: out.write(block)
+        plain.update(block)
+        if last: break
+        index+=1
+    if f.read(1): raise ValueError('the copy has extra data after its last chunk')
     return plain.hexdigest()

@@ -170,6 +170,8 @@ def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_emp
   manifest=hub.scan(root,hub.project_rule(root))
   changed=sorted(p for p in manifest if state['manifest'].get(p)!=manifest[p]); deleted=sorted(p for p in state['manifest'] if p not in manifest)
   if not changed and not deleted and not allow_empty: print('No file changes since revision',state['revision'],'- nothing saved'); return
+  guard=getattr(hub,'secrets_guard',None)   # aihub-1.39.0: a file that holds a value this computer keeps is not saved on the hub
+  if guard and changed: guard(root,changed)
   meta=dict(project_id=state['project'],base_revision=state['revision'],summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=socket.gethostname(),event_id=event_id or socket.gethostname()+'-'+str(time.time_ns()))
   bases={p:state['manifest'][p] for p in changed if p in state['manifest']}   # each changed file's earlier version on the hub: only its changed parts are sent
   hub.save(pending,{'version':2,'meta':meta,'changed':changed,'deleted':deleted,'manifest':manifest,'bases':bases})

@@ -107,7 +107,7 @@ class AuditTrailStore(unittest.TestCase):
    for bad in (dict(reads='sometimes'),dict(keep_days=0),dict(keep_days=True),dict(max_rows=10),dict(webhook={'url':'http://siem.example/in'}),
                dict(webhook={'url':'https://user:pw@siem.example/in'}),dict(webhook={'url':'https://siem.example/in','header':'no colon'}),
                dict(webhook={'url':'https://siem.example/in','header':'X-A: b\nX-B: c'}),dict(syslog={'host':'logs example','port':514}),
-               dict(syslog={'host':'logs.example','port':70000}),dict(syslog={'host':'logs.example','protocol':'tls'})):
+               dict(syslog={'host':'logs.example','port':70000}),dict(syslog={'host':'logs.example','protocol':'sctp'})):
     with self.assertRaises(ValueError,msg=bad): store.audit_trail_settings_set(**bad)
    s=store.audit_trail_settings_set(webhook=False,syslog=False); self.assertEqual((s['settings']['webhook'],s['settings']['syslog'],s['forward']),(None,None,{}))
   finally: store.audit_trail_settings_set(reads='auto',keep_days=365,max_rows=500000,webhook=False,syslog=False)

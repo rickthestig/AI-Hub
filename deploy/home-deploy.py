@@ -86,6 +86,40 @@ def clone_db(source, target):
         src.backup(dst)
         require(dst.execute('PRAGMA integrity_check').fetchone()[0]=='ok', 'Database backup failed integrity check')
 
+SEAL_CONTAINER = 'ai-hub-hub-1'
+
+def _sha256(path):
+    h=hashlib.sha256()
+    with open(path,'rb') as f:
+        for block in iter(lambda: f.read(1<<20), b''): h.update(block)
+    return h.hexdigest()
+
+def seal_backup(plain, container=SEAL_CONTAINER, timeout=1800):
+    """Hub 1.102.0 (docs/encryption.md): encrypt a deploy backup's database with the hub's recovery key, inside the running hub's container
+    (python -m hubstore.atrest seal-stream: the key never leaves the hub), check the result opens to the same bytes, then remove the plain
+    copy. deploy/restore_backup.py opens hub.sqlite3.aihb with the recovery key. Any problem (encryption at rest off, a hub older than 1.102.0,
+    no docker) keeps the plain copy and says why: a deploy never fails here. Returns the file that is kept."""
+    sealed=plain.with_name(plain.name+'.aihb')
+    try:
+        want=_sha256(plain)
+        with open(plain,'rb') as src, open(sealed,'wb') as out:
+            r=subprocess.run(['docker','exec','-i',container,'python','-m','hubstore.atrest','seal-stream'],stdin=src,stdout=out,stderr=subprocess.PIPE,timeout=timeout)
+            out.flush(); os.fsync(out.fileno())
+        said=r.stderr.decode('utf-8','replace').strip().splitlines()
+        if r.returncode==3: raise RuntimeError('encryption at rest is off on the hub')
+        require(r.returncode==0 and said and said[-1]==want, 'the hub could not encrypt it'+(': '+said[-1][:200] if said else ''))
+        with open(sealed,'rb') as src:
+            c=subprocess.run(['docker','exec','-i',container,'python','-m','hubstore.atrest','check-stream'],stdin=src,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=timeout)
+        said=c.stderr.decode('utf-8','replace').strip().splitlines()
+        require(c.returncode==0 and said and said[-1]==want, 'the encrypted copy did not check out')
+        sealed.chmod(0o600); plain.unlink()
+        print(f'Deploy backup encrypted: {sealed.name}',flush=True)
+        return sealed
+    except Exception as e:
+        sealed.unlink(missing_ok=True)
+        print(f'Deploy backup kept plain ({e})',flush=True)
+        return plain
+
 def wait_healthy(container, timeout=120):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
@@ -217,6 +251,7 @@ class Deployment:
         backup.mkdir(parents=True,mode=0o700)
         shutil.copytree(self.live,backup/'source',symlinks=True)
         clone_db(self.database,backup/'hub.sqlite3')
+        seal_backup(backup/'hub.sqlite3')   # 1.102.0: encrypted with the recovery key when encryption at rest is on (needs the running hub)
         previous=command('docker','inspect','--format','{{.Image}}','ai-hub-hub-1',capture=True)
         rollback='ai-hub:before-'+stamp.lower()
         command('docker','tag',previous,rollback)

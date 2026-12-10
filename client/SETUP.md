@@ -30,6 +30,8 @@ Optionally install the hook for the app you are in: `install codex`, `install cl
 
 ## 2. Install the Agent Kit (each time you receive a new SETUP.md)
 
+Since hub 1.100.0 (client aihub-1.40.0) the Agent Kit is a plugin that comes with the hub: the same command gets its files from the hub release, checks each against its SHA-256, keeps them in `plugins/agent-kit` beside the client's `config.json` and runs its `install_kit.py`. If the hub's owner turned the plugin off or did not set it for this computer, it says so and changes nothing. Read `install_kit.py` there if you have not seen it before. On an older hub, the rest of this section applies.
+
 If this hub has a project named **AI Hub Agent Kit**, it holds the user's standing rules for coding agents (when to checkpoint, handing off before a context limit). Install it before project work with the client's own kit step, which finds the kit on this hub and runs its installer:
 
 ```sh
@@ -242,6 +244,22 @@ python aihub.py checks remove tests
 ```
 
 The commands stay in this computer's `agent.json`: the hub only names the check, so it cannot run anything you did not set up. When the hub asks (the agent, `aihub.py agent`, must be running), the computer downloads that revision into a new temporary folder, runs the commands there and deletes the folder; the project folder is not touched. Adding a check does not make this computer the project's home. Then pick this computer and the check's name in the project's Settings tab.
+
+## Secrets stay on this computer (client aihub-1.39.0, hub 1.99.0)
+
+A project lists the names of the keys and passwords its runs need in its Settings tab, Secrets on computers (like `OPENAI_API_KEY`). The values stay on each computer that runs the work; the hub never holds or sends one (docs/secrets.md). On each computer that should run that project's work, inside the project folder:
+
+```
+python aihub.py secrets set OPENAI_API_KEY                  # asks for the value (hidden) and keeps it in this computer's keychain, for this folder's project
+python aihub.py secrets set OPENAI_API_KEY --project ID     # another project may use the same value too
+python aihub.py secrets set DEPLOY_TOKEN --from file --ref ~/.config/deploy/token   # or --from env --ref VAR, --from command --ref "op read op://..."
+python aihub.py secrets check                               # which names this project asks for, and whether this computer has each
+python aihub.py secrets run -- npm test                     # a command of your own, with the project's secrets filled in
+python aihub.py secrets list
+python aihub.py secrets remove OPENAI_API_KEY
+```
+
+Where there is no keychain (a server with no desktop and no `secret-tool`), use `--from stored`: the value goes in `secrets-values.json` beside this client's config, readable only by your user. A value is filled into a run only when the hub lists the name for that project and this computer allowed that project for it (`--project`, or `--all-projects`). Agents' tasks and board work, unattended handoffs, deploys after a pull, actions and checks get them as environment variables; what they send back has each value replaced by `[secret NAME]`, and `aihub.py push` refuses a file that holds one. The agent tells the hub every ten minutes which names this computer has (never the values), so the Settings tab shows where one is missing.
 
 ## Which conversation comes back next (client aihub-1.31.0)
 

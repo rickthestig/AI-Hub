@@ -82,9 +82,15 @@ def _guess_value(v):
 def _config_like(path):
  base=path.rsplit('/',1)[-1].lower()
  return base.startswith('.env') or base.endswith(_CONFIG) or base in ('dockerfile','containerfile','procfile','makefile','credentials','config')
-def find(text,prose=True,guesses=True,markers=True):
+def _declared_re(names):
+ alts='|'.join(sorted({re.escape(n) for n in names},key=len,reverse=True))
+ return re.compile(r'''(?<![A-Za-z0-9_])(?:export[ \t]+)?(?:'''+alts+r''')(?![A-Za-z0-9_])["']?[ \t]*(?::=|=>|:|=)[ \t]*'''
+  r'''(?:[rRbBuU]{0,2}(["'`])([^\s"'`]{6,300})\1|([^\s"'`,;)}\]<>|]{6,300}))''')
+def find(text,prose=True,guesses=True,markers=True,names=()):
  """[(kind, line, guess, value)] for the secrets in `text`, in order. prose: unquoted name=value settings count (memories, posts, prompts,
- config files); otherwise only quoted values do (code). The value is for the caller's own comparison only: never store or return it."""
+ config files); otherwise only quoted values do (code). names: the secret names the project or the hub lists (hubstore/project_secrets.py,
+ 1.99.0): a value set for one of them counts whatever the other settings say, since the hub never holds those values. The value is for the
+ caller's own comparison only: never store or return it."""
  if not isinstance(text,str) or not text: return []
  out=[]; seen=set()
  def add(kind,start,value,guess=False):
@@ -120,8 +126,19 @@ def find(text,prose=True,guesses=True,markers=True):
    start=m.start(4) if quoted else m.start(5)
    if any(o[4]<=start<o[4]+max(len(o[3]),1) or start<=o[4]<start+len(v) for o in out): continue   # already found as a known format
    add('password or key setting',start,v,guess=True)
+ if names and any(n in text for n in names):
+  for m in _declared_re(names).finditer(text):
+   v=m.group(2) if m.group(2) is not None else m.group(3); start=m.start(2) if m.group(2) is not None else m.start(3)
+   if not _guess_value(v) or any(o[4]<=start<o[4]+max(len(o[3]),1) or start<=o[4]<start+len(v) for o in out): continue
+   name=re.match(r'(?:export[ \t]+)?([A-Z_][A-Z0-9_]*)',m.group(0)).group(1)
+   add(f'value of the listed secret {name}',start,v)
  out.sort(key=lambda o:o[4])
  return [o[:4] for o in out]
+
+def _declared(c,project_id=''):
+ """The secret names the project and the hub list (hubstore/project_secrets.py, 1.99.0); () before that table exists."""
+ try: return tuple(r[0] for r in c.execute("SELECT DISTINCT name FROM secret_names WHERE scope='' OR scope=?",(project_id or '',)))
+ except Exception: return ()
 
 # ---- settings -----------------------------------------------------------------------------------------------------------------------
 def _saved(c):
@@ -237,11 +254,12 @@ def secret_gate(area,key,fields,project_id='',redact_refused=False):
  if area not in SC_AREAS: raise ValueError(f'Unknown area {area}')
  with connect() as c:
   values=_values(c); mode=_mode(c,values,area,project_id if isinstance(project_id,str) else '',key or '')
+  names=_declared(c,project_id if isinstance(project_id,str) else '')
  if mode=='off': return {}
  found=[]; spans={}
  for name,text in fields.items():
   if not isinstance(text,str) or not text: continue
-  for kind,line,guess,value in find(text[:SC_FILE_MAX],prose=True,guesses=values['guesses']=='on',markers=values['markers']=='on'):
+  for kind,line,guess,value in find(text[:SC_FILE_MAX],prose=True,guesses=values['guesses']=='on',markers=values['markers']=='on',names=names):
    found.append(dict(field=name,line=line,kind=kind,**({'guess':True} if guess else {}))); spans.setdefault(name,set()).add(value)
  if not found: return {}
  if mode=='refuse' and redact_refused:
@@ -281,14 +299,14 @@ def _check(c,project_id,base,new,holder,settings):
  if not key: return []
  values=_values(c); mode=_mode(c,values,'saves',project_id,key)
  if mode=='off': return []
- skip=values['skip_paths']; guesses=values['guesses']=='on'; markers=values['markers']=='on'
+ skip=values['skip_paths']; guesses=values['guesses']=='on'; markers=values['markers']=='on'; names=_declared(c,project_id)
  added=sorted(p for p,h in new.items() if base.get(p)!=h and not _skipped(p,skip))
  if not added: return []
  budget=[SC_SAVE_MAX]; found=[]
  for path in added:
   text=_blob_text(c,new[path],budget)
   if text is None: continue
-  hits=find(text,prose=_config_like(path),guesses=guesses,markers=markers)
+  hits=find(text,prose=_config_like(path),guesses=guesses,markers=markers,names=names)
   if hits: found.append((path,hits))
  if not found: return []
  # What the files this save changed or removed already held is not new (a move, a rename, an edit next to an old key).
@@ -296,7 +314,7 @@ def _check(c,project_id,base,new,holder,settings):
  for p,h in base.items():
   if new.get(p)!=h:
    text=_blob_text(c,h,budget)
-   if text: old|={v for _k,_l,_g,v in find(text,prose=True,guesses=guesses,markers=False)}
+   if text: old|={v for _k,_l,_g,v in find(text,prose=True,guesses=guesses,markers=False,names=names)}
  fresh=[dict(path=path,line=line,kind=kind,**({'guess':True} if guess else {})) for path,hits in found for kind,line,guess,value in hits if value not in old]
  if not fresh: return []
  warnings,shown=_answer('saves',mode,fresh)

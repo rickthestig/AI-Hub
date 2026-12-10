@@ -181,9 +181,16 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
     log_path.parent.mkdir(parents=True, exist_ok=True)
     minutes = float(conf.get('headless_minutes', 60))
     out = []
+    try:
+        project = (ms.aihub.load(root / '.aihub' / 'state.json') or {}).get('project') or ''
+    except (OSError, ValueError, AttributeError):
+        project = ''
     for entry in entries:
         label = ms.entry_label(entry, reg)
         argv = ms.headless_argv(reg[entry['agent']], entry, prompt)
+        # aihub-1.39.0: the project's secrets for handoffs, from this computer's own store; their values never reach the log or the answer
+        fill = getattr(ms.aihub, 'secret_env', None)
+        env, values = fill(project, 'handoffs', entry['agent']) if fill and project else (None, [])
         ms.aihub.handoff_report(handoff_id, 'running', label)
         status = getattr(ms.aihub, 'report_status', None)  # the hub's "Agents now" panel; quiet and best effort
         if status:
@@ -191,12 +198,14 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
         try:
             # AIHUB_UNATTENDED: the agent's own hooks leave this run out of the conversations a later pickup carries on
             r = subprocess.run(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60, env={**os.environ, 'AIHUB_UNATTENDED': '1'})
+                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60, env={**(env or os.environ), 'AIHUB_UNATTENDED': '1'})
             output, code = r.stdout or '', r.returncode
         except subprocess.TimeoutExpired as e:
             output, code = (e.stdout.decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else e.stdout or ''), f'stopped after {minutes:g} minutes'
         except OSError as e:
             output, code = str(e), 'could not start'
+        if values:
+            output = ms.aihub.secret_scrub(output, values)
         with log_path.open('a', encoding='utf-8') as f:
             f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{output}\n")
         if status:

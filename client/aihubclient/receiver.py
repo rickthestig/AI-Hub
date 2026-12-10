@@ -55,17 +55,22 @@ def receiver_spawn(hub,argv):
  else: kwargs['start_new_session']=True
  with logfile.open('a',encoding='utf-8') as output:
   return subprocess.Popen(argv,stdout=output,stderr=output,**kwargs)
-def run_commands(hub,commands,cwd,timeout=1800):
- """Run each command in turn (stopping at the first failure). Returns (ok, output)."""
+def run_commands(hub,commands,cwd,timeout=1800,project='',use=''):
+ """Run each command in turn (stopping at the first failure). Returns (ok, output). With a project, the commands get the secrets it lists for
+ this kind of run (use: deploys, actions, checks) from this computer's own store, and their values never appear in the output (aihub-1.39.0)."""
  out=[]
+ env,values=(None,[])
+ if project:
+  try: env,values=hub.secret_env(project,use)
+  except RuntimeError as e: return False,str(e)   # a required secret this computer does not have
  for argv in hub.command_list(commands):
   out.append('$ '+' '.join(argv))
-  try: r=subprocess.run(argv,cwd=cwd,capture_output=True,text=True,timeout=timeout,stdin=subprocess.DEVNULL)
+  try: r=subprocess.run(argv,cwd=cwd,capture_output=True,text=True,timeout=timeout,stdin=subprocess.DEVNULL,env=env)
   except FileNotFoundError: out.append('command not found: '+argv[0]); return False,'\n'.join(out)
-  except subprocess.TimeoutExpired: out.append(f'timed out after {timeout}s'); return False,'\n'.join(out)
+  except subprocess.TimeoutExpired: out.append(f'timed out after {timeout}s'); return False,hub.secret_scrub('\n'.join(out),values)
   out.append((r.stdout+r.stderr).strip())
-  if r.returncode: out.append(f'exit status {r.returncode}'); return False,'\n'.join(out)
- return True,'\n'.join(out)
+  if r.returncode: out.append(f'exit status {r.returncode}'); return False,hub.secret_scrub('\n'.join(out),values)
+ return True,hub.secret_scrub('\n'.join(out),values)
 def project_root(hub,entry):
  root=Path(entry['dir']).expanduser().resolve()
  if not (root/'.aihub'/'state.json').exists(): raise RuntimeError(f'{root} is not an enrolled project folder (run init there)')
@@ -115,13 +120,13 @@ def handle_task(hub,task,conf):
   after=hub.load(root/'.aihub'/'state.json')['revision']
   note=f'Pulled revision {before} -> {after}'
   if entry.get('after_pull') and after!=before:
-   ok,output=hub.run_commands(entry['after_pull'],root)
+   ok,output=hub.run_commands(entry['after_pull'],root,project=task['project'],use='deploys')
    return ('done' if ok else 'failed'),note+'\n'+output
   return 'done',note
  if task['kind']=='run':
   commands=(entry.get('actions') or {}).get(task['name'])
   if commands is None: return 'skipped',f"Action '{task['name']}' is not defined for this project on this device"
-  ok,output=hub.run_commands(commands,root)
+  ok,output=hub.run_commands(commands,root,project=task['project'],use='actions')
   return ('done' if ok else 'failed'),output
  return 'skipped','Unknown task kind '+str(task['kind'])
 def check_task(hub,task,conf):
@@ -140,7 +145,7 @@ def check_task(hub,task,conf):
    if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
    dest=hub.local_path(work,name); dest.parent.mkdir(parents=True,exist_ok=True)
    hub.fetch_file(task['project'],name,h,remote['revision'],dest,caps)
-  ok,output=hub.run_commands(commands,work)
+  ok,output=hub.run_commands(commands,work,project=task['project'],use='checks')
   return ('done' if ok else 'failed'),f"Checked revision {remote['revision']} ({len(remote['manifest'])} files) in a temporary folder\n"+output
  finally: shutil.rmtree(work,ignore_errors=True)
 def receiver_options(hub):
@@ -412,6 +417,8 @@ def agent_loop(hub,once=False,interval=30):
   if report: report()
   conversations=getattr(hub,'report_conversations',None)   # hub 1.70.0: which conversation each agent here carries on next (sends on change)
   if conversations: conversations()
+  secrets=getattr(hub,'report_secrets',None)   # hub 1.99.0: which secret names this computer has, never a value (at most every 10 minutes, or on change)
+  if secrets: secrets()
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()
  checked=checkin()

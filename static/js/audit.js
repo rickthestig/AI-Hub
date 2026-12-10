@@ -98,7 +98,7 @@ function auditTrailSettingsBuild(){
   const rows=auditTrailInput('audit-trail-rows','number');rows.min=10000;rows.max=5000000;rows.step=10000;
   const host=auditTrailInput('audit-trail-syslog-host','text','logs.example.com (empty: off)');
   const port=auditTrailInput('audit-trail-syslog-port','number','514');port.min=1;port.max=65535;
-  const proto=auditTrailSelect('audit-trail-syslog-proto',[['udp','UDP'],['tcp','TCP']]);
+  const proto=auditTrailSelect('audit-trail-syslog-proto',[['udp','UDP'],['tcp','TCP'],['tls','TLS (encrypted)']]);
   const url=auditTrailInput('audit-trail-webhook-url','url','https://siem.example.com/collector (empty: off)');
   const header=auditTrailInput('audit-trail-webhook-header','password','Authorization: Splunk … (optional)');header.autocomplete='new-password';
   const grid=(...kids)=>{const g=el('div',undefined,'audit-grid');g.append(...kids);return g};
