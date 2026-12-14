@@ -1170,7 +1170,11 @@ def _work_prompt(c,t,product,e=None):
  tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools its project has, or that Use tools is off
  if tl: parts.append(tl)
  parts.append(folders_prompt_line(c,t))   # 1.98.0: folders outside its own it may use, and how to ask
- if product: parts+=[f"This task is part of a larger piece of work, \"{product['title']}\":",'',_cut(product['detail'],DETAIL_MAX),'']
+ if product:
+  others=[r[0] for r in c.execute('SELECT title FROM board_tasks WHERE product=? AND id<>? ORDER BY created',(product['id'],t['id']))]
+  parts+=[f"This task is part of a larger piece of work, \"{product['title']}\":",'',_cut(product['detail'],DETAIL_MAX),'',
+   'That is background only. Do this task and nothing more: '+('other agents do the rest as their own tasks ('+_cut('; '.join(others),1500)+').'
+   if others else 'the rest is done as other tasks.'),'']   # 1.104.8: a worker on the scaffold task wrote the whole item
  tail=['When you finish, answer with what you did and the result: what changed, how you checked it, and anything left. '
   'If you cannot do it, say why in the answer.']
  if t['stage']=='fix' and t['result']:

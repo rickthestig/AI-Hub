@@ -77,6 +77,13 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Not changed: the run handed out at 18:43 UTC already has its prompt, so it can still spend its 90 minutes. The Jobsite tasks the leader already wrote keep their checks (uv, pytest, npm build); after this fix workers report those checks as not run. Running them for real needs a container with the tools and the packages, which is a choice for Erek (a Docker profile, network on, or checks run outside Docker).
 - Risks: the line about OpenCode's tools is fixed text that matches deploy/opencode/Dockerfile; change both together.
 
+## 11. The scaffold worker wrote the whole item (fixed in 1.104.8)
+
+- Seen: at about 19:30 UTC, 45 minutes into the 90-minute run, the worker's checkout held about 40 files: the scaffold, plus job-source adapters (Adzuna, Greenhouse, Lever, Remotive, USAJobs, Arbeitnow), API routers, geocoding and matching services, which are the item's other tasks. The gateway had made 109 provider requests, all answered 200; no patch or report yet.
+- Cause: `_work_prompt` adds the whole item's detail after the task ("This task is part of a larger piece of work") with nothing saying to keep to the task, so a worker can take the item as its job.
+- Fix: after the item's detail the prompt says it is background only, lists the item's other tasks by title, and asks the worker to do its task and nothing more. Test: BoardItemTests.test_a_new_item_reaches_the_board_only_as_the_leaders_tasks checks a worker's prompt. Board tests: 95 pass in the cloud copy.
+- Not changed: the run under way keeps its prompt. If it saves the extra files, the review and the later tasks will meet work already done.
+
 ## Still to follow
 
 - With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.

@@ -609,6 +609,11 @@ class BoardItemTests(_Base):
   self.assertEqual([(k['title'],k['priority']) for k in kids],[('Model',1),('Page',1)])   # the person's First wins over the leader's 3
   self.assertEqual(kids[0]['depends'],[first['id']]); self.assertEqual(sorted(kids[1]['depends']),sorted([first['id'],kids[0]['id']]))   # the item's own wait too
   got=_t(p['id']); self.assertEqual(got['status'],'underway'); self.assertEqual([x['title'] for x in got['tasks']],['Model','Page'])
+  from hubstore import board   # 1.104.8: a worker gets the item as background and is told to do its own task only
+  with store.connect() as c:
+   row=lambda i: c.execute('SELECT * FROM board_tasks WHERE id=?',(i,)).fetchone()
+   prompt=board._work_prompt(c,row(kids[0]['id']),row(p['id']))
+  self.assertIn('Notes with tags.',prompt); self.assertIn('Do this task and nothing more',prompt); self.assertIn('(Page)',prompt)
  def test_interrupted_controller_recovers_on_fresh_tick(self):
   store.board_settings_set(lease_minutes=3)
   self.api_leader({'tasks':[{'title':'Replanned','size':'small'}]})
