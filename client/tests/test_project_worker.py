@@ -57,6 +57,23 @@ class ProjectWorkerTests(unittest.TestCase):
         self.assertEqual(hub.api.call_args.args,('propose_change',))
         self.assertEqual(hub.api.call_args.kwargs['base_revision'],4)
 
+    def test_a_failed_review_still_stages_the_finished_work(self):
+        # aihub-1.54.3: the medium review is advisory; its failure must not lose the worker's patch
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        hub.api.return_value={'id':'change:abc'}
+        task=dict(id='abc123',project='p',model=pw.LOW)
+        diff='--- a/test.txt\n+++ b/test.txt\n@@ -1 +1 @@\n-old\n+new\n'
+        failed=pw.WorkerExit('OpenCode task failed for x (1, worker exit). Inspect the retained checkout.')
+        with patch.object(pw,'_run',side_effect=[('done',diff,4),failed]):
+            result=pw.execute(hub,task,None,dict(opencode_review='medium'))
+        self.assertIn('could not run',result)
+        hub.api.assert_called_once()
+        self.assertIn('could not run',hub.api.call_args.kwargs['body'])
+        with patch.object(pw,'_run',side_effect=[('done',diff,4),RuntimeError('Project changed before review. Original patch retained.')]):
+            with self.assertRaisesRegex(RuntimeError,'Project changed'):
+                pw.execute(hub,task,None,dict(opencode_review='medium'))
+
     def test_embedded_bridge_selection(self):
         with patch.dict(os.environ,VIBE_BASE_URL='embedded'):
             self.assertTrue(pw.vibe_configured())

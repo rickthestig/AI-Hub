@@ -92,6 +92,13 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Open: why OpenCode exited 1 on that run is unknown; the next failure on aihub-1.54.2 will leave its output in failed-run/. eg-server updates itself; funnypc, CRINGEUS and SCHEWL need `aihub.py update`.
 - Risks: failed-run/ is replaced by each later failure of the same task folder and holds source and model output on the computer; it is removed with the task folder.
 
+## 13. A failed advisory review threw away finished work (fixed in client aihub-1.54.3, hub 1.104.10)
+
+- Seen: on the run handed out at 19:33 UTC (handoff c4193e6f550b742b, prompts from 1.104.7 and 1.104.8), the worker finished in about 14 minutes with a 27-path patch that keeps to its task: docs/ARCHITECTURE.md, the backend app (models, schemas, a JobSource protocol, health endpoint and test, env.example, pyproject) and the Vite frontend, with no source adapters, routers or services. At 19:47 UTC a second OpenCode stack started on a clean checkout: the medium review of that patch. Gateway at 20:14 UTC: 23 requests, 22 answered 200 and one 502. eg-server runs aihub-1.54.2; its receiver was not restarted by the update.
+- Cause: in `execute`, the medium review's `_run` was not guarded, so any failure there (a non-zero OpenCode exit, as at 19:33 UTC on the earlier run, may well have been this step) failed the whole task, and the finished patch was only left in the task folder.
+- Fix: a `WorkerExit` from the review is caught; the patch is staged for approval as usual with "Independent review (advisory) could not run: ..." in its report. Other errors, such as the project moving before the review, still stop it. Test: ProjectWorkerTests.test_a_failed_review_still_stages_the_finished_work. Client suite: 418 pass in the cloud copy.
+- Risks: a patch can now reach approval with no review; the report says so.
+
 ## Still to follow
 
 - With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.
