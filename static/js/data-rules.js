@@ -57,7 +57,7 @@ function dataRulesBuild(){
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     const shorter=s.retention.filter(k=>k.kind in changed&&(changed[k.kind]||k.builtin)<k.keeps);
     if(shorter.length&&!confirm(`Keep ${shorter.map(k=>k.label.toLowerCase()+' for '+dataRulesDays(changed[k.kind]||k.builtin)).join('; ')}? Older records go within the hour, except what a legal hold covers. This cannot be undone.`))return;
-    dataRulesFill(await api('data_retention_set',changed));notice('Saved the retention times.');
+    dataRulesFill(await api('data_retention_set',changed),true);notice('Saved the retention times.');
   });
   const also=el('div');also.id='data-retention-also';
   r.append(form,el('h4','Also kept for a while'),also);
@@ -104,7 +104,10 @@ function dataRulesBuild(){
   x.append(prow,urow,unote);
   return true;
 }
-function dataRulesFill(s){
+function dataRulesFill(s,saved=false){
+  refreshDraftForm($('data-retention-form'),()=>dataRulesFillFields(s),saved);
+}
+function dataRulesFillFields(s){
   if(!s||!$('data-retention-form'))return;
   dataRulesLast=s;
   const owner=dataRulesOwner(),hold=dataRulesCanHold(),multi=s.mode==='multi';

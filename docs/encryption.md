@@ -55,7 +55,8 @@ docker compose exec hub python -m hubstore.atrest unlock     # asks for the reco
 docker compose exec hub python -m hubstore.atrest status     # data_key.opens should be true
 ```
 
-Secrets sealed with the old web token (webhook addresses, bucket and provider secrets) are entered again in the portal.
+Secrets sealed with the old web token (webhook addresses, bucket and provider secrets) are entered again in the portal, unless the backup
+you start from carries their key (hub 1.104.0, an owner's choice, off by default: [full-backups.md](full-backups.md#carried-secrets)).
 
 ## Opening a backup by hand
 

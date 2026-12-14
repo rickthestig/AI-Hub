@@ -36,6 +36,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -235,6 +236,43 @@ def _arrived(hub, d):
     hub.receiver_notice(head + (':\n\n' + _cut(body, NOTICE_CHARS) if body else '.') + f'\n\nSaved in {path}')
 
 
+_probe_thread = None
+_probe_at = None
+_probe_result = None
+
+
+def _worker_report(hub):
+    # Engine startup and timeouts must never stall the receiver's normal polling.
+    global _probe_thread, _probe_at
+    try:
+        opts = options(hub)
+    except RuntimeError:
+        return {}
+    # Opt-in only: `aihub.py docker-host --setup` sets report_capabilities. Probing every receiver by default started docker.exe about
+    # every 95 seconds on computers that never asked for Docker work.
+    if opts.get('mode') == 'off' or opts.get('report_capabilities') is not True:
+        return {}
+
+    def probe():
+        global _probe_result
+        try:
+            data = hub.client_part('development').capabilities()
+            if opts.get('opencode_stack'):
+                from . import project_worker
+                data = project_worker.readiness(data, opts['opencode_stack'])
+            _probe_result = (time.monotonic(), data)
+        except Exception:
+            _probe_result = None
+
+    now = time.monotonic()
+    if (_probe_at is None or now - _probe_at >= 95) and not (_probe_thread and _probe_thread.is_alive()):
+        _probe_at = now
+        _probe_thread = threading.Thread(target=probe, name='worker-readiness', daemon=True)
+        _probe_thread.start()
+    result = _probe_result
+    return {'capabilities': result[1]} if result and now - result[0] < 130 else {}
+
+
 def poll(hub, seen):
     """One look from the receiver loop: save and announce the answers to tasks sent from here, and offer each task waiting here to the person at
     this computer (or start it, in auto mode, when its sender is trusted, and board work marked to run in the background). `seen` maps a task id
@@ -244,7 +282,12 @@ def poll(hub, seen):
     state = _load_state(hub)
     first = 'since' not in state  # a fresh install starts from now: answers from before it are listed by `aihub.py task list`, not announced
     try:
-        r = hub.api('prompt_handoffs_poll', _retries=False, _timeout=30, since=state.get('since', 0))
+        args = dict(_retries=False, _timeout=30, since=state.get('since', 0))
+        report = _worker_report(hub)
+        if report:
+            r = hub.api_opt('prompt_handoffs_poll', report, **args)
+        else:
+            r = hub.api('prompt_handoffs_poll', **args)
     except RuntimeError as e:
         if 'Unknown operation' in str(e):
             return  # a hub older than prompt handoffs
@@ -280,7 +323,7 @@ def poll(hub, seen):
             continue
         last = seen.get(tid)
         if last:
-            if last.get('auto') or last['count'] > repeats or now - last['at'] < remind:
+            if last['count'] > repeats or now - last['at'] < remind:
                 continue
             if last['proc'] is not None and last['proc'].poll() is None:
                 continue  # that question is still on screen
@@ -385,8 +428,13 @@ def run_agent(argv, cwd, minutes, env=None):
         return 'could not start', '', str(e)
 
 
-def _files_note(folder):
-    made = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name not in ('TASK.md', 'run.log'))
+def _files_note(folder, workspace=None):
+    made = []
+    for base, dirs, files in os.walk(folder):
+        if Path(base) == folder and workspace in dirs:
+            dirs.remove(workspace)
+        made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log'))
+    made.sort()
     made = [m for m in made if m != '.claude/settings.local.json']   # written by this client (task_tools), not by the agent
     if not made:
         return ''
@@ -413,6 +461,19 @@ def execute(hub, t, opts, ms=None):
     """Run the task with the first agent here that works and return its answer. Raises RuntimeError when it cannot be done."""
     if ms is None:
         import modelswitch as ms  # beside aihub.py; it shares this connection through AIHUB_CONFIG
+    isolated = (opts.get('opencode_stack') and t.get('from_device') == 'web' and t.get('project')
+                and (t.get('environment') or {}).get('active'))
+    if isolated:
+        if t.get('agent') not in ('opencode', '', None):
+            raise RuntimeError('This Docker receiver accepts only OpenCode workers.')
+        from . import project_worker
+        tid = safe_id(t.get('id'))
+        base = hub.CONFIG.with_name('tasks').resolve()
+        folder = (base / tid).resolve()
+        if folder.parent != base:
+            raise ValueError('Unsafe task id')
+        folder.mkdir(parents=True, exist_ok=True)
+        return project_worker.execute(hub, t, folder, opts)
     conf = ms.load_config()
     reg = ms.registry(conf)
     wanted = str(t.get('model') or '').strip()
@@ -427,9 +488,21 @@ def execute(hub, t, opts, ms=None):
     if folder.parent != base:
         raise ValueError('Unsafe task id: ' + repr(t.get('id')))
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'TASK.md').write_text(task_text(t), encoding='utf-8')
-    allow = _tools(hub, t, folder)
     minutes = float(opts.get('minutes', MINUTES))
+    runtime = None
+    with contextlib.ExitStack() as stack:
+        text = task_text(t)
+        if (t.get('environment') or {}).get('active') and t.get('from_device') == 'web' and t.get('project'):
+            dev = hub.client_part('development')
+            _report(hub, tid, 'running', 'Preparing Docker development environment')
+            runtime = stack.enter_context(dev.workspace(hub, t, folder, minutes))
+            text += dev.instructions(runtime)
+        (folder / 'TASK.md').write_text(text, encoding='utf-8')
+        allow = _tools(hub, t, folder)
+        return _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime)
+
+
+def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
     busy = []
     project = t.get('project') if isinstance(t.get('project'), str) else ''
     use = 'board' if t.get('background') is True or str(t.get('id') or '').startswith('bt_') else 'tasks'
@@ -439,13 +512,24 @@ def execute(hub, t, opts, ms=None):
         # aihub-1.39.0: the secrets the project lists for this kind of run and this agent, from this computer's own store (never the hub's)
         env, values = _secret_env(hub, project, use, entry['agent'])
         env = _run_env(hub, entry['agent'], allow, env)   # aihub-1.40.1: Claude Code without the claude.ai account's connectors
-        code, out, err = run_agent(ms.headless_argv(reg[entry['agent']], entry, RUN_PROMPT), folder, minutes, *([env] if env is not None else []))
+        if runtime:
+            minutes = (runtime['deadline'] - time.monotonic()) / 60
+            if minutes <= 0:
+                raise RuntimeError('Development time limit reached.')
+            env = dict(os.environ if env is None else env)
+            env['PATH'] = str(Path(runtime['cli']).parent) + os.pathsep + env.get('PATH', '')
+            env['AIHUB_CONTAINER'] = runtime['name']
+            env['AIHUB_WORKSPACE'] = runtime['folder']
+        env = dict(os.environ if env is None else env)
+        env['AIHUB_TASK_ID'] = t['id']   # aihub-1.53.1: the MCP bridge tags the worker's own saves so the hub can fence them by the lease
+        _check_lease(t)
+        code, out, err = run_agent(ms.headless_argv(reg[entry['agent']], entry, RUN_PROMPT), folder, minutes, env)
         out, err = _scrub(hub, out, values), _scrub(hub, err, values)
         with (folder / 'run.log').open('a', encoding='utf-8') as f:
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
         if code == 0:
             answer = out.strip() or err.strip()[-4000:] or '(The agent finished without an answer.)'
-            return answer + _files_note(folder) + _hub_save(hub, t, folder)
+            return answer + _files_note(folder, runtime['folder'] if runtime else None) + _hub_save(hub, t, folder)
         if isinstance(code, int) and ms.OUT_OF_USAGE.search((out + err)[-4000:]):
             busy.append(label)
             _limit_hit(ms, entry['agent'], out + err)
@@ -488,7 +572,9 @@ def _hub_save(hub, t, folder):
     if found:   # aihub-1.39.0: a value this computer keeps never goes to the hub
         return (f'\n\n(The run left {hp.PATCH_FILE} in {folder} on {host}, but it holds the value of {", ".join(sorted(found))}, so it was not '
                 f'saved on the hub. Take the value out and read it from the environment instead, then: aihub.py task save --id {t["id"]})')
+    _check_lease(t)
     _report(hub, t['id'], 'running', f'saving its change on the hub from {host}')
+    _check_lease(t)
     try:
         r = hp.save(hub, project, patch, event_id='task-' + safe_id(t['id']), device=host)
     except Exception as e:  # PatchError, or the hub refused it (a conflict, a guard, a Git link rule)
@@ -558,6 +644,64 @@ def _ask(hub, t, task_id):
         return hub.receiver_message(question(t), question=True)
 
 
+class _LeaseLost(RuntimeError):
+    pass
+
+
+def _check_lease(t):
+    valid = t.get('_lease_valid')
+    if valid is not None and not valid():
+        raise _LeaseLost('lease expired or revoked')
+
+
+@contextlib.contextmanager
+def _heartbeat(hub, t):
+    """Renew an opted-in claim throughout setup, execution and cleanup. Legacy claims have no TTL."""
+    ttl = t.get('lease_seconds')
+    if type(ttl) is not int or ttl <= 0:
+        yield t
+        return
+    stop = threading.Event()
+    interval = ttl / 3
+    deadline = time.monotonic() + ttl
+
+    def renew():
+        nonlocal deadline
+        due = time.monotonic() + interval
+        while not stop.wait(max(0, due - time.monotonic())):
+            started = time.monotonic()
+            if started >= deadline:
+                return
+            due = started + interval
+            try:
+                hub.api('prompt_handoff_report', handoff_id=t['id'], state='heartbeat',
+                        _retries=False, _timeout=min(10, interval))
+            except Exception as e:
+                # api(..., _retries=False) wraps transient network failures in RuntimeError.
+                if isinstance(e.__cause__, hub.TransientError):
+                    continue
+                deadline = 0
+                hub.log(f"Prompt handoff {t['id']} heartbeat rejected: {e}")
+                return
+            deadline = started + ttl
+
+    worker = threading.Thread(target=renew, name='task-heartbeat', daemon=True)
+    worker.start()
+    leased = dict(t, _lease_valid=lambda: time.monotonic() < deadline)
+    try:
+        yield leased
+    finally:
+        stop.set()
+        # aihub-1.53.1: wait out a renewal that is still in flight (each request ends within its own timeout) instead of 2 seconds. A task that
+        # finished while a renewal was on the wire used to be thrown away here although the claim was still good.
+        worker.join(timeout=min(10, interval) + 5)
+        # Keep the result here only when the hub already rejected a renewal or the claim's time ran out on this computer. Otherwise the reply
+        # goes back: the hub refuses it if the lease was lost meanwhile, so a stale answer still never counts.
+        if time.monotonic() >= deadline:
+            raise _LeaseLost('lease time ran out' if deadline else 'lease expired or revoked')
+        _check_lease(leased)
+
+
 def _run(hub, task_id, ask, ms):
     hub.receiver_gui_env()
     t = hub.api('prompt_handoff_get', handoff_id=task_id)
@@ -584,12 +728,23 @@ def _run(hub, task_id, ask, ms):
         if not answer:
             return False  # dismissed, or no way to ask on this desktop: asked again later
     try:
-        t = hub.api('prompt_handoff_claim', handoff_id=task_id)
+        if t.get('from_device') == 'web':
+            optional = {'lease': True}
+            if t.get('project'):
+                import secrets
+                optional.update(development=True, attempt_id=secrets.token_hex(16))
+            t = hub.api_opt('prompt_handoff_claim', optional, handoff_id=task_id)
+        else:
+            t = hub.api('prompt_handoff_claim', handoff_id=task_id)
     except RuntimeError as e:
         hub.log(f'Prompt handoff {task_id} could not be claimed: {e}')
         return False
     try:
-        answer = execute(hub, t, opts, ms)
+        with _heartbeat(hub, t) as task:
+            answer = execute(hub, task, opts, ms)
+    except _LeaseLost as e:
+        hub.log(f'Prompt handoff {task_id}: {e}, no reply sent')
+        return False
     except Exception as e:
         hub.log(f'Prompt handoff {task_id} failed: {e}')
         with contextlib.suppress(Exception):
@@ -597,7 +752,13 @@ def _run(hub, task_id, ask, ms):
         if ask:  # a task run in the background tells only its sender (the board), never this screen
             hub.receiver_notice('The task from ' + (t.get('from_label') or 'another computer') + ' did not finish:\n\n' + str(e)[:400])
         return False
-    hub.api('prompt_handoff_reply', handoff_id=task_id, reply=answer)
+    try:
+        hub.api('prompt_handoff_reply', handoff_id=task_id, reply=answer)
+    except RuntimeError as e:
+        if t.get('lease_seconds') and 'lease' in str(e).lower():   # the hub has the last word on a leased claim (aihub-1.53.1)
+            hub.log(f'Prompt handoff {task_id}: reply refused ({e}); the run\'s output stays in run.log in this task\'s folder')
+            return False
+        raise
     hub.log(f'Prompt handoff {task_id} answered')
     return True
 

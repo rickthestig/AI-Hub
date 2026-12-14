@@ -63,10 +63,25 @@ const notice=(text,error=false)=>{
   if(live.length>4)dismissToast(live[0]);
 };
 const API_BAD=Symbol('bad-json');
-async function api(op,args={}){const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){location.assign('oauth/portal?next='+stepUpBack());throw Error('Signing in again...')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
+async function api(op,args={},signal){const r=await fetch('api/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){stepUp('','oauth/portal?next='+stepUpBack());throw Error('Sign in to continue, then retry.')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
 let portalWhoPromise=null,portalWhoData=null;
+function portalDeadline(){
+  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)return AbortSignal.timeout(15000);
+  const controller=new AbortController();
+  setTimeout(()=>controller.abort(),15000);
+  return controller.signal;
+}
 function portalWho(fresh){
-  if(fresh||!portalWhoPromise)portalWhoPromise=api('portal_whoami').then(w=>{portalWhoData=w;return w},()=>null);
+  if(fresh||!portalWhoPromise){
+    const check=api('portal_whoami',{},portalDeadline()).then(w=>{
+      if(portalWhoPromise===check)portalWhoData=w;
+      return w;
+    },()=>{
+      if(portalWhoPromise===check){portalWhoPromise=null;portalWhoData=null}
+      return null;
+    });
+    portalWhoPromise=check;
+  }
   return portalWhoPromise;
 }
 function portalMay(op,w=portalWhoData){
@@ -79,12 +94,6 @@ function portalMay(op,w=portalWhoData){
    the sign-in page comes straight back here, to the same view and tab (the whole address, with the # that static/js/route.js keeps, is the
    sign-in's next; hub 1.53.0), and the change is then made again by hand. */
 function stepUpBack(){return encodeURIComponent(location.pathname+location.hash)}
-function stepUp(url){   // url: a hub admin's team sign-in step-up (hub 1.45.0), which takes the same next
-  if(!confirm('This change needs you to sign in again first. Sign in now? You come straight back to this page, then make the change again.'))return;
-  let target='';
-  if(typeof url==='string'&&url){try{const p=new URL(url,location.href);if(p.origin===location.origin&&(p.protocol==='http:'||p.protocol==='https:'))target=p.pathname+p.search}catch(e){}}
-  location.assign(target?target+(target.includes('?')?'&':'?')+'next='+stepUpBack():'oauth/portal?stepup=1&next='+stepUpBack());
-}
 function run(fn){return async e=>{if(e)e.preventDefault();try{await fn(e)}catch(err){notice(err.message,true)}}}
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */
 function openDialog(d){

@@ -1,8 +1,58 @@
 /* Projects list, create project, navigation, search and the '/' shortcut. */
 /* ---- Create project, navigation ---- */
-$('new-project').onclick=()=>openDialog($('project-dialog'));
+const developmentProfiles=[
+  ['base','General · Debian'],['python','Python 3.12'],['node','Node.js 22'],
+  ['java','Java 21'],['go','Go 1.24']
+];
+function developmentSelect(id,options){
+  const input=el('select');
+  input.id=id;
+  for(const [value,label] of options)input.append(new Option(label,value));
+  return input;
+}
+const creationProfile=developmentSelect('new-environment',[['','Hub default · controller may choose'],...developmentProfiles]);
+const creationField=el('label','Docker environment');
+creationField.append(creationProfile);
+creationField.hidden=true;
+$('new-project').onclick=run(async()=>{
+  creationField.hidden=true;
+  creationProfile.value='';
+  openDialog($('project-dialog'));
+  if(!portalMay('environment_defaults'))return;
+  const policy=await api('environment_defaults').catch(()=>null);
+  creationField.hidden=!(policy?.enabled&&policy.controller);
+});
 $('cancel-project').onclick=()=>shut($('project-dialog'));
-$('create-form').onsubmit=run(async()=>{const p=await api('create_project',{name:$('name').value,description:$('description').value});shut($('project-dialog'));$('create-form').reset();await refresh();await openProject(p.id)});
+const projectStarters={
+  software:['Software project','Setup\n\n## Architecture\n\n## Tests\n\n## Release checklist'],
+  research:['Research','Research question\n\n## Methodology\n\n## Experiments\n\n## Findings\n\n## References'],
+  course:['Coursework','Requirements\n\n## Approach\n\n## Results\n\n## Submission checklist']
+};
+const starter=el('select');
+starter.id='project-starter';
+starter.append(new Option('Blank project',''));
+for(const [key,[name]] of Object.entries(projectStarters))starter.append(new Option(name,key));
+const starterLabel=el('label','Template');
+starterLabel.append(starter,el('small','Templates create README.md and AI_CONTEXT.md in the first checkpoint.','muted'));
+$('create-form').querySelector('.actions').before(starterLabel,creationField);
+$('create-form').onsubmit=busyHandler($('create-form').querySelector('.primary'),async()=>{
+  const name=$('name').value,description=$('description').value,template=projectStarters[starter.value];
+  const p=await api('create_project',{name,description,...(!creationField.hidden&&creationProfile.value?{environment:creationProfile.value}:{})});
+  shut($('project-dialog'));
+  $('create-form').reset();
+  let problem='';
+  if(template){
+    const encode=text=>btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+    try{
+      await api('checkpoint',{project_id:p.id,base_revision:0,summary:'Start from '+template[0],device:'Web browser',model:'Manual',
+        files:{'README.md':encode('# '+name+'\n\n'+description+'\n\n## '+template[1]+'\n'),
+               'AI_CONTEXT.md':encode('# '+name+'\n\n## Goal\n'+description+'\n\n## Current state\n\n## Next steps\n')}});
+    }catch(error){problem='Project created. Could not confirm the template checkpoint. '+error.message}
+  }
+  await refresh();
+  await openProject(p.id);
+  if(problem)notice(problem,true);
+});
 $('projects-tab').onclick=run(async()=>{view('projects');await refresh()});
 $('back').onclick=$('projects-tab').onclick;
 $('refresh').onclick=run(refresh);

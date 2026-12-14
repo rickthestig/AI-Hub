@@ -33,7 +33,7 @@ assert len(store.list_projects())==1
 '''
             subprocess.run([sys.executable,'-c',script],env=env,check=True)
             kit=Path('builtin/agent-kit')
-            subprocess.run([sys.executable,str(kit/'install_kit.py'),'--client','codex'],env={**env,'HOME':data},check=True)
+            subprocess.run([sys.executable,str(kit/'install_kit.py'),'--client','codex'],env={**env,'HOME':data,'USERPROFILE':data},check=True)
             self.assertIn('AI-HUB-KIT:BEGIN',(Path(data)/'.codex/AGENTS.md').read_text())
 
 if __name__=='__main__': unittest.main()

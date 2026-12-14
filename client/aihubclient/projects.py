@@ -163,18 +163,59 @@ def send_checkpoint(hub,root,record):
     applied=hub.already_applied(meta,manifest)  # a "stale revision" rejection can mean an earlier attempt landed
     if applied: hub.log('Server had already accepted this checkpoint'); return applied
     raise
-def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_empty=False):
+def plan_changes(hub,state,manifest,only=None):
+ """Use the same path checks and deletion rules for preview and push."""
+ if only is not None:
+  selected={name.replace('\\','/').removeprefix('./') for name in only}
+  missing=selected-manifest.keys()
+  if not selected or missing: raise RuntimeError('Missing or excluded project files: '+', '.join(sorted(missing)))
+  # Keep the last synced hashes for every unselected edit and deletion.
+  manifest={**state['manifest'],**{name:manifest[name] for name in selected}}
+ changed=sorted(p for p in manifest if state['manifest'].get(p)!=manifest[p])
+ deleted=sorted(state['manifest'].keys()-manifest.keys())
+ return manifest,changed,deleted
+
+def preview(hub,root,only=None):
+ state=hub.load(root/'.aihub'/'state.json')
+ current=hub.scan(root,hub.project_rule(root,offline=True))
+ _,changed,deleted=plan_changes(hub,state,current,only)
+ base=state['manifest']
+ return {'base_revision':state['revision'],'pending':(root/'.aihub'/'pending.json').exists(),
+         'added':[name for name in changed if name not in base],
+         'modified':[name for name in changed if name in base],'deleted':deleted,
+         'changed_bytes':sum((root/name).stat().st_size for name in changed)}
+
+def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_empty=False,only=None,offline=False):
  with hub.Lock(root):
-  state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json'))
   pending=root/'.aihub'/'pending.json'
-  manifest=hub.scan(root,hub.project_rule(root))
-  changed=sorted(p for p in manifest if state['manifest'].get(p)!=manifest[p]); deleted=sorted(p for p in state['manifest'] if p not in manifest)
+  if offline and pending.exists(): raise RuntimeError('A checkpoint is already pending. Run retry first.')
+  state=hub.settle_pending(root,hub.load(root/'.aihub'/'state.json'))
+  manifest=hub.scan(root,False if offline else hub.project_rule(root))
+  manifest,changed,deleted=plan_changes(hub,state,manifest,only)
   if not changed and not deleted and not allow_empty: print('No file changes since revision',state['revision'],'- nothing saved'); return
   guard=getattr(hub,'secrets_guard',None)   # aihub-1.39.0: a file that holds a value this computer keeps is not saved on the hub
   if guard and changed: guard(root,changed)
   meta=dict(project_id=state['project'],base_revision=state['revision'],summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=socket.gethostname(),event_id=event_id or socket.gethostname()+'-'+str(time.time_ns()))
   bases={p:state['manifest'][p] for p in changed if p in state['manifest']}   # each changed file's earlier version on the hub: only its changed parts are sent
-  hub.save(pending,{'version':2,'meta':meta,'changed':changed,'deleted':deleted,'manifest':manifest,'bases':bases})
+  record={'version':2,'meta':meta,'changed':changed,'deleted':deleted,'manifest':manifest,'bases':bases}
+  if offline:
+   snapshot=Path(tempfile.mkdtemp(prefix='queued-',dir=pending.parent))
+   try:
+    (snapshot/'.aihub').mkdir()
+    for name in changed:
+     target=hub.local_path(snapshot,name)
+     target.parent.mkdir(parents=True,exist_ok=True)
+     shutil.copyfile(hub.local_path(root,name),target)
+     if hub.sha256_file(target)!=manifest[name]: raise RuntimeError('File changed while queuing: '+name)
+    if guard: guard(snapshot,changed)
+    record['snapshot']=snapshot.name
+    hub.save(pending,record)
+   except Exception:
+    shutil.rmtree(snapshot,ignore_errors=True)
+    raise
+   print('Queued locally. Run retry --wait to send this snapshot.')
+   return
+  hub.save(pending,record)
   hub.finish_pending(root,state)
 def settle_pending(hub,root,state):
  """A checkpoint left by an earlier push that did not finish (.aihub/pending.json). If the hub took it after all, this folder moves to that
@@ -184,6 +225,7 @@ def settle_pending(hub,root,state):
  pending=root/'.aihub'/'pending.json'
  if not pending.exists(): return state
  record=hub.load(pending)
+ if 'snapshot' in record: raise RuntimeError('Offline checkpoint queued. Run retry before syncing.')
  if 'payload' in record: raise RuntimeError('A checkpoint is pending: run retry before another push; conflicts require reconciliation')
  applied=hub.already_applied(record['meta'],record['manifest'])
  if applied:
@@ -192,14 +234,36 @@ def settle_pending(hub,root,state):
  return state
 def finish_pending(hub,root,state):
  pending=root/'.aihub'/'pending.json'; record=hub.load(pending)
- try: result=hub.api('checkpoint',_timeout=300,**record['payload']) if 'payload' in record else hub.send_checkpoint(root,record)
+ source=root
+ if 'snapshot' in record:
+  name=record['snapshot']
+  if not re.fullmatch(r'queued-[a-z0-9_]+',name): raise RuntimeError('Invalid snapshot name')
+  source=pending.parent/name
+  if source.is_symlink() or source.resolve().parent!=pending.parent.resolve(): raise RuntimeError('Invalid snapshot folder')
+  if record['meta']['project_id']!=state['project']: raise RuntimeError('Queued project mismatch')
+  if (source/'.aihub').is_symlink() or not (source/'.aihub').is_dir(): raise RuntimeError('Invalid snapshot workspace')
+  for path in record['changed']:
+   if hub.sha256_file(hub.local_path(source,path))!=record['manifest'][path]: raise RuntimeError('Queued file changed: '+path)
+  hub.secrets_guard(source,record['changed'])
+ try: result=hub.api('checkpoint',_timeout=300,**record['payload']) if 'payload' in record else hub.send_checkpoint(source,record)
  except RuntimeError as e:
   # The hub refused the whole save and kept nothing (newer work to merge first, or someone else's lock): the files are still here, so the
   # record goes and the next push rebuilds it. Kept, it blocked push, sync and pull once anyone else saved (the two-person trial, hub 1.58.0).
-  if str(e).startswith(('Conflict:','Locked:')) and pending.exists(): pending.unlink()
+  if source!=root and str(e).startswith('Conflict:'):
+   pending.replace(source/'.aihub'/'checkpoint.json')
+   raise RuntimeError(f'Conflict: queued files retained at {source}. Sync and review before pushing again.') from e
+  if source==root and str(e).startswith(('Conflict:','Locked:')) and pending.exists(): pending.unlink()
   if str(e).startswith('Locked:'): raise RuntimeError(hub.client_part('teamwork').clean(e,True)) from e   # it names others' locks and notes: printed without control characters
   raise
  state.update(revision=result['revision'],manifest=record['manifest']); hub.save(root/'.aihub'/'state.json',state); pending.unlink()
+ if source!=root:
+  # Remove only the verified snapshot files. Preserve anything added outside the queue.
+  with contextlib.suppress(OSError):
+   for name in record['changed']:
+    path=hub.local_path(source,name)
+    if hub.sha256_file(path)==record['manifest'][name]: path.unlink()
+   for folder,_,_ in os.walk(source,topdown=False):
+    with contextlib.suppress(OSError): Path(folder).rmdir()
  print('Saved checkpoint',result['revision'])
  # The save checks' warnings (aihub-1.30.0): others' locks this save touched, with their holders and notes, intents it changed, possible secrets.
  for w in (result.get('warnings') or []) if isinstance(result,dict) else []: print('Warning:',hub.client_part('teamwork').clean(w,True))

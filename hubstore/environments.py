@@ -1,0 +1,144 @@
+"""Portable Docker profiles for board work. Only owners set policy; leaders select a preset."""
+from hubstore.db import connect
+from hubstore.lookups import project
+
+PROFILES = ('base', 'python', 'node', 'java', 'go')
+DEFAULTS = dict(enabled=False, profile='base', controller=True, network=False,
+                cpus=2, memory_mb=1024, minutes=30, source_mb=100)
+
+EXECUTION = dict(review_floor='receiver', allow_repair=True)
+STACK = dict(escalate=False, medium='receiver', request_limit=64)
+
+with connect() as c:
+    c.execute('''CREATE TABLE IF NOT EXISTS dev_checks(
+        project TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        preset TEXT NOT NULL,repair INTEGER NOT NULL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS dev_execution(
+        id INTEGER PRIMARY KEY, review_floor TEXT NOT NULL, allow_repair INTEGER NOT NULL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS dev_stack(
+        id INTEGER PRIMARY KEY, escalate INTEGER NOT NULL, medium TEXT NOT NULL,
+        request_limit INTEGER NOT NULL)''')
+    c.execute("""CREATE TABLE IF NOT EXISTS dev_defaults(
+        id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, profile TEXT NOT NULL,
+        controller INTEGER NOT NULL, network INTEGER NOT NULL, cpus INTEGER NOT NULL,
+        memory_mb INTEGER NOT NULL, minutes INTEGER NOT NULL, source_mb INTEGER NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS dev_projects(
+        project TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        profile TEXT NOT NULL, source TEXT NOT NULL)""")
+
+
+def defaults(c):
+    row = c.execute('SELECT * FROM dev_defaults WHERE id=1').fetchone()
+    stack = c.execute('SELECT * FROM dev_stack WHERE id=1').fetchone()
+    execution = c.execute('SELECT * FROM dev_execution WHERE id=1').fetchone()
+    return {key: type(value)(record[key]) if record else value
+            for record, schema in ((row, DEFAULTS), (stack, STACK), (execution, EXECUTION))
+            for key, value in schema.items()}
+
+
+def environment_defaults():
+    """Owner settings for new development environments."""
+    with connect() as c:
+        return defaults(c)
+
+
+def environment_defaults_set(settings: dict):
+    if not isinstance(settings, dict) or set(settings) not in (set(DEFAULTS), set(DEFAULTS) | set(STACK), set(DEFAULTS) | set(STACK) | set(EXECUTION)):
+        raise ValueError('Supply all development environment settings')
+    for key, default in DEFAULTS.items():
+        if type(settings[key]) is not type(default):
+            raise ValueError('Invalid setting: '+key)
+    if 'review_floor' in settings and (settings['review_floor'] not in ('receiver','proposal','medium')
+                                       or type(settings['allow_repair']) is not bool):
+        raise ValueError('Invalid worker review policy')
+    if 'medium' in settings:
+        if (type(settings['escalate']) is not bool or
+                settings['medium'] not in ('receiver','vibe/mistral-large-4','vibe/glm-5.3') or
+                type(settings['request_limit']) is not int or not 1 <= settings['request_limit'] <= 500):
+            raise ValueError('Invalid OpenCode worker settings')
+    if settings['profile'] not in PROFILES:
+        raise ValueError('Unknown Docker profile')
+    for key, low, high in [('cpus',1,16),('memory_mb',128,16384),('minutes',1,240),('source_mb',1,1024)]:
+        if not low <= settings[key] <= high:
+            raise ValueError(f'{key} must be between {low} and {high}')
+    with connect() as c:
+        c.execute("""INSERT INTO dev_defaults VALUES(1,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,profile=excluded.profile,
+            controller=excluded.controller,network=excluded.network,cpus=excluded.cpus,
+            memory_mb=excluded.memory_mb,minutes=excluded.minutes,source_mb=excluded.source_mb""",
+            tuple(int(settings[k]) if isinstance(settings[k],bool) else settings[k] for k in DEFAULTS))
+        if 'review_floor' in settings:
+            c.execute('INSERT OR REPLACE INTO dev_execution VALUES(1,?,?)',
+                      (settings['review_floor'],int(settings['allow_repair'])))
+        if 'medium' in settings:
+            c.execute('INSERT OR REPLACE INTO dev_stack VALUES(1,?,?,?)',
+                      tuple(settings[k] for k in STACK))
+        return defaults(c)
+
+
+def worker_tier(board, policy):
+    retry = board['tries'] > 0 or board['attempts'] > 0
+    if board['size'] == 'big' or board['stage'] in ('breakdown','review','item_review'):
+        return 'medium'
+    return 'medium' if policy['escalate'] and retry else 'low'
+
+
+def describe(c, project_id):
+    policy = defaults(c)
+    row = c.execute('SELECT profile,source FROM dev_projects WHERE project=?',(project_id,)).fetchone()
+    choice, source = (row['profile'],row['source']) if row else ('scratch','legacy')
+    effective = choice or policy['profile']
+    check=c.execute('SELECT preset,repair FROM dev_checks WHERE project=?',(project_id,)).fetchone()
+    return dict(policy, check_preset=check['preset'] if check else '',check_repair=bool(check and check['repair']), choice=choice, source=source, profile=effective,
+                active=policy['enabled'] and effective!='scratch',
+                can_choose=policy['enabled'] and policy['controller'] and source=='default')
+
+
+def initialize(c, project_id, environment):
+    if not isinstance(environment,str) or (environment and environment not in PROFILES):
+        raise ValueError('Unknown development environment')
+    policy = defaults(c)
+    if environment and not (policy['enabled'] and policy['controller']):
+        raise ValueError('The owner has disabled profile selection at project creation')
+    c.execute('INSERT INTO dev_projects VALUES(?,?,?)',
+              (project_id,environment,'creation' if environment else 'default'))
+
+
+def project_environment_set(project_id: str, profile: str, check_preset: str | None=None, check_repair: bool=False):
+    """Owners can lock a profile, opt out, or restore the automatic choice."""
+    if profile not in (*PROFILES, 'scratch', '', 'auto'):
+        raise ValueError('Unknown development environment')
+    with connect() as c:
+        project(c,project_id)
+        c.execute("""INSERT INTO dev_projects VALUES(?,?,?) ON CONFLICT(project)
+                     DO UPDATE SET profile=excluded.profile,source=excluded.source""",
+                  (project_id,'' if profile=='auto' else profile,'default' if profile=='auto' else 'owner'))
+        if check_preset is not None:
+            if check_preset not in ('','python','node','go') or type(check_repair) is not bool:
+                raise ValueError('Invalid project check settings')
+            if check_preset and profile!=check_preset:
+                raise ValueError('Choose the matching fixed Docker profile for the test preset')
+            c.execute('INSERT OR REPLACE INTO dev_checks VALUES(?,?,?)',(project_id,check_preset,int(check_repair and bool(check_preset))))
+        return describe(c,project_id)
+
+
+def leader_hint(c, project_id):
+    if not project_id:
+        return ''
+    env = describe(c,project_id)
+    if not env['can_choose']:
+        return ''
+    return ('Select a Docker development profile for the project. Include a top-level "environment" '
+            'in your JSON answer, one of '+', '.join(PROFILES)+'. Use '+env['profile']+
+            ' when there is no clear requirement. Do not provide shell commands or image names.')
+
+
+def leader_choose(c, project_id, answer):
+    if not project_id or not isinstance(answer,dict):
+        return ''
+    choice = answer.get('environment')
+    if choice not in PROFILES or not describe(c,project_id)['can_choose']:
+        return ''
+    changed = c.execute("UPDATE dev_projects SET profile=?,source='controller' WHERE project=? AND source='default'",
+                        (choice,project_id)).rowcount
+    return choice if changed else ''

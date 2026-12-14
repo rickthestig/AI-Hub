@@ -30,6 +30,24 @@ function memoryTidyRow(i,q){
   row.append(top);
   for(const r of i.related||[])row.append(el('small',`${r.why}: ${r.name} (${r.hub_wide?'hub-wide':r.project_name})`,'muted tidy-related'));
   if(i.snippet)row.append(el('p',i.snippet,'tidy-text'));
+  const original=memoryTidyFind(i);
+  for(const ref of i.related||[]){
+    const other=memoryTidyFind(ref);
+    if(!original||!other)continue;
+    const compare=el('details');
+    compare.append(el('summary','Compare with '+ref.name));
+    const grid=el('div',undefined,'columns');
+    for(const m of [original,other]){
+      const side=el('div');
+      const edit=el('button','Edit this memory','sm');
+      edit.type='button';
+      edit.onclick=()=>showMemory(m);
+      side.append(el('strong',m.name+' · '+(m.hub_wide?'Hub-wide':m.project_name)),el('pre',m.body,'memory-comparison'),edit);
+      grid.append(side);
+    }
+    compare.append(grid);
+    row.append(compare);
+  }
   const acts=el('div',undefined,'actions start tidy-actions');
   const keep=el('button','Keep','sm');keep.type='button';keep.title='Still true: leave it and take it off this list';
   keep.onclick=busyHandler(keep,async()=>{await api('memory_review',memoryArgs(i));notice('Kept '+i.name+'.');await memories()});

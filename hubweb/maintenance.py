@@ -24,6 +24,7 @@ def _maintenance(stop):
    if store.offsite_due():   # off-disk copies, when the owner turned them on (hubstore/offsite.py); errors are recorded
     out=store.offsite_run()
     if isinstance(out,dict) and out.get('error'): _problem('offsite_copy_failed',out['error'])
+   store.backup_test_tick()   # 1.104.0: the scheduled full restore test of the newest backup, in the background (hubstore/backup_full.py)
    store.retention_tick()
    for line in store.alerts_tick():
     _alert_send(line); store.alert_hub(line)   # the env webhook, and the owner's own alert destinations (hubstore/notify.py)

@@ -5,6 +5,7 @@
    and after a save, so an edit in progress is never wiped. */
 const ROUTE_OPTIONS={enabled:'Route tasks sent to Auto',route_anyone:'Also route tasks sent to "Any computer or app"',
   apps:'Apps such as Claude Duet may take routed tasks',usage_everywhere:'An agent out of usage is out for everyone on this hub (one shared plan)',
+  prefer_success:'Break ties using completion rates over the last 30 days (at least three finished tasks)',
   usage_per_computer:'An agent out of usage is out only on the computer that hit the limit (a plan per computer)',
   online_minutes:'Listening means its client looked within (minutes)',reroute_minutes:'Offer it elsewhere when not taken within (minutes)',
   max_open:'Open tasks per computer (0: no limit)',usage_hours:'A usage report with no reset time counts for (hours)'};
@@ -89,6 +90,7 @@ function receiverRow(x){
 function optionsForm(box){
   const form=document.createElement('form'),inputs={};
   for(const [k,label] of Object.entries(ROUTE_OPTIONS)){
+    if(!(k in routeState.options))continue;
     const lim=routeState.limits[k],v=routeState.options[k];
     if(typeof v==='boolean'){const [l,i]=routeCheck(label,v);inputs[k]=i;form.append(l)}
     else{inputs[k]=routeNum(v,lim.range[0],lim.range[1]);form.append(routeField(`${label} (default ${lim.default})`,inputs[k]))}

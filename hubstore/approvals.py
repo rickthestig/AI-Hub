@@ -37,7 +37,7 @@ from hubstore.notify import _nt_conf
 from hubstore.policy import DEPLOYS, Forbidden, _policy, access_settings_set, deploy_rule_set
 from hubstore.removal_guard import RG_WINDOWS, removal_allow, removal_guard_set
 from hubstore.review_rules import review_count, review_rule_set, review_settings_view, review_trust_set
-from hubstore.tasks import _actors_parse, _held_savers, deploy_approve, deploy_reject
+from hubstore.tasks import _board_wait, _actors_parse, _held_savers, deploy_approve, deploy_reject
 from hubstore.teamwork import _teamwork_values, teamwork_settings_set
 
 KINDS=('deploy','removal','signin','update','skill','memory','git','tracker','tools','change','clash','folder','peer')   # peer: hub 1.101.0, another hub's changes to a shared project that wait for review (hubstore/peer_hubs.py); clash: hub 1.96.0, a merged save kept after it clashed, settled on the clash screen (hubstore/clashes.py); change: hub 1.93.0, a proposed change to a project that waits for review (hubstore/proposals.py); tracker: hub 1.66.0, an issue that waits for a yes before work starts (hubstore/trackers.py); tools: hub 1.87.0, the tools board work needs (hubstore/board_tools.py)
@@ -88,6 +88,7 @@ def _deploy_items(c,task_id=None,_with_task=False):
  rows=c.execute(q+' AND t.id=?',(task_id,)).fetchall() if task_id else c.execute(q+' ORDER BY t.created').fetchall()
  out=[]
  for r in rows:
+  if r['kind']=='sync' and _board_wait(c,r['project']): continue
   meta=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(r['project'],r['revision'])).fetchone()
   try: meta=json.loads(meta[0]) if meta else {}
   except (TypeError,ValueError): meta={}

@@ -22,7 +22,7 @@ from hubstore.prompt_handoffs import ROUTE, _is_connector, _target_label
 from hubstore.settings import HANDOFF_DAYS
 
 # name: (default, (lowest, highest) for numbers)
-OPTIONS={'enabled':(True,None),'route_anyone':(False,None),'apps':(False,None),'usage_everywhere':(False,None),'usage_per_computer':(False,None),
+OPTIONS={'enabled':(True,None),'route_anyone':(False,None),'apps':(False,None),'usage_everywhere':(False,None),'usage_per_computer':(False,None),'prefer_success':(False,None),
  'online_minutes':(5,(1,1440)),'reroute_minutes':(10,(1,10080)),'max_open':(2,(0,50)),'usage_hours':(5,(1,168))}
 MAX_TRIES=10; SEEN_EVERY=30; PASS_EVERY=10; NOTE_REASONS=3
 EXPIRED,LIMITED,OFF,APP,SENDER='its key has expired','its key is limited to granted projects','routing is off there','apps are not routed to','it sent the task'
@@ -53,6 +53,16 @@ def _rrules(c):
  return [u for u in rules if isinstance(u,dict)] if isinstance(rules,list) else []
 def _receivers(c,now,o):
  """Every key, with what routing weighs: computer, agents, owner settings, when it last listened, its open tasks, agents out of usage there."""
+ # Only break ties after owner preferences, agent availability and current load.
+ performance={}
+ if o.get('prefer_success'):
+  rows=c.execute("SELECT claimed_by,agent,status FROM prompt_handoffs WHERE finished>=? "
+   "AND status IN ('answered','failed') AND claimed_by IS NOT NULL ORDER BY finished DESC LIMIT 500",(now-30*86400,))
+  for device,agent,status in rows:
+   counts=performance.setdefault(device,{})
+   for key in {agent,''}:
+    wins,total=counts.get(key,(0,0))
+    counts[key]=(wins+int(status=='answered'),total+1)
  seen={r[0]:r[1] for r in c.execute('SELECT device,seen FROM routing_seen')}
  conf={r['device']:r for r in c.execute('SELECT * FROM routing_receivers')}
  load={r[0]:r[1] for r in c.execute("SELECT COALESCE(claimed_by,routed_to),count(*) FROM prompt_handoffs WHERE created>=? AND "
@@ -68,7 +78,7 @@ def _receivers(c,now,o):
   out.append(dict(id=r['id'],label=r['label'],hostname=k['hostname'],pc=_pc(r['fingerprint']) if r['fingerprint'] else '',app=_is_connector(r['id']),
    agents=k['agents']+[a for a in cat if a not in k['agents']],restricted=bool(r['restricted']),expired=bool(r['expires'] and r['expires']<=now),seen=seen.get(r['id']),
    mode=s['mode'] if s else '',tags=_rjson(s['tags'],[]) if s else [],priority=s['priority'] if s else 0,max_open=s['max_open'] if s else None,
-   open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
+   performance=performance.get(r['id'],{}),open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
    models={a:v['models'] for a,v in cat.items()},names={a:v['name'] for a,v in cat.items() if v['name']},
    unattended={a for a,v in cat.items() if v['unattended']} if cat else None))
  return out
@@ -136,7 +146,10 @@ def _why_not(x,t,o,now):
 def _rank(x,t):
  pref=next((i for i,g in enumerate(t['prefer']) if _is(x,g)),len(t['prefer']))
  known=0 if (t['agent'] in x['agents'] if t['agent'] else bool(x['agents'])) else 1
- return (x['id']==t['avoid'],pref,-x['priority'],known,x['open'],-(x['seen'] or 0),x['id'])
+ wins,total=x.get('performance',{}).get(t['agent'],(0,0))
+ # Smooth small samples toward the same neutral score used for new receivers.
+ score=(wins+2)/(total+4) if total>=3 else 0.5
+ return (x['id']==t['avoid'],pref,-x['priority'],known,x['open'],-score,-(x['seen'] or 0),x['id'])
 def _agent_for(x,t):
  """The agent to ask for there: the one asked for; else, when the computer's first agent is out of usage, its first one with usage left."""
  if t['agent'] or not x['agents'] or x['agents'][0] not in x['spent']: return t['agent']

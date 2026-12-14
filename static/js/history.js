@@ -39,8 +39,8 @@ function renderHistory(){
     }
     n.append(head,el('p',m.summary||''));
     const meta=el('small');meta.append(timeEl(h.created,'both'));
-    const bits=[m.model||(h.pruned?'':'Web'),m.device||(h.pruned?'':'Browser')];
-    if(m.auth&&!h.pruned)bits.push('written by '+m.auth);
+    const bits=[m.model?'Agent '+m.model:(h.pruned?'':'Agent unspecified'),m.device&&'Device '+m.device];
+    if(m.auth&&!h.pruned)bits.push('Key: '+m.auth);
     const rest=bits.filter(Boolean).join(' · ');
     if(rest)meta.append(' · '+rest);
     n.append(meta);

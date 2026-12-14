@@ -1,15 +1,17 @@
 """The computer side of off-disk copies (hubstore/offsite.py): the one computer the owner picked fetches each new encrypted copy from the hub's
 outbox and reports its SHA-256 (client: aihub.py backups pull). Every other key gets nothing: no list, no file. The download itself is
 GET /api/offsite/<name> (hubweb/offsite_web.py), which asks offsite_file here."""
-import time
+import json, re, time
+from hubstore.backups import _meta_set
 from hubstore.db import connect
-from hubstore.lookups import _restricted
+from hubstore.lookups import _key_person, _multi_user, _restricted
 from hubstore.offsite import _offsite_settings
 from hubstore.offsite_targets import COPY_RE, OUTBOX, prune
 
 def _my_targets(c,device_id):
  """The computer targets this key is, if it may still hold copies (a key later limited to some projects may not)."""
  if not device_id or str(device_id).startswith('oc_') or _restricted(c,device_id): return []
+ if _multi_user(c) and _key_person(c,device_id): return []   # 1.104.0: on a multi-user hub only the owner's own computers hold copies of the whole hub
  return [t for t in _offsite_settings(c)['targets'] if t['kind']=='computer' and t.get('device')==device_id]
 def offsite_pending(device_id):
  """Device: the newest off-disk copy waiting for this computer to fetch ({name, bytes, sha256}), or none. Only the computer the owner picked
@@ -41,3 +43,20 @@ def offsite_file(device_id,name):
     path=OUTBOX/name
     return path if path.is_file() else None
  return None
+HELD_MAX=1000
+def offsite_held(device_id,count: int,newest: str='',checked: int=0,damaged=None,dest_free: int=-1):
+ """Device (aihub-1.54.0): what this computer keeps of its off-disk copies after `aihub.py backups pull` or `backups check`: how many copy files,
+ the newest one's name, how many it re-hashed now against the SHA-256 they arrived with, the names of any that no longer match, and the free
+ space where they are kept (bytes, -1 unknown). The hub shows it beside the place and alerts on damage. No path is sent."""
+ if isinstance(count,bool) or not isinstance(count,int) or not 0<=count<=HELD_MAX: raise ValueError('count must be a whole number from 0 to 1000')
+ if isinstance(checked,bool) or not isinstance(checked,int) or not 0<=checked<=count: raise ValueError('checked must be a whole number from 0 to count')
+ if newest and not COPY_RE.fullmatch(str(newest)): raise ValueError('newest must be the name of a copy')
+ bad=damaged or []
+ if not isinstance(bad,list) or len(bad)>count or not all(isinstance(n,str) and COPY_RE.fullmatch(n) for n in bad): raise ValueError('damaged must list names of copies')
+ if isinstance(dest_free,bool) or not isinstance(dest_free,int) or dest_free<-1: raise ValueError('dest_free must be a number of bytes, or -1')
+ report=dict(at=time.time(),count=count,newest=str(newest),checked=checked,damaged=sorted(set(bad))[:20],free=dest_free)
+ with connect() as c:
+  targets=_my_targets(c,device_id)
+  if not targets: raise ValueError('This computer does not hold off-disk copies for the hub')
+  for t in targets: _meta_set(c,'offsite_held:'+t['id'],json.dumps(report))
+ return dict(ok=True)

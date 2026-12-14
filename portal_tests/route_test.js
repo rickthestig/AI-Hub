@@ -44,7 +44,10 @@ async function main(){
   g("showPane('overview');current.selected_revision=7");g("showPane('overview')");same(g('location.hash'),'#project/hub%201','the latest overview is the project alone');
   g("connections()");same(g('location.hash'),'#connections','a view');
   g("viewTabSets.connections.select('tasks')");same(g('location.hash'),'#connections/tasks','a view tab');
-  g("view('projects')");same(g('location.hash'),'','Projects has no address');
+  g("view('projects')");same(g('location.hash'),'#projects','Projects has a stable address');
+  await g("routeRun('')");same(g('currentView'),'home','Home is first at the root');
+  same(g('location.hash'),'','Home has no fragment');
+  await g("routeRun('#projects')");same(g('currentView'),'projects','Projects opens from a direct link');
   g("openHubSettings('security')");same(g('location.hash'),'#settings/security','a Settings tab');
   g("memories()");same(g('location.hash'),'#memories','Memories');
   // Each place opens again from its address, as after a reload or a sign-in that came back.
@@ -66,7 +69,7 @@ async function main(){
   g("els['status-tab'].hidden=true;view('projects');calls.length=0");await g("routeRun('#status')");
   same(g('currentView'),'projects','a hidden section is not opened');
   g("current=null");await g("routeRun('#project/gone')");same(g('notices'),['No such project'],'a gone project says so');
-  same(g('location.hash'),'','and the address is Projects again');
+  same(g('location.hash'),'#projects','and the address is Projects again');
   if(failed){console.log(failed+' failed');process.exit(1)}
   console.log('route.js: ok');
 }

@@ -35,7 +35,7 @@ function nowPaint(row,r){
   const [dot,main,side]=row.children,[top,task,done]=main.children;
   dot.title=text;
   const where=r.project_name||r.folder||'';
-  top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',(r.person?r.person+' · ':'')+r.client_label,'muted now-client'));
+  top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',(r.person?r.person+' · ':'')+'Key: '+r.client_label,'muted now-client'));
   if(r.locks)top.append(el('span',r.locks===1?'holds 1 lock':`holds ${r.locks} locks`,'muted now-client now-locks'));   // hub 1.30.0
   if(r.intents)top.append(el('span',r.intents===1?'1 open intent':`${r.intents} open intents`,'muted now-client now-intents'));   // hub 1.31.0: what it said it is about to change
   if(where){
@@ -96,7 +96,7 @@ function nowRender(p,rows,compact){
 let nowBusy=false;
 async function agentsNow(){
   if(nowBusy||document.hidden)return;
-  const front=currentView==='projects'&&!(window.AIHubWidgets&&AIHubWidgets.off('agents-now')),devices=currentView==='connections';   // 1.92.0: a person may take it off Projects (static/js/widgets.js)
+  const front=currentView===($('home-view')?'home':'projects')&&!(window.AIHubWidgets&&AIHubWidgets.off('agents-now')),devices=currentView==='connections';   // 1.92.0: a person may take it off Projects (static/js/widgets.js)
   if(!front&&!devices)return;
   nowBusy=true;
   try{

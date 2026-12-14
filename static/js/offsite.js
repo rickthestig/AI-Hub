@@ -3,9 +3,11 @@
    `aihub.py backups pull` (client aihub-1.18 or newer). Off until the owner adds a place and turns copies on; Copy now works before that, to try
    a place. The recovery key that opens every copy shows after a fresh sign-in (the portal asks for it). The restore drill reads a copy back,
    decrypts it and opens it. status.js loads this script, so both looks have it. The panel refreshes with the Status view and every 20 s while
-   it shows (every 3 s while a copy or drill runs); a place being edited, the new-place form and the schedule form keep what was typed. */
+   it shows (every 3 s while a copy or drill runs); a place being edited, the new-place form and the schedule form keep what was typed.
+   1.104.0 (full backups, hubstore/backup_full.py): the restore test line (the newest backup opened and checked file by file, Test now), its
+   schedule and whether encrypted backups carry the key to the hub's sealed secrets; a computer's row shows what it reports it keeps. */
 const OFFSITE_KINDS=[['folder','A folder on another disk'],['bucket','A storage bucket (S3-compatible)'],['computer','One of your computers']];
-let offsiteBusy=false,offsiteLast=null,offsiteFast=0,offsiteTimer=0;
+let offsiteBusy=false,offsiteLast=null,offsiteFast=0,offsiteTimer=0,fullLast=null;
 function offsitePanel(){
   let box=$('offsite');
   if(box)return box;
@@ -13,13 +15,16 @@ function offsitePanel(){
   box.append(el('h3','Off-disk copies'),
     el('p','Backups sit on the same disk as the hub, so one dead drive would lose both. Copies go, encrypted, to the places you pick here. Nothing is copied until you add a place and turn copies on.','muted small-note'));
   const head=el('div');head.id='offsite-head';
+  const full=el('div');full.id='offsite-full';
   const key=el('div');key.id='offsite-key';
   const list=el('div',undefined,'rows');list.id='offsite-list';
   const add=document.createElement('details');add.id='offsite-new';add.append(el('summary','Add a place'));
   add.ontoggle=()=>{if(add.open&&!add.querySelector('form'))add.append(offsiteForm(null,()=>{add.open=false;add.querySelector('form')?.remove()}))};
   const plan=document.createElement('details');plan.id='offsite-plan';plan.append(el('summary','How often and how many'));
   plan.ontoggle=()=>{if(plan.open&&!plan.querySelector('form')&&offsiteLast)plan.append(offsitePlanForm(offsiteLast,()=>{plan.open=false;plan.querySelector('form')?.remove()}))};
-  box.append(head,key,list,add,plan);
+  const rules=document.createElement('details');rules.id='offsite-rules';rules.append(el('summary','Restore test and secrets'));
+  rules.ontoggle=()=>{if(rules.open&&!rules.querySelector('form')&&fullLast)rules.append(fullForm(fullLast,()=>{rules.open=false;rules.querySelector('form')?.remove()}))};
+  box.append(full,head,key,list,add,plan,rules);
   const slot=typeof settingsSlot==='function'&&settingsSlot('offsite'),after=$('status-grid');   // 1.74.0: on Settings, Data
   if(slot)slot.append(box);else if(after)after.after(box);else $('status-view').append(box);
   return box;
@@ -49,7 +54,7 @@ function offsiteForm(t,done){
   for(const f of cfg.folders||[])folder.append(new Option(f,f));
   if(t?.kind==='folder'&&![...folder.options].some(o=>o.value===t.path))folder.append(new Option(t.path,t.path));
   if(t?.kind==='folder')folder.value=t.path;
-  const noFolder=el('small','This server offers no folders for copies. Whoever runs it lists them in AI_BACKUP_COPY_DIRS (a folder on another disk, mounted into the container).','muted');
+  const noFolder=el('small','This server offers no folders for copies. Whoever runs it mounts a folder on another disk or a network share into the container and lists it in AI_BACKUP_COPY_DIRS (docs/full-backups.md).','muted');
   const folderBox=el('div');folderBox.append(folder.options.length?offsiteField('Folder',folder):noFolder);
   const endpoint=offsiteInput(t?.endpoint,'https://s3.us-east-1.amazonaws.com',300),bucket=offsiteInput(t?.bucket,'my-hub-backups',63);
   const region=offsiteInput(t?.region,'auto',40),prefix=offsiteInput(t?.prefix??'aihub/','aihub/',200);
@@ -60,7 +65,7 @@ function offsiteForm(t,done){
   const p3=el('div',undefined,'field-pair');p3.append(offsiteField('Access key',access),offsiteField('Secret',secret));
   const bucketBox=el('div');bucketBox.append(p1,p2,p3,el('small','Give the bucket its own key that can only list, read, write and delete in it. The secret stays on the hub and is never shown again.','muted'));
   const device=document.createElement('select');
-  const deviceBox=el('div');deviceBox.append(offsiteField('Computer',device),el('small','That computer fetches each copy with aihub.py backups pull --dest FOLDER (AI Hub client aihub-1.18 or newer), for example from a scheduled task. Pick one that is not the server.','muted'));
+  const deviceBox=el('div');deviceBox.append(offsiteField('Computer',device),el('small','On that computer, run aihub.py backups auto --dest FOLDER once (client aihub-1.54.0 or newer) and it fetches each copy by itself; older clients use aihub.py backups pull from a scheduled task. Pick one that is not the server.','muted'));
   api('devices_list').then(list=>{
     for(const d of list.filter(d=>!d.id.startsWith('oc_')))device.append(new Option(d.label+(d.hostname?' · '+d.hostname:''),d.id));
     if(t?.kind==='computer'){if(![...device.options].some(o=>o.value===t.device))device.append(new Option(t.label||t.device,t.device));device.value=t.device}
@@ -102,7 +107,7 @@ function offsiteDrillLine(d,t){
   const line=el('small',undefined,'muted');
   if(!d){line.append(t.newest?'Restore drill: not run yet':'Restore drill: runs after the first copy');return line}
   line.append('Restore drill: ');
-  if(d.ok)line.append(pill('passed','success'),' ',timeEl(d.at));
+  if(d.ok)line.append(pill('passed','success'),' ',timeEl(d.at),d.check?` · ${d.check.files_checked} files of the newest revisions present`:'');
   else if(d.waiting)line.append(pill('waiting','info'),' ',d.error||'waiting for the computer to fetch a copy');
   else line.append(pill('failed','danger'),' ',timeEl(d.at),d.error?' · '+d.error:'');
   return line;
@@ -120,8 +125,12 @@ function offsiteRow(t,cfg){
   if(t.kind==='computer'){
     const got=el('small',undefined,'muted');
     if(t.fetched)got.append('Fetched ',timeEl(t.fetched.received));
-    else got.append(t.newest?'Not fetched yet: run aihub.py backups pull on that computer':'The computer fetches each copy with aihub.py backups pull');
+    else got.append(t.newest?'Not fetched yet: run aihub.py backups auto --dest FOLDER (or backups pull) on that computer':'The computer fetches each copy (aihub.py backups auto --dest FOLDER)');
     info.append(got);
+    const h=t.held;
+    if(h){const kept=el('small',undefined,'muted');kept.append(`Kept there: ${h.count} ${h.count===1?'copy':'copies'}`,h.newest?`, newest ${h.newest}`:'',h.free>=0?` · ${fmtBytes(h.free)} free`:'',' · reported ',timeEl(h.at));
+      if(h.damaged?.length)kept.append(' ',pill(h.damaged.length+' damaged','danger'));else if(h.checked)kept.append(' ',pill(h.checked+' re-checked','success'));
+      info.append(kept)}
   }
   if(t.error)info.append(el('small','Last attempt failed: '+t.error,'muted'));
   if(t.same_disk)info.append(el('small','This folder is on the same disk as the hub, so a dead drive would still lose both. Pick a folder on another disk.','muted'));
@@ -187,6 +196,34 @@ function offsiteKeyBox(cfg){
   line.append(show);
   box.append(line);
 }
+// 1.104.0: the full restore test of the newest backup, and its rules (backup_full_get, backup_test, backup_full_set).
+function fullLine(f){
+  const box=$('offsite-full'),line=el('div',undefined,'backup-line');line.style.flexWrap='wrap';
+  const what=el('small',undefined,'muted'),t=f.last_test;
+  what.append('Restore test: ');
+  if(f.running)what.append(pill('testing','info'));
+  else if(!t)what.append(f.backups.length?'not run yet':'runs once there is a backup');
+  else if(t.ok)what.append(pill('passed','success'),' ',timeEl(t.at),` · ${t.name} opened, ${t.files_checked} files of the newest revisions present, ${t.rehashed} read back and hashed`);
+  else what.append(pill('failed','danger'),' ',timeEl(t.at),` · ${t.name}: ${t.error}`);
+  what.append(` · every ${f.test_days?f.test_days+' d':'(off)'} · secrets ${f.carry_secrets?'carried in encrypted backups':'entered again on a new hub'}`);
+  const test=el('button','Test now','sm');test.type='button';test.hidden=!f.backups.length;test.disabled=f.running;
+  test.title='Open the newest backup (decrypting it first), check every file of each project\'s newest revision is there and hash a sample';
+  test.onclick=busyHandler(test,async()=>{const r=await api('backup_test');notice(r.running?'A test is already running.':'Testing the newest backup. The result shows here.');offsiteFast=Date.now();await offsiteRefresh(true)});
+  line.append(test,what);box.replaceChildren(line);
+}
+function fullForm(f,done){
+  const form=document.createElement('form'),days=offsiteNumber(f.test_days,0,90,1);
+  const carry=document.createElement('input');carry.type='checkbox';carry.checked=f.carry_secrets;
+  const carryL=el('label');carryL.append(carry,' Encrypted backups carry the key to the hub\'s sealed secrets (webhooks, bucket, sign-in, Git and tracker links), so a new hub started from one opens them with the recovery key');
+  const save=el('button','Save','primary'),cancel=el('button','Cancel','sm ghost');cancel.type='button';cancel.onclick=()=>done();
+  const actions=el('div',undefined,'row-actions');actions.append(save,cancel);
+  form.append(offsiteField('Restore test every (days, 0 = off)',days),carryL,el('small','Off: those secrets are entered again on a new hub. Plain backups never carry them.','muted'),actions);
+  form.onsubmit=busyHandler(save,async()=>{
+    fullLast=await api('backup_full_set',{test_days:Number(days.value),carry_secrets:carry.checked});
+    notice('Saved.');await offsiteRefresh(true);done();
+  });
+  return form;
+}
 // Showing: on Settings, Data since 1.74.0 (static/js/settings-page.js keeps its place), on Status on a page without that place.
 function offsiteShowing(){
   const slot=typeof settingsSlot==='function'&&settingsSlot('offsite');
@@ -204,13 +241,14 @@ async function offsiteRefresh(full,got){
     offsiteLast=cfg;
     offsiteHead(cfg);
     offsiteKeyBox(cfg);
+    try{fullLast=await api('backup_full_get');fullLine(fullLast)}catch(e){$('offsite-full').replaceChildren()}   // a hub before 1.104.0
     const editing=new Map([...list.querySelectorAll('.offsite-editing')].map(n=>[n.dataset.id,n]));   // a place being edited keeps its form
     list.replaceChildren(...cfg.targets.map(t=>editing.get(t.id)||offsiteRow(t,cfg)));
     if(!cfg.targets.length)list.append(emptyState('ill-inbox','No places yet.','Add one below: a folder on another disk, a storage bucket or one of your computers.',true));
     const add=$('offsite-new');add.hidden=cfg.targets.length>=4&&!add.open;
     box.hidden=false;
     clearTimeout(offsiteTimer);
-    if(cfg.running||Date.now()-offsiteFast<15000)offsiteTimer=setTimeout(()=>offsiteRefresh(false),3000);   // a copy or drill is running: follow it
+    if(cfg.running||fullLast?.running||Date.now()-offsiteFast<15000)offsiteTimer=setTimeout(()=>offsiteRefresh(false),3000);   // a copy or drill is running: follow it
   }catch(e){/* an older hub, or a key that may not change settings: show nothing */}
   finally{offsiteBusy=false}
 }

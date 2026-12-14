@@ -13,7 +13,7 @@ PROXY_HEADERS=(b'x-forwarded-for',b'x-real-ip',b'forwarded')
 # Operations that admit a new client or change how the operator signs in: portal sessions need a fresh sign-in for these.
 STEPUP=frozenset({'board_settings_set','tokens_create','device_code_approve','device_unbind','create_device_bundle','login_password_set','login_totp_begin','login_totp_confirm','login_totp_remove',
  'login_passkey_options','login_passkey_add','login_passkey_remove','login_portal_set','connector_window_open',
- 'access_settings_set','deploy_approve','deploy_rule_set','approval_approve','approval_rule_set','offsite_set','offsite_key','atrest_set','atrest_recovery_key','notify_push_add','notify_webhook_add',
+ 'access_settings_set','deploy_approve','deploy_rule_set','approval_approve','approval_rule_set','offsite_set','offsite_key','backup_full_set','atrest_set','atrest_recovery_key','notify_push_add','notify_webhook_add',
  'key_policy','device_restrict','access_grant','device_mode_set','project_protect','project_delete','audit_trail_settings_set','agents_resume',
  'guardrails_default_set','guardrail_key_set','removal_guard_set','removal_guard_set_many','secret_check_settings_set','person_set','person_add','group_member_set','group_project_set','hub_mode_set',
  'sso_provider_set','sso_invite','admin_role_set','break_glass_seal','break_glass_unseal','scim_token_create','scim_settings_set','sso_owner_link_begin','sso_owner_unlink','updates_settings_set','update_choose','key_hygiene_set','key_rotate','key_nets_set',

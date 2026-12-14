@@ -309,11 +309,11 @@ class OffsitePullTests:
    self.assertEqual((root/'opened').read_bytes(),(root/'backups'/'hub-20261201-010101.sqlite3').read_bytes())
    self.assertTrue(pull(client.HERE,dest,2)[-1].startswith('No new copy. 1 in '))
    for stamp in ('20261202-010101','20261203-010101'): made(stamp); pull(client.HERE,dest,2)
-   self.assertEqual(sorted(f.name for f in dest.iterdir()),['hub-20261202-010101.sqlite3.aihb','hub-20261203-010101.sqlite3.aihb'])
+   self.assertEqual(sorted(f.name for f in dest.iterdir() if f.name!='.aihub-copies.json'),['hub-20261202-010101.sqlite3.aihb','hub-20261203-010101.sqlite3.aihb'])
    # A copy that changed on its way is not kept, leaves no partial file, and is not reported as fetched.
    bad=made('20261204-010101'); data=bytearray((store.OUTBOX/bad).read_bytes()); data[100]^=1; (store.OUTBOX/bad).write_bytes(bytes(data))
    with self.assertRaisesRegex(RuntimeError,'arrived damaged'): pull(client.HERE,dest,2)
-   self.assertEqual(sorted(f.name for f in dest.iterdir()),['hub-20261202-010101.sqlite3.aihb','hub-20261203-010101.sqlite3.aihb'])
+   self.assertEqual(sorted(f.name for f in dest.iterdir() if f.name!='.aihub-copies.json'),['hub-20261202-010101.sqlite3.aihb','hub-20261203-010101.sqlite3.aihb'])
    self.assertEqual([c['name'] for c in store.offsite_pending(mine['id'])['copies']],[bad])
   finally:
    store.BACKUP_DIR=saved; wipe(); shutil.rmtree(root,ignore_errors=True)

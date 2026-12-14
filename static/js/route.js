@@ -2,7 +2,7 @@
    devices, Skills or Settings after the # as you move (history.replaceState, so moving around adds no history entries), and opens the same
    place again when the page loads: a reload, a sign-in that comes back (base.js stepUp and the sign-in after a session ends pass the whole
    address as next), or an address someone kept. #project/<id>/<tab>/<revision> (the tab and revision only when not the overview or the
-   latest), #connections/<tab>, #board/<tab>, #skills/<tab>, #settings/<tab>, #memories, #status; Projects has none. #allow/<token> (hub
+   latest), #connections/<tab>, #board/<tab>, #skills/<tab>, #settings/<tab>, #memories, #status; Projects uses #projects and Home has none. #allow/<token> (hub
    1.72.0) is a removal alert's Allow link: allow-link.js opens it on Settings, Approvals and it stays in the address while its panel is open. Loaded before app.js, which calls
    routeStart once the page is set up. Every top-level name here starts with route. */
 let routeReady=false,routeBusy=false;
@@ -21,7 +21,7 @@ function routeHash(){
   if(v==='settings')return '#settings'+(settingsTabs&&settingsTabs.current!==SETTINGS_TABS[0][0]?'/'+encodeURIComponent(settingsTabs.current):'');
   const t=typeof viewTabSets==='object'?viewTabSets[v]:null;
   if(t)return '#'+v+(t.current!==t.buttons[0].dataset.tab?'/'+encodeURIComponent(t.current):'');
-  return v==='projects'?'':'#'+v;
+  return v==='home'?'':'#'+v;
 }
 function routeWrite(){
   if(!routeReady||routeBusy)return;
@@ -60,7 +60,7 @@ async function routeGo(hash){
   if(kind==='allow'&&typeof allowLinkOpen==='function'){await allowLinkOpen(one);return true}
   if(kind==='approvals'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,'approvals');return true}
   if(kind==='settings'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,one);return true}
-  const open={projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
+  const open={home:()=>view('home'),projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
   if(!open)return false;
   const p=open();   // each view shows at once and fills in when the hub answers
   if(viewTabSets[kind])await routeTab(viewTabSets[kind],one);
@@ -69,7 +69,7 @@ async function routeGo(hash){
 }
 async function routeRun(hash){
   routeBusy=true;
-  try{if(hash&&hash!=='#')await routeGo(hash)}
+  try{if(!hash||hash==='#')view('home');else if(!await routeGo(hash)&&currentView==='home')view('home')}
   catch(e){notice(e.message,true);if(currentView==='detail'&&!(current&&current.id))view('projects')}
   finally{routeBusy=false;routeReady=true;routeWrite()}
 }

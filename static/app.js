@@ -118,10 +118,19 @@
 {
   const toggle=$('settings-toggle'),menu=$('settings-menu'),wrap=toggle&&toggle.closest('.settings');
   if(toggle&&menu&&wrap){
-    const ORDER=['settings-all','theme-toggle','palette-toggle','look-toggle','motion-toggle','identity-toggle','settings-sep','signin-link','alerts-link'];
+    const appearance=el('details');
+    appearance.id='quick-appearance';
+    appearance.append(el('summary','Appearance'));
+    menu.append(appearance);
+    const ORDER=['settings-all','quick-appearance','identity-toggle','settings-sep','signin-link','alerts-link'];
     const show=on=>{menu.hidden=!on;toggle.setAttribute('aria-expanded',String(on))};
     toggle.onclick=()=>{
       if(!menu.hidden){show(false);return}
+      appearance.open=false;
+      for(const id of ['theme-toggle','palette-toggle','look-toggle','motion-toggle']){
+        const button=$(id);
+        if(button)appearance.append(button);
+      }
       for(const id of ORDER){const b=$(id);if(b&&b.parentNode===menu)menu.append(b)}
       show(true);
     };

@@ -1,0 +1,217 @@
+"""Exercise the stack lifecycle without using a provider, credentials or Docker."""
+import contextlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from aihubclient import project_worker as pw, tasks
+
+
+class ProjectWorkerTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os,'O_NOFOLLOW'),'requires no-follow reads')
+    def test_publish_bounded_recovery_draft(self):
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/'recovery.txt'
+            publish=pw._checkpoint_writer(hub,dict(id='work'),root,2,'session-secret')
+            publish()
+            for text in ['x'*32769,'session-secret','']:
+                path.write_text(text)
+                publish()
+            path.unlink()
+            path.symlink_to(root/'other')
+            (root/'other').write_text('other')
+            publish()
+            path.unlink()
+            hub.api.assert_not_called()
+            path.write_text('test draft')
+            publish()
+            publish()
+            hub.api.assert_called_once()
+            self.assertEqual(hub.api.call_args.kwargs['checkpoint'],dict(revision=2,draft='test draft'))
+
+    def test_resume_only_on_matching_revision(self):
+        task=dict(resume=dict(draft='draft-marker',revision=5))
+        self.assertIn('draft-marker',pw._recovery_prompt(task,5))
+        self.assertNotIn('draft-marker',pw._recovery_prompt(task,6))
+
+    def test_review_stages_pinned_diff(self):
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        hub.api.return_value={'id':'change:abc'}
+        task=dict(id='abc123',project='p',model=pw.LOW)
+        diff='--- a/test.txt\n+++ b/test.txt\n@@ -1 +1 @@\n-old\n+new\n'
+        with patch.object(pw,'_run',side_effect=[('done',diff,4),('checked','',4)]) as run:
+            result=pw.execute(hub,task,None,dict(opencode_review='medium'))
+        self.assertIn('checked',result)
+        self.assertEqual(pw.model_for(run.call_args.args[1],{}),pw.MEDIUM[0])
+        self.assertEqual(run.call_args.args[-1],(4,diff))
+        hub.api.assert_called_once()
+        self.assertEqual(hub.api.call_args.args,('propose_change',))
+        self.assertEqual(hub.api.call_args.kwargs['base_revision'],4)
+
+    def test_embedded_bridge_selection(self):
+        with patch.dict(os.environ,VIBE_BASE_URL='embedded'):
+            self.assertTrue(pw.vibe_configured())
+            self.assertEqual(pw.gateway_image('VIBE'),'aihub-vibe-gateway:1')
+            self.assertEqual(pw.gateway_image('DEEPRELAY'),'python:3.12-slim-bookworm')
+
+    def test_gateway_diagnostics_exclude_sensitive_output(self):
+        logs='raw credentials\nHUB_GATEWAY upstream 200\nHUB_GATEWAY upstream 401\nHUB_GATEWAY local 401\nHUB_GATEWAY upstream 403 secret'
+        self.assertEqual(pw._gateway_summary(logs),'2 provider responses, last diagnostic: upstream 401')
+        self.assertEqual(pw._gateway_summary(logs+'\nHUB_GATEWAY budget'),'gateway request limit reached')
+        self.assertEqual(pw._gateway_summary('other messages'),'no gateway events captured')
+
+    def test_provider_routes_and_safe_failure(self):
+        with patch.dict(os.environ,VIBE_BASE_URL='embedded'):
+            self.assertEqual(pw.gateway_image(pw.LOW.split('/')[0].upper()),'python:3.12-slim-bookworm')
+            self.assertEqual(pw.gateway_image(pw.MEDIUM[0].split('/')[0].upper()),'aihub-vibe-gateway:1')
+        failure=pw._failure(pw.LOW,1,'401 token=secret-value')
+        self.assertIn('authentication',failure)
+        self.assertNotIn('secret-value',failure)
+
+    def test_isolated_check_uses_receiver_command_and_current_revision(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(pw.dev,'workspace') as work,patch.object(pw.subprocess,'run') as launch:
+            folder=Path(tmp)
+            hub=MagicMock()
+            hub.local_path.side_effect=lambda src,path:src/path
+            task=dict(id='check',environment=dict(network=True))
+            work.return_value.__enter__.return_value=dict(folder='src',revision=6,deadline=time.monotonic()+60,cli='docker',name='build')
+            candidate=dict(revision=5,texts={'sub/a':'test'},remove=[])
+            spec=dict(command=['python','-m','unittest'])
+            with self.assertRaisesRegex(RuntimeError,'moved'):
+                pw._integration(hub,task,folder,{},spec,candidate)
+            launch.assert_not_called()
+            candidate['revision']=6
+            launch.return_value.returncode=0
+            self.assertEqual(pw._integration(hub,task,folder,{},spec,candidate),0)
+            self.assertFalse(work.call_args.args[1]['environment']['network'])
+            self.assertTrue(task['environment']['network'])
+            self.assertEqual((folder/'src/sub/a').read_text(),'test')
+            self.assertEqual(launch.call_args.args[0],['docker','exec','build','python','-m','unittest'])
+
+    def test_policy_prevents_repair_and_direct_save(self):
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        task=dict(id='abc123',project='p',environment=dict(review_floor='proposal',allow_repair=False))
+        opts=dict(integration_projects={'p':dict(command=['pytest'],repair=True)})
+        diff='--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+bad\n'
+        with patch.object(pw,'_run',return_value=('first',diff,4)) as run,patch.object(pw,'_integration',return_value=1):
+            with self.assertRaisesRegex(RuntimeError,'exit 1'):
+                pw.execute(hub,task,None,opts)
+        run.assert_called_once()
+        hub.api.assert_called_once()
+        self.assertTrue(hub.api.call_args.kwargs['integration_preview'])
+
+    def test_gateway_counts_only_admissions(self):
+        logs='HUB_GATEWAY accepted\nignored HUB_GATEWAY accepted\nHUB_GATEWAY accepted'
+        self.assertEqual(pw._usage(logs,32),2)
+        self.assertEqual(pw._usage(logs+'\nHUB_GATEWAY budget',32),32)
+
+    def test_project_preset(self):
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        hub.api.side_effect=[dict(check='test',proposals=[]),dict(id='change:abc')]
+        task=dict(id='abc123',project='p',environment=dict(profile='python',check_preset='python'))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(pw,'_run',return_value=('first','--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+ok\n',4)),patch.object(pw,'_integration',return_value=0) as check:
+            pw.execute(hub,task,Path(tmp),{})
+            self.assertEqual(check.call_args.args[4],dict(command=['python','-m','unittest','discover'],repair=False))
+            self.assertEqual(hub.api.call_args.kwargs['checked_candidate'],'test')
+            task['environment']['check_preset']='node'
+            with self.assertRaises(RuntimeError): pw.execute(hub,task,Path(tmp),{})
+
+    def test_combined_repair_once(self):
+        hub=MagicMock()
+        hub.secrets_in.return_value=set()
+        hub.api.side_effect=[dict(check='one',proposals=[]),dict(check='two',proposals=['p']),dict(id='change:abc')]
+        patch1='--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+wrong\n'
+        patch2=patch1.replace('wrong','right')
+        opts=dict(opencode_review='proposal',integration_projects={'p':dict(command=['pytest'],repair=True)})
+        with tempfile.TemporaryDirectory() as tmp,patch.object(pw,'_run',side_effect=[('first',patch1,4),('second',patch2,4)]) as run,patch.object(pw,'_integration',side_effect=[1,0]):
+            result=pw.execute(hub,dict(id='abc123',project='p'),Path(tmp),opts)
+        self.assertEqual(run.call_count,2)
+        self.assertIn('Integration passed',result)
+        self.assertEqual(hub.api.call_args.kwargs['checked_candidate'],'two')
+        self.assertEqual(hub.api.call_args.kwargs['edits'][0]['content'],'right\n')
+
+    def test_tiers(self):
+        self.assertEqual(pw.model_for({},{}),pw.LOW)
+        self.assertEqual(pw.model_for({'worker_tier':'medium'},{}),pw.MEDIUM[0])
+        self.assertEqual(pw.model_for({'model':'glm-5.3'},{}),pw.MEDIUM[1])
+        with self.assertRaises(RuntimeError):
+            pw.model_for({'model':'some/other'},{})
+
+    def test_medium_preference(self):
+        task = dict(worker_tier='medium',environment=dict(medium=pw.MEDIUM[1]))
+        self.assertEqual(pw.model_for(task,{}),pw.MEDIUM[1])
+        self.assertEqual(pw.model_for(dict(task,model=pw.LOW),{}),pw.LOW)
+
+    def test_missing_stack_not_offered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = pw.readiness(dict(ready=True,profiles=['base']),tmp)
+            self.assertFalse(result['ready'])
+            self.assertEqual(result['profiles'],[])
+
+    def test_lifecycle(self):
+        for fail in ('network','agent',False):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as st:
+                root=Path(tmp).resolve()
+                key=root/'provider'
+                key.write_text('synthetic-api-secret')
+                for file in ('compose.yaml','gateway.py'):
+                    (root/file).write_text('REQUEST_LIMIT')
+                hub=MagicMock(CONFIG=root/'config.json')
+                hub.secrets_in.return_value=set()
+                st.enter_context(patch.dict(os.environ,DEEPRELAY_KEY_FILE=str(key)))
+                st.enter_context(patch.object(pw.dev,'check',return_value=('docker','linux')))
+                docker=st.enter_context(patch.object(pw.dev,'docker'))
+                docker.return_value='build gateway' if fail=='network' else 'build gateway opencode'
+                work=st.enter_context(patch.object(pw.dev,'workspace'))
+                work.return_value.__enter__.return_value=dict(deadline=time.monotonic()+120,revision=8,folder='src',name='build')
+                calls=[]
+                def invoke(args,cwd,minutes,env):
+                    calls.append(args)
+                    self.assertEqual(env['REQUEST_LIMIT'],'7')
+                    self.assertEqual(env['SOURCE_MODE'],'rw')
+                    self.assertNotIn('VIBE_BASE_URL',env)
+                    self.assertEqual(env['GATEWAY_IMAGE'],'python:3.12-slim-bookworm')
+                    self.assertNotIn('synthetic-api-secret',str(args))
+                    self.assertNotIn('sensitive task',str(args))
+                    if 'exec' in args:
+                        self.assertIn('sensitive task',Path(env['TASK_FILE']).read_text())
+                        (Path(env['OUTPUT_DIR'])/'report.txt').write_text('tests passed')
+                        (Path(env['OUTPUT_DIR'])/'hub-changes.patch').write_text('change')
+                        return int(fail=='agent'),'answer',''
+                    return 0,'',''
+                st.enter_context(patch.object(tasks,'run_agent',side_effect=invoke))
+                save=st.enter_context(patch.object(tasks,'_hub_save',return_value=' saved'))
+                task=dict(id='a123',prompt='sensitive task',agent='opencode',project='p',
+                          from_device='web',environment={'active':True,'request_limit':7})
+                opts=dict(opencode_stack=str(root))
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError,'network' if fail=='network' else 'failed'):
+                        tasks.execute(hub,task,opts,MagicMock())
+                    save.assert_not_called()
+                    if fail=='network':
+                        self.assertFalse(any('exec' in args for args in calls))
+                else:
+                    result=tasks.execute(hub,task,opts,MagicMock())
+                    self.assertIn('tests passed',result)
+                    self.assertIn('source revision 8',result)
+                    self.assertTrue(result.endswith(' saved'))
+                    save.assert_called_once()
+                self.assertIn('down',calls[-1])
+                self.assertEqual(docker.call_args.args[1:3],('network','rm'))
+                self.assertFalse(list(root.rglob('password')))
+
+    def test_does_not_silently_run_host_agents(self):
+        t=dict(agent='claude',from_device='web',environment={'active':True},project='p')
+        with self.assertRaisesRegex(RuntimeError,'only OpenCode'):
+            tasks.execute(MagicMock(),t,dict(opencode_stack='/test'),MagicMock())

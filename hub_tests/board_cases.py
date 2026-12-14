@@ -107,6 +107,151 @@ class BoardRoundFiveTests(_Base):
   with self.assertRaisesRegex(ValueError,'No such project'): store.prompt_handoff_create('web','hello',self.w1,project='nope-'+self.t)
 
 class BoardTests(_Base):
+ def test_stack_settings(self):
+  from hubstore import environments as env, worker_status
+  old=env.environment_defaults()
+  self.addCleanup(env.environment_defaults_set,old)
+  with self.assertRaises(ValueError): env.environment_defaults_set(dict(old,review_floor='bypass'))
+  with self.assertRaises(ValueError): env.environment_defaults_set(dict(old,allow_repair='yes'))
+  for limit in (True,0,501):
+   with self.assertRaises(ValueError): env.environment_defaults_set(dict(old,request_limit=limit))
+  policy=env.environment_defaults_set(dict(old,escalate=True,request_limit=8,medium='vibe/glm-5.3'))
+  self.assertEqual(env.environment_defaults_set({k:old[k] for k in env.DEFAULTS}),policy)
+  task=dict(size='small',stage='work',tries=0,attempts=0)
+  self.assertEqual(env.worker_tier(task,policy),'low')
+  self.assertEqual(env.worker_tier(dict(task,tries=1),policy),'medium')
+  self.assertEqual(env.worker_tier(dict(task,attempts=1),policy),'medium')
+  self.assertEqual(env.worker_tier(dict(task,tries=1),dict(policy,escalate=False)),'low')
+  report=dict(ready=True,reason='ready',profiles=['base'],cpus=2,memory_mb=512,
+              containers=dict(build=1,gateway=2,opencode=3,private='ignored'))
+  self.assertEqual(worker_status._validated(report)['containers'],dict(build=1,gateway=2,opencode=3))
+  report['containers']['build']=-1
+  self.assertNotIn('containers',worker_status._validated(report))
+
+ def _claim_work(self,project_id='',**options):
+  self.roster(review='off')
+  tid=store.board_task_add('Build a report',kind='task',project_id=project_id)['id']
+  store.board_tick()
+  hid,_,_,_=_task(self.w1)
+  return tid,store.prompt_handoff_claim(self.w1,hid,**options)
+ def test_new_revision_omits_old_draft(self):
+  store.board_settings_set(lease_minutes=3)
+  project=store.create_project('Changed '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True,attempt_id='c'*32)
+  store.prompt_handoff_report(self.w1,claim['id'],'running',checkpoint=dict(revision=0,draft='prior'))
+  store.patch_files(project,0,'New base',[dict(path='new.txt',content='new')])
+  _listen(self.w2)
+  store.board_tick(now=claim['claimed']+181)
+  other=store.prompt_handoff_claim(self.w2,_task(self.w2)[0],lease=True,attempt_id='d'*32)
+  self.assertNotIn('resume',other)
+
+ def test_recovery_claim_receipt_and_retry_ceiling(self):
+  store.board_settings_set(lease_minutes=3,worker_attempts=1)
+  self.addCleanup(store.board_settings_set,worker_attempts=3)
+  project=store.create_project('Recovery '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True,attempt_id='a'*32)
+  hid=claim['id']
+  self.assertTrue(claim['recovery_enabled'])
+  replay=store.prompt_handoff_claim(self.w1,hid,lease=True,attempt_id='a'*32)
+  self.assertEqual(replay['claimed'],claim['claimed'])
+  with self.assertRaises(ValueError): store.prompt_handoff_claim(self.w1,hid,lease=True,attempt_id='b'*32)
+  with self.assertRaises(ValueError): store.prompt_handoff_claim(self.w2,hid,lease=True,attempt_id='a'*32)
+  for draft in [dict(revision=99,draft='stale'),dict(revision=0,draft='x'*32769)]:
+   with self.assertRaises(ValueError): store.prompt_handoff_report(self.w1,hid,'running',checkpoint=draft)
+  store.board_tick(now=claim['claimed']+181)
+  self.assertEqual(_t(tid)['status'],'needs_you')
+  with self.assertRaises(ValueError): store.prompt_handoff_claim(self.w1,hid,lease=True,attempt_id='a'*32)
+
+ def test_heartbeat_extends_the_claim_then_another_worker_finishes_after_disconnect(self):
+  store.board_settings_set(lease_minutes=3)
+  project=store.create_project('Reassign '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True)
+  self.assertEqual(claim['lease_seconds'],180)
+  hid=claim['id']; start=claim['claimed']
+  with unittest.mock.patch.object(_ph.time,'time',return_value=start+120):
+   with self.assertRaises(ValueError): store.prompt_handoff_report(self.w2,hid,'heartbeat')
+   store.prompt_handoff_report(self.w1,hid,'heartbeat')
+  store.board_tick(now=start+181)   # past the original deadline but not the renewal
+  self.assertEqual(_t(tid)['handoff'],hid)
+  with unittest.mock.patch.object(_ph.time,'time',return_value=start+301):
+   # A dead attempt cannot revive itself between the deadline and the next board tick.
+   with self.assertRaises(ValueError): store.prompt_handoff_report(self.w1,hid,'heartbeat')
+   with self.assertRaises(ValueError): store.prompt_handoff_reply(self.w1,hid,'late result')
+   _listen(self.w2)
+   store.board_tick(now=start+301)
+   second,_,_,_=_task(self.w2)
+   self.assertNotEqual(hid,second)
+   self.assertEqual(_t(tid)['handoff'],second)
+   store.prompt_handoff_claim(self.w2,second,lease=True)
+   with self.assertRaises(ValueError): store.prompt_handoff_report(self.w1,hid,'heartbeat')
+   with self.assertRaises(ValueError): store.prompt_handoff_reply(self.w1,hid,'stale result')
+   with self.assertRaisesRegex(ValueError,'lease'):
+    store.patch_files(project,0,'Stale save',[{'path':'report.txt','content':'outdated'}],
+                      event_id='task-'+hid,auth=self.w1)
+   self.assertEqual(store.get_project(project)['revision'],0)
+   store.prompt_handoff_reply(self.w2,second,'new result')
+   store.board_tick()
+   got=_t(tid)
+   self.assertEqual((got['status'],got['result']),('done','new result'))
+ def test_expiry_after_a_saved_patch_stops_for_review_instead_of_replaying(self):
+  store.board_settings_set(lease_minutes=3)
+  project=store.create_project('Lease '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True)
+  hid=claim['id']
+  store.patch_files(project,0,'Saved report',[{'path':'report.txt','content':'complete'}],
+                    event_id='task-'+hid,auth=self.w1)
+  with unittest.mock.patch.object(_ph.time,'time',return_value=claim['claimed']+181):
+   _listen(self.w2)
+   store.board_tick()
+   store.board_tick()
+   got=_t(tid)
+   self.assertEqual((got['status'],got['handoff']),('needs_you',''))
+   self.assertEqual(store.get_project(project)['revision'],1)
+   self.assertFalse([w for w in store.prompt_handoffs_poll(self.w2)['waiting'] if w.get('project')==project])
+ def test_worker_saves_through_the_bridge_are_fenced_by_the_lease(self):
+  # hub 1.103.1: a save the worker agent makes itself (tagged worker-<handoff>/<n> by the client's MCP bridge) stops at its time limit.
+  store.board_settings_set(lease_minutes=3)
+  project=store.create_project('Worker save '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True)
+  hid=claim['id']
+  first=store.patch_files(project,0,'Own save',[{'path':'a.txt','content':'one'}],event_id='worker-'+hid+'/1',auth=self.w1)
+  self.assertEqual(first['revision'],1)
+  with self.assertRaisesRegex(ValueError,'lease'):   # another key cannot use this attempt's tag
+   store.patch_files(project,1,'Other key',[{'path':'b.txt','content':'x'}],event_id='worker-'+hid+'/2',auth=self.w2)
+  with unittest.mock.patch.object(_ph.time,'time',return_value=claim['claimed']+181):
+   with self.assertRaisesRegex(ValueError,'no longer holds'):
+    store.patch_files(project,1,'Late save',[{'path':'a.txt','content':'late'}],event_id='worker-'+hid+'/2',auth=self.w1)
+   self.assertEqual(store.get_project(project)['revision'],1)
+   store.board_tick()
+   self.assertEqual(_t(tid)['status'],'needs_you')   # it saved before the time ran out: review, not a blind retry
+ def test_task_save_recovery_is_accepted_after_the_reply(self):
+  # hub 1.103.1: `aihub.py task save --id` after the reply was sent (the automatic save failed) is the same attempt's save, not a late one.
+  store.board_settings_set(lease_minutes=3)
+  project=store.create_project('Recovery save '+self.t)['id']
+  tid,claim=self._claim_work(project_id=project,lease=True)
+  hid=claim['id']
+  store.prompt_handoff_reply(self.w1,hid,'done, but the save failed')
+  with self.assertRaisesRegex(ValueError,'lease'):
+   store.patch_files(project,0,'Not mine',[{'path':'s.txt','content':'s'}],event_id='task-'+hid,auth=self.w2)
+  saved=store.patch_files(project,0,'Recovered',[{'path':'r.txt','content':'r'}],event_id='task-'+hid,auth=self.w1)
+  self.assertEqual(saved['revision'],1)
+  again=store.patch_files(project,0,'Recovered',[{'path':'r.txt','content':'r'}],event_id='task-'+hid,auth=self.w1)
+  self.assertTrue(again.get('duplicate'))
+  with self.assertRaisesRegex(ValueError,'lease'):   # the worker itself is done once it replied
+   store.patch_files(project,1,'After reply',[{'path':'s.txt','content':'s'}],event_id='worker-'+hid+'/9',auth=self.w1)
+ def _check_unleased(self,**options):
+  tid,claim=self._claim_work(**options)
+  self.assertFalse(claim.get('lease_seconds'))
+  store.board_tick(now=claim['claimed']+600)
+  self.assertEqual(_t(tid)['handoff'],claim['id'])
+  store.prompt_handoff_reply(self.w1,claim['id'],'uninterrupted')
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'done')
+ def test_worker_leases_are_opt_in(self):
+  self._check_unleased(lease=True)
+ def test_legacy_workers_keep_claims_without_heartbeats(self):
+  store.board_settings_set(lease_minutes=3)
+  self._check_unleased()
  def test_a_small_task_goes_to_a_worker_is_reviewed_by_another_and_is_done(self):
   self.roster()
   t=store.board_task_add('Add a unit test for the parser','Cover empty input.',size='small',kind='task')
@@ -234,6 +379,80 @@ class BoardTests(_Base):
   s=store.board_settings(); self.assertFalse(s['multi']); self.assertNotIn('add_by',s)   # one person: no multi-user controls
 
 class BoardControllerTests(_Base):
+ def test_external_controller_protocols_and_key_isolation(self):
+  key='fixture-'+'x'*24
+  ctl=store.board_settings_set(controller=dict(backend='api',base_url='https://api.anthropic.com/v1',model='example',key=key))['controller']
+  reply={'content':[{'type':'thinking'},{'type':'text','text':'PASS'}]}
+  with unittest.mock.patch.object(_board,'_board_post',return_value=(200,json.dumps(reply))) as post:
+   self.assertEqual(_board._controller_ask(ctl,'review this'),'PASS')
+   url,body,headers,_=post.call_args.args
+   self.assertEqual(url,'https://api.anthropic.com/v1/messages')
+   self.assertEqual(headers['x-api-key'],key)
+   self.assertNotIn('Authorization',headers)
+   self.assertNotIn(key,body.decode())
+  with self.assertRaisesRegex(ValueError,'stored key'):
+   store.board_settings_set(controller=dict(base_url='https://api.openai.com/v1'))
+  ctl=store.board_settings_set(controller=dict(base_url='https://api.openai.com/v1',key='new-fixture'))['controller']
+  with unittest.mock.patch.object(_board,'_board_post',return_value=(200,json.dumps({'choices':[{'message':{'content':'OK'}}]}))) as post:
+   self.assertEqual(_board._controller_ask(ctl,'test'),'OK')
+   self.assertEqual(post.call_args.args[2]['Authorization'],'Bearer new-fixture')
+   self.assertNotIn('temperature',json.loads(post.call_args.args[1]))
+
+
+ def test_leader_routing_by_role_and_size(self):
+  s=dict(_board.DEFAULTS,controller={'backend':'api'},fallback={'backend':'local'})
+  for rule,stage,size,first in [('standard','review','big','controller'),('review_fallback','item_review','small','fallback'),
+          ('review_fallback','breakdown','small','controller'),('large_fallback','breakdown','big','fallback'),
+          ('local_first','breakdown','small','fallback')]:
+   store.board_settings_set(leader_order=rule)
+   self.assertEqual(store.board_settings()['leader_order'],rule)
+   self.assertEqual(_board._leader_order(dict(s,leader_order=rule),stage,size)[0],first)
+  with self.assertRaises(ValueError): store.board_settings_set(leader_order='bad')
+
+ def test_owner_insights(self):
+  self.assertIn('board_insights',operations.ADMIN)
+  self.assertNotIn('board_insights',operations.DEVICE)
+  self.roster(review='off')
+  store.board_task_add('Metrics test',kind='task')
+  store.board_tick()
+  _answer(self.w1,'done')
+  store.board_tick()
+  result=_board.board_insights()
+  self.assertEqual(result['results'][0]['completed'],1)
+  self.assertEqual(result['results'][0]['first_pass'],1)
+  self.assertNotIn(self.w1,json.dumps(result))
+
+
+ def test_development_policy(self):
+  from hubstore import environments as env
+  old=env.environment_defaults()
+  self.addCleanup(env.environment_defaults_set,old)
+  env.environment_defaults_set(dict(old,enabled=True,controller=True))
+  with self.assertRaises(ValueError): env.environment_defaults_set(dict(old,cpus=True))
+  with self.assertRaises(ValueError): store.create_project('Invalid '+self.t,environment='evil/image')
+  p=store.create_project('Dev '+self.t)['id']
+  store.patch_files(p,0,'Initial files',[{'path':'pyproject.toml','content':'[project]'}, {'path':'src/private_name.py','content':'pass'}])
+  self.assertIn('pyproject.toml',store.get_project(p,include_context=True)['context_index']['entrypoints'])
+  tid=store.board_task_add('Plan '+self.t,project_id=p)['id']
+  with _board.connect() as c:
+   row=_board._row(c,tid)
+   prompt=_board._breakdown_prompt(c,row)
+   self.assertIn('Docker',prompt)
+   self.assertIn('Project languages',prompt)
+   self.assertIn('Suggested profile from project files: python',prompt)
+   self.assertNotIn('private_name',prompt)
+   _board._broken_down(c,row,json.dumps(dict(environment='python',tasks=[dict(title='Build it')])),time.time())
+   self.assertEqual(env.describe(c,p)['profile'],'python')
+   self.assertFalse(env.leader_choose(c,p,dict(environment='node')))
+  h=store.prompt_handoff_create('web','run',self.w1,project=p)
+  with self.assertRaisesRegex(ValueError,'Docker'): store.prompt_handoff_reply(self.w1,h['id'],'skip claim')
+  with self.assertRaisesRegex(ValueError,'Docker'): store.prompt_handoff_claim(self.w1,h['id'])
+  self.assertEqual(store.prompt_handoff_claim(self.w1,h['id'],development=True)['environment']['profile'],'python')
+  store.prompt_handoff_reply(self.w1,h['id'],'finished')
+  self.assertFalse(env.project_environment_set(p,'node')['can_choose'])
+  self.assertFalse(env.project_environment_set(p,'scratch')['active'])
+  self.assertTrue(env.project_environment_set(p,'auto')['can_choose'])
+
  def stub(self,answer,status=200):
   calls=[]
   def post(url,body,headers,allow_local):
@@ -300,7 +519,9 @@ class BoardControllerTests(_Base):
  def test_with_no_controller_a_product_waits_for_you(self):
   p=store.board_task_add('A product','Details.',kind='product'); store.board_tick()
   got=_t(p['id']); self.assertEqual(got['status'],'todo'); self.assertIn('no leader is set up (Board, Leader and settings)',got['note'])
-  self.assertEqual(len(store.board_settings()['presets']),4)
+  presets=store.board_settings()['presets']
+  self.assertEqual(len(presets),6)
+  self.assertTrue({'https://api.openai.com/v1','https://api.anthropic.com/v1'} <= {p.get('base_url') for p in presets})
 
 def _uptime(target,share,hours=48):
  """Say `target` listened `share` of the last `hours` hours (and the hub was up all of them)."""
@@ -388,6 +609,98 @@ class BoardItemTests(_Base):
   self.assertEqual([(k['title'],k['priority']) for k in kids],[('Model',1),('Page',1)])   # the person's First wins over the leader's 3
   self.assertEqual(kids[0]['depends'],[first['id']]); self.assertEqual(sorted(kids[1]['depends']),sorted([first['id'],kids[0]['id']]))   # the item's own wait too
   got=_t(p['id']); self.assertEqual(got['status'],'underway'); self.assertEqual([x['title'] for x in got['tasks']],['Model','Page'])
+ def test_interrupted_controller_recovers_on_fresh_tick(self):
+  store.board_settings_set(lease_minutes=3)
+  self.api_leader({'tasks':[{'title':'Replanned','size':'small'}]})
+  tid=store.board_task_add('Restart')["id"]
+  with store.connect() as c:
+   _board._set(c,tid,1,status='underway',stage='breakdown',handoff='api',reviewer='leader:controller',sent=1)
+  store.board_tick()
+  self.assertEqual(_t(tid)['title'],'Replanned')
+  self.assertEqual(_t(tid)['kind'],'task')
+
+ def test_recovered_objective_to_approved_deployment(self):
+  import os,sys,tempfile,contextlib
+  from pathlib import Path
+  root=Path(__file__).resolve().parents[1]
+  sys.path.insert(0,str(root/'client'))
+  self.addCleanup(sys.path.remove,str(root/'client'))
+  import aihub
+  from aihubclient import project_worker as pw
+  from hubstore import environments as env
+  for key in (self.w1,self.w2): store.board_agent_set(key,'worker','opencode')
+  store.board_settings_set(review='off',any_agent=False)
+  self.api_leader({'tasks':[{'title':'Write report','size':'small'}]})
+  store.board_settings_set(lease_minutes=3)
+  p=store.create_project('Recovery drill '+self.t)['id']
+  store.home_set(p,self.s)
+  tid=store.board_task_add('Publish a report',project_id=p,deploy_after=True)['id']
+  store.board_tick()
+  store.board_tick()
+  first=_task(self.w1)[0]
+  claim=store.prompt_handoff_claim(self.w1,first,lease=True,attempt_id='1'*32)
+  marker='verified-'+self.t
+  draft=dict(revision=0,draft='Report prepared. Exact line for report.txt is '+marker)
+  store.prompt_handoff_report(self.w1,first,'running',checkpoint=draft)
+  self.assertIn('checkpoint_at',next(r for r in _board.board_insights()['runs'] if r['id']==tid))
+  self.assertNotIn(draft['draft'],str(_board.board_insights()))
+  _listen(self.w2)
+  store.board_tick(now=claim['claimed']+181)
+  second=_task(self.w2)[0]
+  resumed=store.prompt_handoff_claim(self.w2,second,lease=True,attempt_id='2'*32)
+  self.assertEqual(resumed['resume'],draft)
+  with self.assertRaises(ValueError): store.prompt_handoff_report(self.w1,first,'running',checkpoint=draft)
+  with self.assertRaises(ValueError): store.prompt_handoff_reply(self.w1,first,'stale')
+  edits=[{'path':'report.txt','content':marker+'\n'}]
+  policy=dict(env.DEFAULTS,active=True,profile='base',network=False,request_limit=32,minutes=5)
+  resumed.update(environment=policy,model=pw.LOW,prompt='Read the earlier recovery draft for the exact report line. '
+                 'Write a unified diff creating report.txt with that one line and a newline. '
+                 'Use --- /dev/null and +++ b/report.txt with @@ -0,0 +1 @@. Do not edit other files.')
+  class Local:
+   local_path=staticmethod(aihub.local_path)
+   secrets_in=staticmethod(aihub.secrets_in)
+   def api(local,op,**args):
+    args.pop('_timeout',None);args.pop('_retries',None)
+    if op=='get_project': return store.get_project(**args)
+    if op=='prompt_handoff_report': return store.prompt_handoff_report(self.w2,**args)
+    if op!='propose_change' or args['edits']!=edits: raise AssertionError('Unexpected recovery output')
+    local.change=store.propose_change(auth=self.w2,**args)
+    return local.change
+   def log(local,msg): pass
+  hub=Local()
+  opts=dict(opencode_stack=str(root/'deploy/opencode'),opencode_medium=pw.MEDIUM[1],opencode_review='medium',minutes=5,
+            integration_projects={p:dict(command=['grep','-Fxq',marker,'report.txt'])})
+  def offline(hub,task,folder,opts,review=None):
+   if review: return 'Review completed','',0
+   self.assertIn(marker,pw._recovery_prompt(task,0))
+   return 'Recovered','--- /dev/null\n+++ b/report.txt\n@@ -0,0 +1 @@\n+'+marker+'\n',0
+  with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+   if os.getenv('AIHUB_RECOVERY_SMOKE')!='1':
+    stack.enter_context(unittest.mock.patch.object(pw,'_run',offline))
+    stack.enter_context(unittest.mock.patch.object(pw,'_integration',return_value=0))
+   answer=pw.execute(hub,resumed,Path(tmp).resolve(),opts)
+  self.assertIn('Integration passed',answer)
+  self.assertIn('Independent review',answer)
+  proposal=hub.change
+  store.prompt_handoff_reply(self.w2,second,'Review report')
+  store.board_tick()
+  self.assertEqual(store.get_project(p,history=False)['revision'],0)
+  self.assertFalse(store.tasks_claim(self.s))
+  store.approval_approve(proposal['id'])
+  self.assertFalse(store.tasks_claim(self.s))
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'done')
+  held=[r for r in store.deploys_held() if r['project']==p]
+  self.assertEqual(len(held),1)
+  key=held[0]['id']
+  store.deploy_approve(key,1)
+  with self.assertRaises(ValueError): store.deploy_approve(key,1)
+  self.assertEqual([r['id'] for r in store.tasks_claim(self.s)],[key])
+  store.tasks_report(self.s,key,'done','Synthetic deployment succeeded')
+  store.board_tick()
+  self.assertFalse(store.tasks_claim(self.s))
+  self.assertEqual(store.get_project(p,history=False)['revision'],1)
+
  def test_a_small_item_stays_one_task_under_its_own_id(self):
   self.roster(review='off'); self.api_leader({'tasks':[{'title':'Fix the typo on the login page','detail':'The word is "pasword".','size':'small','priority':3}]})
   p=store.board_task_add('typo on login','')
@@ -524,6 +837,289 @@ class BoardAgentCatalogTests(_Base):
   super().setUp()
   with store.connect() as c:   # keys other tests left listening would count as computers that have the agent: only this test's listen
    c.execute('DELETE FROM routing_seen WHERE device NOT IN (?,?,?)',(self.w1,self.w2,self.s))
+ def _docker_project(self):
+  from hubstore import environments as env
+  old=env.environment_defaults()
+  self.addCleanup(env.environment_defaults_set,old)
+  env.environment_defaults_set(dict(old,enabled=True,profile='python',controller=True))
+  return store.create_project('Docker placement '+self.t)['id']
+ def _docker_report(self,*profiles):
+  return dict(ready=True,reason='ready',profiles=list(profiles),cpus=4,memory_mb=4096,load=None)
+ def test_parallel_worker_proposals(self):
+  """Two concurrent receivers, one project, no writes before approval. The live variant is explicit."""
+  import sys, os, tempfile, concurrent.futures, threading
+  from unittest.mock import patch
+  from contextlib import nullcontext
+  from pathlib import Path
+  root=Path(__file__).resolve().parents[1]
+  sys.path.insert(0,str(root/'client'))
+  self.addCleanup(sys.path.remove,str(root/'client'))
+  from aihubclient import project_worker as pw
+  live=os.getenv('AIHUB_PARALLEL_SMOKE')=='1'
+  project=self._docker_project()
+  initial=store.get_project(project,history=False)
+  self.assertFalse(initial['manifest'])
+  base=initial['revision']
+  store.board_settings_set(review='off',any_agent=False,parallel=2)
+  keys=(self.w1,self.w2)
+  for key in keys:
+   store.board_agent_set(key,'strong','opencode')
+   store.prompt_handoffs_poll(key,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tids=[store.board_task_add('Parallel '+str(i),project_id=project,kind='task',size='big')['id'] for i in range(2)]
+  store.board_tick()
+  ids=[_t(t)['handoff'] for t in tids]
+  self.assertTrue(all(ids))
+  barrier=threading.Barrier(2,timeout=30)
+  def run(i):
+   hid=ids[i]
+   key=next(k for k in keys if any(t['id']==hid for t in store.prompt_handoffs_poll(k)['waiting']))
+   task=store.prompt_handoff_claim(key,hid,development=True)
+   task['environment'].update(profile='base',network=False,request_limit=8,minutes=3)
+   task['model']=(pw.LOW,pw.MEDIUM[1])[i]
+   path=f'worker_{i}.txt'
+   diff=f'--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+ready-{i}\n'
+   task['prompt']='Write only the following unified diff, exactly as provided, to /task/out/hub-changes.patch. No other actions.\n'+diff
+   class Local:
+    def api(self,op,**args):
+     if op=='get_project':return store.get_project(**args)
+     if op=='prompt_handoff_report':return
+     if op!='propose_change':raise AssertionError(op)
+     if args['edits']!=[dict(path=path,content=f'ready-{i}\n')]:raise AssertionError('Unexpected worker edit')
+     self.change=store.propose_change(auth=key,**args)
+     return self.change
+    def log(self,message): print(message)
+   hub=Local()
+   with tempfile.TemporaryDirectory() as tmp:
+    barrier.wait()
+    answer=pw.execute(hub,task,Path(tmp).resolve(),dict(opencode_stack=str(root/'deploy/opencode'),opencode_review='proposal',minutes=3))
+   store.prompt_handoff_reply(key,hid,answer)
+   return hub.change['id']
+  def fake(hub,task,folder,opts):
+   return 'ready',task['prompt'].split('\n',1)[1],base
+  with nullcontext() if live else patch.object(pw,'_run',fake):
+   with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    futures=[pool.submit(run,i) for i in range(2)]
+    refs=[]; outcomes=[]
+    for model,future in zip((pw.LOW,pw.MEDIUM[1]),futures):
+     try:
+      refs.append(future.result())
+      outcomes.append(model+' proposal staged')
+     except pw.WorkerExit as exc:
+      outcomes.append(str(exc))
+     except Exception as exc:
+      if not live: raise
+      outcomes.append(model+' did not stage a proposal ('+type(exc).__name__+')')
+    self.assertEqual(len(refs),2,' | '.join(outcomes))
+  self.assertEqual(len(set(refs)),2)
+  store.board_tick()
+  self.assertEqual(store.get_project(project,history=False)['revision'],base)
+  self.assertEqual([_t(t)['status'] for t in tids],['underway','underway'])
+  for ref in reversed(refs):store.approval_approve(ref)
+  store.board_tick()
+  self.assertEqual([_t(t)['status'] for t in tids],['done','done'])
+  self.assertEqual(store.get_project(project,history=False)['revision'],base+2)
+  for i in range(2):
+   self.assertEqual(store.read_file(project,f'worker_{i}.txt')['text'],f'ready-{i}\n')
+
+ def test_combined_candidate_rejects_races_and_overlaps(self):
+  p=self._docker_project()
+  store.board_settings_set(review='off',any_agent=False,parallel=2)
+  store.board_agent_set(self.w1,'strong','opencode',max_parallel=2)
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  ids=[store.board_task_add('Check '+str(i),project_id=p,kind='task',size='big')['id'] for i in range(2)]
+  store.board_tick()
+  attempts=[_t(i)['handoff'] for i in ids]
+  for hid in attempts: store.prompt_handoff_claim(self.w1,hid,development=True)
+  base=store.get_project(p,history=False)['revision']
+  def submit(i,name,**options):
+   return store.propose_change(p,base,'worker_'+attempts[i],[dict(path=name,content='ok')],auth=self.w1,worker_handoff=attempts[i],**options)
+  before=submit(1,'b',integration_preview=True)
+  first=submit(0,'a')
+  with self.assertRaisesRegex(ValueError,'overlap'): submit(1,'a',integration_preview=True)
+  with self.assertRaisesRegex(ValueError,'moved'): submit(1,'b',checked_candidate=before['check'])
+  combined=submit(1,'b',integration_preview=True)
+  self.assertEqual(combined['texts'],{'a':'ok','b':'ok'})
+  self.assertEqual(store.get_project(p,history=False)['revision'],base)
+  second=submit(1,'b',checked_candidate=combined['check'])
+  checks=_board.board_insights()['checks']
+  self.assertEqual((checks[0]['count'],checks[0]['stale']),(2,False))
+  store.approval_decline(first['id'])
+  self.assertTrue(_board.board_insights()['checks'][0]['stale'])
+  store.approval_decline(second['id'])
+
+ def test_worker_proposal_waits_for_approval(self):
+  self._stage_worker(True)
+ def test_declined_worker_proposal_needs_attention(self):
+  self._stage_worker(False)
+ def test_profile_only_controller(self):
+  p=self._docker_project()
+  t=store.board_task_add('Select runtime',project_id=p,profile_only=True)
+  with store.connect() as c:
+   row=_board._row(c,t['id'])
+   self.assertIn('environment',_board._breakdown_prompt(c,row))
+   _board._broken_down(c,row,'{"environment":"node"}',row['created']+1)
+   self.assertEqual(_board.environments.describe(c,p)['profile'],'node')
+   self.assertEqual(_board._row(c,t['id'])['status'],'done')
+   self.assertFalse(c.execute('SELECT 1 FROM board_tasks WHERE product=?',(t['id'],)).fetchone())
+  with self.assertRaises(ValueError): store.board_task_add('Override',project_id=p,profile_only=True)
+
+ def test_board_deploy_after_completion(self):
+  p=self._docker_project()
+  with self.assertRaises(ValueError): store.board_task_add('Build',project_id=p,deploy_after=True)
+  store.home_set(p,self.s)
+  t=store.board_task_add('Build',project_id=p,deploy_after=True)
+  with self.assertRaises(ValueError): store.board_task_add('Duplicate',project_id=p,deploy_after=True)
+  store.patch_files(p,0,'Report',[{'path':'a.py','content':'pass'}])
+  self.assertFalse(store.tasks_claim(self.s))
+  self.assertFalse(any(r['project']==p for r in store.deploys_held()))
+  with store.connect() as c: key=c.execute("SELECT id FROM tasks WHERE project=? AND status='held'",(p,)).fetchone()[0]
+  with self.assertRaises(ValueError): store.deploy_approve(key,1)
+  store.patch_files(p,1,'Review',[{'path':'a.py','content':'pass # updated'}])
+  store.board_task_set(t['id'],status='done')
+  self.assertIn(key,[r['id'] for r in store.deploys_held()])
+  with self.assertRaises(ValueError): store.deploy_approve(key,1)
+  store.deploy_approve(key,2)
+  self.assertEqual([r['revision'] for r in store.tasks_claim(self.s)],[2])
+  self.assertFalse(store.tasks_claim(self.s))
+
+ def test_missing_deployment_receipt_does_not_execute_again(self):
+  p=self._docker_project()
+  store.home_set(p,self.s)
+  t=store.board_task_add('Build',project_id=p,deploy_after=True)
+  store.patch_files(p,0,'Report',[{'path':'a.py','content':'pass'}])
+  store.board_task_set(t['id'],status='done')
+  key=next(r['id'] for r in store.deploys_held() if r['project']==p)
+  store.deploy_approve(key,1)
+  self.assertEqual(len(store.tasks_claim(self.s)),1)
+  with store.connect() as c: c.execute('UPDATE tasks SET claimed=1 WHERE id=?',(key,))
+  self.assertFalse(store.tasks_claim(self.s))
+  with store.connect() as c: self.assertEqual(c.execute('SELECT status FROM tasks WHERE id=?',(key,)).fetchone()[0],'failed')
+
+ def test_cancelled_deployment(self):
+  p=self._docker_project()
+  store.home_set(p,self.s)
+  t=store.board_task_add('Build',project_id=p,deploy_after=True)
+  store.patch_files(p,0,'Report',[{'path':'a.py','content':'pass'}])
+  store.board_task_set(t['id'],status='cancelled')
+  self.assertFalse(store.tasks_claim(self.s))
+  self.assertFalse(any(r['project']==p for r in store.deploys_held()))
+
+ def test_project_check_policy(self):
+  from hubstore import environments as env
+  p=self._docker_project()
+  set_policy=env.project_environment_set
+  self.assertTrue(set_policy(p,'python','python',True)['check_repair'])
+  with self.assertRaises(ValueError): set_policy(p,'node','python',True)
+  self.assertEqual(set_policy(p,'python')['check_preset'],'python')
+  self.assertFalse(set_policy(p,'auto','',True)['check_repair'])
+
+ def _stage_worker(self,approve):
+  p=self._docker_project()
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set(self.w1,'strong','opencode')
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tid=store.board_task_add('Build',project_id=p,kind='task',size='big')['id']
+  store.board_tick()
+  hid=_t(tid)['handoff']
+  store.prompt_handoff_claim(self.w1,hid,development=True)
+  store.prompt_handoff_report(self.w1,hid,'running','OpenCode work deeprelay/deepseek-v4.1-flash requests 3/32')
+  insights=_board.board_insights()
+  r=next(x for x in insights['runs'] if x['id']==tid)
+  self.assertEqual((r['used'],r['limit']),(3,32))
+  self.assertNotIn('base_url',insights['control']['controller'])
+  store.prompt_handoff_report(self.w1,hid,'running','private detail')
+  self.assertNotIn('private detail',str(_board.board_insights()['runs']))
+  base=store.get_project(p,history=False)['revision']
+  def submit(key):
+   return store.propose_change(p,base,'worker_'+hid,[{'path':'new.txt','content':'hello'}],auth=key,worker_handoff=hid)
+  with self.assertRaises(ValueError): submit(self.w2)
+  proposal=submit(self.w1)
+  with self.assertRaises(ValueError): submit(self.w1)
+  store.prompt_handoff_reply(self.w1,hid,'Submitted for approval')
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'underway')
+  self.assertEqual(store.get_project(p,history=False)['revision'],base)
+  from hubstore import board
+  with store.connect() as c:
+   self.assertNotIn(_t(tid)['assignee'],board._load(c))
+  if not approve:
+   store.approval_decline(proposal['id'])
+   store.board_tick()
+   self.assertEqual(_t(tid)['status'],'needs_you')
+   self.assertEqual(store.get_project(p,history=False)['revision'],base)
+   return
+  store.approval_approve(proposal['id'])
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'done')
+  self.assertEqual(store.get_project(p,history=False)['revision'],base+1)
+
+ def test_stack_only_accepts_opencode_and_big_tasks_use_vibe(self):
+  project=self._docker_project()
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set(self.w1,'strong','codex')
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tid=store.board_task_add('Build',project_id=project,kind='task',size='big')['id']
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'todo')
+  store.board_agent_set(self.w1,'strong','opencode')
+  store.board_tick()
+  task=store.prompt_handoff_claim(self.w1,_t(tid)['handoff'],development=True)
+  self.assertEqual((task['agent'],task['worker_tier']),('opencode','medium'))
+
+ def test_docker_placement_waits_for_the_default_profile_but_scratch_work_can_run(self):
+  from hubstore import environments as env
+  self.roster(review='off')
+  project=self._docker_project()
+  job=store.board_task_add('Test Python',project_id=project,kind='task')['id']
+  store.board_tick()
+  self.assertEqual(_t(job)['status'],'todo')
+  self.assertIn('docker',_t(job)['note'].lower())
+  scratch=store.create_project('Scratch '+self.t)['id']
+  env.project_environment_set(scratch,'scratch')
+  normal=store.board_task_add('Test without Docker',project_id=scratch,kind='task')['id']
+  store.board_tick()
+  self.assertEqual(_t(normal)['status'],'underway')
+  self.assertEqual(_t(job)['handoff'],'')
+  _answer(self.w1,'finished')
+  store.prompt_handoffs_poll(self.w1,capabilities=self._docker_report('base'))
+  store.board_tick()
+  self.assertEqual(_t(job)['handoff'],'')
+  store.prompt_handoffs_poll(self.w2,capabilities=self._docker_report('base','python'))
+  store.board_tick()
+  self.assertEqual(_t(job)['assignee'],self.e2)
+  claim=store.prompt_handoff_claim(self.w2,_task(self.w2)[0],development=True)
+  self.assertEqual(claim['environment']['profile'],'python')
+ def test_docker_placement_rejects_stale_reports_even_when_receiver_is_listening(self):
+  from hubstore import worker_status
+  self.roster(review='off')
+  project=self._docker_project()
+  with store.connect() as c:
+   worker_status.record(c,self.w1,self._docker_report('python'),time.time()-241)
+  _listen(self.w1)
+  job=store.board_task_add('Await new report',project_id=project,kind='task')['id']
+  store.board_tick()
+  self.assertEqual(_t(job)['status'],'todo')
+  store.prompt_handoffs_poll(self.w1,capabilities=self._docker_report('python'))
+  store.board_tick()
+  self.assertEqual(_t(job)['assignee'],self.e1)
+ def test_docker_any_computer_filters_before_ranking_and_rechecks_the_claiming_key(self):
+  from hub_tests.prompt_handoff_cases import _bind
+  from hashlib import sha256
+  project=self._docker_project()
+  fp=sha256(self.t.encode()).hexdigest()
+  for key in (self.w2,self.s): _bind(key,fp,'shared-'+self.t)
+  for key in (self.w1,self.w2,self.s): _agents(key,codex=['gpt-5'])
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set('','worker','codex','gpt-5')
+  store.board_usage_set(self.w1,'codex',90)
+  store.board_usage_set(self.w2,'codex',40)
+  store.prompt_handoffs_poll(self.w2,capabilities=self._docker_report('python'))
+  job=store.board_task_add('Run on a capable key',project_id=project,kind='task')['id']
+  store.board_tick()
+  hid=_task(self.w2)[0]
+  self.assertEqual(_t(job)['handoff'],hid)
+  with self.assertRaises(ValueError): store.prompt_handoff_claim(self.s,hid,development=True)
+  self.assertEqual(store.prompt_handoff_claim(self.w2,hid,development=True)['project'],project)
  def test_computers_report_their_agents_and_models(self):
   self.assertIn('agent_models_report',operations.DEVICE); self.assertNotIn('agent_models_report',operations.ADMIN)
   _agents(self.w1,claude=dict(name='Claude Code',models=['opus','sonnet','haiku','fable','mythos'],unattended=True),
@@ -589,6 +1185,109 @@ class BoardAgentCatalogTests(_Base):
   got=_t(b['id']); self.assertEqual(got['status'],'todo'); self.assertIn('no model like qwen coder',got['note'])
   w=store.board_agent_set('','strong','claude','sonnet'); self.assertEqual(w['target'],'')
   with self.assertRaisesRegex(ValueError,'already on the roster'): store.board_agent_set('','strong','claude','sonnet')
+ def test_a_docker_projects_leader_plans_on_the_hosts_own_agent_and_the_work_stays_in_docker(self):
+  """1.104.2 (Erek): the leader that breaks a Docker project's item down is the computer's own Claude or Codex, outside Docker, even where
+  no computer is ready for Docker; its tasks then go to the OpenCode stack."""
+  project=self._docker_project()
+  _agents(self.w1,claude=['opus'],codex=[]); _agents(self.w2,opencode=[]); _agents(self.s,opencode=[])
+  store.board_settings_set(review='off',controller=dict(backend='computer',computer='',agent='claude',computer_model=''),
+   fallback=dict(backend='computer',computer='',agent='codex',computer_model=''))
+  store.prompt_handoffs_poll(self.w2,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  p=store.board_task_add('A site','Two pages.',project_id=project,kind='product'); store.board_tick()
+  got=_t(p['id']); self.assertEqual((got['status'],got['reviewer']),('underway','leader:controller'))
+  self.assertFalse([w for w in store.prompt_handoffs_poll(self.w2)['waiting'] if w['from_device']=='web'])
+  hid,_,agent,_=_task(self.w1); self.assertEqual(agent,'claude')
+  task=store.prompt_handoff_claim(self.w1,hid,development=True)   # clients send development for every project task
+  self.assertNotIn('environment',task); self.assertNotIn('worker_tier',task)   # on the host: no Docker report asked for
+  store.prompt_handoff_reply(self.w1,hid,json.dumps({'tasks':[{'title':'Home page'},{'title':'About page'}]}))
+  store.board_agent_set('','worker','opencode',''); store.board_tick()
+  titles=sorted(x['title'] for col in store.board_list()['columns'].values() for x in col if x['project']==project)
+  self.assertEqual(titles,['About page','Home page'])
+  work=[w for w in store.prompt_handoffs_poll(self.w2)['waiting'] if w['from_device']=='web']
+  self.assertTrue(work); self.assertEqual({w['agent'] for w in work},{'opencode'})   # the work goes to the stack
+  self.assertFalse([w for w in store.prompt_handoffs_poll(self.w1)['waiting'] if w['from_device']=='web'])
+ def test_a_full_model_id_matches_its_alias_and_goes_out_in_lower_case(self):
+  """1.104.3: Erek's leader was Claude with Claude-Opus-5-5, and Claude Code reports only its aliases (opus, sonnet ...), so every
+  computer was passed over. A full id now matches its family's alias and goes to the client as claude-opus-5-5."""
+  self.assertTrue(_board.model_matches('Claude-Opus-5-5',['opus','sonnet']))
+  self.assertTrue(_board.model_matches('claude-opus-5-5',['opus']))
+  self.assertFalse(_board.model_matches('fable',['opus'])); self.assertFalse(_board.model_matches('claude-fable-5-2',['opus','sonnet']))
+  self.assertEqual(_board.model_to_send('Claude-Opus-5-5',['opus','sonnet']),'claude-opus-5-5')
+  self.assertEqual(_board.model_to_send('claude opus',['opus']),'opus')
+  self.assertEqual(_board.model_to_send('opus',['opus']),'opus'); self.assertEqual(_board.model_to_send('Claude-Opus-5-5',[]),'Claude-Opus-5-5')
+  self.assertEqual(_board.model_to_send('mistral large 4',['vibe/mistral-large-4']),'mistral large 4')
+  project=self._docker_project()
+  _agents(self.w1,claude=['opus','sonnet'],codex=[]); _agents(self.w2,opencode=[]); _agents(self.s,opencode=[])
+  store.board_settings_set(review='off',controller=dict(backend='computer',computer='',agent='claude',computer_model='Claude-Opus-5-5'),
+   fallback=dict(backend='computer',computer='',agent='codex',computer_model=''))
+  store.prompt_handoffs_poll(self.w2,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  p=store.board_task_add('A site','Two pages.',project_id=project,kind='product'); store.board_tick()
+  self.assertEqual(_t(p['id'])['reviewer'],'leader:controller')
+  _,_,agent,model=_task(self.w1); self.assertEqual((agent,model),('claude','claude-opus-5-5'))
+ def test_the_board_says_why_the_leaders_own_agent_was_passed_over(self):
+  """1.104.3: when the stack breaks a Docker project's item down, the item's history says why each leader's own agent could not (here a
+  model Claude does not list there), so nobody has to guess."""
+  project=self._docker_project()
+  _agents(self.w1,claude=['sonnet']); _agents(self.w2,opencode=[]); _agents(self.s,opencode=[])
+  store.board_settings_set(review='off',controller=dict(backend='computer',computer='',agent='claude',computer_model='Claude-Opus-5-5'),
+   fallback=dict(backend='none'))
+  store.prompt_handoffs_poll(self.w2,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  p=store.board_task_add('A site','Two pages.',project_id=project,kind='product'); store.board_tick()
+  texts=[e['text'] for e in _t(p['id'])['events']]
+  self.assertTrue(any('(OpenCode in Docker)' in x for x in texts),texts)
+  passed=[x for x in texts if x.startswith('Passed over: ')]
+  self.assertEqual(len(passed),1,texts); self.assertIn('claude there has no model like Claude-Opus-5-5',passed[0])
+ def test_a_docker_projects_leader_breaks_it_down_on_the_opencode_stack(self):
+  """1.104.1: no computer has the leader's agent (claude) or the fallback's (codex), and the only computer ready for Docker runs only
+  OpenCode: the item went nowhere. The stack now breaks it down with OpenCode and the medium model."""
+  project=self._docker_project()
+  _agents(self.w1,opencode=[]); _agents(self.s,opencode=[])   # neither Claude nor Codex anywhere
+  _agents(self.w2,opencode=[])
+  store.board_settings_set(review='off',controller=dict(backend='computer',computer='',agent='claude',computer_model=''),
+   fallback=dict(backend='computer',computer='',agent='codex',computer_model=''))
+  p=store.board_task_add('A site','Two pages.',project_id=project,kind='product'); store.board_tick()
+  got=_t(p['id']); self.assertEqual(got['status'],'todo'); self.assertIn('ready receiver',got['note'])   # nothing ready for Docker yet
+  store.prompt_handoffs_poll(self.w2,capabilities=dict(self._docker_report('python'),opencode_stack=True)); store.board_tick()
+  got=_t(p['id']); self.assertEqual((got['status'],got['reviewer']),('underway','leader:controller'))
+  rows=[w for w in store.prompt_handoffs_poll(self.w2)['waiting'] if w['from_device']=='web']
+  self.assertEqual([(w['agent'],w['model'],w['to_device']) for w in rows],[('opencode','',self.w2)])
+  self.assertFalse([w for w in store.prompt_handoffs_poll(self.w1)['waiting'] if w['from_device']=='web'])
+  task=store.prompt_handoff_claim(self.w2,rows[0]['id'],development=True); self.assertEqual(task['worker_tier'],'medium')
+  reply=('OpenCode vibe/mistral-large-4 | source revision 1\nWorker report (unverified)\nRead {README.md} and [docs].\n\n'
+   +json.dumps({'tasks':[{'title':'Home page'},{'title':'About page'}]}))
+  store.prompt_handoff_reply(self.w2,rows[0]['id'],reply); store.board_tick()
+  titles=sorted(x['title'] for col in store.board_list()['columns'].values() for x in col if x['project']==project)
+  self.assertEqual(titles,['About page','Home page'])
+ def test_work_on_the_computer_does_not_hold_up_its_opencode_stack(self):
+  """1.104.4: Erek's Jobsite item was broken into tasks, but the first one waited "busy with board work": a README refresh ran on
+  eg-server's own Claude, and the board counted the OpenCode stack's containers and the computer as one. A busy supervisor that can never
+  work in Docker also kept the stack from being asked. Work in the stack and on the computer now count apart."""
+  store.board_settings_set(review='off',any_agent=True,parallel=4)
+  e=store.board_agent_set(self.w1,'strong','claude','opus',max_parallel=1)['id']   # the computer's own Claude: no Docker work
+  _info(self.w1,client='aihub-1.54.0'); _agents(self.w1,claude=['opus'],opencode=[])
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  plain=store.board_task_add('Refresh the README','',kind='task'); store.board_tick()
+  self.assertEqual((_t(plain['id'])['status'],_t(plain['id'])['assignee']),('underway',e))
+  project=self._docker_project()
+  a=store.board_task_add('Scaffold','',project_id=project,kind='task',size='big')
+  b=store.board_task_add('Models','',project_id=project,kind='task',size='big'); store.board_tick()
+  got=_t(a['id']); self.assertEqual((got['status'],got['assignee']),('underway','any:opencode@'+self.w1),got['note'])
+  with store.connect() as c: row=c.execute('SELECT agent,to_device FROM prompt_handoffs WHERE id=?',(got['handoff'],)).fetchone()
+  self.assertEqual(tuple(row),('opencode',self.w1))
+  got=_t(b['id']); self.assertEqual(got['status'],'todo'); self.assertIn('busy with board work',got['note'])   # one task in the stack at a time
+  self.assertIn('no computer has claude for Docker work',got['note']); self.assertNotIn('ready receiver',got['note'])
+ def test_a_used_up_attempt_request_cap_is_not_out_of_usage(self):
+  self.roster(review='off')
+  tid=store.board_task_add('Scaffold '+self.t,kind='task')['id']
+  store.board_tick()
+  self.assertEqual(_t(tid)['status'],'underway')
+  key={self.e1:self.w1,self.e2:self.w2,self.es:self.s}[_t(tid)['assignee']]
+  _answer(key,'Could not do it here: OpenCode task failed for vibe/glm-5.3 (1, model or command unavailable). Inspect the retained checkout. gateway request limit reached',failed=True)
+  store.board_tick()
+  t=_t(tid)
+  self.assertEqual(t['status'],'needs_you')
+  self.assertIn('Provider requests per attempt',t['note'])
+  self.assertFalse(any('out of usage' in e['text'] for e in t['events']))
 
 class BoardOrderAndReviewTests(_Base):
  """Hub 1.79.0: the sub agents in the order you prefer them (board_agent_order); with nobody on the list who can take a task, any agent of

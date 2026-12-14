@@ -19,8 +19,9 @@ A task the board hands out may be longer (`long`, hub 1.82.1): up to 120,000 cha
 every task to TASK.md in the task's own folder and points its agent there, never on a command line. The receivers' poll carries the first
 20,000 characters of such a task (with `prompt_length`); taking it, or reading it with prompt_handoff_get, gives it whole.
 """
-import re, secrets, time
+import hashlib, json, re, secrets, time
 from hubstore.db import connect
+from hubstore import worker_status
 from hubstore.holds import HELD_KEYS, RT_GONE, rt_days
 from hubstore.formats import _cut, _info, _pc
 from hubstore.handoffs import _handoff_target, _own_pc
@@ -33,7 +34,7 @@ from hubstore.settings import HANDOFF_DAYS, NAME_RE
 PROMPT_MAX=20000; BOARD_PROMPT_MAX=120000; REPLY_MAX=100000; DETAIL_MAX=500; LIST_PROMPT=300; LIST_REPLY=1500; KEEP_DAYS=30
 WAITING=('pending','claimed')
 FINISHED=('answered','failed','declined','cancelled','expired')
-REPORT_STATES=('shown','declined','running')
+REPORT_STATES=('shown','declined','running','heartbeat')
 RECEIVER_CLIENT=(1,15)  # the first AI Hub client that receives prompt handoffs
 LISTEN_MINUTES=5  # a receiver that asked for tasks this recently is running (its loop asks every 30 s)
 QUIET_SECONDS=90  # a task nobody has said anything about for this long gets a hint in the portal's list
@@ -48,14 +49,20 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS prompt_handoffs(id TEXT PRIMARY KEY,from_device TEXT NOT NULL,from_pc TEXT NOT NULL,to_device TEXT NOT NULL,prompt TEXT NOT NULL,
   agent TEXT NOT NULL,created REAL NOT NULL,status TEXT NOT NULL,claimed_by TEXT,claimed REAL,progress TEXT NOT NULL DEFAULT '',progress_by TEXT NOT NULL DEFAULT '',
   detail TEXT NOT NULL DEFAULT '',finished REAL,reply TEXT);
+ CREATE TABLE IF NOT EXISTS worker_receipts(
+  handoff TEXT PRIMARY KEY REFERENCES prompt_handoffs(id) ON DELETE CASCADE,
+  attempt TEXT NOT NULL, task TEXT NOT NULL, scope TEXT NOT NULL, revision INTEGER, draft TEXT, saved REAL);
+ CREATE INDEX IF NOT EXISTS worker_receipts_task ON worker_receipts(task,saved);
  CREATE INDEX IF NOT EXISTS prompt_handoffs_to ON prompt_handoffs(status,to_device);
  CREATE INDEX IF NOT EXISTS prompt_handoffs_from ON prompt_handoffs(from_device,finished);
  ''')
  # Task routing: who a routed task is with now, and its routing state (JSON); the model wanted (hub 1.61.0). The INSERT names its columns, so an
  # older release just ignores them.
  have=[r[1] for r in c.execute('PRAGMA table_info(prompt_handoffs)')]
- for col in ('routed_to','route','model'):
+ for col in ('routed_to','route','model','worker_proposal'):
   if col not in have: c.execute(f"ALTER TABLE prompt_handoffs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+ for col in ('lease_ttl','lease_until','lease_saved'):
+  if col not in have: c.execute(f'ALTER TABLE prompt_handoffs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0')
  if 'background' not in have: c.execute('ALTER TABLE prompt_handoffs ADD COLUMN background INTEGER NOT NULL DEFAULT 0')   # hub 1.76.0
  if 'project' not in have: c.execute("ALTER TABLE prompt_handoffs ADD COLUMN project TEXT NOT NULL DEFAULT ''")   # hub 1.81.0: the board task's project
 
@@ -115,6 +122,7 @@ def _target_label(c,target):
  return _label(c,target)+(' (connector)' if _is_connector(target) else '')
 def _view(c,r,full=True):
  d=dict(r); d['kind']='prompt'; routed_to,route=d.pop('routed_to',''),d.pop('route',''); d['background']=bool(d.get('background'))
+ for col in ('lease_ttl','lease_until','lease_saved','worker_proposal'): d.pop(col,None)
  d['from_label']='Web portal' if d['from_device']=='web' else _label(c,d['from_device'])
  if d['to_device']==ROUTE: _routing().route_describe(c,d,routed_to,route)
  else: d['to_label']=_target_label(c,d['to_device'])
@@ -227,19 +235,26 @@ def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=Fa
   if project and not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone(): raise ValueError('No such project: '+project)
   c.execute('INSERT INTO prompt_handoffs(id,from_device,from_pc,to_device,prompt,agent,created,status,model,background,project) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
    (id,sender,'' if sender=='web' else _own_pc(c,sender),target,prompt,agent,now,'pending',model,int(background),project))
+  if long and sender=='web':
+   # Board sends can be picked up just before the task links to the handoff.
+   from hubstore.board import _settings
+   c.execute('UPDATE prompt_handoffs SET lease_ttl=? WHERE id=?',(_settings(c)['lease_minutes']*60,id))
   if needs is not None: _routing().route_new(c,id,needs,agent)
   out=_view(c,_row(c,id))
   kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
   if kind: out[kind]=text
   return with_secrets(out,found)
-def prompt_handoffs_poll(device_id,since=0):
+def prompt_handoffs_poll(device_id,since=0,capabilities=None):
  """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
  anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
  `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time. A
  waiting task longer than 20000 characters (from the board) comes cut to that, with prompt_length: prompt_handoff_claim gives it whole.
- `nearby` (hub 1.97.1): tasks waiting for another client of this same computer, in short, which this key may also take by hand."""
+ `nearby` (hub 1.97.1): tasks waiting for another client of this same computer, in short, which this key may also take by hand.
+ A receiver may attach its structured Docker capabilities. Omission keeps the normal read-only poll."""
  if isinstance(since,bool) or not isinstance(since,(int,float)): raise ValueError('since must be a number')
  _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
+ if capabilities is not None and device_id and device_id!='web':
+  with connect() as c: worker_status.record(c,device_id,capabilities,time.time())
  with connect() as c:  # read-only otherwise: every receiver polls this
   mine=_mine(c,device_id); now=time.time(); waiting=[]
   if mine:
@@ -261,22 +276,96 @@ def prompt_handoffs_poll(device_id,since=0):
     if _inbox_allows(c,device_id,r['from_device']): nearby.append(_view(c,r,full=False))
   replies=[_view(c,r) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND finished>? ORDER BY finished LIMIT 50',(device_id,float(since))).fetchall()]
  return dict(waiting=waiting,nearby=nearby,replies=replies,now=now)
-def prompt_handoff_claim(device_id,handoff_id):
+def _claim_environment(c,r,development=False,device_id=None):
+ if r['from_device']=='web' and r['project']:
+  from hubstore.environments import describe
+  env=describe(c,r['project'])
+  if env['active']:
+   board=c.execute('SELECT stage,reviewer FROM board_tasks WHERE handoff=? LIMIT 1',(r['id'],)).fetchone()
+   if (board and board['stage'] in ('breakdown','review') and (board['reviewer'] or '').startswith('leader:')
+       and r['agent'] not in ('','opencode')):
+    return None   # hub 1.104.2: the board's leader plans and reviews with the computer's own agent, outside Docker; the work stays in it
+   if development is not True:
+    raise ValueError('This project requires an explicit Docker worker claim with client 1.43 or newer')
+   if board:
+    report=worker_status.ready_reports(c,env['profile'],time.time()).get(device_id)
+    if report and report.get('opencode_stack') and r['agent'] not in ('','opencode'):
+     raise ValueError('This receiver runs only OpenCode for Docker work')
+    if not report:
+     raise ValueError('Report current Docker readiness for this profile before taking board work')
+   return env
+
+def _work_scope(c,handoff):
+ row=c.execute("SELECT id,project,title,detail,fix,attempts FROM board_tasks WHERE handoff=? AND status='underway' AND stage IN ('','work','fix')",(handoff,)).fetchone()
+ if not row or not row['project']: return '', '', None
+ revision=c.execute('SELECT revision FROM projects WHERE id=?',(row['project'],)).fetchone()
+ return row['id'],hashlib.sha256(json.dumps([row[k] for k in ('id','project','title','detail','fix','attempts')],ensure_ascii=True).encode()).hexdigest(),revision[0] if revision else None
+
+def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,attempt_id=''):
  """Device or connector: take a waiting prompt handoff, so nobody else takes it as well. Returns it whole."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
-  if not _addressed(c,r,device_id): raise ValueError('That prompt handoff is no longer waiting for you')
-  c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,time.time(),handoff_id))
-  return _view(c,_row(c,handoff_id))
-def prompt_handoff_report(device_id,handoff_id,state,detail=''):
+  if not isinstance(attempt_id,str) or (attempt_id and not re.fullmatch('[0-9a-f]{32}',attempt_id)):
+   raise ValueError('Invalid claim attempt')
+  now=time.time()
+  replay=bool(attempt_id and lease is True and r['status']=='claimed' and r['claimed_by']==device_id
+              and r['lease_until']-now>=1 and c.execute('SELECT 1 FROM worker_receipts WHERE handoff=? AND attempt=?',(handoff_id,attempt_id)).fetchone())
+  if not replay:
+   if not _addressed(c,r,device_id): raise ValueError('That prompt handoff is no longer waiting for you')
+   c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
+  task=_view(c,_row(c,handoff_id))
+  env=_claim_environment(c,r,development,device_id)
+  if env:
+   task['environment']=env
+   board=c.execute('SELECT size,stage,tries,attempts FROM board_tasks WHERE handoff=?',(handoff_id,)).fetchone()
+   if board:
+    from hubstore.environments import worker_tier
+    task['worker_tier']=worker_tier(board,env)
+  if lease is True and r['lease_ttl']:
+   task['lease_seconds']=int(r['lease_until']-now) if replay else r['lease_ttl']
+   if not replay:
+    c.execute('UPDATE prompt_handoffs SET lease_until=? WHERE id=?',(now+r['lease_ttl'],handoff_id))
+   if attempt_id:
+    key,scope,rev=_work_scope(c,handoff_id)
+    if not replay:
+     c.execute('INSERT INTO worker_receipts(handoff,attempt,task,scope,revision) VALUES(?,?,?,?,?)',(handoff_id,attempt_id,key,scope,rev))
+    if key:
+     task['recovery_enabled']=True
+     previous=c.execute('''SELECT w.draft,w.revision FROM worker_receipts w JOIN prompt_handoffs h ON h.id=w.handoff
+       WHERE w.task=? AND w.scope=? AND w.revision=? AND w.saved IS NOT NULL AND h.status='expired'
+       AND h.lease_saved=0 AND h.worker_proposal='' ORDER BY w.saved DESC LIMIT 1''',(key,scope,rev)).fetchone()
+     if previous: task['resume']=dict(previous)
+  return task
+def prompt_handoff_report(device_id,handoff_id,state,detail='',checkpoint=None):
  """Device or connector: tell the sender what is happening: shown (the question is on screen here), running (an agent is working on it, after
- a claim) or declined (the person here said no; this ends it)."""
+ a claim), heartbeat (renew a negotiated board lease), or declined (the person here said no; this ends it)."""
  if state not in REPORT_STATES: raise ValueError('state must be one of: '+', '.join(REPORT_STATES))
  detail=_cut(str(detail),DETAIL_MAX)
+ if checkpoint is not None:
+  if state!='running' or not isinstance(checkpoint,dict) or type(checkpoint.get('revision')) is not int:
+   raise ValueError('Invalid checkpoint')
+  draft=checkpoint.get('draft')
+  if not isinstance(draft,str) or not draft.strip() or len(draft.encode())>32768:
+   raise ValueError('Invalid recovery draft')
+  if secret_gate('handoffs',device_id,dict(reply=draft)): raise ValueError('Sensitive recovery draft')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
   mine=r['status']=='claimed' and r['claimed_by']==device_id
+  if state=='heartbeat':
+   now=time.time()
+   if not mine or r['lease_until']<=now: raise ValueError('Task lease expired or revoked')
+   c.execute('UPDATE prompt_handoffs SET lease_until=? WHERE id=?',(now+r['lease_ttl'],handoff_id))
+   return {'reported':True}
+  if r['lease_until'] and r['lease_until']<=time.time(): raise ValueError('Task lease expired or revoked')
   if state=='running' and not mine: raise ValueError('Take the prompt handoff before reporting it running')
+  if checkpoint is not None:
+   key,scope,rev=_work_scope(c,handoff_id)
+   if not key or not r['lease_until'] or r['lease_saved'] or r['worker_proposal'] or rev!=checkpoint['revision']:
+    raise ValueError('Recovery checkpoint no longer matches this task')
+   if not c.execute('UPDATE worker_receipts SET draft=?,saved=? WHERE handoff=? AND task=? AND scope=? AND revision=?',
+                    (draft,time.time(),handoff_id,key,scope,rev)).rowcount:
+    raise ValueError('Recovery checkpoint unavailable')
+   return {'reported':True}
   if not (mine or _addressed(c,r,device_id)): raise ValueError('No such prompt handoff for you')
   if state=='declined' and r['to_device']==ROUTE and _routing().route_bounce(c,r,device_id,'declined it'): return {'reported':True,'rerouted':True}
   if state=='declined': c.execute("UPDATE prompt_handoffs SET status='declined',finished=?,detail=?,progress='',claimed_by=COALESCE(claimed_by,?) WHERE id=?",(time.time(),detail,device_id,handoff_id))
@@ -308,7 +397,9 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  text=reply if len(reply)<=REPLY_MAX else reply[:REPLY_MAX].rstrip()+f'\n\n[reply cut at {REPLY_MAX} characters]'
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id); now=time.time()
+  if r['lease_until'] and r['lease_until']<=now: raise ValueError('Task lease expired or revoked')
   if _addressed(c,r,device_id):
+   _claim_environment(c,r)
    from hubstore.guardrails import stopped_now
    if stopped_now(): raise ValueError('Every agent is stopped: cannot claim a waiting prompt handoff')
    c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))

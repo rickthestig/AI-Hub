@@ -45,8 +45,7 @@ function auditTrailBuild(){
   if(auditTrailNow.built)return true;
   const panel=$('settings-audit'),list=$('audit-list');if(!panel||!list)return false;
   auditTrailNow.built=true;
-  const h=panel.querySelector('h3'),intro=panel.querySelector('p');
-  if(h)h.textContent='Audit trail';
+  const intro=panel.querySelector('p');
   if(intro)intro.textContent='Every change and every refused call on this hub: who made it (person, key, agent and session), from which address, and what happened. Each entry is chained to the one before it, so a changed or removed entry shows.';
   // Search and Live
   const row=el('div',undefined,'search-row audit-search-row'),box=el('div',undefined,'search-box audit-search');

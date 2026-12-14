@@ -62,12 +62,144 @@ async function openProject(id,revision){
   lockDetail(false);
   await renderDetailExtras();
 }
+function projectOverviewTools(id,revision){
+  $('overview-tools')?.remove();
+  const tools=el('div');
+  tools.id='overview-tools';
+  $('pane-overview').append(tools);
+  if(portalMay('related_projects')){
+    const links=el('details');
+    const body=el('div');
+    links.append(el('summary','Related projects'),body);
+    tools.append(links);
+    async function drawLinks(){
+      const [ids,list]=await Promise.all([api('related_projects',{project_id:id}),api('list_projects')]);
+      if(!links.isConnected)return;
+      body.replaceChildren();
+      const select=el('select');
+      select.setAttribute('aria-label','Project to link');
+      function change(other,linked){
+        const button=el('button',linked?'Link project':'Unlink','sm');
+        button.type='button';
+        button.onclick=busyHandler(button,async()=>{
+          await api('project_link_set',{project_id:id,other:other||select.value,linked});
+          await drawLinks();
+        });
+        return button;
+      }
+      for(const project of list){
+        if(project.id===id)continue;
+        if(!ids.includes(project.id)){
+          if(!project.archived)select.append(new Option(project.name,project.id));
+          continue;
+        }
+        const go=el('button',project.name,'link-button');
+        go.type='button';
+        go.onclick=run(()=>openProject(project.id));
+        const row=el('div',undefined,'actions start');
+        row.append(go,change(project.id,false));
+        body.append(row);
+      }
+      if(select.options.length){
+        const line=el('div',undefined,'actions start');
+        line.append(select,change('',true));
+        body.append(line);
+      }else if(!ids.length)body.append(el('p','No other active projects.','muted'));
+    }
+    links.ontoggle=()=>{if(links.open)run(drawLinks)()};
+  }
+  if(!revision||!portalMay('deploy_status'))return;
+  const panel=el('details');
+  const title=el('summary','Deployment · revision '+revision);
+  const content=el('div');
+  const button=el('button','Refresh','sm');
+  button.type='button';
+  panel.append(title,content,button);
+  tools.prepend(panel);
+  let timer,loading=false;
+  async function update(){
+    clearTimeout(timer);
+    if(!panel.isConnected||!panel.open||currentView!=='detail'||loading)return;
+    loading=true;
+    try{
+      const data=await api('deploy_status',{project_id:id,revision});
+      if(!panel.isConnected)return;
+      title.textContent='Deployment · revision '+revision+' · '+data.state.replaceAll('_',' ');
+      content.replaceChildren(el('p',data.message,'muted'));
+      for(const home of data.homes){
+        const row=el('div',undefined,'row');
+        row.append(el('strong',home.label||home.device),el('p',home.state+' · pulled '+(home.pulled_revision??'—')+' · live '+(home.live_revision??'—')));
+        if(home.task?.claimed)row.append(timeEl(home.task.claimed,'both','Started '));
+        if(home.task?.finished)row.append(timeEl(home.task.finished,'both',' Finished '));
+        content.append(row);
+      }
+      if(['waiting','deploying','approval'].includes(data.state)&&panel.open)timer=setTimeout(run(update),15000);
+    }finally{loading=false}
+  }
+  button.onclick=busyHandler(button,update);
+  panel.ontoggle=run(update);
+}
+function projectEnvironment(project){
+  $('project-environment')?.remove();
+  const env=project.environment;
+  if(!env||!portalMay('project_environment_set'))return;
+  const panel=el('article',undefined,'panel');
+  panel.id='project-environment';
+  const title=el('h3','Development environment');
+  const detail=el('p',undefined,'muted small-note');
+  const select=developmentSelect('project-runtime',[
+    ['auto','Hub default · allow controller selection'],['','Hub default · lock selection'],
+    ...developmentProfiles,['scratch','Scratch folder only']
+  ]);
+  const label=el('label','Runtime for board tasks');
+  label.append(select);
+  const form=el('form');
+  const preset=developmentSelect('project-check',[['','Receiver policy'],['python','Python · unittest discover'],['node','Node · node --test'],['go','Go · go test ./...']]);
+  const repair=el('input');repair.type='checkbox';
+  const checks=el('label','Offline checks on staged edits (Hub client 1.51+)');
+  checks.append(preset);
+  const retry=el('label');retry.append(repair,' Allow one repair attempt after a failed check');
+  const save=el('button','Save environment','primary');
+  save.type='submit';
+  function paint(value){
+    ask.hidden=!portalMay('board_task_add');
+    ask.disabled=!value.can_choose;
+    help.hidden=ask.hidden||value.can_choose;
+    help.textContent=value.enabled&&value.controller?'Save the automatic runtime first to let the controller choose.':'Enable Docker and controller profile selection in Infrastructure first.';
+    preset.value=value.check_preset||'';repair.checked=!!value.check_repair;
+    select.value=value.source==='default'?'auto':value.choice;
+    const profile=developmentProfiles.find(([key])=>key===value.profile)?.[1];
+    const source={controller:'Controller selection',owner:'Owner selection',creation:'Selected at creation',default:'Hub default',legacy:'Existing project'};
+    const state=value.active?profile+' · '+value.cpus+' CPU · '+value.memory_mb+' MiB · '+(value.network?'network enabled':'offline'):
+      value.enabled?'Scratch folder':'Docker disabled in Settings → Projects';
+    detail.textContent=source[value.source]+' · '+state;
+  }
+  form.onsubmit=busyHandler(save,async()=>{
+    const value=await api('project_environment_set',{project_id:project.id,profile:select.value,check_preset:preset.value,check_repair:repair.checked});
+    project.environment=value;
+    paint(value);
+    notice('Environment saved for future tasks.');
+  });
+  form.append(label,checks,retry,save);
+  const ask=el('button','Ask controller to choose a profile','ghost sm');
+  const help=el('p',undefined,'muted small-note');
+  ask.type='button';
+  ask.onclick=busyHandler(ask,async()=>{
+    await api('board_task_add',{title:'Choose a development profile for '+project.name.slice(0,120),project_id:project.id,profile_only:true,kind:'item',use_tools:false});
+    notice('Profile request queued. The board controller will select a supported runtime. Reopen settings to see its choice.');
+  });
+  panel.append(title,detail,form,ask,help);
+  $('pane-settings').prepend(panel);
+  paint(env);
+}
 function renderDetail(){
   const id=current.id;
+  projectOverviewTools(id,current.selected_revision);
+  projectEnvironment(current);
   $('project-name').textContent=current.name;$('project-description').textContent=current.description;$('project-id').textContent=current.id;
   $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
   $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);
-  const c=current.checkpoint||{},who=[c.model,c.device].filter(Boolean).join(' · ');
+  const c=current.checkpoint||{},who=[c.model&&'Agent '+c.model,c.device&&'Device '+c.device,c.auth&&'Key '+c.auth].filter(Boolean).join(' · ');
   $('project-meta').replaceChildren(timeEl(current.updated,'','Updated '));if(who)$('project-meta').append(' · '+who);
   $('resume').textContent=resumeText();
   $('files').replaceChildren();
@@ -87,6 +219,7 @@ function renderDetail(){
   if(!names.length)$('files').append(emptyState('ill-projects','No files yet.','Upload here or sync from an enrolled device.',true));
   $('files-note').textContent=names.length?`${names.length} file(s) in revision ${current.selected_revision}`:'';
   resetFilePane(names.length>0);loadFileSizes();
+  if(typeof explorerProjectRender==='function')explorerProjectRender();   // List or Explorer (static/js/file-explorer.js, hub 1.103.0)
   setCount('count-files',names.length);setCount('count-history',current.history_total);
   renderHistory();
   $('checkpoint-form').querySelector('button').disabled=current.selected_revision!==current.revision;$('upload').disabled=current.selected_revision!==current.revision;

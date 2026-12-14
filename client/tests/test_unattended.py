@@ -138,7 +138,11 @@ class HeadlessRunTests(Base):
             if op == 'handoff_create': self.sent.append(kw); return {'to_label': 'CRINGEUS (computer)'}
             return HANDOFF
         stack.enter_context(patch.object(aihub, 'api', side_effect=api))
-        self.run = stack.enter_context(patch.object(modelswitch.subprocess, 'run'))
+        # Only count agent launches. Background probes share Python's subprocess module.
+        from aihubclient import switch_handoffs
+        self.run = MagicMock()
+        runner = types.SimpleNamespace(**dict(vars(subprocess), run=self.run))
+        stack.enter_context(patch.object(switch_handoffs, 'subprocess', runner))
 
     def conf(self, **extra):
         aihub.save(modelswitch.SWITCH_CONFIG, {'chain': [{'agent': 'codex', 'model': ''}, {'agent': 'claude', 'model': 'sonnet'}], **extra})

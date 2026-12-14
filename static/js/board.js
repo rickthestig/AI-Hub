@@ -17,6 +17,8 @@ const BOARD_COLS=[['todo','To do'],['underway','Underway'],['review','Review'],[
 const BOARD_OPEN_COLS=BOARD_COLS.slice(0,4);   // hub 1.89.0: Done and Cancelled moved to the Completed row and the Completed tab
 const BOARD_PILL={todo:'neutral',underway:'info',review:'info',needs_you:'warn',done:'success',cancelled:'neutral'};
 const BOARD_WORDS={running:'Hand board tasks to agents',review:'Who reviews finished work',max_fixes:'Fix rounds before a task moves up (a supervisor\'s: to you)',
+  worker_attempts:'Maximum worker attempts including the first (failed or expired work)',
+  lease_minutes:'Retry interrupted work after missed heartbeats (minutes, 0 disables retries). Use only for repeatable tasks.',
   checkin_minutes:'Offer a task elsewhere when nobody takes it within (minutes)',min_left:'Skip an agent with less usage left than (percent)',
   parallel:'Board tasks out at once, in all',add_by:'Who may add tasks',people_need_yes:"Other people's tasks wait for a maintainer's yes",
   pick_by:'Pick among agents that can take a task by',usually_on:'A leader picked by itself runs on a computer online at least (percent of the week)',
@@ -88,7 +90,7 @@ function boardPanel(){
     const list=el('div',undefined,'board-list');list.setAttribute('role','list');
     c.append(h,list);cols.append(c);
   }
-  box.append(head,sum,items,runs,cols,boardDoneSection());
+  box.append(head,sum,items,runs,boardDependencies(),cols,boardDoneSection());
   const view=$('board-view');view.append(box);
   setTimeout(()=>boardPagePanel(),0);   // hub 1.89.0: the Completed tab's panel, made once the Tasks panel is in place
   for(const [id,title,note] of [['board-roster','Sub agents','The agents that take board work, in the order you prefer them (Move up, Move down). Of those that can take a task now (listening, under their limit, on a computer online enough that has the agent and model it names), the board picks the first in your order, then the one with the most usage left. When none of them can take a task, any agent on your computers may (Settings, Tasks and board).'],
@@ -140,6 +142,7 @@ function boardCard(t){
   const b=el('button',undefined,'board-card');b.type='button';b.setAttribute('role','listitem');b.dataset.id=t.id;
   b.append(el('strong',t.title,'board-title'));
   const meta=boardLabel(t);if(meta)b.append(el('small',meta,'muted'));
+  if(t.depends?.length)b.append(el('small',t.depends.length+' prerequisite'+(t.depends.length===1?'':'s'),'muted'));
   if(t.note)b.append(el('small',t.note,'board-note'));
   b.append(timeEl(t.updated,undefined,t.status==='done'?'finished ':''));
   b.onclick=run(()=>boardOpen(t.id));
@@ -160,6 +163,7 @@ async function boardRefresh(drawSettings){
     items.hidden=!live.length;items.querySelector('.board-count').textContent=String(live.length);
     items.querySelector('.board-item-list').replaceChildren(...live.map(boardCard));
     boardRunsDraw(b.repeating);
+    boardDependenciesDraw();
     for(const [k] of BOARD_OPEN_COLS){
       const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=b.columns[k]||[];
       col.querySelector('.board-count').textContent=String(b.counts[k]||0);
@@ -172,7 +176,61 @@ async function boardRefresh(drawSettings){
     await boardDoneDraw(b.completed_total);
     if(drawSettings||!boardAgentsState){await boardRoster();await boardSettings()}
     if(typeof portalMay!=='function'||portalMay('agent_results_list',w))await boardResults();
+    boardInsights(w);
   }finally{boardBusy=false}
+}
+// Keep these disclosures outside the lists replaced by the board's regular refresh.
+function boardInsights(w){
+  const allowed=(w?.hub_account||w?.role==='owner')&&portalMay('board_insights',w);
+  for(const [key,parent,title] of [['workers','board-roster','Worker health'],['results','board-results','Results (30 days)']]){
+    const box=$(parent),id='board-insights-'+key,old=$(id);
+    if(!allowed){old?.remove();continue}
+    if(!box||old)continue;
+    const section=el('details',undefined,'board-result'),bar=el('div',undefined,'panel-heading'),status=el('p','','muted small-note'),rows=el('div',undefined,'rows');
+    section.id=id;
+    status.setAttribute('role','status');
+    const refresh=el('button','Refresh','sm ghost');
+    refresh.type='button';
+    refresh.setAttribute('aria-label','Refresh '+title.toLowerCase());
+    async function load(){
+      if(refresh.disabled||!section.isConnected)return;
+      refresh.disabled=true;
+      status.textContent='Loading...';
+      try{
+        const data=(await api('board_insights',{}))[key];
+        rows.replaceChildren(...data.map(key==='workers'?boardWorkerRow:boardResultRow));
+        status.textContent=key==='workers'?(data.length?'Host capacity and Docker availability':'No workers have reported yet.'):(data.length?'First pass counts tasks completed without fixes.':'No tasks completed in the last 30 days.');
+      }catch{
+        rows.replaceChildren();
+        status.textContent='Could not load this report. Try refreshing.';
+      }finally{refresh.disabled=false}
+    }
+    refresh.onclick=load;
+    section.ontoggle=()=>{if(section.open)load()};
+    bar.append(status,refresh);
+    section.append(el('summary',title),bar,rows);
+    box.lastElementChild.before(section);
+  }
+}
+function boardInsightRow(label,description,badge){
+  const row=el('div',undefined,'token-row'),info=el('div',undefined,'row-info'),title=el('div',undefined,'row-title');
+  title.append(el('strong',label));
+  if(badge)title.append(badge);
+  info.append(title,el('small',description));
+  row.append(info);
+  return row;
+}
+function boardWorkerRow(r){
+  const reasons={missing:'Docker missing',unavailable:'Engine offline',denied:'Access denied',root:'Requires non-root user',unsupported:'Unsupported engine',stale:'Report outdated'};
+  const badge=pill(r.ready?'Docker ready':reasons[r.reason]||'Docker unavailable',r.ready?'success':'warn');
+  const specs=[r.opencode_stack&&'OpenCode stack',r.busy+' active',r.containers&&r.reason!=='stale'&&r.containers.build+' builds / '+r.containers.opencode+' OpenCode / '+r.containers.gateway+' gateways',r.cpus&&r.cpus+' CPUs',r.memory_mb&&fmtBytes(r.memory_mb*1048576)+' RAM',r.load!=null&&Math.round(r.load)+'% load',r.ready&&r.profiles.join(', ')];
+  const row=boardInsightRow(r.label,specs.filter(Boolean).join(' \u00b7 '),badge);
+  row.querySelector('small').append(' \u00b7 ',timeEl(Date.now()/1000-r.age,'','Reported '));
+  return row;
+}
+function boardResultRow(r){
+  const duration=r.mean_minutes<1?'<1 min':Math.round(r.mean_minutes)+' min';
+  return boardInsightRow(r.label,r.completed+' completed \u00b7 '+r.first_pass+' on first pass \u00b7 '+duration+' average');
 }
 /* ---- one task ---- */
 function boardDialog(){
@@ -190,6 +248,8 @@ async function boardOpen(id){
   $('board-task-title').textContent=t.title;
   const meta=$('board-task-meta');meta.replaceChildren(pill(BOARD_COLS.find(c=>c[0]===t.status)?.[1]||t.status,BOARD_PILL[t.status]));
   const bits=[boardLabel(t),'added by '+t.created_by_label].filter(Boolean);
+  if(t.intent==='deploy')bits.push('Deployment requires approval');
+  if(t.intent==='profile')bits.push('Profile selection only');
   if(t.project){const p=bProjects().find(x=>x[0]===t.project);bits.push('project '+(p?p[1]:t.project))}
   meta.append(' '+bits.join(' · '));
   const body=$('board-task-body');body.replaceChildren();
@@ -202,7 +262,23 @@ async function boardOpen(id){
       li.append(pill(BOARD_COLS.find(c=>c[0]===k.status)?.[1]||k.status,BOARD_PILL[k.status]),' ',go);list.append(li)}
     body.append(el('h3','Its tasks'),list);
   }
-  if(t.depends.length)body.append(el('h3','Waits for'),el('p',t.depends.map(x=>boardTasks.get(x)?.title||x).join(', ')));
+  function related(title,ids){
+    if(!ids.length)return;
+    const list=el('ul',undefined,'board-item-tasks');
+    for(const key of ids){
+      const task=boardTasks.get(key),row=el('li');
+      if(!task){list.append(el('li','Prerequisite unavailable or outside this view','muted'));continue}
+      const link=el('button',task.title,'link-button');
+      link.type='button';
+      link.onclick=run(()=>boardOpen(key));
+      row.append(pill(BOARD_COLS.find(c=>c[0]===task.status)?.[1]||task.status,BOARD_PILL[task.status]),' ');
+      row.append(link);
+      list.append(row);
+    }
+    body.append(el('h3',title),list);
+  }
+  related('Prerequisites',t.depends||[]);
+  related('Depends on this task',[...boardTasks.values()].filter(task=>task.depends?.includes(id)).map(task=>task.id));
   if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.87.0: the tools it needs
   if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.98.0
   if(t.events?.length){
@@ -321,27 +397,36 @@ function boardToolsEdit(t,after){
     bButton('Back','sm',async()=>after()));
   if(!d.open)openDialog(d);
 }
-function boardAdd(){   // hub 1.73.0: one way in: every item goes to the leader, which breaks it into tasks before they reach the board
+function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to the leader, which breaks it into tasks before they reach the board
   let d=$('board-add-dialog');
   if(!d){d=el('dialog');d.id='board-add-dialog';d.setAttribute('aria-labelledby','board-add-title');d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});document.body.append(d)}
   const form=el('form');
   const title=bInput('','What you want done, in a line',200),detail=bArea('','More about it (optional): what it is for, what done looks like. The leader breaks it into tasks from this; a small item stays one task.',8000);
-  const proj=bSelect([['','No project'],...bProjects()],''),prio=bSelect(BOARD_PRIORITY,'2');
-  const open=[...boardTasks.values()].filter(t=>!['done','cancelled'].includes(t.status));
+  const fromHome=!!context?.available,settings=fromHome?context.settings:boardSettingsState;
+  const proj=bSelect([['',fromHome?'Choose a project':'No project'],...(fromHome?context.available:bProjects())],'');
+  proj.required=fromHome;
+  const prio=bSelect(BOARD_PRIORITY,'2');
+  const rows=fromHome?[...(context.queue.items||[]),...Object.values(context.queue.columns).flat()]:[...boardTasks.values()];
+  const open=rows.filter(t=>!['done','cancelled'].includes(t.status));
   const deps=bSelect(open.map(t=>[t.id,t.title]),[],true);deps.size=Math.min(5,Math.max(2,open.length));
   title.required=true;
-  const h=el('h2','Add to the board');h.id='board-add-title';
+  const h=el('h2',fromHome?'Continue a project':'Add to the board');h.id='board-add-title';
   form.append(h,bField('Title',title),bField('Detail',detail),bField('Project (agents save their work there)',proj));
   const pair=el('div',undefined,'field-pair');pair.append(bField('Priority',prio));form.append(pair);
-  const askFirst=!!boardSettingsState?.ask_first,[askL,askC]=bCheck('Ask on the computer before its work runs (otherwise it runs in the background)',askFirst);form.append(askL);
-  const useFirst=boardSettingsState?.use_tools!==false,[useL,useC]=bCheck('Use tools: its agents get the tools the leader names',useFirst);form.append(useL);   // hub 1.98.0
+  const askFirst=!!settings?.ask_first,[askL,askC]=bCheck('Ask on the computer before its work runs (otherwise it runs in the background)',askFirst);form.append(askL);
+  const useFirst=settings?.use_tools!==false,[useL,useC]=bCheck('Use tools: its agents get the tools the leader names',useFirst);form.append(useL);   // hub 1.98.0
+  const [deployLabel,deploy]=bCheck('Request deployment after completion',false);
+  const note=el('p','Holds new project syncs until this work ends. Each configured home agent needs approval to deploy the reviewed revision using its local steps.','muted small-note');
+  note.hidden=true;deploy.onchange=()=>{note.hidden=!deploy.checked};
+  proj.onchange=()=>{deploy.disabled=!proj.value;deploy.checked=false;note.hidden=true};proj.onchange();
+  form.append(deployLabel,note);
   if(open.length)form.append(bField('Waits for these (optional)',deps));
   const acts=el('div',undefined,'actions'),cancel=el('button','Cancel');cancel.type='button';cancel.onclick=()=>shut(d);
   const go=el('button','Add','primary');go.type='submit';acts.append(cancel,go);form.append(acts);
   form.onsubmit=run(()=>withBusy(go,async()=>{
     const t=await api('board_task_add',{title:title.value,detail:detail.value,project_id:proj.value,priority:+prio.value,
-      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{})});
-    shut(d);notice(t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');await boardRefresh();
+      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(deploy.checked?{deploy_after:true}:{}),...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{})});
+    shut(d);notice(t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');if(fromHome)await homeRefresh();else await boardRefresh();
   }));
   d.replaceChildren(form);openDialog(d);title.focus();
 }
@@ -462,7 +547,7 @@ function leaderBlock(which,name,about,ctl,s){
   c.agent=bAgentSelect(ctl.agent||'opencode','');c.computer_model=bModelInput(ctl.computer_model,'pick one, or type a name (empty: that computer chooses)');
   const fill=()=>c.computer_model.setModels(bModels(c.agent.value,c.computer.value));fill();c.agent.onchange=fill;c.computer.onchange=fill;
   const apiBox=el('div',undefined,'board-ctl'),pcBox=el('div',undefined,'board-ctl');
-  const a1=el('div',undefined,'field-pair');a1.append(bField('Address (OpenAI-compatible)',c.base_url),bField('Model',c.model));
+  const a1=el('div',undefined,'field-pair');a1.append(bField('API address (OpenAI-compatible or Anthropic)',c.base_url),bField('Model',c.model));
   const keyNote=el('p','','muted small-note');
   apiBox.append(a1,bField('API key (yours; stored sealed, never shown again)',c.key),localL,ctl.key_set?dropL:el('span'),keyNote);
   const c1=el('div',undefined,'field-pair');c1.append(bField('Agent',c.agent),bField('Model',c.computer_model.wrap));
@@ -503,7 +588,12 @@ async function boardSettings(){
   const grid=el('div',undefined,'field-pair board-settings-grid');
   f.review=bSelect(s.choices.review.map(v=>[v,BOARD_CHOICES[v]]),s.review);grid.append(bField(BOARD_WORDS.review,f.review));
   f.pick_by=bSelect((s.choices.pick_by||[]).map(v=>[v,BOARD_CHOICES[v]]),s.pick_by);grid.append(bField(BOARD_WORDS.pick_by,f.pick_by));
-  const nums=['max_fixes','checkin_minutes','min_left','parallel','mostly_online','usually_on'].filter(k=>s.ranges[k]);
+  if(s.choices.leader_order){
+    const choices={standard:'Leader first',review_fallback:'Fallback first for reviews',large_fallback:'Fallback first for large tasks',local_first:'Local provider first'};
+    f.leader_order=bSelect(s.choices.leader_order.map(k=>[k,choices[k]||k]),s.leader_order);
+    grid.append(bField('Model preference (both leaders remain eligible)',f.leader_order));
+  }
+  const nums=['max_fixes','checkin_minutes','lease_minutes','worker_attempts','min_left','parallel','mostly_online','usually_on'].filter(k=>s.ranges[k]);
   for(const k of nums){f[k]=bNum(s[k],...s.ranges[k]);grid.append(bField(BOARD_WORDS[k],f[k]))}
   const parts=[runL,askL,anyL,toolL,grid];
   if(s.multi){
@@ -517,6 +607,7 @@ async function boardSettings(){
     acts.append(bButton('Save settings','sm primary',async()=>{
       const args={running:f.running.checked,ask_first:f.ask_first.checked,any_agent:f.any_agent.checked,use_tools:f.use_tools.checked,review:f.review.value};
       if(f.pick_by.options.length)args.pick_by=f.pick_by.value;
+      if(f.leader_order)args.leader_order=f.leader_order.value;
       for(const k of nums)args[k]=+f[k].value;
       for(const [k,,b] of leaders)args[k]=b.collect();
       if(s.multi){args.add_by=f.add_by.value;args.people_need_yes=f.people_need_yes.checked}
@@ -555,6 +646,59 @@ async function boardResults(){
   if(!rows.length)list.append(el('p','No results yet.','muted small-note'));
 }
 /* ---- hub 1.89.0: repeating jobs, the Completed row, the Completed tab and a project's Board work ---- */
+// Preview direct edges only. Older completions and inaccessible projects can both be absent.
+function boardDependencies(){
+  const section=el('details',undefined,'board-runs');
+  section.id='board-dependencies';section.hidden=true;
+  section.append(el('summary'),el('div',undefined,'board-done-list'));
+  section.ontoggle=()=>{if(section.open)boardDependenciesDraw()};
+  return section;
+}
+function boardDependenciesDraw(){
+  const section=$('board-dependencies');
+  const groups=[[],[],[]],limit=12;
+  let blocked=0,uncertain=0,total=0;
+  for(const task of boardTasks.values()){
+    if(task.status!=='todo'||!task.depends?.length)continue;
+    // Mirror _ready in hubstore/board.py. Batch review does not block dependent tasks.
+    const waiting=[],unknown=[],met=[];
+    for(const key of task.depends){
+      const p=boardTasks.get(key);
+      if(!p)unknown.push(null);
+      else if(p.status==='done'||(p.status==='review'&&p.stage==='batch'))met.push(p);
+      else waiting.push(p);
+    }
+    const group=waiting.length?0:unknown.length?1:2;
+    if(group===0)blocked++;
+    if(group===1)uncertain++;
+    total++;
+    if(section.open&&groups[group].length<limit)groups[group].push({task,group,edges:[...waiting,...unknown,...met]});
+  }
+  section.hidden=!total;
+  section.firstElementChild.textContent=['Dependencies',blocked&&blocked+' blocked',uncertain&&uncertain+' unknown',
+    total>limit&&'showing '+limit+' of '+total].filter(Boolean).join(' \u00b7 ');
+  const grid=section.lastElementChild;
+  grid.replaceChildren();
+  if(!section.open)return;
+  function link(task,label,tone){
+    const b=el('button',undefined,'board-card');b.type='button';
+    b.append(pill(label,tone),el('strong',task.title,'board-title'));
+    b.onclick=run(()=>boardOpen(task.id));
+    return b;
+  }
+  for(const {task,group,edges} of groups.flat().slice(0,limit)){
+    const col=el('div',undefined,'board-run-job board-list');
+    col.append(link(task,['Blocked','Status unknown','Prerequisites met'][group],['warn','neutral','success'][group]),
+      el('small','Requires','muted'));
+    for(const p of edges.slice(0,3)){
+      if(!p){col.append(el('p','Unavailable or outside this view','muted small-note'));continue}
+      const batch=p.status==='review'&&p.stage==='batch';
+      col.append(link(p,batch?'Awaiting batch review':BOARD_COLS.find(c=>c[0]===p.status)?.[1]||p.status,batch?'success':BOARD_PILL[p.status]));
+    }
+    if(edges.length>3)col.append(bButton('View all '+edges.length,'sm ghost',()=>boardOpen(task.id)));
+    grid.append(col);
+  }
+}
 function boardRunsSection(){
   const d=document.createElement('details');d.className='board-runs';d.id='board-runs';d.hidden=true;
   const s=el('summary',undefined,'board-col-head');s.append(el('span','Repeating jobs'),el('span','','board-count'));

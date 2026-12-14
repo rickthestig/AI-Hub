@@ -48,11 +48,13 @@ def backup_now():
      live=tuple(src.execute('SELECT (SELECT count(*) FROM projects),(SELECT count(*) FROM checkpoints)').fetchone())
      src.backup(dst); dst.execute('PRAGMA journal_mode=DELETE'); dst.commit()  # one self-contained file, no -wal beside it
     finally: dst.close(); src.close()
-   _backup_check(tmp,live)
    name=time.strftime('hub-%Y%m%d-%H%M%S.sqlite3',time.gmtime(now))
    try:
     with connect() as c: key=backup_encrypt_wanted(c)
    except AtRestLocked: key=None   # the data key does not open (another web token): keep this backup plain rather than none
+   from hubstore.backup_full import stamp_backup   # here, not at the top: backup_full imports this module
+   label=stamp_backup(tmp,key,now)   # 1.104.0: the label (version, counts, encryption) inside the copy, before it is checked and sealed
+   _backup_check(tmp,live)
    if key:   # 1.102.0: encrypted with the recovery key as soon as it passed its check; the plain copy never reaches its name
     sealed=BACKUP_DIR/('.partial-'+secrets.token_hex(4)+SUFFIX)
     try: encrypt_file(tmp,sealed,key); os.replace(sealed,BACKUP_DIR/(name+SUFFIX)); name+=SUFFIX
@@ -62,6 +64,8 @@ def backup_now():
   finally:
    if tmp.exists(): tmp.unlink()
   for old in backups_list()[BACKUP_KEEP:]: (BACKUP_DIR/old['name']).unlink()
+  from hubstore.backup_full import record_backup
+  record_backup(name,label)
  except (OSError,sqlite3.Error,ValueError) as e: error=(str(e) or type(e).__name__)[:300]
  with connect() as c:
   _meta_set(c,'backup_attempt',now); _meta_set(c,'backup_error',error)

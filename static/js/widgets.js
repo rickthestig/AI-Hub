@@ -25,7 +25,7 @@ const ALL_BUILT_IN={projects:['right-now','approvals','agents-now'],status:['che
 const BUILT_IN=ME?{me:ALL_BUILT_IN.me}:{projects:ALL_BUILT_IN.projects,status:ALL_BUILT_IN.status};
 const BUILT_IN_NAMES={'right-now':'Right now',approvals:'Approvals','agents-now':'Agents now',checks:'Checks','me-usage':'Their usage','me-approvals':'Waiting for their yes'};
 const STATIC_BOX=ME?{'me-usage':'me-usage-panel','me-approvals':'me-approvals-panel'}:{};   // panels written in the page itself
-const NAMES={projects:'Projects',status:'Status',me:'Your page'};
+const NAMES={projects:'Home',status:'Status',me:'Your page'};
 const REFRESH=[[0,'Never'],[30,'Every 30 seconds'],[60,'Every minute'],[300,'Every 5 minutes'],[900,'Every 15 minutes'],[3600,'Every hour']];
 const DISPLAY_NAMES={number:'A number',list:'A list',bars:'Bars per day',table:'A table',text:'Text',chart:'A chart'};
 const CHART_NAMES={bars:'Bars',line:'A line over days',donut:'A donut'};
@@ -54,7 +54,7 @@ function safeUrl(u){try{const p=new URL(u);return p.protocol==='https:'&&p.hostn
 
 /* ---- the section on each page ---- */
 function anchorFor(page){
-  if(page==='projects'){const r=$('search-results');return r?['after',r]:null}
+  if(page==='projects'){const r=$('home-overview')||$('search-results');return r?['after',r]:null}
   if(page==='status'){const g=$('status-grid');return g?['after',g]:null}
   if(page==='me'){const a=$('me-allow-panel')||$('me-notice');return a?['after',a]:null}
   return null;

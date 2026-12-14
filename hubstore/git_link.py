@@ -61,8 +61,7 @@ GL_DEFAULTS=dict(owner='commit',people='propose',rules=[],ci_gate=False,no_ci='a
 GL_CHOICES=dict(owner=('commit','propose','block'),people=GL_ACTIONS,no_ci=('allow','hold'),merge_method=('merge','squash','rebase'),
  on_conflict=('pause','hub','git'),push=('each_save','offer'),push_by=('version','revision'),stage_merge=('fast_forward','request'))
 GL_RULES_MAX=50; GL_EXCLUDE_MAX=50; GL_TEXT_MAX=200; GL_POLL=(30,3600); GL_GRACE=(0,1440); GL_QUIET=(0,1440)
-GL_PRIVATE_PARTS={'.git','.aihub','.ssh','node_modules','web-token','key.txt','client-config.json','credentials.json','config.json','backups','id_rsa','id_ed25519'}
-GL_PRIVATE_ENDS=('.zip','.key','.pem','.p12','.pfx','.db','.sqlite','.sqlite3','.db-wal','.db-shm')
+from hubstore.git_paths import private_path as _private_name
 SQUASH_OVER=20          # more hub revisions than this behind: one commit for all of them
 PUSH_PER_TICK=10        # commits one link makes per tick (the rest follow at the next)
 BACKOFF=(30,60,300,900,1800,3600)   # seconds after each failure in a row
@@ -201,8 +200,7 @@ def _gl_private(path):
  """Never crosses either way: what the hub refuses to store, the AI Hub client's own files, archives, keys and databases."""
  try: clean_path(path)
  except ValueError: return True
- parts=path.lower().split('/')
- return bool(GL_PRIVATE_PARTS&set(parts)) or parts[-1].endswith(GL_PRIVATE_ENDS) or any(p.startswith('.env') for p in parts)
+ return _private_name(path)
 def _gl_excluded(path,patterns):
  return any(fnmatch.fnmatchcase(path,p) or (p.endswith('/') and path.startswith(p)) or fnmatch.fnmatchcase(path.rsplit('/',1)[-1],p) for p in patterns)
 def _gl_scope(path,s): return not _gl_private(path) and not _gl_excluded(path,s['exclude'])

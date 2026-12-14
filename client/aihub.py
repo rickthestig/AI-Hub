@@ -66,7 +66,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.40.1'
+CLIENT='aihub-1.54.0'
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
 def detected_agents():
  """Agents found on this computer and how each opens here, as "codex:desktop" or "opencode:terminal", so the hub can show which model is where
@@ -608,6 +608,8 @@ def project_rule(*args,**kwargs): return client_part('projects').project_rule(HE
 def root_at(*args,**kwargs): return client_part('projects').root_at(HERE,*args,**kwargs)
 def safe_name(*args,**kwargs): return client_part('projects').safe_name(HERE,*args,**kwargs)
 def local_path(*args,**kwargs): return client_part('projects').local_path(HERE,*args,**kwargs)
+def plan_changes(*args,**kwargs): return client_part('projects').plan_changes(HERE,*args,**kwargs)
+def preview(*args,**kwargs): return client_part('projects').preview(HERE,*args,**kwargs)
 def scan(*args,**kwargs): return client_part('projects').scan(HERE,*args,**kwargs)
 def write_checkpoint_body(*args,**kwargs): return client_part('projects').write_checkpoint_body(HERE,*args,**kwargs)
 def already_applied(*args,**kwargs): return client_part('projects').already_applied(HERE,*args,**kwargs)
@@ -637,6 +639,8 @@ def agent_of(*args,**kwargs): return client_part('agents').agent_of(HERE,*args,*
 def status_hook(*args,**kwargs): return client_part('agents').status_hook(HERE,*args,**kwargs)
 def remember_conversation(*args,**kwargs): return client_part('agents').remember_conversation(HERE,*args,**kwargs)
 def hook(*args,**kwargs): return client_part('agents').hook(HERE,*args,**kwargs)
+def bridge_task_id(*args,**kwargs): return client_part('agents').bridge_task_id(HERE,*args,**kwargs)
+def tag_task_save(*args,**kwargs): return client_part('agents').tag_task_save(HERE,*args,**kwargs)
 def mcp_bridge(*args,**kwargs): return client_part('agents').mcp_bridge(HERE,*args,**kwargs)
 def install(*args,**kwargs): return client_part('agents').install(HERE,*args,**kwargs)
 # aihubclient/token_usage.py
@@ -696,6 +700,12 @@ def secret_env(project,use='',agent=''): return client_part('secrets_local').env
 def secret_scrub(text,values): return client_part('secrets_local').scrub(text,values)
 def secrets_guard(root,paths): return client_part('secrets_local').guard(HERE,root,paths)
 def secrets_in(text): return client_part('secrets_local').guard_text(HERE,text)
+def backups_auto():
+ """Receiver (aihub-1.54.0): when this computer chose `aihub.py backups auto`, fetch new off-disk copies and re-check kept ones
+ (aihubclient/backups.py). A fault is logged, never fatal."""
+ try:
+  for line in client_part('backups').auto_tick(HERE): log('AI Hub backups: '+line)
+ except Exception as e: log('AI Hub backups: '+str(e)[:300])
 def report_secrets(force=False):
  try: return client_part('secrets_local').report(HERE,force)
  except Exception as e: log('Secrets: '+repr(e)[:200])
@@ -732,7 +742,7 @@ def build_parser():
  up.add_argument('--keep-mine',action='store_true',help='where a file was changed here and on the hub on the same lines, keep this computer\'s version')
  up.add_argument('--take-hub',action='store_true',help='where a file was changed here and on the hub on the same lines, install the hub\'s (yours stays in .client-versions/)')
  init=sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create',action='store_true')
- sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agy','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink'); sub.add_parser('rotate-key',help="replace this computer's hub key with a new one (the old one stops soon after)")
+ sub.add_parser('mcp'); ip=sub.add_parser('install'); ip.add_argument('client',choices=['codex','claude','opencode','agy','agent']); ip.add_argument('--handoff-mode',choices=['notify','auto'],default='notify'); sub.add_parser('list'); sub.add_parser('pull'); sub.add_parser('retry').add_argument('--wait',action='store_true',help='retry transient connection failures until the checkpoint is sent'); sub.add_parser('status'); sub.add_parser('whoami'); sub.add_parser('unlink'); sub.add_parser('rotate-key',help="replace this computer's hub key with a new one (the old one stops soon after)")
  ap=sub.add_parser('agent'); ap.add_argument('--once',action='store_true'); ap.add_argument('--interval',type=int,default=30)
  ap.add_argument('--background',action='store_true')
  rp=sub.add_parser('receive'); rp.add_argument('--id',required=True); rp.add_argument('--ask',action='store_true'); rp.add_argument('--headless',action='store_true')
@@ -740,12 +750,21 @@ def build_parser():
  ck=sub.add_parser('checks',help='in a project folder: the checks this computer runs before a revision goes live: list, add NAME "COMMAND", remove NAME')
  ck.add_argument('action',choices=['list','add','remove']); ck.add_argument('name',nargs='?',default=''); ck.add_argument('commands',nargs='*',metavar='COMMAND')
  hl=sub.add_parser('headless',help='in a project folder: handoffs for this project run unattended on this computer (no question; the agent does the task, saves and reports)'); hl.add_argument('state',choices=['on','off'])
- pushp=sub.add_parser('push'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed'); pushp.add_argument('--no-merge',action='store_true',help='fail when the hub has newer work instead of merging it in')
+ host=sub.add_parser('docker-host',help='Check or prepare this receiver for Docker board work')
+ host.add_argument('--setup',action='store_true',help='pull approved build images and enable reporting without granting automatic execution')
+ host.add_argument('--disable',action='store_true',help='stop advertising Docker placement on this receiver')
+ sub.add_parser('doctor',help='check connectivity, authentication, client version and project access').add_argument('--docker',action='store_true',help='check the local Docker development runtime')
+ preview=sub.add_parser('preview',help='show local changes since the last sync without uploading')
+ preview.add_argument('--only',nargs='+',action='extend',metavar='FILE',help='use push --only selection rules')
+ pushp=sub.add_parser('push')
+ pushp.add_argument('--agent',help='agent label for this save, overriding session detection')
+ pushp.add_argument('--offline',action='store_true',help='queue a local snapshot for retry without contacting the hub')
+ pushp.add_argument('--only',nargs='+',action='extend',metavar='FILE',help='push only these existing project-relative files, without deletions or automatic merging'); pushp.add_argument('--summary',required=True); pushp.add_argument('--prompt',default=''); pushp.add_argument('--next-steps',default=''); pushp.add_argument('--allow-empty',action='store_true',help='save a checkpoint even if no files changed'); pushp.add_argument('--no-merge',action='store_true',help='fail when the hub has newer work instead of merging it in')
  sub.add_parser('sync',help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
  np=sub.add_parser('notice'); np.add_argument('--text',required=True)
  tk=sub.add_parser('task',help='prompt handoffs: send a task to another computer or a connector and get its answer back (aihub.py task -h)'); tk.add_argument('rest',nargs=argparse.REMAINDER)
  sk=sub.add_parser('skills',help='hub skills on this computer: sync the ones it follows, list, follow, unfollow (aihub.py skills -h)'); sk.add_argument('rest',nargs=argparse.REMAINDER)
- bk=sub.add_parser('backups',help="off-disk copies of the hub: fetch the encrypted copies the hub keeps for this computer (aihub.py backups -h)"); bk.add_argument('rest',nargs=argparse.REMAINDER)
+ bk=sub.add_parser('backups',help="off-disk copies of the hub: fetch the encrypted copies the hub keeps for this computer, by hand or by itself (aihub.py backups -h)"); bk.add_argument('rest',nargs=argparse.REMAINDER)
  us=sub.add_parser('usage',help='token usage: backfill past Claude Code and Codex transcripts to the hub (aihub.py usage -h)'); us.add_argument('rest',nargs=argparse.REMAINDER)
  for verb,text in (('lock','claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),('unlock','release your locks (aihub.py unlock -h)'),
                    ('locks','who holds which locks in a project (aihub.py locks -h)'),('scratchpad','read or post to a project\'s scratchpad: intents, notes, questions, done, and the collision check (aihub.py scratchpad -h)'),
@@ -764,6 +783,57 @@ def split_verb(argv):
   if a.startswith('--config='): i+=1; continue
   return (argv[:i+1],argv[i+1:]) if a in OWN_OPTIONS else (argv,None)
  return argv,None
+def push_agent(explicit=None):
+ label=explicit or os.environ.get('AIHUB_AGENT')
+ if label:
+  if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}',label):
+   raise RuntimeError('Use a short agent label with letters, numbers, spaces, dots, +, _ or -.')
+  return label.strip()
+ signals={'Codex':('CODEX_THREAD_ID','CODEX_SESSION_ID'),'Claude Code':('CLAUDECODE','CLAUDE_CODE_SESSION_ID'),
+          'OpenCode':('OPENCODE','OPENCODE_SESSION_ID')}
+ active=[name for name,keys in signals.items() if any(os.environ.get(k) for k in keys)]
+ return active[0] if len(active)==1 else 'CLI'
+
+def doctor():
+ """Read-only checks. Do not echo server bodies, credentials or configuration."""
+ print('Installed client:',CLIENT)
+ try:
+  cfg=load(CONFIG)
+  url=urllib.parse.urlsplit(cfg['url'])
+  port=url.port or (443 if url.scheme=='https' else 80)
+  if not url.hostname or url.scheme not in ('http','https') or not cfg.get('token'): raise ValueError()
+ except (OSError,KeyError,TypeError,ValueError,RuntimeError):
+  raise RuntimeError('Missing or invalid client configuration. Run setup.') from None
+ try:
+  socket.getaddrinfo(url.hostname,port,type=socket.SOCK_STREAM)
+ except OSError:
+  raise RuntimeError('DNS lookup failed. Check the hub address and network access.') from None
+ print('DNS OK')
+ try:
+  with socket.create_connection((url.hostname,port),timeout=8): pass
+ except OSError:
+  raise RuntimeError('Connection failed. Check the hub port and network access.') from None
+ print('TCP connection OK')
+ def check(op,**args):
+  try: return api(op,_retries=False,_timeout=10,**args)
+  except (RuntimeError,ValueError) as error:
+   cause=error.__cause__
+   if isinstance(cause,urllib.error.HTTPError):
+    if cause.code==401: raise RuntimeError('Authentication failed. Check device enrollment.') from None
+    if cause.code==403: raise RuntimeError('Access denied for '+op+'. Check device permissions.') from None
+    raise RuntimeError(f'{op} failed with HTTP {cause.code}.') from None
+   if 'CERTIFICATE_VERIFY_FAILED' in str(error): raise RuntimeError('TLS certificate verification failed.') from None
+   raise RuntimeError('No valid hub response for '+op+'. Check the URL and gateway.') from None
+ latest=check('client_latest')['client']
+ print('Authenticated. Hub offers:',latest)
+ try: root=root_at()
+ except RuntimeError:
+  print('Project check skipped outside an enrolled folder.')
+  return
+ state=load(root/'.aihub'/'state.json')
+ project=check('get_project',project_id=state['project'],history=False)
+ print('Project read access OK. Local revision:',state['revision'],'Server revision:',project['revision'])
+
 def main():
  global CONFIG,AGENT_CONFIG
  argv,rest=split_verb(sys.argv[1:]); args=build_parser().parse_args(argv)
@@ -771,6 +841,40 @@ def main():
  if args.config:
   CONFIG=args.config.expanduser().resolve(); AGENT_CONFIG=CONFIG.with_name('agent.json')
   os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
+ if args.cmd=='push' and args.offline:
+  push(root_at(),args.summary,args.prompt,args.next_steps,model=push_agent(args.agent),only=args.only,offline=True)
+  return
+ if args.cmd=='docker-host':
+  if args.setup and args.disable: raise RuntimeError('Choose setup or disable')
+  dev=client_part('development')
+  if not args.disable:
+   cli,version=dev.check()
+   print('Local engine:',version)
+   if not args.setup:
+    print('Run docker-host --setup to pull the supported build images and enable capability reports.')
+    return
+  conf=agent_config()
+  opts=dict(client_part('tasks').options(HERE))
+  if args.setup:
+   if opts.get('mode')=='off': raise RuntimeError('Task pickup is disabled. Select a receiver with tasks.mode ask or auto.')
+   for image in dev.IMAGES.values():
+    print('Pulling',image)
+    dev.docker(cli,'pull',image,timeout=900)
+   if 'mode' not in opts: opts.update(mode='ask',board='ask')
+  opts['report_capabilities']=args.setup
+  conf['tasks']=opts
+  save(AGENT_CONFIG,conf)
+  print('Docker reporting enabled.' if args.setup else 'Docker reporting disabled.')
+  print('Start the enrolled receiver with aihub.py agent if it is not running. Check Infrastructure after the next report.')
+  return
+ if args.cmd=='doctor':
+  if args.docker:
+   cli,version=client_part('development').check()
+   print('Docker ready:',version)
+  else: doctor()
+  return
+ if args.cmd=='preview':
+  print(json.dumps(preview(root_at(),args.only),indent=2)); return
  if args.cmd=='mcp': mcp_bridge(); return
  if args.cmd=='install': install_agent(args.handoff_mode) if args.client=='agent' else install(args.client); return
  if args.cmd=='notice': receiver_message(args.text); return
@@ -810,7 +914,7 @@ def main():
    cmd=[sys.executable,str(Path(__file__).resolve()),'--config',str(CONFIG),'update','--kit-only']
    if args.kit_project: cmd+=['--kit-project',args.kit_project]
    if args.force_kit: cmd.append('--force-kit')
-   subprocess.run(cmd); return
+   subprocess.run(cmd,check=True); return
   if not args.no_kit: update_kit(args.check,force=args.force_kit,kit_project=args.kit_project)
   return
  if args.cmd=='computers':
@@ -854,9 +958,18 @@ def main():
  if args.cmd=='headless': headless_set(root,args.state=='on')
  if args.cmd=='checks': checks_set(root,args.action,args.name,args.commands)
  if args.cmd=='unlink': unlink(root)
- if args.cmd=='push': (push if args.no_merge else push_merging)(root,args.summary,args.prompt,args.next_steps,allow_empty=args.allow_empty)
+ if args.cmd=='push' and args.only:
+  push(root,args.summary,args.prompt,args.next_steps,model=push_agent(args.agent),allow_empty=args.allow_empty,only=args.only)
+ elif args.cmd=='push': (push if args.no_merge else push_merging)(root,args.summary,args.prompt,args.next_steps,model=push_agent(args.agent),allow_empty=args.allow_empty)
  if args.cmd=='retry':
-  with Lock(root): finish_pending(root,load(root/'.aihub'/'state.json'))
+  while True:
+   try:
+    with Lock(root): finish_pending(root,load(root/'.aihub'/'state.json'))
+    break
+   except RuntimeError as error:
+    if not args.wait or not isinstance(error.__cause__,TransientError): raise
+    log('Connection interrupted. Retrying in 30 seconds. Ctrl+C keeps the checkpoint.')
+    time.sleep(30)
  if args.cmd=='status':
   state=load(root/'.aihub'/'state.json'); manifest=scan(root,project_rule(root,offline=True))
   changed=sorted(p for p,h in manifest.items() if state['manifest'].get(p)!=h)

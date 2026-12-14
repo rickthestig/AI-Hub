@@ -9,6 +9,13 @@ class PortalSyntaxTests(unittest.TestCase):
   root=ROOT
   r=subprocess.run(['node',str(root/'portal_tests'/'syntax_test.js'),str(root/'static'/'js'/'highlight.js')],capture_output=True,text=True,timeout=120)
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+ def test_markdown_preview_parser(self):
+  """Markdown previews (hub 1.103.0): blocks, inline, where links may go, and speed on hostile input (portal_tests/markdown_test.js)."""
+  import subprocess
+  test=ROOT/'portal_tests'/'markdown_test.js'
+  if not test.exists(): self.skipTest('portal_tests/markdown_test.js is not in this copy')
+  r=subprocess.run(['node',str(test),str(ROOT/'static'/'js'/'markdown.js')],capture_output=True,text=True,timeout=120)
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 class PortalLayoutTests(unittest.TestCase):
  """Every portal view in headless Chromium (portal_tests/layout_check.py). Skipped where Playwright or a Chromium is missing, or with AIHUB_SKIP_LAYOUT=1."""
  def test_portal_views_have_no_layout_problems(self):

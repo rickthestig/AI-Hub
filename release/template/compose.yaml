@@ -34,7 +34,7 @@ services:
     volumes:
       - data:/data
       - secrets:/secrets:ro
-      # - /mnt/other-disk/ai-hub-copies:/offsite   # a second disk for off-disk copies; then set AI_BACKUP_COPY_DIRS=/offsite
+      # - /mnt/other-disk/ai-hub-copies:/offsite   # a second disk or mounted share for off-disk copies; then set AI_BACKUP_COPY_DIRS=/offsite (docs/full-backups.md)
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

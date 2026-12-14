@@ -25,6 +25,17 @@ class TaskRoutingTests(unittest.TestCase):
   self.addCleanup(lambda: store.routing_set(options={k:d for k,(d,_) in task_routing.OPTIONS.items()},rules=[]))
   clear_usage(); self.addCleanup(clear_usage)   # 1.81.0: on a hub for one person a report counts on every computer, so none may be left over
  def send(self,prompt='a job',needs='',agent='',sender=None): return store.prompt_handoff_create(sender or self.a,prompt,f'auto:{self.t}'+(','+needs if needs else ''),agent)
+ def test_performance_breaks_ties_only_when_enabled(self):
+  _listen(self.b,self.c)
+  for _ in range(3):
+   job=self.send()
+   store.prompt_handoff_reply(self.b,job['id'],'failed',failed=True)
+  store.routing_set(options={'prefer_success':True})
+  job=self.send()
+  self.assertEqual(job['route']['routed_to'],self.b)  # explicit priority still wins
+  store.prompt_handoff_reply(self.b,job['id'],'failed',failed=True)
+  store.routing_receiver_set(self.c,tags=[self.t],priority=10)
+  self.assertEqual(self.send()['route']['routed_to'],self.c)
  def test_a_routed_task_goes_to_a_listening_key_that_has_the_tag_and_comes_back(self):
   _listen(self.b,self.c); since=time.time()-1
   h=self.send('What is 2+2?')

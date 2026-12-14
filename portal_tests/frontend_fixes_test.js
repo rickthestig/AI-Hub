@@ -35,20 +35,52 @@ async function testBase() {
   let err = '';
   try { await vm.runInContext("api('list_projects')", ctx); } catch (e) { err = e.message; }
   same(err, 'Request failed (502)', 'base.js handles non-JSON 502 error');
+  ctx.AbortSignal = AbortSignal;
+  let calls=0;
+  fetchImpl = async (_,opts) => {
+    calls++;
+    ok(opts.signal instanceof AbortSignal,'identity reads have a deadline');
+    if(calls===1) throw Error('interrupted');
+    return {ok:true,status:200,json:async()=>({role:'owner'})};
+  };
+  same(await vm.runInContext('portalWho()',ctx),null,'failed identity read');
+  same(await vm.runInContext('Promise.all([portalWho(),portalWho()])',ctx),
+       [{role:'owner'},{role:'owner'}],'identity recovers without reload');
+  same(calls,2,'concurrent identity reads share the retry');
   // 2. Non-JSON 200 error produces clean message
   fetchImpl = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } });
   err = '';
   try { await vm.runInContext("api('list_projects')", ctx); } catch (e) { err = e.message; }
   same(err, 'The hub sent an unreadable response.', 'base.js handles non-JSON 200 response');
-  // 3. stepUp allows same-origin URL and rejects cross-origin / javascript: URLs
+  // 3. step-up must leave the draft and original tab intact.
+  const original=ctx.location.href;
+  let modal,checkPopup,opened='';
+  const item=(tag,text)=>({tag,text,children:[],append(...xs){this.children.push(...xs)},focus(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false;this.onclose()},remove(){}});
+  const popup={closed:false,location:{replace(url){opened=url}},close(){this.closed=true}};
+  ctx.document.body={append(node){modal=node}};
+  ctx.window={open:()=>popup};
+  ctx.setInterval=fn=>{checkPopup=fn;return 1};
+  ctx.clearInterval=()=>{};
+  vm.runInContext(fs.readFileSync(path.join(staticDir,'js','reauth.js'),'utf8'),ctx);
+  const dialogTest=vm.createContext({el:item,$:()=>null,document:ctx.document,window:ctx.window,location:ctx.location,URL,encodeURIComponent,setInterval:ctx.setInterval,clearInterval:ctx.clearInterval,notice:()=>{}});
+  vm.runInContext(fs.readFileSync(path.join(staticDir,'js','reauth.js'),'utf8')+';stepUp()',dialogTest);
+  ok(modal.open,'reauth opens a modal');
+  modal.children[2].children[1].onclick();
+  ok(opened.startsWith('https://hub.example/ai/oauth/portal?stepup=1'),'sign-in opens on the Hub');
+  same(ctx.location.href,original,'parent stays in place');
+  Object.assign(popup.location,{origin:ctx.location.origin,pathname:ctx.location.pathname});
+  checkPopup();
+  ok(!modal.open&&popup.closed,'return closes the foreground window');
+  // Allow only same-origin provider redirects.
   assigned = '';
-  vm.runInContext("stepUp('https://hub.example/ai/oauth/sso-start?p=okta&stepup=1')", ctx);
+  vm.runInContext(fs.readFileSync(path.join(staticDir,'js','reauth.js'),'utf8'),ctx);
+  assigned=vm.runInContext("stepUpTarget('https://hub.example/ai/oauth/sso-start?p=okta&stepup=1')", ctx);
   same(assigned, '/ai/oauth/sso-start?p=okta&stepup=1&next=%2Fai%2F%23settings%2Fsecurity', 'base.js stepUp accepts same-origin SSO URL');
   assigned = '';
-  vm.runInContext("stepUp('https://evil.example/phish')", ctx);
+  assigned=vm.runInContext("stepUpTarget('https://evil.example/phish')", ctx);
   same(assigned, 'oauth/portal?stepup=1&next=%2Fai%2F%23settings%2Fsecurity', 'base.js stepUp blocks cross-origin URL');
   assigned = '';
-  vm.runInContext("stepUp('javascript:alert(1)')", ctx);
+  assigned=vm.runInContext("stepUpTarget('javascript:alert(1)')", ctx);
   same(assigned, 'oauth/portal?stepup=1&next=%2Fai%2F%23settings%2Fsecurity', 'base.js stepUp blocks javascript: URL');
   // 4. portalMay checks hub_account_only for co-owner and ops allowlist for narrower admins
   ok(vm.runInContext("portalMay('hub_mode_set', {hub_account:true, role:'owner', ops:null})", ctx) === true, 'hub account may call hub_mode_set');

@@ -39,7 +39,7 @@ CHECKINS=frozenset({'device_register','agent_status_report','usage_report','task
  'usage_tokens_report','report_usage'})
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',
- 'skill_follow','skill_unfollow','skill_used','offsite_received','key_rotate_own'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
+ 'skill_follow','skill_unfollow','skill_used','offsite_received','offsite_held','key_rotate_own'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
 READS=frozenset((set(READ_OPS)-_ACTS-CHECKINS)|(set(UNAUDITED)-{'hub_mode_set'})|{'handoffs_waiting','handoffs_sent','handoff_result','skill_get',
  'skill_read_file','skill_search','prompt_handoff_get','prompt_handoffs_sent','audit_trail_list','audit_trail_settings','audit_trail_verify','audit_trail_problems','memory_stale'})
 SIGN_IN=frozenset({'sign_in','sign_in_denied','portal_sign_out','app_register','app_connected','computer_key_asked','computer_key_issued','key_check','break_glass','chat_signature','admin_api_key','tracker_signature'})   # break_glass: hub 1.45.0; chat_signature: 1.59.0; admin_api_key: 1.65.0; tracker_signature: 1.66.0

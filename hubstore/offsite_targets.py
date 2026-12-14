@@ -12,7 +12,7 @@ New table only, so a rollback is safe.
 import json, os, re, secrets, shutil, threading
 from pathlib import Path
 from hubstore.db import connect
-from hubstore.lookups import _label, _restricted
+from hubstore.lookups import _key_person, _label, _multi_user, _restricted
 from hubstore.offsite_bucket import Bucket, check_endpoint, check_prefix
 from hubstore.offsite_crypt import SUFFIX
 from hubstore.settings import COPY_DIRS, DATA
@@ -73,6 +73,7 @@ def check_target(raw,old):
   with connect() as c:
    if not c.execute('SELECT 1 FROM tokens WHERE id=?',(t['device'],)).fetchone() or t['device'].startswith('oc_'): raise ValueError('Pick one of your computers (a device key)')
    if _restricted(c,t['device']): raise ValueError('That key is limited to some projects, so it may not hold copies of the whole hub')
+   if _multi_user(c) and _key_person(c,t['device']): raise ValueError("On a hub for more than one person, copies of the whole hub go only to the owner's own computers")
  return t
 def same_place(a,b):
  keys={'folder':('path',),'bucket':('endpoint','bucket','prefix'),'computer':('device',)}[a['kind']]

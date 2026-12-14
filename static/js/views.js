@@ -1,6 +1,7 @@
 /* Views and shared display pieces: view switching, relative times, status pills, stagger and reveal-on-scroll. */
 /* ---- Views ---- */
 const HEAD={  // [eyebrow, title, subtitle]: a plain view name only; empty parts are hidden
+  home:['','Home',''],
   projects:['','Projects',''],
   connections:['','Connect devices',''],
   board:['','Agent board',''],   // static/js/board.js (hub 1.62.0: its own view)
@@ -9,7 +10,7 @@ const HEAD={  // [eyebrow, title, subtitle]: a plain view name only; empty parts
   status:['','Hub status',''],
   settings:['','Settings','']   // static/js/settings-page.js
 };
-let currentView='projects';
+let currentView='home';
 function moveNavIndicator(){
   const side=$('sidebar');document.documentElement.style.setProperty('--topbar',(getComputedStyle(side).position==='sticky'?side.offsetHeight:0)+'px');
   const list=document.querySelector('.nav-list'),ind=list.querySelector('.nav-indicator'),b=list.querySelector('.nav.active');
@@ -22,11 +23,14 @@ function moveNavIndicator(){
 }
 function view(name){
   const prev=currentView;currentView=name;
-  for(const v of ['projects','detail','connections','board','skills','memories','status','settings']){const n=$(v+'-view');if(n)n.hidden=v!==name}
+  for(const v of ['home','projects','detail','connections','board','skills','memories','status','settings']){const n=$(v+'-view');if(n)n.hidden=v!==name}
+  $('home-tab')?.classList.toggle('active',name==='home');
+  if(name==='home'&&typeof homeRefresh==='function')homeRefresh();
   $('projects-tab').classList.toggle('active',name==='projects'||name==='detail');
   for(const v of ['connections','board','skills','memories','status'])$(v+'-tab').classList.toggle('active',name===v);
-  for(const id of ['projects-tab','connections-tab','board-tab','skills-tab','memories-tab','status-tab']){const b=$(id);if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+  for(const id of ['home-tab','projects-tab','connections-tab','board-tab','skills-tab','memories-tab','status-tab']){const b=$(id);if(!b)continue;if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
   for(const id of ['settings-toggle','settings-tab']){const b=$(id);if(!b)continue;b.classList.toggle('active',name==='settings'&&id==='settings-tab');if(name==='settings')b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}   // the Settings page: the sidebar's menu, or the phone's nav
+  if($('home-task'))$('home-task').hidden=name!=='home'||!$('home-task').onclick||!portalMay('board_task_add');
   $('new-project').hidden=['connections','board','skills','memories','status','settings'].includes(name);
   document.body.dataset.view=name;
   const h=HEAD[name];

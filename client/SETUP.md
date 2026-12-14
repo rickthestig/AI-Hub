@@ -4,6 +4,18 @@ You have `aihub.py`, this guide and `KEY.txt`. Connect this computer to the user
 
 Portal: http://localhost:8080/ai/
 
+## Check the connection and preview changes
+
+Run `python aihub.py doctor` to check DNS, TCP connectivity, authentication and the client version offered by the hub. Inside an enrolled folder it also checks project read access and compares revisions.
+
+Run `python aihub.py preview` before pushing. It lists added, modified and deleted paths against the last local checkpoint and totals the sizes of added and modified files. A later merge can change the result. If pending is true, resolve the previous checkpoint first. Use `preview --only FILE ...` to check a selection with the same rules as `push --only`.
+
+### Agent attribution and offline recovery
+
+CLI pushes detect Codex, Claude Code and OpenCode sessions. If the signals conflict or none are present, the label is CLI. Set AIHUB_AGENT or pass `--agent Codex` to choose a label. The flag takes priority. History displays the authentication key separately.
+
+When disconnected, run `python aihub.py push --offline --summary "Describe the change"`. The client applies its standard size limits and keeps one snapshot of the changed files in .aihub. You can combine this with `--only`. Run `python aihub.py retry --wait` to send it. Keep that command running for automatic retries on connection failures. Ctrl+C leaves the checkpoint queued. Later edits stay in your working folder. A conflict preserves the snapshot at the printed path for review before another push.
+
 ## 1. Set up this computer
 
 Keep the client and key in a permanent tools folder **outside any project you upload**. Never print, commit or upload `KEY.txt`, the credential-bearing ZIP or `~/.config/ai-hub/config.json`.
@@ -185,6 +197,7 @@ Native Windows receiver installation/popup verification remains necessary on the
 - **Two computers changed the project.** `python aihub.py push --summary "..."` now merges the hub's newer work into your folder first when the edits do not overlap, then saves. `python aihub.py sync` does only the merge. If both sides changed the same lines, nothing is touched and the files are listed: settle them by hand, then push. `--no-merge` restores the old refusal.
 - **Unattended handoffs.** In a project folder on the receiving computer: `python aihub.py headless on` (undo with `off`). Handoffs for that project then run without a question: the agent does the task, the result is pushed, and the sender sees `running` / `done` / `failed` in `python modelswitch.py sent`. The receiver (`aihub.py agent`) must be running, and the agent's command-line program must be installed there. An unattended agent edits files without asking: mark only projects where that is acceptable.
 - **Overflow (set on the server only).** `python modelswitch.py overflow --to OTHER-COMPUTER` sends a task on when every model on this computer is out of usage; `--off` removes it. On the computer that receives it: `python modelswitch.py handoff-model opencode "mistral large 4" "deepseek 4.1 flash"` chooses the OpenCode models to try, in order.
+- **Keeping the hub's backup copies (aihub-1.54.0, hub 1.104.0).** When the owner picks this computer for off-disk copies (Settings, Data, Off-disk copies), `python aihub.py backups auto --dest FOLDER` has the receiver fetch each new encrypted copy by itself about every 15 minutes, keep the newest 7 (`--keep N`) and re-hash them every 7 days (`--check-days N`, 0 never). `backups status` shows what is set and kept, `backups check` re-hashes now, `backups auto --off` stops (the copies stay), and `backups pull --dest FOLDER` still works by hand. The choice is kept in this computer's `agent.json` (`"backups"`); the hub cannot set it, and it is told only counts, the newest copy's name, damaged copies and free space. This computer cannot open the copies. See `docs/full-backups.md` in the hub's files.
 - **Notices.** The receiver shows one desktop notice when the hub has been unreachable for five minutes and one when it is back, and shows each hub alert (failed backup, low disk space, silent home device) once. Turn off with `"alerts": {"mode": "off"}` in `agent.json`.
 - **Modes from the portal.** Connect devices has two dropdowns per client (incoming handoffs; how agents open). The client applies a change within about ten minutes; "computer decides" leaves the local setting alone.
 
@@ -329,3 +342,44 @@ person, on that person's computers only.
 Once the installed client supports update, copy client/aihub-update.sh to your home directory. Run bash ~/aihub-update.sh --check to check the installed files, or bash ~/aihub-update.sh to install. Set AIHUB_CLIENT_DIR if the service uses a different directory. For older clients copy both Python client files from this release once, then enroll. On Windows run python aihub.py update from the installation folder and restart the receiver. From aihub-1.10, update also pulls the Agent Kit (downloaded to ~/ai-hub-agent-kit the first time) and reruns its installer when the kit changed; add --no-kit to update the client only, or --kit-only for the kit alone. Restart the agent apps afterwards so they reload their instructions. From aihub-1.12, update also saves the files it replaces under `.client-versions/<version>/` next to `aihub.py` (the newest 3 versions): `aihub.py update --versions` lists them and `aihub.py update --rollback [VERSION]` puts one back (the replaced files are saved first, so a rollback can be undone). Update can also install `aihubclient/*.py` modules once the client is split; older clients ignore those names. From aihub-1.21.0, update keeps changes you made to the client's files on this computer: `.client-base/` next to `aihub.py` remembers each file as the hub last sent it, so a file only you changed stays yours, a file you and the hub changed on different lines is merged (and must still compile), and where you both changed the same lines the update stops before writing anything and names the files. Then `aihub.py update --keep-mine` keeps your version of those files and `aihub.py update --take-hub` installs the hub's (yours stays in `.client-versions/`). Modules you added are never touched.
 
 In the project's handoff tab, grant writer keys before selecting Protect this project. Connections can limit a key to its granted projects. The sender can inspect receiver reports in Recent handoffs or with python modelswitch.py sent. Desktop agents are marked desktop and CLI agents terminal after enrollment. Unanswered prompts repeat after 10 minutes up to three times by default. Set remind_minutes and reminders under handoffs in agent.json to change that schedule.
+
+## Docker development environments (client 1.43+)
+
+Use a trusted non-root worker with a local Linux engine. Docker Desktop includes the CLI. Start Desktop and run `python aihub.py doctor --docker` from the client directory as the worker user. For a real checkout and write test run `python -m unittest discover -s tests -p test_development.py` with AIHUB_DOCKER_SMOKE=1. The first run can pull the Python image.
+
+Upgrade receivers before enabling Docker in Settings > Infrastructure. Choose a default and limits. New projects inherit it. Existing projects keep scratch mode until changed in project settings. Allow controller selection to accept a preset via create_project(environment=...) or the first valid board breakdown. Choose Auto to allow reselection. Disabling Docker pauses container use across projects and preserves saved choices.
+
+The worker fetches a verified snapshot for each web project task. The agent edits AIHUB_WORKSPACE relative to TASK.md and runs commands with docker exec using AIHUB_CONTAINER. Use the normal Hub patch or save flow to publish edits. Unchanged copies are removed. Check the worker task folder for retained edits or build products. The worker must stay online for the task.
+
+## Recover interrupted board work (client 1.44+)
+
+Run the Hub and at least one eligible receiver on machines that stay on when the desktop shuts down. Upgrade both receivers. Configure the board roster and verify that each receiver can run the selected model and any required Docker profile. In Board settings, set the missed-heartbeat timeout in minutes. Zero disables recovery on new offers. For a trial, use 6 minutes and a disposable, repeatable task. The worker checks in every 2 minutes. The timeout applies to silence, so a healthy long-running task can keep working.
+
+Disconnect the first receiver. After the timeout, check task history for the expired lease and the next assignment. A late worker cannot submit its old reply or automatic task patch. If an automatic patch already reached the Hub, review the saved revision under Needs you before retrying. Check local task folders for unsaved changes.
+
+An old receiver keeps its ordinary claim. A host command already in flight may finish after reassignment. Independent saves, deployments, messages and other external actions are outside the lease. Enable retries only for repeatable workloads. Existing offers retain the timeout they received when dispatched.
+
+## Docker placement and worker reports (1.45+)
+
+Install or update a receiver on the always-on Linux host. Use a dedicated non-root worker with a local Docker engine. Keep the engine socket out of the web container. Run `python aihub.py doctor --docker` as the worker account. Run the opt-in smoke test above before enabling project profiles. Running the Hub itself in a container doesn't establish that the receiver can use Docker.
+
+In Board > Sub agents, expand Worker health. After `python aihub.py docker-host --setup`, the receiver checks Docker in a background thread about every 95 seconds. A receiver that never ran setup does not run Docker at all. It sends readiness, supported presets, a short reason code, host CPU count, total memory and a normalized one-minute load average where available. Load is an estimate, not CPU utilization. Other clients can see ready profile names in the computer list. `docker-host --setup` sets `"report_capabilities": true` inside the receiver's `tasks` object; `docker-host --disable` sets it back to false. Allow up to four minutes after the last report for the Hub to expire it.
+
+A ready status means that the worker can reach a local Linux engine. Images may still need downloading and a task can fail a mount or resource check. A Docker board task waits for a matching receiver with recent evidence. Scratch projects still work with older clients. The ranking among eligible workers respects the roster, model availability, usage, concurrency and uptime settings. When several keys share a computer, only a reporting key can claim the board's Docker work.
+
+For model preference, configure the leader and fallback in Board settings. You can prefer the fallback for reviews or big items, or prefer a local provider. Both remain eligible. To keep prompts local, configure only trusted local leaders. These settings do not restrict network access by worker agents.
+
+## Optional project OpenCode servers (1.46+)
+
+See [project worker setup](../deploy/opencode/README.md) to run OpenCode on an isolated task network with a Vibe Bridge or DeepRelay gateway and an external Claude or OpenAI controller. Existing receivers keep their current agent settings unless explicitly configured.
+
+## Add a Docker development host
+
+On another enrolled computer, run these commands as the account that runs the receiver. Use the same --config path as the service if it has a separate configuration. The machine needs a local Linux Docker engine with access for this account.
+
+    python aihub.py docker-host
+    python aihub.py docker-host --setup
+
+Setup pulls the five supported build images. After all pulls succeed it enables capability reporting. Existing sender restrictions and task modes are retained. A new task configuration asks first. If tasks are off, decide locally whether the account should accept work before setup. Start the receiver with python aihub.py agent if no service is running. Verify the fresh profile report in Infrastructure. Use python aihub.py docker-host --disable to stop reporting and allow old reports to expire. This does not remove images or stop current jobs.
+
+An OpenCode provider stack requires separate setup in deploy/opencode/README.md. Becoming a development worker does not authorize deployment. To deploy, configure a project home and its local sync steps. On Home choose New task, select the project and request deployment. New project syncs share the hold while the board item is open. Finish any earlier deployment first. The latest saved revision goes to Approvals for each home. A task without a new save has nothing to deploy. Cancelling skips the held syncs. The next ordinary save follows the normal project policy.

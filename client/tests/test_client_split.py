@@ -71,7 +71,7 @@ class FetchPartsTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.here = Path(self.tmp.name).resolve()
         (self.here / 'aihub.py').write_text('X = 1\n'); (self.here / 'aihubclient').mkdir()
-        (self.here / 'aihubclient' / 'tasks.py').write_text('T = 1\n')
+        (self.here / 'aihubclient' / 'tasks.py').write_bytes(b'T = 1\n')
         self.config = self.here / 'config.json'; self.config.write_text('{}')
         for p in (patch.object(aihub, 'CONFIG', self.config), contextlib.redirect_stderr(io.StringIO())):
             p.__enter__(); self.addCleanup(p.__exit__, None, None, None)

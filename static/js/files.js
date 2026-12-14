@@ -1,7 +1,7 @@
 /* File previews and the file pane / file dialog; device bundle and key forms. */
 /* ---- File previews (1.12.0) ----
-   Project files are untrusted: any device key can push one and the portal is an admin page. So: text is shown only through text nodes (HTML, XML,
-   Markdown and SVG source stay text); images only through <img> with a data: URL whose MIME type comes from this extension allowlist (scripts in an
+   Project files are untrusted: any device key can push one and the portal is an admin page. So: text is shown only through text nodes (HTML, XML and SVG
+   source stay text; Markdown is built from text nodes by static/js/markdown.js, hub 1.103.0); images only through <img> with a data: URL whose MIME type comes from this extension allowlist (scripts in an
    SVG never run inside <img>, and the proxy's CSP allows only 'self' and data: images); nothing is put in a frame or opened as a blob: URL.
    Everything else gets its size and a plain download link to api/blob/<hash>. Sizes are checked before anything is fetched. */
 const IMAGE_TYPES={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',ico:'image/x-icon',avif:'image/avif',svg:'image/svg+xml'};
@@ -52,6 +52,7 @@ async function renderPreview(box,file,words=[]){
     box.replaceChildren(img);return;
   }
   if(r.text==null)return previewInfo(box,{...file,size:r.size},'Binary file: no preview.');
+  if(typeof mdIs==='function'&&mdIs(file.path))return mdPreview(box,file,r.text,words);   // Rendered or Source (static/js/markdown.js)
   const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,r.text);box.replaceChildren(pre);
   const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));
 }
@@ -67,6 +68,7 @@ async function loadFileSizes(){
     fileInfo={sizes:r.sizes||{},parts:new Set(r.parts_only||[])};
     for(const s of $('files').querySelectorAll('.file-size'))s.textContent=fileInfo.sizes[s.dataset.path]==null?'':fmtBytes(fileInfo.sizes[s.dataset.path]);
     if(paneFile&&paneFile.size==null){paneFile.size=fileInfo.sizes[paneFile.path];$('file-pane-meta').textContent=fileMeta(paneFile)}
+    if(typeof explorerSizesReady==='function')explorerSizesReady();   // the Files tab's Explorer (static/js/file-explorer.js, hub 1.103.0)
   }catch{fileInfo={sizes:{},parts:new Set()}}  // an older hub without file_sizes: previews still work, sizes are checked by read_file
 }
 function resetFilePane(hasFiles){

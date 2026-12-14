@@ -32,7 +32,7 @@ function actions() {
   add(settingsTabShown('general'), {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')});
   add(settingsTabShown('security'), {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', run: settings('security')});
   add(settingsTabShown('approvals'), {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', run: settings('approvals')});
-  add(settingsTabShown('security'), {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: settings('security')});
+  add(settingsTabShown('security'), {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: () => window.openHubSettings('security','settings-audit')});
   add(settingsTabShown('projects'), {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')});
   add(settingsTabShown('data'), {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', run: settings('data')});   // hub 1.55.0
   add(settingsTabShown('data') && may('restore_sources'), {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', run: settings('data')});   // hub 1.56.0

@@ -8,3 +8,6 @@ seed_skills.py
 .env
 deploy/host/config.json
 .venv
+client/.client-base/*
+client/.client-versions/*
+client/*.bak

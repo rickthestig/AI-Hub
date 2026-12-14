@@ -5,6 +5,7 @@ import io
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -68,9 +69,45 @@ class Base(unittest.TestCase):
 
 
 class PollTests(Base):
+    def setUp(self):
+        super().setUp()
+        # Ordinary poll tests must never invoke Docker or race a background probe.
+        self.stack.enter_context(patch.object(tasks, '_probe_thread', MagicMock(is_alive=lambda: True)))
+        self.stack.enter_context(patch.object(tasks, '_probe_result', None))
+        self.stack.enter_context(patch.object(tasks, '_probe_at', None))
+
+    def test_worker_reports_are_optional_and_do_not_block_polling(self):
+        self.settings(mode='ask', report_capabilities=True)
+        api = self.hub({'prompt_handoffs_poll': {'waiting': [], 'replies': []}})
+        data = {'ready': True, 'profiles': ['base']}
+        with patch.object(tasks, '_probe_at', 100), patch.object(tasks.time, 'monotonic', return_value=105), \
+                patch.object(tasks, '_probe_result', (100, data)):
+            tasks.poll(aihub.HERE, {})
+            self.assertEqual(api.ops('prompt_handoffs_poll')[-1]['capabilities'], data)
+            self.settings(mode='ask', report_capabilities=False)
+            tasks.poll(aihub.HERE, {})
+            self.assertNotIn('capabilities', api.ops('prompt_handoffs_poll')[-1])
+
+    def test_docker_is_not_probed_until_docker_host_setup_opts_in(self):
+        # Without `aihub.py docker-host --setup` a receiver never starts docker.exe (it flashed a console window on Windows every ~95 s).
+        self.settings(mode='ask')
+        api = self.hub({'prompt_handoffs_poll': {'waiting': [], 'replies': []}})
+        with patch.object(tasks, '_probe_thread', None), patch.object(tasks, '_probe_at', None), \
+                patch.object(tasks.threading, 'Thread') as thread:
+            tasks.poll(aihub.HERE, {})
+            thread.assert_not_called()
+            self.assertNotIn('capabilities', api.ops('prompt_handoffs_poll')[-1])
+            self.settings(mode='ask', report_capabilities=True)
+            tasks.poll(aihub.HERE, {})
+            thread.assert_called_once()
+
+
     def test_a_task_waiting_here_is_asked_about_once_and_old_answers_are_not_announced_on_the_first_look(self):
+        self.settings(mode='ask', report_capabilities=True)
+        # Reproduce a completed probe before the very first receiver poll.
+        tasks._probe_result = (tasks.time.monotonic(), {'ready': False, 'profiles': []})
         old = {**TASK, 'status': 'answered', 'reply': 'old', 'finished': 10}
-        api = self.hub({'prompt_handoffs_poll': lambda since: {'waiting': [TASK], 'replies': [old] if since < 10 else [], 'now': 100}})
+        api = self.hub({'prompt_handoffs_poll': lambda since, capabilities=None: {'waiting': [TASK], 'replies': [old] if since < 10 else [], 'now': 100}})
         seen = {}
         tasks.poll(aihub.HERE, seen); tasks.poll(aihub.HERE, seen)
         self.assertEqual(self.spawn.call_count, 1)
@@ -78,6 +115,7 @@ class PollTests(Base):
         self.assertEqual(argv[-5:], ['task', 'run', '--id', 'p1', '--ask'])
         self.assertNotIn(TASK['prompt'], ' '.join(argv))
         self.notice.assert_not_called()  # a fresh install starts from now
+        self.assertIn('capabilities', api.ops('prompt_handoffs_poll')[0])
         self.assertEqual(api.ops('prompt_handoffs_poll')[1]['since'], 100)
 
     def test_answers_to_tasks_sent_from_here_are_saved_and_shown(self):
@@ -106,6 +144,22 @@ class PollTests(Base):
         self.hub({'prompt_handoffs_poll': RuntimeError('Unknown operation: prompt_handoffs_poll')})
         tasks.poll(aihub.HERE, {})  # quietly nothing
         self.assertFalse(aihub.CONFIG.with_name('tasks-state.json').exists())
+
+    def test_pending_background_claim_retries_only_after_exit_and_within_budget(self):
+        self.settings(mode='ask', remind_minutes=0, reminders=1)
+        board = dict(TASK, from_device='web', background=True)
+        self.hub({'prompt_handoffs_poll': {'waiting': [board], 'replies': [], 'now': 1}})
+        seen = {}
+        tasks.poll(aihub.HERE, seen)
+        proc = MagicMock()
+        seen[board['id']]['proc'] = proc
+        proc.poll.return_value = None
+        tasks.poll(aihub.HERE, seen)
+        self.assertEqual(self.spawn.call_count, 1)
+        proc.poll.return_value = 1
+        tasks.poll(aihub.HERE, seen)
+        tasks.poll(aihub.HERE, seen)
+        self.assertEqual(self.spawn.call_count, 2)
 
     def test_a_question_nobody_answered_is_asked_again_later_but_not_forever(self):
         self.settings(mode='ask', remind_minutes=0, reminders=1)
@@ -165,16 +219,97 @@ class RunTests(Base):
         return {'prompt_handoff_get': dict(TASK), 'prompt_handoff_claim': {**TASK, 'status': 'claimed'}, 'prompt_handoff_report': {},
                 'prompt_handoff_reply': {}, **extra}
 
+    def test_web_claim_requests_lease_even_without_project_and_falls_back_on_old_hub(self):
+        t = dict(TASK, from_device='web')
+        def old_claim(**args):
+            if 'lease' in args:
+                raise RuntimeError("unexpected keyword argument 'lease'")
+            return dict(t, status='claimed')
+        api = self.hub(self.answers(prompt_handoff_get=t, prompt_handoff_claim=old_claim))
+        with patch.object(aihub, '_NO_ARG', set()), patch.object(tasks, 'execute', return_value='ok'):
+            self.assertTrue(tasks.run(aihub.HERE, 'p1'))
+        self.assertEqual(api.ops('prompt_handoff_claim'), [dict(handoff_id='p1', lease=True), dict(handoff_id='p1')])
+        self.assertEqual(api.ops('prompt_handoff_report'), [])
+
+    def test_heartbeat_runs_during_execute_retries_network_fault_then_stops(self):
+        t = dict(TASK, from_device='web', project='test')
+        renewed = threading.Event()
+        workers = []
+        def beat(**args):
+            workers.append(threading.current_thread())
+            if len(workers) == 1:
+                raise RuntimeError('offline') from aihub.TransientError('offline')
+            renewed.set()
+        api = self.hub(self.answers(prompt_handoff_get=t, prompt_handoff_claim=dict(t, lease_seconds=1),
+                                    prompt_handoff_report=beat))
+        def execute(*args):
+            self.assertTrue(renewed.wait(3))
+            return 'ok'
+        with patch.object(tasks, 'execute', execute):
+            self.assertTrue(tasks.run(aihub.HERE, 'p1'))
+        claims=api.ops('prompt_handoff_claim')
+        self.assertEqual(len(claims),1)
+        self.assertRegex(claims[0]['attempt_id'],r'^[0-9a-f]{32}$')
+        self.assertEqual(claims[0],dict(handoff_id='p1',lease=True,development=True,attempt_id=claims[0]['attempt_id']))
+        self.assertEqual(api.ops('prompt_handoff_report')[0], dict(handoff_id='p1', state='heartbeat'))
+        self.assertFalse(workers[0].is_alive())
+        self.assertEqual(api.ops('prompt_handoff_reply'), [dict(handoff_id='p1', reply='ok')])
+
+    def test_a_task_that_finishes_during_a_renewal_still_answers(self):
+        # aihub-1.53.1: the run ends while a renewal is still on the wire (longer than the old 2-second wait). The claim is still good,
+        # so the answer goes back instead of being thrown away.
+        t = dict(TASK, from_device='web')
+        on_wire, release = threading.Event(), threading.Event()
+        def beat(**args):
+            on_wire.set()
+            release.wait(5)
+        api = self.hub(self.answers(prompt_handoff_get=t, prompt_handoff_claim=dict(t, lease_seconds=12), prompt_handoff_report=beat))
+        def execute(*args):
+            self.assertTrue(on_wire.wait(6))
+            threading.Timer(3, release.set).start()
+            return 'finished'
+        with patch.object(tasks, 'execute', execute):
+            self.assertTrue(tasks.run(aihub.HERE, 'p1'))
+        self.assertEqual(api.ops('prompt_handoff_reply'), [dict(handoff_id='p1', reply='finished')])
+
+    def test_a_reply_the_hub_refuses_for_a_lost_lease_is_not_a_crash(self):
+        t = dict(TASK, from_device='web')
+        def refuse(**args):
+            raise RuntimeError('Task lease expired or revoked')
+        self.hub(self.answers(prompt_handoff_get=t, prompt_handoff_claim=dict(t, lease_seconds=60), prompt_handoff_reply=refuse))
+        with patch.object(tasks, 'execute', return_value='late'):
+            self.assertFalse(tasks.run(aihub.HERE, 'p1'))
+
+    def test_revocation_suppresses_stale_answers_and_failures(self):
+        t = dict(TASK, from_device='web')
+        for failed in (False, True):
+            rejected = threading.Event()
+            def beat(**args):
+                rejected.set()
+                raise RuntimeError('Task lease expired or revoked')
+            api = self.hub(self.answers(prompt_handoff_get=t, prompt_handoff_claim=dict(t, lease_seconds=1),
+                                        prompt_handoff_report=beat))
+            def execute(*args):
+                self.assertTrue(rejected.wait(3))
+                if failed:
+                    raise RuntimeError('build failed')
+                return 'stale'
+            with patch.object(tasks, 'execute', execute):
+                self.assertFalse(tasks.run(aihub.HERE, 'p1'))
+            self.assertTrue(rejected.is_set())
+            self.assertEqual(api.ops('prompt_handoff_reply'), [])
+
     def test_a_task_runs_from_a_file_in_its_own_folder_and_the_answer_goes_back(self):
         api = self.hub(self.answers())
         ms = fake_switch(['codex'], {})
         seen = []
-        def fake_run(argv, cwd, minutes):
-            seen.append((argv, Path(cwd)))
+        def fake_run(argv, cwd, minutes, env=None):
+            seen.append((argv, Path(cwd), env))
             return 0, 'There are 12 lines.\n', ''
         with patch.object(tasks, 'run_agent', fake_run):
             self.assertTrue(tasks.run(aihub.HERE, 'p1', ms=ms))
-        argv, folder = seen[0]
+        argv, folder, env = seen[0]
+        self.assertEqual(env['AIHUB_TASK_ID'], 'p1')   # aihub-1.53.1: the MCP bridge tags this run's own saves
         self.assertEqual(argv[-1], tasks.RUN_PROMPT); self.assertNotIn(TASK['prompt'], ' '.join(argv))
         self.assertEqual(folder, aihub.CONFIG.with_name('tasks') / 'p1')
         self.assertIn(TASK['prompt'], (folder / 'TASK.md').read_text(encoding='utf-8'))
@@ -221,7 +356,7 @@ class RunTests(Base):
 
     def test_a_failure_is_sent_back_as_a_failed_answer(self):
         api = self.hub(self.answers())
-        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes: (2, '', 'bad flag')):
+        with patch.object(tasks, 'run_agent', lambda argv, cwd, minutes, env=None: (2, '', 'bad flag')):
             self.assertFalse(tasks.run(aihub.HERE, 'p1', ms=fake_switch(['codex'], {})))
         reply = api.ops('prompt_handoff_reply')[0]
         self.assertTrue(reply['failed']); self.assertIn('bad flag', reply['reply'])

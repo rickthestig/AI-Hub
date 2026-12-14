@@ -53,9 +53,14 @@ def computers_list():
   groups={}
   for r in c.execute('SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens ORDER BY label'): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
   out=[]
+  from hubstore.worker_status import FRESH_SECONDS
+  now=time.time()
+  reports={key:json.loads(report) for key,report in c.execute(
+   'SELECT w.device,w.report FROM worker_status w JOIN tokens t ON t.id=w.device WHERE w.observed BETWEEN ? AND ? AND (t.expires IS NULL OR t.expires=0 OR t.expires>?)',
+   (now-FRESH_SECONDS,now,now))}
   for key,rows in groups.items():
    pc='' if key.startswith('key:') else _pc(key)
-   out.append(dict(id=pc,name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[_client(r) for r in rows]))
+   out.append(dict(id=pc,name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[dict(_client(r),docker_profiles=reports[r['id']]['profiles'],opencode_stack=reports[r['id']].get('opencode_stack',False)) if r['id'] in reports else _client(r) for r in rows]))
  return sorted(out,key=lambda g:(not g['id'],g['name'].casefold()))
 def devices_list():
  """Devices a task can target: id, name, host and last contact. No credentials or fingerprints."""

@@ -66,10 +66,11 @@ board_agents, usage_levels; 1.62.0: board_ranks, board_uptime; 1.64.0: agent_mod
 'board_key_fallback'."""
 import json, re, secrets, threading, time
 from urllib.parse import urlsplit
-from hubstore.agent_catalog import model_matches
+from hubstore.agent_catalog import model_matches, model_to_send
 from hubstore.board_folders import FOLDER_CARRY_ON, FOLDER_WAIT, folders_from_leader, folders_from_reply, folders_prompt_line, folders_record, folders_view, folders_wait
 from hubstore.board_tools import _clean_tools, tools_from_answer, tools_prompt_line, tools_record, tools_set_use, tools_use, tools_view
 from hubstore.db import connect
+from hubstore import environments, worker_status
 from hubstore.formats import _cut, _pc
 from hubstore.lookups import _key_person, _label, _multi_user
 from hubstore.notify_send import notify_event
@@ -81,10 +82,10 @@ from hubstore.settings import NAME_RE
 STATUSES=('todo','underway','review','needs_you','done','cancelled')
 OPEN=('todo','underway','review','needs_you')
 KINDS=('task','product','item'); SIZES=('small','big'); TIERS=('strong','worker')
-DEFAULTS=dict(running=True,review='leader',max_fixes=2,checkin_minutes=20,min_left=10,parallel=4,add_by='maintainers',people_need_yes=True,
- pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,use_tools=True)   # use_tools: hub 1.98.0 (ask_tools, 1.87.0, is gone)
-CHOICES=dict(review=('leader','worker','strong','off'),add_by=('owner','maintainers','members'),pick_by=('preference','usage'))
-RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100))
+DEFAULTS=dict(running=True,review='leader',max_fixes=2,checkin_minutes=20,lease_minutes=0,worker_attempts=3,min_left=10,parallel=4,add_by='maintainers',people_need_yes=True,
+ leader_order='standard',pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,use_tools=True)   # use_tools: hub 1.98.0 (ask_tools, 1.87.0, is gone)
+CHOICES=dict(leader_order=('standard','review_fallback','large_fallback','local_first'),review=('leader','worker','strong','off'),add_by=('owner','maintainers','members'),pick_by=('preference','usage'))
+RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),lease_minutes=(0,1440),worker_attempts=(1,10),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100))
 MULTI_ONLY=('add_by','people_need_yes')   # shown and used only on a hub for more than one person
 BACKENDS=('none','api','local','computer')
 CONTROLLER=dict(backend='none',base_url='',model='',allow_local=False,computer='',agent='opencode',computer_model='deepseek flash free')
@@ -92,7 +93,9 @@ LEADERS=('controller','fallback')   # the default leader and its fallback: setti
 PRESETS=[dict(name='OpenCode on a usually-on computer (free DeepSeek, no key)',backend='computer',computer='',agent='opencode',computer_model='deepseek flash free'),
  dict(name='A small model on this server (Ollama, no key)',backend='local',base_url='http://ollama:11434/v1',model='qwen2.5:7b'),
  dict(name='DeepSeek API (your key)',backend='api',base_url='https://api.deepseek.com',model='deepseek-chat'),
- dict(name='OpenRouter (your key)',backend='api',base_url='https://openrouter.ai/api/v1',model='deepseek/deepseek-chat')]
+ dict(name='OpenRouter (your key)',backend='api',base_url='https://openrouter.ai/api/v1',model='deepseek/deepseek-chat'),
+ dict(name='Anthropic Claude API (your key; you name the model)',backend='api',base_url='https://api.anthropic.com/v1',model=''),
+ dict(name='OpenAI API (your key; you name the model)',backend='api',base_url='https://api.openai.com/v1',model='')]
 BOARD_KEY='board-controller-key'; BOARD_FALLBACK_KEY='board-fallback-key'
 KEYS=dict(controller=('board_key',BOARD_KEY),fallback=('board_key_fallback',BOARD_FALLBACK_KEY))   # meta key, seal purpose
 LEADER_NAMES=dict(controller='The leader',fallback='The fallback leader')
@@ -102,6 +105,7 @@ MAX_BREAKDOWN=30       # tasks one product may become
 ROSTER_MAX=50; PARALLEL_MAX=10; PROJECTS_MAX=50; DEPENDS_MAX=20
 USAGE_FRESH=6*3600     # a reported meter with no reset time counts for this long
 EMPTY_FOR=3600         # an agent that answered "out of usage" counts as empty this long when it gave no reset time
+ATTEMPT_CAP='gateway request limit reached'   # the client's words for the OpenCode gateway's per-attempt request cap (deploy/opencode/gateway.py)
 STILL_RUNNING=120      # minutes before a running task's card says it is still running
 API_TIMEOUT=90; API_ANSWER_MAX=1_000_000
 UPTIME_SLOT=300; UPTIME_DAYS=7; UPTIME_KEEP_DAYS=14; UPTIME_MIN_HOURS=24   # uptime: one sample per slot, over a week, after a day of watching
@@ -128,6 +132,9 @@ with connect() as c:
   stage TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,tries INTEGER NOT NULL DEFAULT 0,avoid TEXT NOT NULL DEFAULT '[]',
   result TEXT NOT NULL DEFAULT '',review TEXT NOT NULL DEFAULT '',fix TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',
   needs_yes INTEGER NOT NULL DEFAULT 0,created_by TEXT NOT NULL DEFAULT 'web',created REAL NOT NULL,updated REAL NOT NULL,sent REAL,finished REAL);
+ CREATE TABLE IF NOT EXISTS board_intent(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+  project TEXT NOT NULL, purpose TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS board_intent_project ON board_intent(project,purpose);
  CREATE INDEX IF NOT EXISTS board_tasks_status ON board_tasks(status,priority,created);
  CREATE INDEX IF NOT EXISTS board_tasks_product ON board_tasks(product);
  CREATE TABLE IF NOT EXISTS board_events(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,at REAL NOT NULL,text TEXT NOT NULL);
@@ -249,6 +256,8 @@ def _leader_set(c,cur,given,which):
   if not isinstance(v,str): raise ValueError(f'{which} base_url: an https address')
   ctl['base_url']=_clean_url(v,ctl['allow_local']) if v.strip() else ''
  elif ctl['base_url'] and ('allow_local' in given or 'backend' in given): ctl['base_url']=_clean_url(ctl['base_url'],ctl['allow_local'])
+ if 'key' not in given and _key_stored(c,which) and urlsplit(ctl['base_url'])[:2]!=urlsplit(cur['base_url'])[:2]:
+  raise ValueError('Provide or clear the stored key before switching controller hosts')
  if 'key' in given:
   v=given['key']
   if not isinstance(v,str) or len(v)>500 or any(ch.isspace() for ch in v.strip()): raise ValueError(f'{which} key: the API key, with no spaces')
@@ -265,8 +274,8 @@ def _leader_set(c,cur,given,which):
 def board_settings_set(running: bool | None=None,review: str | None=None,max_fixes: int | None=None,checkin_minutes: int | None=None,
  min_left: int | None=None,parallel: int | None=None,add_by: str | None=None,people_need_yes: bool | None=None,controller: dict | None=None,
  fallback: dict | None=None,pick_by: str | None=None,usually_on: int | None=None,mostly_online: int | None=None,ask_first: bool | None=None,
- any_agent: bool | None=None,ask_tools: bool | None=None,use_tools: bool | None=None):
- """Admin: change the board's settings; leave out what stays. controller (the default leader) and fallback (used when the leader is not
+ any_agent: bool | None=None,ask_tools: bool | None=None,use_tools: bool | None=None,lease_minutes: int | None=None,leader_order: str | None=None,worker_attempts: int | None=None):
+ """Admin: change the board's settings; leave out what stays. lease_minutes controls new offers (0 disables lease retries). leader_order changes model preference for planning and review. Both configured leaders remain eligible. controller (the default leader) and fallback (used when the leader is not
  available or has just failed): {backend none|api|local|computer, base_url, model, allow_local (a model server on your own network; always on
  for local), computer (backend computer: a computer or client, or empty for the usually-on computer that has the agent), agent (an agent
  installed there, as board_settings lists them: claude, codex, opencode ...; default opencode), computer_model (the model it should use there:
@@ -289,11 +298,11 @@ def board_settings_set(running: bool | None=None,review: str | None=None,max_fix
    if v is None: continue
    if not isinstance(v,bool): raise ValueError(f'{name} is true or false')
    s[name]=v
-  for name,v in (('review',review),('add_by',add_by),('pick_by',pick_by)):
+  for name,v in (('review',review),('add_by',add_by),('pick_by',pick_by),('leader_order',leader_order)):
    if v is None: continue
    if v not in CHOICES[name]: raise ValueError(f"{name} is one of: {', '.join(CHOICES[name])}")
    s[name]=v
-  for name,v in (('max_fixes',max_fixes),('checkin_minutes',checkin_minutes),('min_left',min_left),('parallel',parallel),
+  for name,v in (('max_fixes',max_fixes),('checkin_minutes',checkin_minutes),('lease_minutes',lease_minutes),('worker_attempts',worker_attempts),('min_left',min_left),('parallel',parallel),
    ('usually_on',usually_on),('mostly_online',mostly_online)):
    if v is None: continue
    lo,hi=RANGES[name]
@@ -538,10 +547,22 @@ def _installed(c,receivers,o,uptimes,now):
    if x.get('unattended') is not None: pc['unattended']=bool(pc['unattended']) or a in x['unattended']
  return [dict(d,models=d['models'][:400],computers=sorted(d['computers'].values(),key=lambda p:p['label'].casefold()))
   for d in sorted(out.values(),key=lambda d:(-len(d['computers']),d['agent']))]
+STACK='|opencode-stack'   # hub 1.104.4: _tload's key for OpenCode work in a Docker project, which runs in the stack's containers
 def _tload(c):
- """{target: board tasks out there now}: what each computer or key holds, to spread an entry that any computer may take."""
- return {r[0]:r[1] for r in c.execute("SELECT h.to_device,count(*) FROM board_tasks t JOIN prompt_handoffs h ON h.id=t.handoff "
-  "WHERE t.status IN ('underway','review') GROUP BY 1")}
+ """{target: board tasks out there now}: what each computer or key holds, to spread an entry that any computer may take. Hub 1.104.4:
+ OpenCode work for a Docker project counts apart, under target+STACK, because it runs in the OpenCode stack's containers and not on the
+ computer itself: a README refresh on eg-server's own Claude had held the Jobsite item's first task back as busy."""
+ out={}; docker={}
+ for dev,agent,project in c.execute("SELECT h.to_device,h.agent,t.project FROM board_tasks t JOIN prompt_handoffs h ON h.id=t.handoff "
+   "WHERE t.status IN ('underway','review') AND NOT (h.status='answered' AND h.worker_proposal!='')"):
+  k=_tkey(c,dev,agent,project,docker); out[k]=out.get(k,0)+1
+ return out
+def _tkey(c,target,agent,project,docker=None):
+ """The _tload key for work of this agent and project sent to this target (hub 1.104.4)."""
+ if agent!='opencode' or not project: return target
+ docker={} if docker is None else docker
+ if project not in docker: docker[project]=bool(environments.describe(c,project)['active'])
+ return target+STACK if docker[project] else target
 def _place(c,e,receivers,o,levels,uptimes,tload,s,now,avoid=()):
  """Where an entry that any computer may take goes now: (target, usage left or None, uptime or None, '') or ('', None, None, why not). Of the
  owner's computers listening that have its agent (and model), can run it unattended, are online at least mostly_online percent of the week
@@ -591,7 +612,7 @@ def _any_pick(c,receivers,o,levels,uptimes,tload,s,now,avoid=(),prefer=''):
   if not _owners(c,tgt): continue
   if not _listens(x,o,now): why.add('not listening'); continue
   if x.get('unattended') is None or _client_before(clients.get(x['id']),ANY_CLIENT): why.add('its AI Hub client needs aihub-1.33.0 or newer'); continue
-  if tload.get(tgt,0)>=1: why.add('busy with board work'); continue
+  if tload.get(tgt+STACK if x.get('opencode_stack') else tgt,0)>=1: why.add('busy with board work'); continue   # 1.104.4: the stack apart
   up=_uptime_of(uptimes,receivers,tgt)
   if up is not None and up*100<s['mostly_online']: why.add('online too little'); continue
   for agent in x['agents']:
@@ -616,35 +637,79 @@ def _leader_where(c,s,ctl,receivers,o,uptimes,now):
   if not ok: return '',None,_target_label(c,ctl['computer'])+': '+why
   if not _owners(c,ctl['computer']): return '',None,"another person's computer"
   return ctl['computer'],_uptime_of(uptimes,receivers,ctl['computer']),''
- best=None; low=False; nomodel=False
+ best=None; low=False; nomodel=False; seen=[]   # seen (hub 1.104.3): why each listening computer that has the agent was passed over
  for x in receivers:
   if x['app'] or x['restricted'] or x['mode']=='off' or not _listens(x,o,now): continue
   no=_lacks(x,agent,model)
-  if no: nomodel=nomodel or 'no model like' in no; continue
+  if no:
+   nomodel=nomodel or 'no model like' in no
+   if 'not installed' not in no: seen.append(_target_label(c,x['pc'] or x['id'])+': '+(f'{agent} is out of usage' if no=='out of usage' else no))
+   continue
   tgt=x['pc'] or x['id']
   if not _owners(c,tgt): continue
   up=_uptime_of(uptimes,receivers,tgt)
-  if up is not None and up*100<s['usually_on']: low=True; continue
+  if up is not None and up*100<s['usually_on']: low=True; seen.append(f'{_target_label(c,tgt)}: on {round(up*100)}% of the time'); continue
   rank=(-(0.5 if up is None else up),-(x['seen'] or 0))
   if best is None or rank<best[0]: best=(rank,tgt,up)
  if best: return best[1],best[2],''
  has=(agent or 'an agent')+(f' and a model like {model}' if nomodel else '')
- return '',None,(f'no computer with {has} listening is on at least {s["usually_on"]}% of the time' if low else f'no computer with {has} is listening now')
-def _leader_pick(c,s,p,receivers,o,uptimes,now):
- """Who breaks this product down: (which, None) for an api or local leader, (which, entry) for a computer leader, or (None, why).
- The leader first, then the fallback; one that just failed on this product goes last."""
+ why=f'no computer with {has} listening is on at least {s["usually_on"]}% of the time' if low else f'no computer with {has} is listening now'
+ seen=list(dict.fromkeys(seen))
+ return '',None,why+(' ('+'; '.join(seen[:4])+')' if seen else '')
+def _leader_order(s,stage,size):
  order=[w for w in LEADERS if s[w]['backend']!='none']
+ rule=s['leader_order']
+ if rule=='local_first':
+  order.sort(key=lambda w:s[w]['backend']!='local')
+ elif ((rule=='review_fallback' and stage in ('review','item_review')) or
+       (rule=='large_fallback' and size=='big')):
+  order.reverse()
+ return order
+
+def _leader_pick(c,s,p,receivers,o,uptimes,now,stage='breakdown'):
+ """Who breaks this product down: (which, None) for an api or local leader, (which, entry) for a computer leader, or (None, why).
+ The leader first, then the fallback; one that just failed on this product goes last. hub 1.104.2: in a project that runs in Docker the
+ computer leader still plans and reviews with its own agent (Claude, Codex) outside Docker, on any listening computer that has it
+ (prompt_handoffs._claim_environment gives that hand-off no environment); only the work goes into Docker. When no computer has the leader's
+ or the fallback's agent listening, a ready OpenCode stack does it rather than leave the item waiting (_stack_leader, 1.104.1)."""
+ order=_leader_order(s,stage,p['size'])
  if not order: return None,'Waits: pick a leader (Board, Leader and settings) or put an agent on the board (Board, Sub agents)'
  avoid=_json(p['avoid'],[])
  order=[w for w in order if 'leader:'+w not in avoid]+[w for w in order if 'leader:'+w in avoid]
- whys=[]
+ whys=[]; computers=[]
  for w in order:
   ctl=s[w]
   if ctl['backend'] in ('api','local'): return w,None
   tgt,up,why=_leader_where(c,s,ctl,receivers,o,uptimes,now)
-  if tgt: return w,dict(id='leader:'+w,target=tgt,agent=ctl['agent'],model=ctl['computer_model'],label=LEADER_NAMES[w]+' on '+_target_label(c,tgt))
-  whys.append(LEADER_NAMES[w]+': '+why)
+  if tgt:
+   models=[m for k in _keys_of(receivers,tgt) for m in ((k.get('models') or {}).get(ctl['agent']) or [])]   # 1.104.3: an id like Claude-Opus-5-5 goes as claude-opus-5-5
+   return w,dict(id='leader:'+w,target=tgt,agent=ctl['agent'],model=model_to_send(ctl['computer_model'],models),label=LEADER_NAMES[w]+' on '+_target_label(c,tgt))
+  computers.append(w); whys.append(LEADER_NAMES[w]+': '+why)
+ ready,docker_note=_for_project(c,p,receivers,now)
+ if docker_note and computers:
+  stack=_stack_leader(c,s,ready,o,uptimes,now)
+  if stack:
+   w=computers[0]
+   return w,dict(id='leader:'+w,target=stack,agent='opencode',model='',label=LEADER_NAMES[w]+' on '+_target_label(c,stack)+' (OpenCode in Docker)',
+    passed='Passed over: '+'; '.join(whys))   # 1.104.3: the board says why the leader's own agent could not take it
+  whys.append(docker_note)
  return None,'Waits: '+'; '.join(whys)
+def _stack_leader(c,s,receivers,o,uptimes,now):
+ """hub 1.104.1: a Docker project's computer leader whose agent no Docker-ready computer offers (only those may take its work,
+ prompt_handoffs._claim_environment) breaks the item down on a ready OpenCode stack instead, with OpenCode and the stack's medium model
+ (deploy/opencode/README.md: worker-side review or breakdown). Before this the item waited for ever, said to have no computer listening.
+ Of the listening stack receivers: the best uptime (at least usually_on percent once known). Its own key, not its computer, since the other
+ clients there may not run the stack. '' when there is none."""
+ best=None
+ for x in receivers:
+  if not x.get('opencode_stack') or x['app'] or x['restricted'] or x['mode']=='off' or not _listens(x,o,now): continue
+  if _lacks(x,'opencode',''): continue
+  if not _owners(c,x['pc'] or x['id']): continue
+  up=_uptime_of(uptimes,receivers,x['id'])
+  if up is not None and up*100<s['usually_on']: continue
+  rank=(-(0.5 if up is None else up),-(x['seen'] or 0))
+  if best is None or rank<best[0]: best=(rank,x['id'])
+ return best[1] if best else ''
 def _keys_of(receivers,target):
  if target.startswith('pc-'): return [x for x in receivers if x['pc']==target]
  if target.startswith('label:'): return [x for x in receivers if x['app'] and x['label'].casefold()==target[6:]]
@@ -722,6 +787,7 @@ def _view(c,r,full=False,agents=None,s=None):
  d['folders']=folders_view(c,d['id'],r['product'])   # 1.98.0: folders outside its own, asked for or allowed
  d['use_tools']=tools_use(c,r,s)
  if full:
+  d['intent']=_intent(c,d['id'])
   d['events']=[dict(at=e['at'],text=e['text']) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
   d['replies']=[dict(at=e['at'],message=e['message']) for e in c.execute('SELECT at,message FROM board_replies WHERE task=? ORDER BY id',(d['id'],))]   # 1.81.0: waiting to go
  else:
@@ -748,7 +814,7 @@ def _may_add(c,key,project_id,s):
  if not role or role=='viewer': raise Forbidden('Viewers cannot add tasks to the board')
  return bool(s['people_need_yes'] and role!='maintainer')
 def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None):
+ ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None,deploy_after: bool=False,profile_only: bool=False):
  """Add an item to the board (device, connector or portal). kind item (the default; "product" is its older name): the leader breaks it into
  tasks before they reach the board, sized (small for a worker on a lesser model, big for the supervisor) and in order; a small item stays one
  task. kind task: add it as one ready task as written, skipping the leader (for an agent that already has one exact task; size says who takes
@@ -780,6 +846,23 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
   c.execute('INSERT INTO board_tasks(id,kind,project,title,detail,size,priority,status,depends,needs_yes,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
    (id,'product' if item else 'task',project_id,title,detail,'big' if item else size,priority,'todo',json.dumps(sorted(set(depends))),int(wait),device_id or 'web',now,now))
   _event(c,id,('Added by ' if item else 'Added as one ready task by ')+_who(c,device_id)+('; waits for a maintainer\'s yes' if wait else '; the leader breaks it into tasks' if item else ''),now)
+  if type(deploy_after) is not bool or type(profile_only) is not bool or (deploy_after and profile_only):
+   raise ValueError('Choose one board action')
+  if deploy_after or profile_only:
+   if device_id!='web' or not project_id or repeating or not item:
+    raise ValueError('Choose an existing project and a single portal item')
+   purpose='deploy' if deploy_after else 'profile'
+   if c.execute("SELECT 1 FROM board_intent i JOIN board_tasks b ON i.task=b.id WHERE i.project=? AND i.purpose=? AND b.status NOT IN ('done','cancelled')",(project_id,purpose)).fetchone():
+    raise ValueError('A request of this kind is already in progress for the project')
+   if profile_only and not environments.describe(c,project_id)['can_choose']:
+    raise ValueError('Enable Docker and controller selection, then restore the automatic project profile')
+   if deploy_after:
+    if not c.execute('SELECT 1 FROM homes WHERE project=?',(project_id,)).fetchone():
+     raise ValueError('Configure a project home agent with deployment steps first')
+    if c.execute("SELECT 1 FROM tasks WHERE project=? AND kind='sync' AND status IN ('held','pending','running')",(project_id,)).fetchone():
+     raise ValueError('Finish the current deployment before requesting another')
+   c.execute('INSERT INTO board_intent VALUES(?,?,?)',(id,project_id,purpose))
+   _event(c,id,'Deployment approval required after completion' if deploy_after else 'Controller profile selection only',now)
   if ask is not None: _set_ask(c,id,ask)
   if repeating: c.execute('INSERT OR REPLACE INTO board_repeating(task,job) VALUES(?,?)',(id,repeating)); _event(c,id,'A run of the repeating job '+_job_label(repeating,c),now)
   if use_tools is not None: tools_set_use(c,id,use_tools)   # 1.98.0: Use tools for this one
@@ -788,12 +871,12 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
  BOARD_WAKE.set()
  return out
 def board_task_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
- ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None):
+ ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None,deploy_after: bool=False,profile_only: bool=False):
  """Admin (portal): add an item to the board; the leader breaks it into tasks (kind task adds one ready task as written). ask: true asks on
  the computer before its work runs, false runs it in the background; left out, the board's setting decides. tools (kind task, hub 1.87.0):
  what it needs, added to its project's list (hub 1.98.0). use_tools (hub 1.98.0): false gives it no tools beyond its folder. repeating (hub 1.89.0): the repeating job it is
  a run of, so it waits in the board's Repeating jobs group instead of the columns."""
- return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools)
+ return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools,deploy_after,profile_only)
 def _readable(c,key):
  if not key or key=='web': return None
  from hubstore.access import _readable as _r
@@ -910,6 +993,10 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
  was sent."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id); now=time.time(); sets={}; withdraw=''
+  purpose=_intent(c,id)
+  if purpose=='profile' and as_task: raise ValueError('Profile selection cannot become an editing task')
+  if purpose and status=='todo' and r['status'] in ('done','cancelled'):
+   raise ValueError('Create a new board request for this project')
   if title is not None or detail is not None or size is not None or priority is not None:
    t,d=_clean_task(r['title'] if title is None else title,r['detail'] if detail is None else detail,r['size'] if size is None else size,r['priority'] if priority is None else priority)
    sets.update(title=t,detail=d,size=r['size'] if size is None else size,priority=r['priority'] if priority is None else priority)
@@ -954,8 +1041,7 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
        c.execute("UPDATE board_tasks SET note='withdrawing' WHERE id=?",(k['id'],))
       c.execute("UPDATE board_tasks SET status='cancelled',finished=?,updated=? WHERE id=?",(now,now,k['id'])); _event(c,k['id'],'Cancelled with its product',now)
   if sets:
-   sets['updated']=now
-   c.execute(f"UPDATE board_tasks SET {','.join(k+'=?' for k in sets)} WHERE id=?",(*sets.values(),id))
+   _set(c,id,now,**sets)
   out=_view(c,_row(c,id),True)
  if withdraw:
   try: prompt_handoff_cancel(withdraw)
@@ -1120,7 +1206,70 @@ def _item_review_prompt(c,p):
  parts=list(head)
  for n,k in batch: parts+=shell(n,k,_cut(k['detail'],detail) or '(No more detail was given.)',_cut(k['result'],answer))
  return _fit(parts,tail)
+def _live_runs(c,now):
+ rows=c.execute("""SELECT t.id,t.title,t.tries,t.attempts,h.claimed,h.detail,w.saved FROM board_tasks t
+                   JOIN prompt_handoffs h ON h.id=t.handoff LEFT JOIN worker_receipts w ON w.handoff=h.id
+                   WHERE h.status='claimed' AND (h.lease_until=0 OR h.lease_until>?)
+                   ORDER BY h.claimed LIMIT 50""",(now,))
+ runs=[]
+ for row in rows:
+  detail=row['detail'] or ''
+  match=re.fullmatch(r'OpenCode (work|review) ([a-z0-9./-]{1,80}) requests (\d{1,3})/(\d{1,3})',detail)
+  r=dict(id=row['id'],title=row['title'],elapsed=max(0,int(now-(row['claimed'] or now))),
+         retries=row['tries'],fixes=row['attempts'],phase='running')
+  if row['saved']: r['checkpoint_at']=row['saved']
+  if match and 0<=int(match[3])<=int(match[4])<=500:
+   r.update(phase=match[1],model=match[2],used=int(match[3]),limit=int(match[4]))
+  elif detail.startswith('Checking combined changes'): r['phase']='testing'
+  elif detail.startswith('Preparing OpenCode worker'): r['phase']='starting'
+  runs.append(r)
+ return runs
+
+
+def board_insights():
+ """Owner-only aggregate board results and current worker readiness."""
+ from hubstore import board_metrics
+ with connect() as c:
+  now=time.time()
+  checks=[]
+  for row in c.execute('''SELECT w.checked,w.included,w.candidate,p.title,p.project,p.base_rev,p.state,p.key,j.name,j.revision
+                          FROM worker_checks w JOIN change_proposals p ON p.id=w.proposal JOIN projects j ON j.id=p.project
+                          WHERE p.state='open' ORDER BY w.checked DESC LIMIT 6'''):
+   included=json.loads(row['included'])
+   active=[r[0] for r in c.execute("SELECT p.id FROM change_proposals p JOIN prompt_handoffs h ON h.worker_proposal=p.id "
+                                  "WHERE p.project=? AND p.key=? AND p.state IN ('open','landing') ORDER BY p.id",(row['project'],row['key']))]
+   checks.append(dict(project=row['name'],revision=row['base_rev'],count=len(included)+1,checked=row['checked'],
+                      stale=row['revision']!=row['base_rev'] or len(active)!=len(included)+1 or not set(included)<=set(active)))
+  s=_settings(c)
+  control={k:s[k] for k in ('running','review','parallel','lease_minutes','max_fixes')}
+  for name in LEADERS:
+   cfg=s[name]
+   control[name]=dict(backend=cfg['backend'],model=cfg['computer_model'] if cfg['backend']=='computer' else cfg['model'])
+  return dict(workers=worker_status.snapshot(c,now),results=board_metrics.snapshot(c,now),checks=checks,
+              runs=_live_runs(c,now),control=control)
+
+def _project_context(c,project_id):
+ if not project_id: return ''
+ from hubstore.context_index import summarize
+ from hubstore.lookups import _manifest
+ row=c.execute('SELECT revision FROM projects WHERE id=?',(project_id,)).fetchone()
+ if not row or not row[0]: return ''
+ summary=summarize(_manifest(c,project_id,row[0]))
+ # Only derived language names and a preset go to external leaders.
+ parts=[]
+ if summary['languages']: parts.append('Project languages by file count: '+', '.join(summary['languages']))
+ if summary['confidence'] and environments.describe(c,project_id)['can_choose']:
+  parts.append('Suggested profile from project files: '+summary['suggested_profile']+'. Check it against the requested work.')
+ return ' '.join(parts)
+
+def _intent(c,id):
+ row=c.execute('SELECT purpose FROM board_intent WHERE task=?',(id,)).fetchone()
+ return row[0] if row else ''
+
 def _breakdown_prompt(c,t):
+ if _intent(c,t['id'])=='profile':
+  return ('Choose a supported Docker profile only. No file changes or tasks. Return only JSON with the environment field. '
+          +environments.leader_hint(c,t['project'])+' '+_project_line(c,t['project'],False)+' '+_project_context(c,t['project']))
  return _fit(['# Break an item into tasks','',"You are the leader (the task controller) of an AI Hub board. Someone added the item below "
   'to the board. Break it into tasks that coding agents can do one at a time, before any of it reaches the board.','',f"Item: {t['title']}",'',
   t['detail'] or '(No more detail was given: work from the title.)',_project_line(c,t['project'],False),*_reply_part(t,'Your earlier answer')],
@@ -1136,6 +1285,7 @@ def _breakdown_prompt(c,t):
   '"folders":[{"path":"/absolute/path","access":"read" or "write","reason":"why"}]. The owner allows each before that task starts. Name '
   'the narrowest folder that will do; never a home folder as a whole, a system folder or a folder that holds keys. Leave folders out when '
   'the work stays in its folder.','',
+  environments.leader_hint(c,t['project']),_project_context(c,t['project']),
   'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
   '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
 def _reply_part(t,earlier):
@@ -1154,15 +1304,28 @@ def _verdict(text):
    return m.group(1).lower(),rest
  return None,''
 def _answer_json(text):
- """The JSON in a leader's answer (perhaps in a code fence); ValueError when there is none."""
+ """The JSON in a leader's answer (perhaps in a code fence); ValueError when there is none. 1.104.1: an OpenCode leader's answer comes
+ after its worker report, so each code fence is tried in turn, then the whole text, then the longest JSON value found anywhere in it."""
  text=text or ''
- m=re.search(r'```(?:json)?\s*(.*?)```',text,re.S)
- body=m.group(1) if m else text
- start=min([i for i in (body.find('{'),body.find('[')) if i>=0],default=-1)
- if start<0: raise ValueError('no JSON in the answer')
- end=max(body.rfind('}'),body.rfind(']'))
- try: return json.loads(body[start:end+1])
- except ValueError: raise ValueError('the answer is not valid JSON') from None
+ found=False
+ for body in [m.group(1) for m in re.finditer(r'```(?:json)?\s*(.*?)```',text,re.S)]+[text]:
+  start=min([i for i in (body.find('{'),body.find('[')) if i>=0],default=-1)
+  if start<0: continue
+  found=True
+  end=max(body.rfind('}'),body.rfind(']'))
+  try: return json.loads(body[start:end+1])
+  except ValueError: pass
+ if not found: raise ValueError('no JSON in the answer')
+ best=None; dec=json.JSONDecoder(); opener=re.compile(r'[\[{]'); pos=0
+ while True:
+  m=opener.search(text,pos)
+  if not m: break
+  try: val,stop=dec.raw_decode(text,m.start())
+  except ValueError: pos=m.start()+1; continue
+  if isinstance(val,(dict,list)) and (best is None or stop-m.start()>best[0]): best=(stop-m.start(),val)
+  pos=stop
+ if best: return best[1]
+ raise ValueError('the answer is not valid JSON')
 def _tasks_from(text):
  """The task list in a leader's answer (JSON, perhaps in a code fence), checked; ValueError when it is not one."""
  d=_answer_json(text)
@@ -1195,17 +1358,32 @@ def _controller_ask(ctl,prompt,which='controller'):
  with connect() as c: stored=_key_stored(c,which)
  headers={'Content-Type':'application/json'}
  if stored:
-  try: headers['Authorization']='Bearer '+unseal(stored,KEYS[which][1])
+  try: key=unseal(stored,KEYS[which][1])
   except SealError: raise ValueError(f'the stored key for {low} cannot be opened (the hub key changed): enter it again') from None
+  headers['Authorization']='Bearer '+key
  elif ctl['backend']!='local': raise ValueError(f'no API key is stored for {low} (Board, Leader and settings)')
  local=ctl['allow_local'] or ctl['backend']=='local'
- url=_clean_url(ctl['base_url'],local)+'/chat/completions'
- body=json.dumps({'model':ctl['model'],'temperature':0.2,'messages':[{'role':'system','content':'You are the leader (the task controller) of an AI Hub board. Answer exactly as asked.'},
-  {'role':'user','content':prompt}]}).encode()
+ base=_clean_url(ctl['base_url'],local); u=urlsplit(base)
+ anthropic=ctl['backend']=='api' and u.scheme=='https' and (u.hostname or '')=='api.anthropic.com' and u.path=='/v1'
+ if anthropic:
+  url=base+'/messages'
+  headers['anthropic-version']='2023-06-01'
+  if stored: headers['x-api-key']=key; del headers['Authorization']   # the unsealed key goes to this host only
+  body=json.dumps({'model':ctl['model'],'max_tokens':4096,'system':'You are the leader (the task controller) of an AI Hub board. Answer exactly as asked.',
+   'messages':[{'role':'user','content':prompt}]}).encode()
+ else:
+  url=base+'/chat/completions'
+  body=json.dumps({'model':ctl['model'],**({} if u.hostname=='api.openai.com' else {'temperature':0.2}),
+   'messages':[{'role':'system','content':'You are the leader (the task controller) of an AI Hub board. Answer exactly as asked.'},
+   {'role':'user','content':prompt}]}).encode()
  try: status,text=_board_post(url,body,headers,local)
  except ValueError: raise
  except Exception as e: raise ValueError(f'could not reach {urlsplit(url).hostname}: {type(e).__name__}') from None
  if status!=200: raise ValueError(f'{urlsplit(url).hostname} answered HTTP {status}'+(': check the key' if status in (401,403) else ': out of credit or rate limited' if status in (402,429) else ''))
+ if anthropic:
+  try:
+   return '\n'.join(part['text'] for part in json.loads(text)['content'] if part.get('type')=='text')
+  except (ValueError,KeyError,IndexError,TypeError,AttributeError): raise ValueError(f'{low} answered something that is not a Messages reply') from None
  try: return json.loads(text)['choices'][0]['message']['content'] or ''
  except (ValueError,KeyError,IndexError,TypeError): raise ValueError(f'{low} answered something that is not a chat completion') from None
 def board_controller_test(which: str='controller'):
@@ -1232,7 +1410,8 @@ def _entries(c):
  return [dict(r) for r in c.execute('SELECT * FROM board_agents WHERE enabled=1 ORDER BY created')]
 def _load(c):
  out={}
- for r in c.execute("SELECT assignee,reviewer,stage FROM board_tasks WHERE status IN ('underway','review') AND handoff!=''"):
+ for r in c.execute("SELECT assignee,reviewer,stage FROM board_tasks t WHERE status IN ('underway','review') AND handoff!='' "
+                    "AND NOT EXISTS(SELECT 1 FROM prompt_handoffs h WHERE h.id=t.handoff AND h.status='answered' AND h.worker_proposal!='')"):
   who=r['reviewer'] if r['stage'] in ('review','breakdown') else r['assignee']   # 1.73.0: a roster agent breaking an item down is busy too
   if who: out[who]=out.get(who,0)+1
  return out
@@ -1244,17 +1423,44 @@ def _owners(c,target):
 def _allowed(c,e,t,s):
  projects=_json(e['projects'],[])
  return not projects or t['project'] in projects
+def _for_project(c,t,receivers,now):
+ # Filter before ranking so an offline or unsupported key cannot win on preference.
+ if not t['project']: return receivers,''
+ env=environments.describe(c,t['project'])
+ if not env['active']: return receivers,''
+ profile=env['profile']
+ ready=worker_status.ready_reports(c,profile,now)
+ candidates=[]
+ for x in receivers:
+  if x['app'] or x['id'] not in ready: continue
+  if ready[x['id']].get('opencode_stack'):
+   x=dict(x,agents=['opencode'],unattended=['opencode'],opencode_stack=True,models={'opencode':[
+    'deeprelay/deepseek-v4.1-flash','vibe/mistral-large-4','vibe/glm-5.3']})
+  candidates.append(x)
+ return candidates, 'Docker '+profile+' requires a ready receiver (client 1.45+). Check Worker health.'
+
+def _docker_never(e,receivers):
+ """1.104.4: True when a roster entry can never take a Docker task: its computer is not ready for Docker work, or every ready computer it
+ could use has reported its agents and none has this one (the OpenCode stack offers only opencode). A computer that has not reported its
+ agents may have it."""
+ keys=receivers if e['target']==ANY else _keys_of(receivers,e['target'])
+ if not keys or not e['agent']: return not keys
+ return all(x['agents'] for x in keys) and not any(e['agent'] in x['agents'] for x in keys)
 def _pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=(),prefer='',ranks=None,uptimes=None,tload=None):
  """The roster entry to hand this to (tier strong or worker), or (None, why): of those that can take it now (listening, under their limit,
  with the agent and model they name, on a computer online at least mostly_online percent of the week), by preference then usage left (pick_by
  preference) or usage left then preference (pick_by usage), then uptime and load. An entry that any computer may take comes back as a copy
  whose target is the computer picked for it (_place). When none can take it and none is just busy, any agent on the owner's computers may
  (any_agent, hub 1.79.0: _any_pick)."""
+ receivers,docker_note=_for_project(c,t,receivers,now)
+ if docker_note and not receivers: return None,docker_note
  cands=[e for e in entries if e['tier']==tier]
  if not cands:   # nobody of that tier on the roster: the other tier does it
   cands=[e for e in entries if e['tier']!=tier]
  why=[]; best=None; busy=False
  for e in cands:
+  if docker_note and _docker_never(e,receivers):   # 1.104.4: it can never do this Docker work, so its being busy is no reason to wait for it
+   why.append(f"no computer has {e['agent']} for Docker work"); continue
   if e['id'] in avoid and len(cands)>1: why.append('tried'); continue
   if not _allowed(c,e,t,s): why.append('kept to other projects'); continue
   if e['target']!=ANY and not _owners(c,e['target']): why.append("another person's computer"); continue
@@ -1278,6 +1484,7 @@ def _pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=(),prefer='',rank
  if s['any_agent'] and not busy:   # an agent on the list that is only busy comes free: wait for it rather than go round its limit
   e,other=_any_pick(c,receivers,o,levels,uptimes or {},tload or {},s,now,avoid,prefer)
   if e: return e,''
+ if docker_note: why.append('Docker work goes only to a computer ready for it (Worker health)')   # 1.104.4: one is ready here
  if not entries: return None,"No agent is on the board's roster yet (Board, Sub agents)"+(', and no other agent of yours can take it: '+other if other else '')
  return None,('No '+('supervisor' if tier=='strong' else 'worker')+' can take it now'+(': '+', '.join(sorted(set(why))) if why else '')
   +('; nor any other agent of yours: '+other if other else ''))
@@ -1288,6 +1495,17 @@ def _send(c_ignored,t,e,prompt):
  h=prompt_handoff_create('web',prompt,e['target'],e['agent'],e['model'],background=not ask,project=t['project'] or '',long=True)   # 1.81.0: its client saves a patch the agent left; 1.82.1: up to 120,000 characters
  return h['id'],h.get('warning','')
 def _set(c,id,now,**f):
+ if f.get('status') in ('done','cancelled') and _intent(c,id)=='deploy':
+  task=_row(c,id)
+  if task['status'] not in ('done','cancelled'):
+   from hubstore.tasks import _alert_held
+   rows=c.execute("SELECT * FROM tasks WHERE project=? AND kind='sync' AND status='held'",(task['project'],)).fetchall()
+   for row in rows:
+    if f['status']=='cancelled':
+     c.execute("UPDATE tasks SET status='skipped',finished=?,result='Board deployment cancelled' WHERE id=?",(now,row['id']))
+    else:
+     _alert_held(c,row['project'],row['target'],'sync','',row['revision'],'web')
+   if f['status']=='done': _event(c,id,'Deployment sent for approval' if rows else 'No new revision to deploy',now)
  f['updated']=now
  c.execute(f"UPDATE board_tasks SET {','.join(k+'=?' for k in f)} WHERE id=?",(*f.values(),id))
 def _needs_you(c,t,why,now):
@@ -1324,7 +1542,7 @@ def _empty(c,e,why,now):
   for k in _out_keys(c,e['target']): _mark_out(c,k,e['agent'],now+EMPTY_FOR,now)
 def _collect(c,s,now,actions):
  """Answers to the work the board handed out: move each task on. Withdrawals to make are added to actions."""
- rows=c.execute("SELECT t.*,h.status AS h_status,h.reply AS h_reply,h.detail AS h_detail,h.progress AS h_progress,h.created AS h_created,h.claimed AS h_claimed "
+ rows=c.execute("SELECT t.*,h.status AS h_status,h.reply AS h_reply,h.detail AS h_detail,h.progress AS h_progress,h.created AS h_created,h.claimed AS h_claimed,h.lease_until,h.lease_saved,h.worker_proposal "
   ",h.to_device AS h_to FROM board_tasks t LEFT JOIN prompt_handoffs h ON h.id=t.handoff WHERE t.status IN ('underway','review','cancelled','done','todo','needs_you') AND t.handoff!='' AND t.handoff!='api'").fetchall()
  entries={r['id']:dict(r) for r in c.execute('SELECT * FROM board_agents')}
  strong=any(e['tier']=='strong' and e['enabled'] for e in entries.values())
@@ -1338,12 +1556,32 @@ def _collect(c,s,now,actions):
    _set(c,t['id'],now,handoff=''); continue
   if hs=='pending':
    if t['h_created']<now-s['checkin_minutes']*60:
-    actions.append(('withdraw',t['handoff']))
+    # Retire pending offers before releasing the write lock, so no claim can race reassignment.
+    c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=? WHERE id=? AND status='pending'",(now,t['handoff']))
     label=_target_label(c,who['target']) if who else LEADER_NAMES.get(wid[7:],'The leader').lower()+"'s computer" if wid.startswith('leader:') else 'the agent'
     gone=_avoid(t,_tried(ent,wid,t['h_to']))
     if item: _set(c,t['id'],now,handoff='',avoid=gone,note='')
     else: _set(c,t['id'],now,status='review' if stage=='review' else 'todo',handoff='',avoid=gone,note='')
     _event(c,t['id'],f"Nobody at {label} took it in {s['checkin_minutes']} minutes: offered to another agent",now)
+   continue
+  if hs=='claimed' and t['lease_until'] and t['lease_until']<=now:
+   c.execute("UPDATE prompt_handoffs SET status='expired',finished=?,detail='Worker lease expired' WHERE id=?",(now,t['handoff']))
+   _event(c,t['id'],'Worker lease expired without a heartbeat',now)
+   hs='expired'
+  if t['worker_proposal'] and hs!='claimed':
+   change=c.execute('SELECT state,revision FROM change_proposals WHERE id=?',(t['worker_proposal'],)).fetchone()
+   ref='change:'+t['worker_proposal']
+   if hs!='answered' or not change or change['state'] not in ('open','landing','approved'):
+    _needs_you(c,t,'Check staged change '+ref+' before retrying.',now)
+    continue
+   if change['state']!='approved':
+    note='Waiting for Approvals on '+ref
+    if t['note']!=note:
+     _set(c,t['id'],now,note=note); _event(c,t['id'],note,now)
+    continue
+   _event(c,t['id'],f"Approved {ref} landed in revision {change['revision']}",now)
+  if t['lease_saved'] and hs not in ('claimed','answered'):
+   _needs_you(c,t,f"Worker saved revision {t['lease_saved']} without a successful reply. Review it before retrying.",now)
    continue
   if hs=='claimed':
    if t['h_claimed'] and t['h_claimed']<now-STILL_RUNNING*60 and not t['note']:
@@ -1352,6 +1590,11 @@ def _collect(c,s,now,actions):
   reply=t['h_reply'] or t['h_detail'] or ''
   label=(who['label'] or _target_label(c,who['target'])) if who else LEADER_NAMES.get(wid[7:],'The agent') if wid.startswith('leader:') else 'The agent'
   if hs!='answered':
+   if hs=='failed' and ATTEMPT_CAP in reply[:2000]:   # 1.104.4: the OpenCode stack's own per-attempt request cap, not the provider's usage
+    _set(c,t['id'],now,tries=t['tries']+1)
+    _needs_you(c,_row(c,t['id']),f"{label} used up the provider requests one attempt may make before it finished. Raise Provider requests per attempt "
+     "(Settings, next to Docker environments) or split the task, then send it back.",now)
+    continue
    if hs=='failed' and OUT_OF_USAGE.search(reply[:2000]):
     _empty(c,who,reply,now); what=f'{label} is out of usage: offered to another agent'
    elif hs=='failed': what=f'{label} could not do it: '+_cut(reply,200)
@@ -1365,7 +1608,7 @@ def _collect(c,s,now,actions):
     if tries>=MAX_TRIES: _set(c,t['id'],now,stage='',handoff='',tries=0); _batch_needs_you(c,_row(c,t['id']),f'Nobody could review its finished tasks: {what}',now)
     else: _set(c,t['id'],now,handoff='',tries=tries,avoid=_avoid(t,_tried(ent,wid,t['h_to']))); _event(c,t['id'],what+' (the review of its finished tasks)',now)
     continue
-   if tries>=MAX_TRIES: _set(c,t['id'],now,tries=tries); _event(c,t['id'],what,now); _needs_you(c,_row(c,t['id']),what,now); continue
+   if tries>=(MAX_TRIES if stage=='review' else s['worker_attempts']): _set(c,t['id'],now,tries=tries); _event(c,t['id'],what,now); _needs_you(c,_row(c,t['id']),what,now); continue
    _set(c,t['id'],now,status='review' if stage=='review' else 'todo',handoff='',tries=tries,avoid=_avoid(t,_tried(ent,wid,t['h_to'])),note='')
    _event(c,t['id'],what,now); continue
   if stage=='breakdown': _broken_down(c,t,reply,now); continue
@@ -1465,6 +1708,13 @@ def _breaker(c,p):
  e=c.execute('SELECT * FROM board_agents WHERE id=?',(p['reviewer'],)).fetchone() if p['reviewer'] else None
  return _entry_label(c,dict(e)) if e else 'The leader'
 def _broken_down(c,p,reply,now):
+ if _intent(c,p['id'])=='profile':
+  try: answer=_answer_json(reply)
+  except ValueError: answer={}
+  profile=environments.leader_choose(c,p['project'],answer) if isinstance(answer,dict) and isinstance(answer.get('environment'),str) else ''
+  if not profile: return _needs_you(c,p,'No valid profile returned or project settings changed. Check the environment and retry.',now)
+  _set(c,p['id'],now,result='Selected '+profile)
+  return _done(c,p,now,'Controller selected the '+profile+' development environment')
  try: tasks=_tasks_from(reply)
  except ValueError as e:
   tries=p['tries']+1
@@ -1473,7 +1723,10 @@ def _broken_down(c,p,reply,now):
   return
  who=_breaker(c,p); before=_json(p['depends'],[])
  prio=lambda x: p['priority'] if p['priority']!=2 else x['priority']   # the person's First or Later wins; else the leader's order
- tools,dropped=tools_from_answer(_answer_json(reply))   # 1.87.0: the tools the work needs; new ones wait for the owner's OK
+ answer=_answer_json(reply)
+ profile=environments.leader_choose(c,p['project'],answer)
+ if profile: _event(c,p['id'],'Controller selected the '+profile+' development environment',now)
+ tools,dropped=tools_from_answer(answer)   # 1.87.0: the tools the work needs; new ones wait for the owner's OK
  if dropped: _event(c,p['id'],'Left out of its tool list: '+'; '.join(dropped[:3]),now)
  if len(tasks)==1:   # a small item stays one task: the item itself becomes it, so its id still names the work
   x=tasks[0]
@@ -1510,14 +1763,15 @@ def _plan(c,s,now):
  busy=sum(load.values()); out=[]; notes={}; more=dict(ranks=ranks,uptimes=uptimes,tload=tload)
  full=f"Waits: the board runs {s['parallel']} tasks at once (Board, Leader and settings)"
  leaders=any(s[x]['backend']!='none' for x in LEADERS)
- def take(e):
+ def take(e,t=None):
   nonlocal busy
   load[e['id']]=load.get(e['id'],0)+1; busy+=1
-  if e.get('placed'): tload[e['target']]=tload.get(e['target'],0)+1   # a computer picked for it: count it there at once
+  if e.get('placed'):   # a computer picked for it: count it there at once (1.104.4: OpenCode in a Docker project, in its stack)
+   k=_tkey(c,e['target'],e['agent'],t['project'] if t else ''); tload[k]=tload.get(k,0)+1
  def by_leader(t,stage,prompt,other=()):
   """Plan t for the leader (else the fallback leader); with no leader set up, for the supervisor on the roster (else a worker, else any
   agent), one other than `other` when it can. False with a note when it must wait."""
-  w,e=_leader_pick(c,s,t,receivers,o,uptimes,now)
+  w,e=_leader_pick(c,s,t,receivers,o,uptimes,now,stage)
   if w is not None: out.append((t['id'],stage,'api:'+w if e is None else e,prompt)); return True
   if leaders: notes[t['id']]=e; return False
   if busy>=s['parallel']: notes[t['id']]=full; return False
@@ -1525,7 +1779,7 @@ def _plan(c,s,now):
   r,why=_pick(c,t,'strong',entries,receivers,o,levels,load,s,now,avoid=avoid+[x for x in other if x],**more)
   if not r and any(other): r,why=_pick(c,t,'strong',entries,receivers,o,levels,load,s,now,avoid=avoid,**more)
   if not r: notes[t['id']]='Waits: no leader is set up (Board, Leader and settings). '+why; return False
-  take(r); out.append((t['id'],stage,r,prompt)); return True
+  take(r,t); out.append((t['id'],stage,r,prompt)); return True
  for p in c.execute("SELECT * FROM board_tasks WHERE kind='product' AND status='todo' AND needs_yes=0 ORDER BY priority,created").fetchall():
   by_leader(p,'breakdown',_breakdown_prompt(c,p))   # 1.73.0: no leader set up: the supervisor on the roster (else a worker) breaks it down
  if s['review']=='leader':   # 1.79.0: once none of an item's tasks is still to do or underway, its finished ones get one review together
@@ -1549,7 +1803,7 @@ def _plan(c,s,now):
   e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=avoid,prefer='' if review else t['assignee'] if t['stage']=='fix' else '',**more)
   if not e and review and t['assignee']: e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=_json(t['avoid'],[]),**more)   # only the agent that did it is free: it reviews
   if not e: notes[t['id']]=why; continue
-  take(e)
+  take(e,t)
   product=c.execute('SELECT * FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
   out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product)))
  return out,notes
@@ -1563,8 +1817,8 @@ def _hand_out(plan,now):
    if t and (t['handoff'] or t['status'] not in (('underway',) if stage=='item_review' else ('todo','review'))): t=None   # changed meanwhile
    elif t and isinstance(e,str):
     w=e[4:]; ctl=_settings(c)[w]; where=f" ({ctl['model']} at {urlsplit(ctl['base_url']).hostname or 'its address'})"
-    if stage=='breakdown': _set(c,id,now,status='underway',stage='breakdown',handoff='api',reviewer='leader:'+w)
-    else: _set(c,id,now,stage='review',handoff='api',reviewer='leader:'+w,note='')   # a review: the task stays in Review, the item underway
+    if stage=='breakdown': _set(c,id,now,status='underway',stage='breakdown',handoff='api',sent=now,reviewer='leader:'+w)
+    else: _set(c,id,now,stage='review',handoff='api',sent=now,reviewer='leader:'+w,note='')   # a review: the task stays in Review, the item underway
     _event(c,id,SENT[stage]+LEADER_NAMES[w].lower()+where,now)
   if t is None: continue
   if isinstance(e,str): _api_leader(id); sent+=1; continue
@@ -1587,6 +1841,7 @@ def _hand_out(plan,now):
    else: f.update(status='underway',stage=stage,assignee=e['id'])
    _set(c,id,now,**f)
    _event(c,id,SENT.get(stage,'Handed to ')+label,now)
+   if e.get('passed'): _event(c,id,_cut(e['passed'],600),now)
   sent+=1
  return sent
 def _api_leader(id):
@@ -1595,7 +1850,8 @@ def _api_leader(id):
  asks the other one."""
  with connect() as c:
   s=_settings(c); p=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
-  if not p: return
+  if not p or p['handoff']!='api': return
+  started=p['sent']
   prompt=_breakdown_prompt(c,p) if p['stage']=='breakdown' else _item_review_prompt(c,p) if p['kind']=='product' else _review_prompt(c,p)
  w=p['reviewer'][7:] if p['reviewer'].startswith('leader:') and p['reviewer'][7:] in LEADERS else 'controller'
  try: answer=_controller_ask(s[w],prompt,w); err=''
@@ -1603,7 +1859,7 @@ def _api_leader(id):
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
-  if not p or p['handoff']!='api': return
+  if not p or p['handoff']!='api' or p['sent']!=started: return
   label=LEADER_NAMES[w]; item=p['kind']=='product' and p['stage']=='review'
   if err:
    tries=p['tries']+1; why=label+' failed: '+err
@@ -1620,6 +1876,26 @@ def _api_leader(id):
   if p['stage']=='breakdown': _broken_down(c,p,answer,now)
   elif item: _item_reviewed(c,p,answer,label,now,s,strong)
   else: _reviewed(c,p,answer,label,now,s,strong)
+def _recover_controllers(c,s,now):
+ # A supervisor may stop between persisting an API assignment and committing its answer.
+ if not s['running'] or not s['lease_minutes']: return
+ cutoff=now-max(2*API_TIMEOUT,s['lease_minutes']*60)
+ for p in c.execute("""SELECT * FROM board_tasks WHERE handoff='api' AND status IN ('underway','review')
+                      AND updated<? AND stage IN ('breakdown','review')""",(cutoff,)).fetchall():
+  tries=p['tries']+1
+  reason='Controller stopped before recording its answer'
+  if tries>=MAX_TRIES:
+   _set(c,p['id'],now,tries=tries)
+   if p['kind']=='product' and p['stage']=='review':
+    _set(c,p['id'],now,handoff='',stage='')
+    _batch_needs_you(c,_row(c,p['id']),reason,now)
+   else: _needs_you(c,_row(c,p['id']),reason,now)
+   continue
+  fields=dict(handoff='',tries=tries,avoid=_avoid(p,p['reviewer']),note=reason)
+  if p['stage']=='breakdown': fields.update(status='todo',stage='')
+  _set(c,p['id'],now,**fields)
+  _event(c,p['id'],reason+' — retry queued',now)
+
 def board_tick(now=None):
  """One look at the board (the background thread calls it every few seconds, and at once after a change): collect answers, check in on work
  out, hand ready tasks to agents. Returns what it did."""
@@ -1631,6 +1907,7 @@ def board_tick(now=None):
    if int(now//UPTIME_SLOT)!=_UPTIME_LAST[0]:
     receivers,o=_receivers(c,now); _sample_uptime(c,receivers,o,now)
    if not c.execute("SELECT 1 FROM board_tasks WHERE status IN ('todo','underway','review') OR handoff NOT IN ('','api') LIMIT 1").fetchone(): return {'sent':0}
+   _recover_controllers(c,s,now)
    _collect(c,s,now,actions); _take_replies(c,now)   # 1.81.0: replies the owner sent while the work was out
   for kind,hid in actions:
    try: prompt_handoff_cancel(hid)

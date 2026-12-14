@@ -96,15 +96,41 @@ def hook(hub,client,payload):
  context=root/'AI_CONTEXT.md'
  if context.exists() and not context.is_symlink(): next_steps=context.read_text(encoding='utf-8')[:100000]
  # push_merging (client aihub-1.25.0): when someone else saved during the turn, their work is merged into this folder and the turn still saves.
- hub.push_merging(root,summary[:200000],prompt[:200000],next_steps,payload.get('model',client),str(payload.get('turn-id') or payload.get('event_id') or ''))
+ hub.push_merging(root,summary[:200000],prompt[:200000],next_steps,payload.get('model') or hub.agent_of(payload,client),str(payload.get('turn-id') or payload.get('event_id') or ''))
+def bridge_task_id(hub,env=None,cwd=None):
+ """The board or quick task this bridge serves, or ''. The client sets AIHUB_TASK_ID on every task run (aihub-1.53.1); an agent that hands
+ MCP servers only some of its environment (Codex) still starts them in the task's folder, <config>/tasks/<id>."""
+ env=os.environ if env is None else env
+ tid=env.get('AIHUB_TASK_ID','')
+ if not tid:
+  try:
+   here=Path(cwd or os.getcwd()).resolve()
+   if here.parent==hub.CONFIG.with_name('tasks').resolve(): tid=here.name
+  except (OSError,ValueError):
+   return ''
+ return tid if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',tid or '') and '..' not in tid else ''
+def tag_task_save(hub,message,task_id):
+ """aihub-1.53.1: tag a save that a task's worker makes itself as worker-<task>/<n>, so the hub refuses it once the task's time limit or
+ lease is gone, the same as the client's own save. Only patch_files and checkpoint save with an event_id. A retry of one save keeps its tag (n comes from the agent's own event_id when it gave one)."""
+ if not task_id or not isinstance(message,dict) or message.get('method')!='tools/call': return message
+ params=message.get('params')
+ if not isinstance(params,dict) or params.get('name') not in ('patch_files','checkpoint'): return message
+ args=params.get('arguments') if isinstance(params.get('arguments'),dict) else {}
+ own=str(args.get('event_id') or '')
+ if own.startswith('worker-'+task_id+'/'): return message
+ import hashlib, secrets
+ n=hashlib.sha256(own.encode()).hexdigest()[:16] if own else secrets.token_hex(8)
+ return dict(message,params=dict(params,arguments=dict(args,event_id=f'worker-{task_id}/{n}')))
 def mcp_bridge(hub):
  protocol='2025-11-25'
+ task=bridge_task_id(hub)
  for line in sys.stdin:
   message=None
   if not line.strip(): continue
   try:
    message=json.loads(line)
    if message.get('method')=='initialize': protocol=message.get('params',{}).get('protocolVersion',protocol)
+   message=tag_task_save(hub,message,task)
    cfg=hub.load(hub.CONFIG)  # re-read each request: a re-paired key or new URL applies without restarting the bridge
    req=urllib.request.Request(cfg['url'].rstrip('/')+'/mcp',data=json.dumps(message).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocol,**hub.auth_headers(cfg)})
    with urllib.request.urlopen(req,timeout=300) as r:

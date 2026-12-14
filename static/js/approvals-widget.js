@@ -58,10 +58,10 @@ function approvalsWidgetPaint(inbox){
   if(n>rows.length){const more=el('button',`+${n-rows.length} more`,'sm ghost approvals-widget-more');more.type='button';more.onclick=()=>approvalsWidgetGo('');rows.push(more)}
   list.replaceChildren(...rows);list.hidden=!n;
   box.hidden=false;
-  if(!approvalsWidgetShown){approvalsWidgetShown=true;if(currentView==='projects')anim(box,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:260})}
+  if(!approvalsWidgetShown){approvalsWidgetShown=true;if(currentView===($('home-view')?'home':'projects'))anim(box,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:260})}
 }
 async function approvalsWidgetLoad(){
-  if(approvalsWidgetBusy||document.hidden||currentView!=='projects'||typeof approvalsRow!=='function')return;
+  if(approvalsWidgetBusy||document.hidden||currentView!==($('home-view')?'home':'projects')||typeof approvalsRow!=='function')return;
   if(window.AIHubWidgets&&AIHubWidgets.off('approvals'))return;   // 1.92.0: taken off Projects: no reads until it is put back
   approvalsWidgetBusy=true;
   try{

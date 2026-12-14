@@ -1,0 +1,51 @@
+# Board reliability pass on a real item, 2026-12-14
+
+Claude Duet, session_01QAzhiy9tomaodVW5E3TXGg. Erek asked (11:16 UTC) for a reliability pass: follow his Jobsite item (project jobsite-3c2b21, Docker profile base) through breakdown, routing to the OpenCode containers on eg-server, work, saves, review and finish, and fix what stalls before the feature queue goes on. Each failure, its cause and its fix are listed here as they are found.
+
+## 1. The item waited for ever at breakdown (fixed in 1.104.1, revision 531)
+
+- Seen: item bt_90b20c3a548f stayed in To do with "no computer with claude is listening now; no computer with codex is listening now" while eg-server and funnypc were online.
+- Cause: `_leader_pick` kept only Docker-ready receivers, and the only ready one (eg-server's Codex client, OpenCode stack on) offers only OpenCode for Docker work.
+- Fix: a ready stack broke the item down with OpenCode. Details: [board-docker-leader-1.104.1.md](board-docker-leader-1.104.1.md).
+
+## 2. The deploy of 530 and 531 was held by a docs link (fixed in revision 532 by the backup task)
+
+- Seen: eg-server's test gate failed `SecurityOverviewTests.test_every_link_in_the_overview_resolves` with "full-backups.md".
+- Cause: docs/security-overview.md linked `(full-backups.md)`; every link there must start with `../` so a package resolves it.
+- Fix: the link reads `(../docs/full-backups.md)`. Revision 532 went live with 1.104.1.
+
+## 3. The leader ran in OpenCode instead of on Claude or Codex (fixed in 1.104.2)
+
+- Seen: the item went to "The leader on Codex · eg-server (OpenCode in Docker)". Erek: the supervisor "should still be codex or Claude, both of which are on the server anyway".
+- Cause: 1.104.1 still looked for the leader only among Docker-ready receivers, which offer OpenCode alone, and `prompt_handoffs._claim_environment` gave every board hand-off of a Docker project a Docker environment, so a stack receiver would refuse Claude or Codex.
+- Fix: `_leader_pick` looks for the leader's agent on every listening computer; the stack leads only when none has it. `_claim_environment` gives a leader's breakdown or review hand-off (reviewer `leader:…`, agent not OpenCode) no environment and asks no Docker report, so the client runs it on the host in its task folder (no project files are copied there; the agent reads the project through the hub tools). Work tasks are unchanged and still go only to Docker-ready receivers. Test: BoardAgentCatalogTests.test_a_docker_projects_leader_plans_on_the_hosts_own_agent_and_the_work_stays_in_docker; the 1.104.1 test now has no Claude or Codex anywhere.
+- Risks: the leader's agent runs unattended on the host for a Docker project, as it does for other projects (Known gap 3 in docs/security-overview.md); it gets no project folder. A claim made in the moment between the board's send and its link to the task (milliseconds) would still get the environment, as before.
+
+## 4. With 1.104.2 live, the re-added item still went to OpenCode (fixed in 1.104.3)
+
+- Seen: 1.104.2 went live (revision 533, 1568 tests). The re-added item bt_fea867ac1d3f went to "The leader on Codex · eg-server (OpenCode in Docker)" again. That OpenCode breakdown failed after about 10 minutes, and the fallback was sent to the stack too. An earlier note on another task read "The leader: no computer with claude and a model like Claude-Opus-5-5 listening is on at least 80% of the time; The fallback leader: no computer with codex is listening now".
+- Cause: Docker was not the cause. The leader is Claude with the model Claude-Opus-5-5, and Claude Code's client reports only its aliases (opus, sonnet, haiku, fable, mythos: client/modelswitch.py). `model_matches` wants the hint's words inside a listed model, and "claude-opus-5-5" is not inside "opus", so every Claude was passed over before the stack was even tried. The "why" lumps together every reason a computer is passed over (out of usage, cannot run unattended, model, owner), and the stack path threw the reasons away, so nothing showed it.
+- Fix: `model_matches` also takes a full id whose family is a listed alias of three or more letters (fable still does not find opus). `agent_catalog.model_to_send` hands the leader's client that id in lower case (claude-opus-5-5), which the client passes on as `--model`, since it would otherwise send the capitals unchanged. `_leader_where` adds why each listening computer that has the agent was passed over (for example "eg-server: codex is out of usage"). When the stack does lead, the item's history gets a "Passed over: ..." line. Tests: BoardAgentCatalogTests.test_a_full_model_id_matches_its_alias_and_goes_out_in_lower_case and test_the_board_says_why_the_leaders_own_agent_was_passed_over.
+- Not known yet: why the fallback (Codex) was passed over. With 1.104.3 the reason shows on the item. Why the stack's OpenCode breakdown failed after about 10 minutes is not looked into, since the leader should now run on Claude.
+- Risks: roster entries for workers still send their model as set (only the leader's hint is lowered). A one-word hint that names a listed alias now matches it, which is what the client would do with an alias anyway.
+
+## 5. The breakdown worked, then the first task waited "busy with board work" (fixed in 1.104.4)
+
+- Seen: with 1.104.3 live (revision 534, 1570 tests), the item's third OpenCode try failed after about 19 minutes and the leader went to "The leader on eg-server (computer)". Claude broke the item into 14 tasks in under two minutes and added 19 tools. Its answer opened with "Still waiting on the AI Hub tools, which haven't connected yet", so the hub's own tools were not there at the start of that unattended run; the breakdown came from the item's text alone. The first task (Architecture and project scaffold, size big, no dependencies) then stayed in To do with "No supervisor can take it now: Docker base requires a ready receiver (client 1.45+). Check Worker health., no computer has claude; nor any other agent of yours: busy with board work".
+- Cause: a README refresh (Claude - Worker) was running on eg-server's own Claude at the time. `_tload` counts board work per computer, and `_any_pick` turns a computer away once it holds one board task, so the OpenCode stack's containers counted as busy with the computer's README run. Also, in `_pick` a roster entry that is busy (load at max_parallel) sets `busy`, which skips the any-agent fallback, even when that entry's agent (claude) can never work in Docker. And the note said "requires a ready receiver" although one was ready.
+- Fix: `_tload` counts OpenCode work for a Docker project apart, under the target plus `STACK`, and `_any_pick` checks a stack receiver against that count (still one task at a time in the stack). `take` in `_plan` counts a newly planned task the same way. In a Docker project, `_pick` passes over a roster entry whose agent no ready receiver offers ("no computer has claude for Docker work") before it looks at its load. The note now says Docker work goes only to a computer ready for it. Test: BoardAgentCatalogTests.test_work_on_the_computer_does_not_hold_up_its_opencode_stack.
+- Seen, not fixed: the README refresh job for this run says "1.104.0" and "revisions after revision 535 up to 526" while the hub is at 1.104.3, so its version and revision range look wrong. Left for a later look.
+- Risks: work on the computer itself and in its stack can now run at the same time on eg-server, which uses more of its CPU and memory. Host-side OpenCode work (a project without Docker) still counts against the computer.
+
+Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_default_profile_but_scratch_work_can_run): a Docker-ready computer that has not reported its agents counted as having none, so a roster agent there was skipped. Revision 539 skipped the check whenever any ready computer had not reported its agents, so a stray computer in the shared test database turned it off and the new stack test failed. Revision 541 (still 1.104.4) checks each roster entry against its own computer instead (every ready computer for an entry any computer may take); a computer that has not reported its agents may have the agent.
+
+## 6. The first task ran in the OpenCode stack, then waited with nobody to take it (fixed in 1.104.4)
+
+- Seen: bt_07ba62414fc8 went to OpenCode on eg-server at 12:41 UTC (vibe/glm-5.3 through Vibe Bridge, Docker profile base). At 12:51 UTC it failed with "gateway request limit reached". The board read that as out of usage, set OpenCode on eg-server aside for an hour and put the stack on the task's avoid list, so no agent could take it.
+- Cause: the stack's gateway stops an attempt once it has made its provider-request cap (Provider requests per attempt, default 64). No 429 or quota error came from the provider. The board's out-of-usage check matches "limit reached".
+- Fix: a task that hits that cap now goes to Needs you with the reason and the setting to raise. The agent is no longer marked out of usage.
+- Not changed: the cap itself, since it decides how many Vibe credits one attempt may spend (Erek's call), and the client's "(1, model or command unavailable)" label on such a failure, which is misleading. The attempt left no files in the task folder.
+
+## Still to follow
+
+- With 1.104.4 live, check the first task goes to the OpenCode stack (any:opencode on eg-server), then record each later stage (OpenCode runs, saves, review, finish) here.

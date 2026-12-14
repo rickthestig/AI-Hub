@@ -50,6 +50,8 @@ with connect() as c:
   edits TEXT NOT NULL DEFAULT '[]',key TEXT NOT NULL DEFAULT '',session TEXT NOT NULL DEFAULT '',who TEXT NOT NULL DEFAULT '',state TEXT NOT NULL,
   files INTEGER NOT NULL DEFAULT 0,removes INTEGER NOT NULL DEFAULT 0,created REAL NOT NULL,updated REAL NOT NULL,decided_by TEXT NOT NULL DEFAULT '',
   revision INTEGER,error TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS worker_checks(proposal TEXT PRIMARY KEY REFERENCES change_proposals(id) ON DELETE CASCADE,
+  candidate TEXT NOT NULL, included TEXT NOT NULL, checked REAL NOT NULL);
  CREATE INDEX IF NOT EXISTS change_proposals_state ON change_proposals(state,created);
  CREATE INDEX IF NOT EXISTS change_proposals_key ON change_proposals(key,state);
  ''')
@@ -151,7 +153,36 @@ def _cr_try(c,project_id,base_rev,edits):
   others={path for path in set(base)|set(current) if base.get(path)!=current.get(path)}
  manifest,texts,done,conflicts,_=_apply(c,current,edits,base,others)
  return p['revision'],current,manifest,texts,done,conflicts
-def propose_change(project_id: str,base_revision: int,title: str,edits: list[dict],body: str='',session: str='',auth: str=''):
+def _candidate(c,project_id,base,auth,handoff,edits):
+ # Never expose another key's unapproved edits to a receiver.
+ claim=c.execute("SELECT h.* FROM prompt_handoffs h JOIN board_tasks t ON t.handoff=h.id "
+                 "WHERE h.id=? AND h.claimed_by=? AND h.project=? AND h.status='claimed' "
+                 "AND h.worker_proposal='' AND (h.lease_until=0 OR h.lease_until>?) AND t.status='underway'",
+                 (handoff,auth,project_id,time.time())).fetchone()
+ if not claim or project(c,project_id)['revision']!=base:
+  raise ValueError('Check needs a live worker and the current project revision')
+ rows=c.execute("SELECT p.id,p.base_rev,p.edits FROM change_proposals p JOIN prompt_handoffs h ON h.worker_proposal=p.id "
+                "WHERE p.project=? AND p.key=? AND p.state IN ('open','landing') ORDER BY p.id LIMIT 21",(project_id,auth)).fetchall()
+ if len(rows)>20 or sum(len(r['edits']) for r in rows)>PROPOSAL_BYTES:
+  raise ValueError('Review pending worker changes before testing more')
+ combined=[]; seen=set()
+ for batch in [json.loads(r['edits']) for r in rows]+[edits]:
+  paths={e['path'] for e in batch}
+  if paths & seen: raise ValueError('Worker proposals overlap. Review the shared files before combining.')
+  seen.update(paths); combined.extend(batch)
+ if any(r['base_rev']!=base for r in rows):
+  raise ValueError('An earlier worker proposal needs review against the current revision')
+ _cr_edits(combined)
+ _,_,manifest,texts,done,conflicts=_cr_try(c,project_id,base,combined)
+ if conflicts or sum(len(t.encode()) for t in texts.values())>PROPOSAL_BYTES:
+  raise ValueError('Combined changes conflict or exceed the integration limit')
+ import hashlib
+ digest=hashlib.sha256(json.dumps([project_id,base,auth,handoff,[r['id'] for r in rows],combined],sort_keys=True).encode()).hexdigest()
+ return dict(check=digest,revision=base,proposals=[r['id'] for r in rows],texts=texts,
+             remove=[k for k in done if k not in texts and k not in manifest])
+
+
+def propose_change(project_id: str,base_revision: int,title: str,edits: list[dict],body: str='',session: str='',auth: str='',worker_handoff: str='',integration_preview: bool=False,checked_candidate: str=''):
  """Propose a change to a project for review instead of saving it: it lands as a new revision only after the owner (or a maintainer of the
  project, on a hub where maintainers decide) approves it in Approvals. Use it when a save is refused with "makes changes from here wait for
  review", or whenever a change should be looked at first. edits: the same as patch_files ({"old","new"}, {"diff"}, {"content"} or {"delete": true},
@@ -164,6 +195,13 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
  if not isinstance(body,str) or len(body)>BODY_MAX: raise ValueError(f'body: up to {BODY_MAX} characters')
  if not isinstance(base_revision,int) or isinstance(base_revision,bool): raise ValueError('Integer base_revision required')
  if not auth or auth=='web': raise ValueError('The portal saves directly: propose_change is for keys (agents and computers)')
+ if type(integration_preview) is not bool or not isinstance(checked_candidate,str):
+  raise ValueError('Invalid integration options')
+ if integration_preview or checked_candidate:
+  from hubstore.access import authorize
+  authorize(auth,'get_project',dict(project_id=project_id))
+  authorize(auth,'read_file',dict(project_id=project_id))
+  if not worker_handoff: raise ValueError('Integration requires a worker handoff')
  stored=_cr_edits(edits)
  with connect() as c:
   holder=_holder(auth,session,c=c); project(c,project_id)
@@ -177,15 +215,31 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
   changed=[path for path in done if manifest.get(path)!=current.get(path) or (path in texts and _stored_text(c,current.get(path))!=texts[path])]
   if not changed: raise ValueError('These edits change nothing')
   removes=sum(1 for path in changed if path not in manifest and path not in texts)
+  if integration_preview:
+   return _candidate(c,project_id,base_revision,auth,worker_handoff,edits)
   who=_key_label(c,auth)
  noted=secret_gate('saves',auth,{**{p:texts[p] for p in texts},'title':title,'body':body},project_id)
  pid=secrets.token_hex(6); now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  if checked_candidate:
+   tested=_candidate(c,project_id,base_revision,auth,worker_handoff,edits)
+   if tested['check']!=checked_candidate:
+    raise ValueError('Staged changes moved during testing. Retest this candidate.')
+  if worker_handoff:
+   # Bind one immutable proposal to the current worker inside the insert transaction.
+   if not isinstance(worker_handoff,str) or c.execute(
+       "UPDATE prompt_handoffs SET worker_proposal=? WHERE id=? AND project=? AND claimed_by=? "
+       "AND status='claimed' AND worker_proposal='' AND lease_saved=0 AND (lease_until=0 OR lease_until>?) "
+       "AND EXISTS(SELECT 1 FROM board_tasks WHERE handoff=? AND project=? AND status='underway' AND stage IN ('','work','fix'))",
+       (pid,worker_handoff,project_id,auth,time.time(),worker_handoff,project_id)).rowcount!=1:
+    raise ValueError('Worker handoff expired, already staged or no longer assigned')
   if c.execute("SELECT count(*) FROM change_proposals WHERE state='open'").fetchone()[0]>=PROPOSALS_OPEN: raise ValueError(f'{PROPOSALS_OPEN} proposed changes already wait on this hub: ask the owner to decide some first')
   if c.execute("SELECT count(*) FROM change_proposals WHERE state='open' AND key=?",(auth,)).fetchone()[0]>=PROPOSALS_PER_KEY: raise ValueError(f'This key has {PROPOSALS_PER_KEY} proposed changes waiting already: withdraw some (proposal_withdraw) or wait for a decision')
   c.execute('INSERT INTO change_proposals(id,project,title,body,base_rev,edits,key,session,who,state,files,removes,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             (pid,project_id,title.strip(),body,base_revision,stored,auth,_cut(session or '',120),who,'open',len(changed),removes,now,now))
+  if checked_candidate:
+   c.execute('INSERT INTO worker_checks VALUES(?,?,?,?)',(pid,checked_candidate,json.dumps(tested['proposals']),now))
   r=_cr_proposal(c,pid); deciders=_cr_deciders(c,project_id,auth); name=project(c,project_id)['name']
  if notify_wanted('approvals'):
   try: notify_event('approvals',f'Change waits for your yes: {_cut(title.strip(),80)}',f'{who} proposed a change to {name} ({len(changed)} file{"" if len(changed)==1 else "s"}). '

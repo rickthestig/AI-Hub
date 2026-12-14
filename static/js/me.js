@@ -9,8 +9,8 @@ function when(t){return t?new Date(t*1000).toLocaleString(undefined,{dateStyle:'
 async function api(op,args={}){
   const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
   const data=await r.json().catch(()=>({}));
-  if(r.status===401){location.assign('oauth/portal?next='+encodeURIComponent(location.pathname+location.hash));throw Error('Signing in again...')}   // next: back to this page and its #allow link (hub 1.72.0)
-  if(r.status===403&&data.stepup&&data.url){if(confirm('Confirm it is you: sign in again with your provider. You come straight back to this page, then make the change again.'))location.assign(data.url+(data.url.includes('?')?'&':'?')+'next='+encodeURIComponent(location.pathname+location.hash));throw Error('Confirm it is you, then try again.')}   // next: back to this page (hub 1.53.0)
+  if(r.status===401){stepUp('','oauth/portal?next='+encodeURIComponent(location.pathname+location.hash));throw Error('Sign in to continue, then retry.')}
+  if(r.status===403&&data.stepup){stepUp(data.url);throw Error('Confirm it is you, then try again.')}
   if(!r.ok)throw Error(data.error||'Request failed');
   return data;
 }

@@ -70,7 +70,7 @@ class PullTests(unittest.TestCase):
     def test_copies_are_fetched_checked_reported_and_pruned(self):
         hub = FakeHub({'hub-20261201-010101.sqlite3.aihb': b'AIHB one', 'hub-20261202-010101.sqlite3.aihb': b'AIHB two'})
         lines = self.pull(hub)
-        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), sorted(hub.copies))
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), sorted([*hub.copies, backups.LEDGER]))   # aihub-1.54.0: the ledger of what arrived
         self.assertEqual((self.dest / 'hub-20261202-010101.sqlite3.aihb').read_bytes(), b'AIHB two')
         self.assertEqual(sorted(hub.received), sorted(hub.copies))
         self.assertEqual(hub.urls[0], 'https://hub.test/ai/remote/offsite/hub-20261201-010101.sqlite3.aihb')
@@ -82,7 +82,8 @@ class PullTests(unittest.TestCase):
         hub.offered = {n: sha(d) for n, d in hub.copies.items()}
         lines = self.pull(hub, keep=2)
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()),
-                         ['hub-20200101-000000.sqlite3', 'hub-20261202-010101.sqlite3.aihb', 'hub-20261203-010101.sqlite3.aihb', 'notes.txt'])
+                         [backups.LEDGER, 'hub-20200101-000000.sqlite3', 'hub-20261202-010101.sqlite3.aihb', 'hub-20261203-010101.sqlite3.aihb', 'notes.txt'])
+        self.assertEqual(sorted(backups.load_ledger(self.dest)['arrived']), ['hub-20261202-010101.sqlite3.aihb', 'hub-20261203-010101.sqlite3.aihb'])
         self.assertIn('Removed older copies: hub-20261201-010101.sqlite3.aihb', lines)
 
     def test_a_copy_already_here_is_reported_without_downloading_it_again(self):

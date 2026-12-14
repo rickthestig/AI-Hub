@@ -53,8 +53,8 @@ function onApi(fn) {
   if (W.__uiApiWrapped) return;
   W.__uiApiWrapped = true;
   const portalApi = W.api;
-  W.api = async (op, args = {}) => {
-    const r = await portalApi(op, args);
+  W.api = async (op, args = {}, signal) => {
+    const r = await portalApi(op, args, signal);
     for (const h of hooks) { try { h(op, args, r); } catch (e) { /* never in the portal's way */ } }
     return r;
   };

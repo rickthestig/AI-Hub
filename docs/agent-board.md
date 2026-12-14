@@ -222,6 +222,13 @@ project are refused, and the answer says how to save it by hand: `aihub.py task 
 another name, `--project` for a task from before 1.81.0, `--base` for the revision it was made on, `--dry-run` to check it first). Git link
 rules still apply: a key whose saves go to a pull request has its save refused.
 
+With leases on (hub 1.103.1, client aihub-1.53.1), a worker's saves stop when its time does. The client runs each task with `AIHUB_TASK_ID`
+set, and its AI Hub MCP bridge (`aihub.py mcp`) tags every `patch_files` and `checkpoint` save the agent makes as `worker-ID/N` (an agent
+that passes MCP servers only part of its environment is still recognised by its run folder). The hub refuses such a save once the lease ran
+out, was revoked or went to another computer, and remembers the first one, so an attempt that saved and then lost its lease stops in Needs
+you instead of being retried over the saved change. `aihub.py task save --id ID` still works after the task answered, so the save-by-hand
+step its answer gives is not refused. Other saving tools (restore, uploads in parts) are not tagged.
+
 **Stop every agent** (Settings, Security) stops all hand-outs at once; answers already out are still collected.
 
 ### In the background (hub 1.76.0, client aihub-1.33.0)

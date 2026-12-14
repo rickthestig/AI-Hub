@@ -100,6 +100,9 @@ function viewTabs(name,label,tabs,classify){
 /* Show the tab that holds node (before focusing it): a view's tabs, the Settings page or a project's tabs. */
 function revealIn(node){
   if(!node||!node.closest)return;
+  const collapsed=node.closest('.settings-fold.is-closed');
+  if(collapsed)collapsed.querySelector('.settings-heading').click();
+
   for(const [name,t] of Object.entries(viewTabSets)){
     const unit=$(name+'-view').contains(node)?node.closest('[data-view-tab]'):null;
     if(unit&&unit.dataset.viewTab!==t.current)t.select(unit.dataset.viewTab);
@@ -139,7 +142,7 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']]
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0); Plugins: static/js/plugins.js (1.100.0)
+const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['infrastructure','Infrastructure'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0); Plugins: static/js/plugins.js (1.100.0)
 // 1.74.0: on a wide window the tabs are a side menu in four groups (the hub, access, work, usage); a gap opens above each group's first tab.
 const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
@@ -170,14 +173,88 @@ function settingsPanel(pane,id,title,text){
   return p;
 }
 function settingsField(label,input){const l=el('label',label);l.append(input);return l}
+function buildEnvironmentSettings(){
+  const panel=settingsPanel('infrastructure','settings-environments','Development environments',
+    'Board workers run builds and tests in a temporary Docker container with a separate project copy. OpenCode receivers can run the agent beside the build container on a private network. Configure provider credentials on the receiver.');
+  panel.hidden=true;
+  const form=el('form');
+  form.id='environment-form';
+  const yesNo=[['false','Off'],['true','On']];
+  const fields={};
+  function option(key,label,choices){
+    const input=developmentSelect('env-'+key,choices);
+    fields[key]=input;
+    return settingsField(label,input);
+  }
+  function number(key,label,min,max){
+    const input=el('input');
+    input.type='number';
+    input.required=true;
+    input.id='env-'+key;
+    input.min=min;
+    input.max=max;
+    fields[key]=input;
+    return settingsField(label,input);
+  }
+  function pair(left,right){
+    const row=el('div',undefined,'field-pair');
+    row.append(left,right);
+    form.append(row);
+  }
+  pair(option('enabled','Docker environments',yesNo),option('profile','Default image',developmentProfiles));
+  pair(option('controller','Allow profile selection at creation and first planning',yesNo),
+       option('network','Container network access',yesNo));
+  pair(number('cpus','CPU limit',1,16),number('memory_mb','Memory (MiB)',128,16384));
+  pair(number('minutes','Task time limit (minutes)',1,240),number('source_mb','Project copy limit (MiB)',1,1024));
+  form.append(el('h4','OpenCode workers'),el('p','Small tasks use DeepSeek Flash. Explicit models take priority. Updated gateways count provider errors toward the limit.','muted small-note'));
+  pair(option('medium','Medium model',[['receiver','Receiver default'],['vibe/mistral-large-4','Mistral Large 4'],['vibe/glm-5.3','GLM 5.3']]),
+       option('escalate','Use medium model on retries and fixes',yesNo));
+  pair(option('review_floor','Minimum OpenCode review (Hub client 1.50+)',[['receiver','Receiver policy'],['proposal','Require approval'],['medium','Medium review and approval']]),
+       option('allow_repair','Allow one repair when enabled on the receiver',yesNo));
+  form.append(number('request_limit','Provider requests per attempt',1,500));
+  const save=el('button','Save defaults','primary');
+  save.type='submit';
+  form.append(el('p','Existing projects can opt in from their Settings tab. Disabling Docker here pauses it for every project.','muted small-note'),save);
+  panel.append(form);
+  function fill(policy,saved){
+    panel.hidden=!policy;
+    if(!policy)return;
+    refreshDraftForm(form,()=>{
+      for(const [key,input] of Object.entries(fields))input.value=String(policy[key]);
+    },saved);
+  }
+  form.onsubmit=busyHandler(save,async()=>{
+    const settings={};
+    for(const [key,input] of Object.entries(fields)){
+      settings[key]=input.type==='number'?input.valueAsNumber:['profile','medium','review_floor'].includes(key)?input.value:input.value==='true';
+    }
+    fill(await api('environment_defaults_set',{settings}),true);
+    notice('Development defaults saved.');
+  });
+  return fill;
+}
+async function loadInfrastructureHosts(){
+  if(!portalMay('board_insights'))return;
+  const rows=$('infrastructure-hosts');
+  rows.textContent='Checking workers...';
+  try{
+    const {workers}=await api('board_insights',{});
+    rows.replaceChildren(...workers.map(boardWorkerRow));
+    if(!workers.length)rows.textContent='No workers have reported yet.';
+  }catch{rows.textContent='Worker reports unavailable. Try refreshing.'}
+}
+let fillEnvironment;
 function settingsBuild(){
   let v=$('settings-view');
   if(!v){v=el('section',undefined,'view');v.id='settings-view';v.hidden=true;$('main').append(v)}   // a page saved before hub 1.27.0
   settingsTabs=tabBar('settings-tabs','Settings sections',SETTINGS_TABS,(key,changed)=>{
     for(const [k] of SETTINGS_TABS)$('settings-pane-'+k).hidden=k!==key;
     if(changed)anim($('settings-pane-'+key),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
-    run(()=>settingsLoad(key))();
+    try{localStorage.setItem('hub.settings.tab',key)}catch{}
+    settingsTabs.loading=settingsLoad(key);
+    run(()=>settingsTabs.loading)();
   });
+  buildSettingsSearch();
   v.replaceChildren(settingsTabs.wrap);v.classList.add('settings-page');
   for(const [k] of SETTINGS_TABS){
     const p=el('div',undefined,'pane');p.id='settings-pane-'+k;p.setAttribute('role','tabpanel');p.setAttribute('aria-labelledby','settings-tabs-'+k);p.hidden=k!=='general';
@@ -187,7 +264,7 @@ function settingsBuild(){
   const turn=()=>{settingsTabs.bar.setAttribute('aria-orientation',settingsWide.matches?'vertical':'horizontal');settingsTabs.move()};
   turn();settingsWide.addEventListener('change',turn);
   // General: the hub's name and links (hub-identity.js keeps the dialog), and the switches from the Settings menu.
-  const hub=settingsPanel('general','settings-identity','Name, logo and links','For everyone who opens this hub. The name shows in the browser tab, the sidebar and on the sign-in pages; your logo in the sidebar, on each person\'s page and on the sign-in pages, and your icon in the tab; the links show under the sections.');
+  const hub=settingsPanel('general','settings-identity','Name, logo and links','Choose the name, logo, browser icon and sidebar links everyone sees.');
   const summary=el('div',undefined,'rows');summary.id='settings-identity-summary';
   const change=el('button','Change name, logo and links');change.id='settings-identity-change';change.type='button';
   change.onclick=()=>{const b=$('identity-toggle');if(b)b.click()};
@@ -198,10 +275,10 @@ function settingsBuild(){
     const go=el('a','Open the setup guide','button');go.href='static/setup-guide.html';go.id='settings-setup-guide-open';
     const grow=el('div',undefined,'actions start');grow.append(go);guide.append(grow);
   }
-  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion are kept in this browser only. The look is one setting for the whole hub, and switching it reloads the page.');
+  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser. Changing the portal look reloads the page for you and sets the look for everyone.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
   // Security: sign-in, the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
-  const signin=settingsPanel('security','settings-signin','Sign-in','How you sign in to this portal and approve new computers and apps: passkeys, or a password with an authenticator code.');
+  const signin=settingsPanel('security','settings-signin','Sign-in','Manage how you sign in and approve new computers and apps.');
   const links=el('div',undefined,'actions start');
   for(const [text,href] of [['Sign-in and passkeys','static/login-setup.html'],['Add a passkey','static/login-setup.html#passkeys'],['Password and authenticator','static/login-setup.html#password'],['Your own sign-in provider','static/login-setup.html#sso']]){   // the last: hub 1.47.0
     const a=el('a',text,'button');a.href=href;links.append(a);
@@ -223,6 +300,15 @@ function settingsBuild(){
   const audit=settingsPanel('security','settings-audit','Audit trail','Every change and every refused call on this hub, newest first.');
   const list=el('div');list.id='audit-list';audit.append(list);
   // Projects: the state page defaults for every project without its own, and a way into one project's Settings tab.
+  fillEnvironment=buildEnvironmentSettings();
+  const hosts=settingsPanel('infrastructure','settings-worker-health','Docker hosts',
+    'Counts include all labeled Hub containers on each engine at the last report. Receivers may share an engine.');
+  const hostRows=el('div',undefined,'rows'),reloadHosts=el('button','Refresh','sm ghost');
+  hostRows.id='infrastructure-hosts';
+  hostRows.setAttribute('aria-live','polite');
+  reloadHosts.onclick=loadInfrastructureHosts;
+  hosts.append(reloadHosts,hostRows);
+  hosts.hidden=!portalMay('board_insights');
   const defaults=settingsPanel('projects','settings-state-defaults','Project state defaults','How every project keeps its state page, history archive and pending notes, unless its own Settings tab says otherwise.');
   const form=el('form');form.id='defaults-form';
   const text=id=>{const i=document.createElement('input');i.id=id;i.autocomplete='off';i.spellcheck=false;return i};
@@ -238,7 +324,7 @@ function settingsBuild(){
     const n=id=>parseInt($(id).value||'0',10)||0;
     await api('project_state_defaults',{state_file:$('defaults-state-file').value.trim(),archive_file:$('defaults-archive').value.trim(),notes_dir:$('defaults-notes-dir').value.trim(),
       merge:mode.value,recent:n('defaults-recent'),state_limit:n('defaults-limit')});
-    notice('Saved the defaults for every project without settings of its own.');await settingsLoad('projects');
+    notice('Saved the defaults for every project without settings of its own.');await settingsLoad('projects',form);
   });
   defaults.append(form);
   const one=settingsPanel('projects','settings-one-project','One project','Access, limits, deploys and the state page of a single project are in that project\'s Settings tab.');
@@ -250,7 +336,7 @@ function settingsBuild(){
   // Teamwork (docs/design-teamwork.md): how agents, and later people, share a project. One panel per teamwork part; locks, the scratchpad and
   // the hub mode add theirs here.
   // Hub mode (hub 1.32.0): one person, or more than one with people, roles and project members.
-  const hm=settingsPanel('teamwork','settings-teamwork-hubmode','Hub mode','One person is the hub as it has always been: every key is yours. More than one person adds people with roles (Settings, People), project members (each project\'s Settings tab) and stricter teamwork settings. People work through keys you make for them, or sign in to their own page with team sign-in (Settings, People); only you sign in to this portal.');
+  const hm=settingsPanel('teamwork','settings-teamwork-hubmode','Hub mode','Team mode adds roles, project members and stricter sharing rules. Manage accounts and team sign-in under People.');
   const hform=el('form');hform.id='teamwork-hub-form';
   const hpick=document.createElement('select');hpick.id='teamwork-hub-mode';
   for(const [val,t] of TEAMWORK_MODES){const o=el('option',t);o.value=val;hpick.append(o)}
@@ -263,16 +349,16 @@ function settingsBuild(){
     let r=await api('hub_mode_set',{mode});
     if(!r.changed&&r.turned_off&&r.turned_off.length){
       const keys=r.turned_off.map(k=>'  '+k.person+': '+k.label).join('\n');
-      if(!confirm(`Make this a one-person hub? These keys of other people stop working until you switch back:\n\n${keys}\n\nTheir locks and open intents end. People, their keys and their project memberships are kept.`)){hpick.value=hform._was;return}
+      if(!confirm(`Make this a one-person hub? These keys of other people stop working until you switch back:\n\n${keys}\n\nTheir locks and open intents end. People, their keys and their project memberships are kept.`)){hpick.value=hform._was;trackSetting({target:hpick});return}
       r=await api('hub_mode_set',{mode,confirm:true});
     }
     const off=(r.turned_off||[]).length;
     if(typeof peopleForget==='function')peopleForget();
     notice(mode==='multi'?'This hub is now for more than one person. Add people in Settings, People.':'This hub is now for one person.'+(off?` ${off} key${off===1?'':'s'} of other people stopped working.`:''));
-    await settingsLoad('teamwork');
+    await settingsLoad('teamwork',hform);
   });
   hm.append(hform,hnote);
-  const team=settingsPanel('teamwork','settings-teamwork-saves','Saves made on an older revision','When an agent saves on top of a revision others have saved over since, with merge on: files nobody else changed save as usual, and a text file both changed is merged line by line unless they changed the same lines.');
+  const team=settingsPanel('teamwork','settings-teamwork-saves','Saves made on an older revision','With merging enabled, independent edits save together. Changes to the same lines still need review.');
   const tform=el('form');tform.id='teamwork-form';
   const merge=document.createElement('select');merge.id='teamwork-merge';
   for(const [val,t] of TEAMWORK_MERGE){const o=el('option',t);o.value=val;merge.append(o)}
@@ -281,7 +367,7 @@ function settingsBuild(){
   tform.append(settingsField('Merge saves',merge),tsave);
   tform.onsubmit=busyHandler(tsave,async()=>{
     await api('teamwork_settings_set',{settings:{merge_saves:merge.value}});
-    notice(merge.value==='never'?'Saves made on an older revision are refused again.':'Saves made on an older revision are merged when the agent asks.');await settingsLoad('teamwork');
+    notice(merge.value==='never'?'Saves made on an older revision are refused again.':'Saves made on an older revision are merged when the agent asks.');await settingsLoad('teamwork',tform);
   });
   team.append(tform,tnote);
   // Locks (hub 1.30.0): agents lock a file, a folder or part of a text file while they work; each lock names who holds it and ends by itself.
@@ -302,11 +388,11 @@ function settingsBuild(){
     for(const k of TEAMWORK_LOCK_KEYS)if(now[k]!==was[k])changed[k]=now[k];   // only what changed, so the rest keeps following the hub mode
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     await api('teamwork_settings_set',{settings:changed});
-    notice('Saved the lock settings.');await settingsLoad('teamwork');
+    notice('Saved the lock settings.');await settingsLoad('teamwork',lform);
   });
   lreset.onclick=busyHandler(lreset,async()=>{
     await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_LOCK_KEYS.map(k=>[k,null]))});
-    notice('Locks follow this hub\'s defaults again.');await settingsLoad('teamwork');
+    notice('Locks follow this hub\'s defaults again.');await settingsLoad('teamwork',lform);
   });
   locks.append(lform,lnote);
   // Agent scratchpad (hub 1.31.0): agents post what they are about to change and check for collisions before saving.
@@ -325,11 +411,11 @@ function settingsBuild(){
     for(const k of TEAMWORK_SCRATCH_KEYS)if(now[k]!==was[k])changed[k]=now[k];   // only what changed, so the rest keeps following the defaults
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     await api('teamwork_settings_set',{settings:changed});
-    notice('Saved the scratchpad settings.');await settingsLoad('teamwork');
+    notice('Saved the scratchpad settings.');await settingsLoad('teamwork',sform);
   });
   sreset.onclick=busyHandler(sreset,async()=>{
     await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_SCRATCH_KEYS.map(k=>[k,null]))});
-    notice('The scratchpad follows this hub\'s defaults again.');await settingsLoad('teamwork');
+    notice('The scratchpad follows this hub\'s defaults again.');await settingsLoad('teamwork',sform);
   });
   pad.append(sform,snote);
   // Clashes (hub 1.96.0): a merged save refused on clashing lines is kept for a person to settle side by side on the clash screen.
@@ -348,11 +434,11 @@ function settingsBuild(){
     for(const k of TEAMWORK_CLASH_KEYS)if(now[k]!==was[k])changed[k]=now[k];
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     await api('teamwork_settings_set',{settings:changed});
-    notice('Saved the clash settings.');await settingsLoad('teamwork');
+    notice('Saved the clash settings.');await settingsLoad('teamwork',cform);
   });
   creset.onclick=busyHandler(creset,async()=>{
     await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_CLASH_KEYS.map(k=>[k,null]))});
-    notice('Clashes follow this hub\'s defaults again.');await settingsLoad('teamwork');
+    notice('Clashes follow this hub\'s defaults again.');await settingsLoad('teamwork',cform);
   });
   cl.append(cform,cnote);
   // The multi-user settings (hub 1.32.0): hidden on a one-person hub, which keeps the short list above.
@@ -369,11 +455,11 @@ function settingsBuild(){
     for(const [key] of TEAMWORK_MULTI){const val=$('teamwork-'+key.replace(/_/g,'-')).value;if(val!==was[key])changed[key]=val}
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     await api('teamwork_settings_set',{settings:changed});
-    notice('Saved the settings for more than one person.');await settingsLoad('teamwork');
+    notice('Saved the settings for more than one person.');await settingsLoad('teamwork',mform);
   });
   mreset.onclick=busyHandler(mreset,async()=>{
     await api('teamwork_settings_set',{settings:Object.fromEntries(TEAMWORK_MULTI.map(([k])=>[k,null]))});
-    notice('These follow the defaults again.');await settingsLoad('teamwork');
+    notice('These follow the defaults again.');await settingsLoad('teamwork',mform);
   });
   multi.append(mform,mnote);
   // 1.74.0: a place on its tab for each settings panel another script builds (SETTINGS_SLOTS), after the panels the tab's own scripts made.
@@ -387,6 +473,7 @@ function settingsBuild(){
   const gc=$('gc-preview')&&$('gc-preview').closest('.panel');
   if(gc){gc.id='gc-panel';settingsSlot('gc-panel').append(gc)}
   // Settings, People: built by static/js/people.js, shown only on a multi-user hub.
+  settingsTabs.show('infrastructure',portalMay('environment_defaults'));
   settingsTabs.show('people',false);
   if(typeof approvalsBuild!=='function')settingsTabs.show('approvals',false);   // an older page without static/js/approvals.js
   else (typeof portalWho==='function'?portalWho():Promise.resolve(null)).then(w=>{
@@ -411,7 +498,62 @@ function settingsMirror(id){
   paint();
   return b;
 }
-async function settingsLoad(key){
+// These forms share a loader. Refresh saved values without discarding edits in sibling forms.
+const settingsDrafts=new Map();
+const savedValues=new WeakMap();
+// A refresh can replace the controls themselves (retention). Keep edits by field ID.
+function refreshDraftForm(form,fill,saved){
+  if(!form)return;
+  const edits=new Map();
+  for(const input of form.elements){
+    if(!saved&&settingsDrafts.has(input))edits.set(input.id,settingsDrafts.get(input));
+    settingsDrafts.delete(input);
+  }
+  fill();
+  for(const input of form.querySelectorAll('input[type=number],select,textarea')){
+    if(!input.id||input.disabled||input.closest('label[hidden]'))continue;
+    savedValues.set(input,input.value);
+    if(!edits.has(input.id)||input.value===edits.get(input.id))continue;
+    input.value=edits.get(input.id);
+    settingsDrafts.set(input,input.value);
+  }
+  showDraftState(form);
+}
+function trackSetting(event){
+  const input=event.target;
+  if(!savedValues.has(input))return;
+  if(input.value===savedValues.get(input))settingsDrafts.delete(input);
+  else settingsDrafts.set(input,input.value);
+  showDraftState(input.form);
+}
+function showDraftState(form){
+  const dirty=[...form.elements].some(input=>settingsDrafts.has(input));
+  form.classList.toggle('settings-unsaved',dirty);
+  const tab=$(form.closest('.pane').getAttribute('aria-labelledby'));
+  tab.classList.toggle('has-draft',!!form.closest('.pane').querySelector('.settings-unsaved'));
+}
+addEventListener('beforeunload',event=>{
+  if(settingsDrafts.size){event.preventDefault();event.returnValue=true}
+});
+async function settingsLoad(key,savedForm){
+  if(key!=='projects'&&key!=='teamwork'&&key!=='infrastructure')return loadSettingsPanels(key);
+  const pane=$('settings-pane-'+key);
+  if(!savedForm&&pane.querySelector('.settings-unsaved'))return;
+  if(savedForm)for(const input of savedForm.elements)settingsDrafts.delete(input);
+  await loadSettingsPanels(key);
+  for(const form of pane.querySelectorAll('#defaults-form,form[id^=teamwork-]')){
+    for(const input of form.querySelectorAll('input:not([type=checkbox]):not([type=password]):not([type=hidden]),select')){
+      savedValues.set(input,input.value);
+      if(settingsDrafts.has(input)){
+        const draft=settingsDrafts.get(input);
+        if(input.value===draft||input.closest('.panel[hidden]'))settingsDrafts.delete(input);
+        else input.value=draft;
+      }
+    }
+    showDraftState(form);
+  }
+}
+async function loadSettingsPanels(key){
   if(key==='general'){
     const box=$('settings-mirrors');
     box.replaceChildren(...['theme-toggle','palette-toggle','look-toggle','motion-toggle'].map(settingsMirror).filter(Boolean));
@@ -432,6 +574,9 @@ async function settingsLoad(key){
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
     })]);
+  }else if(key==='infrastructure'){
+    await loadInfrastructureHosts();
+    if(portalMay('environment_defaults'))fillEnvironment(await api('environment_defaults').catch(()=>null),false);
   }else if(key==='projects'){
     const [d,list]=await Promise.all([api('project_state_defaults_get').catch(()=>null),projects.length?projects:api('list_projects')]);
     if(!projects.length)projects=list;
@@ -559,11 +704,118 @@ async function settingsPeople(){
   if(typeof peopleLoad==='function')return peopleLoad($('settings-pane-people'));   // static/js/people.js, loaded from files.js
   $('settings-pane-people').replaceChildren(el('p','Reload the page to manage people.','muted small-note'));
 }
-function openHubSettings(tab){
+function buildSettingsSearch(){
+  const search=el('input');
+  search.type='search';
+  search.id='settings-search';
+  search.placeholder='Find a setting';
+  search.setAttribute('aria-label','Find a setting');
+  const results=el('div');
+  results.id='settings-results';
+  results.hidden=true;
+  settingsTabs.wrap.prepend(search,results);
+  function update(){
+    const query=search.value.trim().toLowerCase();
+    results.replaceChildren();
+    results.hidden=!query;
+    settingsTabs.bar.hidden=!!query;
+    if(!query){settingsTabs.move();return}
+    function match(key,title,panel,keywords){
+      if(!keywords.toLowerCase().includes(query))return;
+      const button=el('button',title,'ghost sm');
+      button.type='button';
+      button.onclick=()=>{
+        search.value='';
+        update();
+        openHubSettings(key,panel?.id);
+      };
+      results.append(button);
+    }
+    for(const [key,title] of SETTINGS_TABS){
+      if($('settings-tabs-'+key).hidden)continue;
+      match(key,title,null,title);
+      const pane=$('settings-pane-'+key);
+      for(const panel of pane.querySelectorAll('.panel[id]')){
+        const ancestor=panel.parentElement.closest('[hidden]');
+        if(panel.hidden||(ancestor&&ancestor!==pane))continue;
+        const heading=panel.querySelector(':scope > h3,:scope > h2');
+        if(!heading)continue;
+        const name=heading.textContent.trim();
+        const labels=[...panel.querySelectorAll('label')].map(label=>label.firstChild?.nodeValue||'');
+        const hints={
+          'settings-appearance':'theme colours colors motion',
+          'settings-environments':'docker runtime containers development environments model escalation OpenCode limits',
+          'settings-key-hygiene':'api keys expiry',
+          'settings-signin':'password passkeys authenticator sso',
+          'settings-state-defaults':'project state history notes'
+        };
+        match(key,title+' / '+name,panel,[name,hints[panel.id],...labels].join(' '));
+      }
+    }
+    if(!results.childElementCount)results.append(el('p','No matching settings','muted small-note'));
+  }
+  search.oninput=update;
+  search.onkeydown=event=>{
+    if(event.key==='Escape'){event.preventDefault();search.value='';update()}
+    if(event.key==='Enter'){event.preventDefault();results.querySelector('button')?.click()}
+  };
+}
+function openHubSettings(tab,panelId){
   view('settings');
+  let last;
+  try{last=localStorage.getItem('hub.settings.tab')}catch{}
+  if(!tab&&last&&$('settings-tabs-'+last)?.hidden===false)tab=last;
+  const search=$('settings-search');
+  if(search.value){search.value='';search.oninput()}
   settingsTabs.select(tab||settingsTabs.current);
+  if(panelId)run(async()=>{
+    await settingsTabs.loading;
+    const panel=$(panelId);
+    if(!panel||panel.hidden||settingsTabs.current!==tab)return;
+    revealIn(panel);
+    const focus=panel.querySelector('.settings-heading,h3,h2')||panel;
+    if(focus.tagName!=='BUTTON')focus.tabIndex=-1;
+    focus.focus({preventScroll:true});
+    focus.scrollIntoView({block:'center'});
+  })();
 }
 settingsBuild();
+$('settings-view').addEventListener('input',trackSetting);
+$('settings-view').addEventListener('change',trackSetting);
+// Keep each form mounted so closing a section preserves its draft and server messages.
+function foldSetting(id){
+  const panel=$(id);
+  const heading=panel?.querySelector(':scope > h3');
+  if(!heading)return;
+  const toggle=el('button',heading.textContent,'settings-heading');
+  toggle.type='button';
+  const body=el('div');
+  body.id=id+'-body';
+  toggle.setAttribute('aria-controls',body.id);
+  panel.classList.add('settings-fold');
+  while(heading.nextSibling)body.append(heading.nextSibling);
+  heading.replaceChildren(toggle);
+  panel.append(body);
+  function expand(open){
+    toggle.setAttribute('aria-expanded',String(open));
+    panel.classList.toggle('is-closed',!open);
+    body.hidden=!open;
+  }
+  const preference='hub.settings.open.'+id;
+  toggle.onclick=()=>{
+    expand(body.hidden);
+    try{localStorage.setItem(preference,String(!body.hidden))}catch{}
+  };
+  let open=false;
+  try{open=localStorage.getItem(preference)==='true'}catch{}
+  expand(open);
+}
+[
+  'settings-guardrails','settings-secrets','settings-key-hygiene','settings-audit',
+  'settings-teamwork-locks','settings-teamwork-scratch','settings-teamwork-clashes','settings-teamwork-multi',
+  'settings-data-holds','settings-data-export','removal-guard-panel',
+  'secret-checks-panel','project-state-settings','project-danger'
+].forEach(foldSetting);
 // The identity dialog changed the name, logo or links: show the new ones.
 document.addEventListener('close',e=>{if(e.target.id==='identity-dialog'&&currentView==='settings'&&settingsTabs.current==='general')run(()=>settingsLoad('general'))()},true);
 // The Settings menu's first item opens this page (app.js orders the menu; the page markup holds the item, made here for an older page).

@@ -18,3 +18,11 @@ Canonical rules for any coding agent that works with the user's AI Hub (the AI W
 
 Push command:
 `python3 /path/to/aihub.py push --summary "..." --prompt "..." --next-steps "..."` then `status`.
+
+## Delegation for Hub development
+
+For substantial Hub changes, check board assignments, locks, scratchpad intent and the current revision. Split independent, low-risk work into small tasks with named files, acceptance tests and a budget. Use approved lower-cost OpenCode workers when available. Keep secrets, access decisions, final review and integration with the controller. Review each returned diff and run the relevant tests locally before accepting it. Report failed or unavailable delegation honestly.
+
+A board manager uses only its board assignments and routing policy. Never start a second delegation chain. A worker completes its own assignment without spawning more workers. Skip delegation for tiny changes, overlapping edits or tasks without authorization or budget.
+
+For the Hub codebase, read AI_CONTEXT.md first. Record proposals and their author in docs/orchestration-roadmap.md. Mark active IDs in AI_CONTEXT.md and update docs/in-progress.md with scope, evidence, blockers and next action on every change. Move completed or replaced entries to docs/plan-archive.md, link their successor and remove stale active rows. Preserve other agents' work.

@@ -64,9 +64,27 @@ def _catalog(c):
  return out
 def model_matches(wanted,models):
  """Whether a model hint names one of these models: the exact id, or an id that contains every word of the hint ("mistral large 4" finds
- vibe/mistral-large-4, "deepseek flash free" finds opencode/deepseek-v4-flash-free), as the client resolves it. True when nothing is wanted."""
+ vibe/mistral-large-4, "deepseek flash free" finds opencode/deepseek-v4-flash-free), as the client resolves it. True when nothing is wanted.
+ Hub 1.104.3: also a full model id whose family is one of these aliases (Claude-Opus-5-5 where Claude Code lists opus, sonnet ...)."""
  wanted=(wanted or '').strip()
  if not wanted: return True
  if wanted in models: return True
  words=wanted.casefold().split()
- return any(all(w in m.casefold() for w in words) for m in models)
+ return any(all(w in m.casefold() for w in words) for m in models) or bool(_family(wanted,models))
+def _family(wanted,models):
+ """hub 1.104.3: the alias among these models (opus, sonnet, fable ...) that a full model id names, such as Claude-Opus-5-5 or
+ claude-opus-5-5 for Claude Code's opus; '' when none. Only an alias of three or more letters counts, so fable still does not find opus."""
+ parts=set(re.split(r'[^a-z0-9]+',(wanted or '').casefold()))
+ return next((m for m in models if isinstance(m,str) and m.isalpha() and len(m)>=3 and m.casefold() in parts),'')
+def model_to_send(wanted,models):
+ """hub 1.104.3: the model hint to hand an agent whose client reports these models. As set when it is one of them or the client finds it
+ by its words (client/aihubclient/switch_handoffs.resolve_model works the same way); when it only names an alias's family (the board's
+ leader set to Claude-Opus-5-5 where Claude Code lists opus) the full id in lower case, which the client passes on as the agent's --model,
+ or the alias itself when the hint is not one id (it has spaces)."""
+ wanted=(wanted or '').strip()
+ if not wanted or not models or wanted in models: return wanted
+ words=wanted.casefold().split()
+ if any(all(w in m.casefold() for w in words) for m in models): return wanted
+ fam=_family(wanted,models)
+ if not fam: return wanted
+ return wanted.casefold() if len(words)==1 else fam

@@ -89,7 +89,7 @@ function keyHygieneBuild(){
     for(const [k] of [...KEY_HYGIENE_FIELDS,...KEY_HYGIENE_PEOPLE]){const i=$('key-hygiene-'+k);if(!i.closest('label').hidden&&i.value!==''&&Number(i.value)!==was[k])changed[k]=Number(i.value)}
     if(!netsField.hidden){const list=nets.value.split('\n').map(s=>s.trim()).filter(Boolean);if(list.join('\n')!==(was.people_nets||[]).join('\n'))changed.people_nets=list}
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
-    keyHygieneFill(await api('key_hygiene_set',changed));notice('Saved key hygiene.');
+    keyHygieneFill(await api('key_hygiene_set',changed),true);notice('Saved key hygiene.');
   });
   const state=el('div');state.id='key-hygiene-state';
   const all=el('button','Revoke every key and app','danger-ghost');all.type='button';
@@ -99,7 +99,10 @@ function keyHygieneBuild(){
   p.append(form,state,el('p','Lost a computer or leaked a key? Revoke every key and app of the hub account at once, then sign your computers in again. A person\'s keys are revoked on their row in People.','muted small-note'),lost);
   return p;
 }
-function keyHygieneFill(s){
+function keyHygieneFill(s,saved=false){
+  refreshDraftForm($('key-hygiene-form'),()=>keyHygieneFillFields(s),saved);
+}
+function keyHygieneFillFields(s){
   const form=$('key-hygiene-form');if(!form||!s)return;
   form._was=Object.assign({},s);
   for(const [k] of KEY_HYGIENE_FIELDS)$('key-hygiene-'+k).value=s[k];

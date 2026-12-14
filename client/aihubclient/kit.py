@@ -94,14 +94,24 @@ def kit_rel(hub,name):
  parts=PurePosixPath(name).parts
  if not parts or any(x in ('','.','..') for x in parts) or parts[0]=='.plugin-state.json': return None
  return Path(*parts)
-def install_bundled(hub,plug,check=False):
+def install_bundled(hub,plug,check=False,force=False):
  """Write the kit files the hub sent (each checked against its SHA-256) into plugins/agent-kit, remove the ones it no longer sends, and run
  its installer. Unchanged files (the same digest) are left alone. Returns True when the kit was (or, with check, would be) updated."""
+ def _kit_targets():
+  home=Path.home()
+  return {agent: [(home/path).is_file() for path in paths] for agent,paths in {
+   '.claude':['.claude/CLAUDE.md','.claude/skills/ai-hub-workflow/SKILL.md'],
+   '.codex':['.codex/AGENTS.md','.agents/skills/ai-hub-workflow/SKILL.md'],
+   '.config/opencode':['.config/opencode/AGENTS.md','.config/opencode/skills/ai-hub-workflow/SKILL.md'],
+   '.copilot':['.copilot/copilot-instructions.md']}.items() if (home/agent).is_dir()}
+ 
  root=plugin_folder(hub); state_file=root/'.plugin-state.json'
  try: old=json.loads(state_file.read_text(encoding='utf-8'))
  except (OSError,ValueError): old={}
  digest=plug.get('digest','')
- if digest and old.get('digest')==digest and old.get('installed'):
+ if (not force and digest and old.get('digest')==digest and old.get('installed')
+     and old.get('targets')==_kit_targets() and old.get('files')
+     and all(kit_rel(hub,name) and (root/name).is_file() for name in old['files'])):
   print(f"Agent Kit is up to date (version {plug.get('version','?')} from the hub, {root})"); return False
  if not check and not isinstance(plug.get('files'),dict): plug=kit_plugin(hub,files=True) or {}
  if check: print(f"Agent Kit update available: version {old.get('version','none')} -> {plug.get('version','?')} (from the hub). Run: aihub.py update"); return True
@@ -135,7 +145,8 @@ def install_bundled(hub,plug,check=False):
  state_file.write_text(json.dumps(state,indent=1),encoding='utf-8')
  print(f"Agent Kit: version {plug.get('version','?')} from the hub written to {root}")
  ok=run_installer(hub,root/run)
- if ok: state['installed']=True; state_file.write_text(json.dumps(state,indent=1),encoding='utf-8')
+ if not ok: raise RuntimeError('Agent Kit installation failed. Retry with update --kit-only.')
+ state['targets']=_kit_targets(); state['installed']=True; state_file.write_text(json.dumps(state,indent=1),encoding='utf-8')
  return True
 def run_installer(hub,installer):
  """Run the kit's install_kit.py from the home folder and print what it changed. Returns True when it ran and succeeded."""
@@ -162,7 +173,7 @@ def update_kit(hub,check=False,force=False,kit_project=''):
   if not plug.get('on'): print('Agent Kit: skipped: '+str(plug.get('why') or 'turned off on the hub')); return False
   if not own:
    if plug.get('source')=='project' and plug.get('project'): kit_project=plug['project']; pin_it=False
-   else: return install_bundled(hub,plug,check)
+   else: return install_bundled(hub,plug,check,force)
  kit,why=hub.find_kit(hub.api('list_projects'),kit_project)
  if not kit: print(why); return False
  root=hub.kit_folder(kit['id']); local=hub.load(root/'.aihub'/'state.json').get('revision',0) if root else 0

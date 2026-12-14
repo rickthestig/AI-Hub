@@ -48,7 +48,7 @@ READ_OPS|={'me_clash_get'}   # 1.96.0: a clash a project maintainer may settle (
 READ_OPS|={'me_memory_check'}   # 1.80.0: a person reads their own weekly memory check (hubstore/memory_check.py)
 READ_OPS|={'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # 1.92.0: a person reads and arranges their own page's widgets (hubstore/widgets.py): a view setting, never a change to work
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
-READ_OPS|={'offsite_pending','offsite_received'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
+READ_OPS|={'offsite_pending','offsite_received','offsite_held'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
 # Prompt handoffs: a read-only key takes and answers the ones addressed to it and reads its own; sending one needs a key that may write.
 READ_OPS|={'prompt_handoffs_poll','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply','prompt_handoff_get','prompt_handoffs_sent'}
 def _referenced(op,args):

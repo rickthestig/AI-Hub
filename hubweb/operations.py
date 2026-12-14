@@ -1,6 +1,8 @@
 """What /api/rpc may call. OPS: any key. DEVICE: client keys, acting as themselves (the hub fills in device_id). ADMIN: the portal.
 server.py adds hub_status to OPS, because it reports the server version."""
 import store
+from hubstore import environments
+from hubstore.board import board_insights
 import skill_import
 from device_bundle import create_device_bundle
 from hubweb.clients import client_files, client_latest
@@ -26,7 +28,8 @@ DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_
  store.blob_signature)}   # block fingerprints for sending or fetching only the changed parts of a file (hubstore/blob_delta.py)
 ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
  store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.project_limit,store.access_grant,store.device_restrict,store.access_list,store.backup_now,store.backups_list,store.device_mode_set,store.key_policy,store.audit_list,store.usage_list,store.agent_status_list,store.retention_set,store.memory_catalog,store.update_request,
- store.prompt_handoffs_list,store.prompt_handoff_cancel,
+ environments.environment_defaults,environments.environment_defaults_set,environments.project_environment_set,
+ store.prompt_handoffs_list,store.prompt_handoff_cancel,store.related_projects,store.project_link_set,
  store.access_settings,store.access_settings_set,store.key_wake,store.deploy_rule_set,store.deploys_held,store.deploy_approve,store.deploy_reject,store.inbox_set,store.inbox_list,   # Access settings (hubstore/policy.py, inbox.py)
  store.routing_get,store.routing_set,store.routing_receiver_set,store.task_inbox_list,store.task_inbox_assign,store.task_inbox_route,   # Task inbox and routing (hubstore/task_inbox.py)
  store.skill_subscribe,store.skill_unsubscribe,store.skill_subscriptions,store.skill_subscriptions_setting,store.skill_usage,store.memory_review,store.memory_settings,store.project_state_defaults,store.project_state_defaults_get,
@@ -74,6 +77,10 @@ UNAUDITED+=('people_list','hub_mode_set')
 ADMIN.update({f.__name__:f for f in (store.offsite_get,store.offsite_set,store.offsite_key,store.offsite_copy_now,store.offsite_drill)})
 DEVICE.update({f.__name__:f for f in (store.offsite_pending,store.offsite_received)})
 UNAUDITED+=('offsite_get',)
+# 1.104.0: full backups (hubstore/backup_full.py): each backup's label, the full restore test, and what the computer holding copies keeps.
+ADMIN.update({f.__name__:f for f in (store.backup_full_get,store.backup_full_set,store.backup_test)})
+DEVICE.update({f.__name__:f for f in (store.offsite_held,)})
+UNAUDITED+=('backup_full_get',)
 # 1.102.0: encryption at rest and in transit (hubstore/atrest.py, hubweb/transport.py, docs/encryption.md): the owner sees it, turns it on or off
 # and reads the recovery key (fresh sign-in for both changes and the key).
 ADMIN.update({f.__name__:f for f in (store.atrest_status,store.atrest_set,store.atrest_recovery_key)})
@@ -194,10 +201,10 @@ OPS.update(git_link_status=store.git_link_status,git_propose=store.git_propose) 
 # 1.61.0: the agent board (hubstore/board.py): the Board (its own view since 1.62.0). Owners manage the roster, settings and controller (its key is sealed and never
 # shown); computers and apps add tasks, read the board and report how much usage their agents have left; the hub hands the work out as quick
 # tasks. Agents' last results (agent_status results) and the owner's reply to one (agent_reply: a quick task back to that key).
-ADMIN.update({f.__name__:f for f in (store.board_settings,store.board_settings_set,store.board_agent_set,store.board_agent_remove,store.board_usage_set,
+ADMIN.update({f.__name__:f for f in (board_insights,store.board_settings,store.board_settings_set,store.board_agent_set,store.board_agent_remove,store.board_usage_set,
  store.board_task_add,store.board_list,store.board_task_get,store.board_task_set,store.board_task_fix,store.board_task_remove,store.board_controller_test,
  store.board_run_now,store.board_agents,store.agent_results_list,store.agent_reply,store.board_agent_order,store.board_task_reply,store.board_completed)})   # 1.79.0: board_agent_order; 1.81.0: board_task_reply; 1.89.0: board_completed
-UNAUDITED+=('board_settings','board_list','board_task_get','board_agents','agent_results_list','board_completed')
+UNAUDITED+=('board_insights','board_settings','board_list','board_task_get','board_agents','agent_results_list','board_completed')
 DEVICE.update(board_add=store.board_add,board_list=store.board_list,board_completed=store.board_completed,board_task_get=store.board_task_get,usage_left_report=store.usage_left_report,
  usage_limit_hit=store.usage_limit_hit)   # device_id: the calling key; 1.81.0: usage_limit_hit
 # 1.87.0: the tools board work needs, approved per project (hubstore/board_tools.py). Approving is the approvals inbox's (approval_approve, kind

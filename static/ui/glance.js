@@ -112,7 +112,8 @@ async function load() {
 }
 
 function startGlance() {
-  const anchor = $('search-results');
+  const anchor = $('home-overview') || $('search-results');
+  const page = $('home-overview') ? 'home' : 'projects';
   if (!anchor) return;
   box = el('section', 'glance');
   box.id = 'glance';
@@ -122,14 +123,14 @@ function startGlance() {
   box.append(tiles);
   if (!(window.AIHubWidgets && window.AIHubWidgets.place('right-now', box))) anchor.after(box);   // 1.92.0: in the widget section (static/js/widgets.js)
   const again = () => (window.AIHubWidgets && window.AIHubWidgets.off('right-now') ? Promise.resolve() : load()).catch(e => console.warn('[ui] right now', e));
-  onView('projects', again);
-  // 1.97.0: a tile taken off or put back, or Right now put back, draws it again (while Projects shows).
+  onView(page, again);
+  // 1.97.0: a tile taken off or put back, or Right now put back, draws it again (while the widget is visible).
   if (W() && typeof W().watch === 'function') W().watch(() => {
     const sig = [...hiddenParts()].sort().join(',');
-    if (document.body.dataset.view === 'projects' && (sig !== lastSig || (box && box.hidden && !busy))) again();
+    if (document.body.dataset.view === page && (sig !== lastSig || (box && box.hidden && !busy))) again();
   });
   // A fresh project list (Refresh, a save, a new project) refreshes the facts.
-  onApi(op => { if (op === 'list_projects' && document.body.dataset.view === 'projects') again(); });
+  onApi(op => { if (op === 'list_projects' && document.body.dataset.view === page) again(); });
 }
 window.AIHubUI.startGlance = startGlance;
 })();

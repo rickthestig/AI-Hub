@@ -439,6 +439,38 @@ class ReceiverMcpTasksSwitchTests(unittest.TestCase):
             lines = [json.loads(l) for l in out.getvalue().splitlines() if l.strip()]
             self.assertEqual(lines, [{'jsonrpc': '2.0', 'id': 7, 'result': {'ok': True}}])
 
+    def test_mcp_bridge_tags_a_task_workers_own_saves(self):
+        # aihub-1.53.1: inside a task run the bridge tags patch_files/checkpoint saves worker-<task>/<n>, so the hub fences them by the lease.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / 'config.json'
+            aihub.save(cfg, {'url': 'https://example.invalid', 'token': 't'})
+            folder = Path(td) / 'tasks' / 'h1'
+            folder.mkdir(parents=True)
+            sent = []
+            class Resp:
+                headers = {'Content-Type': 'application/json'}
+                def __init__(self, req): sent.append(json.loads(req.data))
+                def read(self): return b'{"jsonrpc":"2.0","id":1,"result":{}}'
+                def __enter__(self): return self
+                def __exit__(self, *a): pass
+            calls = [{'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'patch_files', 'arguments': {'project_id': 'p', 'event_id': 'mine'}}},
+                     {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'checkpoint', 'arguments': {'project_id': 'p'}}},
+                     {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'read_file', 'arguments': {'event_id': 'x'}}}]
+            with mock.patch.object(aihub, 'CONFIG', cfg), mock.patch.dict(os.environ, {'AIHUB_TASK_ID': 'h1'}), \
+                 mock.patch.object(sys, 'stdin', io.StringIO(''.join(json.dumps(c) + '\n' for c in calls))), \
+                 mock.patch.object(sys, 'stdout', io.StringIO()), mock.patch.object(urllib.request, 'urlopen', side_effect=lambda req, timeout: Resp(req)):
+                agents.mcp_bridge(aihub.HERE)
+            first, second, third = (m['params']['arguments'].get('event_id') for m in sent)
+            self.assertEqual(first, 'worker-h1/' + hashlib.sha256(b'mine').hexdigest()[:16])   # a retry of one save keeps its tag
+            self.assertRegex(second, r'^worker-h1/[0-9a-f]{16}$')
+            self.assertEqual(third, 'x')   # only saves are tagged
+            # Codex hands MCP servers only some of the environment; the task's own folder still names it. Outside a task: no tag.
+            with mock.patch.object(aihub, 'CONFIG', cfg):
+                self.assertEqual(agents.bridge_task_id(aihub.HERE, env={}, cwd=folder), 'h1')
+                self.assertEqual(agents.bridge_task_id(aihub.HERE, env={}, cwd=Path(td)), '')
+                self.assertEqual(agents.bridge_task_id(aihub.HERE, env={'AIHUB_TASK_ID': '../x'}), '')
+            self.assertEqual(agents.tag_task_save(aihub.HERE, calls[0], ''), calls[0])
+
     def test_receiver_defers_restart_until_after_claimed_batch(self):
         claimed = [{'id': 't1', 'kind': 'update', 'name': '', 'project': ''}, {'id': 't2', 'kind': 'sync', 'name': '', 'project': 'p1', 'revision': 2}]
         handled, reported = [], []

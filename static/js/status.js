@@ -1,9 +1,66 @@
 /* Status tab. */
 /* ---- Status tab ---- */
+function statusTools(may){
+  if($('status-tools'))return;
+  const tools=el('div');
+  tools.id='status-tools';
+  $('status-grid').after(tools);
+  function section(title,load){
+    const panel=el('details'),body=el('div'),refresh=el('button','Refresh','sm');
+    refresh.type='button';
+    panel.append(el('summary',title),body,refresh);
+    refresh.onclick=busyHandler(refresh,async()=>{
+      body.replaceChildren(el('p','Checking…','muted'));
+      try{await load(body)}catch(error){body.replaceChildren(el('p',error.message,'warn-text'))}
+    });
+    panel.ontoggle=()=>{if(panel.open)refresh.click()};
+    tools.append(panel);
+  }
+  section('Connection diagnostics',async body=>{
+    const start=performance.now();
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},
+        body:JSON.stringify({op:'portal_whoami',args:{}}),signal:controller.signal,cache:'no-store'});
+      const elapsed=Math.round(performance.now()-start);
+      const result=await response.json().catch(()=>null);
+      const message=response.status===401?'Sign in again.':response.status===403?'Portal access denied.':
+        response.ok&&result?'Portal session verified.':'Unexpected gateway or API response.';
+      body.replaceChildren(el('p',message+' HTTP '+response.status+' · '+elapsed+' ms'));
+    }catch(error){
+      body.replaceChildren(el('p',!navigator.onLine?'Browser is offline.':controller.signal.aborted?'API timed out.':'Could not connect to the hub.','warn-text'));
+    }finally{clearTimeout(timeout)}
+    body.append(el('p','Check DNS, the device key and project access from the affected computer.','muted'),el('pre','python aihub.py doctor'));
+  });
+  if(may('prompt_handoffs_list'))section('Agent performance',async body=>{
+    const rows=await api('prompt_handoffs_list',{limit:200});
+    const groups=new Map();
+    for(const task of rows){
+      if(!['answered','failed'].includes(task.status))continue;
+      const name=[task.agent||'Default agent',task.model,task.claimed_label].filter(Boolean).join(' · ');
+      const group=groups.get(name)||{total:0,answered:0,times:[]};
+      group.total++;
+      if(task.status==='answered')group.answered++;
+      if(task.claimed&&task.finished>=task.claimed)group.times.push(task.finished-task.claimed);
+      groups.set(name,group);
+    }
+    body.replaceChildren(el('p','Finished tasks among the latest '+rows.length+' requests, grouped by requested agent, model and receiver. Times start at pickup.','muted small-note'));
+    if(!groups.size)body.append(el('p','No completed tasks yet.'));
+    for(const [name,group] of groups){
+      const row=el('div',undefined,'row');
+      const rate=Math.round(100*group.answered/group.total);
+      const avg=group.times.length?Math.round(group.times.reduce((a,b)=>a+b,0)/group.times.length):null;
+      row.append(el('strong',name),el('p',rate+'% answered · '+group.answered+' of '+group.total+' · '+(group.total-group.answered)+' failed'+(avg===null?'':' · '+avg+' s average')));
+      body.append(row);
+    }
+  });
+}
 async function statusPage(){
   view('status');
   const who=typeof portalWho==='function'?await portalWho():null;
   const may=op=>typeof portalMay!=='function'||portalMay(op,who);
+  statusTools(may);
   const gcBtn=$('gc-preview');
   if(gcBtn){const canGc=may('gc_blobs');gcBtn.hidden=!canGc;const p=gcBtn.closest('.panel');if(p)p.hidden=!canGc}
   // 1.74.0: usage by day and usage and cost open in a pop-up from their figures; usage alerts are on Settings, Usage and alerts.

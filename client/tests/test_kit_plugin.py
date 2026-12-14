@@ -78,6 +78,24 @@ class KitPluginTests(unittest.TestCase):
         # The second run asked without files and stopped there.
         self.assertEqual([a.get('files') for op, a in self.calls if op == 'plugin_computer_get'][-1], False)
 
+    def test_new_agent_triggers_install(self):
+        self.answer = plugin_answer({'install_kit.py': self.installer('one')})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path,'home',return_value=Path(tmp)):
+            self.assertTrue(aihub.update_kit())
+            self.assertFalse(aihub.update_kit())
+            (Path(tmp)/'.codex').mkdir()
+            self.assertTrue(aihub.update_kit())
+            self.assertFalse(aihub.update_kit())
+
+    def test_repair_missing_files_and_forced_reinstall(self):
+        self.answer = plugin_answer({'install_kit.py': self.installer('one')})
+        self.assertTrue(aihub.update_kit())
+        (self.folder() / 'install_kit.py').unlink()
+        self.assertTrue(aihub.update_kit())
+        self.marker.unlink()
+        self.assertTrue(aihub.update_kit(force=True))
+        self.assertEqual(self.marker.read_text(), 'one')
+
     def test_a_new_version_replaces_files_and_removes_old_ones(self):
         self.answer = plugin_answer({'install_kit.py': self.installer('one'), 'old.md': b'old'})
         aihub.update_kit()

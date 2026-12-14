@@ -406,6 +406,11 @@ def agent_loop(hub,once=False,interval=30):
    if r.get('update'):
     hub.log('AI Hub: '+r['update'])
     if hub.agent_config().get('auto_update') is True and sys.platform!='win32' and not once and hub.update(restart=False):
+     if hub.agent_config().get('auto_update_kit',True) is True:
+      try:
+       result=subprocess.run([sys.executable,str(Path(hub.__file__).resolve()),'--config',str(hub.CONFIG),'update','--kit-only'],capture_output=True,text=True,timeout=600)
+       hub.log('Agent Kit update failed' if result.returncode else result.stdout.strip()[-500:])
+      except (OSError,subprocess.SubprocessError) as e: hub.log('Agent Kit update failed: '+str(e))
      hub.log('AI Hub: client updated; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
    if isinstance(r.get('modes'),dict):
     for change in hub.apply_modes(r['modes']): hub.log('AI Hub: set from the portal: '+change)
@@ -423,13 +428,16 @@ def agent_loop(hub,once=False,interval=30):
   return time.time()
  checked=checkin()
  hub.log(f'AI Hub agent running on {socket.gethostname()}; computer pc-{hub.fingerprint()[:12]}')
- announced={}; asked={}; down=None; told=False; alerts_at=0
+ announced={}; asked={}; down=None; told=False; alerts_at=0; backups_at=time.time()-840   # the first automatic fetch a minute after start
  while True:
   try:
    if time.time()-checked>600: checked=checkin()  # also how a mode chosen in the portal arrives
    hub.announce_handoffs(announced)
    hub.announce_tasks(asked)
    if not once and time.time()-alerts_at>300: alerts_at=time.time(); hub.show_alerts()
+   if not once and time.time()-backups_at>900:   # aihub-1.54.0: off-disk copies this computer chose to fetch by itself (aihub.py backups auto)
+    backups_at=time.time(); auto=getattr(hub,'backups_auto',None)
+    if auto: auto()
    if told: hub.receiver_notice('AI Hub is reachable again.')
    down=None; told=False
    conf=hub.agent_config()

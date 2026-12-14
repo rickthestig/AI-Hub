@@ -40,17 +40,20 @@ function secretChecksBuild(){
     const paths=skip.value.split('\n').map(s=>s.trim()).filter(Boolean);
     if(paths.join('\n')!==(was.skip_paths||[]).join('\n'))changed.skip_paths=paths;
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
-    secretChecksFill(await api('secret_check_settings_set',{settings:changed}));
+    secretChecksFill(await api('secret_check_settings_set',{settings:changed}),true);
     notice('Saved the secret checks.');
   });
   reset.onclick=busyHandler(reset,async()=>{
-    secretChecksFill(await api('secret_check_settings_set',{settings:Object.fromEntries([...SECRET_CHECKS_KEYS.filter(k=>k!=='people'||!peopleField.hidden),'skip_paths'].map(k=>[k,null]))}));
+    secretChecksFill(await api('secret_check_settings_set',{settings:Object.fromEntries([...SECRET_CHECKS_KEYS.filter(k=>k!=='people'||!peopleField.hidden),'skip_paths'].map(k=>[k,null]))}),true);
     notice('Secret checks follow the defaults again.');
   });
   p.append(form,note);
   return p;
 }
-function secretChecksFill(s){
+function secretChecksFill(s,saved=false){
+  refreshDraftForm($('secret-checks-form'),()=>secretChecksFillFields(s),saved);
+}
+function secretChecksFillFields(s){
   const form=$('secret-checks-form');if(!form||!s)return;
   const v=s.settings;form._was=Object.assign({},v);
   for(const k of SECRET_CHECKS_KEYS){const c=$('secret-checks-'+k);if(c&&v[k]!==undefined)c.value=v[k]}

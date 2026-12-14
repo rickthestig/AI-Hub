@@ -25,6 +25,7 @@ def _ensure_tasks_schema(c):
  if 'actors' not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:
   c.execute('ALTER TABLE tasks ADD COLUMN actors TEXT')
  c.execute('CREATE INDEX IF NOT EXISTS tasks_status_finished ON tasks(status, finished)')
+ c.execute('CREATE TABLE IF NOT EXISTS board_deploy_once(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE)')
 with connect() as c: _ensure_tasks_schema(c)
 def _actors_parse(raw):
  try: data=json.loads(raw) if raw else {}
@@ -47,6 +48,9 @@ def _unpulled_keys(c,project_id,target,revision):
  head=c.execute('SELECT pulled FROM deploy_heads WHERE project=? AND target=?',(project_id,target)).fetchone()
  if not head or head['pulled'] is None or head['pulled']>=revision: return []
  return [r[0] for r in c.execute('SELECT DISTINCT key FROM file_versions WHERE project=? AND revision>? AND revision<=?',(project_id,head['pulled'],revision)) if r[0]]
+def _board_wait(c,project_id):
+ return bool(c.execute("SELECT 1 FROM board_intent i JOIN board_tasks b ON b.id=i.task WHERE i.project=? AND i.purpose='deploy' AND b.status NOT IN ('cancelled','done')",(project_id,)).fetchone())
+
 def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
  """Queue a task. A waiting task for the same device, project, kind and name is reused (a sync keeps the newest revision) so offline devices do not
  accumulate a backlog. `writer` is the key whose save or request this is: when the deploy setting holds its work, the task is 'held' until the
@@ -56,6 +60,8 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
  find=lambda status: c.execute("SELECT id,revision,actors FROM tasks WHERE project=? AND target=? AND kind=? AND name=? AND status=?",(project_id,target,kind,name,status)).fetchone()
  held=find('held')
  owner_hold=writer is not None and (_held(c,project_id,writer) or _foreign_work(c,writer,target))   # _foreign_work: another person's save, someone else's computer
+ board_wait=kind=='sync' and _board_wait(c,project_id)
+ owner_hold=owner_hold or board_wait
  gate=kind=='sync' and any(g(c,project_id) for g in GATES)
  hold=bool(held) or owner_hold or gate
  actor_key=writer if writer is not None else (created_by if created_by not in ('','web','checkpoint','home') else None)
@@ -66,14 +72,15 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
   if actors!=row['actors']: c.execute('UPDATE tasks SET actors=? WHERE id=?',(actors,row['id']))
   if hold and not held:
    c.execute("UPDATE tasks SET status='held' WHERE id=?",(row['id'],))
-   if owner_hold: _alert_held(c,project_id,target,kind,name,revision,writer)
+   if owner_hold and not board_wait: _alert_held(c,project_id,target,kind,name,revision,writer)
   if revision and revision>(row['revision'] or 0): c.execute('UPDATE tasks SET revision=? WHERE id=?',(revision,row['id']))
   id=row['id']
  else:
   id=secrets.token_hex(8)
   actors=_actors_merge(c,None,add_keys)
   c.execute("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by,actors) VALUES(?,?,?,?,?,?,?,?,?,?)",(id,project_id,target,kind,name,revision,'held' if hold else 'pending',time.time(),created_by,actors))
-  if owner_hold: _alert_held(c,project_id,target,kind,name,revision,writer)
+  if owner_hold and not board_wait: _alert_held(c,project_id,target,kind,name,revision,writer)
+ if board_wait: c.execute('INSERT OR IGNORE INTO board_deploy_once(task) VALUES(?)',(id,))
  if hold and kind=='sync':
   for fn in GATED: fn(c,id,project_id,owner_hold,bool(held),gate)
  return id
@@ -96,6 +103,9 @@ def tasks_claim(device_id,limit=5):
  if stopped_now(): return []   # 1.42.0: every agent is stopped, so no computer takes new work (the tasks wait)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  # An interrupted deploy may already have changed the host. Do not repeat its side effects.
+  c.execute("""UPDATE tasks SET status='failed',finished=?,result='Deployment receipt missing. Verify the host before retrying.'
+               WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)""",(now,device_id,now-CLAIM_TTL))
   c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?",(device_id,now-CLAIM_TTL))
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)   # 1.55.0: retention and legal holds (hubstore/holds.py)
   rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
@@ -176,6 +186,7 @@ def deploys_held():
  with connect() as c:
   out=[]
   for r in c.execute("SELECT t.*,p.name AS project_name FROM tasks t LEFT JOIN projects p ON p.id=t.project WHERE t.status='held' ORDER BY t.created").fetchall():
+   if r['kind']=='sync' and _board_wait(c,r['project']): continue
    meta=c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision=?',(r['project'],r['revision'])).fetchone()
    meta=json.loads(meta[0]) if meta else {}
    out.append(dict(id=r['id'],project=r['project'],project_name=r['project_name'] or r['project'],target=r['target'],target_label=_label(c,r['target']),kind=r['kind'],
@@ -186,8 +197,9 @@ def deploy_approve(id: str,revision: int):
  same deploy is never approved unseen."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  r=c.execute("SELECT revision FROM tasks WHERE id=? AND status='held'",(id,)).fetchone()
+  r=c.execute("SELECT revision,project,kind FROM tasks WHERE id=? AND status='held'",(id,)).fetchone()
   if not r: raise ValueError('No such deploy waiting for approval')
+  if r['kind']=='sync' and _board_wait(c,r['project']): raise ValueError('Board work is not complete')
   if r['revision']!=revision: raise ValueError(f"Conflict: a newer save is waiting (revision {r['revision']}); review it before approving")
   c.execute("UPDATE tasks SET status='pending',created=? WHERE id=?",(time.time(),id))
  return {'approved':True,'id':id,'revision':revision}   # names the deploy it let go

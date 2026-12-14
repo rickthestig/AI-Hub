@@ -158,6 +158,27 @@ def _check_manifest(manifest):
  for path in names:
   if any('/'.join(path.split('/')[:i]) in names for i in range(1,len(path.split('/')))): raise ValueError('A file cannot also be a directory')
  if len(manifest)>MAX_FILES: raise ValueError(f'Project exceeds {MAX_FILES} files')
+LEASE_GONE='Task lease expired or revoked'
+def _lease_fence(c,event,project_id,auth,rev):
+ """Board leases (hub 1.103.1): fence a leased worker's saves in the same transaction as the save, and remember the first one even if the
+ reply never arrives (the board then stops for review instead of retrying over it). A repeat of the same event_id never gets here: _duplicate
+ answers it with the earlier revision.
+ task-<handoff>: the client's own save of the patch a run left. Accepted while the run holds its lease, and after its reply ("answered") too,
+ for the `aihub.py task save --id` recovery that the answer points to when the automatic save failed.
+ worker-<handoff>/<n>: a save the worker agent made itself through this computer's AI Hub MCP bridge, which tags every save of a task run
+ (client aihub-1.53.1). Accepted only while the lease is held.
+ Either is refused once the lease expired, was revoked or went to another key. A worker's save to another project is not fenced."""
+ if event.startswith('task-'): attempt,worker=event[5:],False
+ elif event.startswith('worker-'): attempt,worker=event[7:].split('/',1)[0],True
+ else: return
+ lease=c.execute('SELECT project,claimed_by,status,lease_until,lease_saved FROM prompt_handoffs WHERE id=?',(attempt,)).fetchone()
+ if not lease or not lease['lease_until']: return   # unknown, or a claim with no lease
+ if worker and lease['project']!=project_id: return
+ held=lease['status']=='claimed' and lease['lease_until']>time.time()
+ if lease['project']!=project_id or lease['claimed_by']!=auth: raise ValueError(LEASE_GONE)
+ if not held and (worker or lease['status']!='answered'):
+  raise ValueError(LEASE_GONE+(': this worker no longer holds the task, so its save was refused' if worker else ''))
+ if not lease['lease_saved']: c.execute('UPDATE prompt_handoffs SET lease_saved=? WHERE id=?',(rev,attempt))
 def _commit(c,project_id,rev,metadata,manifest,auth='',holder=None):
  """Write one checkpoint row inside the caller's transaction. `auth` is the key that was authenticated (set by the server, never by the caller):
  its device name is recorded next to the free-text `device` the client reported, so history shows who really wrote a revision.
@@ -165,6 +186,7 @@ def _commit(c,project_id,rev,metadata,manifest,auth='',holder=None):
  first (a check may refuse the save) and the after-save hooks run in the same transaction (hubstore/save_hooks.py). Returns the checks' warnings."""
  if auth:
   metadata=dict(metadata,auth=_key_label(c,auth))   # the key's name; another person's key also names them (hubstore/holders.py)
+ _lease_fence(c,metadata.get('event_id',''),project_id,auth,rev)
  if holder is None: holder=_holder(auth,c=c)
  if holder.get('session'): metadata=dict(metadata,session=holder['session'])
  old=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,rev-1)).fetchone()

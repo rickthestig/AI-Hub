@@ -1,6 +1,7 @@
 """Listing, creating and reading projects and their files."""
 import base64, json, re, secrets, time
 from hubstore.db import connect
+from hubstore import environments
 from hubstore.formats import _brief, _cut, clean_path
 from hubstore.lookups import _manifest, project
 
@@ -16,8 +17,8 @@ def list_projects():
     last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''))))
   return out
 RESERVED=('AI Hub Agent Kit',)   # clients find the Agent Kit by this name and run its installer (client/aihubclient/kit.py): only one may exist
-def create_project(name: str, description: str=''):
- """Create a shared project and return its identifier."""
+def create_project(name: str, description: str='', environment: str=''):
+ """Create a project. Optional environment chooses base, python, node, java or go when allowed. Omit for hub defaults."""
  if not isinstance(name,str) or not name.strip() or len(name)>120: raise ValueError('Name required (up to 120 characters)')
  p=re.sub('[^a-z0-9]+','-',name.lower()).strip('-')[:60] or 'project'
  p+='-'+secrets.token_hex(3)
@@ -25,11 +26,12 @@ def create_project(name: str, description: str=''):
   if ' '.join(name.split()).casefold() in {r.casefold() for r in RESERVED} and c.execute('SELECT 1 FROM projects p LEFT JOIN project_flags f ON f.project=p.id WHERE lower(trim(p.name))=? AND f.archived IS NULL',(' '.join(name.split()).casefold(),)).fetchone():
    raise ValueError(f'{name.strip()} already exists: computers install the one project with that name, so pick another name')
   c.execute('INSERT INTO projects VALUES(?,?,?,0,?)',(p,name,description[:10000],time.time()))
+  environments.initialize(c,p,environment)
   return project(c,p)
-def get_project(project_id: str, revision: int | None=None, history: bool=True, history_limit: int=20, full_history: bool=False):
+def get_project(project_id: str, revision: int | None=None, history: bool=True, history_limit: int=20, full_history: bool=False, include_context: bool=False):
  """Read project state, the current (or a historical) file manifest, and the saved handoff context in `checkpoint`. `history` is a summary list: the newest
  history_limit revisions (default 20, up to 500) with a one-line summary, model and device each. Pass full_history=true for every checkpoint's complete prompt
- and notes (large), or history=false to skip the list. Revisions that were pruned appear with pruned=true and only their summary."""
+ and notes (large), or history=false to skip the list. Revisions that were pruned appear with pruned=true and only their summary. Set include_context=true for languages, suggested reading paths and Docker profile hints inferred from the selected manifest."""
  with connect() as c:
   p=project(c,project_id)
   rev=p['revision'] if revision is None else int(revision)
@@ -40,6 +42,10 @@ def get_project(project_id: str, revision: int | None=None, history: bool=True, 
   p.update(selected_revision=rev,manifest=json.loads(r['manifest']) if r else {},checkpoint=json.loads(r['metadata']) if r else {})
   p['archived']=bool(c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone())
   p['no_file_limit']=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
+  p['environment']=environments.describe(c,project_id)
+  if include_context:
+   from hubstore.context_index import summarize
+   p['context_index']=summarize(p['manifest'])
   p['history_total']=c.execute('SELECT count(*) FROM checkpoints WHERE project=?',(project_id,)).fetchone()[0]
   p['pruned_total']=c.execute('SELECT count(*) FROM pruned WHERE project=?',(project_id,)).fetchone()[0]
   p['history']=[]
@@ -93,3 +99,29 @@ def project_activity_summary(days: int=30,device_id=None):
    if mine is not None and proj not in mine: continue
    out.setdefault(proj,[]).append(created)
  return out
+
+def _link_table(c):
+ c.execute("CREATE TABLE IF NOT EXISTS related_projects("
+           "first_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
+           "second_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
+           "PRIMARY KEY(first_id,second_id))")
+
+def related_projects(project_id: str):
+ """Owner-only navigation links. Linking projects never grants access."""
+ with connect() as c:
+  project(c,project_id)
+  _link_table(c)
+  rows=c.execute("SELECT first_id,second_id FROM related_projects WHERE first_id=? OR second_id=?",(project_id,project_id))
+  return sorted(b if a==project_id else a for a,b in rows)
+
+def project_link_set(project_id: str,other: str,linked: bool):
+ """Keep a single undirected edge even on a double click or concurrent edit."""
+ if type(linked) is not bool or project_id==other: raise ValueError('Choose two different projects and a link state')
+ with connect() as c:
+  project(c,project_id)
+  project(c,other)
+  _link_table(c)
+  pair=tuple(sorted((project_id,other)))
+  if linked: c.execute("INSERT INTO related_projects(first_id,second_id) VALUES(?,?) ON CONFLICT DO NOTHING",pair)
+  else: c.execute("DELETE FROM related_projects WHERE first_id=? AND second_id=?",pair)
+ return {'linked':linked}

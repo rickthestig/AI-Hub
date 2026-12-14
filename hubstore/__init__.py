@@ -38,6 +38,8 @@ Module map, in import order (each imports only modules above it, so there are no
              switch that stops every agent at once (hub 1.42.0); access.authorize and tokens.token_auth call it
   blob_delta changed parts only: block fingerprints of a stored file, a file built from a stored one and a delta, byte ranges of a file
   backups    verified database backups
+  backup_full  full backups (hub 1.104.0): each backup's label, the scheduled full restore test, carried secrets; the test itself is
+               backup_check.py, which opens no database so deploy/verify_backup.py --full can use it
   offsite_targets  where off-disk copies go: a folder on another disk, a storage bucket (offsite_bucket.py, S3 signing) or a computer
   offsite    off-disk backup copies: owner settings, encrypted copies (offsite_crypt.py, also used by deploy/restore_backup.py), restore drill
   offsite_pull  the computer side of off-disk copies: the one computer the owner picked fetches each copy and reports its checksum

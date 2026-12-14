@@ -48,6 +48,7 @@ from hub_tests.identity_cases import *  # noqa: F401,F403
 from hub_tests.branding_cases import *  # noqa: F401,F403
 from hub_tests.routine_cases import *  # noqa: F401,F403
 from hub_tests.offsite_cases import *  # noqa: F401,F403
+from hub_tests.backup_full_cases import *  # noqa: F401,F403   (1.104.0: full backups)
 from hub_tests.atrest_cases import *  # noqa: F401,F403
 from hub_tests.settings_page_cases import *  # noqa: F401,F403
 from hub_tests.notify_cases import *  # noqa: F401,F403
@@ -93,6 +94,11 @@ from hub_tests.backfill_cases import *  # noqa: F401,F403
 from hub_tests.git_link_cases import *  # noqa: F401,F403
 from hub_tests.git_stage_cases import *  # noqa: F401,F403   # 1.86.0: branch mode and signed commits
 from hub_tests.review_fixes_cases import *  # noqa: F401,F403
+from hub_tests.project_gateway_cases import ProjectGatewayTests
+from hub_tests.worker_status_cases import WorkerStatusTests
+from hub_tests.context_index_cases import ContextIndexTests
+from hub_tests.preflight_cases import PreflightTests
+from hub_tests.verify_backup_cases import VerifyBackupTests
 from hub_tests.board_cases import *  # noqa: F401,F403
 from hub_tests.board_completed_cases import *  # noqa: F401,F403
 from hub_tests.board_tools_cases import *  # noqa: F401,F403

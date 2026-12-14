@@ -23,10 +23,10 @@ SHELLS = {'bash', 'sh', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'pwsh', 'po
 
 def say(msg): print(('[dry-run] ' if DRY else '') + msg)
 
-def write_block(path: Path, remove=False):
+def write_block(path: Path, remove=False, block=BLOCK):
     text = path.read_text(encoding='utf-8') if path.exists() else ''
     pat = re.compile(re.escape(BEGIN) + r'.*?' + re.escape(END) + r'\n?', re.S)
-    new = pat.sub('', text) if remove else (pat.sub(BLOCK, text) if pat.search(text) else (text.rstrip('\n') + '\n\n' if text.strip() else '') + BLOCK)
+    new = pat.sub('', text) if remove else (pat.sub(lambda _: block, text) if pat.search(text) else (text.rstrip('\n') + '\n\n' if text.strip() else '') + block)
     if new == text: return say(f'unchanged {path}')
     say(f'{"remove from" if remove else "write"} {path}')
     if not DRY:
@@ -218,7 +218,26 @@ def main():
         elif c == 'codex': write_block(HOME / '.codex' / 'AGENTS.md', rm)
         elif c == 'copilot': write_block(HOME / '.copilot' / 'copilot-instructions.md', rm)
         else: write_block(HOME / '.config' / 'opencode' / 'AGENTS.md', rm)
+        if c in ('codex', 'opencode'):
+            skills = HOME / '.agents' / 'skills' if c == 'codex' else HOME / '.config' / 'opencode' / 'skills'
+            dest = skills / 'ai-hub-workflow'
+            marker = dest / '.hub-managed'
+            if dest.is_symlink() or (dest.exists() and not marker.is_file()):
+                say(f'skip unmanaged skill {dest}')
+            elif rm:
+                if not DRY:
+                    for name in ('SKILL.md', 'rules.md', '.hub-managed'):
+                        (dest / name).unlink(missing_ok=True)
+            elif not any((dest / name).is_symlink() for name in ('SKILL.md','rules.md','.hub-managed')):
+                copy_tree(HERE / 'claude' / 'skill' / 'ai-hub-workflow', dest)
+                if not DRY: marker.touch()
         if not rm and c != 'copilot': hub_hook(c, a.aihub)  # aihub.py has no Copilot hook; rules-only
+    if a.client == 'all' and has('agy', HOME / '.gemini' / 'antigravity-cli'):
+        path = HOME / '.gemini' / 'GEMINI.md'
+        if not path.is_symlink() and (not rm or path.is_file()):
+            guidance = RULES.partition('## Delegation for Hub development')[2]
+            if guidance:
+                write_block(path, rm, f'{BEGIN}\n## Delegation for Hub development{guidance.rstrip()}\n{END}\n')
     if a.no_allow_hub_tools: set_choice('allow_hub_tools', False)
     elif a.allow_hub_tools: set_choice('allow_hub_tools', True)
     targets = ['claude', 'agy', 'gemini'] if a.client == 'all' else [a.client]

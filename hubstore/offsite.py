@@ -15,7 +15,8 @@ Settings are one JSON value in meta('offsite'); copies are rows of offsite_copie
 so a rollback is safe.
 """
 import hashlib, json, shutil, sqlite3, threading, time
-from hubstore.backups import BACKUP_RE, _backup_check, _meta, _meta_set, backup_now, backups_list
+from hubstore.backups import BACKUP_RE, _meta, _meta_set, backup_now, backups_list
+from hubstore.backup_full import deep_check
 from hubstore.atrest import recovery_key
 from hubstore.db import connect
 from hubstore.offsite_crypt import SUFFIX, decrypt_file, decrypt_stream, encrypt_file, key_id, new_key, recovery_text
@@ -68,7 +69,7 @@ def offsite_set(enabled=None,hours=None,keep=None,drill_days=None,targets=None,k
   ids={t['id'] for t in cfg['targets']}   # a removed place: forget its records (what was put there stays there)
   for row in c.execute('SELECT DISTINCT target FROM offsite_copies').fetchall():
    if row[0] not in ids: c.execute('DELETE FROM offsite_copies WHERE target=?',(row[0],))
-  for row in c.execute("SELECT key FROM meta WHERE key LIKE 'offsite_err:%' OR key LIKE 'offsite_drill:%'").fetchall():
+  for row in c.execute("SELECT key FROM meta WHERE key LIKE 'offsite_err:%' OR key LIKE 'offsite_drill:%' OR key LIKE 'offsite_held:%'").fetchall():
    if row[0].split(':',1)[1] not in ids: c.execute('DELETE FROM meta WHERE key=?',(row[0],))
   _meta_set(c,'offsite',json.dumps(cfg))
  outbox_tidy()
@@ -89,6 +90,7 @@ def _target_view(c,t):
  if t['kind']=='computer':
   got=c.execute('SELECT name,received FROM offsite_copies WHERE target=? AND received IS NOT NULL ORDER BY name DESC LIMIT 1',(t['id'],)).fetchone()
   out['fetched']=dict(got) if got else None
+  out['held']=_json_meta(c,'offsite_held:'+t['id'],{}) or None   # 1.104.0: what the computer reports it keeps (aihub.py backups pull or check)
  return out
 def offsite_get():
  """Admin: off-disk copy settings and how each place is doing (newest copy, last error, last restore drill). Bucket secrets and the key are never
@@ -192,7 +194,7 @@ def _drill(t,now):
   if row and _sha(fetched)!=row['sha256']: raise ValueError('the copy that came back is not the one that was sent')
   plain=decrypt_file(fetched,out,key)
   if row and plain!=row['plain']: raise ValueError('the backup inside the copy is not the one that was sent')
-  _backup_check(out,(0,0)); result['ok']=True
+  result['check']=deep_check(out); result['ok']=True   # 1.104.0: the full restore test (hubstore/backup_full.py), not only the integrity check
  except Waiting as e: result.update(error=str(e),waiting=True)
  except (OSError,ValueError,sqlite3.Error) as e: result['error']=(str(e) or type(e).__name__)[:300]
  finally:
@@ -236,5 +238,7 @@ def offsite_alerts(c,now):
    r=c.execute('SELECT made,received FROM offsite_copies WHERE target=? ORDER BY name DESC LIMIT 1',(t['id'],)).fetchone()
    if r and not r['received'] and now-r['made']>2*hours*3600+3600:
     out.append(('offsite-fetch:'+t['id'],'warn',f"The {label(c,t)} has not fetched its off-disk backup copy for {round((now-r['made'])/3600)} hours (aihub.py backups pull)"))
+   held=_json_meta(c,'offsite_held:'+t['id'],{})
+   if held.get('damaged'): out.append(('offsite-held:'+t['id'],'error',f"The {label(c,t)} reports {len(held['damaged'])} off-disk backup copy file(s) that no longer match what arrived (newest {held['damaged'][-1]}): its disk may be failing, and those copies cannot be trusted for a restore"))
  if not _meta(c,'offsite_key_saved'): out.append(('offsite-key','warn','Write down the recovery key for off-disk copies (Status, Off-disk copies): without it no copy can be opened'))
  return out

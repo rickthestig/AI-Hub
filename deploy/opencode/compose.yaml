@@ -1,0 +1,62 @@
+x-restricted: &restricted
+  user: "${WORKER_UID:?}:${WORKER_GID:?}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 192
+  init: true
+  restart: "no"
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=512m
+services:
+  gateway:
+    <<: *restricted
+    labels: ["aihub.role=gateway"]
+    image: "${GATEWAY_IMAGE:-python:3.12-slim-bookworm}"
+    pull_policy: never
+    command: ["python", "-I", "-B", "/opt/gateway.py"]
+    networks: [project, outbound]
+    cpus: 0.5
+    mem_limit: 192m
+    environment:
+      REQUEST_LIMIT: "${REQUEST_LIMIT:-64}"
+      VIBE_BASE_URL: "${VIBE_BASE_URL:-https://vibe.invalid/v1}"
+      DEEPRELAY_BASE_URL: "${DEEPRELAY_BASE_URL:-https://api.deeprelay.ai/v1}"
+      WORKER_MODEL: "${WORKER_MODEL:?}"
+      LIFETIME: "${LIFETIME:?}"
+    secrets: [session_password, provider_key]
+    volumes:
+      - ./gateway.py:/opt/gateway.py:ro
+  opencode:
+    <<: *restricted
+    labels: ["aihub.role=opencode"]
+    image: aihub-opencode:2.2.6
+    pull_policy: never
+    networks: [project]
+    cpus: 1
+    mem_limit: 1536m
+    depends_on: [gateway]
+    environment:
+      HOME: /tmp/home
+      WORKER_MODEL: "${WORKER_MODEL:?}"
+      LIFETIME: "${LIFETIME:?}"
+    secrets: [session_password]
+    volumes:
+      - ${SOURCE_DIR:?}:/task/source:${SOURCE_MODE:-rw}
+      - ${TASK_FILE:?}:/task/TASK.md:ro
+      - ${OUTPUT_DIR:?}:/task/out
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4096/api/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+networks:
+  project:
+    external: true
+    name: "${PROJECT_NETWORK:?}"
+  outbound: {}
+secrets:
+  session_password:
+    file: "${SESSION_FILE:?}"
+  provider_key:
+    file: "${PROVIDER_FILE:?}"
