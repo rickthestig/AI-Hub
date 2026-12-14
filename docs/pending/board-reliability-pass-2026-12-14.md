@@ -99,6 +99,15 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Fix: a `WorkerExit` from the review is caught; the patch is staged for approval as usual with "Independent review (advisory) could not run: ..." in its report. Other errors, such as the project moving before the review, still stop it. Test: ProjectWorkerTests.test_a_failed_review_still_stages_the_finished_work. Client suite: 418 pass in the cloud copy.
 - Risks: a patch can now reach approval with no review; the report says so.
 
+## 14. The scaffold task ran end to end (Dec 14, 20:18 to 21:01 UTC)
+
+- Seen: with 1.104.10 live (1574 tests OK on eg-server), the board's third try of the scaffold task (handoff e5337bcd2626872a, handed out 20:18:41 UTC, run by client aihub-1.54.2) did its work in an OpenCode container on eg-server, ran the medium review, and staged change c6c2f8e75983 for approval at 21:01:29 UTC: 25 paths, 48,374 bytes (AI_CONTEXT.md, README.md, docs/ARCHITECTURE.md, a uv FastAPI backend with GET /health, a health test and env.example with names only, and a Vite React TypeScript frontend). The worker kept to its task. No failed-run/ folder was left, so the review did not fail this time.
+- So the two earlier review failures (1 provider response, last diagnostic transport) came and went; their cause is still unknown, and 1.104.10 makes the next one harmless.
+- Checks: the worker could not run `uv run pytest` or `npm run build` (no Python or uv in the container, npm registry unreachable) and ran static checks instead, as 1.104.7 asks; the review said the same. The worker also found no hub MCP tools in the container and saved through the patch fallback.
+- Gateway counts for this run are gone: the containers were removed with their json-file logs.
+
 ## Still to follow
 
-- With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.
+- The board stops at Approvals for each of the item's 14 tasks: someone with approval rights decides each change (here, change c6c2f8e75983). After that: the leader's combined review, and the 13 tasks that wait on this one.
+- Real checks need a container with the tools and packages: a choice for the owner (network on for the environment, another Docker profile, or checks run outside Docker).
+- Untried: the leader's combined review of a whole item, a later task building on an approved one, and any computer other than eg-server running OpenCode tasks.
