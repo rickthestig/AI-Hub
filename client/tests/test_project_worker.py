@@ -76,6 +76,11 @@ class ProjectWorkerTests(unittest.TestCase):
         failure=pw._failure(pw.LOW,1,'401 token=secret-value')
         self.assertIn('authentication',failure)
         self.assertNotIn('secret-value',failure)
+        # aihub-1.54.1: a run stopped at its time limit says so, even when the output holds 401 or a number with 401 in it
+        failure=pw._failure(pw.LOW,'stopped after 30 minutes','used 14012 tokens, 401 seen earlier')
+        self.assertIn('interrupted, time limit: stopped after 30 minutes',failure)
+        self.assertNotIn('authentication',failure)
+        self.assertIn('worker exit',pw._failure(pw.LOW,1,'wrote 34017 bytes'))
 
     def test_isolated_check_uses_receiver_command_and_current_revision(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(pw.dev,'workspace') as work,patch.object(pw.subprocess,'run') as launch:

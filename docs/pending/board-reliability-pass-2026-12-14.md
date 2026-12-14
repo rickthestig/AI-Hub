@@ -62,6 +62,13 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Cause: client/tests/test_development.py mocks `getuid` to 1000 for every case, and `test_cache_isolated_verified_and_repaired` then checks the cache folder's owner, which on GitHub's runners is 1001. It passes on eg-server, where the tests run as 1000.
 - Fix: that test reports the folder owner's own id as the user id. The client suite passes as root and as user 1001 (416 tests). The fix reaches GitHub with Erek's next approved push.
 
+## 9. The third run was stopped at the time limit and called an authentication failure (label fixed in client aihub-1.54.1)
+
+- Seen: with 1.104.5 live, the board handed the task back by itself at 17:37 UTC (tries 1). The containers started 44 seconds later this time, and the gateway's provider replies were all 200. At 18:08 UTC it failed with "OpenCode task failed for vibe/glm-5.3 (interrupted, authentication) … 16 provider responses, last diagnostic: upstream 200", and the board handed it back again (tries 2).
+- Cause: the run reached the 30-minute limit per attempt (the smaller of the hub's Docker setting `minutes` and the computer's agent.json `tasks.minutes`, both 30). The second run (16:45 to 17:15 UTC) ended the same way. `project_worker._failure` checked the worker's output before the exit reason and took any "401" in it, even inside a longer number, as an authentication failure.
+- Fix: a run stopped at its time limit reports "time limit: stopped after N minutes", and 401 and 429 count only as whole numbers. Test: ProjectWorkerTests.test_provider_routes_and_safe_failure. eg-server needs `aihub.py update` (it updates itself).
+- Open: whether to raise the time per attempt is Erek's call (asked). About 16 model replies fit in 30 minutes with vibe/glm-5.3, so a big task does not fit. Work done in an attempt that times out is lost unless recovery drafts are on.
+
 ## Still to follow
 
 - With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.

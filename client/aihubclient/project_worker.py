@@ -168,15 +168,19 @@ class WorkerExit(RuntimeError):
 
 def _failure(model, code, error):
     # Categorize locally. The CLI stream can include source, headers or secrets.
+    import re
     text = str(error).lower()
     reason = 'worker exit'
-    for word,category in [('unauthorized','authentication'),('401','authentication'),
-                          ('forbidden','access denied'),('429','rate limit'),
-                          ('not found','model or command unavailable'),('timeout','timeout'),
-                          ('econnrefused','connection refused'),('stopped after','timeout')]:
-        if word in text or word in str(code).lower():
-            reason = category
-            break
+    if str(code).startswith('stopped after'):   # aihub-1.54.1: the run hit its time limit; the output may still say 401 somewhere
+        reason = 'time limit: '+str(code)
+    else:
+        for word,category in [('unauthorized','authentication'),(r'\b401\b','authentication'),
+                              ('forbidden','access denied'),(r'\b429\b','rate limit'),
+                              ('not found','model or command unavailable'),('timeout','timeout'),
+                              ('econnrefused','connection refused')]:
+            if re.search(word, text) or re.search(word, str(code).lower()):
+                reason = category
+                break
     status = str(code) if type(code) is int else 'interrupted'
     return f'OpenCode task failed for {model} ({status}, {reason}). Inspect the retained checkout.'
 
