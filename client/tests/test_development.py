@@ -62,6 +62,8 @@ class DevelopmentTests(unittest.TestCase):
         self.mock(dev, '_CACHE', new=None)
 
     def test_cache_isolated_verified_and_repaired(self):
+        # The cache folder belongs to whoever runs the tests (uid 1001 on GitHub's runners), not the 1000 the other cases pretend to be.
+        self.mock(dev.os, 'getuid', create=True, return_value=self.root.stat().st_uid if os.name == 'posix' else 1000)
         with patch.dict(os.environ, AIHUB_SOURCE_CACHE=str(self.root/'cache')):
             for i, project in enumerate(('p','p','q','p')):
                 if i == 3:

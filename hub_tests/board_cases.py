@@ -1288,6 +1288,20 @@ class BoardAgentCatalogTests(_Base):
   self.assertEqual(t['status'],'needs_you')
   self.assertIn('Provider requests per attempt',t['note'])
   self.assertFalse(any('out of usage' in e['text'] for e in t['events']))
+ def test_a_failed_task_goes_back_to_the_agents_that_tried_when_nobody_else_can_take_it(self):
+  # 1.104.5: once every agent that could take it had failed once, it waited in To do with nobody, its tries never reaching Needs you
+  self.roster(review='off'); store.board_settings_set(any_agent=False)
+  tid=store.board_task_add('Scaffold again '+self.t,kind='task')['id']
+  keys={self.e1:self.w1,self.e2:self.w2,self.es:self.s}
+  for n in range(3):
+   store.board_tick()
+   t=_t(tid)
+   self.assertEqual(t['status'],'underway',(n,t['note']))
+   _answer(keys[t['assignee']],'Could not do it here: Credential-like file excluded',failed=True)
+  store.board_tick()
+  t=_t(tid)
+  self.assertEqual(t['status'],'needs_you')
+  self.assertIn('Credential-like file excluded',t['note'])
 
 class BoardOrderAndReviewTests(_Base):
  """Hub 1.79.0: the sub agents in the order you prefer them (board_agent_order); with nobody on the list who can take a task, any agent of
@@ -1334,7 +1348,8 @@ class BoardOrderAndReviewTests(_Base):
   store.prompt_handoff_reply(self.w1,hid,'Written.'); store.board_tick()
   self.assertEqual(_t(a['id'])['status'],'done'); self.assertEqual(_t(b['id'])['assignee'],'any:codex@'+self.w1)
   _answer(self.w1,'cannot do that here',failed=True); store.board_tick()
-  got=_t(b['id']); self.assertEqual(got['status'],'todo'); self.assertEqual(got['avoid'],['any:codex@'+self.w1]); self.assertIn('tried',got['note'])
+  got=_t(b['id']); self.assertEqual((got['status'],got['assignee'],got['tries']),('underway','any:codex@'+self.w1,1))   # 1.104.5: nobody else, so it tries again
+  self.assertEqual(got['avoid'],['any:codex@'+self.w1])
   store.board_settings_set(any_agent=False); c2=store.board_task_add('Third','',kind='task'); store.board_tick()
   got=_t(c2['id']); self.assertEqual(got['status'],'todo'); self.assertIn('roster',got['note']); self.assertNotIn('other agent',got['note'])
   self.assertFalse(store.board_agents()['any_agent']['on'])

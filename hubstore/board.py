@@ -1139,6 +1139,8 @@ def board_task_remove(id: str):
 
 # ---- prompts ----
 PATCH_FILE='hub-changes.patch'; PATCH_NOTE='hub-changes.json'   # hub 1.81.0: what a worker leaves when it cannot save (its AI Hub client saves it)
+KEPT_OUT=('The hub never keeps a file whose name starts with .env (.env.example too), a private key (.pem, .key, id_rsa, id_ed25519) or '
+ 'credentials.json, and a save or patch that has one is refused whole: name a template of setting names env.example, and leave the others out.')   # 1.104.5
 def _project_line(c,project_id,saves=True):
  """The project part of a prompt. saves: a worker that changes the files (a review or a breakdown only reads them). Hub 1.81.0: a worker that
  cannot save (no AI Hub tools, or saving needs an approval nobody can give while it runs unattended) leaves its change as a patch, and the AI
@@ -1154,7 +1156,7 @@ def _project_line(c,project_id,saves=True):
          f'there: write your whole change as one unified diff (git diff format, paths from the project\'s root folder) to {PATCH_FILE} in the current '
          f'folder, and {PATCH_NOTE} with {{"base_revision": the revision you started from, "summary": one line on the change}}. The computer that '
          'runs you saves it to the project when you finish. Write those two files only when your own save did not go through, and say in your '
-         'answer which you did.\n')
+         'answer which you did. '+KEPT_OUT+'\n')
 def _fit(parts,tail):
  """Hub 1.82.1: a prompt's parts, then its tail (what to answer, which is always kept), cut so the whole fits one hand-off to a computer."""
  body='\n'.join(parts); end='\n'.join(tail); room=PROMPT_FIT-len(end)-1
@@ -1284,7 +1286,7 @@ def _breakdown_prompt(c,t):
   'A task that must read or change files outside its own folder (for example publishing into a web root) names them on that task: '
   '"folders":[{"path":"/absolute/path","access":"read" or "write","reason":"why"}]. The owner allows each before that task starts. Name '
   'the narrowest folder that will do; never a home folder as a whole, a system folder or a folder that holds keys. Leave folders out when '
-  'the work stays in its folder.','',
+  'the work stays in its folder.','',KEPT_OUT+' Word the tasks to match.','',
   environments.leader_hint(c,t['project']),_project_context(c,t['project']),
   'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
   '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
@@ -1802,6 +1804,9 @@ def _plan(c,s,now):
   avoid=_json(t['avoid'],[])+([t['assignee']] if review and t['assignee'] else [])
   e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=avoid,prefer='' if review else t['assignee'] if t['stage']=='fix' else '',**more)
   if not e and review and t['assignee']: e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=_json(t['avoid'],[]),**more)   # only the agent that did it is free: it reviews
+  if not e and not review and _json(t['avoid'],[]):   # 1.104.5: nobody else can take it, so the one that failed tries again (its tries count toward Needs you)
+   e,why2=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,**more)
+   if not e: why=why2
   if not e: notes[t['id']]=why; continue
   take(e,t)
   product=c.execute('SELECT * FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None

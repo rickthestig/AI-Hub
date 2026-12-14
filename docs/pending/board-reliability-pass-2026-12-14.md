@@ -46,6 +46,22 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Fix: a task that hits that cap now goes to Needs you with the reason and the setting to raise. The agent is no longer marked out of usage.
 - Not changed: the cap itself, since it decides how many Vibe credits one attempt may spend (Erek's call), and the client's "(1, model or command unavailable)" label on such a failure, which is misleading. The attempt left no files in the task folder.
 
+## 7. The task's second run lost its work over one file, then waited with nobody (fixed in 1.104.5)
+
+- Seen: with 1.104.4 live (revision 541), Erek set Provider requests per attempt to 500 and the task was sent back. It went to any:opencode on eg-server at 16:45 UTC (the stack's containers came up around 17:04 and exited with code 143 at 17:15, so they left no logs or files). At about 17:16 UTC it failed with "Could not do it on eg-server: Credential-like file excluded". The board put the stack on the task's avoid list with tries 1, and the task stayed in To do with "No supervisor can take it now … tried".
+- Cause one: the task asks for backend/.env.example, and the hub refuses any path part that starts with `.env` (hubstore/formats.py clean_path; the client's safe_name and Git sync's private_path refuse it too), so the whole save was refused. Letting `.env.example` in was ruled out, since clients older than this one would then fail to check the project out.
+- Fix one: board.py KEPT_OUT says which files the hub never keeps and to name a template env.example; it goes into the leader's breakdown prompt and each task's save instructions. The task's own wording is unchanged.
+- Cause two: `_plan` passes over every agent on the avoid list, and the avoid list is only cleared by a send-back, so a task whose only takers had each failed once sat in To do and never reached Needs you.
+- Fix two: when nobody else can take it and the task has an avoid list, `_plan` picks again without it, so an agent that failed tries again. Each try counts toward Worker attempts, so the task reaches Needs you with the last reason. Tests: BoardAgentCatalogTests.test_a_failed_task_goes_back_to_the_agents_that_tried_when_nobody_else_can_take_it; BoardOrderAndReviewTests.test_with_nobody_on_the_list_any_agent_of_yours_takes_it now expects the retry.
+- Not known yet: why the stack started about 20 minutes after the task was handed out. The client's "(1, model or command unavailable)" label is still misleading. Whether the client should drop such files from a patch and save the rest is a client change, left for later.
+- Risks: a task that fails on the same agent for a lasting reason now uses up its tries there (three attempts by default) before Needs you, instead of waiting. Provider requests per attempt is now 500 on eg-server (Erek), set directly in the store, so the audit log has no entry for it.
+
+## 8. GitHub's Build and release run failed after the 1.104.4 push (fixed in 1.104.5)
+
+- Seen: run 49339043134 (push to main 9014860) failed in its tests job at client/aihubclient/development.py line 174, "Source cache must be private to the receiver user."
+- Cause: client/tests/test_development.py mocks `getuid` to 1000 for every case, and `test_cache_isolated_verified_and_repaired` then checks the cache folder's owner, which on GitHub's runners is 1001. It passes on eg-server, where the tests run as 1000.
+- Fix: that test reports the folder owner's own id as the user id. The client suite passes as root and as user 1001 (416 tests). The fix reaches GitHub with Erek's next approved push.
+
 ## Still to follow
 
-- With 1.104.4 live, check the first task goes to the OpenCode stack (any:opencode on eg-server), then record each later stage (OpenCode runs, saves, review, finish) here.
+- With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.
