@@ -34,7 +34,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.104.6'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.104.7'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py

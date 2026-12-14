@@ -1053,6 +1053,25 @@ class BoardAgentCatalogTests(_Base):
   self.assertEqual(_t(tid)['status'],'done')
   self.assertEqual(store.get_project(p,history=False)['revision'],base+1)
 
+ def test_docker_work_and_breakdown_prompts_say_the_container_has_no_internet(self):
+  """1.104.7: OpenCode works offline, so the worker is told not to install, and the leader to write checks that run there."""
+  project=self._docker_project()
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set(self.w1,'strong','opencode')
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tid=store.board_task_add('Build',project_id=project,kind='task',size='big')['id']
+  store.board_tick()
+  task=store.prompt_handoff_claim(self.w1,_t(tid)['handoff'],development=True)
+  self.assertIn('no internet access',task['prompt'])
+  self.assertIn('Do not try to install or download anything',task['prompt'])
+  self.assertIn('Node.js 22',task['prompt'])
+  from hubstore import board
+  with store.connect() as c:
+   line=board._docker_work_line(c,project)
+   self.assertIn("Write each task's check so it runs there",line)
+   self.assertEqual(board._docker_work_line(c,''),'')
+   self.assertNotIn('internet',board._work_prompt(c,dict(_t(tid),project=''),None))
+
  def test_stack_only_accepts_opencode_and_big_tasks_use_vibe(self):
   project=self._docker_project()
   store.board_settings_set(review='off',any_agent=False)

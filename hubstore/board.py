@@ -1162,9 +1162,11 @@ def _fit(parts,tail):
  body='\n'.join(parts); end='\n'.join(tail); room=PROMPT_FIT-len(end)-1
  if len(body)>room: body=_cut(body,room-40)+'\n(The rest was cut to fit.)'
  return body+'\n'+end
-def _work_prompt(c,t,product):
+def _work_prompt(c,t,product,e=None):
  parts=['# A task from the AI Hub board','',"You are a worker agent. The hub's task controller handed you this task. Do it fully, then answer.",
   '',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'])]
+ wh=environments.work_hint(c,t['project'],bool(e and e.get('agent')=='opencode'))   # 1.104.7: no internet in the container, so no installs
+ if wh: parts.append(wh)
  tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools its project has, or that Use tools is off
  if tl: parts.append(tl)
  parts.append(folders_prompt_line(c,t))   # 1.98.0: folders outside its own it may use, and how to ask
@@ -1264,6 +1266,14 @@ def _project_context(c,project_id):
   parts.append('Suggested profile from project files: '+summary['suggested_profile']+'. Check it against the requested work.')
  return ' '.join(parts)
 
+def _docker_work_line(c,project_id):
+ """1.104.7: for the leader, the container the work will run in; OpenCode's when a ready receiver for the profile runs the OpenCode stack."""
+ if not project_id: return ''
+ env=environments.describe(c,project_id)
+ if not env['active']: return ''
+ stack=any(r.get('opencode_stack') for r in worker_status.ready_reports(c,env['profile'],time.time()).values())
+ return environments.work_hint(c,project_id,stack,leader=True)
+
 def _intent(c,id):
  row=c.execute('SELECT purpose FROM board_intent WHERE task=?',(id,)).fetchone()
  return row[0] if row else ''
@@ -1287,7 +1297,7 @@ def _breakdown_prompt(c,t):
   '"folders":[{"path":"/absolute/path","access":"read" or "write","reason":"why"}]. The owner allows each before that task starts. Name '
   'the narrowest folder that will do; never a home folder as a whole, a system folder or a folder that holds keys. Leave folders out when '
   'the work stays in its folder.','',KEPT_OUT+' Word the tasks to match.','',
-  environments.leader_hint(c,t['project']),_project_context(c,t['project']),
+  environments.leader_hint(c,t['project']),_docker_work_line(c,t['project']),_project_context(c,t['project']),
   'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
   '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
 def _reply_part(t,earlier):
@@ -1810,7 +1820,7 @@ def _plan(c,s,now):
   if not e: notes[t['id']]=why; continue
   take(e,t)
   product=c.execute('SELECT * FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
-  out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product)))
+  out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product,e)))
  return out,notes
 SENT={'breakdown':'Sent to ','review':'Sent for review to ','item_review':'Sent its finished tasks for one review to ','fix':'Sent back to work on '}
 def _hand_out(plan,now):

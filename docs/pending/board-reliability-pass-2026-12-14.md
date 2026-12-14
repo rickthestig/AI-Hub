@@ -69,6 +69,14 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Fix: a run stopped at its time limit reports "time limit: stopped after N minutes", and 401 and 429 count only as whole numbers. Test: ProjectWorkerTests.test_provider_routes_and_safe_failure. eg-server needs `aihub.py update` (it updates itself).
 - Open: whether to raise the time per attempt is Erek's call (asked). About 16 model replies fit in 30 minutes with vibe/glm-5.3, so a big task does not fit. Work done in an attempt that times out is lost unless recovery drafts are on.
 
+## 10. Workers had no internet and were not told (fixed in 1.104.7)
+
+- Seen: Erek chose 90 minutes per attempt; Codex set the hub's Docker `minutes` to 90 (Provider requests per attempt stays 500) and eg-server's agent.json `tasks.minutes` to 90 at 18:28 UTC. The 18:08 run still had the old 30-minute limit and stopped at 18:39 UTC; the old client (aihub-1.54.0) labelled it "model or command unavailable", and the task went to Needs you after three tries. eg-server then updated to aihub-1.54.1, and the task was sent back at 18:43 UTC with 90 minutes.
+- Found: the checkout kept from the 17:37 run held the whole scaffold (docs/ARCHITECTURE.md about 25 KB, backend with env.example and a health test, frontend sources) but no .venv or node_modules. The task's check asks for `uv run pytest` and `npm run build`. The OpenCode container (deploy/opencode/Dockerfile: node:22-bookworm-slim with git and ripgrep) is only on the project's internal network with the gateway, so it has no uv or Python and cannot download packages. Neither the leader nor the worker was told, so the check could never pass there and the attempt ran until its time limit.
+- Fix: environments.work_hint says what the container has and that it has no internet; it goes into each work prompt for a Docker project (hubstore/board.py _work_prompt, with the picked agent) and, for the leader, _docker_work_line asks for checks that run there with nothing to download. Test: BoardAgentCatalogTests.test_docker_work_and_breakdown_prompts_say_the_container_has_no_internet. Board tests: 95 pass in the cloud copy.
+- Not changed: the run handed out at 18:43 UTC already has its prompt, so it can still spend its 90 minutes. The Jobsite tasks the leader already wrote keep their checks (uv, pytest, npm build); after this fix workers report those checks as not run. Running them for real needs a container with the tools and the packages, which is a choice for Erek (a Docker profile, network on, or checks run outside Docker).
+- Risks: the line about OpenCode's tools is fixed text that matches deploy/opencode/Dockerfile; change both together.
+
 ## Still to follow
 
 - With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.

@@ -133,6 +133,32 @@ def leader_hint(c, project_id):
             ' when there is no clear requirement. Do not provide shell commands or image names.')
 
 
+# hub 1.104.7: what a Docker worker has to run its checks with. OpenCode works in the stack's own container (deploy/opencode/Dockerfile),
+# which only reaches the model gateway; other agents work in the profile's image, with internet only when the owner turned network on.
+PROFILE_TOOLS = dict(base='git and curl, with no language toolchain set up', python='Python 3.12 and pip', node='Node.js 22 and npm',
+                     java='a Java 21 JDK', go='Go 1.24')
+OPENCODE_TOOLS = 'Node.js 22, npm, git and ripgrep (no Python)'
+
+
+def work_hint(c, project_id, opencode, leader=False):
+    """One plain line on the container the work runs in, or '' when the project does not run in Docker."""
+    if not project_id:
+        return ''
+    env = describe(c, project_id)
+    if not env['active']:
+        return ''
+    tools = OPENCODE_TOOLS if opencode else PROFILE_TOOLS.get(env['profile'], 'the '+env['profile']+' profile')
+    if not opencode and env['network']:
+        return 'The work runs in a Docker container with '+tools+', and it can reach the internet.'
+    line = ('The work runs in a Docker container with '+tools+' and no internet access: package installs and downloads '
+            '(pip, uv, npm install, apt and the like) fail there. ')
+    if leader:
+        return line+('Write each task\'s check so it runs there with nothing to download (for example a syntax check or tests that need '
+                     'only what is installed), or say in the task that the check runs later, outside the container.')
+    return line+('Do not try to install or download anything. If a check needs a tool or package that is not there, finish the rest of '
+                 'the work, say which check you could not run and why, and stop.')
+
+
 def leader_choose(c, project_id, answer):
     if not project_id or not isinstance(answer,dict):
         return ''
