@@ -84,6 +84,14 @@ Revision 537 failed one test on eg-server (test_docker_placement_waits_for_the_d
 - Fix: after the item's detail the prompt says it is background only, lists the item's other tasks by title, and asks the worker to do its task and nothing more. Test: BoardItemTests.test_a_new_item_reaches_the_board_only_as_the_leaders_tasks checks a worker's prompt. Board tests: 95 pass in the cloud copy.
 - Not changed: the run under way keeps its prompt. If it saves the extra files, the review and the later tasks will meet work already done.
 
+## 12. A run ended in "access denied" and left nothing to look at (fixed in client aihub-1.54.2, hub 1.104.9)
+
+- Seen: the 18:43 UTC run (90 minutes, prompt from 1.104.6) ended at 19:33:42 UTC with "OpenCode task failed for vibe/glm-5.3 (1, access denied). Inspect the retained checkout. 16 provider responses, last diagnostic: upstream 200". The board handed the task out again at once (tries 1). Codex's read-only look on eg-server: the checkout is kept, but the task folder has no out folder, report or patch, no error log, and the receiver log does not hold the word "forbidden". The gateway's last 64 lines were all upstream 200 and no request-limit event; exit 1 means the time limit did not stop it.
+- Cause: OpenCode exited 1 for a reason nobody can now see. `_run` keeps report.txt, the patch and the CLI output in a temporary folder that is removed when the stack comes down, and `_failure` picked "access denied" because "forbidden" appeared anywhere in the run's whole output, which holds the model's code and notes (the Jobsite scaffold has auth code that can say Forbidden). So the label was most likely wrong and the evidence was gone.
+- Fix: `_keep_failed_run` writes the last 400 lines of the error stream and output, and report.txt, hub-changes.patch and recovery.txt when present, to `failed-run/` in the task folder (0700/0600, session password replaced, lines the hub's secret check flags withheld; nothing goes to the hub), and the failure message says so. `_failure` reads the error stream and the last 600 characters of output only, with whole-word matches. Tests: ProjectWorkerTests.test_provider_routes_and_safe_failure and test_a_failed_run_keeps_its_output_on_this_computer_without_the_session. Client suite: 417 pass in the cloud copy.
+- Open: why OpenCode exited 1 on that run is unknown; the next failure on aihub-1.54.2 will leave its output in failed-run/. eg-server updates itself; funnypc, CRINGEUS and SCHEWL need `aihub.py update`.
+- Risks: failed-run/ is replaced by each later failure of the same task folder and holds source and model output on the computer; it is removed with the task folder.
+
 ## Still to follow
 
 - With 1.104.5 live, send the first task back and record each later stage (OpenCode runs, saves, review, finish) here.

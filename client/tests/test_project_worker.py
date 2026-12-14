@@ -81,6 +81,24 @@ class ProjectWorkerTests(unittest.TestCase):
         self.assertIn('interrupted, time limit: stopped after 30 minutes',failure)
         self.assertNotIn('authentication',failure)
         self.assertIn('worker exit',pw._failure(pw.LOW,1,'wrote 34017 bytes'))
+        # aihub-1.54.2: the model's own code saying Forbidden, early in a long output, is no access error
+        output='raise HTTPException(403, "Forbidden")\n'+'x\n'*2000+'done'
+        self.assertIn('(1, worker exit)',pw._failure(pw.LOW,1,'',output))
+        self.assertIn('access denied',pw._failure(pw.LOW,1,'Error: 403 Forbidden',output))
+        self.assertIn('worker exit',pw._failure(pw.LOW,1,'tests not_found_handler passed'))
+
+    def test_a_failed_run_keeps_its_output_on_this_computer_without_the_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp); out=folder/'out'; out.mkdir()
+            (out/'report.txt').write_text('ran 3 of 5 checks\nsession S3SSION here',encoding='utf-8')
+            (out/'hub-changes.patch').write_text('\n'.join('+line %d'%n for n in range(900)),encoding='utf-8')
+            hub=MagicMock(); hub.secrets_in.side_effect=lambda text: {'key'} if 'MARKER' in text else set()
+            keep=pw._keep_failed_run(hub,folder,out,'boom S3SSION','step\napi MARKER-123\nend','S3SSION')
+            log=(keep/'opencode-output.log').read_text(encoding='utf-8')
+            self.assertIn('boom [session]',log); self.assertIn('[line withheld]',log); self.assertNotIn('MARKER',log)
+            self.assertNotIn('S3SSION',(keep/'report.txt').read_text(encoding='utf-8'))
+            self.assertEqual(len((keep/'hub-changes.patch').read_text(encoding='utf-8').splitlines()),900)
+            self.assertEqual(oct((keep/'opencode-output.log').stat().st_mode & 0o777),'0o600')
 
     def test_isolated_check_uses_receiver_command_and_current_revision(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(pw.dev,'workspace') as work,patch.object(pw.subprocess,'run') as launch:

@@ -166,23 +166,53 @@ class WorkerExit(RuntimeError):
     """Only bounded error categories and model names may be returned."""
 
 
-def _failure(model, code, error):
+def _failure(model, code, error, output=''):
     # Categorize locally. The CLI stream can include source, headers or secrets.
+    # aihub-1.54.2: only the error stream and the very end of the output count. A long run's output holds
+    # the model's own code and notes (a web app says "Forbidden" for its 403 page), which said nothing about
+    # why OpenCode stopped.
     import re
-    text = str(error).lower()
+    text = (str(error)+' '+str(output)[-600:]).lower()
     reason = 'worker exit'
     if str(code).startswith('stopped after'):   # aihub-1.54.1: the run hit its time limit; the output may still say 401 somewhere
         reason = 'time limit: '+str(code)
     else:
-        for word,category in [('unauthorized','authentication'),(r'\b401\b','authentication'),
-                              ('forbidden','access denied'),(r'\b429\b','rate limit'),
-                              ('not found','model or command unavailable'),('timeout','timeout'),
+        for word,category in [(r'\bunauthorized\b','authentication'),(r'\b401\b','authentication'),
+                              (r'\bforbidden\b','access denied'),(r'\b429\b','rate limit'),
+                              (r'\bnot found\b','model or command unavailable'),(r'\btimeout\b','timeout'),
                               ('econnrefused','connection refused')]:
             if re.search(word, text) or re.search(word, str(code).lower()):
                 reason = category
                 break
     status = str(code) if type(code) is int else 'interrupted'
     return f'OpenCode task failed for {model} ({status}, {reason}). Inspect the retained checkout.'
+
+
+def _keep_failed_run(hub, folder, out, error, answer, session):
+    """aihub-1.54.2: keep a failed run's output on this computer so the cause can be found later.
+
+    Nothing here goes to the hub. The folder is the task's own folder beside the retained checkout,
+    readable by this account only. The session password is taken out, and any line the hub's own
+    secret check flags is withheld."""
+    import shutil
+    keep = Path(folder)/'failed-run'
+    shutil.rmtree(keep, ignore_errors=True)
+    keep.mkdir(mode=0o700)
+    secret = getattr(hub, 'secrets_in', lambda text: set())
+    def clean(text, tail=400):
+        lines = str(text or '').replace(session, '[session]').splitlines()
+        return '\n'.join('[line withheld]' if secret(line) else line for line in (lines[-tail:] if tail else lines))
+    log = keep/'opencode-output.log'
+    log.write_text('--- error stream (last 400 lines) ---\n'+clean(error)+'\n--- output (last 400 lines) ---\n'+clean(answer)+'\n',
+                   encoding='utf-8')
+    log.chmod(0o600)
+    for name in ('report.txt','hub-changes.patch','recovery.txt'):
+        source = Path(out)/name
+        if source.is_file() and not source.is_symlink():
+            target = keep/name
+            target.write_text(clean(source.read_text(encoding='utf-8',errors='replace'),0), encoding='utf-8')
+            target.chmod(0o600)
+    return keep
 
 
 def execute(hub, task, folder, opts):
@@ -376,7 +406,11 @@ def _run(hub, task, folder, opts, review=None):
                     rc,logs,_ = run(['logs','--no-log-prefix','--no-color','--tail','64','gateway'],8)
                     if rc == 0:
                         summary = _gateway_summary(logs)
-                raise WorkerExit(_failure(model,code,error+' '+answer)+' '+summary)
+                kept = ''
+                with contextlib.suppress(OSError, UnicodeError):
+                    _keep_failed_run(hub, folder, out, error, answer, session)
+                    kept = ' Output kept in the task folder (failed-run).'
+                raise WorkerExit(_failure(model,code,error,answer)+' '+summary+kept)
         finally:
             down()
         tasks._check_lease(task)
