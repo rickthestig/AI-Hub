@@ -252,6 +252,8 @@ def register(mcp):
  mcp_scratch.register(mcp)
  from hubweb import mcp_guardrails   # 1.42.0: what this key may do, how fast, and whether every agent is stopped
  mcp_guardrails.register(mcp)
+ from hubweb import mcp_account   # 1.107.0: the account this key belongs to, its keys and its synced choices
+ mcp_account.register(mcp)
  from hubweb import mcp_usage   # 1.54.0: report the tokens an agent used, and this key's own usage and budgets
  mcp_usage.register(mcp)
  from hubweb import mcp_people   # 1.32.0: project members and breaking locks, for project maintainers on a multi-user hub

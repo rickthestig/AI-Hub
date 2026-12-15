@@ -37,7 +37,8 @@ ROLE_TEXT=dict(owner='Everything the hub\'s own account does in the portal, exce
 HUB_ACCOUNT_ONLY=frozenset({'login_passkey_add','login_passkey_options','login_passkey_remove','login_password_set','login_portal_set','login_totp_begin',
  'login_totp_confirm','login_totp_remove','connector_window_open','connector_window_close','hub_mode_set','sso_owner_link_begin','sso_owner_unlink'})   # the last two: the hub account's own provider (1.47.0)
 _EVERY=frozenset({'portal_whoami','admins_list','break_glass_status','hub_identity','portal_status','portal_look','chat_link_code',
- 'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset'})   # 1.59.0: linking your own chat account; 1.92.0: your own widgets (hubstore/widgets.py: you build only on what you may read)
+ 'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset',
+ 'account_get','account_set','account_key_rename','account_prefs_get','account_prefs_set','account_prefs_clear'})   # 1.107.0: your own account (hubstore/accounts.py); 1.59.0: linking your own chat account; 1.92.0: your own widgets (hubstore/widgets.py: you build only on what you may read)
 _READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','audit_trail_verify','audit_trail_settings','audit_trail_problems','access_list','access_settings',
  'approvals_inbox','approvals_settings','deploys_held','guardrails_settings','people_list','tokens_list','sso_settings','notify_settings','login_status',
  'usage_list','usage_days','agent_status_list','backups_list','removal_guard_get','removal_guard_list','secret_check_project_get','device_codes_waiting','inbox_list','routing_get','connectors_list',
@@ -62,7 +63,8 @@ ADMIN_ACTOR_OPS=frozenset({'portal_whoami','chat_link_code','admin_role_set','br
  'project_restore','person_restore','admin_api_create','admin_api_set','admin_api_revoke','approval_link_allow','approval_link_dismiss',
  'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset','widget_share','widgets_hub_set',
  'plugins_list','plugin_check','plugin_install','plugin_turn_on','plugin_turn_off','plugin_remove','plugin_settings_set','plugin_update_check','plugin_update_apply',
- 'plugins_hub_set','plugin_job_run_now','plugin_agent_task'})   # server.py passes _actor (1.100.0: plugins)
+ 'plugins_hub_set','plugin_job_run_now','plugin_agent_task',
+ 'account_get','account_set','account_key_rename','account_prefs_get','account_prefs_set','account_prefs_clear','accounts_settings_set'})   # server.py passes _actor (1.100.0: plugins; 1.107.0: accounts)
 ADMIN_WATCH=frozenset({'admin_role_set','person_set','sso_identity_remove','sso_provider_remove','sso_provider_set','hub_mode_set','person_offboard'})   # may change who is an admin or can sign in
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')

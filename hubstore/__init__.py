@@ -124,6 +124,8 @@ Module map, in import order (each imports only modules above it, so there are no
   widgets        widgets (hub 1.92.0): each person arranges the panels at the top of Projects, Status and their own page, takes built-in
                  ones off, and builds their own (live data read with their own rights, links or a note); owners on a multi-user hub share
                  them, set the layout people start with and lock some (docs/widgets.md)
+  accounts       accounts (hub 1.107.0): every hub is user-based; the hub's own account and each person hold many keys (computers and apps),
+                 rename them, and their look and view choices sync between their devices; owners set people's sync and key limit (docs/accounts.md)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

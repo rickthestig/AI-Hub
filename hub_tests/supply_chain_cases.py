@@ -16,7 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 TEMPLATE=ROOT/'release/template'
 OVERVIEW=ROOT/'docs/security-overview.md'
 ACTION_OWNERS=('actions/','docker/','sigstore/','anchore/')   # the publishers whose actions the workflows may use
-WORKFLOWS=('build-and-release.yml','release.yml','tests.yml')
+WORKFLOWS=('build-and-release.yml','release.yml','tests.yml','desktop.yml')   # desktop.yml: hub 1.111.0's desktop apps
 
 def package_file(name):
     """A file as a package carries it: release/template's copy, which the build lays over the hub's root, or else the root's."""

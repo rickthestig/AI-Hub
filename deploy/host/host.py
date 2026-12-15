@@ -21,7 +21,8 @@ def sign_up_text(cfg):
     if not code:
         return 'No setup code yet: run "host.py run" once first.'
     return (f"Create your sign-in at {cfg['origin']}/ai/ with this setup code:\n  {code}\n"
-            'The code only works until your sign-in (passkey, or password plus authenticator) exists. After that, just sign in.')
+            'The code only works until your sign-in (passkey, or password plus authenticator) exists. After that, just sign in.\n'
+            'Moving an existing hub here? Choose "Start from a saved backup" on that page (docs/start-from-backup.md).')
 
 
 def main(argv=None):

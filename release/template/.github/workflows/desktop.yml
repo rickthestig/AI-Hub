@@ -1,0 +1,237 @@
+name: Desktop apps
+# Hub 1.111.0 (docs/desktop-apps.md): builds the AI Hub desktop app (desktop/) for Windows (an installer .exe), macOS (one .dmg for Intel
+# and Apple chips) and Linux (.deb, AppImage and a Flatpak), and adds them to the hub's GitHub release.
+# It runs when Build and release finishes on main. It builds only when that run published a new release (server.py's VERSION had none
+# yet) and the release has no apps yet, so no push builds the apps twice. Run it by hand (Actions, Desktop apps, Run workflow) with a
+# release's tag to add the apps to that release again, or with no tag to build them as files on the run only.
+# Optional settings (Settings, Secrets and variables, Actions): the variable AIHUB_UPDATER_PUBKEY and the secrets TAURI_SIGNING_PRIVATE_KEY
+# (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) turn on the app's own updates, which install only what that key signed; the APPLE_* secrets
+# sign and notarize the Mac app. Without them the apps still build: with no updater, and on a Mac signed only ad hoc.
+on:
+  workflow_run:
+    workflows: [Build and release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Add the apps to this release (such as 1.111.0). Empty: only build them, as files on the run.'
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: desktop-apps
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      sha: ${{ steps.decide.outputs.sha }}
+      tag: ${{ steps.decide.outputs.tag }}
+      attach: ${{ steps.decide.outputs.attach }}
+    steps:
+      - id: decide
+        name: Is there a release to build the apps for?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          REF_SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          build=true; attach=false; tag=""
+          if [ "$EVENT" = workflow_run ]; then
+            sha="$RUN_SHA"
+            version=$(gh api "repos/$GH_REPO/contents/server.py?ref=$sha" --jq .content | base64 -d | sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}")
+            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::server.py has no VERSION='X.Y.Z' line at $sha"; exit 1
+            fi
+            if assets=$(gh release view "$version" --json assets --jq '.assets[].name' 2>/dev/null); then
+              if printf '%s\n' "$assets" | grep -q '^AI-Hub-'; then
+                build=false; why="the release $version already has the apps"
+              else
+                tag="$version"; attach=true; why="the release $version was just published"
+              fi
+            else
+              build=false; why="this push made no release ($version already had one or is not newer)"
+            fi
+          else
+            sha="$REF_SHA"; why="built by hand, as files on the run"
+            if [ -n "$INPUT_TAG" ]; then
+              if ! printf '%s' "$INPUT_TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
+                echo "::error::'$INPUT_TAG' is not a release tag such as 1.111.0"; exit 1
+              fi
+              gh release view "$INPUT_TAG" >/dev/null
+              sha=$(gh api "repos/$GH_REPO/commits/$INPUT_TAG" --jq .sha)
+              tag="$INPUT_TAG"; attach=true; why="added by hand to the release $INPUT_TAG"
+            fi
+          fi
+          { echo "build=$build"; echo "sha=$sha"; echo "tag=$tag"; echo "attach=$attach"; } >> "$GITHUB_OUTPUT"
+          echo "Build: $build ($why)"
+          echo "Desktop apps: **$build** ($why)" >> "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: windows
+            os: windows-latest
+            args: --bundles nsis
+          - system: macos
+            os: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+          - system: linux
+            os: ubuntu-22.04   # the oldest supported Ubuntu: the .deb and AppImage then run on newer systems too
+            args: --bundles deb,appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Linux build tools
+        if: matrix.system == 'linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
+      - name: Rust for both Mac chips
+        if: matrix.system == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Version and updater
+        id: prep
+        env:
+          AIHUB_UPDATER_PUBKEY: ${{ vars.AIHUB_UPDATER_PUBKEY }}
+          AIHUB_REPO: ${{ github.repository }}
+        run: python desktop/scripts/prepare.py
+      - name: Icons
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          python scripts/make_icon.py src-tauri/app-icon.png
+          npm install --no-audit --no-fund
+          npx tauri icon src-tauri/app-icon.png
+      - name: Build
+        working-directory: desktop
+        env:
+          ARGS: ${{ matrix.args }}
+          UPDATER: ${{ steps.prep.outputs.updater }}
+          AIHUB_RELEASES: https://github.com/${{ github.repository }}/releases/latest
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then unset "$name"; fi   # an unset secret arrives empty; Tauri would try to use it
+          done
+          features=()
+          if [ "$UPDATER" = true ]; then
+            if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              echo "::error::AIHUB_UPDATER_PUBKEY is set but the TAURI_SIGNING_PRIVATE_KEY secret is not"; exit 1
+            fi
+            features=(--features updater)
+          fi
+          read -r -a args <<< "$ARGS"
+          npx tauri build "${args[@]}" ${features[@]+"${features[@]}"}
+      - name: Collect
+        env:
+          SYSTEM: ${{ matrix.system }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: python desktop/scripts/collect.py build "$SYSTEM" "$VERSION" dist "$REPO" "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.system }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.system == 'linux'
+        with:
+          name: cargo-lock   # the crate versions this build used, to keep in desktop/src-tauri/Cargo.lock if wanted
+          path: desktop/src-tauri/Cargo.lock
+          if-no-files-found: ignore
+  flatpak:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux
+          path: linux
+      - name: Build the Flatpak
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          version=$(sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}" server.py)
+          cp "linux/AI-Hub-$version-linux-x64.deb" desktop/flatpak/aihub-desktop.deb
+          git clone --depth 1 https://github.com/flathub/shared-modules desktop/flatpak/shared-modules
+          mkdir -p dist
+          cd desktop/flatpak
+          flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo build org.aiworkspacehub.desktop.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "../../dist/AI-Hub-$version-linux-x64.flatpak" org.aiworkspacehub.desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+  publish:
+    needs: [plan, build, flatpak]
+    if: ${{ !cancelled() && needs.plan.outputs.attach == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # add the apps to the release
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Update file and checksums
+        run: python3 desktop/scripts/collect.py release "${TAG#v}" dist
+      - name: Add the apps to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --clobber dist/*
+          echo "Added the desktop apps to the release **$TAG**." >> "$GITHUB_STEP_SUMMARY"

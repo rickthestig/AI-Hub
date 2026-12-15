@@ -10,8 +10,8 @@ person gets nothing; offboarding removes their destinations (hubstore/offboard.p
 import json
 from hubstore.db import connect
 from hubstore.lookups import _key_person
-from hubstore.notify import (NT_KIND_NAMES, NT_PERSON_EVENTS, _nt_add, _nt_conf, _nt_events, _nt_forget, _nt_hook_url, _nt_name, _nt_push_endpoint,
-                             _nt_vapid, _nt_view)
+from hubstore.notify import (NT_DEVICE_KINDS, NT_KIND_NAMES, NT_PERSON_EVENTS, _nt_add, _nt_conf, _nt_events, _nt_forget, _nt_hook_url, _nt_name, _nt_presets,
+                             _nt_push_endpoint, _nt_quiet, _nt_vapid, _nt_view, _nt_with_seen)
 from hubstore.identity import hub_name
 from hubstore.notify_send import _nt_message, _nt_room, notify_deliver
 from hubstore.policy import Forbidden
@@ -41,11 +41,11 @@ def notify_mine(key):
   user=_np_user(c,key); people,why=_np_state(c); conf=_nt_conf(c); push=_nt_vapid(c)['public']
   rows=c.execute('SELECT * FROM notify_person_targets WHERE user=? ORDER BY created',(user,)).fetchall()
  return dict(allowed=bool(people),why=why,enabled=conf['enabled'],chat=people=='all',kinds=NT_KIND_NAMES if people=='all' else {},
-  events=[{'id':k,'label':v} for k,v in NT_PERSON_EVENTS.items()],push_key=push,targets=[_nt_view(r) for r in rows])
+  events=[{'id':k,'label':v} for k,v in NT_PERSON_EVENTS.items()],presets=_nt_presets(person=True),push_key=push,targets=_nt_with_seen([_nt_view(r) for r in rows]))
 def _np_may(c,key,kind):
  user=_np_user(c,key); people,why=_np_state(c)
  if not people: raise Forbidden(why)
- if kind!='push' and people!='all': raise Forbidden('The hub\'s owner allows your alerts on your phones and computers only, not in chat channels.')
+ if kind not in NT_DEVICE_KINDS and people!='all': raise Forbidden('The hub\'s owner allows your alerts on your phones and computers only, not in chat channels.')
  return user
 def notify_mine_push_add(key,subscription,name='',events=None):
  """Get your own alerts on this phone or computer (its browser's push subscription). The same one again updates it."""
@@ -58,14 +58,19 @@ def notify_mine_webhook_add(key,kind,url,name='',events=None):
  url=_nt_hook_url(kind,url); events=_nt_events(events,person=True)
  with connect() as c: user=_np_may(c,key,kind)
  return _nt_add(kind,_nt_name(name,NT_KIND_NAMES[kind]),url,{},events,user=user)
-def notify_mine_set(key,id,name=None,events=None,enabled=None):
- """Rename one of your alert destinations, choose its events, pause it or turn it back on (which clears its failures)."""
+def notify_mine_set(key,id,name=None,events=None,enabled=None,quiet=None):
+ """Rename one of your alert destinations, choose its events, pause it or turn it back on (which clears its failures). quiet (hub 1.109.0,
+ a phone or computer): HH:MM-HH:MM in that device's own time, when its alerts arrive silently; empty for none."""
  if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')
+ if quiet is not None: quiet=_nt_quiet(quiet)
  chosen=_nt_events(events,person=True) if events is not None else None
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); user=_np_user(c,key); r=_np_mine(c,user,id)
   if name is not None: c.execute('UPDATE notify_person_targets SET name=? WHERE id=?',(_nt_name(name,r['name']),id))
   if chosen is not None: c.execute('UPDATE notify_person_targets SET events=? WHERE id=?',(json.dumps(chosen),id))
+  if quiet is not None:
+   if quiet and r['kind'] not in NT_DEVICE_KINDS: raise ValueError('Quiet hours are for a phone or computer; a chat channel has its own')
+   c.execute('UPDATE notify_person_targets SET quiet=? WHERE id=?',(quiet,id))
   if enabled is True: c.execute("UPDATE notify_person_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,))
   if enabled is False: c.execute('UPDATE notify_person_targets SET enabled=0 WHERE id=?',(id,))
   r=_np_mine(c,user,id)
@@ -77,6 +82,8 @@ def notify_mine_remove(key,id):
   user=_np_user(c,key); _np_mine(c,user,id)
   c.execute('DELETE FROM notify_person_targets WHERE id=? AND user=?',(id,user))
  _nt_forget()
+ from hubstore.notify_desktop import nd_forget
+ nd_forget(id)   # 1.111.0: a desktop app's kept alerts
  return {'removed':id}
 def notify_mine_test(key,id):
  """Send a test alert to one of your destinations now (the hub's alerts must be on)."""
@@ -84,6 +91,6 @@ def notify_mine_test(key,id):
   user=_np_user(c,key); r=_np_mine(c,user,id); people,why=_np_state(c); conf=_nt_conf(c)
  if not people: raise Forbidden(why)
  if not conf['enabled']: raise Forbidden('The hub\'s alerts are off for now: its owner turns them on.')
- if r['kind']!='push' and people!='all': raise Forbidden('The hub\'s owner allows your alerts on your phones and computers only, not in chat channels.')
+ if r['kind'] not in NT_DEVICE_KINDS and people!='all': raise Forbidden('The hub\'s owner allows your alerts on your phones and computers only, not in chat channels.')
  if not _nt_room(id): raise ValueError('Too many alerts went to this place lately: try again in a few minutes')
  return {'results':notify_deliver(_nt_message('test',hub_name()+' test alert','Your alerts from this hub reach you here.'),only=id,force=True,person=True)}

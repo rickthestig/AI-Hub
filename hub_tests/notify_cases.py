@@ -122,7 +122,54 @@ class NotifyStoreTests(unittest.TestCase):
   self.assertEqual({k:headers[k] for k in ('Content-Encoding','TTL','Urgency')},{'Content-Encoding':'aes128gcm','TTL':str(_ns.NT_TTL),'Urgency':'high'})
   self.assertTrue(headers['Authorization'].startswith('vapid t=')); self.assertIn(store.notify_settings()['push_key'],headers['Authorization'])
   claims=json.loads(_wp.wp_unb64(headers['Authorization'][len('vapid t='):].split('.')[1])); self.assertEqual(claims['sub'],'mailto:me@example.com')
-  self.assertEqual(open_push(data,key,auth),{'title':'codex is waiting for you','body':'codex on laptop is waiting for your answer.','event':'asking'})
+  self.assertEqual(open_push(data,key,auth),{'title':'codex is waiting for you','body':'codex on laptop is waiting for your answer.','event':'asking','tag':_ns._nt_tag({'event':'asking','title':'codex is waiting for you'})})
+ def pushes(self,key,auth):
+  self.flush(); out=[(open_push(data,key,auth),headers['Urgency']) for url,data,headers in self.sent if url not in (SLACK,DISCORD)]; self.sent.clear(); return out
+ def test_presets_choose_a_phones_alerts(self):   # hub 1.109.0
+  s=store.notify_settings(); presets={p['id']:p for p in s['presets']}
+  self.assertEqual(list(presets),['needs_me','problems','everything','security'])
+  for p in presets.values():
+   self.assertTrue(set(p['events'])<=set(_nt.NT_EVENTS),p['id']); self.assertFalse(set(p['events'])&set(_nt.NT_OPT_IN),p['id'])
+  self.assertEqual(presets['needs_me']['events'],['asking','approvals','removal_asked','admins','board'])
+  self.assertIn('board_done',presets['everything']['events']); self.assertNotIn('board_done',presets['needs_me']['events'])
+  sub,key,auth=subscription(); t=store.notify_push_add(sub,name='Pixel')['id']; store.notify_configure(enabled=True)
+  self.assertEqual(store.notify_target_set(t,events=presets['needs_me']['events'])['events'],presets['needs_me']['events'])
+  store.notify_event('board_done','An item on the board is done','Site'); store.notify_event('board','A board task needs you','Site: a question')
+  [(got,urgency)]=self.pushes(key,auth); self.assertEqual((got['title'],urgency),('A board task needs you','high'))
+  person=_nt._nt_presets(person=True); self.assertTrue(person)
+  for p in person: self.assertTrue(set(p['events'])<=set(_nt.NT_PERSON_EVENTS),p['id'])
+ def test_a_tapped_phone_alert_opens_its_page_and_alike_alerts_replace_each_other(self):   # hub 1.109.0
+  sub,key,auth=subscription(); store.notify_push_add(sub,events=['board','board_done','deploys','handoffs']); store.notify_configure(enabled=True)
+  p=store.create_project('Tap site '+tag())['id']; home=store.tokens_create('Tap-'+tag())['id']
+  store.notify_event('board','A board task needs you','Site: one'); store.notify_event('board','A board task needs you','Site: two')
+  store.notify_event('board_done','An item on the board is done','Site')
+  with store.connect() as c: store.alert_deploy_failed(c,p,home,4)
+  store.notify_event('handoffs','Handoff done: Site'); store.notify_event('handoffs','x',open='#../evil'); store.notify_event('handoffs','y',open='https://evil.example/')
+  got=self.pushes(key,auth)
+  (a,ua),(b,ub),(d,ud),(f,uf),(h,_),(x,_),(y,_)=got
+  self.assertEqual((a['open'],b['open'],d['open'],f['open']),('#board','#board','#board','#project/'+p))
+  self.assertEqual(a['tag'],b['tag']); self.assertNotEqual(a['tag'],d['tag'])   # the same ask twice shows once; a done item apart
+  self.assertRegex(a['tag'],r'^board:[0-9a-f]{12}$')
+  self.assertEqual((ua,ud,uf),('high','normal','normal'))
+  for m in (h,x,y): self.assertNotIn('open',m)   # home, and never an address or a way out of the portal
+ def test_quiet_hours_on_a_phone_travel_with_its_alerts(self):   # hub 1.109.0
+  sub,key,auth=subscription(); t=store.notify_push_add(sub,events=['handoffs'])['id']; hook=store.notify_webhook_add('slack',SLACK)['id']; store.notify_configure(enabled=True)
+  self.assertEqual(store.notify_target_set(t,quiet='22:00 - 07:30')['quiet'],'22:00-07:30')
+  for bad in ('22:00','25:00-07:00','22:00-22:00','10pm-7am',3):
+   with self.subTest(bad=bad), self.assertRaises(ValueError): store.notify_target_set(t,quiet=bad)
+  with self.assertRaisesRegex(ValueError,'phone or computer'): store.notify_target_set(hook,quiet='22:00-07:00')
+  store.notify_event('handoffs','Handoff done: Site'); store.alert_admins('Admin role granted','x')
+  (m,_),(adm,_)=self.pushes(key,auth)
+  self.assertEqual(m['quiet'],'22:00-07:30'); self.assertNotIn('loud',m); self.assertIs(adm['loud'],True)   # an admin alert still sounds
+  self.assertEqual(store.notify_target_set(t,quiet='')['quiet'],''); store.notify_event('handoffs','Handoff done: Site')
+  [(m,_)]=self.pushes(key,auth); self.assertNotIn('quiet',m)
+ def test_places_with_board_alerts_keep_getting_items_done(self):   # hub 1.109.0
+  sub,_,_=subscription(); old=store.notify_push_add(sub,events=['board'])['id']; other=store.notify_webhook_add('slack',SLACK,events=['deploys'])['id']
+  with store.connect() as c: c.execute("DELETE FROM meta WHERE key='notify_board_done'")
+  with store.connect() as c: _nt._nt_board_done(c)
+  with store.connect() as c: _nt._nt_board_done(c)   # once only
+  ids={t['id']:t['events'] for t in store.notify_settings()['targets']}
+  self.assertEqual((ids[old],ids[other]),(['board','board_done'],['deploys']))
  def test_a_gone_phone_is_removed_and_a_failing_place_is_paused(self):
   sub,_,_=subscription(); phone=store.notify_push_add(sub)['id']; hook=store.notify_webhook_add('discord',DISCORD)['id']; store.notify_configure(enabled=True)
   self.status=lambda url: 410 if url==sub['endpoint'] else 404
@@ -236,6 +283,10 @@ class NotifyServerTests(unittest.TestCase):
    self.assertEqual(corner,255 if icon['purpose']=='maskable' else 0,icon['src'])
   self.assertIn('maskable',[i['purpose'] for i in m['icons']])
   self.assertEqual(self.http.get('/app-icon/other.png',headers=self.web).status_code,404)
+  badge=self.http.get('/app-icon/badge-96.png',headers=self.web)   # hub 1.109.0: the status bar badge, white on clear, not in the manifest
+  self.assertEqual((badge.status_code,struct.unpack('>II',badge.content[16:24])),(200,(96,96))); self.assertNotIn('badge-96.png',r.text)
+  sw=self.http.get('/sw.js',headers=self.web).text
+  for part in ('app-icon/badge-96.png','renotify','silent=true','quietNow(','{route:open}'): self.assertIn(part,sw)
   self.assertIn(self.http.get('/app-icon/icon-192.png').status_code,(401,403))   # behind the portal's sign-in like every portal page
  def test_the_portal_pages_offer_the_alerts_page_and_the_app(self):
   for page in ('static/index.html',):   # /classic is made from it (hubweb/portal_look.classic_page)

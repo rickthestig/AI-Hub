@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub setup</title>
+<link rel="stylesheet" href="setup.css">
+<script src="setup.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>AI Hub</h1>
+  <p class="lead">Which hub should this app open? Enter the address you open the hub at in your browser.</p>
+  <form id="form" autocomplete="off">
+    <label for="hub">Hub address</label>
+    <input id="hub" name="hub" type="text" inputmode="url" spellcheck="false" placeholder="https://hub.example.com/ai" required>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button id="go" type="submit">Open the hub</button>
+      <button id="back" type="button" hidden>Back to the hub</button>
+    </div>
+  </form>
+  <p class="note">You sign in on the hub's own page, as in a browser. To get the hub's alerts on this computer, open Alerts in the hub's
+  menu and choose <strong>Get alerts in this app</strong>. Closing the window keeps the app in the tray, so alerts keep coming.</p>
+  <p class="version" id="version"></p>
+</main>
+</body>
+</html>

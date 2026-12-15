@@ -17,9 +17,9 @@
 - **Across agents:** every agent saves to the same projects as versioned checkpoints with prompts and continuation notes, picks up where another stopped, and follows the same skills and memories. **Agents now** shows what each one is doing and which are waiting for you.
 - **Across computers:** each computer gets its own key from a short code you approve. Hand a project or a plain prompt to another computer, or let the hub pick one that has the agent and the usage for it.
 - **Across people:** switch the hub to more than one person and add people with roles. Per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
-- **Around the work:** an agent board, a two-way Git link, issue trackers, README refreshes with release notes on each version, a dependency tracker for each project, one ranked search across all of it, widgets (panels on your pages that you arrange, build yourself and show as charts), proposed changes (an agent proposes an edit and it lands only after someone says yes), a setup guide that walks you through the choices a new hub starts with, checks a saved revision must pass before a home computer deploys it, a clash screen where you settle the lines two agents changed at once, keys and passwords that stay on your own computers, projects kept in step with another hub, and encryption for stored secrets and backups.
+- **Around the work:** an agent board, a two-way Git link, issue trackers, README refreshes with release notes on each version, a dependency tracker for each project, one ranked search across all of it, widgets (panels on your pages that you arrange, build yourself and show as charts), proposed changes (an agent proposes an edit and it lands only after someone says yes), a setup guide that walks you through the choices a new hub starts with, checks a saved revision must pass before a home computer deploys it, a clash screen where you settle the lines two agents changed at once, keys and passwords that stay on your own computers, projects kept in step with another hub, encryption for stored secrets and backups, and a new hub that can start from another hub's saved backup.
 
-This repository is the hub's full source: Hub 1.104.3 and client aihub-1.54.0. The package built from it for other people to run has its own README (`release/template/README.md`).
+This repository is the hub's full source: Hub 1.111.0 and client aihub-1.55.0. The package built from it for other people to run has its own README (`release/template/README.md`).
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -63,10 +63,10 @@ It shows a short code and the computer's name; enter the code in the portal, che
 |---|---|
 | **Projects with history** | Files, prompts and continuation notes saved as revisions. Compare, restore (a whole revision or one file), prune, archive, download a revision as ZIP, and search everything at once: one ranked list of projects, files, notes, memories, skills and handoffs, with older revisions of files on request. Large files go up in resumable parts. Browse files as a list or in a file explorer, with Markdown shown properly. |
 | **Work together** | Every version of every file with who saved it, saves on an older revision merged line by line, file, folder and section locks, and an agent scratchpad for intents, notes and questions. See [`docs/design-teamwork.md`](docs/design-teamwork.md). |
-| **More than one person** | People as maintainers, members or viewers, project members, and keys that reach only their own projects. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md). |
+| **More than one person** | People as maintainers, members or viewers, project members, and keys that reach only their own projects. Each person (or the one-person hub's own account) sees their keys, computers and apps apart in **Settings, General, Your account**, and their look and views sync between devices. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md). |
 | **Computers and handoffs** | Device sign-in by code, handoffs of a project to another computer, quick tasks and scheduled routines, and switching to the next agent when one hits its usage limit (`client/modelswitch.py`). |
 | **Skills and memories** | A shared, versioned skill store with purpose tags that computers follow by tag or name, and memories per project or hub-wide. `brief_me` gives an agent the state, memories, skills and locks in one call. See [`docs/design-skills-and-state.md`](docs/design-skills-and-state.md). |
-| **Agent board** | A backlog where a leader you pick breaks a product into tasks for workers and a supervisor, with the tools its work uses kept per project (turn **Use tools** off and the work goes without them), folders outside a task's own allowed or declined one by one (the hub waits for your answer whichever agent does the work; only Claude Code with client aihub-1.38.0 gets the folder permissions, Codex and OpenCode keep each computer's own), finished work on its own Completed tab and repeating jobs in one group. See [`docs/agent-board.md`](docs/agent-board.md). |
+| **Agent board** | A backlog where a leader you pick breaks a product into tasks for workers and a supervisor, with the tools its work uses kept per project (turn **Use tools** off and the work goes without them), folders outside a task's own allowed or declined one by one (the hub waits for your answer whichever agent does the work; only Claude Code with client aihub-1.38.0 gets the folder permissions, Codex and OpenCode keep each computer's own), finished work on its own Completed tab, repeating jobs in one group, and OpenCode work in Docker projects that merges into the project by itself once reviewed (deploying still asks), several tasks at once on one computer, tasks that touch the same files sent to one agent together as a task group, Pause and Resume for tasks waiting in To do, and a To do column that folds by item, reviews that read the code and check the UI, your skills for workers, and an internet allow list for Docker workers. See [`docs/agent-board.md`](docs/agent-board.md). |
 | **Widgets** | Home (the portal's front page, with your work queue, decisions waiting for you and recent projects), Status and a person's own page start with a section of panels. **Customize** reorders them, makes them small or wide, takes built-in ones off (Right now's four tiles one by one) and builds your own from live data, links or a note, shown as a number, list, table or chart and narrowed to the rows where a column has a value, always showing only what the viewer may read. See [`docs/widgets.md`](docs/widgets.md). |
 | **Plugins** | Add widgets, agents and repeating board jobs without changing the hub's code. Install a plugin from a file or a GitHub release, read everything it brings first, and turn it on by approving each permission it needs. Security admins can turn plugins off, and safe updates go in by themselves on a one-person hub. The Agent Kit is the first plugin and comes with the hub. See [`docs/plugins.md`](docs/plugins.md). |
 | **Secrets on computers** | A project lists the names of the keys and passwords its runs need (such as `OPENAI_API_KEY`); each computer keeps the values in its own keychain (`aihub.py secrets`) and fills them in when it runs the work. The hub never holds a value, and what comes back has each one blanked out. See [`docs/secrets.md`](docs/secrets.md). |
@@ -83,7 +83,7 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Webhooks and chat** | Signed event webhooks, and approvals, quick tasks and a daily digest from Slack or Teams. See [`docs/chat-and-webhooks.md`](docs/chat-and-webhooks.md). |
 | **Admin API and metrics** | Scoped admin API keys for scripts and a metrics endpoint for Prometheus or OpenTelemetry. See [`docs/admin-api.md`](docs/admin-api.md). |
 | **Storage and standby** | SQLite by default, PostgreSQL when you set `AI_DB_URL`, and a standby hub that takes over by itself. See [`docs/postgres-and-standby.md`](docs/postgres-and-standby.md). |
-| **Operations** | Checked backups that carry a label of what they hold and get a full restore test every week (encrypted once encryption is on, the recovery key is recorded and backup encryption is on), encrypted off-disk copies that one of your computers can fetch and keep by itself (`aihub.py backups auto`; see [`docs/full-backups.md`](docs/full-backups.md)), alerts in the portal, on your phone or in chat, an audit trail, approvals, client updates from the portal, deploy status for home computers, and server updates that roll themselves back ([`UPDATING.md`](UPDATING.md)). |
+| **Operations** | Checked backups that carry a label of what they hold and get a full restore test every week (encrypted once encryption is on, the recovery key is recorded and backup encryption is on), encrypted off-disk copies that one of your computers can fetch and keep by itself (`aihub.py backups auto`; see [`docs/full-backups.md`](docs/full-backups.md)), alerts in the portal, on your phone (ready-made choices, quiet hours, a tap opens the right page), in the desktop app for Windows, macOS and Linux ([`docs/desktop-apps.md`](docs/desktop-apps.md)) or in chat, an audit trail, approvals, client updates from the portal, deploy status for home computers, and server updates that roll themselves back ([`UPDATING.md`](UPDATING.md)). |
 
 Security review starts at [`docs/security-overview.md`](docs/security-overview.md): what the hub stores, how each secret is kept and the known gaps.
 
@@ -154,6 +154,69 @@ python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-
 The full notes for each version are in [`docs/releases/`](docs/releases/); the shipped README keeps the longer list.
 
 <details open>
+<summary><b>1.111.0</b>: desktop apps for Windows, macOS and Linux (Flatpak too), with a tray menu and the hub's alerts as the computer's own notifications, client unchanged (aihub-1.55.0)</summary>
+
+<br>
+
+Each release now carries **desktop apps**: a Windows installer, one Mac app for Intel and Apple chips, and for Linux a .deb, an AppImage and a Flatpak that runs on Arch, Debian, Fedora and the rest. The app opens your own hub in a window of its own (you sign in on the hub's page as usual), keeps a tray icon with the Board, Approvals and Alert settings a click away, can start when you sign in, and keeps running in the tray when its window is closed. In the app, Alerts offers **Get alerts in this app**: it gets the same choices and quiet hours as a phone and shows them as the computer's own notifications, fetched with a token only the app holds, which opens nothing else on the hub. With an updater key in the repository's settings the apps update themselves from the release. A new GitHub workflow builds them after each release and adds them to it with checksums ([`docs/desktop-apps.md`](docs/desktop-apps.md)).
+
+</details>
+
+<details>
+<summary><b>1.110.0</b>: board reviews read the code and check the UI, workers get your skills, and Docker workers can reach the sites you allow, client aihub-1.55.0</summary>
+
+<br>
+
+The board's reviewer now looks at what a task changed, not only at the agent's answer, and names the file and line in each fix it asks for. When the work looks like UI work, it also checks that the UI looks finished, works at phone and desktop widths, has loading, empty and error states and can be used by keyboard, against the UI skills in your skill store (their core rules go into the review prompt, so a leader without hub tools has them too). Each work prompt names the skills from your store that may fit, and OpenCode workers in Docker get a read-only copy of the whole skill store. Both are board settings, on by default. Docker workers stay offline unless you allow sites: a project's **Settings, Internet for Docker workers** lets its owner choose the sites OpenCode work may reach over HTTPS (npm and PyPI are ticked by default; GitHub, Go, Maven and Rust crates can be added, any removed, and others added by name), the gateway blocks everything else, and a worker's result names any site it was refused. Run `aihub.py update` on computers that run Docker workers, copy the new `deploy/opencode` files and rebuild the worker image, which now also has Python 3 ([`docs/agent-board.md`](docs/agent-board.md), [`deploy/opencode/README.md`](deploy/opencode/README.md)).
+
+</details>
+
+<details>
+<summary><b>1.109.0</b>: alerts on your phone are easier to live with: ready-made choices, quiet hours and a tap that opens the right page, client unchanged (aihub-1.54.4)</summary>
+
+<br>
+
+Each phone, computer or chat channel in **Alerts and notifications** has an **Alerts** list (Only what needs me, What needs me and problems, Everything, or Security only) that sets the boxes below it in one step; people get the same list for their own phones on their own page. A phone or computer can have **quiet hours** in its own clock, such as 22:00 to 07:00: alerts then arrive without a sound or buzz, while admin alerts still sound. Tapping an alert opens the place where you act on it (the Board, Approvals, the failed deploy's project, or Status), and an open hub moves there instead of opening a second window. "A task on the agent board needs you" and "An item on the agent board is done" are now separate choices (places that had board alerts keep both), the same alert twice replaces the first, alerts that need you are sent as urgent, and Android shows the hub's shape in the status bar. No separate phone app is needed: the installed portal already gets these alerts on Android and iPhone ([`docs/phone-alerts.md`](docs/phone-alerts.md)).
+
+</details>
+
+<details>
+<summary><b>1.108.0</b>: task groups for tasks that belong together, Pause and Resume for To do, and a To do column that folds by item, client unchanged (aihub-1.54.4)</summary>
+
+<br>
+
+Tasks of one item that share a **group** name now go to one agent as one prompt: it does them in order in one copy of the project and saves once at the end, so they never read and write a shared copy or clash with each other. The board's leader names a group when it breaks an item down (for tasks that change the same files, or are steps of one change), and you can set or clear a task's group in its pop-up while it is still in To do and nothing of its group has gone out. The group goes out when everything it waits on outside the group is done, a big task in it sends the whole group to a strong agent, and the other tasks of the item still run side by side. **Pause** in a task's pop-up keeps a To do task from going out until you press **Resume**; pausing an item holds all of its tasks, a group waits while any member is paused, and work already out finishes first. When To do holds more than six cards, tasks of more than one item or any group, it folds by item: each fold says how many tasks it holds and how many wait or are paused, a group's tasks sit in one box and **Show more** opens a long fold. Agents with the hub's tools see `paused` and `group` on each task. Not tried yet with a real leader naming groups, a real OpenCode run of a group or the folds in a real browser.
+
+</details>
+
+<details>
+<summary><b>1.107.0</b>: one account for all your keys, and your look and views follow you between devices; steadier board work, client aihub-1.54.4</summary>
+
+<br>
+
+**Settings, General, Your account** lists every key on your account, computers and connected apps apart, with its last use and a **Rename** button; on a hub for more than one person each person has their own list, on their own page. Theme, colours, texture, see-through panels, motion, pinned projects and their order, how files, Markdown and diffs show and the last Settings tab now sync across your devices while the account's sync is on (the default; the newest change wins). A new browser takes the account's look instead of overwriting it; **Use this browser's look everywhere** does the opposite, **Stop syncing** keeps each browser as it is and **Clear and stop syncing** also forgets what the hub kept. Owners of a hub for more than one person choose whether people's choices may sync and how many keys each person may add (no limit by default); past the limit new keys, computer approvals and app connections are refused with a reason. Agents see which account their key belongs to with the `account_mine` tool. 1.106.1 makes board tasks that run side by side in a Docker project dependable: each review reads the project as it was when that task's change was made, a clash on shared notes no longer throws the run away, finished work is kept when OpenCode asks for a permission at the end, and the next try is told why the last one failed (client aihub-1.54.4).
+
+</details>
+
+<details>
+<summary><b>1.106.0</b>: a new hub can start from a saved backup of another hub, client unchanged (aihub-1.54.3)</summary>
+
+<br>
+
+A new hub's setup page now asks how you want to start: **Start fresh**, or **Start from a saved backup**. Choose a backup the old hub made (plain or encrypted) and enter its recovery key; the file goes up in 8 MiB parts that survive a dropped connection, the hub runs the full restore test and shows what the backup holds, then restarts with it as its database: projects and history, people and keys, skills, memories, settings and the board. The recovery key wraps the old hub's data key again under the new hub's web token, and opens the carried key to sealed chat and webhook secrets when the old hub's backups carried it. You can keep the old sign-in or make a new one (passkeys only work at the address they were made for). A hub with projects or keys of its own is never replaced, and the replaced empty database is kept in `<data>/start-from/`. `python -m hubstore.start_from stage FILE` does the same from a command line. Not tried yet on a real install or with a large real hub. See [`docs/start-from-backup.md`](docs/start-from-backup.md) and [`docs/releases/1.106.0.md`](docs/releases/1.106.0.md).
+
+</details>
+
+<details>
+<summary><b>1.105.0</b>: board work in Docker projects merges by itself after its review, and several OpenCode tasks run at once, client aihub-1.54.3</summary>
+
+<br>
+
+When an OpenCode worker in a Docker project finishes a task and its review has run, the board now lands the change in the project by itself (recorded as decided by the board), the task moves on and the tasks waiting on it start. A change that no longer applies cleanly waits in Approvals or on the clash screen with the reason, and deploying still asks for your yes; turn **Merge each task's work into the project by itself** off in the board's settings to approve each change by hand. A computer that runs the OpenCode stack can take up to three Docker tasks at once, each in its own containers (**OpenCode containers one computer may run at once**, 1 to 10); the board's own limit on tasks out at once still holds, and more at once spends provider requests faster. 1.104.4 to 1.104.10 make that work dependable: workers are told their container has no internet and which files the hub never keeps, and keep to their own task; a task that used up its provider requests for one attempt, or that failed on every agent that could take it, ends in **Needs you** with the reason instead of waiting with nobody. With client aihub-1.54.3 (`python3 aihub.py update`) a run stopped at its time limit says so, a failed run keeps its output in `failed-run/` in the task folder on that computer, and a failed advisory review no longer throws away the worker's finished change. See [`docs/agent-board.md`](docs/agent-board.md) and [`docs/releases/1.105.0.md`](docs/releases/1.105.0.md).
+
+</details>
+
+<details>
 <summary><b>1.104.0</b>: full backups you can check, and copies a computer keeps by itself, client aihub-1.54.0</summary>
 
 <br>

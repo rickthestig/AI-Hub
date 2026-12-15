@@ -58,3 +58,56 @@ class ProjectGatewayTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 thread.join()
+
+
+class ProjectEgressTests(unittest.TestCase):
+    """Hub 1.110.0: the gateway's allow-list proxy for a project's Docker workers."""
+    def test_allow_list_names_hosts_only(self):
+        self.assertEqual(gateway.egress_hosts(' PyPI.org, files.pythonhosted.org ,'),{'pypi.org','files.pythonhosted.org'})
+        self.assertEqual(gateway.egress_hosts(''),frozenset())
+        for bad in ('pypi.org:443','10.0.0.1','*.example.com','https://pypi.org','a b.com'):
+            with self.assertRaises(ValueError):
+                gateway.egress_hosts(bad)
+        self.assertIsNone(gateway.start_egress(''))
+
+    def test_targets_and_addresses(self):
+        allowed=frozenset({'pypi.org'})
+        self.assertEqual(gateway.egress_target('pypi.org:443',allowed),'pypi.org')
+        self.assertEqual(gateway.egress_target('PyPI.org.:443',allowed),'pypi.org')
+        for target in ('pypi.org:80','pypi.org','evil.example:443','pypi.org.evil.example:443',''):
+            self.assertIsNone(gateway.egress_target(target,allowed))
+        resolver=lambda *ips:(lambda host,port,type=None:[(0,0,0,'',(ip,port)) for ip in ips])
+        self.assertEqual(gateway.public_address('pypi.org',resolver('151.101.0.223')),'151.101.0.223')
+        for ips in (('127.0.0.1',),('10.1.2.3',),('169.254.169.254',),('151.101.0.223','192.168.1.5'),('::1',),('fd00::1',)):
+            self.assertIsNone(gateway.public_address('pypi.org',resolver(*ips)),ips)
+        def broken(*args,**kwargs): raise OSError('no name')
+        self.assertIsNone(gateway.public_address('pypi.org',broken))
+
+    def test_proxy_refuses_what_is_not_listed(self):
+        with gateway.ThreadingHTTPServer(('127.0.0.1',0),gateway.Egress) as srv:
+            srv.allowed=frozenset({'pypi.org'})
+            threading.Thread(target=srv.serve_forever,daemon=True).start()
+            try:
+                def ask(method,target):
+                    client=http.client.HTTPConnection(*srv.server_address,timeout=5)
+                    client.request(method,target)
+                    status=client.getresponse().status
+                    client.close()
+                    return status
+                with patch('builtins.print'):
+                    self.assertEqual(ask('CONNECT','evil.example:443'),403)
+                    self.assertEqual(ask('CONNECT','pypi.org:22'),403)
+                    self.assertEqual(ask('GET','http://pypi.org/simple/'),403)
+                    with patch.object(gateway,'public_address',return_value=None):
+                        self.assertEqual(ask('CONNECT','pypi.org:443'),403)
+            finally:
+                srv.shutdown()
+
+    def test_pipe_copies_both_ways(self):
+        import socket
+        a1,b1=socket.socketpair(); a2,b2=socket.socketpair()
+        worker=threading.Thread(target=gateway.pipe,args=(b1,a2,5),daemon=True); worker.start()
+        a1.sendall(b'hello'); self.assertEqual(b2.recv(16),b'hello')
+        b2.sendall(b'back'); self.assertEqual(a1.recv(16),b'back')
+        a1.close(); worker.join(5); self.assertFalse(worker.is_alive())
+        for s in (b1,a2,b2): s.close()

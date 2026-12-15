@@ -1,5 +1,5 @@
 /* Portal entry point, loaded last (see index.html for the script order): theme switch, colours, then start. */
-/* ---- Theme: follows the system unless the viewer picks one (kept in this browser only) ---- */
+/* ---- Theme: follows the system unless the viewer picks one (kept in this browser, and synced to the account by static/js/prefs-sync.js) ---- */
 {
   const modes=['auto','dark','light'],names={auto:'Auto',dark:'Dark',light:'Light'},root=document.documentElement,system=matchMedia('(prefers-color-scheme: light)');
   let mode='auto';
@@ -15,6 +15,8 @@
   };
   $('theme-toggle').onclick=()=>{mode=modes[(modes.indexOf(mode)+1)%modes.length];try{localStorage.setItem('aihub-theme',mode)}catch(e){}apply()};
   system.addEventListener('change',scheme);
+  // 1.107.0: a theme picked on another device arrives through static/js/prefs-sync.js.
+  addEventListener('aihub-prefs',()=>{let m='auto';try{m=localStorage.getItem('aihub-theme')||'auto'}catch(e){}mode=modes.includes(m)?m:'auto';apply()});
   apply();
 }
 /* ---- Colours: the accent and a light tint of the surfaces, from static/palettes.css (kept in this browser only; works with every theme),
@@ -96,7 +98,7 @@
       for(const [k,label] of TEXTURES)grid.append(picker('texture-pick','texture',k,label,'tex-swatch tex-'+k,v=>{tex=v;save('aihub-texture',v)}));
       const actions=el('div',undefined,'actions'),close=el('button','Done','primary');close.type='button';close.onclick=()=>dlg.close();
       actions.append(close);
-      dlg.append(h,el('p','Kept in this browser only. Every colour theme works with the Auto, Dark and Light themes, and any texture and see-through level goes with any colour theme.','muted small-note'),grid,actions);
+      dlg.append(h,el('p','Kept in this browser, and on your account while syncing is on (Settings, General, Your account). Every colour theme works with the Auto, Dark and Light themes, and any texture and see-through level goes with any colour theme.','muted small-note'),grid,actions);
       dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
       document.body.append(dlg);
     }
@@ -107,6 +109,7 @@
   };
   btn.onclick=()=>open();
   solidBySystem.addEventListener('change',apply);
+  addEventListener('aihub-prefs',()=>{pick=read('aihub-palette',PALETTES,'default');tex=read('aihub-texture',TEXTURES,'none');strength=read('aihub-texture-strength',STRENGTHS,'subtle');glass=read('aihub-glass',GLASS,'off');blur=read('aihub-glass-blur',BLUR,'on');apply()});
   $('theme-toggle').after(btn);
   apply();
   window.aihubColours={open};

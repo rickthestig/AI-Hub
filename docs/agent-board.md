@@ -258,8 +258,56 @@ notification list.
   (so it runs in the background) and runs that agent unattended, the one with the most usage left first. An agent on the list that is only
   busy is waited for, so its limit holds. Turn this off with **When no sub agent on the list can take a task, any agent on your computers
   may** in the board's settings. The card names the agent and computer, such as "codex on eg-server (any available agent)".
+  A computer that runs the OpenCode stack may hold up to **OpenCode containers one computer may run at once** (3 by default, 1 to 10) of a
+  Docker project's tasks at once, each in its own containers (hub 1.105.0).
 - **One review per item**: Who reviews finished work is **The leader** by default. A board that had the old default (a worker) moves to it
   once on updating; a supervisor or nobody stays as chosen. A task that depends on one waiting for that review goes ahead.
+
+### Merged by itself after its review (hub 1.105.0)
+
+An OpenCode worker in a Docker project stages its change instead of saving it. With **Merge each task's work into the project by itself**
+on (the default), the board lands that change once the worker has answered and its review has run, as if approved in Approvals (the
+decision is recorded as made by the board), and the task moves on. A change that no longer applies cleanly waits for you in Approvals or on
+the clash screen, and the task says why. Deploying after an item still asks for your yes. Turn the setting off to approve each change by
+hand.
+
+### Task groups, Pause and a To do that folds (hub 1.108.0)
+
+- **Task groups**: tasks of one item that share a **group** name go to one agent as one prompt. It does them in order, in one copy of the
+  project, and saves once at the end, so they never read and write a shared copy or clash with each other. The leader names a group when it
+  breaks an item down (for tasks that change the same files or are steps of one change); you can set or clear one in a task's pop-up
+  (**Task group**, **Save group**) while it is still in To do and nothing of its group has gone out. The group goes out when every task
+  it waits on outside the group is finished; a big task in it sends the whole group to a strong agent. The first task (the lead) carries
+  the run; the others wait beside it and finish with it ("Done together with ..."), or wait for the item's review with it. A lone task
+  left in a group runs as usual. Tasks without a group still run side by side, up to the container limit.
+- **Pause and Resume**: **Pause** in a task's pop-up keeps a To do task from going out until you press **Resume**. Pausing an item holds
+  all of its tasks (and its breakdown and review). Work already out finishes first; only the next hand-out waits. A group waits while any
+  of its tasks is paused.
+- **To do folds**: when To do has more than six cards, or tasks of more than one item, or any group, it is folded by item. Each fold says
+  how many tasks it holds and how many wait on others or are paused; a group's tasks sit in one box; **Show N more** opens a long fold.
+  The folds you close stay closed while the page is open.
+- Agents with the hub's tools see `paused` and `group` on each task (board_list, board_task_get). Setting them is the portal's (and the
+  admin API's `board_task_set`: `paused` true or false, `group` a name of up to 60 characters or empty).
+
+### Code and UI review, your skills, and internet for Docker workers (hub 1.110.0, client aihub-1.55.0)
+
+- **The review reads the code**: the reviewer (the leader, or whoever reviews) is told to look at what the work changed, not only at the
+  agent's answer, with the hub's changes_since, diff_revisions or read_file when it has them, and to name the file and line in each FIX.
+- **UI work gets a UI check**: when a task, its item or its answer looks like UI work (HTML, CSS, JSX and the like, or words such as page,
+  layout, dashboard, button), the reviewer also checks that the UI looks finished and fits the project, works at phone and desktop widths,
+  has loading, empty and error states, and can be used by keyboard with visible focus, labels and readable contrast. Your skill store's UI
+  skills are the bar (web-design-guidelines, frontend-ui-engineering and accessibility-engineering, those you have), and the core rules of
+  the first one are pasted into the review prompt, so an API leader with no hub tools has them too. Board settings: **The reviewer reads
+  the code itself, and checks the UI ...** (`ui_review`, on by default).
+- **Skills in work prompts**: each work prompt names up to five skills from your store that may fit the task (the UI skills first for UI
+  work) and says where to read them. Board setting `skill_hints`, on by default.
+- **Skills inside Docker workers**: client aihub-1.55.0 keeps a read-only copy of the whole skill store next to its config
+  (worker-skills/, refreshed at most every 10 minutes before a task) and mounts it at /task/skills in the OpenCode container, where
+  OpenCode finds the skills by itself. `"worker_skills": false` under `tasks` in agent.json turns it off.
+- **Internet for Docker workers**: off by default. In a project's Settings, **Internet for Docker workers**, its owner can let OpenCode
+  workers reach a list of sites over HTTPS: npm and PyPI are ticked by default, GitHub, Go, Maven and Rust crates can be ticked, any can
+  be unticked, and other sites added by host name (up to 40). The task's gateway enforces the list (deploy/opencode/README.md); the
+  worker's result names any site it was refused. Changing it needs a fresh sign-in (`project_egress_set`).
 
 ### Completed work (hub 1.89.0)
 

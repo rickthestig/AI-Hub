@@ -104,10 +104,13 @@ carries it. The label says "carried" or "enter again".
 ## Restoring
 
 - One project or one person: Settings, Data, Restore ([restore-one-file](pending/restore-one-file-1.68.0.md) for one file).
-- The whole hub: open the copy with `deploy/restore_backup.py` and put it in place of `hub.sqlite3` with the hub stopped, or wait for
-  "New hubs can start from a saved backup".
+- The whole hub onto a new install: choose **Start from a saved backup** in its first-run setup, or run
+  `python -m hubstore.start_from stage FILE` there and restart (hub 1.106.0, [start-from-backup.md](start-from-backup.md)). It reads this
+  label, runs the full restore test, opens stored and carried secrets with the recovery key, and never replaces a hub already in use.
+- The whole hub in place: open the copy with `deploy/restore_backup.py` and put it in place of `hub.sqlite3` with the hub stopped.
 
 ## Untried
 
 A real computer fetching by itself on Windows and Linux, a real network share, the weekly test on a large real hub (time and disk), and a
-restore of carried secrets onto a new hub with a different web token.
+restore of carried secrets onto a new hub with a different web token through the setup page on a real install (1.106.0 tried it with
+two throwaway hubs only).

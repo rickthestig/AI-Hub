@@ -24,8 +24,12 @@ const BOARD_WORDS={running:'Hand board tasks to agents',review:'Who reviews fini
   pick_by:'Pick among agents that can take a task by',usually_on:'A leader picked by itself runs on a computer online at least (percent of the week)',
   mostly_online:'Workers and supervisors run on computers online at least (percent of the week; 0 for any)',
   ask_first:'Ask on the computer before board work runs (otherwise it runs in the background, with no question or notification)',
-  any_agent:'When no sub agent on the list can take a task, any agent on your computers may (one task at a time on each, only where its AI Hub client is aihub-1.33.0 or newer)',
-  use_tools:"Use tools: give board work the commands and MCP servers its leader names (added to the project's list without asking; off: only the hub's own tools)"};   // hub 1.98.0 (ask_tools, 1.87.0, is gone)
+  any_agent:'When no sub agent on the list can take a task, any agent on your computers may (one task at a time on each, or several OpenCode containers in a Docker project, only where its AI Hub client is aihub-1.33.0 or newer)',
+  use_tools:"Use tools: give board work the commands and MCP servers its leader names (added to the project's list without asking; off: only the hub's own tools)",
+  merge_reviewed:"Merge each task's work into the project by itself once its run and review are done (off: it waits in Approvals; deploying always asks)",
+  opencode_stacks:'OpenCode containers one computer may run at once (Docker projects)',
+  ui_review:"The reviewer reads the code itself, and checks the UI of work that changes one with your hub's UI skills as the bar",
+  skill_hints:"Name the skills from your hub's skill store that may fit each task in its prompt"};   // hub 1.110.0   // hub 1.105.0   // hub 1.98.0 (ask_tools, 1.87.0, is gone)
 const BOARD_TOOL_KINDS=[['command','Command'],['mcp','MCP server'],['network','Network host'],['credential','Credential (a variable name, never its value)']];
 const BOARD_TOOL_STATES={needs_ok:['Needs your OK','warn'],approved:['Added','success'],declined:['Declined: runs without the new ones','danger'],nothing_new:['Nothing new','success'],not_asked:['Not approved: asking is off','neutral'],not_used:['Not used: Use tools is off','neutral']};
 const BOARD_FOLDER_STATES={needs_ok:['Needs your OK','warn'],allowed:['Allowed','success'],declined:['Declined','neutral']};   // hub 1.98.0
@@ -38,6 +42,7 @@ const BOARD_TIERS=[['worker','Worker (a lesser model: small tasks and reviews)']
 const BOARD_PRIORITY=[['1','First'],['2','Normal'],['3','Later']];
 let boardDoneShown=8;   // hub 1.89.0: how many finished cards the Completed row shows (Show more adds a dozen, up to 100)
 let boardTasks=new Map(),boardAgentsState=null,boardSettingsState=null,boardBusy=false,boardEditing='';
+const boardFoldShut=new Set(),boardFoldMore=new Set(),BOARD_FOLD_SHOWN=6;   // hub 1.108.0: To do folds by item and task group; which you closed or opened up
 function bField(label,input){const l=el('label',label);l.append(input);return l}
 function bInput(value,ph,max=200,type='text'){const i=document.createElement('input');i.type=type;i.value=value??'';i.placeholder=ph||'';i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;return i}
 function bNum(value,min,max){const i=document.createElement('input');i.type='number';i.min=min;i.max=max;i.step=1;i.value=value??'';return i}
@@ -134,12 +139,14 @@ function boardLabel(t){
   else if(t.status==='review'&&t.reviewer_label)bits.push('Review: '+t.reviewer_label);
   else if(t.assignee_label)bits.push(t.assignee_label);
   if(t.needs_yes)bits.push('Waits for your yes');
+  if(t.paused)bits.push('Paused');   // hub 1.108.0
+  if(t.group)bits.push('Task group '+t.group);
   if(t.tools?.state==='needs_ok')bits.push('Needs your OK on tools');   // hub 1.87.0
   if(t.ask&&!boardSettingsState?.ask_first)bits.push('Asks on the computer first');
   return bits.join(' · ');
 }
 function boardCard(t){
-  const b=el('button',undefined,'board-card');b.type='button';b.setAttribute('role','listitem');b.dataset.id=t.id;
+  const b=el('button',undefined,'board-card'+(t.paused?' board-card-paused':''));b.type='button';b.setAttribute('role','listitem');b.dataset.id=t.id;
   b.append(el('strong',t.title,'board-title'));
   const meta=boardLabel(t);if(meta)b.append(el('small',meta,'muted'));
   if(t.depends?.length)b.append(el('small',t.depends.length+' prerequisite'+(t.depends.length===1?'':'s'),'muted'));
@@ -168,7 +175,7 @@ async function boardRefresh(drawSettings){
       const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=b.columns[k]||[];
       col.querySelector('.board-count').textContent=String(b.counts[k]||0);
       const list=col.querySelector('.board-list');
-      list.replaceChildren(...(rows.length?rows.map(boardCard):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]));
+      list.replaceChildren(...(rows.length?(k==='todo'?boardTodoFolds(rows):rows.map(boardCard)):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]));
       col.classList.toggle('board-col-quiet',(k==='cancelled'||k==='needs_you')&&!rows.length);
     }
     const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),broken=ic.todo||0;
@@ -178,6 +185,40 @@ async function boardRefresh(drawSettings){
     if(typeof portalMay!=='function'||portalMay('agent_results_list',w))await boardResults();
     boardInsights(w);
   }finally{boardBusy=false}
+}
+/* hub 1.108.0 (Erek, Dec 15: "To do's need to scale better"): To do folds by item, and inside an item by task group, so a long To do
+   stays readable. A fold shows its first few cards and Show more opens the rest; a fold you close stays closed across refreshes. A short To do
+   with tasks of one item only stays a plain list. */
+function boardTodoFolds(rows){
+  const keyOf=t=>t.product||'',byItem=new Map();
+  for(const t of rows){if(!byItem.has(keyOf(t)))byItem.set(keyOf(t),[]);byItem.get(keyOf(t)).push(t)}
+  if(rows.length<=BOARD_FOLD_SHOWN&&byItem.size<=1&&!rows.some(t=>t.group))return rows.map(boardCard);
+  const out=[];
+  for(const [item,ts] of byItem){
+    const it=item&&boardTasks.get(item),name=item?(it?.title||'An item'):'Tasks on their own';
+    const f=el('details',undefined,'board-fold');f.open=!boardFoldShut.has(item||'-');
+    f.ontoggle=()=>{f.open?boardFoldShut.delete(item||'-'):boardFoldShut.add(item||'-')};
+    const sum=el('summary');sum.append(el('span',name,'board-fold-name'),el('span',String(ts.length),'board-count'));
+    const waiting=ts.filter(t=>/^Waits for the tasks/.test(t.note||'')).length,paused=ts.filter(t=>t.paused||/^Paused/.test(t.note||'')).length;
+    const why=[it?.paused?'paused':'',paused&&!it?.paused?paused+' paused':'',waiting?waiting+' waiting on others':''].filter(Boolean).join(' · ');
+    if(why)sum.append(el('small',why,'muted board-fold-why'));
+    f.append(sum);
+    const groups=new Map();for(const t of ts){const g=t.group||'';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(t)}
+    const cards=[];
+    for(const [g,gs] of groups){
+      if(!g){cards.push(...gs.map(boardCard));continue}
+      const box=el('div',undefined,'board-group');box.setAttribute('role','group');box.setAttribute('aria-label','Task group '+g);
+      box.append(el('small','Task group '+g+': one agent does these together','muted board-group-head'),...gs.map(boardCard));cards.push(box);
+    }
+    const shown=boardFoldMore.has(item||'-')?cards:cards.slice(0,BOARD_FOLD_SHOWN);
+    f.append(...shown);
+    if(cards.length>shown.length){
+      const more=el('button',`Show ${cards.length-shown.length} more`,'link-button board-fold-more');more.type='button';
+      more.onclick=()=>{boardFoldMore.add(item||'-');more.replaceWith(...cards.slice(shown.length))};f.append(more);
+    }
+    out.push(f);
+  }
+  return out;
 }
 // Keep these disclosures outside the lists replaced by the board's regular refresh.
 function boardInsights(w){
@@ -279,8 +320,18 @@ async function boardOpen(id){
   }
   related('Prerequisites',t.depends||[]);
   related('Depends on this task',[...boardTasks.values()].filter(task=>task.depends?.includes(id)).map(task=>task.id));
+  if(t.kind==='task'&&(t.status==='todo'&&!t.handoff||t.group)){   // hub 1.108.0: a task group goes to one agent as one prompt
+    const g=bInput(t.group,'none',60),fixed=t.status!=='todo'||!!t.handoff;g.disabled=fixed;
+    const row=el('div',undefined,'actions board-group-edit');row.append(bField('Task group',g));
+    if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id)}));
+    body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.','muted small-note'),row);
+  }
   if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.87.0: the tools it needs
   if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.98.0
+  if(t.last_failure?.text){   // hub 1.106.1: what the last failed try reported; the next try is told the same
+    const box=el('div');box.append(timeEl(t.last_failure.at),' '+(t.last_failure.who||'An agent')+' reported:');
+    body.append(el('h3','Last failed try'),box,el('pre',t.last_failure.text,'board-failure'));
+  }
   if(t.events?.length){
     const list=el('ol',undefined,'board-events');
     for(const e of t.events){const li=el('li');li.append(timeEl(e.at),' '+e.text);list.append(li)}
@@ -318,6 +369,8 @@ async function boardOpen(id){
   if(item&&!t.tasks?.length&&!t.handoff&&['todo','needs_you'].includes(t.status))acts.append(bButton('Add as one task','sm',async()=>{
     if(!confirm('Put it on the board as one task, as you wrote it, without the leader breaking it down?'))return;
     await api('board_task_set',{id,as_task:true});notice('On the board as one task.');await after()}));
+  if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.paused?'Resume':'Pause','sm',async()=>{   // hub 1.108.0
+    await api('board_task_set',{id,paused:!t.paused});notice(t.paused?'Resumed: it goes out when its turn comes.':item?'Paused: its tasks wait in To do until you resume it. Work out now finishes.':'Paused: it waits in To do until you resume it. Work out now finishes.');await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.ask?'Run in the background':'Ask before it runs','sm',async()=>{   // hub 1.76.0
     await api('board_task_set',{id,ask:!t.ask});notice(t.ask?'Its work runs in the background from now on.':'Its computer asks before its work runs from now on.');await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status)&&typeof t.use_tools==='boolean')acts.append(bButton(t.use_tools?"Don't use tools":'Use tools','sm',async()=>{   // hub 1.98.0
@@ -585,6 +638,9 @@ async function boardSettings(){
   const [askL,askC]=bCheck(BOARD_WORDS.ask_first,s.ask_first);f.ask_first=askC;
   const [anyL,anyC]=bCheck(BOARD_WORDS.any_agent,s.any_agent);f.any_agent=anyC;
   const [toolL,toolC]=bCheck(BOARD_WORDS.use_tools,s.use_tools!==false);f.use_tools=toolC;   // hub 1.98.0
+  const [mergeL,mergeC]=bCheck(BOARD_WORDS.merge_reviewed,s.merge_reviewed!==false);f.merge_reviewed=mergeC;   // hub 1.105.0
+  const [uiL,uiC]=bCheck(BOARD_WORDS.ui_review,s.ui_review!==false);f.ui_review=uiC;   // hub 1.110.0
+  const [hintL,hintC]=bCheck(BOARD_WORDS.skill_hints,s.skill_hints!==false);f.skill_hints=hintC;   // hub 1.110.0
   const grid=el('div',undefined,'field-pair board-settings-grid');
   f.review=bSelect(s.choices.review.map(v=>[v,BOARD_CHOICES[v]]),s.review);grid.append(bField(BOARD_WORDS.review,f.review));
   f.pick_by=bSelect((s.choices.pick_by||[]).map(v=>[v,BOARD_CHOICES[v]]),s.pick_by);grid.append(bField(BOARD_WORDS.pick_by,f.pick_by));
@@ -593,9 +649,9 @@ async function boardSettings(){
     f.leader_order=bSelect(s.choices.leader_order.map(k=>[k,choices[k]||k]),s.leader_order);
     grid.append(bField('Model preference (both leaders remain eligible)',f.leader_order));
   }
-  const nums=['max_fixes','checkin_minutes','lease_minutes','worker_attempts','min_left','parallel','mostly_online','usually_on'].filter(k=>s.ranges[k]);
+  const nums=['max_fixes','checkin_minutes','lease_minutes','worker_attempts','min_left','parallel','opencode_stacks','mostly_online','usually_on'].filter(k=>s.ranges[k]);
   for(const k of nums){f[k]=bNum(s[k],...s.ranges[k]);grid.append(bField(BOARD_WORDS[k],f[k]))}
-  const parts=[runL,askL,anyL,toolL,grid];
+  const parts=[runL,askL,anyL,toolL,mergeL,uiL,hintL,grid];
   if(s.multi){
     f.add_by=bSelect(s.choices.add_by.map(v=>[v,BOARD_CHOICES[v]]),s.add_by);const [yl,yc]=bCheck(BOARD_WORDS.people_need_yes,s.people_need_yes);f.people_need_yes=yc;
     parts.push(bField(BOARD_WORDS.add_by,f.add_by),yl,el('p',"On a hub for more than one person, board work goes only to your own computers and apps; people see only their projects' tasks.",'muted small-note'));
@@ -605,7 +661,7 @@ async function boardSettings(){
   if(edit){
     const acts=el('div',undefined,'actions start');
     acts.append(bButton('Save settings','sm primary',async()=>{
-      const args={running:f.running.checked,ask_first:f.ask_first.checked,any_agent:f.any_agent.checked,use_tools:f.use_tools.checked,review:f.review.value};
+      const args={running:f.running.checked,ask_first:f.ask_first.checked,any_agent:f.any_agent.checked,use_tools:f.use_tools.checked,merge_reviewed:f.merge_reviewed.checked,ui_review:f.ui_review.checked,skill_hints:f.skill_hints.checked,review:f.review.value};
       if(f.pick_by.options.length)args.pick_by=f.pick_by.value;
       if(f.leader_order)args.leader_order=f.leader_order.value;
       for(const k of nums)args[k]=+f[k].value;

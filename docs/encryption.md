@@ -57,6 +57,8 @@ docker compose exec hub python -m hubstore.atrest status     # data_key.opens sh
 
 Secrets sealed with the old web token (webhook addresses, bucket and provider secrets) are entered again in the portal, unless the backup
 you start from carries their key (hub 1.104.0, an owner's choice, off by default: [full-backups.md](full-backups.md#carried-secrets)).
+A new hub started from a backup in its first-run setup (hub 1.106.0, [start-from-backup.md](start-from-backup.md)) does this unlock itself
+with the recovery key you enter there, and keeps a carried sealed-secrets key wrapped under its own web token.
 
 ## Opening a backup by hand
 

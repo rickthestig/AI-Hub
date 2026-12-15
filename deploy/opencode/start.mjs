@@ -1,5 +1,5 @@
 // The only credential in this container expires with the isolated task network.
-import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 const token = readFileSync('/run/secrets/session_password','utf8').trim();
 const id = process.env.WORKER_MODEL;
@@ -19,6 +19,8 @@ const config = {model:id, providers:{[provider]:{
 const dir='/tmp/home/.config/opencode';
 mkdirSync(dir,{recursive:true});
 writeFileSync(dir+'/opencode.jsonc', JSON.stringify(config),{mode:0o600});
+// Hub 1.110.0: the hub's skill store, mounted read-only by the receiver, is where OpenCode looks for skills.
+if (existsSync('/task/skills/.aihub-skills')) symlinkSync('/task/skills', dir+'/skills');
 const proc=spawn('opencode',['serve','--hostname','0.0.0.0','--port','4096'],{
   env:{...process.env,OPENCODE_SERVER_PASSWORD:token},stdio:'inherit'});
 proc.on('exit',code=>process.exit(code??1));

@@ -28,7 +28,7 @@ DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_
  store.blob_signature)}   # block fingerprints for sending or fetching only the changed parts of a file (hubstore/blob_delta.py)
 ADMIN={f.__name__:f for f in (store.tokens_list,store.tokens_create,store.tokens_revoke,store.gc_blobs,store.device_unbind,store.home_set,store.home_unset,store.skill_delete,skill_import.skill_import_git,skill_import.skill_add,create_device_bundle,
  store.checkpoints_prune,store.project_archive,store.project_delete,store.handoff_cancel,store.project_protect,store.project_limit,store.access_grant,store.device_restrict,store.access_list,store.backup_now,store.backups_list,store.device_mode_set,store.key_policy,store.audit_list,store.usage_list,store.agent_status_list,store.retention_set,store.memory_catalog,store.update_request,
- environments.environment_defaults,environments.environment_defaults_set,environments.project_environment_set,
+ environments.environment_defaults,environments.environment_defaults_set,environments.project_environment_set,environments.project_egress_set,   # project_egress_set: hub 1.110.0, the internet allow list for Docker workers
  store.prompt_handoffs_list,store.prompt_handoff_cancel,store.related_projects,store.project_link_set,
  store.access_settings,store.access_settings_set,store.key_wake,store.deploy_rule_set,store.deploys_held,store.deploy_approve,store.deploy_reject,store.inbox_set,store.inbox_list,   # Access settings (hubstore/policy.py, inbox.py)
  store.routing_get,store.routing_set,store.routing_receiver_set,store.task_inbox_list,store.task_inbox_assign,store.task_inbox_route,   # Task inbox and routing (hubstore/task_inbox.py)
@@ -64,7 +64,7 @@ def device_skill_publish(device_id,name,files,changelog=''):
 DEVICE.update(home_claim=device_home,home_release=device_leave,skill_publish=device_skill_publish)
 # Alerts to the owner's phone, computer or chat (hubstore/notify.py): the portal's Alerts and notifications page. Off until the owner turns them on.
 ADMIN.update({f.__name__:f for f in (store.notify_settings,store.notify_configure,store.notify_push_add,store.notify_webhook_add,store.notify_target_set,
- store.notify_target_remove,store.notify_test)})
+ store.notify_target_remove,store.notify_test,store.notify_desktop_add)})   # 1.111.0: the desktop app (hubstore/notify_desktop.py)
 UNAUDITED+=('notify_settings',)
 # Routines and saved prompts (hubstore/routines.py): the owner's alone, like the rest of the portal.
 ADMIN.update({f.__name__:f for f in (store.routines_list,store.routine_save,store.routine_delete,store.routine_run,store.routine_runs)})
@@ -317,3 +317,13 @@ ADMIN.update({f.__name__:f for f in (store.plugins_list,store.plugin_check,store
  store.plugin_settings_set,store.plugin_update_check,store.plugin_update_apply,store.plugins_hub_set,store.plugin_job_run_now,store.plugin_agent_task)})
 UNAUDITED+=('plugins_list',)
 DEVICE.update(plugin_computer_get=store.plugin_computer_get)
+# 1.107.0: accounts (hubstore/accounts.py, docs/accounts.md, static/js/account.js, static/js/prefs-sync.js): every hub is user-based. Settings,
+# General, Your account: your account's keys (computers and apps, renamed here), and whether your look and view choices follow you between devices
+# (each browser copies them with account_prefs_set and picks up the others' with account_prefs_get). Every admin role does this for its own
+# account (hubstore/admins.py _EVERY); the rules for people on a multi-user hub are owners' (accounts_settings_set, deny by default). A person does
+# the same on their own page (hubweb/sso_ops.py), and any client or app key reads its own account (account_mine, also an MCP tool). Reading and
+# syncing are not written to the older portal log; renaming a key, the sync switch, clearing and the rules are.
+ADMIN.update({f.__name__:f for f in (store.account_get,store.account_set,store.account_key_rename,store.account_prefs_get,store.account_prefs_set,
+ store.account_prefs_clear,store.accounts_settings_set)})
+UNAUDITED+=('account_get','account_prefs_get','account_prefs_set')
+DEVICE.update(account_mine=store.account_mine)

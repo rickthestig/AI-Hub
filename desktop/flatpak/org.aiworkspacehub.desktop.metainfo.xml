@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.aiworkspacehub.desktop</id>
+  <name>AI Hub</name>
+  <summary>Your AI Hub in its own window, with its alerts</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <description>
+    <p>The AI Hub desktop app opens your own AI Hub in a window of its own. You sign in on the hub's page as in a browser. It keeps a tray
+    icon with the board and approvals a click away, and shows the hub's alerts as this computer's notifications once you turn them on in
+    the hub's Alerts page.</p>
+  </description>
+  <launchable type="desktop-id">org.aiworkspacehub.desktop.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -46,6 +46,7 @@ READ_OPS|={'me_review_diff'}   # 1.52.0: what a skill or memory change waiting f
 READ_OPS|={'project_secrets_get','secret_names_for','secret_presence_report'}   # 1.99.0: a read-only key still reads a project's secret names and fills them on its computer, never a value (hubstore/project_secrets.py)
 READ_OPS|={'me_clash_get'}   # 1.96.0: a clash a project maintainer may settle (hubstore/clashes.py)
 READ_OPS|={'me_memory_check'}   # 1.80.0: a person reads their own weekly memory check (hubstore/memory_check.py)
+READ_OPS|={'account_mine','me_account_get','me_account_set','me_prefs_get','me_prefs_set'}   # 1.107.0: a key reads its own account; a person reads their account and syncs their look and view choices (hubstore/accounts.py): view settings, never a change to work
 READ_OPS|={'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # 1.92.0: a person reads and arranges their own page's widgets (hubstore/widgets.py): a view setting, never a change to work
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
 READ_OPS|={'offsite_pending','offsite_received','offsite_held'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)

@@ -204,8 +204,12 @@ def remember(cache, digest, dest):
                 WHERE total > 224*1024*1024)''')
 
 
-def checkout(hub, project, root, maximum):
-    data = hub.api('get_project', project_id=project, history=False)
+def checkout(hub, project, root, maximum, revision=None):
+    # aihub-1.54.4: revision fetches an older snapshot (the one a worker's patch was made on, for its review).
+    if revision is None:
+        data = hub.api('get_project', project_id=project, history=False)
+    else:
+        data = hub.api('get_project', project_id=project, history=False, revision=revision)
     revision, files = data['revision'], data['manifest']
     if not files:
         return revision, files
@@ -251,7 +255,7 @@ def run_args(policy, source, name, seconds):
 
 
 @contextlib.contextmanager
-def workspace(hub, task, folder, minutes, project_network=None):
+def workspace(hub, task, folder, minutes, project_network=None, revision=None):
     policy = task.get('environment')
     if not policy or not policy.get('active') or task.get('from_device') != 'web' or not task.get('project'):
         yield None
@@ -262,7 +266,7 @@ def workspace(hub, task, folder, minutes, project_network=None):
     name = 'aihub-'+secrets.token_hex(10)
     seconds = max(1, int(min(minutes,policy['minutes'])*60))
     try:
-        revision, files = checkout(hub, task['project'], source, policy['source_mb'])
+        revision, files = checkout(hub, task['project'], source, policy['source_mb'], revision)
         args = run_args(policy, source, name, seconds+30)
         if project_network and not policy['network']:
             args[args.index('--network')+1] = project_network

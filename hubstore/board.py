@@ -70,7 +70,7 @@ from hubstore.agent_catalog import model_matches, model_to_send
 from hubstore.board_folders import FOLDER_CARRY_ON, FOLDER_WAIT, folders_from_leader, folders_from_reply, folders_prompt_line, folders_record, folders_view, folders_wait
 from hubstore.board_tools import _clean_tools, tools_from_answer, tools_prompt_line, tools_record, tools_set_use, tools_use, tools_view
 from hubstore.db import connect
-from hubstore import environments, worker_status
+from hubstore import board_skills, environments, worker_status
 from hubstore.formats import _cut, _pc
 from hubstore.lookups import _key_person, _label, _multi_user
 from hubstore.notify_send import notify_event
@@ -83,9 +83,10 @@ STATUSES=('todo','underway','review','needs_you','done','cancelled')
 OPEN=('todo','underway','review','needs_you')
 KINDS=('task','product','item'); SIZES=('small','big'); TIERS=('strong','worker')
 DEFAULTS=dict(running=True,review='leader',max_fixes=2,checkin_minutes=20,lease_minutes=0,worker_attempts=3,min_left=10,parallel=4,add_by='maintainers',people_need_yes=True,
- leader_order='standard',pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,use_tools=True)   # use_tools: hub 1.98.0 (ask_tools, 1.87.0, is gone)
+ leader_order='standard',pick_by='preference',usually_on=80,mostly_online=50,ask_first=False,any_agent=True,use_tools=True,
+ merge_reviewed=True,opencode_stacks=3,ui_review=True,skill_hints=True)   # use_tools: hub 1.98.0 (ask_tools, 1.87.0, is gone); merge_reviewed, opencode_stacks: hub 1.105.0; ui_review, skill_hints: hub 1.110.0
 CHOICES=dict(leader_order=('standard','review_fallback','large_fallback','local_first'),review=('leader','worker','strong','off'),add_by=('owner','maintainers','members'),pick_by=('preference','usage'))
-RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),lease_minutes=(0,1440),worker_attempts=(1,10),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100))
+RANGES=dict(max_fixes=(0,5),checkin_minutes=(5,1440),lease_minutes=(0,1440),worker_attempts=(1,10),min_left=(0,90),parallel=(1,50),usually_on=(0,100),mostly_online=(0,100),opencode_stacks=(1,10))
 MULTI_ONLY=('add_by','people_need_yes')   # shown and used only on a hub for more than one person
 BACKENDS=('none','api','local','computer')
 CONTROLLER=dict(backend='none',base_url='',model='',allow_local=False,computer='',agent='opencode',computer_model='deepseek flash free')
@@ -138,6 +139,8 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS board_tasks_status ON board_tasks(status,priority,created);
  CREATE INDEX IF NOT EXISTS board_tasks_product ON board_tasks(product);
  CREATE TABLE IF NOT EXISTS board_events(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,at REAL NOT NULL,text TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_failures(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,at REAL NOT NULL,
+  who TEXT NOT NULL DEFAULT '',text TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS board_events_task ON board_events(task,id);
  CREATE TABLE IF NOT EXISTS board_agents(id TEXT PRIMARY KEY,target TEXT NOT NULL,agent TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',
   tier TEXT NOT NULL,label TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 1,max_parallel INTEGER NOT NULL DEFAULT 1,
@@ -149,6 +152,9 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS board_ask(task TEXT PRIMARY KEY,ask INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS board_replies(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,message TEXT NOT NULL,at REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS board_repeating(task TEXT PRIMARY KEY,job TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_paused(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,at REAL NOT NULL,by TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS board_groups(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,scope TEXT NOT NULL,name TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS board_groups_scope ON board_groups(scope,name);
  ''')
 def _mark_background(c):
  """Hub 1.76.0: board work runs in the background. Board work already out and still waiting when this release first starts is marked so too
@@ -274,7 +280,8 @@ def _leader_set(c,cur,given,which):
 def board_settings_set(running: bool | None=None,review: str | None=None,max_fixes: int | None=None,checkin_minutes: int | None=None,
  min_left: int | None=None,parallel: int | None=None,add_by: str | None=None,people_need_yes: bool | None=None,controller: dict | None=None,
  fallback: dict | None=None,pick_by: str | None=None,usually_on: int | None=None,mostly_online: int | None=None,ask_first: bool | None=None,
- any_agent: bool | None=None,ask_tools: bool | None=None,use_tools: bool | None=None,lease_minutes: int | None=None,leader_order: str | None=None,worker_attempts: int | None=None):
+ any_agent: bool | None=None,ask_tools: bool | None=None,use_tools: bool | None=None,lease_minutes: int | None=None,leader_order: str | None=None,worker_attempts: int | None=None,
+ merge_reviewed: bool | None=None,opencode_stacks: int | None=None,ui_review: bool | None=None,skill_hints: bool | None=None):
  """Admin: change the board's settings; leave out what stays. lease_minutes controls new offers (0 disables lease retries). leader_order changes model preference for planning and review. Both configured leaders remain eligible. controller (the default leader) and fallback (used when the leader is not
  available or has just failed): {backend none|api|local|computer, base_url, model, allow_local (a model server on your own network; always on
  for local), computer (backend computer: a computer or client, or empty for the usually-on computer that has the agent), agent (an agent
@@ -291,10 +298,18 @@ def board_settings_set(running: bool | None=None,review: str | None=None,max_fix
  Hub client (aihub-1.33.0 or newer) runs it in the background; false keeps board work to the list. use_tools (hub 1.98.0): true (the
  default) adds the tools an item's leader names to its project's list at once, so the work may use them; false gives board work no tools
  beyond its folder and the hub's own MCP server (each item or task can choose for itself: board_task_set use_tools). ask_tools (1.87.0) is
- still accepted and does nothing: nothing waits for an OK on tools now; folders outside a task's own do (hubstore/board_folders.py)."""
+ still accepted and does nothing: nothing waits for an OK on tools now; folders outside a task's own do (hubstore/board_folders.py).
+ merge_reviewed (hub 1.105.0): true (the default) lands the change a board worker staged for approval (OpenCode in a Docker project) as
+ soon as its run and review are done, with no stop in Approvals; a change that no longer applies cleanly still waits there (or on the clash
+ screen). Deploying stays behind its own approval. false leaves every staged change in Approvals. opencode_stacks (hub 1.105.0): OpenCode
+ containers one computer may run at once for board work in Docker projects (1 to 10, default 3), still within parallel. ui_review (hub
+ 1.110.0): true (the default) has the reviewer look at the code itself, and when the work changes a user interface, check the UI too with the
+ skill store's UI skills as the bar (hubstore/board_skills.py); false reviews the answer as before. skill_hints (hub 1.110.0): true (the
+ default) names the skills from the store that may fit each task in its work prompt."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); s=_settings(c); multi=_multi_user(c)
-  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent),('ask_tools',ask_tools),('use_tools',use_tools)):
+  for name,v in (('running',running),('people_need_yes',people_need_yes),('ask_first',ask_first),('any_agent',any_agent),('ask_tools',ask_tools),('use_tools',use_tools),
+   ('merge_reviewed',merge_reviewed),('ui_review',ui_review),('skill_hints',skill_hints)):
    if v is None: continue
    if not isinstance(v,bool): raise ValueError(f'{name} is true or false')
    s[name]=v
@@ -303,7 +318,7 @@ def board_settings_set(running: bool | None=None,review: str | None=None,max_fix
    if v not in CHOICES[name]: raise ValueError(f"{name} is one of: {', '.join(CHOICES[name])}")
    s[name]=v
   for name,v in (('max_fixes',max_fixes),('checkin_minutes',checkin_minutes),('lease_minutes',lease_minutes),('worker_attempts',worker_attempts),('min_left',min_left),('parallel',parallel),
-   ('usually_on',usually_on),('mostly_online',mostly_online)):
+   ('usually_on',usually_on),('mostly_online',mostly_online),('opencode_stacks',opencode_stacks)):
    if v is None: continue
    lo,hi=RANGES[name]
    if isinstance(v,bool) or not isinstance(v,int) or not lo<=v<=hi: raise ValueError(f'{name} is a whole number from {lo} to {hi}')
@@ -612,7 +627,8 @@ def _any_pick(c,receivers,o,levels,uptimes,tload,s,now,avoid=(),prefer=''):
   if not _owners(c,tgt): continue
   if not _listens(x,o,now): why.add('not listening'); continue
   if x.get('unattended') is None or _client_before(clients.get(x['id']),ANY_CLIENT): why.add('its AI Hub client needs aihub-1.33.0 or newer'); continue
-  if tload.get(tgt+STACK if x.get('opencode_stack') else tgt,0)>=1: why.add('busy with board work'); continue   # 1.104.4: the stack apart
+  cap=s['opencode_stacks'] if x.get('opencode_stack') else 1   # 1.105.0: several OpenCode containers at once on one computer
+  if tload.get(tgt+STACK if x.get('opencode_stack') else tgt,0)>=cap: why.add('busy with board work'); continue   # 1.104.4: the stack apart
   up=_uptime_of(uptimes,receivers,tgt)
   if up is not None and up*100<s['mostly_online']: why.add('online too little'); continue
   for agent in x['agents']:
@@ -738,6 +754,63 @@ def _state(c,e,receivers,o,levels,now):
 def _event(c,task,text,now=None):
  c.execute('INSERT INTO board_events(task,at,text) VALUES(?,?,?)',(task,now or time.time(),_cut(' '.join(str(text).split()),EVENT_MAX)))
  c.execute('DELETE FROM board_events WHERE task=? AND id NOT IN (SELECT id FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?)',(task,task,EVENTS_KEPT))
+FAILURE_MAX=6000
+def _failed_try(c,task,who,text,now):
+ """Hub 1.106.1: keep what a failed try reported, whole (up to FAILURE_MAX), so the agent that tries next is told why the last try
+ failed and a person can read it on the task. Erek, Dec 15: agents should see their task failure logs. Cleared when the task finishes."""
+ c.execute('INSERT OR REPLACE INTO board_failures(task,at,who,text) VALUES(?,?,?,?)',(task,now,who or '',_cut(str(text or ''),FAILURE_MAX)))
+def _last_failure(c,task):
+ r=c.execute('SELECT at,who,text FROM board_failures WHERE task=?',(task,)).fetchone()
+ return dict(at=r['at'],who=r['who'],text=r['text']) if r else None
+PAUSED='Paused: it waits in To do until you resume it'   # 1.108.0
+PAUSED_ITEM='Paused with its item: it waits in To do until you resume the item'
+GROUP_MAX=60
+def _paused(c,t):
+ """Hub 1.108.0: why a task or item waits paused ('' when it does not): it was paused, or its item was."""
+ if c.execute('SELECT 1 FROM board_paused WHERE task=?',(t['id'],)).fetchone(): return PAUSED
+ if t['product'] and c.execute('SELECT 1 FROM board_paused WHERE task=?',(t['product'],)).fetchone(): return PAUSED_ITEM
+ return ''
+def _group_scope(t): return t['product'] or 'project:'+(t['project'] or '')
+def _group_of(c,t):
+ """Hub 1.108.0: a task's group name, or ''."""
+ r=c.execute('SELECT name FROM board_groups WHERE task=?',(t['id'],)).fetchone()
+ return r[0] if r else ''
+def _group_members(c,t):
+ """The tasks of t's group that are not cancelled, oldest first (the first is the group's lead), or [] when t is in no group."""
+ g=c.execute('SELECT scope,name FROM board_groups WHERE task=?',(t['id'],)).fetchone()
+ if not g: return []
+ return c.execute("SELECT t.* FROM board_tasks t JOIN board_groups g ON g.task=t.id WHERE g.scope=? AND g.name=? AND t.kind='task' "
+  "AND t.status<>'cancelled' ORDER BY t.created,t.id",(g['scope'],g['name'])).fetchall()
+def _clean_group(name):
+ if not isinstance(name,str) or len(name)>GROUP_MAX: raise ValueError(f'group: a name of up to {GROUP_MAX} characters, or empty for none')
+ return ' '.join(name.split())
+def _set_group(c,t,name):
+ c.execute('DELETE FROM board_groups WHERE task=?',(t['id'],))
+ if name: c.execute('INSERT INTO board_groups(task,scope,name) VALUES(?,?,?)',(t['id'],_group_scope(t),name))
+def _group_follows(c,now):
+ """Hub 1.108.0: a group's lead does the whole group's work in one run, so the group's other tasks that never ran on their own follow it:
+ finished together when the lead is done, or waiting with it for the item's review."""
+ leads={}
+ for g in c.execute("SELECT DISTINCT scope,name FROM board_groups").fetchall():
+  ms=c.execute("SELECT t.* FROM board_tasks t JOIN board_groups g ON g.task=t.id WHERE g.scope=? AND g.name=? AND t.kind='task' "
+   "AND t.status<>'cancelled' ORDER BY t.created,t.id",(g['scope'],g['name'])).fetchall()
+  if len(ms)<2: continue
+  lead=ms[0]; mine=[m for m in ms[1:] if m['status']=='todo' and not m['stage'] and not m['handoff']]   # one sent back on its own (a FIX) runs on its own
+  if not mine: continue
+  batch=lead['status']=='review' and lead['stage']=='batch'
+  if lead['status']!='done' and not batch: leads[lead['id']]=(lead,mine,g['name']); continue
+  for m in mine:
+   why=f"Done together with \"{_cut(lead['title'],80)}\" (task group {g['name']})"
+   _set(c,m['id'],now,result=why,assignee=lead['assignee'],note='')
+   if batch: _set(c,m['id'],now,status='review',stage='batch',note=WAIT_ITEM); _event(c,m['id'],why+': waits for the item\'s review',now)
+   else: _done(c,_row(c,m['id']),now,why)
+ return leads
+def _group_ready(c,ts):
+ """Whether a group can start: every task its tasks depend on, outside the group, is finished (as _ready counts it)."""
+ ids={t['id'] for t in ts}; deps=sorted({d for t in ts for d in _json(t['depends'],[])}-ids)
+ if not deps: return True
+ done=c.execute(f"SELECT count(*) FROM board_tasks WHERE id IN ({','.join('?'*len(deps))}) AND (status='done' OR (status='review' AND stage='batch'))",deps).fetchone()[0]
+ return done==len(deps)
 def _row(c,id):
  r=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone() if isinstance(id,str) else None
  if not r: raise ValueError('No such board task')
@@ -786,8 +859,11 @@ def _view(c,r,full=False,agents=None,s=None):
  d['tools']=tools_view(c,d['id'],full)   # 1.87.0: the tools it named
  d['folders']=folders_view(c,d['id'],r['product'])   # 1.98.0: folders outside its own, asked for or allowed
  d['use_tools']=tools_use(c,r,s)
+ d['paused']=bool(c.execute('SELECT 1 FROM board_paused WHERE task=?',(d['id'],)).fetchone())   # 1.108.0
+ d['group']=_group_of(c,r) if d['kind']=='task' else ''
  if full:
   d['intent']=_intent(c,d['id'])
+  d['last_failure']=_last_failure(c,d['id'])   # 1.106.1: what the last failed try reported, until the task finishes
   d['events']=[dict(at=e['at'],text=e['text']) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
   d['replies']=[dict(at=e['at'],message=e['message']) for e in c.execute('SELECT at,message FROM board_replies WHERE task=? ORDER BY id',(d['id'],))]   # 1.81.0: waiting to go
  else:
@@ -984,13 +1060,16 @@ def board_task_get(device_id='web',id: str=''):
   if mine is not None and r['project'] and r['project'] not in mine: raise ValueError('No such board task')
   return _view(c,r,True)
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
- depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None):
+ depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None,
+ paused: bool | None=None,group: str | None=None):
  """Admin: change a board task. status: todo (back to To do, from Needs you, Done or Cancelled; its count of tries starts again), cancelled
  (withdraws work out now), done (you accept it as it is), review (hub 1.82.1: a task in Needs you that has an answer goes back to Review, and
  for an item, each of its tasks in Needs you that has an answer does, so the leader or a reviewer looks again). approve=true: a person's task that waits for a yes may go ahead. as_task=true (hub
  1.73.0): an item the leader has not broken down yet (waiting, or in Needs you) goes on the board as one task, as written. ask (hub 1.76.0):
  true asks on the computer before its work runs (an item's tasks follow it), false runs it in the background; work already out keeps how it
- was sent."""
+ was sent. paused (hub 1.108.0): true keeps a task (or an item, with its tasks) in To do until it is resumed with false; work already out
+ finishes. group (hub 1.108.0): a task-group name for a task still in To do, or '' for none: a group's tasks go to one agent as one
+ prompt, are done in one copy of the project and saved once."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id); now=time.time(); sets={}; withdraw=''
   purpose=_intent(c,id)
@@ -1010,6 +1089,28 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
   if use_tools is not None:   # hub 1.98.0: Use tools for this one
    tools_set_use(c,id,use_tools); sets['updated']=now
    _event(c,id,('Uses tools' if use_tools else 'Uses no tools beyond its folder and the hub')+': set by you',now)
+  if paused is not None:   # hub 1.108.0
+   if not isinstance(paused,bool): raise ValueError('paused is true or false')
+   was=bool(c.execute('SELECT 1 FROM board_paused WHERE task=?',(id,)).fetchone())
+   if paused and not was:
+    if r['status'] in ('done','cancelled'): raise ValueError('That is already finished')
+    c.execute('INSERT INTO board_paused(task,at,by) VALUES(?,?,?)',(id,now,'web')); sets['updated']=now
+    _event(c,id,'Paused by you'+(': its tasks wait in To do' if r['kind']=='product' else '')+(' (the work out now finishes first)' if _out(r) else ''),now)
+   elif was and not paused:
+    c.execute('DELETE FROM board_paused WHERE task=?',(id,)); sets['updated']=now
+    if r['note'] in (PAUSED,PAUSED_ITEM): sets['note']=''
+    if r['kind']=='product': c.execute('UPDATE board_tasks SET note=? WHERE product=? AND note=?',('',id,PAUSED_ITEM))
+    _event(c,id,'Resumed by you',now)
+  if group is not None:   # hub 1.108.0
+   name=_clean_group(group)
+   if r['kind']!='task': raise ValueError('Only a task goes in a group')
+   if name!=_group_of(c,r):
+    if r['status']!='todo' or r['handoff']: raise ValueError('Only a task still in To do changes its group')
+    if name and c.execute("SELECT 1 FROM board_groups g JOIN board_tasks t ON t.id=g.task WHERE g.scope=? AND g.name=? AND t.kind='task' "
+      "AND NOT (t.status IN ('todo','cancelled') AND t.handoff='') LIMIT 1",(_group_scope(r),name)).fetchone():
+     raise ValueError('That group\'s work has already gone out: give a new group name')
+    _set_group(c,r,name); sets['updated']=now
+    _event(c,id,('In task group '+name if name else 'Taken out of its task group')+': set by you',now)
   if approve is not None:
    if not isinstance(approve,bool): raise ValueError('approve is true or false')
    if approve and r['needs_yes']: sets['needs_yes']=0; _event(c,id,'Approved by you',now)
@@ -1133,8 +1234,9 @@ def board_task_remove(id: str):
   if any(k['status'] in ('underway','review') and k['handoff'] for k in c.execute(f"SELECT status,handoff FROM board_tasks WHERE id IN ({','.join('?'*len(ids))})",ids)):
    raise ValueError("Cancel the product first: some of its tasks are being worked on")
   for x in ids:
-   c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
+   c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_failures WHERE task=?',(x,)); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
    c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
+   c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,))
  return {'removed':len(ids)}
 
 # ---- prompts ----
@@ -1157,12 +1259,19 @@ def _project_line(c,project_id,saves=True):
          f'folder, and {PATCH_NOTE} with {{"base_revision": the revision you started from, "summary": one line on the change}}. The computer that '
          'runs you saves it to the project when you finish. Write those two files only when your own save did not go through, and say in your '
          'answer which you did. '+KEPT_OUT+'\n')
+SIDE_BY_SIDE=('Other tasks of this piece of work may run at the same time as yours, and their changes can land while you work. Leave the '
+ "project's shared notes alone (AI_CONTEXT.md, README files, changelogs): put what they should say at the end of your answer instead, so it is "
+ 'not lost. Change a shared document such as an architecture doc only where your task needs it, and keep to the '
+ 'files your task is about.')   # 1.106.1
 def _fit(parts,tail):
  """Hub 1.82.1: a prompt's parts, then its tail (what to answer, which is always kept), cut so the whole fits one hand-off to a computer."""
  body='\n'.join(parts); end='\n'.join(tail); room=PROMPT_FIT-len(end)-1
  if len(body)>room: body=_cut(body,room-40)+'\n(The rest was cut to fit.)'
  return body+'\n'+end
-def _work_prompt(c,t,product,e=None):
+GROUP_LINE=('These tasks are one task group: do them all yourself, in the order given, in this one copy of the project, and save your '
+ 'change once when the last one is done (one save, or one patch, for the whole group). Check each one as its own text says. Answer about '
+ 'each task by its number.')   # 1.108.0 (Erek, Dec 15)
+def _work_prompt(c,t,product,e=None,group=()):
  parts=['# A task from the AI Hub board','',"You are a worker agent. The hub's task controller handed you this task. Do it fully, then answer.",
   '',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'])]
  wh=environments.work_hint(c,t['project'],bool(e and e.get('agent')=='opencode'))   # 1.104.7: no internet in the container, so no installs
@@ -1170,11 +1279,25 @@ def _work_prompt(c,t,product,e=None):
  tl=tools_prompt_line(c,t,product)   # 1.87.0: the tools its project has, or that Use tools is off
  if tl: parts.append(tl)
  parts.append(folders_prompt_line(c,t))   # 1.98.0: folders outside its own it may use, and how to ask
+ if _settings(c)['skill_hints']:   # 1.110.0: the skills from the store that may fit (Erek, Dec 15)
+  about='\n'.join([t['title'],t['detail'] or '']+[m['title']+'\n'+(m['detail'] or '') for m in group]+([product['title'],product['detail'] or ''] if product else []))
+  parts+=board_skills.skill_lines(c,about,board_skills.touches_ui(about))
  if product:
-  others=[r[0] for r in c.execute('SELECT title FROM board_tasks WHERE product=? AND id<>? ORDER BY created',(product['id'],t['id']))]
+  mine={t['id']}|{m['id'] for m in group}
+  others=[r[1] for r in c.execute('SELECT id,title FROM board_tasks WHERE product=? ORDER BY created',(product['id'],)) if r[0] not in mine]
   parts+=[f"This task is part of a larger piece of work, \"{product['title']}\":",'',_cut(product['detail'],DETAIL_MAX),'',
    'That is background only. Do this task and nothing more: '+('other agents do the rest as their own tasks ('+_cut('; '.join(others),1500)+').'
    if others else 'the rest is done as other tasks.'),'']   # 1.104.8: a worker on the scaffold task wrote the whole item
+  if others: parts+=[SIDE_BY_SIDE,'']   # 1.106.1: tasks of one item run at once and wrote the same lines of the shared notes
+ if group:   # 1.108.0: a task group goes out as one prompt
+  parts+=[f"Task group {_group_of(c,t)}: this task and the {len(group)} below are done together, by you alone.",'',GROUP_LINE,'',f"1. {t['title']} (above)"]
+  room=max(400,(PROMPT_FIT//2)//max(1,len(group)))
+  for i,m in enumerate(group,2): parts+=['',f"{i}. {m['title']}",'',_cut(m['detail'] or '(No more detail was given.)',room)]
+  parts.append('')
+ last=_last_failure(c,t['id'])
+ if last and t['stage']!='review':   # 1.106.1: the agent that tries again is told why the last try failed (Erek, Dec 15)
+  parts+=[f"The last try at this task failed ({last['who'] or 'an agent'}). What it reported:",'---',_cut(last['text'],FAILURE_MAX),'---',
+   'Find the cause in that report before you start, and avoid it this time. Parts of that try may already be in the project.','']
  tail=['When you finish, answer with what you did and the result: what changed, how you checked it, and anything left. '
   'If you cannot do it, say why in the answer.']
  if t['stage']=='fix' and t['result']:
@@ -1184,11 +1307,15 @@ def _work_prompt(c,t,product,e=None):
   parts+=before+[_cut(t['result'],max(500,min(RESULT_MAX,room)))]+after
  elif t['fix']: parts+=_reply_part(t,'What happened last time')   # 1.81.0: the owner's reply to a task with no answer yet
  return _fit(parts,tail)
+def _review_extra(c,*texts):
+ """Hub 1.110.0 (board setting ui_review): how to review the code, and the UI bar when the work looks like UI work."""
+ if not _settings(c)['ui_review']: return []
+ return board_skills.review_lines(c,board_skills.touches_ui(*texts))
 def _review_prompt(c,t):
  head=['# A review from the AI Hub board','',
   'You are a reviewer. Another agent did the task below. Check its answer, and for a hub project the files it saved, against the task. '
   'Do not redo the work yourself.','',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'],False),
-  "The agent's answer:",'---']
+  *_review_extra(c,t['title'],t['detail'],t['result']),"The agent's answer:",'---']
  tail=['---','','Answer with your verdict on the first line, nothing before it: PASS when the task is done well, or FIX: followed by what must change, '
   'in a few short lines the agent can act on.']
  room=PROMPT_FIT-len('\n'.join(head+tail))-2   # 1.82.1: the answer gets the room the rest leaves
@@ -1205,6 +1332,7 @@ def _item_review_prompt(c,p):
   'redo the work yourself.','',f"Item: {p['title']}",'',_cut(p['detail'],DETAIL_MAX) or '(No more detail was given.)',_project_line(c,p['project'],False)]
  done=[(i+1,k) for i,k in enumerate(kids) if k['status']=='done']
  if done: head+=['Tasks of this item already accepted: '+'; '.join(f'{n}. {_cut(k["title"],60)}' for n,k in done),'']
+ head+=_review_extra(c,p['title'],p['detail'],*[x for _,k in batch for x in (k['title'],k['detail'],k['result'])])
  tail=['Answer with your verdict on the first line, nothing before it: PASS when every task above is done well; or FIX: and then one line for '
   'each task that must change, starting with its number, such as "2: the test does not cover empty input". Tasks you do not list are accepted.']
  shell=lambda n,k,detail,answer:[f"## Task {n}: {_cut(k['title'],120)}",'',detail,'',"The agent's answer:",'---',answer,'---','']
@@ -1293,6 +1421,9 @@ def _breakdown_prompt(c,t):
   'just one task (you may word it more clearly). Each task stands alone: say what to do and how to check it. size "small" is work a lesser '
   'model can do (one function, a test, a page of docs, a small fix); "big" is design or cross-cutting work for a stronger model. depends lists '
   'the numbers (1 is the first task) of tasks that must be finished first. priority is 1 (first) to 3.','',
+  'Tasks that change the same files, or are small steps of one change, can share a "group" name: a group goes to one agent as one prompt, '
+  'is done in one copy of the project and saved once, so its tasks never clash. Give a group to such tasks only; leave "group" out for work '
+  'that can run side by side.','',
   'Also list the tools the work calls for beyond reading and editing files: kind "command" for a program the agents run (python3, uv, npm, pytest '
   '...; a program name only, never a shell or a wildcard), "mcp" for an MCP server, "network" for a host it must reach, "credential" for the '
   'name of an environment variable it reads (never a value). Give each a one-line reason. List only what the work really calls for; they are '
@@ -1303,7 +1434,7 @@ def _breakdown_prompt(c,t):
   'the work stays in its folder.','',KEPT_OUT+' Word the tasks to match.','',
   environments.leader_hint(c,t['project']),_docker_work_line(c,t['project']),_project_context(c,t['project']),
   'Answer with JSON only, no other text:','{"tools":[{"kind":"command","name":"pytest","reason":"runs the tests"}],'
-  '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[]}]}'])
+  '"tasks":[{"title":"...","detail":"...","size":"small","priority":2,"depends":[],"group":""}]}'])
 def _reply_part(t,earlier):
  """Hub 1.81.0: the owner's reply (board_task_reply) to work that has no answer to fix: what happened before, then their words."""
  if not t['fix']: return []
@@ -1354,7 +1485,8 @@ def _tasks_from(text):
   pr=x.get('priority') if x.get('priority') in (1,2,3) else 2
   dep=[d for d in x.get('depends') or [] if isinstance(d,int) and not isinstance(d,bool) and 1<=d<=len(tasks[:MAX_BREAKDOWN]) and d!=i+1]
   out.append(dict(title=_cut(' '.join(x['title'].split()),TITLE_MAX),detail=_cut(str(x.get('detail') or ''),DETAIL_MAX),size=size,priority=pr,depends=dep,
-   folders=x.get('folders') if isinstance(x.get('folders'),list) else []))   # 1.98.0: folders outside its own
+   folders=x.get('folders') if isinstance(x.get('folders'),list) else [],   # 1.98.0: folders outside its own
+   group=' '.join(x['group'].split())[:GROUP_MAX] if isinstance(x.get('group'),str) else ''))   # 1.108.0
  return out
 
 # ---- the controller model (backend api) ----
@@ -1585,13 +1717,15 @@ def _collect(c,s,now,actions):
    _event(c,t['id'],'Worker lease expired without a heartbeat',now)
    hs='expired'
   if t['worker_proposal'] and hs!='claimed':
-   change=c.execute('SELECT state,revision FROM change_proposals WHERE id=?',(t['worker_proposal'],)).fetchone()
+   change=c.execute('SELECT state,revision,error FROM change_proposals WHERE id=?',(t['worker_proposal'],)).fetchone()
    ref='change:'+t['worker_proposal']
    if hs!='answered' or not change or change['state'] not in ('open','landing','approved'):
     _needs_you(c,t,'Check staged change '+ref+' before retrying.',now)
     continue
+   if change['state']=='open' and s['merge_reviewed'] and not change['error']:   # 1.105.0: lands after this transaction (board_tick)
+    actions.append(('merge',t['worker_proposal'],t['id'])); continue
    if change['state']!='approved':
-    note='Waiting for Approvals on '+ref
+    note=_cut('Waiting for Approvals on '+ref+(' (not merged by itself: '+change['error']+')' if change['error'] else ''),NOTE_MAX)
     if t['note']!=note:
      _set(c,t['id'],now,note=note); _event(c,t['id'],note,now)
     continue
@@ -1615,6 +1749,7 @@ def _collect(c,s,now,actions):
     _empty(c,who,reply,now); what=f'{label} is out of usage: offered to another agent'
    elif hs=='failed': what=f'{label} could not do it: '+_cut(reply,200)
    else: what=f'{label} {hs} it'
+   if hs=='failed' and not item and stage!='breakdown' and not OUT_OF_USAGE.search(reply[:2000]): _failed_try(c,t['id'],label,reply,now)   # 1.106.1: the next try is told why
    tries=t['tries']+(0 if hs=='failed' and OUT_OF_USAGE.search(reply[:2000]) else 1)
    if stage=='breakdown':
     if tries>=MAX_TRIES: _needs_you(c,t,f'{label} could not break it into tasks: '+_cut(reply or hs,200),now)
@@ -1639,6 +1774,7 @@ def _collect(c,s,now,actions):
           fix=(t['fix']+'\n\n'+FOLDER_CARRY_ON) if t['stage']=='fix' and t['fix'] else FOLDER_CARRY_ON)
      continue
    _set(c,t['id'],now,result=_cut(reply,RESULT_MAX),handoff='',tries=0,avoid='[]',note='',fix='')
+   c.execute('DELETE FROM board_failures WHERE task=?',(t['id'],))   # 1.106.1
    _event(c,t['id'],f'{label} finished it',now)
    if s['review']=='off': _done(c,_row(c,t['id']),now,'Done (review is off)')
    elif s['review']=='leader' and t['product']: _wait_for_item(c,t,now)
@@ -1717,7 +1853,7 @@ def _done(c,t,now,why):
   left=c.execute("SELECT count(*) FROM board_tasks WHERE product=? AND status NOT IN ('done','cancelled')",(t['product'],)).fetchone()[0]
   if p and p['status']=='underway' and not left:
    _set(c,p['id'],now,status='done',stage='',finished=now,note=''); _event(c,p['id'],'Every task is done',now)
-   notify_event('board','An item on the board is done',p['title'])
+   notify_event('board_done','An item on the board is done',p['title'])   # 1.109.0: its own event, apart from what needs you
 def _breaker(c,p):
  """Who broke an item down, for its history: a leader, or the roster agent that did it when no leader is set up."""
  if p['reviewer'].startswith('leader:'): return LEADER_NAMES.get(p['reviewer'][7:],'The leader')
@@ -1758,6 +1894,8 @@ def _broken_down(c,p,reply,now):
   c.execute('INSERT INTO board_tasks(id,kind,project,product,title,detail,size,priority,status,depends,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
    (id,'task',p['project'],p['id'],x['title'],x['detail'],x['size'],prio(x),'todo',json.dumps(deps),'controller',now+i*1e-3,now))
   _event(c,id,'Made by the leader from "'+_cut(p['title'],80)+'"',now)
+  if x.get('group'):   # 1.108.0
+   c.execute('INSERT INTO board_groups(task,scope,name) VALUES(?,?,?)',(id,p['id'],x['group'])); _event(c,id,'In task group '+x['group'],now)
   folders_from_leader(c,dict(id=id,product=p['id'],project=p['project'],created_by=p['created_by'],title=x['title']),x.get('folders'),who,now)   # 1.98.0
  _set(c,p['id'],now,status='underway',stage='',handoff='',tries=0,avoid='[]',result=_cut(reply,RESULT_MAX),note='',fix='')
  _event(c,p['id'],f'{who} broke it into {len(tasks)} tasks',now)
@@ -1771,9 +1909,11 @@ def _ready(c,t):
 def _plan(c,s,now):
  """What to hand out now: [(task id, stage, entry or 'api:<leader>', prompt)], and notes to set on tasks that must wait. stage is breakdown,
  work, fix, review or item_review (1.79.0: one review of all of an item's finished tasks)."""
+ leads=_group_follows(c,now)   # 1.108.0: a group's tasks follow its lead
  if not s['running']: return [],{}
  from hubstore.guardrails import _stop
  if _stop(c): return [],{}
+ follow={m['id']:(lead,name) for lead,mine,name in leads.values() for m in mine}
  receivers,o=_receivers(c,now); levels=_levels(c,now); load=_load(c); entries=_entries(c)
  uptimes=_uptimes(c,now); ranks=_ranks(c); tload=_tload(c)
  busy=sum(load.values()); out=[]; notes={}; more=dict(ranks=ranks,uptimes=uptimes,tload=tload)
@@ -1797,24 +1937,37 @@ def _plan(c,s,now):
   if not r: notes[t['id']]='Waits: no leader is set up (Board, Leader and settings). '+why; return False
   take(r,t); out.append((t['id'],stage,r,prompt)); return True
  for p in c.execute("SELECT * FROM board_tasks WHERE kind='product' AND status='todo' AND needs_yes=0 ORDER BY priority,created").fetchall():
+  if _paused(c,p): notes[p['id']]=PAUSED; continue   # 1.108.0
   by_leader(p,'breakdown',_breakdown_prompt(c,p))   # 1.73.0: no leader set up: the supervisor on the roster (else a worker) breaks it down
  if s['review']=='leader':   # 1.79.0: once none of an item's tasks is still to do or underway, its finished ones get one review together
   for p in c.execute("SELECT * FROM board_tasks WHERE kind='product' AND status='underway' AND handoff='' AND stage IN ('','review') ORDER BY priority,created").fetchall():
    kids=c.execute('SELECT status,stage FROM board_tasks WHERE product=?',(p['id'],)).fetchall()
    if not any(k['status']=='review' and k['stage']=='batch' for k in kids): continue
    if any(k['status'] in ('todo','underway') or (k['status']=='review' and k['stage']!='batch') for k in kids): continue
+   if _paused(c,p): notes[p['id']]=PAUSED; continue   # 1.108.0
    by_leader(p,'item_review',_item_review_prompt(c,p))
  for t in c.execute("SELECT * FROM board_tasks WHERE kind='task' AND ((status='todo' AND needs_yes=0) OR (status='review' AND handoff='')) ORDER BY priority,created").fetchall():
   review=t['status']=='review'
   if review and s['review']=='leader' and t['product']:   # reviewed with the rest of its item (above)
    if t['stage']!='batch': _set(c,t['id'],now,stage='batch',reviewer='',note=WAIT_ITEM)
    continue
+  group=[]
+  if not review:   # 1.108.0: paused, or a task group's
+   pz=_paused(c,t)
+   if pz: notes[t['id']]=pz; continue
+   if t['id'] in follow:
+    lead,name=follow[t['id']]
+    notes[t['id']]=_cut(f"In task group {name}: goes with \"{lead['title']}\", and one agent does them together",NOTE_MAX); continue
+   if t['id'] in leads:
+    group=leads[t['id']][1]
+    if any(_paused(c,m) for m in group): notes[t['id']]='Waits: a task in its group is paused'; continue
+    if any(folders_wait(c,m) for m in group): notes[t['id']]=FOLDER_WAIT; continue
   if not review and folders_wait(c,t): notes[t['id']]=FOLDER_WAIT; continue   # 1.98.0: a folder outside its own (or its item's) waits for the owner's OK
   if busy>=s['parallel']: notes.setdefault(t['id'],full); continue
   if review and s['review']=='off': _done(c,t,now,'Done (review is off)'); continue
   if review and s['review']=='leader': by_leader(t,'review',_review_prompt(c,t),[t['assignee']]); continue   # a task on its own: the leader reviews it
-  if not review and not _ready(c,t): notes[t['id']]='Waits for the tasks it depends on'; continue
-  tier=('strong' if s['review']=='strong' else 'worker') if review else ('strong' if t['size']=='big' else 'worker')
+  if not review and not (_group_ready(c,[t]+group) if group else _ready(c,t)): notes[t['id']]='Waits for the tasks it depends on'; continue
+  tier=('strong' if s['review']=='strong' else 'worker') if review else ('strong' if any(x['size']=='big' for x in [t]+group) else 'worker')
   avoid=_json(t['avoid'],[])+([t['assignee']] if review and t['assignee'] else [])
   e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=avoid,prefer='' if review else t['assignee'] if t['stage']=='fix' else '',**more)
   if not e and review and t['assignee']: e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=_json(t['avoid'],[]),**more)   # only the agent that did it is free: it reviews
@@ -1824,7 +1977,7 @@ def _plan(c,s,now):
   if not e: notes[t['id']]=why; continue
   take(e,t)
   product=c.execute('SELECT * FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
-  out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product,e)))
+  out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product,e,group)))
  return out,notes
 SENT={'breakdown':'Sent to ','review':'Sent for review to ','item_review':'Sent its finished tasks for one review to ','fix':'Sent back to work on '}
 def _hand_out(plan,now):
@@ -1928,16 +2081,32 @@ def board_tick(now=None):
    if not c.execute("SELECT 1 FROM board_tasks WHERE status IN ('todo','underway','review') OR handoff NOT IN ('','api') LIMIT 1").fetchone(): return {'sent':0}
    _recover_controllers(c,s,now)
    _collect(c,s,now,actions); _take_replies(c,now)   # 1.81.0: replies the owner sent while the work was out
-  for kind,hid in actions:
-   try: prompt_handoff_cancel(hid)
+  merged=0
+  for kind,ref,*rest in actions:
+   if kind=='merge': merged+=_merge(ref,rest[0]); continue
+   try: prompt_handoff_cancel(ref)
    except ValueError: pass
   with connect() as c:
    c.execute('BEGIN IMMEDIATE'); plan,notes=_plan(c,_settings(c),now)
    for id,note in notes.items():
     r=c.execute('SELECT note FROM board_tasks WHERE id=?',(id,)).fetchone()
     if r and r[0]!=_cut(note,NOTE_MAX): c.execute('UPDATE board_tasks SET note=? WHERE id=?',(_cut(note,NOTE_MAX),id))
-  return {'sent':_hand_out(plan,now),'withdrawn':len(actions)}
+  return {'sent':_hand_out(plan,now),'withdrawn':sum(1 for a in actions if a[0]=='withdraw'),'merged':merged}
  finally: _TICK.release()
+MERGED_BY='The board (merges reviewed work by itself)'
+def _merge(ref,tid):
+ """Hub 1.105.0 (merge_reviewed): land a change a board worker staged, as if approved in Approvals, outside the board's transaction. A
+ change that no longer applies keeps its error (or goes to the clash screen) and waits for a person; the board does not try it again."""
+ from hubstore.approvals import _approve
+ try: got=_approve('change:'+ref,0,MERGED_BY)
+ except Exception as e:
+  with connect() as c:
+   c.execute("UPDATE change_proposals SET error=? WHERE id=? AND state='open' AND error=''",(_cut('Not merged by itself: '+str(e),300),ref))
+   _event(c,tid,_cut(f'Could not merge change:{ref} by itself, so it waits for you: {e}',EVENT_MAX),time.time())
+  return 0
+ with connect() as c: _event(c,tid,f"Merged change:{ref} by itself after its run and review (revision {got.get('revision','')})",time.time())
+ BOARD_WAKE.set()
+ return 1
 def board_run_now():
  """Admin: look at the board now instead of waiting for the next tick."""
  return board_tick()

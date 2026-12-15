@@ -4,7 +4,9 @@ one person's computers or accounts. A destination is a browser push subscription
 service, with this hub's own sender key) or a Discord or Slack webhook. Messages carry names and states only (a project, a computer, an
 agent), never a prompt, a reply, a file or a key. hubstore/notify_send.py sends them; hubstore/notify_events.py words them.
 Hub 1.49.0: a Microsoft Teams channel (a Workflows webhook), security events (keys, networks, mode, people) and, on a multi-user hub,
-each person's own destinations (notify_person_targets, their page; hubstore/notify_people.py), as far as the owner's people setting allows."""
+each person's own destinations (notify_person_targets, their page; hubstore/notify_people.py), as far as the owner's people setting allows.
+Hub 1.111.0: the AI Hub desktop app (kind desktop, hubstore/notify_desktop.py), which fetches its alerts from the hub instead of being sent
+them, since an app's window has no browser push service. Its address is the hash of the token the app holds, so it is never sealed."""
 import hashlib, json, re, secrets, time
 from urllib.parse import urlsplit
 from hubstore.db import connect
@@ -15,7 +17,7 @@ from hubstore.webpush import vapid_new, wp_unb64
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
  'deploys':'A deploy failed on a home computer','alerts':'A hub alert appears or clears (low disk, a failed backup, a silent home computer)',
  'lock_refused':'A save was refused because of a lock','lock_broken':'A lock was broken',
- 'approvals':'Something new waits for your yes: a deploy, a removal, a skill version or a hub-wide memory change (Settings, Approvals)',
+ 'approvals':'Something new waits for your yes: a deploy, a removal, a clash, a skill version or a hub-wide memory change (Settings, Approvals)',
  'removal_asked':'An agent asked to remove files or restore a revision in a project that needs your yes',
  'secrets':'A possible secret was found in a save, memory, post or handoff',
  'admins':'A hub admin role changed, an admin can no longer sign in, or the break-glass account was used or tried (always on)',
@@ -29,7 +31,8 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'data':'A legal hold was placed or ended, the retention times changed, or a project\'s or person\'s data was exported or deleted (Settings, Data)',   # hub 1.55.0 (hubstore/data_rules.py)
  'digest':'Daily digest: the last 24 hours in a few lines, at the time set in Settings, Integrations (only where you tick it)',   # hub 1.59.0 (hubstore/chat_actions.py)
  'git':'A Git link paused on a conflict, cannot reach its repository, or a commit waiting to deploy failed its checks',   # hub 1.60.0 (hubstore/git_link.py)
- 'board':'A task on the agent board needs you, or an item on it is done (Board)',   # hub 1.61.0 (hubstore/board.py)
+ 'board':'A task on the agent board needs you (Board)',   # hub 1.61.0 (hubstore/board.py); 1.109.0: an item done is board_done
+ 'board_done':'An item on the agent board is done (Board)',   # hub 1.109.0: apart from board, so a phone can buzz only for what needs you
  'usage':'A usage alert crossed its line: usage left low, tokens or cost over an amount, a computer gone quiet or a busy day (Status, Usage alerts)',   # hub 1.71.0 (hubstore/usage_alerts.py)
  'memories':'Weekly memory check: memories that may be stale, unused or doubled up, to keep, edit or delete (Settings, Skills and memories)',   # hub 1.80.0 (hubstore/memory_check.py)
  'dependencies':'Dependency checks: a new known security issue (or, where a project asks for it, a newer version) in a project\'s dependencies (its Settings tab, Dependencies)'}   # hub 1.90.0 (hubstore/deps.py)
@@ -45,6 +48,28 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
 NT_OPT_IN=('lock_refused','lock_broken','secrets','digest')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
+# Hub 1.109.0: ready-made choices of events for a destination, so a phone can be set to buzz only for what needs you. The portal shows them
+# as a list above each destination's boxes; a destination whose events match none of them shows Custom. Opt-in events are never in one.
+NT_PRESET_EVENTS={'needs_me':('asking','approvals','removal_asked','board','admins'),
+ 'problems':('asking','approvals','removal_asked','board','admins','deploys','alerts','git','peers','handoffs','keys','networks','updates'),
+ 'security':('admins','keys','networks','mode','people')}
+NT_PRESET_NAMES={'needs_me':'Only what needs me','problems':'What needs me and problems','everything':'Everything','security':'Security only'}
+def _nt_presets(person=False):
+ """The presets for the owner's destinations or (person) a person's own: [{id, name, events}], each limited to the events there are."""
+ known=NT_PERSON_EVENTS if person else NT_EVENTS
+ out=[]
+ for pid,name in NT_PRESET_NAMES.items():
+  events=[e for e in known if e not in NT_OPT_IN] if pid=='everything' else [e for e in known if e in NT_PRESET_EVENTS[pid]]
+  if events and not any(o['events']==events for o in out): out.append({'id':pid,'name':name,'events':events})
+ return out
+# Hub 1.109.0: quiet hours on a phone or computer: HH:MM-HH:MM in that device's own time (it may cross midnight). Alerts still arrive, but
+# silently (static/sw.js); an admin alert (NT_ALWAYS) still sounds.
+NT_QUIET_RE=re.compile(r'([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)')
+def _nt_quiet(quiet):
+ if not isinstance(quiet,str): raise ValueError('quiet must be text: HH:MM-HH:MM, or empty for none')
+ quiet=quiet.replace(' ','')
+ if quiet and (not NT_QUIET_RE.fullmatch(quiet) or quiet[:5]==quiet[6:]): raise ValueError('Quiet hours must be HH:MM-HH:MM (24-hour, two different times), or empty for none')
+ return quiet
 NT_MAX=30; NT_PERSON_MAX=10; NT_NAME_MAX=60; NT_URL_MAX=2000
 # Browser push services (Chrome and most others, Firefox, Edge, Safari): a subscription must point at one, never at any other address.
 NT_PUSH_HOSTS=('fcm.googleapis.com','android.googleapis.com','push.services.mozilla.com','notify.windows.com','push.apple.com')
@@ -54,6 +79,7 @@ NT_HOOKS={'discord':(('discord.com','discordapp.com','ptb.discord.com','canary.d
  'teams':(('logic.azure.com','environment.api.powerplatform.com'),('/workflows/','/powerautomate/'))}
 NT_HOOK_SUBDOMAINS=('teams',)   # its address is on a region's or a tenant's own subdomain
 NT_KIND_NAMES={'discord':'Discord','slack':'Slack','teams':'Teams'}
+NT_DEVICE_KINDS=('push','desktop')   # hub 1.111.0: a phone's or computer's browser, or the desktop app: no secret address to seal, quiet hours of their own
 NT_CONTACT_RE=re.compile(r'mailto:[^\s@<>"]+@[^\s@<>"]+|https://[^\s<>"]+')
 with connect() as c:
  c.execute('''CREATE TABLE IF NOT EXISTS notify_targets(id TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,endpoint TEXT UNIQUE NOT NULL,
@@ -72,6 +98,24 @@ with connect() as c:
     except ValueError: continue
     c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+[e for e in NT_SECURITY if e not in had]),r['id']))
    c.execute("INSERT INTO meta(key,value) VALUES('notify_security',?)",(json.dumps(list(NT_SECURITY)),))
+with connect() as c:
+ for table in ('notify_targets','notify_person_targets'):   # hub 1.109.0: quiet hours (a phone's or computer's own time)
+  if 'quiet' not in [r[1] for r in c.execute(f'PRAGMA table_info({table})')]:   # PostgreSQL too (hubstore/pgsql.py answers it)
+   try: c.execute(f"ALTER TABLE {table} ADD COLUMN quiet TEXT NOT NULL DEFAULT ''")
+   except Exception:   # another process added it first
+    if 'quiet' not in [r[1] for r in c.execute(f'PRAGMA table_info({table})')]: raise
+def _nt_board_done(c):
+ """Hub 1.109.0, once: an item done on the board became its own event (board_done), so every destination that had board alerts keeps
+ getting it."""
+ if c.execute("SELECT 1 FROM meta WHERE key='notify_board_done'").fetchone(): return
+ c.execute('BEGIN IMMEDIATE')
+ if c.execute("SELECT 1 FROM meta WHERE key='notify_board_done'").fetchone(): return
+ for r in c.execute('SELECT id,events FROM notify_targets').fetchall():
+  try: had=json.loads(r['events'])
+  except ValueError: continue
+  if isinstance(had,list) and 'board' in had and 'board_done' not in had: c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+['board_done']),r['id']))
+ c.execute("INSERT INTO meta(key,value) VALUES('notify_board_done','1')")
+with connect() as c: _nt_board_done(c)
 
 def _nt_conf(c):
  r=c.execute("SELECT value FROM meta WHERE key='notify'").fetchone()
@@ -127,17 +171,35 @@ def _nt_open(r):
  '' when it no longer opens (the hub's web token was replaced): the portal asks for it again."""
  from hubstore.sealed import SEAL_PREFIX, SealError, unseal
  e=r['endpoint'] or ''
- if r['kind']=='push' or not e.startswith(SEAL_PREFIX): return e
+ if r['kind'] in NT_DEVICE_KINDS or not e.startswith(SEAL_PREFIX): return e
  try: return unseal(e,'alert-hook:'+r['id'])
  except SealError: return ''
 def _nt_where(kind,endpoint):
+ if kind=='desktop': return 'the AI Hub app on that computer'
  if not endpoint: return 'enter the address again (the hub can no longer open it)'
  host=urlsplit(endpoint).hostname or ''
  return host if kind=='push' else host+'/…'+endpoint[-4:]   # a webhook address works like a password: show only its end
 def _nt_view(r):
  return dict(id=r['id'],**({'user':r['user']} if 'user' in r.keys() else {}),kind=r['kind'],name=r['name'],where=_nt_where(r['kind'],_nt_open(r)),events=json.loads(r['events']),enabled=bool(r['enabled']),
-  created=r['created'],last_ok=r['last_ok'],last_error=r['last_error'],failures=r['failures'],
-  fingerprint=hashlib.sha256(r['endpoint'].encode()).hexdigest()[:16] if r['kind']=='push' else '')
+  created=r['created'],last_ok=r['last_ok'],last_error=r['last_error'],failures=r['failures'],quiet=(r['quiet'] if 'quiet' in r.keys() else '') or '',
+  fingerprint=_nt_fingerprint(r))
+def _nt_fingerprint(r):
+ """What a page compares with its own to mark "This device": its push address's, or (1.111.0) the desktop app's install id's."""
+ if r['kind']=='push': return hashlib.sha256(r['endpoint'].encode()).hexdigest()[:16]
+ if r['kind']=='desktop':
+  try: install=json.loads(r['keys']).get('install') or ''
+  except (ValueError,AttributeError): install=''
+  return hashlib.sha256(install.encode()).hexdigest()[:16] if install else ''
+ return ''
+def _nt_with_seen(views):
+ """Hub 1.111.0: each desktop app destination with when its app last looked for alerts (seen: at and app, or None when it never has)."""
+ ids=[v['id'] for v in views if v['kind']=='desktop']
+ if ids:
+  from hubstore.notify_desktop import nd_seen
+  seen=nd_seen(ids)
+  for v in views:
+   if v['kind']=='desktop': v['seen']=seen.get(v['id'])
+ return views
 _NT_WANT=[0.0,frozenset(),frozenset()]   # [until, the events some destination of the owner's wants, the events some person's destination wants]
 def _nt_forget(): _NT_WANT[0]=0.0
 def _nt_people_on(c,conf):
@@ -148,7 +210,7 @@ def _nt_person_rows(c,people_on,where='',args=()):
  """The person destinations that may get alerts now: theirs, on, of people who are on the hub and not disabled, of the kinds allowed."""
  if not people_on: return []
  return c.execute('SELECT t.* FROM notify_person_targets t JOIN users u ON u.id=t.user WHERE t.enabled=1 AND u.disabled IS NULL'+
-  (" AND t.kind='push'" if people_on=='push' else '')+where+' ORDER BY t.created',args).fetchall()
+  (" AND t.kind IN ('push','desktop')" if people_on=='push' else '')+where+' ORDER BY t.created',args).fetchall()
 def _nt_wants():
  now=time.monotonic()
  if now>=_NT_WANT[0]:
@@ -176,8 +238,8 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   r=c.execute(f'SELECT id FROM {table} WHERE endpoint=?',(endpoint,)).fetchone()
-  if not r and kind!='push':   # a sealed address differs each time it is sealed: compare what each opens to
-   r=next((x for x in c.execute(f"SELECT id,kind,endpoint FROM {table} WHERE kind<>'push'").fetchall() if _nt_open(x)==endpoint),None)
+  if not r and kind not in NT_DEVICE_KINDS:   # a sealed address differs each time it is sealed: compare what each opens to
+   r=next((x for x in c.execute(f"SELECT id,kind,endpoint FROM {table} WHERE kind NOT IN ('push','desktop')").fetchall() if _nt_open(x)==endpoint),None)
   if r:   # the same phone, browser or webhook again: update it and turn it back on (a shared browser now alerts whoever subscribed it last)
    tid=r['id']
    c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid))
@@ -187,7 +249,7 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
    if (c.execute('SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)) if user else c.execute('SELECT COUNT(*) FROM notify_targets')).fetchone()[0]>=most:
     raise ValueError(f'At most {most} alert destinations: remove one first')
    tid=('np_' if user else 'nt_')+secrets.token_hex(6)
-   if kind!='push':
+   if kind not in NT_DEVICE_KINDS:
     from hubstore.sealed import seal
     endpoint=seal(endpoint,'alert-hook:'+tid)   # 1.99.0: never stored plain (SealError when the hub cannot read its web token)
    if user: c.execute('INSERT INTO notify_person_targets(id,user,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?,?)',(tid,user,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
@@ -222,7 +284,7 @@ def notify_settings():
   rows=c.execute('SELECT * FROM notify_targets ORDER BY created').fetchall()
   theirs=c.execute('SELECT COUNT(*),COUNT(DISTINCT user) FROM notify_person_targets').fetchone()
  return dict(enabled=conf['enabled'],contact=conf['contact'],events=[{'id':k,'label':v,**({'always':True} if k in NT_ALWAYS else {}),**({'security':True} if k in NT_SECURITY else {})} for k,v in NT_EVENTS.items()],
-  push_key=key['public'],targets=[_nt_view(r) for r in rows],kinds=NT_KIND_NAMES,people=conf['people'],mode=mode,people_targets=dict(count=theirs[0],people=theirs[1]))
+  push_key=key['public'],targets=_nt_with_seen([_nt_view(r) for r in rows]),kinds=NT_KIND_NAMES,presets=_nt_presets(),people=conf['people'],mode=mode,people_targets=dict(count=theirs[0],people=theirs[1]))
 def notify_configure(enabled=None,contact=None,people=None):
  """Admin (portal): turn alerts on or off (off: nothing goes to any destination, people's included) and set the contact address push services
  may use to reach this hub's owner about its messages: mailto:you@example.com or an https page (empty: the hub's own address). people (hub
@@ -253,15 +315,20 @@ def notify_webhook_add(kind,url,name='',events=None):
  characters after this."""
  url=_nt_hook_url(kind,url)
  return _nt_add(kind,_nt_name(name,NT_KIND_NAMES[kind]),url,{},_nt_events(events))
-def notify_target_set(id,name=None,events=None,enabled=None):
- """Admin (portal): rename an alert destination, choose its events, or pause it (enabled false) and turn it back on (which clears its failures)."""
+def notify_target_set(id,name=None,events=None,enabled=None,quiet=None):
+ """Admin (portal): rename an alert destination, choose its events, or pause it (enabled false) and turn it back on (which clears its failures).
+ quiet (hub 1.109.0, a phone or computer): HH:MM-HH:MM in that device's own time, when its alerts arrive silently; empty for none."""
  if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')
+ if quiet is not None: quiet=_nt_quiet(quiet)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   r=c.execute('SELECT * FROM notify_targets WHERE id=?',(id,)).fetchone()
   if not r: raise ValueError('No such alert destination')
   if name is not None: c.execute('UPDATE notify_targets SET name=? WHERE id=?',(_nt_name(name,r['name']),id))
   if events is not None: c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(_nt_events(events)),id))
+  if quiet is not None:
+   if quiet and r['kind'] not in NT_DEVICE_KINDS: raise ValueError('Quiet hours are for a phone or computer; a chat channel has its own')
+   c.execute('UPDATE notify_targets SET quiet=? WHERE id=?',(quiet,id))
   if enabled is True: c.execute("UPDATE notify_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,))
   if enabled is False: c.execute('UPDATE notify_targets SET enabled=0 WHERE id=?',(id,))
   r=c.execute('SELECT * FROM notify_targets WHERE id=?',(id,)).fetchone()
@@ -272,4 +339,6 @@ def notify_target_remove(id):
  with connect() as c:
   if not c.execute('DELETE FROM notify_targets WHERE id=?',(id,)).rowcount: raise ValueError('No such alert destination')
  _nt_forget()
+ from hubstore.notify_desktop import nd_forget
+ nd_forget(id)   # 1.111.0: a desktop app's kept alerts
  return {'removed':id}

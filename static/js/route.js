@@ -76,5 +76,10 @@ async function routeRun(hash){
 // app.js calls this last. Editing the address by hand, or a link to a place, opens it too.
 function routeStart(){
   addEventListener('hashchange',()=>{if(!routeBusy&&location.hash!==routeHash())routeRun(location.hash)});
+  // Hub 1.109.0: a phone or computer alert tapped while the portal is open (static/sw.js) opens its page here.
+  if(typeof navigator==='object'&&'serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
+    const r=e.data&&e.data.route;
+    if(typeof r==='string'&&/^#[A-Za-z0-9_.\/%-]{1,160}$/.test(r)&&!r.includes('..')&&r!==location.hash&&!routeBusy)routeRun(r);
+  });
   return routeRun(location.hash);
 }

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The app's own setup page (ui/index.html). No remote address is listed, so the hub's pages and any page the window opens get no access to the app's commands.",
+  "local": true,
+  "windows": ["*"],
+  "permissions": ["core:default"]
+}

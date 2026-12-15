@@ -1,5 +1,7 @@
 # Setup guide
 
+Moving an existing hub to a new install instead? Its first-run setup offers **Start from a saved backup** before any of this ([start-from-backup.md](start-from-backup.md)).
+
 A new hub starts with settings that suit one person trying it out. The setup guide (hub 1.94.0) walks the owner through those choices once, so
 the hub works the way they want instead of the way it was installed. It changes nothing by itself: each button calls the same setting the
 portal's Settings pages change, with the same checks and the same fresh sign-in, and the guide only remembers which steps you kept, changed or

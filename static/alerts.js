@@ -1,7 +1,8 @@
 /* Alerts and notifications (static/alerts.html, opened from the portal's Settings menu). Turn the hub's alerts on or off, get them on this
    phone or computer (the browser's own push service, through the portal's service worker ../sw.js) or in a Discord, Slack or Teams channel,
    choose which alerts each place gets, send a test, set what people's own alerts may reach (a multi-user hub, hub 1.49.0), and install the
-   portal as an app. The server checks every address and decides; adding a place
+   portal as an app. Hub 1.111.0: inside the AI Hub desktop app (desktop/, which gives its own pages window.aihubDesktop), "this device" is the
+   app, which fetches its alerts from the hub (hubstore/notify_desktop.py) with a token handed to it once. The server checks every address and decides; adding a place
    for alerts needs a recent sign-in when the portal asks for one. Classic script, no inline code (strict CSP). */
 (()=>{
 const $=id=>document.getElementById(id);
@@ -12,8 +13,9 @@ const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.r
 const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const pushable='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
 const ios=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-let state=null,mine='',where=location.hash.slice(1),installer=null;
+const desk=window.aihubDesktop&&typeof window.aihubDesktop.pair==='function'&&typeof window.aihubDesktop.install==='string'?window.aihubDesktop:null;
+const installed=!!desk||matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let state=null,mine='',deskMine='',where=location.hash.slice(1),installer=null;
 
 const back=()=>encodeURIComponent(location.pathname+(where?'#'+where:''));
 const safeUrl=u=>{
@@ -47,8 +49,10 @@ function deviceName(){
  const ua=navigator.userAgent||'';
  const os=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/CrOS/.test(ua)?'Chromebook':/Mac OS X|Macintosh/.test(ua)?'Mac':/Linux/.test(ua)?'Linux':'';
  const br=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'';
+ if(desk)return (os?os+' ':'')+'desktop app';
  return [os,br].filter(Boolean).join(' · ')||'This device';
 }
+const isHere=t=>t.kind==='desktop'?!!deskMine&&t.fingerprint===deskMine:t.kind==='push'&&!!mine&&t.fingerprint===mine;
 async function fingerprint(endpoint){
  const h=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint)));
  return [...h].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,16);
@@ -64,19 +68,50 @@ async function currentSubscription(){
 }
 
 // ---- What is set up ----
-const KIND={push:'Phone or computer',discord:'Discord',slack:'Slack',teams:'Teams'};
+const KIND={push:'Phone or computer',desktop:'Desktop app',discord:'Discord',slack:'Slack',teams:'Teams'};
 function tested(results){
  if(!results.length)return ['Nothing to test yet: add a place for alerts first.',true];
  const bad=results.filter(r=>!r.ok);
  if(!bad.length)return [results.length===1?'Test sent. It should arrive in a moment.':'Test sent to all '+results.length+'. They should arrive in a moment.',false];
  return ['Test sent to '+(results.length-bad.length)+' of '+results.length+'. '+bad.map(r=>r.name+': '+(r.error||'failed')).join('; ')+'.',true];
 }
+// Hub 1.109.0: a ready-made choice of alerts (the hub's presets) above the boxes, and quiet hours on a phone or computer.
+function presetOf(events){
+ const always=new Set(state.events.filter(v=>v.always).map(v=>v.id)),key=list=>[...list].filter(e=>!always.has(e)).sort().join();
+ const p=(state.presets||[]).find(p=>key(p.events)===key(events));
+ return p?p.id:'';
+}
+function presetPick(t){
+ const lab=el('label',null,'al-preset'),sel=el('select');lab.append('Alerts: ',sel);
+ for(const p of [...(state.presets||[]),{id:'',name:'Custom (the boxes below)'}]){const o=el('option',p.name);o.value=p.id;sel.append(o)}
+ sel.value=presetOf(t.events);
+ sel.onchange=run(async()=>{
+  const p=(state.presets||[]).find(p=>p.id===sel.value);if(!p)return;
+  await api('notify_target_set',{id:t.id,events:p.events});note('Saved: '+t.name+' gets '+p.name.toLowerCase()+'.');await load();
+ },'targets');
+ return lab;
+}
+function quietPick(t){
+ const box=el('div',null,'al-quiet'),from=el('input'),to=el('input'),[f,u]=(t.quiet||'').split('-');
+ from.type=to.type='time';from.value=f||'';to.value=u||'';
+ from.setAttribute('aria-label','Quiet hours on '+t.name+' start');to.setAttribute('aria-label','Quiet hours on '+t.name+' end');
+ const save=run(async()=>{
+  if(!!from.value!==!!to.value)return;   // wait for both times, or both cleared
+  const quiet=from.value?from.value.slice(0,5)+'-'+to.value.slice(0,5):'';
+  await api('notify_target_set',{id:t.id,quiet});note(quiet?t.name+' is silent from '+from.value.slice(0,5)+' to '+to.value.slice(0,5)+' (its own time).':t.name+' has no quiet hours.');await load();
+ },'targets');
+ from.onchange=to.onchange=save;
+ box.append(el('span','Quiet hours (alerts arrive silently, in this device\'s own time): '),from,' to ',to);
+ if(t.quiet){const off=el('button','No quiet hours','ghost sm');off.type='button';off.onclick=run(async()=>{await api('notify_target_set',{id:t.id,quiet:''});note(t.name+' has no quiet hours.');await load()},'targets');box.append(' ',off)}
+ return box;
+}
 function row(t){
  const r=el('div',null,'token-row'),info=el('div',null,'row-info'),title=el('div',null,'row-title'),acts=el('div',null,'row-actions');
  title.append(el('strong',t.name),' ',el('span',KIND[t.kind]||t.kind,'pill pill-neutral'));
  if(!t.enabled)title.append(' ',el('span','Paused','pill pill-warn'));
- if(t.kind==='push'&&t.fingerprint===mine)title.append(' ',el('span','This device','pill pill-success'));
- const last=t.last_error?el('small',t.where+' · last try failed: '+t.last_error,'al-bad'):el('small',t.where+' · '+(t.last_ok?'last sent '+when(t.last_ok):'nothing sent yet'));
+ if(isHere(t))title.append(' ',el('span',t.kind==='desktop'?'This app':'This device','pill pill-success'));
+ const looked=t.kind==='desktop'?(t.seen?' · the app last looked '+when(t.seen.at)+(t.seen.app?' ('+t.seen.app+')':''):' · the app has not looked yet'):'';
+ const last=t.last_error?el('small',t.where+' · last try failed: '+t.last_error,'al-bad'):el('small',t.where+' · '+(t.last_ok?'last sent '+when(t.last_ok):'nothing sent yet')+looked);
  const ticks=el('div',null,'al-events');
  for(const ev of state.events){
   const box=el('input');box.type='checkbox';box.checked=ev.always||t.events.includes(ev.id);box.disabled=!!ev.always;   // always: admin changes and break-glass (hub 1.45.0) reach every destination
@@ -87,7 +122,10 @@ function row(t){
   box.dataset.event=ev.id;
   const lab=el('label');lab.append(box,ev.label);if(ev.security)lab.append(' ',el('span','Security','pill pill-neutral'));ticks.append(lab);
  }
- info.append(title,last,ticks);
+ info.append(title,last);
+ if(state.presets&&state.presets.length)info.append(presetPick(t));
+ info.append(ticks);
+ if(t.kind==='push'||t.kind==='desktop')info.append(quietPick(t));
  const test=el('button','Test','ghost sm');test.type='button';test.setAttribute('aria-label','Send a test alert to '+t.name);
  test.onclick=run(async()=>{const [text,bad]=tested((await api('notify_test',{id:t.id})).results);note(text,bad);await load()},'targets');
  const pause=el('button',t.enabled?'Pause':'Turn on','ghost sm');pause.type='button';
@@ -95,8 +133,9 @@ function row(t){
  const rm=el('button','Remove','danger-ghost sm');rm.type='button';rm.setAttribute('aria-label','Remove '+t.name);
  rm.onclick=run(async()=>{
   if(!confirm('Stop sending alerts to "'+t.name+'"?'))return;
-  if(t.kind==='push'&&t.fingerprint===mine){const sub=await currentSubscription();if(sub)await sub.unsubscribe()}
-  await api('notify_target_remove',{id:t.id});note(t.name+' removed.');await load();
+  if(t.kind==='push'&&isHere(t)){const sub=await currentSubscription();if(sub)await sub.unsubscribe()}
+  await api('notify_target_remove',{id:t.id});
+  if(t.kind==='desktop'&&isHere(t)&&typeof desk.unpair==='function')desk.unpair();note(t.name+' removed.');await load();
  },'targets');
  acts.append(test,pause,rm);r.append(info,acts);return r;
 }
@@ -108,13 +147,15 @@ function show(s){
  $('state-help').textContent=!s.enabled?'Nothing is sent while alerts are off. You can still add places below and send them a test.':n?n+' place'+(n===1?' gets':'s get')+' alerts.':'Add a place below: this device or a chat channel.';
  if(document.activeElement!==$('contact'))$('contact').value=s.contact;
  // This device
- const here=s.targets.find(t=>t.kind==='push'&&t.fingerprint===mine);
+ const here=s.targets.find(isHere);
  $('dev-ios').hidden=!(ios&&!installed);
  $('dev-stop').hidden=!here;
- $('dev-add').textContent=here?'Update this device':'Get alerts on this device';
- $('dev-add').disabled=!pushable;
+ $('dev-add').textContent=desk?(here?'Set up this app again':'Get alerts in this app'):here?'Update this device':'Get alerts on this device';
+ $('dev-add').disabled=!(pushable||desk);
  $('dev-name').placeholder=deviceName();
- $('dev-state').textContent=!pushable?'This browser cannot get push alerts.':window.Notification.permission==='denied'?'Notifications are blocked for this site in this browser\'s settings. Allow them there, then try again.':here?'This device gets alerts as "'+here.name+'".':'This device does not get alerts yet.';
+ $('dev-h').textContent=desk?'Alerts in this desktop app':'Alerts on this phone or computer';
+ $('install').hidden=!!desk;
+ $('dev-state').textContent=desk?(here?'This app gets alerts as "'+here.name+'". It shows them while it runs, also from the tray.':'This app does not get alerts yet.'):!pushable?'This browser cannot get push alerts.':window.Notification.permission==='denied'?'Notifications are blocked for this site in this browser\'s settings. Allow them there, then try again.':here?'This device gets alerts as "'+here.name+'".':'This device does not get alerts yet.';
  // People's own alerts (a multi-user hub)
  $('people').hidden=s.mode!=='multi';
  if(document.activeElement!==$('people-mode'))$('people-mode').value=s.people||'push';
@@ -128,6 +169,7 @@ function show(s){
 async function load(){
  const sub=await currentSubscription().catch(()=>null);
  mine=sub?await fingerprint(sub.endpoint):'';
+ deskMine=desk?await fingerprint(desk.install):'';
  show(await api('notify_settings'));
 }
 
@@ -137,6 +179,12 @@ $('turn-off').onclick=run(async()=>{show(await api('notify_configure',{enabled:f
 $('test-all').onclick=run(async()=>{const [text,bad]=tested((await api('notify_test',{})).results);note(text,bad);await load()},'switch');
 $('contact-form').onsubmit=run(async()=>{show(await api('notify_configure',{contact:$('contact').value.trim()}));note('Contact address saved.')},'switch');
 $('dev-form').onsubmit=run(async()=>{
+ if(desk){   // 1.111.0: the desktop app gets a token of its own, handed to it here and never shown
+  const t=await api('notify_desktop_add',{install:desk.install,name:$('dev-name').value.trim()||deviceName()});
+  desk.pair(t.token);$('dev-name').value='';await load();
+  note(state.enabled?'This app gets alerts now. Send it a test below.':'This app is added. Turn alerts on at the top to start getting them.');
+  return;
+ }
  if(!pushable)throw Error('This browser cannot get push alerts.');
  if(ios&&!installed)throw Error('Install the app first: tap Share, then Add to Home Screen, and open it from your home screen.');
  if(await Notification.requestPermission()!=='granted')throw Error('Notifications were not allowed. Allow them for this site in the browser\'s settings, then try again.');
@@ -150,10 +198,11 @@ $('dev-form').onsubmit=run(async()=>{
  note(state.enabled?'This device gets alerts now. Send it a test below.':'This device is added. Turn alerts on at the top to start getting them.');
 },'device');
 $('dev-stop').onclick=run(async()=>{
- const here=state.targets.find(t=>t.kind==='push'&&t.fingerprint===mine),sub=await currentSubscription();
+ const here=state.targets.find(isHere),sub=desk?null:await currentSubscription();
  if(sub)await sub.unsubscribe();
  if(here)await api('notify_target_remove',{id:here.id});
- await load();note('This device no longer gets alerts.');
+ if(desk&&typeof desk.unpair==='function')desk.unpair();
+ await load();note(desk?'This app no longer gets alerts.':'This device no longer gets alerts.');
 },'device');
 $('people-form').onsubmit=run(async()=>{const v=$('people-mode').value;show(await api('notify_configure',{people:v}));note(v==='off'?'People get no alerts of their own.':v==='push'?'People may get alerts on their phones and computers.':'People may get alerts on their phones, computers and their own chat channels.')},'people');
 $('hook-form').onsubmit=run(async()=>{

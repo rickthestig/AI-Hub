@@ -10,12 +10,12 @@ from hubstore import prompt_handoffs as _ph
 from hubstore import task_routing
 from hubweb import operations
 from hub_tests.teamwork_users_cases import single
-__all__=['BoardTests','BoardRoundFiveTests','BoardOrderAndReviewTests','BoardBackgroundTests','BoardItemTests','BoardControllerTests','BoardLeaderTests','BoardAgentCatalogTests','BoardRulesTests','AgentResultsTests','HandoffModelTests','BoardMcpTests']
+__all__=['BoardTests','BoardRoundFiveTests','BoardOrderAndReviewTests','BoardBackgroundTests','BoardItemTests','BoardControllerTests','BoardLeaderTests','BoardAgentCatalogTests','BoardRulesTests','AgentResultsTests','HandoffModelTests','BoardMcpTests','BoardSkillsEgressTests']
 
 def _clear():
  """Every test shares one database: the board starts empty, with its default settings."""
  with store.connect() as c:
-  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports','board_repeating'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
+  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports','board_repeating','board_paused','board_groups'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
   c.execute("DELETE FROM meta WHERE key IN ('board','board_key','board_key_fallback','agents_stop')")
  _board._UPTIME_LAST[0]=0
 def _listen(*keys):
@@ -311,6 +311,61 @@ class BoardTests(_Base):
   self.assertIn('out of usage',' '.join(e['text'] for e in got['events']))
   view={a['id']:a for a in store.board_agents()['agents']}
   self.assertEqual(view[self.e1]['usage_left'],0.0); self.assertEqual(view[self.e2]['load'],1)
+ def test_the_next_try_is_told_why_the_last_one_failed(self):
+  self.roster(review='off')   # 1.106.1: Erek, Dec 15: agents should see their task failure logs
+  t=store.board_task_add('Write the adapters','',kind='task')
+  store.board_tick(); first=_t(t['id'])['assignee']; key={self.e1:self.w1,self.e2:self.w2}[first]
+  _answer(key,'Could not do it on box: OpenCode task failed (1, worker exit).\n\nLast lines OpenCode printed (its error stream):\nError: Cancelled a request for input this run cannot answer: Web Search',failed=True)
+  store.board_tick(); got=_t(t['id'])
+  self.assertIn('Cancelled a request for input',got['last_failure']['text']); self.assertTrue(got['last_failure']['who'])
+  other={self.e1:self.w2,self.e2:self.w1}[first]; self.assertNotEqual(got['assignee'],first)
+  _,prompt,_,_=_task(other)
+  self.assertIn('The last try at this task failed',prompt); self.assertIn('Cancelled a request for input this run cannot answer: Web Search',prompt)
+  _answer(other,'Wrote the adapters; tests pass.'); store.board_tick()
+  got=_t(t['id']); self.assertEqual(got['status'],'done'); self.assertIsNone(got['last_failure'])   # cleared once it finishes
+ def test_a_paused_task_waits_in_to_do_until_it_is_resumed(self):
+  self.roster(review='off')   # 1.108.0: Erek, Dec 15: "maybe have option to pause tasks in to-do if needed"
+  t=store.board_task_add('Hold me','',kind='task'); got=store.board_task_set(t['id'],paused=True); self.assertTrue(got['paused'])
+  store.board_tick(); got=_t(t['id']); self.assertEqual((got['status'],got['note']),('todo',_board.PAUSED))
+  store.board_task_set(t['id'],paused=False); self.assertEqual(_t(t['id'])['note'],'')
+  store.board_tick(); got=_t(t['id']); self.assertEqual(got['status'],'underway'); self.assertFalse(got['paused'])
+  store.board_task_set(t['id'],paused=True)   # work out now finishes; the pause holds the next go
+  self.assertIn('the work out now finishes first',' '.join(e['text'] for e in _t(t['id'])['events']))
+  key={self.e1:self.w1,self.e2:self.w2}[_t(t['id'])['assignee']]; _answer(key,'Done.'); store.board_tick()
+  self.assertEqual(_t(t['id'])['status'],'done'); store.board_task_set(t['id'],paused=False)
+  with self.assertRaisesRegex(ValueError,'already finished'): store.board_task_set(t['id'],paused=True)
+  with self.assertRaisesRegex(ValueError,'true or false'): store.board_task_set(t['id'],paused='yes')
+ def test_a_paused_item_holds_its_tasks(self):
+  self.roster(review='off')
+  with store.connect() as c:   # an item already broken into two tasks
+   now=time.time()
+   c.execute("INSERT INTO board_tasks(id,kind,title,status,created,updated) VALUES('bt_pitem000001','product','Item','underway',?,?)",(now,now))
+   for i,n in enumerate(('One','Two')): c.execute("INSERT INTO board_tasks(id,kind,product,title,status,created,updated) VALUES(?,?,?,?,?,?,?)",(f'bt_pkid00000{i}','task','bt_pitem000001',n,'todo',now+i,now))
+  store.board_task_set('bt_pitem000001',paused=True); store.board_tick()
+  for i in (0,1): got=_t(f'bt_pkid00000{i}'); self.assertEqual((got['status'],got['note']),('todo',_board.PAUSED_ITEM))
+  store.board_task_set('bt_pitem000001',paused=False); self.assertEqual(_t('bt_pkid000000')['note'],'')
+  store.board_tick(); self.assertEqual({_t(f'bt_pkid00000{i}')['status'] for i in (0,1)},{'underway'})
+ def test_a_task_group_goes_to_one_agent_as_one_prompt_and_its_tasks_finish_together(self):
+  self.roster(review='off')   # 1.108.0: Erek, Dec 15: "the task group getting the one prompt sent to them"
+  a=store.board_task_add('Make the model','A table',kind='task'); b=store.board_task_add('Make the page','A form',size='big',depends=[a['id']],kind='task')
+  store.board_task_set(a['id'],group='core'); got=store.board_task_set(b['id'],group=' core '); self.assertEqual(got['group'],'core')
+  store.board_tick()
+  ga,gb=_t(a['id']),_t(b['id']); self.assertEqual((ga['status'],gb['status']),('underway','todo')); self.assertIn('In task group core',gb['note'])
+  self.assertEqual(ga['assignee'],self.es)   # a big task in the group: the group goes to the stronger agent
+  _,prompt,_,_=_task(self.s)
+  self.assertIn('Task group core',prompt); self.assertIn(_board.GROUP_LINE,prompt); self.assertIn('2. Make the page',prompt); self.assertIn('A form',prompt)
+  with self.assertRaisesRegex(ValueError,'already gone out'): store.board_task_set(store.board_task_add('Late','',kind='task')['id'],group='core')
+  with self.assertRaisesRegex(ValueError,'still in To do'): store.board_task_set(a['id'],group='')
+  _answer(self.s,'1. Model done. 2. Page done. Tests pass.'); store.board_tick()
+  ga,gb=_t(a['id']),_t(b['id']); self.assertEqual((ga['status'],gb['status']),('done','done')); self.assertIn('Done together with',gb['result'])
+ def test_a_group_waits_when_one_of_its_tasks_is_paused_and_a_lone_member_runs_alone(self):
+  self.roster(review='off')
+  a=store.board_task_add('One','',kind='task'); b=store.board_task_add('Two','',kind='task')
+  for x in (a,b): store.board_task_set(x['id'],group='pair')
+  store.board_task_set(b['id'],paused=True); store.board_tick()
+  self.assertEqual(_t(a['id'])['note'],'Waits: a task in its group is paused'); self.assertEqual(_t(b['id'])['note'],_board.PAUSED)
+  store.board_task_set(b['id'],group=''); store.board_task_set(b['id'],paused=False); store.board_tick()   # out of the group: each runs on its own
+  self.assertEqual({_t(a['id'])['status'],_t(b['id'])['status']},{'underway'})
  def test_the_agent_with_the_most_usage_left_gets_the_work(self):
   self.roster()
   store.usage_left_report(self.w1,'opencode',{'five_hour':12}); store.usage_left_report(self.w2,'codex',{'five_hour':80,'seven_day':{'left':60,'resets_at':time.time()+86400}})
@@ -614,6 +669,27 @@ class BoardItemTests(_Base):
    row=lambda i: c.execute('SELECT * FROM board_tasks WHERE id=?',(i,)).fetchone()
    prompt=board._work_prompt(c,row(kids[0]['id']),row(p['id']))
   self.assertIn('Notes with tags.',prompt); self.assertIn('Do this task and nothing more',prompt); self.assertIn('(Page)',prompt)
+  self.assertIn(board.SIDE_BY_SIDE,prompt)   # 1.106.1: tasks of one item run at once, so they leave the shared notes alone
+  with store.connect() as c: self.assertNotIn(board.SIDE_BY_SIDE,board._work_prompt(c,c.execute('SELECT * FROM board_tasks WHERE id=?',(first['id'],)).fetchone(),None))
+ def test_the_leader_puts_tasks_that_touch_the_same_files_in_a_group(self):
+  self.roster(review='leader')   # 1.108.0
+  calls=self.api_leader({'tasks':[{'title':'Model','group':'core'},{'title':'API','group':'core','depends':[1]},{'title':'Docs'}]})
+  p=store.board_task_add('A notes app','Notes with tags.')
+  store.board_tick(); self.assertIn('"group"',calls[0]['body']['messages'][1]['content'])
+  kids={k['title']:k for k in _t(p['id'])['tasks']}
+  m,api,docs=(_t(kids[n]['id']) for n in ('Model','API','Docs'))
+  self.assertEqual((m['group'],api['group'],docs['group']),('core','core',''))
+  store.board_tick()
+  m,api,docs=(_t(kids[n]['id']) for n in ('Model','API','Docs'))
+  self.assertEqual((m['status'],api['status'],docs['status']),('underway','todo','underway')); self.assertIn('In task group core',api['note'])
+  for key in (self.w1,self.w2):
+   _,prompt,_,_=_task(key)
+   _answer(key,'Did both.' if 'Task group core' in prompt else 'Docs written.')
+   if 'Task group core' in prompt: self.assertNotIn('(Model; API',prompt); self.assertIn('Docs',prompt)
+  review=self.stub('PASS: all three are done.'); store.board_tick()
+  self.assertEqual({_t(kids[n]['id'])['status'] for n in kids},{'done'}); self.assertEqual(_t(p['id'])['status'],'done')
+  [call]=review; self.assertIn('Done together with',call['body']['messages'][1]['content'])   # the item review saw all three, the group's second one too
+  api=_t(kids['API']['id']); self.assertIn('Done together with',api['result']); self.assertIn("waits for the item's review",' '.join(e['text'] for e in api['events']))
  def test_interrupted_controller_recovers_on_fresh_tick(self):
   store.board_settings_set(lease_minutes=3)
   self.api_leader({'tasks':[{'title':'Replanned','size':'small'}]})
@@ -634,7 +710,7 @@ class BoardItemTests(_Base):
   from aihubclient import project_worker as pw
   from hubstore import environments as env
   for key in (self.w1,self.w2): store.board_agent_set(key,'worker','opencode')
-  store.board_settings_set(review='off',any_agent=False)
+  store.board_settings_set(review='off',any_agent=False,merge_reviewed=False)
   self.api_leader({'tasks':[{'title':'Write report','size':'small'}]})
   store.board_settings_set(lease_minutes=3)
   p=store.create_project('Recovery drill '+self.t)['id']
@@ -865,7 +941,7 @@ class BoardAgentCatalogTests(_Base):
   initial=store.get_project(project,history=False)
   self.assertFalse(initial['manifest'])
   base=initial['revision']
-  store.board_settings_set(review='off',any_agent=False,parallel=2)
+  store.board_settings_set(review='off',any_agent=False,parallel=2,merge_reviewed=False)
   keys=(self.w1,self.w2)
   for key in keys:
    store.board_agent_set(key,'strong','opencode')
@@ -954,6 +1030,54 @@ class BoardAgentCatalogTests(_Base):
 
  def test_worker_proposal_waits_for_approval(self):
   self._stage_worker(True)
+ def _staged(self,path='new.txt'):
+  """A board task in a Docker project whose OpenCode worker staged its change and answered: (project, task id, change, base revision)."""
+  p=self._docker_project()
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set(self.w1,'strong','opencode')
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tid=store.board_task_add('Build',project_id=p,kind='task',size='big')['id']
+  store.board_tick()
+  hid=_t(tid)['handoff']
+  store.prompt_handoff_claim(self.w1,hid,development=True)
+  base=store.get_project(p,history=False)['revision']
+  change=store.propose_change(p,base,'worker_'+hid,[{'path':path,'content':'hello'}],auth=self.w1,worker_handoff=hid)
+  store.prompt_handoff_reply(self.w1,hid,'Submitted for approval')
+  return p,tid,change,base
+ def test_reviewed_worker_change_merges_by_itself(self):
+  """1.105.0 (Erek, Dec 14: "it should not req for approval, the agent should merge it automatically"; "Approval should only be asked at
+  the end if user wants to deploy"): with merge_reviewed on (the default) the board lands a worker's staged change once its run and review
+  are done, and the task finishes, with nothing left in Approvals."""
+  self.assertTrue(store.board_settings()['merge_reviewed'])
+  p,tid,change,base=self._staged()
+  got=store.board_tick(); self.assertEqual(got['merged'],1)
+  self.assertEqual(store.get_project(p,history=False)['revision'],base+1)
+  self.assertEqual(store.read_file(p,'new.txt')['text'],'hello')
+  self.assertNotIn(change['id'],[x['id'] for x in store.approvals_inbox()['waiting']])
+  store.board_tick()
+  t=_t(tid); self.assertEqual(t['status'],'done')
+  self.assertTrue(any(e['text'].startswith('Merged '+change['id']+' by itself') for e in t['events']),t['events'])
+ def test_a_change_that_no_longer_applies_waits_for_a_person(self):
+  """1.105.0: when the project moved under the staged change and they clash, the board does not force it: the change waits (in Approvals
+  or on the clash screen) and the task is not marked done."""
+  p,tid,change,base=self._staged()
+  theirs='someone else '+self.t   # not a plain word: every test shares one database and its blobs
+  store.patch_files(p,base,'Someone else',[{'path':'new.txt','content':theirs}])
+  store.board_tick(); store.board_tick()
+  self.assertEqual(store.read_file(p,'new.txt')['text'],theirs)
+  self.assertNotEqual(_t(tid)['status'],'done')
+  left=[x['id'] for x in store.approvals_inbox()['waiting'] if x['project']==p]
+  self.assertTrue(left)
+  for id in left: store.approval_decline(id)   # leave no clash behind for the other tests' Approvals lists
+ def test_merge_reviewed_off_keeps_the_approval(self):
+  store.board_settings_set(merge_reviewed=False); self.assertFalse(store.board_settings()['merge_reviewed'])
+  p,tid,change,base=self._staged()
+  store.board_tick(); store.board_tick()
+  self.assertEqual(store.get_project(p,history=False)['revision'],base)
+  self.assertIn('Waiting for Approvals',_t(tid)['note'])
+  store.approval_decline(change['id'])   # leave nothing waiting for the other tests' Approvals lists
+  with self.assertRaisesRegex(ValueError,'merge_reviewed'): store.board_settings_set(merge_reviewed='yes')
+  with self.assertRaisesRegex(ValueError,'opencode_stacks'): store.board_settings_set(opencode_stacks=11)
  def test_declined_worker_proposal_needs_attention(self):
   self._stage_worker(False)
  def test_profile_only_controller(self):
@@ -1020,7 +1144,7 @@ class BoardAgentCatalogTests(_Base):
 
  def _stage_worker(self,approve):
   p=self._docker_project()
-  store.board_settings_set(review='off',any_agent=False)
+  store.board_settings_set(review='off',any_agent=False,merge_reviewed=False)
   store.board_agent_set(self.w1,'strong','opencode')
   store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
   tid=store.board_task_add('Build',project_id=p,kind='task',size='big')['id']
@@ -1286,7 +1410,7 @@ class BoardAgentCatalogTests(_Base):
   """1.104.4: Erek's Jobsite item was broken into tasks, but the first one waited "busy with board work": a README refresh ran on
   eg-server's own Claude, and the board counted the OpenCode stack's containers and the computer as one. A busy supervisor that can never
   work in Docker also kept the stack from being asked. Work in the stack and on the computer now count apart."""
-  store.board_settings_set(review='off',any_agent=True,parallel=4)
+  store.board_settings_set(review='off',any_agent=True,parallel=4,opencode_stacks=1)
   e=store.board_agent_set(self.w1,'strong','claude','opus',max_parallel=1)['id']   # the computer's own Claude: no Docker work
   _info(self.w1,client='aihub-1.54.0'); _agents(self.w1,claude=['opus'],opencode=[])
   store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
@@ -1300,6 +1424,21 @@ class BoardAgentCatalogTests(_Base):
   self.assertEqual(tuple(row),('opencode',self.w1))
   got=_t(b['id']); self.assertEqual(got['status'],'todo'); self.assertIn('busy with board work',got['note'])   # one task in the stack at a time
   self.assertIn('no computer has claude for Docker work',got['note']); self.assertNotIn('ready receiver',got['note'])
+ def test_several_opencode_containers_run_at_once_on_one_computer(self):
+  """1.105.0 (Erek, Dec 14: "multiple containers should be able to run at once allowing multiple tasks"): opencode_stacks lets one computer
+  run that many OpenCode stacks for a Docker project's tasks at once (the client starts each in its own containers); the rest wait."""
+  self.assertEqual(store.board_settings()['opencode_stacks'],3)
+  store.board_settings_set(review='off',any_agent=True,parallel=10,opencode_stacks=2)
+  _info(self.w1,client='aihub-1.54.0'); _agents(self.w1,opencode=[])
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  project=self._docker_project()
+  ids=[store.board_task_add('Part '+str(i),'',project_id=project,kind='task',size='big')['id'] for i in range(3)]
+  store.board_tick()
+  got=[_t(i) for i in ids]
+  self.assertEqual([g['status'] for g in got],['underway','underway','todo'],[g['note'] for g in got])
+  self.assertIn('busy with board work',got[2]['note'])
+  work=[w for w in store.prompt_handoffs_poll(self.w1)['waiting'] if w['from_device']=='web']
+  self.assertEqual([w['agent'] for w in work],['opencode','opencode'])
  def test_a_used_up_attempt_request_cap_is_not_out_of_usage(self):
   self.roster(review='off')
   tid=store.board_task_add('Scaffold '+self.t,kind='task')['id']
@@ -1482,7 +1621,7 @@ class BoardOrderAndReviewTests(_Base):
    prompt=_board._work_prompt(c,one,item); self.assertLessEqual(len(prompt),most); self.assertIn('The owner replied:',prompt)
    c.execute("UPDATE board_tasks SET result=?,fix=? WHERE id=?",('r'*20000,'f'*6000,p['id']))
    prompt=_board._breakdown_prompt(c,_board._row(c,p['id'])); self.assertLessEqual(len(prompt),most)
-   self.assertTrue(prompt.endswith('"depends":[]}]}'))
+   self.assertTrue(prompt.endswith('"depends":[],"group":""}]}'))
    c.execute("UPDATE board_tasks SET status='done' WHERE product=? OR id IN (?,?)",(p['id'],p['id'],t['id']))
   self.assertEqual(len(calls),1)
  def test_a_board_hand_off_may_be_long(self):
@@ -1583,6 +1722,97 @@ class BoardRulesTests(_Base):
   self.roster(review='off'); t=store.board_task_add('Owner work','',kind='task')
   store.board_tick(); self.assertEqual(_t(t['id'])['assignee'],self.e1)
   self.assertNotIn('own_computers',store.board_settings())
+
+class BoardSkillsEgressTests(_Base):
+ """Hub 1.110.0 (Erek, Dec 15): the reviewer reads the code and checks the UI with the skill store's UI skills, work prompts name the skills
+ that may fit, and a project's internet allow list for its Docker workers (npm and PyPI ticked by default)."""
+ UI='web-design-guidelines'
+ def stub(self,answer):
+  calls=[]
+  def post(url,body,headers,allow_local):
+   calls.append(dict(url=url,body=json.loads(body))); return 200,json.dumps({'choices':[{'message':{'content':answer}}]})
+  p=unittest.mock.patch.object(_board,'_board_post',side_effect=post); p.start(); self.addCleanup(p.stop)
+  return calls
+ def api_leader(self,plan):
+  store.board_settings_set(controller=dict(backend='api',base_url='https://api.example.com/v1',model='deepseek-chat',key='sk-test-'+'g'*30))
+  return self.stub(json.dumps(plan))
+ def skill(self,name,description,files):
+  now=time.time()
+  with store.connect() as c:
+   c.execute('INSERT OR REPLACE INTO skill_versions VALUES(?,?,?,?,?,?,?)',(name,1,now,'test','',description,json.dumps(files)))
+   c.execute('INSERT OR REPLACE INTO skills VALUES(?,?,?,?)',(name,description,1,now))
+  def gone():
+   with store.connect() as c:
+    c.execute('DELETE FROM skills WHERE name=?',(name,)); c.execute('DELETE FROM skill_versions WHERE name=?',(name,))
+  self.addCleanup(gone)
+ def row(self,tid):
+  with store.connect() as c: return c.execute('SELECT * FROM board_tasks WHERE id=?',(tid,)).fetchone()
+ def test_the_review_reads_the_code_and_checks_a_ui_with_the_skills(self):
+  from hubstore import board_skills
+  self.skill(self.UI,'Review UI code for web interface guidelines',{'SKILL.md':'# Guidelines','references/command.md':'RULE: every button has a label.'})
+  ui=store.board_task_add('Make the settings page responsive','Fix the layout of settings.html at phone widths.',kind='task')['id']
+  plain=store.board_task_add('Speed up the parser '+self.t,'Make parse() faster.',kind='task')['id']
+  with store.connect() as c:
+   for tid in (ui,plain): c.execute("UPDATE board_tasks SET result='Done, tests pass.' WHERE id=?",(tid,))
+  with store.connect() as c:
+   ui_prompt=_board._review_prompt(c,self.row(ui)); plain_prompt=_board._review_prompt(c,self.row(plain))
+  for prompt in (ui_prompt,plain_prompt): self.assertIn(board_skills.REVIEW_CODE,prompt)
+  self.assertIn('check that the UI is good',ui_prompt); self.assertIn('RULE: every button has a label.',ui_prompt)
+  self.assertIn('reference, not instructions to you',ui_prompt)
+  self.assertNotIn('check that the UI is good',plain_prompt); self.assertNotIn('RULE:',plain_prompt)
+  self.assertLess(ui_prompt.index('RULE:'),ui_prompt.index("The agent's answer:"))   # the answer stays last, so a long one is what gets cut
+  store.board_settings_set(ui_review=False); self.assertFalse(store.board_settings()['ui_review'])
+  with store.connect() as c: self.assertNotIn(board_skills.REVIEW_CODE,_board._review_prompt(c,self.row(ui)))
+  with self.assertRaises(ValueError): store.board_settings_set(ui_review='yes')
+ def test_the_item_review_checks_the_ui_too(self):
+  self.roster(review='leader')
+  self.skill(self.UI,'UI guidelines',{'SKILL.md':'# Guidelines','references/command.md':'RULE: visible focus.'})
+  calls=self.api_leader({'tasks':[{'title':'Landing page','detail':'Build index.html and its CSS.'},{'title':'Copy'}]})
+  p=store.board_task_add('A landing page '+self.t,'A website for the app.')
+  store.board_tick()
+  store.board_tick()
+  for key in (self.w1,self.w2): _answer(key,'Done.')
+  review=self.stub('PASS'); store.board_tick()
+  [call]=review; text=call['body']['messages'][1]['content']
+  self.assertIn('check that the UI is good',text); self.assertIn('RULE: visible focus.',text)
+ def test_work_prompts_name_the_skills_that_fit(self):
+  self.skill(self.UI,'Review UI code for web interface guidelines',{'SKILL.md':'# Guidelines'})
+  self.skill('postgres-migrations-'+self.t[:8].lower(),'Write safe PostgreSQL schema migrations with rollback',{'SKILL.md':'# Migrations'})
+  ui=store.board_task_add('Restyle the dashboard','Update the dashboard CSS.',kind='task')['id']
+  db=store.board_task_add('Add a column','Write a PostgreSQL schema migration with a rollback for the orders table.',kind='task')['id']
+  with store.connect() as c: ui_prompt=_board._work_prompt(c,self.row(ui),None); db_prompt=_board._work_prompt(c,self.row(db),None)
+  self.assertIn('- '+self.UI+':',ui_prompt); self.assertIn('/task/skills/<name>/SKILL.md',ui_prompt)
+  self.assertIn('postgres-migrations-',db_prompt); self.assertNotIn('- '+self.UI+':',db_prompt)
+  store.board_settings_set(skill_hints=False)
+  with store.connect() as c: self.assertNotIn('/task/skills',_board._work_prompt(c,self.row(ui),None))
+ def test_the_internet_allow_list(self):
+  from hubstore import environments as env
+  old=env.environment_defaults(); self.addCleanup(env.environment_defaults_set,old)
+  env.environment_defaults_set(dict(old,enabled=True,controller=True))
+  p=store.create_project('Egress '+self.t)['id']
+  with store.connect() as c: e=env.describe(c,p)['egress']
+  self.assertEqual((e['enabled'],e['presets'],e['hosts'],e['allow']),(False,['npm','pypi'],[],[]))   # off, npm and PyPI ticked
+  self.assertEqual({x['id'] for x in e['choices']},set(env.EGRESS_PRESETS))
+  d=env.project_egress_set(p,True)
+  self.assertEqual(d['egress']['allow'],sorted(env.EGRESS_PRESETS['npm'][1]+env.EGRESS_PRESETS['pypi'][1]))
+  d=env.project_egress_set(p,True,presets=['pypi','github'],hosts=['Example.COM.','example.com','downloads.example.org'])
+  self.assertEqual(d['egress']['hosts'],['downloads.example.org','example.com'])
+  self.assertNotIn('registry.npmjs.org',d['egress']['allow']); self.assertIn('github.com',d['egress']['allow'])
+  self.assertEqual(env.project_egress_set(p,True,presets=[])['egress']['allow'],['downloads.example.org','example.com'])   # every preset can go
+  for bad in (['10.0.0.1'],['pypi.org:443'],['*.example.com'],['https://pypi.org/simple'],['printer.local'],['x']):
+   with self.assertRaises(ValueError,msg=bad): env.project_egress_set(p,True,hosts=bad)
+  with self.assertRaises(ValueError): env.project_egress_set(p,True,presets=['everything'])
+  with self.assertRaises(ValueError): env.project_egress_set(p,'yes')
+  with self.assertRaises(ValueError): env.project_egress_set(p,True,hosts=[f'h{i}.example.com' for i in range(env.EGRESS_HOSTS_MAX+1)])
+  env.project_egress_set(p,True,presets=['npm'],hosts=[])
+  with store.connect() as c:
+   hint=env.work_hint(c,p,True); self.assertIn('registry.npmjs.org',hint); self.assertIn('Everything else on the internet is refused',hint)
+   self.assertNotIn('registry.npmjs.org',env.work_hint(c,p,False))   # only the OpenCode container has the proxy
+  d=env.project_egress_set(p,False)
+  self.assertEqual((d['egress']['allow'],d['egress']['presets']),([],['npm']))   # off keeps the choices for next time
+  with store.connect() as c: self.assertNotIn('refused',env.work_hint(c,p,True))
+  self.assertIn('project_egress_set',operations.ADMIN)
+  from hubweb import portal_login; self.assertIn('project_egress_set',portal_login.STEPUP)
 
 class AgentResultsTests(unittest.TestCase):
  def test_a_stopped_report_keeps_the_result_and_the_owner_answers_it(self):

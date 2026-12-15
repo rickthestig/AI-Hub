@@ -1,10 +1,19 @@
-"""Private proxy for one task. Only the selected provider key enters this container."""
+"""Private proxy for one task. Only the selected provider key enters this container.
+
+Hub 1.110.0: when the project allows internet sites for its Docker workers, the receiver passes them in EGRESS_HOSTS and this container also
+runs an allow-list proxy on port 3128 (the only way out of the task network): HTTPS tunnels (CONNECT) to exactly those host names on port
+443, never to a private, loopback or link-local address, and nothing else. It logs one fixed line per attempt with the host name only."""
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
+import selectors
+import socket
+import threading
 from threading import BoundedSemaphore, Timer
 from urllib.parse import urlsplit
 
@@ -117,6 +126,125 @@ class Gateway(BaseHTTPRequestHandler):
             SLOTS.release()
 
 
+EGRESS_PORT = 3128
+EGRESS_SLOTS = BoundedSemaphore(32)
+HOST = re.compile(r'(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
+
+
+def egress_hosts(value):
+    """The allow list from EGRESS_HOSTS: comma-separated host names. ValueError for anything that is not a plain host name."""
+    hosts = set()
+    for item in (value or '').split(','):
+        item = item.strip().lower()
+        if not item:
+            continue
+        if not HOST.fullmatch(item):
+            raise ValueError('EGRESS_HOSTS holds host names only')
+        hosts.add(item)
+    return frozenset(hosts)
+
+
+def egress_target(target, allowed):
+    """The host of a CONNECT target "host:443" when it is on the allow list, else None."""
+    host, sep, port = (target or '').rpartition(':')
+    host = host.lower().rstrip('.')
+    if sep != ':' or port != '443' or host not in allowed:
+        return None
+    return host
+
+
+def public_address(host, resolve=socket.getaddrinfo):
+    """The first address of host when every address it resolves to is a public one, else None (no tunnel into a private network)."""
+    try:
+        found = [info[4][0] for info in resolve(host, 443, type=socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return None
+    try:
+        addresses = [ipaddress.ip_address(a.split('%')[0]) for a in found]
+    except ValueError:
+        return None
+    if not addresses or not all(a.is_global and not a.is_multicast for a in addresses):
+        return None
+    return str(addresses[0])
+
+
+def pipe(a, b, idle=300):
+    """Copy bytes both ways until either side closes or nothing moves for idle seconds."""
+    with selectors.DefaultSelector() as sel:
+        sel.register(a, selectors.EVENT_READ, b)
+        sel.register(b, selectors.EVENT_READ, a)
+        while True:
+            events = sel.select(idle)
+            if not events:
+                return
+            for key, _ in events:
+                data = key.fileobj.recv(65536)
+                if not data:
+                    return
+                key.data.sendall(data)
+
+
+def _say(word, host):
+    print('HUB_EGRESS', word, host if HOST.fullmatch(host or '') else 'invalid', flush=True)
+
+
+class Egress(BaseHTTPRequestHandler):
+    timeout = 30
+
+    def log_message(self, *args):
+        pass
+
+    def _plain(self):
+        _say('refused', urlsplit(self.path).hostname or '')
+        self.send_error(403, 'Only HTTPS to the sites on this project\'s allow list')
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _plain
+
+    def do_CONNECT(self):
+        host = egress_target(self.path, self.server.allowed)
+        if not host:
+            _say('refused', self.path.rpartition(':')[0].lower())
+            return self.send_error(403, 'Not on this project\'s allow list')
+        address = public_address(host)
+        if not address:
+            _say('private', host)
+            return self.send_error(403, 'That site does not resolve to a public address')
+        if not EGRESS_SLOTS.acquire(blocking=False):
+            return self.send_error(429)
+        upstream = None
+        try:
+            upstream = socket.create_connection((address, 443), timeout=20)
+            _say('allowed', host)
+            self.send_response(200, 'Connection established')
+            self.end_headers()
+            self.wfile.flush()
+            self.connection.settimeout(60)
+            upstream.settimeout(60)
+            pipe(self.connection, upstream)
+        except OSError:
+            if upstream is None:
+                _say('unreachable', host)
+                self.send_error(502)
+        finally:
+            if upstream:
+                upstream.close()
+            EGRESS_SLOTS.release()
+            self.close_connection = True
+
+
+def start_egress(value):
+    """Start the allow-list proxy when EGRESS_HOSTS names any site; returns the server or None."""
+    allowed = egress_hosts(value)
+    if not allowed:
+        return None
+    server = ThreadingHTTPServer(("0.0.0.0", EGRESS_PORT), Egress)
+    server.daemon_threads = True
+    server.allowed = allowed
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print('HUB_EGRESS ready', len(allowed), flush=True)
+    return server
+
+
 def configure(server, model, base, password, key, limit=64):
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("Invalid request budget")
@@ -137,6 +265,7 @@ if __name__ == "__main__":
     with ThreadingHTTPServer(("0.0.0.0", 8080), Gateway) as server:
         configure(server, model, base, Path("/run/secrets/session_password").read_text().strip(),
                   Path("/run/secrets/provider_key").read_text().strip(), int(os.environ.get("REQUEST_LIMIT", "64")))
+        start_egress(os.environ.get("EGRESS_HOSTS", ""))   # hub 1.110.0
         if base == 'embedded':
             start_bridge(server.key)
             server.key = 'local-only'

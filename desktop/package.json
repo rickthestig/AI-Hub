@@ -1,0 +1,13 @@
+{
+  "name": "aihub-desktop",
+  "private": true,
+  "version": "1.111.0",
+  "description": "The AI Hub desktop app for Windows, macOS and Linux (Tauri 2). See docs/desktop-apps.md.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

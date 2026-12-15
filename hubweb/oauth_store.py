@@ -109,6 +109,9 @@ def approve(rid,person=''):
  req=get_request(rid)
  if req and is_portal(req): raise OAuthError('invalid_request','This request is not a connector approval')
  if not req: raise OAuthError('invalid_request','This sign-in request expired; start again from Claude')
+ if person:
+  try: store.account_key_room_for(person)   # 1.107.0: the most keys a person may add themselves (hubstore/accounts.py)
+  except ValueError as e: raise OAuthError('access_denied',str(e))
  code=secrets.token_urlsafe(32)
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -141,6 +144,10 @@ def _tokens(c,token_id):
  access='aio_'+secrets.token_urlsafe(40); refresh='aor_'+secrets.token_urlsafe(40)
  c.execute('UPDATE tokens SET hash=?,expires=? WHERE id=?',(store._hash_token(access),time.time()+ACCESS_SECONDS,token_id))
  return dict(access_token=access,token_type='Bearer',expires_in=ACCESS_SECONDS,refresh_token=refresh,scope='hub'),refresh
+def _key_room_refused(c,user):
+ """Why a person may not add one more key of their own ('' when they may; hubstore/accounts.py)."""
+ try: store.account_key_room(c,user); return ''
+ except ValueError as e: return str(e)
 def exchange_code(client,code,redirect_uri,verifier,resource=''):
  digest=_h(str(code)); failure=None; body=None; token_id=None
  with store.connect() as c:
@@ -157,6 +164,8 @@ def exchange_code(client,code,redirect_uri,verifier,resource=''):
    failure=('invalid_target','Unknown resource')
   elif who and not c.execute('SELECT 1 FROM users WHERE id=? AND disabled IS NULL',(who[0],)).fetchone():
    failure=('invalid_grant','The person who approved this app is no longer on this hub')
+  elif who and _key_room_refused(c,who[0]):
+   failure=('invalid_grant',_key_room_refused(c,who[0]))
   else:
    token_id='oc_'+secrets.token_hex(8)
    c.execute('INSERT INTO tokens(id,label,hash,created,expires) VALUES(?,?,?,?,?)',(token_id,('Connector: '+client['name'])[:100],_h(secrets.token_urlsafe(8)),now,now+ACCESS_SECONDS))
@@ -193,6 +202,6 @@ def connectors_list():
  out=[]
  for r in rows:
   uris=json.loads(r['redirect_uris'] or '[]')
-  out.append(dict(id=r['token_id'],name=r['name'] or r['label'],approved=r['created'],last_seen=r['last_seen'],renews_until=r['refresh_expires'],read_only=bool(r['read_only']),can_publish=not r['no_publish'],restricted=bool(r['restricted']),host=urllib.parse.urlsplit(uris[0]).netloc if uris else '',person=r['person'] or '',**view.get(r['token_id'],{})))
+  out.append(dict(id=r['token_id'],name=r['label'] if r['label'] and not r['label'].startswith('Connector: ') else r['name'] or r['label'],approved=r['created'],last_seen=r['last_seen'],renews_until=r['refresh_expires'],read_only=bool(r['read_only']),can_publish=not r['no_publish'],restricted=bool(r['restricted']),host=urllib.parse.urlsplit(uris[0]).netloc if uris else '',person=r['person'] or '',**view.get(r['token_id'],{})))
  return out
 def is_connector(device_id): return isinstance(device_id,str) and device_id.startswith('oc_')

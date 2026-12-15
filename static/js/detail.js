@@ -192,10 +192,52 @@ function projectEnvironment(project){
   $('pane-settings').prepend(panel);
   paint(env);
 }
+function projectEgress(project){   // hub 1.110.0: the internet allow list for Docker workers (Erek, Dec 15)
+  $('project-egress')?.remove();
+  const egress=project.environment?.egress;
+  if(!egress||!portalMay('project_egress_set'))return;
+  const panel=el('article',undefined,'panel');panel.id='project-egress';
+  const title=el('h3','Internet for Docker workers');
+  const detail=el('p',undefined,'muted small-note');
+  const form=el('form');
+  const on=el('input');on.type='checkbox';on.id='project-egress-on';
+  const onLabel=el('label');onLabel.append(on,' Let OpenCode workers in Docker reach the sites below (HTTPS only; everything else stays blocked)');
+  const set=el('fieldset');set.append(el('legend','Package sites'));
+  const boxes={};
+  for(const ch of egress.choices||[]){
+    const box=el('input');box.type='checkbox';box.value=ch.id;boxes[ch.id]=box;
+    const label=el('label');label.title=ch.hosts.join(', ');label.append(box,' '+ch.label+' ',el('span',ch.hosts.join(', '),'muted small'));
+    set.append(label);
+  }
+  const hostsLabel=el('label','Other sites, one per line (a host name such as example.com)');
+  const hosts=el('textarea');hosts.rows=3;hosts.spellcheck=false;hosts.autocomplete='off';hostsLabel.append(hosts);
+  const save=el('button','Save internet access','primary');save.type='submit';
+  function paint(value){
+    on.checked=!!value.enabled;
+    for(const [k,box] of Object.entries(boxes))box.checked=value.presets.includes(k);
+    hosts.value=(value.hosts||[]).join('\n');
+    set.disabled=hosts.disabled=!on.checked;
+    detail.textContent=value.enabled?(value.allow.length?'Workers can reach '+value.allow.length+' site'+(value.allow.length===1?'':'s')+'. Each receiver needs the 1.110.0 OpenCode stack.':'On, but no site is on the list, so workers stay offline.'):
+      'Off: workers reach only the model gateway. Turning this on applies to tasks handed out from then on.';
+  }
+  on.onchange=()=>{set.disabled=hosts.disabled=!on.checked};
+  form.onsubmit=busyHandler(save,async()=>{
+    const value=await api('project_egress_set',{project_id:project.id,enabled:on.checked,presets:Object.keys(boxes).filter(k=>boxes[k].checked),
+      hosts:hosts.value.split(/[\s,]+/).map(h=>h.trim()).filter(Boolean)});
+    project.environment=value;paint(value.egress);
+    notice('Internet access saved for tasks handed out from now on.');
+  });
+  form.append(onLabel,set,hostsLabel,save);
+  panel.append(title,detail,form);
+  const env=$('project-environment');
+  if(env)env.after(panel);else $('pane-settings').prepend(panel);
+  paint(egress);
+}
 function renderDetail(){
   const id=current.id;
   projectOverviewTools(id,current.selected_revision);
   projectEnvironment(current);
+  projectEgress(current);
   $('project-name').textContent=current.name;$('project-description').textContent=current.description;$('project-id').textContent=current.id;
   $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
   $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);

@@ -275,8 +275,9 @@ function settingsBuild(){
     const go=el('a','Open the setup guide','button');go.href='static/setup-guide.html';go.id='settings-setup-guide-open';
     const grow=el('div',undefined,'actions start');grow.append(go);guide.append(grow);
   }
-  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser. Changing the portal look reloads the page for you and sets the look for everyone.');
+  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser, and to your other devices while your account syncs them (Your account, below). Changing the portal look reloads the page for you and sets the look for everyone.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
+  if(typeof accountBuild==='function')accountBuild();   // Your account: its keys, apps and synced look (static/js/account.js, hub 1.107.0)
   // Security: sign-in, the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
   const signin=settingsPanel('security','settings-signin','Sign-in','Manage how you sign in and approve new computers and apps.');
   const links=el('div',undefined,'actions start');
@@ -557,6 +558,7 @@ async function loadSettingsPanels(key){
   if(key==='general'){
     const box=$('settings-mirrors');
     box.replaceChildren(...['theme-toggle','palette-toggle','look-toggle','motion-toggle'].map(settingsMirror).filter(Boolean));
+    if(typeof accountLoad==='function')accountLoad().catch(()=>{});
     const [s,w]=await Promise.all([api('hub_identity').catch(()=>null),typeof portalWho==='function'?portalWho():null]),sum=$('settings-identity-summary');
     const canEdit=!!s&&!!$('identity-toggle')&&(typeof portalMay!=='function'||portalMay('hub_identity_set',w));
     $('settings-identity-change').disabled=!canEdit;
@@ -744,6 +746,7 @@ function buildSettingsSearch(){
         const labels=[...panel.querySelectorAll('label')].map(label=>label.firstChild?.nodeValue||'');
         const hints={
           'settings-appearance':'theme colours colors motion',
+          'settings-account':'account keys apps computers sync devices preferences rename',
           'settings-environments':'docker runtime containers development environments model escalation OpenCode limits',
           'settings-key-hygiene':'api keys expiry',
           'settings-signin':'password passkeys authenticator sso',

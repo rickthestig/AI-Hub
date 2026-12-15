@@ -5,8 +5,12 @@ Requests go only to the address a destination was saved with (hubstore/notify.py
 Hub 1.49.0: an alert may name the people it is about (people=): their own destinations get it too, when the owner allows people's alerts.
 Hub 1.72.0: an alert may carry an Allow button (allow=, the token of a one-time link from hubstore/allow_links.py): a button on a phone's or
 computer's push alert (static/sw.js opens #allow/<token> on the portal, or me#allow/<token> on a person's own page for a person's own
-destination), and a link in a Slack, Teams or Discord alert to the same page at the hub's public address. The link only opens that page."""
-import json, queue, re, threading, time, urllib.error, urllib.request
+destination), and a link in a Slack, Teams or Discord alert to the same page at the hub's public address. The link only opens that page.
+Hub 1.109.0 (phone alerts): a push alert tapped opens the portal at its page (open=, or NT_ROUTES by event: the board, Approvals, a project);
+alerts with the same event and title replace each other on the phone (tag) instead of piling up; what needs you is sent as urgent; and a
+phone's quiet hours travel with each alert, for static/sw.js to show it silently in those hours.
+Hub 1.111.0: a desktop app destination gets the same alert as a phone, kept for it to fetch (hubstore/notify_desktop.py), not posted."""
+import hashlib, json, queue, re, threading, time, urllib.error, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
@@ -17,6 +21,12 @@ from hubstore.webpush import vapid_auth, wp_encrypt
 NT_QUEUE=queue.Queue(maxsize=200); NT_TIMEOUT=10; NT_TTL=24*3600; NT_FAIL_LIMIT=5; NT_RATE=30; NT_WINDOW=600; NT_TITLE_MAX=80; NT_BODY_MAX=300
 _NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']
 NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1.72.0)
+# Hub 1.109.0: where a tapped push alert opens on the portal (static/js/route.js addresses). An alert may name its own (open=, such as a
+# project); otherwise its event's page here; otherwise the portal's home.
+NT_ROUTES={'board':'#board','board_done':'#board','approvals':'#approvals','removal_asked':'#approvals','alerts':'#status',
+ 'usage':'#status','budgets':'#status','storage':'#status','memories':'#settings/skills','updates':'#settings/updates','keys':'#connections','networks':'#connections'}
+NT_OPEN_RE=re.compile(r"#[A-Za-z0-9_./%-]{1,160}")   # also checked again in static/sw.js
+NT_URGENT=('asking','approvals','removal_asked','board','admins','networks')   # hub 1.109.0: what needs you, sent as urgent (wakes a sleeping phone)
 def notify_origin(url):
  """The hub's public https address: the contact push services may use when the owner set none (server.py sets it at start)."""
  _NT_ORIGIN[0]=url if isinstance(url,str) and url.startswith('https://') else ''
@@ -27,24 +37,26 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow=''):
+def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open=''):
  msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
+ if isinstance(open,str) and NT_OPEN_RE.fullmatch(open) and '..' not in open: msg['open']=open   # 1.109.0: the page a tapped push alert opens
  if isinstance(allow,str) and NT_ALLOW_RE.fullmatch(allow): msg['allow']=allow   # 1.72.0: the alert's Allow button
  if also: msg['also']=[e for e in also if e in NT_EVENTS]
  if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
  if only_people: msg['only_people']=True
  return msg
-def notify_event(event,title,body='',also=(),people=(),only_people=False,allow=''):
+def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open=''):
  """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
  the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
  whose own destinations get it too when they chose the event. only_people (1.71.0: a person's own usage alert): their destinations alone,
- never the owner's. allow (1.72.0): the token of an Allow link (hubstore/allow_links.py), shown as a button or a link. Never raises and never
- waits: an alert must not break what it reports."""
+ never the owner's. allow (1.72.0): the token of an Allow link (hubstore/allow_links.py), shown as a button or a link. open (1.109.0): the
+ portal page a tapped push alert opens (#project/<id> and the like); by default its event's (NT_ROUTES). Never raises and never waits: an
+ alert must not break what it reports."""
  try:
   if only_people and not people: return False
   wanted=notify_wanted_people if only_people else notify_wanted
   if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow)); return True
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open)); return True
  except Exception: return False   # a full queue drops the alert
 def _nt_start():
  with _LOCK:
@@ -132,18 +144,39 @@ def _nt_hook_body(kind,msg,table='notify_targets'):
   if link: card['actions']=[{'type':'Action.OpenUrl','title':'Allow','url':link}]
   return {'type':'message','attachments':[{'contentType':'application/vnd.microsoft.card.adaptive','contentUrl':None,'content':card}]}
  return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')+(f'\n<{link}|Allow>' if link else '')}   # Slack: no <!channel> or links from names; the Allow link is the hub's own
-def _nt_send_push(r,msg,vapid,contact,table='notify_targets'):
- keys=json.loads(r['keys'])
- data={'title':msg['title'],'body':msg['body'],'event':msg['event']}
+def _nt_open_path(msg,table='notify_targets'):
+ """The portal page a tapped push alert opens (1.109.0): the alert's own, or its event's; '' for the home page, and always '' on a person's
+ own destination (their own page has no such places)."""
+ if table!='notify_targets': return ''
+ path=msg.get('open') or NT_ROUTES.get(msg.get('event'),'')
+ return path if isinstance(path,str) and NT_OPEN_RE.fullmatch(path) and '..' not in path else ''
+def _nt_tag(msg):
+ """Alerts with the same event and title replace each other on a phone (1.109.0), so a task that needs you twice shows once, newest."""
+ return str(msg.get('event',''))[:24]+':'+hashlib.sha256(msg.get('title','').encode()).hexdigest()[:12]
+def _nt_device_data(r,msg,table='notify_targets'):
+ """What a phone, a computer's browser or the desktop app gets (1.111.0: the same for each): title, body, event, tag, and the Allow and
+ open pages, quiet hours and loud when there are any."""
+ data={'title':msg['title'],'body':msg['body'],'event':msg['event'],'tag':_nt_tag(msg)}
  allow=_nt_allow_path(msg,table)
  if allow: data['allow']=allow   # 1.72.0: static/sw.js shows an Allow button that opens this page (end-to-end encrypted, like the rest)
+ page=_nt_open_path(msg,table)
+ if page: data['open']=page   # 1.109.0
+ quiet=(r['quiet'] if 'quiet' in r.keys() else '') or ''
+ if quiet: data['quiet']=quiet   # 1.109.0: the phone's quiet hours, checked on the phone in its own time
+ if msg['event'] in NT_ALWAYS: data['loud']=True   # an admin alert sounds even in quiet hours
+ return data
+def _nt_send_push(r,msg,vapid,contact,table='notify_targets'):
+ keys=json.loads(r['keys']); data=_nt_device_data(r,msg,table)
  body=wp_encrypt(json.dumps(data).encode(),keys['p256dh'],keys['auth'])
  subject=contact or _NT_ORIGIN[0] or 'mailto:owner@ai-hub.invalid'
  return _nt_post(r['endpoint'],body,{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream','TTL':str(NT_TTL),
-  'Urgency':'high' if msg['event']=='asking' else 'normal','Authorization':vapid_auth(r['endpoint'],_nt_vapid_secret(vapid),subject)})
+  'Urgency':'high' if msg['event'] in NT_URGENT else 'normal','Authorization':vapid_auth(r['endpoint'],_nt_vapid_secret(vapid),subject)})
 def _nt_send(r,msg,vapid,contact,table='notify_targets'):
  try:
   if r['kind']=='push': status=_nt_send_push(r,msg,vapid,contact,table)
+  elif r['kind']=='desktop':   # 1.111.0: kept for the app to fetch (it has no push service); always 'sent' here
+   from hubstore.notify_desktop import nd_keep
+   status=nd_keep(r,table,_nt_device_data(r,msg,table))
   else:
    url=_nt_open(r)   # 1.99.0: sealed in the database
    if not url: return False,0,'The hub can no longer open this address (its web token was replaced): enter it again'

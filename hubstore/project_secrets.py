@@ -242,7 +242,7 @@ def plain_secrets_seal(force=False):
   with connect() as c:
    c.execute('BEGIN IMMEDIATE')
    for table in ('notify_targets','notify_person_targets'):
-    for r in c.execute(f"SELECT id,endpoint FROM {table} WHERE kind<>'push'").fetchall():
+    for r in c.execute(f"SELECT id,endpoint FROM {table} WHERE kind NOT IN ('push','desktop')").fetchall():
      if r['endpoint'] and not r['endpoint'].startswith(SEAL_PREFIX):
       c.execute(f'UPDATE {table} SET endpoint=? WHERE id=?',(seal(r['endpoint'],'alert-hook:'+r['id']),r['id'])); n+=1
    r=c.execute("SELECT value FROM meta WHERE key='audit_trail'").fetchone()

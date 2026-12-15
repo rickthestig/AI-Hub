@@ -74,6 +74,51 @@ class ProjectWorkerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'Project changed'):
                 pw.execute(hub,task,None,dict(opencode_review='medium'))
 
+    def test_a_notes_file_another_task_changed_is_left_out_not_the_whole_run(self):
+        # aihub-1.54.4: several OpenCode tasks run at once (hub 1.105.0); two of them wrote the same lines of AI_CONTEXT.md
+        hub=MagicMock()
+        clash=RuntimeError('Conflict: nothing saved. 2 file(s) could not be merged onto revision 4 (your base was 3): '
+                           'AI_CONTEXT.md (edit 1): changed by others since your base (now abc); docs/NOTES.md (edit 3): changed (now def). Read those files again.')
+        hub.api.side_effect=[clash,{'id':'change:ok'}]
+        edits=[{'path':'AI_CONTEXT.md','diff':'--- a/AI_CONTEXT.md\n+++ b/AI_CONTEXT.md\n@@ -1 +1 @@\n-a\n+mine\n'},
+               {'path':'src/geo.py','content':'x=1\n'},{'path':'docs/NOTES.md','content':'n\n'}]
+        proposal,report=pw._stage(hub,dict(id='t1',project='p'),3,'worker_t1',edits,'report',{})
+        self.assertEqual(proposal['id'],'change:ok')
+        self.assertEqual([x['path'] for x in hub.api.call_args.kwargs['edits']],['src/geo.py'])
+        self.assertEqual(hub.api.call_args.kwargs['base_revision'],3)
+        self.assertIn('AI_CONTEXT.md, docs/NOTES.md',report); self.assertIn('+mine',report)
+        self.assertIn('+mine',hub.api.call_args.kwargs['body'])
+        # a clash in code still fails the run, and so does one where only notes would be left
+        for listed,edits2 in (('src/geo.py (edit 2): changed by others',edits),
+                              ('AI_CONTEXT.md (edit 1): changed by others',[edits[0],edits[2]])):
+            hub=MagicMock(); hub.api.side_effect=RuntimeError('Conflict: nothing saved. 1 file(s) could not be merged onto revision 4 (your base was 3): '+listed+' (now x). Read those files again.')
+            with self.assertRaisesRegex(RuntimeError,'Conflict'):
+                pw._stage(hub,dict(id='t1',project='p'),3,'worker_t1',edits2,'report',{})
+            hub.api.assert_called_once()
+        # any other refusal is not retried
+        hub=MagicMock(); hub.api.side_effect=RuntimeError('Worker handoff expired')
+        with self.assertRaisesRegex(RuntimeError,'expired'):
+            pw._stage(hub,dict(id='t1',project='p'),3,'worker_t1',edits,'report',{})
+
+    def test_a_review_reads_the_revision_the_patch_was_made_on(self):
+        # aihub-1.54.4: another task's work landing meanwhile no longer stops the review ("Project changed before review")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as st:
+            root=Path(tmp).resolve(); key=root/'provider'; key.write_text('synthetic-api-secret')
+            for file in ('compose.yaml','gateway.py'):
+                (root/file).write_text('REQUEST_LIMIT SOURCE_MODE')
+            hub=MagicMock(CONFIG=root/'config.json'); hub.secrets_in.return_value=set()
+            st.enter_context(patch.dict(os.environ,DEEPRELAY_KEY_FILE=str(key)))
+            st.enter_context(patch.object(pw.dev,'check',return_value=('docker','linux')))
+            st.enter_context(patch.object(pw.dev,'docker'))
+            work=st.enter_context(patch.object(pw.dev,'workspace',side_effect=RuntimeError('stop here')))
+            task=dict(id='a123',prompt='task',agent='opencode',project='p',from_device='web',environment={'active':True})
+            with self.assertRaisesRegex(RuntimeError,'stop here'):
+                pw._run(hub,task,root,dict(opencode_stack=str(root)),(5,'diff'))
+            self.assertEqual(work.call_args.kwargs['revision'],5)
+            with self.assertRaisesRegex(RuntimeError,'stop here'):
+                pw._run(hub,task,root,dict(opencode_stack=str(root)))
+            self.assertIsNone(work.call_args.kwargs['revision'])
+
     def test_embedded_bridge_selection(self):
         with patch.dict(os.environ,VIBE_BASE_URL='embedded'):
             self.assertTrue(pw.vibe_configured())
@@ -103,6 +148,32 @@ class ProjectWorkerTests(unittest.TestCase):
         self.assertIn('(1, worker exit)',pw._failure(pw.LOW,1,'',output))
         self.assertIn('access denied',pw._failure(pw.LOW,1,'Error: 403 Forbidden',output))
         self.assertIn('worker exit',pw._failure(pw.LOW,1,'tests not_found_handler passed'))
+        # aihub-1.54.4: the error stream holds the tools' output too (a diff with 401 in it); only its end counts, and a
+        # permission OpenCode asked for in an unattended run is named as that
+        error='return Response(status=401)  # unauthorized\n'+'+ line\n'*400+'Error: Cancelled a request for input this run cannot answer: Web Search'
+        failure=pw._failure(pw.LOW,1,error,'done')
+        self.assertIn('asked for a permission',failure); self.assertNotIn('authentication',failure)
+
+    def test_a_failure_carries_the_end_of_the_error_stream_without_credentials(self):
+        hub=MagicMock(); hub.secrets_in=lambda text: {'key'} if 'sk-live' in text else set()
+        error='early line\n'*50+'Authorization: Bearer abc\nkey sk-live-123\npass s3ss10n-pw here\n'+'x'*500+'\nError: Cancelled a request for input this run cannot answer: Web Search\n'
+        tail=pw._error_tail(hub,error,'s3ss10n-pw')
+        self.assertIn('Last lines OpenCode printed',tail); self.assertIn('Error: Cancelled a request for input',tail)
+        self.assertNotIn('Bearer abc',tail); self.assertNotIn('sk-live',tail); self.assertNotIn('s3ss10n-pw',tail)
+        self.assertIn('pass [session] here',tail); self.assertIn('x'*240+'\n',tail); self.assertNotIn('x'*241,tail)
+        self.assertLessEqual(tail.count('early line'),30)
+        self.assertEqual(pw._error_tail(hub,'  \n','pw'),'')
+
+    def test_a_run_that_asked_for_a_permission_after_its_patch_keeps_the_patch(self):
+        asked='> build\nError: Cancelled a request for input this run cannot answer: Web Search\n'
+        with tempfile.TemporaryDirectory() as out:
+            self.assertFalse(pw._asked_after_finishing(1,asked,out,None))   # nothing written yet: still a failure
+            (Path(out)/'hub-changes.patch').write_text('diff --git a/x b/x\n',encoding='utf-8')
+            self.assertTrue(pw._asked_after_finishing(1,asked,out,None))
+            self.assertFalse(pw._asked_after_finishing(0,asked,out,None))
+            self.assertFalse(pw._asked_after_finishing(1,asked,out,(3,'diff')))   # a review never stages a patch
+            self.assertFalse(pw._asked_after_finishing(1,asked+'Error: 401 Unauthorized\n',out,None))   # the last error decides
+            self.assertFalse(pw._asked_after_finishing('stopped after 90 minutes',asked,out,None))
 
     def test_a_failed_run_keeps_its_output_on_this_computer_without_the_session(self):
         with tempfile.TemporaryDirectory() as tmp:

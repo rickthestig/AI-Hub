@@ -223,6 +223,15 @@ class PersonAlertTests(AlertBase):
   store.hub_mode_set('single',confirm=True); mine=store.notify_mine(self.keys['sam'])
   self.assertEqual(mine['allowed'],False); self.assertIn('several people',mine['why'])
   with self.assertRaisesRegex(Forbidden,'several people'): store.notify_mine_push_add(self.keys['sam'],subscription()[0])
+ def test_people_pick_a_preset_and_quiet_hours_for_their_own_phones(self):   # hub 1.109.0
+  t=self.phone('sam'); mine=store.notify_mine(self.keys['sam'])
+  self.assertTrue(mine['presets']); self.assertTrue(all(set(p['events'])<=set(_nt.NT_PERSON_EVENTS) for p in mine['presets']))
+  self.assertEqual(store.notify_mine_set(self.keys['sam'],t,quiet='23:00-06:00')['quiet'],'23:00-06:00')
+  with self.assertRaises(ValueError): store.notify_mine_set(self.keys['sam'],t,quiet='late')
+  with self.assertRaises(ValueError): store.notify_mine_set(self.keys['mia'],t,quiet='23:00-06:00')   # only their own
+  self.on(); store.agent_status_report(self.keys['sam'],'codex','asking',session='q1'); self.flush()
+  endpoint,key,auth=self.phones['sam']; [m]=[open_push(d,key,auth) for u,d,_ in self.sent if u==endpoint]
+  self.assertEqual(m['quiet'],'23:00-06:00'); self.assertNotIn('open',m)   # a person's own page has none of the portal's places
  def test_an_alert_reaches_the_people_it_is_about_and_nobody_else(self):
   t=self.t; desk=store.tokens_create(f'sam desktop {t}',self.people['sam'])['id']; self.all_phones(); self.on()
   h=store.handoff_create(self.keys['sam'],self.p,desk,note='PRIVATE')['id']; store.handoff_report(desk,h,'done')

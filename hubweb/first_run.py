@@ -2,9 +2,11 @@
 Open only while the deployment provides a setup-code file (AI_SETUP_CODE_FILE, written once by its init step) AND no sign-in method works yet.
 Every step needs that code, which only someone on the server can read; wrong codes count toward the same lockout as wrong passwords.
 Once a passkey, or a password with a confirmed authenticator app, exists, setup closes for good and the portal requires that sign-in.
-The SWAG install has no setup-code file, so none of this is reachable there. No new tables; recover.py --reset-factors reopens setup."""
+The SWAG install has no setup-code file, so none of this is reachable there. No new tables; recover.py --reset-factors reopens setup.
+1.106.0: a new hub can instead start from a saved backup of another hub (hubstore/start_from.py): the backup_* steps, then a restart."""
 import hmac, os
 from pathlib import Path
+from hubstore import start_from as sf
 from hubweb import login_creds as lc, oauth_store
 def _file(): return Path(os.environ.get('AI_SETUP_CODE_FILE','/run/secrets/setup_code'))
 def _norm(text): return ''.join(ch for ch in str(text or '').upper() if ch.isascii() and ch.isalnum())   # dashes, spaces and case do not matter
@@ -36,7 +38,10 @@ def _passkey_add(label,credential_id,client_data_json,attestation_object='',publ
 def _look(look):
  from hubweb import portal_look
  return portal_look.portal_look_set(look)
-STEPS={'check':lambda: dict(ok=True),'look':_look,'password':_password,'totp':_totp,'passkey_options':lc.passkey_options,'passkey_add':_passkey_add}
+def _backup_use(reset_sign_in=False):
+ out=sf.use(reset_sign_in); sf.restart_soon(); return out
+STEPS={'check':lambda: dict(ok=True,start_from=sf.status()),'backup_begin':sf.begin,'backup_open':lambda recovery_key='': sf.open_soon(recovery_key),
+ 'backup_use':_backup_use,'backup_cancel':sf.cancel,'look':_look,'password':_password,'totp':_totp,'passkey_options':lc.passkey_options,'passkey_add':_passkey_add}
 def run(step,code,ip,args):
  """One setup step for the page: the code is checked every time, so nothing is remembered between steps."""
  if step not in STEPS: raise ValueError('Unknown setup step')

@@ -24,6 +24,8 @@ services:
       DEEPRELAY_BASE_URL: "${DEEPRELAY_BASE_URL:-https://api.deeprelay.ai/v1}"
       WORKER_MODEL: "${WORKER_MODEL:?}"
       LIFETIME: "${LIFETIME:?}"
+      # Hub 1.110.0: the project's internet allow list (empty: no proxy, the worker stays offline).
+      EGRESS_HOSTS: "${EGRESS_HOSTS:-}"
     secrets: [session_password, provider_key]
     volumes:
       - ./gateway.py:/opt/gateway.py:ro
@@ -40,11 +42,22 @@ services:
       HOME: /tmp/home
       WORKER_MODEL: "${WORKER_MODEL:?}"
       LIFETIME: "${LIFETIME:?}"
+      # Hub 1.110.0: the gateway's allow-list proxy, only when the project allows sites (WORKER_PROXY is empty otherwise).
+      HTTPS_PROXY: "${WORKER_PROXY:-}"
+      https_proxy: "${WORKER_PROXY:-}"
+      HTTP_PROXY: "${WORKER_PROXY:-}"
+      http_proxy: "${WORKER_PROXY:-}"
+      NO_PROXY: "gateway,localhost,127.0.0.1"
+      no_proxy: "gateway,localhost,127.0.0.1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      npm_config_update_notifier: "false"
     secrets: [session_password]
     volumes:
       - ${SOURCE_DIR:?}:/task/source:${SOURCE_MODE:-rw}
       - ${TASK_FILE:?}:/task/TASK.md:ro
       - ${OUTPUT_DIR:?}:/task/out
+      # Hub 1.110.0: a read-only copy of the hub's skill store, kept by the receiver (client aihub-1.55.0).
+      - ${SKILLS_DIR:-./no-skills}:/task/skills:ro
     healthcheck:
       test: ["CMD","node","-e","fetch('http://127.0.0.1:4096/api/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
       interval: 3s

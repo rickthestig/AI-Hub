@@ -57,7 +57,7 @@ def main():
         os.setgid(1000); os.setuid(1000)
     subprocess.run([sys.executable,'/app/deploy/seed.py'],check=True,env={**os.environ,'AI_DATA':'/data'},preexec_fn=as_owner)
     if '--show-login' in sys.argv or '--new-code' in sys.argv:
-        print('Open: '+origin+path+'/\nCreate your sign-in there with this setup code: '+code_file.read_text().strip()+'\nThe code only works until your sign-in exists. After that, just sign in.')
+        print('Open: '+origin+path+'/\nCreate your sign-in there with this setup code: '+code_file.read_text().strip()+'\nThe code only works until your sign-in exists. After that, just sign in.\nMoving an existing hub here? Choose "Start from a saved backup" on that page (docs/start-from-backup.md).')
     else: print('Initialized. Show the setup code with: docker compose run --rm init python deploy/init.py --show-login')
 
 if __name__=='__main__': main()

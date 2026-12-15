@@ -1,0 +1,44 @@
+# The AI Hub desktop app (hub 1.111.0, docs/desktop-apps.md): one window on the person's own hub, a tray icon, start at login, and the
+# hub's alerts as the system's own notifications. The version is the hub's (desktop/scripts/prepare.py copies server.py's VERSION here
+# before a build), so an app and the hub it came with share a number.
+[package]
+name = "aihub-desktop"
+version = "1.111.0"
+description = "AI Hub desktop app"
+edition = "2021"
+rust-version = "1.77.2"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "aihub-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = { version = "2", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["time", "sync", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[features]
+# Built with --features updater only when the release has an updater key (desktop/scripts/prepare.py writes its public half into
+# tauri.conf.json); without it the tray's "Check for updates" opens the releases page instead.
+updater = ["dep:tauri-plugin-updater"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

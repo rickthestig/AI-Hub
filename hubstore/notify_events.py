@@ -3,6 +3,7 @@ event calls these once its change is made; each does nothing unless some destina
 Hub 1.49.0: an alert about one person's work also names them (people=), for their own destinations on a multi-user hub; the security
 alerts (alert_key_new, alert_key_network, alert_mode, alert_person_new) are new."""
 import time
+from urllib.parse import quote
 from hubstore.db import connect
 from hubstore.lookups import _key_person, _label
 from hubstore.notify import notify_wanted, notify_wanted_people
@@ -65,7 +66,8 @@ def alert_deploy_failed(c,project_id,device_id,revision):
  if not notify_wanted('deploys'): return
  try:
   name,computer=_nt_project(c,project_id),_label(c,device_id)
-  notify_event('deploys',f'Deploy failed: {name}',f'Revision {revision} of {name} did not go live on {computer}. Open the hub for its log.',people=_nt_people_in(c,'deploys',project_id))
+  notify_event('deploys',f'Deploy failed: {name}',f'Revision {revision} of {name} did not go live on {computer}. Open the hub for its log.',people=_nt_people_in(c,'deploys',project_id),
+   open='#project/'+quote(str(project_id),safe=''))   # 1.109.0: a tapped phone alert opens the project
  except Exception: pass
 def alert_hub(line):
  """A hub alert appeared or cleared (hubweb/maintenance.py, from alerts_tick)."""

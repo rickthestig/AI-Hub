@@ -1,0 +1,51 @@
+# Alerts on your phone
+
+The hub's portal is an installable app, and since hub 1.28.0 that app gets push alerts on Android, iPhone and iPad, and in desktop browsers. No separate Android or iOS app is needed: the alerts come through the phone's own push service (Google's on Android, Apple's on iPhone) with the hub's own sender key, end-to-end encrypted, and they work while the app is closed.
+
+## Set it up
+
+1. Open the hub's portal on the phone and sign in.
+2. Install the app:
+   - **Android (Chrome, Edge or Samsung Internet):** the browser's menu, then **Install app** (or **Add to Home screen**). The hub opens as its own app with its icon.
+   - **iPhone or iPad (iOS 16.4 or later):** in Safari, **Share**, then **Add to Home Screen**. Open the hub from that icon: Apple only lets an app on the Home Screen ask for alerts.
+3. In the app: **Settings, Alerts and notifications** (the Alerts link), then **Get alerts on this device** and allow notifications when the phone asks.
+4. Press **Test**. The test alert should arrive within a few seconds.
+5. Turn alerts on (the switch at the top) if they are not on yet.
+
+On a hub for several people, each person adds their own phone on their own page (Your alerts), as the owner allows.
+
+## Choose what reaches the phone (1.109.0)
+
+Each place that gets alerts has an **Alerts** list above its boxes:
+
+- **Only what needs me:** an agent waiting for your answer, something waiting for your yes (a deploy, a removal, a clash), a board task that needs you, and admin changes.
+- **What needs me and problems:** the above, plus failed deploys and handoffs, hub alerts (disk, backups, a silent computer), Git link and shared-hub trouble, new keys and networks, and updates.
+- **Everything:** every alert except the ones you have to tick yourself (locks, secrets, the daily digest).
+- **Security only:** admins, keys, networks, the one-person or several-people switch, and people changes.
+
+Picking one sets the boxes; changing a box by hand shows **Custom**. Admin alerts always arrive. A finished board item is its own alert now (**An item on the agent board is done**), apart from **A task on the agent board needs you**, so a phone can buzz only when you are needed. Places that had board alerts before 1.109.0 keep getting both.
+
+## Quiet hours (1.109.0)
+
+A phone or computer can have **Quiet hours**: two times in that device's own clock (they may cross midnight, such as 22:00 to 07:00). Alerts in those hours still arrive, without a sound or a buzz. An admin alert still sounds.
+
+## What a tap does (1.109.0)
+
+Tapping an alert opens the hub where you act on it: a board alert opens the Board, something waiting for your yes opens Approvals, a failed deploy opens its project, a hub alert opens Status, and an update opens Settings, Updates. An alert with an **Allow** button opens that one ask. If the hub is already open, it moves there instead of opening a second window.
+
+The same alert twice (the same kind and title) replaces the first on the phone instead of piling up. Alerts that need you are sent as urgent, so a phone that is asleep shows them at once; the rest may wait for the phone's next wake.
+
+## When something is off
+
+- **Nothing arrives on iPhone:** the hub must be opened from the Home Screen icon, not from Safari, when you press Get alerts on this device. iOS 16.4 or later is needed.
+- **Nothing arrives on Android:** check that notifications are allowed for the installed app (Android Settings, Apps) and that battery saving is not stopping it.
+- **A place shows "last try failed":** the hub tried and the push service refused. After five failures in a row the place pauses itself; **Turn on** clears it. A phone that unsubscribed (the app removed, site data cleared) is removed by itself; add it again from the phone.
+- The hub must be reached over https at the address you installed it from.
+
+## On a computer (1.111.0)
+
+For a computer there are also desktop apps for Windows, macOS and Linux, with a tray icon and alerts while no browser runs: [docs/desktop-apps.md](desktop-apps.md).
+
+## A store app later
+
+If a listing in Google Play is ever wanted, the same app can be wrapped as a Trusted Web Activity without new code: it needs a Play developer account, a signing key and a `/.well-known/assetlinks.json` file on the hub's address. Apple's App Store needs a native wrapper and an Apple developer account. Neither is needed for alerts.

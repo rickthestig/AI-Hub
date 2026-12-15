@@ -796,6 +796,16 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-item-tasks{margin:0;padding-left:1.2em;overflow-wrap:anywhere}
 .board-item-tasks li{margin:2px 0}
 .board-empty{margin:4px}
+/* hub 1.108.0: To do folds by item and by task group; a paused card is dimmed */
+.board-fold{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2,var(--surface));padding:4px 6px;display:flex;flex-direction:column;gap:var(--s2)}
+.board-fold>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;cursor:pointer;font-size:var(--fs-sm);padding:2px}
+.board-fold-name{font-weight:600;overflow-wrap:anywhere;flex:1 1 auto;min-width:0}
+.board-fold-why{flex-basis:100%}
+.board-fold-more{align-self:flex-start;font-size:var(--fs-sm)}
+.board-group{display:flex;flex-direction:column;gap:var(--s2);border-left:3px solid var(--line-3);padding-left:6px}
+.board-group-head{font-size:12px}
+.board-card-paused{opacity:.65;border-style:dashed}
+.board-group-edit{align-items:flex-end;flex-wrap:wrap}
 /* hub 1.89.0: each column scrolls on its own; finished work on a Completed row under them; runs of repeating jobs folded in one group */
 .board-col .board-list,.board-scroll{max-height:min(62vh,560px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
 .board-runs,.board-done{background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);margin-top:var(--s3);min-width:0}
@@ -826,6 +836,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
 .board-events{margin:0;padding-left:1.2em;font-size:var(--fs-sm);overflow-wrap:anywhere}
 .board-events li{margin:2px 0}
+.board-failure{margin:4px 0 0;max-height:18em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm)}   /* hub 1.106.1 */
 .board-fix{margin-top:var(--s4)}
 .board-result{border-top:1px solid var(--line);padding:10px 0}
 .board-result summary{cursor:pointer;overflow-wrap:anywhere}

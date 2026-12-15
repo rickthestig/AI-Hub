@@ -8,6 +8,7 @@ GREEN=(0x1e,0x7a,0x4c); WHITE=(255,255,255)
 SPOKES=(((16,18.4),(16,8.9)),((16,18.4),(24.2,23.1)),((16,18.4),(7.8,23.1)))   # favicon.svg's 32-unit grid
 DOTS=(((16,18.4),4),((16,8.9),3.2),((24.2,23.1),3.2),((7.8,23.1),3.2))
 ICONS={'icon-192.png':(192,False),'icon-512.png':(512,False),'icon-maskable-512.png':(512,True)}   # name: (size, maskable: green to the edges, the hub inside the safe circle)
+BADGES={'badge-96.png':96}   # hub 1.109.0: the small icon in a phone's status bar (static/sw.js): the hub shape alone, white on clear, as Android wants it
 
 def _spoke(px,py,a,b):
  ax,ay=a; bx,by=b; dx,dy=bx-ax,by-ay
@@ -26,9 +27,26 @@ def _square(px,py,r=8):
 
 def _chunk(kind,data): return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
 
+def _png(size,rows):
+ return (b'\x89PNG\r\n\x1a\n'+_chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,6,0,0,0))+_chunk(b'IDAT',zlib.compress(b''.join(rows),9))
+         +_chunk(b'IEND',b''))
+
+def _badge(size):
+ """The badge: the hub shape a little larger than on the icon, white, its edge anti-aliased into a clear background."""
+ unit=32/size; scale=1.25; rows=[]
+ for y in range(size):
+  row=bytearray(b'\0')
+  for x in range(size):
+   px,py=(x+.5)*unit,(y+.5)*unit
+   white=max(0,min(1,.5-_hub(16+(px-16)/scale,16+(py-16)/scale)*scale/unit))
+   row+=bytes([255,255,255,round(255*white)])
+  rows.append(bytes(row))
+ return _png(size,rows)
+
 @lru_cache(maxsize=None)
 def app_icon(name):
- """The PNG bytes of one icon in ICONS (KeyError for any other name)."""
+ """The PNG bytes of one icon in ICONS or BADGES (KeyError for any other name)."""
+ if name in BADGES: return _badge(BADGES[name])
  size,maskable=ICONS[name]; unit=32/size; scale=0.75 if maskable else 1.0; rows=[]
  for y in range(size):
   row=bytearray(b'\0')
@@ -38,8 +56,7 @@ def app_icon(name):
    white=max(0,min(1,.5-_hub(16+(px-16)/scale,16+(py-16)/scale)*scale/unit)) if cover else 0
    row+=bytes([round(g*(1-white)+w*white) for g,w in zip(GREEN,WHITE)]+[round(255*cover)])
   rows.append(bytes(row))
- return (b'\x89PNG\r\n\x1a\n'+_chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,6,0,0,0))+_chunk(b'IDAT',zlib.compress(b''.join(rows),9))
-         +_chunk(b'IEND',b''))
+ return _png(size,rows)
 
 # ---- the owner's own icon and logo (hub 1.50.0) --------------------------------------------------------------------------------------------
 # The names the pages ask for (the tab icon's files, the logo, the app icons above) and which of the owner's images (hubstore/identity.py's

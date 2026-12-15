@@ -12,6 +12,9 @@
 .me-al-events{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}
 .me-al-events>label{display:flex;align-items:center;gap:6px;margin:0;font-size:var(--fs-sm,.875rem);color:var(--text-2)}
 .me-al-events input{width:auto;margin:0}
+.me-al-preset,.me-al-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 0;font-size:var(--fs-sm,.875rem);color:var(--text-2)}   /* hub 1.109.0 */
+.me-al-preset select{width:auto;max-width:100%}
+.me-al-quiet input{width:auto;margin:0}
 .me-al-bad{color:var(--danger)}
 /* the owner's own logo above the hub's name (hub 1.50.0, static/js/me.js) */
 .me-logo{display:block;height:40px;width:auto;max-width:220px;object-fit:contain;margin:0 0 6px}

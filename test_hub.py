@@ -49,6 +49,7 @@ from hub_tests.branding_cases import *  # noqa: F401,F403
 from hub_tests.routine_cases import *  # noqa: F401,F403
 from hub_tests.offsite_cases import *  # noqa: F401,F403
 from hub_tests.backup_full_cases import *  # noqa: F401,F403   (1.104.0: full backups)
+from hub_tests.start_from_cases import *  # noqa: F401,F403   (1.106.0: a new hub starts from a saved backup)
 from hub_tests.atrest_cases import *  # noqa: F401,F403
 from hub_tests.settings_page_cases import *  # noqa: F401,F403
 from hub_tests.notify_cases import *  # noqa: F401,F403
@@ -126,6 +127,8 @@ from hub_tests.clashes_cases import *  # noqa: F401,F403  (1.96.0: the clash scr
 from hub_tests.project_secrets_cases import *  # noqa: F401,F403  (1.99.0: secrets stay on computers; the hub keeps names only and seals what it must hold)
 from hub_tests.plugin_cases import *  # noqa: F401,F403  (1.100.0: plugins)
 from hub_tests.peer_hubs_cases import *  # noqa: F401,F403  (1.101.0: sharing a project between two hubs)
+from hub_tests.account_cases import *  # noqa: F401,F403  (1.107.0: accounts with several keys and synced choices)
+from hub_tests.desktop_alerts_cases import *  # noqa: F401,F403  (1.111.0: alerts in the AI Hub desktop app)
 from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.

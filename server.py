@@ -17,8 +17,10 @@ from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
 from hubstore import ha   # 1.67.0: with a standby (AI_FAILOVER=1, docs/postgres-and-standby.md) wait here, before the database is touched
 ha.start()                # or the port is open, until this instance is the active hub; without one this returns at once
+from hubstore import start_from   # 1.106.0: a new hub whose owner chose a saved backup in setup takes it as its database here, before it is opened
+start_from.apply_at_start()
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_guide, setup_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, first_run, mcp_tools, oauth_store, oauth_web, offsite_web, portal_login, portal_look, scim_web, setup_guide, setup_web, sso_web, tracker_web
 from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
@@ -31,10 +33,10 @@ from hubweb.maintenance import _peers   # 1.101.0: projects shared between two h
 from hubweb.operations import ADMIN, DEVICE, OPS, UNAUDITED
 from hubweb.sso_ops import PERSON, PERSON_STEPUP
 from hubweb.uploads import blob_get, blob_put, blob_ranges
-from hubweb.app_icons import ICONS, app_icon, own_asset
+from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.104.10'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.111.1'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -282,9 +284,9 @@ async def app_manifest(request):
   background_color='#0f2a1c',theme_color='#1e7a4c',icons=icons),media_type='application/manifest+json',headers={**REVALIDATE,'X-Content-Type-Options':'nosniff'})
 async def app_icon_png(request):
  """One of the installable app's icons: the owner's own when they set one (1.50.0), else the hub's, drawn the first time it is asked for
- (hubweb/app_icons.py)."""
+ (hubweb/app_icons.py). Hub 1.109.0: also the alerts' status bar badge (BADGES), always the hub's own."""
  name=request.path_params['name']
- if name not in ICONS: return JSONResponse({'error':'No such icon'},status_code=404)
+ if name not in ICONS and name not in BADGES: return JSONResponse({'error':'No such icon'},status_code=404)
  own=await run_in_threadpool(own_asset,name)
  if own: return Response(own[0],media_type=own[1],headers={**REVALIDATE,'ETag':f'"{own[2]}"','X-Content-Type-Options':'nosniff'})
  return Response(await run_in_threadpool(app_icon,name),media_type='image/png',headers={**REVALIDATE,'X-Content-Type-Options':'nosniff'})
@@ -379,7 +381,7 @@ async def lifespan(app):
  try:
   async with mcp.session_manager.run(): yield
  finally: stop.set()
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
 _NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/')
 class _SelectiveGZip:
@@ -427,6 +429,11 @@ class Guard:
    return
   if tracker_web.is_tracker(path):   # 1.66.0: Jira's and Linear's webhooks, each proven by the link's signing secret (hubstore/trackers.py), never by the portal's token, a session or a key
    scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good signature lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
+  if desktop_web.is_desktop(path):   # 1.111.0: the desktop app fetching its alerts, proven by its own alert token (hubstore/notify_desktop.py), never by the portal's token, a session or a computer's key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good token lifts it
    await self.app(scope,receive,sent)
    if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
    return

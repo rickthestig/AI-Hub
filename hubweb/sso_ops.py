@@ -53,6 +53,7 @@ def me_keys(device_id: str):
 def me_key_create(device_id: str,label: str):
  """Fresh sign-in: a new key of yours for a computer, named `label`. Its secret is shown once."""
  user=store.sso_me(device_id)['user']
+ store.account_key_room_for(user)   # 1.107.0: the most keys a person may add themselves (Settings, General, Your account)
  out=store.tokens_create(label,user)
  return dict(id=out['id'],label=out['label'],token=out['token'])
 def me_key_revoke(device_id: str,id: str):
@@ -88,6 +89,7 @@ def me_device_approve(device_id: str,user_code: str,name: str='',mode: str='writ
  """Fresh sign-in: approve the computer showing this code as a key of yours. mode: read-only or write."""
  if mode not in ('read-only','write'): raise ValueError('Permission must be read-only or write')
  user=store.sso_me(device_id)['user']
+ store.account_key_room_for(user)   # 1.107.0
  return device_code_approve(user_code,name,mode,user)
 def me_approvals(device_id: str):
  """What waits for a yes in the projects you maintain, when the owner lets maintainers decide (Settings, Approvals)."""
@@ -114,9 +116,12 @@ def me_alert_push_add(device_id: str,subscription: dict,name: str='',events: lis
 def me_alert_webhook_add(device_id: str,kind: str,url: str,name: str='',events: list | None=None):
  """Fresh sign-in: get your own alerts in your Discord, Slack or Teams channel (kind), when the hub's owner allows chat channels."""
  return store.notify_mine_webhook_add(device_id,kind,url,name,events)
-def me_alert_set(device_id: str,id: str,name: str | None=None,events: list | None=None,enabled: bool | None=None):
- """Rename one of your alert destinations, choose its events, or pause it and turn it back on."""
- return store.notify_mine_set(device_id,id,name,events,enabled)
+def me_alert_desktop_add(device_id: str,install: str,name: str='',events: list | None=None):
+ """Fresh sign-in: get your own alerts in the AI Hub desktop app this page is open in (hub 1.111.0). The answer holds the app's alert token once."""
+ return store.notify_mine_desktop_add(device_id,install,name,events)
+def me_alert_set(device_id: str,id: str,name: str | None=None,events: list | None=None,enabled: bool | None=None,quiet: str | None=None):
+ """Rename one of your alert destinations, choose its events, pause it and turn it back on, or set its quiet hours (HH:MM-HH:MM)."""
+ return store.notify_mine_set(device_id,id,name,events,enabled,quiet)
 def me_alert_remove(device_id: str,id: str):
  """Remove one of your alert destinations."""
  return store.notify_mine_remove(device_id,id)
@@ -196,12 +201,33 @@ def me_widget_layout_set(device_id: str,page: str,layout: dict):
 def me_widget_layout_reset(device_id: str,page: str):
  """Forget your own arrangement of the page: it shows the one the hub's owners set, or the built-in one."""
  return store.me_widget_layout_reset_of(device_id,page)
+# ---- a person's own account (hub 1.107.0, hubstore/accounts.py; their page's Your account panel, static/js/me-account.js) ------------------------
+def me_account_get(device_id: str):
+ """Your account: your computers' keys and the apps you connected (each with its last use; never a secret), and whether your look and view
+ choices follow you to your other devices. rules: how many keys you may add yourself, as the hub's owners set it."""
+ return store.me_account_get_of(device_id)
+def me_account_set(device_id: str,sync: bool):
+ """Turn syncing your look and view choices between your devices on or off."""
+ return store.me_account_set_of(device_id,sync)
+def me_key_rename(device_id: str,id: str,label: str):
+ """Rename one of your own keys or apps (its secret and settings stay)."""
+ return store.me_key_rename_of(device_id,id,label)
+def me_prefs_get(device_id: str,since: int=0):
+ """Your synced look and view choices: what changed after the counter `since` (a removed one as null), or all of them for 0."""
+ return store.me_prefs_get_of(device_id,since)
+def me_prefs_set(device_id: str,changes: dict,base: int=0,device: str=''):
+ """Copy changed look and view choices to your account ({name: value}, null removes one), then answer as me_prefs_get from base."""
+ return store.me_prefs_set_of(device_id,changes,base,device)
+def me_prefs_clear(device_id: str):
+ """Forget every synced choice of yours and stop syncing (turn it back on with me_account_set sync=true). Each device keeps what it shows."""
+ return store.me_prefs_clear_of(device_id)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
-                               me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
+                               me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_desktop_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
                                me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
                                me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
                                me_memory_check,me_memory_check_set,me_memory_keep,
-                               me_widgets_get,me_widget_save,me_widget_delete,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick)}
-PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
+                               me_widgets_get,me_widget_save,me_widget_delete,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick,
+                               me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear)}
+PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_alert_desktop_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
 PERSON_READS={'me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
- 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # access.READ_OPS: a read-only rule never stops these
+ 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set'}   # access.READ_OPS: a read-only rule never stops these

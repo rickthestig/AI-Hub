@@ -303,7 +303,7 @@ def person_export(user: str,_actor=None):
  about one person as one JSON file (filename, mime, content, count, truncated): their account and admin role, keys (never a secret), the keys
  the hub can tie to them, memberships and groups, sign-in links and invites, their own alert destinations (no addresses), their guardrail rule,
  budgets and quotas, token reports, quick tasks and handoffs their keys sent or got, Agents now rows, audit trail entries, offboarding records,
- legal holds and kept copies, and their own widgets and page layouts."""
+ legal holds and kept copies, their own widgets and page layouts, and their synced look and view choices."""
  with connect() as c:
   if not _multi(c): raise ValueError('Exporting a person is for a hub for more than one person (Settings, Teamwork, Hub mode)')
   u=_row(c,user); ex=_Export(); keys=_keys_ever(c,user); marks=_in(keys)
@@ -326,6 +326,8 @@ def person_export(user: str,_actor=None):
   _maybe(ex,c,'memory_checks','SELECT at,total,counts,names,title,body,sent FROM memory_check_log WHERE person=? ORDER BY at DESC',(user,))   # 1.80.0
   _maybe(ex,c,'widgets','SELECT id,spec,shared,created,updated FROM widget_defs WHERE owner=? ORDER BY created',(user,))   # 1.92.0: their own widgets and page layouts (hubstore/widgets.py)
   _maybe(ex,c,'widget_layouts','SELECT page,layout,updated FROM widget_layouts WHERE person=?',(user,))
+  _maybe(ex,c,'account','SELECT data,seq,updated FROM account_profiles WHERE account=?',(user,))   # 1.107.0: their account's sync switch and synced look and view choices (hubstore/accounts.py)
+  _maybe(ex,c,'synced_choices','SELECT name,value,updated FROM account_prefs WHERE account=? AND value IS NOT NULL ORDER BY name',(user,))
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
@@ -428,6 +430,9 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    c.execute('DELETE FROM widget_defs WHERE owner=?',(user,)); c.execute('DELETE FROM widget_layouts WHERE person=?',(user,))
    from hubstore.widgets import _wg_forget
    for wid in mine: _wg_forget(c,wid)
+  except sqlite3.OperationalError: pass
+  try:   # 1.107.0: their synced look and view choices (hubstore/accounts.py)
+   c.execute('DELETE FROM account_prefs WHERE account=?',(user,)); c.execute('DELETE FROM account_profiles WHERE account=?',(user,))
   except sqlite3.OperationalError: pass
   c.execute(f'DELETE FROM hold_copies WHERE user=? AND project NOT IN {HELD_PROJECTS}',(user,))   # a project's open hold keeps its copies
   c.execute('DELETE FROM users WHERE id=?',(user,))

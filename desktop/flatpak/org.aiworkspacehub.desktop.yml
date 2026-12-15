@@ -1,0 +1,41 @@
+# The AI Hub desktop app as a Flatpak (hub 1.111.0; docs/desktop-apps.md). It repackages the app's Linux build (the .deb the Desktop apps
+# workflow makes on Ubuntu 22.04) on the GNOME runtime, which brings the WebKitGTK the app's window needs, so one bundle runs on Arch,
+# Debian, Fedora and the rest. The tray icon needs the app indicator library, built here from Flathub's shared modules
+# (https://github.com/flathub/shared-modules, cloned next to this file as shared-modules/ by the workflow); without it the app still
+# runs, with no tray icon. To build it yourself, put the .deb next to this file as aihub-desktop.deb and see docs/desktop-apps.md.
+id: org.aiworkspacehub.desktop
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: aihub-desktop
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-download
+modules:
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+  - name: aihub-desktop
+    buildsystem: simple
+    sources:
+      - type: file
+        path: aihub-desktop.deb
+      - type: file
+        path: org.aiworkspacehub.desktop.desktop
+      - type: file
+        path: org.aiworkspacehub.desktop.metainfo.xml
+    build-commands:
+      - ar -x aihub-desktop.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/aihub-desktop /app/bin/aihub-desktop
+      - |
+        for f in usr/share/icons/hicolor/*/apps/*.png; do
+          size=$(basename "$(dirname "$(dirname "$f")")")
+          install -Dm644 "$f" "/app/share/icons/hicolor/$size/apps/org.aiworkspacehub.desktop.png"
+        done
+      - install -Dm644 org.aiworkspacehub.desktop.desktop /app/share/applications/org.aiworkspacehub.desktop.desktop
+      - install -Dm644 org.aiworkspacehub.desktop.metainfo.xml /app/share/metainfo/org.aiworkspacehub.desktop.metainfo.xml

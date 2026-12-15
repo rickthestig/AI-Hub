@@ -13,6 +13,7 @@ Keep decisions here. Detailed evidence stays in [history](history.md) and dated 
 | 519 | Home tasks, widgets, profile requests, Docker setup and deployment approvals passed the Linux gate | FLOW tracks field acceptance |
 | 518 | Central capability index, delegation guidance and portal retry shipped | NET tracks connection verification |
 | 517 | Nested helper fixed compatibility. Bundled workflow skill and receiver upgrade changes deployed | KIT tracks installed visibility |
+| LEAD (hub 1.104.1 to 1.105.0, client aihub-1.54.3) | Board reliability pass on the Jobsite item: a Docker project's leader runs on the computer's own Claude or Codex, work goes to the OpenCode stack and keeps to its task, failures say why and keep their output, reviewed work merges by itself and one computer runs up to three OpenCode containers at once. Live Dec 14 at revision 550, 1578 tests OK on eg-server | [Reliability pass](pending/board-reliability-pass-2026-12-14.md) |
 
 ## Original orchestration baseline
 

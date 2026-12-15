@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AI Hub
+Comment=Your AI Hub in its own window, with its alerts
+Exec=aihub-desktop
+Icon=org.aiworkspacehub.desktop
+Terminal=false
+Categories=Development;Network;
+StartupWMClass=aihub-desktop

@@ -9,4 +9,7 @@
 .al-events{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s1)}
 .al-events>label{display:flex;align-items:center;gap:6px;margin:0;font-size:var(--fs-sm);color:var(--text-2)}
 .al-events input{width:auto;margin:0}
+.al-preset,.al-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:var(--s1) 0 0;font-size:var(--fs-sm);color:var(--text-2)}   /* hub 1.109.0 */
+.al-preset select{width:auto;max-width:100%}
+.al-quiet input{width:auto;margin:0}
 .al-bad{color:var(--danger)}
