@@ -65,7 +65,7 @@ Nothing here makes the demo reachable from outside. When you decide to, the step
 1. Pick an address, such as a subdomain, and point its DNS at the server.
 2. Set `PUBLIC_ORIGIN` in `deploy/demo/compose.yaml` to that address (for example `https://demo.example.com`) and add the demo to the
    proxy's network: under `services.demo` add `networks: {server: {aliases: [ai-hub-demo]}}`, and at the end
-   `networks: {server: {external: true, name: server_default}}`. The `ports:` lines can then go.
+   `networks: {server: {external: true, name: YOUR_PROXY_NETWORK}}`. The `ports:` lines can then go.
 3. Add a proxy site for it that passes requests to `http://ai-hub-demo:8790` with **no** `Authorization` header added (`proxy_set_header
    Authorization "";`), no basic login, and the same security headers as the hub's own site. Keep a request size limit of a few MiB.
 4. Restart the demo (`docker compose up -d`) and the proxy, then open the address in a private window: you should see the demo banner,

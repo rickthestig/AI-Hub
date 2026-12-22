@@ -29,14 +29,15 @@ function groupsRow(g,people,projects,pane){
     const inside=new Set(g.members.map(m=>m.user)),free=people.filter(u=>!inside.has(u.id)&&!u.disabled);
     if(free.length){
       const who=groupsSelect([['','Add a person…'],...free.map(u=>[u.id,u.name])],'','Add a person to '+g.name);
-      who.onchange=run(async()=>{if(!who.value)return;await api('group_member_set',{id:g.id,user:who.value});notice('Added to '+g.name+'.');await groupsRender(pane)});
+      choiceAsk(who,{ask:to=>g.projects.length?{title:`Add ${free.find(u=>u.id===to)?.name||'this person'} to ${g.name}?`,text:'They get what the group gives at once: '+g.projects.map(p=>p.name+' ('+p.role+')').join(', ')+', never more than their own role on the hub.',yes:'Add to group'}:null,
+        save:async to=>{await api('group_member_set',{id:g.id,user:to});notice('Added to '+g.name+'.');return ()=>groupsRender(pane)}});
       acts.append(who);
     }
     if(g.members.length){
       const out=groupsSelect([['','Take out…'],...g.members.map(m=>[m.user,m.name])],'','Take a person out of '+g.name);
-      out.onchange=run(async()=>{if(!out.value)return;const m=g.members.find(x=>x.user===out.value);
-        if(!await askYesNo({title:`Take ${m.name} out of ${g.name}?`,text:'They lose what the group gave them in its projects; their own memberships stay.',yes:'Take them out',danger:true})){out.value='';return}
-        await api('group_member_set',{id:g.id,user:m.user,member:false});notice(m.name+' is out of '+g.name+'.');await groupsRender(pane);peopleRefreshWork()});
+      const them=id=>g.members.find(x=>x.user===id);
+      choiceAsk(out,{ask:to=>({title:`Take ${them(to).name} out of ${g.name}?`,text:'They lose what the group gave them in its projects; their own memberships stay.',yes:'Take them out',danger:true}),
+        save:async to=>{const m=them(to);await api('group_member_set',{id:g.id,user:m.user,member:false});notice(m.name+' is out of '+g.name+'.');return async()=>{await groupsRender(pane);peopleRefreshWork()}}});
       acts.append(out);
     }
   }
@@ -45,7 +46,8 @@ function groupsRow(g,people,projects,pane){
   if(free.length){
     const proj=groupsSelect([['','Add to a project…'],...free.map(p=>[p.id,p.name||p.id])],'','Add '+g.name+' to a project');
     const role=groupsSelect(peopleRolesShort,'member','Role of '+g.name+' there');
-    proj.onchange=run(async()=>{if(!proj.value)return;await api('group_project_set',{id:g.id,project_id:proj.value,role:role.value});notice(`${g.name} is now a ${role.value} there.`);await groupsRender(pane)});
+    choiceAsk(proj,{ask:to=>({title:`Add ${g.name} to ${free.find(p=>p.id===to)?.name||'this project'} as ${role.value}?`,text:(g.members.length?`Its ${g.members.length===1?'one person gets':g.members.length+' people get'} that role there at once`:'Everyone put in it later gets that role there')+', never more than their own role on the hub. To give another role, pick it first in the menu beside this one.',yes:'Add as '+role.value}),
+      save:async to=>{await api('group_project_set',{id:g.id,project_id:to,role:role.value});notice(`${g.name} is now a ${role.value} there.`);return ()=>groupsRender(pane)}});
     acts.append(proj,role);
   }
   for(const p of g.projects){
@@ -105,7 +107,8 @@ function groupsProjectRender(r,project){
     if(g.source==='scim')head.append(' ',pill('identity provider','neutral'));
     info.append(head);
     const role=groupsSelect(peopleRolesShort,g.role,'Role of '+g.name+' in this project');
-    role.onchange=run(async()=>{await api('group_project_set',{id:g.id,project_id:project,role:role.value});notice(`${g.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
+    choiceAsk(role,{ask:(to,was)=>({title:`Make ${g.name} a ${to} in this project?`,text:`Its ${g.members===1?'one person goes':g.members+' people go'} from ${was} to ${to} here at once: they can then ${peopleRoleMeans[to]||to}, never more than their own role on the hub.`,yes:'Make it a '+to,no:'Keep '+was}),
+      save:async to=>{await api('group_project_set',{id:g.id,project_id:project,role:to});notice(`${g.name} is now a ${to} here.`);return async()=>{await peopleMembersRender();peopleRefreshWork()}}});
     const rm=el('button','Remove','sm danger-ghost');rm.type='button';
     rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Take ${g.name} off this project?`,text:'Its members lose what the group gave them here.',yes:'Take it off',danger:true}))return;await api('group_project_set',{id:g.id,project_id:project,role:''});notice('Taken off.');await peopleMembersRender();peopleRefreshWork()});
     const acts=el('span',undefined,'row-actions');acts.append(role,rm);

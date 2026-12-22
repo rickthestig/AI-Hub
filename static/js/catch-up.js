@@ -7,17 +7,21 @@
    - What runs next: routines, scheduled tests and automation windows of the next 48 hours from upcoming_runs, in your time and the
      schedule's own zone when it differs, with the computer, an estimate only when a past run gives one, clock changes and two runs on one
      computer at once. Reading it sends nothing.
+   Both stay open while they refresh, at most once a minute and only while Home is on screen (hub 1.231.0; Retry, Mark reviewed, Undo and
+   Home's own Refresh ask at once). While you are in one of them the new version waits until you leave it.
    Every top-level name here starts with cu. Nothing here uses innerHTML. */
 const CU_SEEN='aihub.catchup.seen';
-let cuGen=0;
+let cuGen=0,cuAt=0;
+const CU_EVERY=60000;
 function cuPoint(){const v=typeof prefGet==='function'?prefGet(CU_SEEN,null):null;return v&&typeof v.at==='number'?v:{at:Date.now()/1000-86400,prev:null,first:true}}
 function cuMoney(x){return typeof fmtMoney==='function'?fmtMoney(x||0):'$'+(Math.round((x||0)*100)/100).toFixed(2)}   // hub 1.217.0: static/js/display.js
 // What happened since `at`, from the answers that came back (pure: exported for the node test). failed: the parts that did not load.
 function cuSummary(at,got){
-  const out={done:[],blockers:[],decisions:[],incidents:[],spend:null,failed:[]};
+  const out={done:[],doneMore:false,blockers:[],decisions:[],incidents:[],spend:null,failed:[]};
   const ok=k=>got[k]&&got[k].status==='fulfilled',v=k=>got[k].value;
   for(const k of ['done','board','decisions','incidents','spend'])if(!ok(k))out.failed.push(k);
   if(ok('done'))out.done=(v('done').rows||[]).filter(r=>r.status==='done'&&(r.finished||r.updated||0)>at);
+  if(ok('done')){const rows=v('done').rows||[];out.doneMore=!!v('done').more&&rows.length>0&&rows.every(r=>(r.finished||r.updated||0)>at)}   // 1.231.0: the page the hub sent is full of new ones, so there may be more
   if(ok('board'))out.blockers=(v('board').tasks||v('board').columns&&Object.values(v('board').columns).flat()||[]).filter(t=>t&&t.status!=='done'&&t.status!=='cancelled'&&(t.updated||0)>at&&(t.status==='needs_you'||t.needs_yes||(t.pickup&&(t.pickup.alert||t.pickup.lease==='lost'))));
   if(ok('decisions'))out.decisions=(v('decisions').decided||[]).filter(d=>(d.at||0)>at);
   if(ok('incidents'))out.incidents=(v('incidents').incidents||[]).filter(i=>(i.created||0)>at);
@@ -33,8 +37,10 @@ function cuBox(){
   if(!box){const ov=$('home-overview');if(!ov)return null;box=el('div',undefined,'home-catchup');box.id='home-catchup';ov.before(box)}
   return box;
 }
-async function cuRefresh(){
-  const box=cuBox();if(!box)return;const gen=++cuGen;
+async function cuRefresh(now){
+  const away=typeof currentView!=='undefined'&&currentView!=='home'||typeof document!=='undefined'&&document.hidden;
+  if(!now&&(away||cuAt&&Date.now()-cuAt<CU_EVERY))return;
+  const box=cuBox();if(!box)return;const gen=++cuGen;cuAt=Date.now();
   const point=cuPoint(),loadedAt=Date.now()/1000;
   const calls={done:api('board_completed',{view:'tasks',limit:50}),board:api('board_list',{done:0}),decisions:api('approvals_inbox'),
     incidents:api('incidents_list',{state:'all'}),spend:api('cost_ledger',{limit:500})};
@@ -43,14 +49,29 @@ async function cuRefresh(){
   const s=cuSummary(point.at,got);
   let up=null;try{up=await api('upcoming_runs',{hours:48})}catch(e){up={error:e.message||String(e)}}
   if(gen!==cuGen)return;
-  box.replaceChildren(cuCatchUp(s,point,loadedAt),cuNext(up));
+  cuPut(box,[cuCatchUp(s,point,loadedAt),cuNext(up)],gen,now);
+}
+// Put the two sections in place: open ones stay open, and while the keyboard or a press is in them the old ones stay until it leaves.
+function cuPut(box,parts,gen,now){
+  const active=typeof document!=='undefined'?document.activeElement:null,inside=()=>typeof document!=='undefined'&&document.activeElement&&box.contains(document.activeElement);
+  if(active&&box.contains(active)&&!now){
+    const wait=()=>setTimeout(()=>{if(gen!==cuGen)return;if(inside())arm();else cuPut(box,parts,gen,true)},400);   // a press on a button inside moves the focus first
+    const arm=()=>box.addEventListener('focusout',wait,{once:true});
+    arm();return;
+  }
+  const at=active&&box.contains(active)?{part:active.closest('details')?.dataset.cu,label:active.textContent}:null;
+  const open=new Set([...box.children].filter(d=>d.open).map(d=>d.dataset.cu));
+  for(const d of parts)if(open.has(d.dataset.cu))d.open=true;
+  box.replaceChildren(...parts);
+  const part=at&&parts.find(d=>d.dataset.cu===at.part);
+  if(part)([...part.querySelectorAll('button')].find(b=>b.textContent===at.label&&!b.disabled)||part.querySelector('summary')).focus({preventScroll:true});
 }
 function cuCatchUp(s,point,loadedAt){
-  const d=el('details',undefined,'cu-panel');
+  const d=el('details',undefined,'cu-panel');d.dataset.cu='seen';
   const since=point.first?'the last day':new Date(point.at*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  d.append(el('summary',s.count?`Since you last looked (${since}): ${s.count} new`:`Since you last looked (${since}): nothing new`));
+  d.append(el('summary',s.count?`Since you last looked (${since}): ${s.count}${s.doneMore?' or more':''} new`:`Since you last looked (${since}): nothing new`));
   const list=el('ul',undefined,'bv-list');
-  if(s.done.length)list.append(el('li',s.done.length+' task'+(s.done.length===1?'':'s')+' finished: '+s.done.slice(0,3).map(r=>r.title).join(', ')+(s.done.length>3?' and more':'')));
+  if(s.done.length)list.append(el('li',s.done.length+(s.doneMore?' or more':'')+' task'+(s.done.length===1&&!s.doneMore?'':'s')+' finished: '+s.done.slice(0,3).map(r=>r.title).join(', ')+(s.done.length>3?' and more':'')));
   for(const t of s.blockers.slice(0,5)){
     const li=el('li');li.append(el('strong',t.title||t.id),' ');
     const b=typeof uxBlocker==='function'?uxBlocker(t):null;li.append(b?b.why+' Next step: '+b.action:'Needs you.');list.append(li);
@@ -65,12 +86,12 @@ function cuCatchUp(s,point,loadedAt){
   if(s.failed.length){
     const names={done:'finished work',board:'the Board',decisions:'decisions',incidents:'incidents',spend:'spending'};
     d.append(el('p','Could not load '+s.failed.map(k=>names[k]).join(', ')+'. Mark reviewed waits until every part has loaded.','note small-note'));
-    const r=el('button','Retry','sm');r.type='button';r.onclick=()=>cuRefresh();acts.append(r);
+    const r=el('button','Retry','sm');r.type='button';r.onclick=()=>cuRefresh(true);acts.append(r);
   }
   const mark=el('button','Mark reviewed','sm');mark.type='button';mark.disabled=!!s.failed.length;
-  mark.onclick=()=>{if(typeof prefSet==='function')prefSet(CU_SEEN,{at:loadedAt,prev:point.first?null:point.at});cuRefresh()};
+  mark.onclick=()=>{if(typeof prefSet==='function')prefSet(CU_SEEN,{at:loadedAt,prev:point.first?null:point.at});cuRefresh(true)};
   acts.append(mark);
-  if(point.prev!=null&&!point.first){const u=el('button','Undo','ghost sm');u.type='button';u.onclick=()=>{if(typeof prefSet==='function')prefSet(CU_SEEN,{at:point.prev,prev:null});cuRefresh()};acts.append(u)}
+  if(point.prev!=null&&!point.first){const u=el('button','Undo','ghost sm');u.type='button';u.onclick=()=>{if(typeof prefSet==='function')prefSet(CU_SEEN,{at:point.prev,prev:null});cuRefresh(true)};acts.append(u)}
   d.append(acts);
   return d;
 }
@@ -81,7 +102,7 @@ function cuWhen(ts,zone){
   return there&&there.split(' '+zone)[0]!==local?local+' (your time) · '+there:local;
 }
 function cuNext(up){
-  const d=el('details',undefined,'cu-panel');
+  const d=el('details',undefined,'cu-panel');d.dataset.cu='next';
   if(!up||up.error){d.append(el('summary','What runs next: could not load'),el('p',up&&up.error||'','muted small-note'));return d}
   const items=up.items||[];
   d.append(el('summary',items.length?`What runs next (48 hours): ${items.length}`+(up.conflicts&&up.conflicts.length?`, ${up.conflicts.length} on the same computer at once`:''):'What runs next (48 hours): nothing scheduled'));
@@ -101,4 +122,5 @@ function cuNext(up){
 {
   const f=window.homeRefresh;
   if(typeof f==='function')window.homeRefresh=async function(...a){const r=await f.apply(this,a);try{if(typeof portalMay!=='function'||portalMay('upcoming_runs'))cuRefresh()}catch(e){}return r};
+  $('home-refresh')?.addEventListener('click',()=>{if(typeof portalMay!=='function'||portalMay('upcoming_runs'))cuRefresh(true)});   // 1.231.0: home.js holds the unwrapped homeRefresh
 }

@@ -45,7 +45,9 @@ class AtRestTests(unittest.TestCase):
   with store.connect() as c:
    rows={r['slot']:r for r in c.execute('SELECT * FROM atrest_keys')}
   self.assertEqual(set(rows),{'token','recovery'}); self.assertEqual(rows['token']['kid'],rows['recovery']['kid'])
-  self.assertNotIn(b'web-secret',Path(os.environ['AI_DATA'],'hub.sqlite3').read_bytes() if not store.PG else b'')
+  # Read by another process: closing the file here would drop the locks SQLite holds on it for this whole process, and the next test that starts
+  # a second hub process on this database (event_rules_cases.py does) would damage it.
+  if not store.PG: self.assertEqual(subprocess.run([sys.executable,'-c',"import sys; sys.exit(b'web-secret' in open(sys.argv[1],'rb').read())",str(Path(os.environ['AI_DATA'],'hub.sqlite3'))]).returncode,0)
 
  def test_turning_it_on_needs_the_recovery_key_written_down_and_off_decrypts_everything(self):
   store.atrest_set(on=False)

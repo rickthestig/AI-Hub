@@ -56,7 +56,8 @@ Then restart the hub. `stage` runs the same checks as the page.
   token (meta row `sealed_carried`) and opens old values with it; a hub moved again carries it on. Otherwise enter them again, as the
   portal asks.
 - **Computers and apps** keep their keys and find the new hub once their client points at its address (`aihub.py setup --url`, or edit
-  the client config).
+  the client config). A project folder with saves made after the backup stops and asks which version to keep
+  ([full-backups.md](full-backups.md#restoring)).
 - **Not in a backup**: the old hub's web token and setup code, its TLS certificates and proxy settings, and anything outside the database
   (the deploy log, off-disk copy folders). Settings that name the old address, such as `PUBLIC_ORIGIN`, a Git link's push key on a
   computer or alert destinations, may need checking.

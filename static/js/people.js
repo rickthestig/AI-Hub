@@ -12,6 +12,12 @@ function peopleSelect(id,opts,value){
   if(value!==undefined)s.value=value;
   return s;
 }
+// The question before a role changes, up or down (hub 1.231.0): who, where, from what to what, and what that means.
+const peopleRoleMeans={maintainer:'change the project and manage who is in it',member:'read and change the project',viewer:'only read the project'};
+function peopleRoleAsk(who,where,to,was,more){
+  const up=['viewer','member','maintainer'].indexOf(to)>['viewer','member','maintainer'].indexOf(was);
+  return {title:`Make ${who} a ${to} ${where}?`,text:`${who} ${up?'gets more':'loses some'} access: from ${was} to ${to}. As a ${to}, they can ${peopleRoleMeans[to]||to}.${more?' '+more:''} It takes effect at once.`,yes:'Make them a '+to,no:'Keep '+was};
+}
 function peopleField(label,input){const l=el('label',label);l.append(input);return l}
 // The hub mode and the people on it, read once a minute at most (the pickers ask often).
 async function peopleList(fresh){
@@ -66,7 +72,8 @@ function peopleRow(u,pane){
   if(u.note)info.append(el('small',u.note,'note'));
   const actions=el('span',undefined,'row-actions'),more=el('span',undefined,'row-actions row-settings');
   const role=peopleSelect('',peopleRolesShort,u.role);role.setAttribute('aria-label','Role of '+u.name);
-  role.onchange=run(async()=>{await api('person_set',{id:u.id,role:role.value});notice(`${u.name} is now a ${role.value} on this hub.`);await peopleLoad(pane,true)});
+  choiceAsk(role,{ask:(to,was)=>({...peopleRoleAsk(u.name,'on this hub',to,was,'This is the most they may do in any project, whatever their role there.')}),
+    save:async to=>{await api('person_set',{id:u.id,role:to});notice(`${u.name} is now a ${to} on this hub.`);await peopleLoad(pane,true)}});
   const off=el('button',u.disabled?'Enable':'Disable','sm'+(u.disabled?'':' danger-ghost'));off.type='button';
   off.onclick=busyHandler(off,async()=>{
     if(!u.disabled&&!await askYesNo({title:`Disable ${u.name}?`,text:`Their ${u.keys.length} key${u.keys.length===1?'':'s'} stop working at once, and their locks and intents end. Their projects and keys are kept, so you can enable them again.`,yes:'Disable person',danger:true}))return;
@@ -125,8 +132,9 @@ function peopleMembersPanel(){
   form.append(pair,add);
   form.onsubmit=busyHandler(add,async()=>{
     if(!who.value||!current)return;
-    await api('project_member_set',{project_id:current.id,user:who.value,role:role.value});
-    notice('Added to this project.');await peopleMembersRender();
+    const id=current.id,name=current.name;
+    await api('project_member_set',{project_id:id,user:who.value,role:role.value});
+    notice(current&&current.id===id?'Added to this project.':`Added to "${name}".`);await peopleMembersRender();
   });
   p.append(el('h3','Members'),note,list,form);
   const after=$('project-access-panel');if(after)after.after(p);else{const danger=$('project-danger');if(danger)danger.before(p);else home.append(p)}
@@ -143,7 +151,7 @@ function peopleMemberRow(m,project){
   row.append(icon('user','row-ico'),info);
   if(!direct)return row;   // nothing of their own to change here
   const role=peopleSelect('',peopleRolesShort,direct);role.setAttribute('aria-label','Role of '+m.name+' in this project');
-  role.onchange=run(async()=>{await api('project_member_set',{project_id:project,user:m.user,role:role.value});notice(`${m.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
+  choiceAsk(role,{ask:(to,was)=>peopleRoleAsk(m.name,'in this project',to,was),save:async to=>{await api('project_member_set',{project_id:project,user:m.user,role:to});notice(`${m.name} is now a ${to} here.`);return async()=>{await peopleMembersRender();peopleRefreshWork()}}});
   const rm=el('button','Remove','sm danger-ghost');rm.type='button';
   rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove ${m.name} from this project?`,text:'Their keys stop reaching it at once, and their locks and intents here end.',yes:'Remove person',danger:true}))return;await api('project_member_set',{project_id:project,user:m.user,role:''});notice('Removed.');await peopleMembersRender();peopleRefreshWork()});
   const actions=el('span',undefined,'row-actions');actions.append(role,rm);

@@ -3,7 +3,8 @@
    Both show live sessions only: a stopped one leaves a minute after it stopped (its next prompt brings it back), a stale one after
    two hours, so the panel stays small however many sessions have run. Rows are kept by key and updated in place, so a state change
    only recolours its dot; a new row fades in once, a leaving row fades out. Refreshes every 20 s while one of the two views is
-   showing and the tab is visible. Both looks load this script. */
+   showing and the tab is visible. A session whose save at the end of the turn failed stays listed, first, until a later save works (hub 1.230.0).
+   Both looks load this script. */
 const NOW_STATES={working:['Working','success'],asking:['Needs you','warn'],stopped:['Stopped','neutral']};
 const NOW_NAMES={claude:'Claude',codex:'Codex',opencode:'OpenCode',gemini:'Gemini',copilot:'Copilot',qwen:'Qwen',crush:'Crush',amp:'Amp',pi:'Pi'};
 const NOW_ORDER={asking:0,working:1,stopped:2};   // what needs you first, then what is running
@@ -20,19 +21,21 @@ function nowPanel(id,where,compact){
   box.append(head,list);where(box);
   return nowPanels[id]={box,list,rows:new Map(),shown:false,last:[],timer:0};
 }
-function nowLabel(r){const s=NOW_STATES[r.state]||[r.state,'neutral'];return r.stale?[s[0]+' · no news','neutral']:s}
+const nowUnsaved=r=>/^Save failed/.test(r.save_problem||'');   // hub 1.230.0: the save at the end of its turn did not work, and none has since
+function nowLabel(r){if(r.state==='stopped'&&nowUnsaved(r))return ['Not saved','danger'];const s=NOW_STATES[r.state]||[r.state,'neutral'];return r.stale?[s[0]+' · no news','neutral']:s}
 function nowRow(){
   const row=el('div',undefined,'now-row');row.setAttribute('role','listitem');
   const dot=el('span',undefined,'now-dot'),main=el('div',undefined,'now-main'),top=el('div',undefined,'now-top'),task=el('p','','now-task'),side=el('div',undefined,'now-side');
   const done=el('p','','now-task now-result');done.hidden=true;   // hub 1.61.0: what it last did (its result), from client aihub-1.27.0
+  const unsaved=el('p','','now-task now-unsaved');unsaved.hidden=true;   // hub 1.230.0: what went wrong with the save at the end of its turn
   dot.setAttribute('aria-hidden','true');
-  main.append(top,task,done);row.append(dot,main,side);
+  main.append(top,task,done,unsaved);row.append(dot,main,side);
   return row;
 }
 function nowPaint(row,r){
-  const [text,kind]=nowLabel(r),was=row.dataset.state,state=r.stale?'stale':r.state;
-  row.dataset.state=state;row.classList.remove('is-working','is-asking','is-stopped','is-stale');row.classList.add('is-'+state);
-  const [dot,main,side]=row.children,[top,task,done]=main.children;
+  const [text,kind]=nowLabel(r),was=row.dataset.state,state=r.stale?'stale':r.state==='stopped'&&nowUnsaved(r)?'unsaved':r.state;
+  row.dataset.state=state;row.classList.remove('is-working','is-asking','is-stopped','is-stale','is-unsaved');row.classList.add('is-'+state);
+  const [dot,main,side]=row.children,[top,task,done,unsaved]=main.children;
   dot.title=text;
   const where=r.project_name||r.folder||'';
   top.replaceChildren(el('strong',NOW_NAMES[r.agent]||r.agent,'now-agent'),el('span',(r.person?r.person+' · ':'')+'Key: '+r.client_label,'muted now-client'));
@@ -45,6 +48,7 @@ function nowPaint(row,r){
   }
   task.textContent=r.task||'No prompt reported yet.';task.title=r.task||'';
   done.textContent=r.result?'Last done: '+r.result:'';done.title=r.result||'';done.hidden=!r.result;
+  unsaved.textContent=r.save_problem?r.save_problem.replace(/[.\s]+$/,'')+(nowUnsaved(r)?'. The work is still in the folder on that computer, which tries again by itself.':''):'';unsaved.title=unsaved.textContent;unsaved.hidden=!r.save_problem;
   side.replaceChildren(pill(text,kind),timeEl(r.updated));
   if(was&&was!==state&&motionOK()){row.classList.remove('now-changed');void row.offsetWidth;row.classList.add('now-changed')}   // one soft flash on a real change
 }
@@ -54,18 +58,18 @@ function nowGroups(rows){
   return [...groups.values()];
 }
 const nowKey=r=>[r.client,r.agent,r.session].join('|');
-function nowLive(rows,now){return rows.filter(r=>now-r.updated<(r.state==='stopped'?NOW_STOPPED_FOR:r.stale?NOW_STALE_FOR:Infinity))}
+function nowLive(rows,now){return rows.filter(r=>nowUnsaved(r)||now-r.updated<(r.state==='stopped'?NOW_STOPPED_FOR:r.stale?NOW_STALE_FOR:Infinity))}
 function nowSummary(p,live){
-  const busy=live.filter(r=>!r.stale&&r.state==='working').length,asking=live.filter(r=>!r.stale&&r.state==='asking').length;
-  p.box.querySelector('.now-summary').textContent=busy||asking?[busy?busy+' working':'',asking?asking+' waiting for you':''].filter(Boolean).join(' · '):'No agent is working right now.';
+  const busy=live.filter(r=>!r.stale&&r.state==='working').length,asking=live.filter(r=>!r.stale&&r.state==='asking').length,unsaved=live.filter(nowUnsaved).length;
+  p.box.querySelector('.now-summary').textContent=busy||asking||unsaved?[unsaved?unsaved+(unsaved===1?' save failed':' saves failed'):'',busy?busy+' working':'',asking?asking+' waiting for you':''].filter(Boolean).join(' · '):'No agent is working right now.';
 }
 // When the next stopped row is due to leave: fade the rows that are due, then redraw from the same answer (no extra request).
 function nowSchedule(p,live,compact,now){
   clearTimeout(p.timer);
-  const due=live.filter(r=>r.state==='stopped').map(r=>r.updated+NOW_STOPPED_FOR-now);
+  const due=live.filter(r=>r.state==='stopped'&&!nowUnsaved(r)).map(r=>r.updated+NOW_STOPPED_FOR-now);
   if(!due.length)return;
   p.timer=setTimeout(()=>{
-    const t=Date.now()/1000,leaving=live.filter(r=>r.state==='stopped'&&t-r.updated>=NOW_STOPPED_FOR-0.2).map(r=>p.rows.get(nowKey(r))).filter(Boolean);
+    const t=Date.now()/1000,leaving=live.filter(r=>r.state==='stopped'&&!nowUnsaved(r)&&t-r.updated>=NOW_STOPPED_FOR-0.2).map(r=>p.rows.get(nowKey(r))).filter(Boolean);
     const fades=leaving.map(row=>anim(row,[{opacity:1},{opacity:0}],{duration:150,fill:'forwards'})).filter(Boolean);
     Promise.all(fades.map(a=>a.finished.catch(()=>{}))).then(()=>nowRender(p,p.last,compact));
   },Math.max(0,Math.min(...due))*1000+50);
@@ -73,7 +77,7 @@ function nowSchedule(p,live,compact,now){
 function nowRender(p,rows,compact){
   p.last=rows;
   const now=Date.now()/1000;
-  const live=nowLive([...rows].sort((a,b)=>(a.stale?3:NOW_ORDER[a.state]??2)-(b.stale?3:NOW_ORDER[b.state]??2)||b.updated-a.updated),now);
+  const live=nowLive([...rows].sort((a,b)=>nowUnsaved(b)-nowUnsaved(a)||(a.stale?3:NOW_ORDER[a.state]??2)-(b.stale?3:NOW_ORDER[b.state]??2)||b.updated-a.updated),now);
   const shown=compact?live.slice(0,NOW_FRONT):live;
   nowSummary(p,live);
   p.box.hidden=compact&&!rows.length;   // the front page stays quiet until an agent has ever reported; then it is one line when idle
@@ -99,13 +103,15 @@ async function agentsNow(){
   const front=currentView===($('home-view')?'home':'projects')&&!(window.AIHubWidgets&&AIHubWidgets.off('agents-now')),devices=currentView==='connections';   // 1.92.0: a person may take it off Projects (static/js/widgets.js)
   if(!front&&!devices)return;
   nowBusy=true;
+  const panels=[];   // 1.231.0: the ones on screen, made first so a read that fails can say so in them
   try{
     const w=typeof portalWho==='function'?await portalWho():null;
     if(typeof portalMay==='function'&&!portalMay('agent_status_list',w))return;
+    if(front)panels.push([nowPanel('now-front',b=>(window.AIHubWidgets&&AIHubWidgets.place('agents-now',b))||$('toggle-archived').parentNode.before(b),true),true]);
+    if(devices)panels.push([nowPanel('now-devices',b=>$('computers-panel').after(b),false),false]);
     const rows=await api('agent_status_list');
-    if(front)nowRender(nowPanel('now-front',b=>(window.AIHubWidgets&&AIHubWidgets.place('agents-now',b))||$('toggle-archived').parentNode.before(b),true),rows,true);
-    if(devices)nowRender(nowPanel('now-devices',b=>$('computers-panel').after(b),false),rows,false);
-  }catch(e){/* an older hub has no agent_status_list: show nothing */}
+    for(const [p,compact] of panels){if(typeof panelNote==='function')panelNote(p.box,null);nowRender(p,rows,compact)}
+  }catch(e){for(const [p] of panels)panelNote(p.box,e,'the agents',agentsNow)}   // an older hub has no agent_status_list: nothing shows (panelQuiet)
   finally{nowBusy=false}
 }
 setInterval(agentsNow,20000);

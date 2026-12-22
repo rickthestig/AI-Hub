@@ -87,6 +87,7 @@ function promptRow(h){
   if(bits.length)meta.append(' · '+bits.join(' · '));
   const task=el('small',h.prompt,'muted');task.style.overflowWrap='anywhere';
   info.append(head,meta,task);
+  if(h.caution&&typeof plantedCaution==='function')info.append(plantedCaution(h.caution));   // 1.234.0 (static/js/planted.js)
   if(h.hint){const why=el('p',h.hint,'small-note warn-text prompt-hint');why.style.overflowWrap='anywhere';info.append(why)}   // why it still waits (hub 1.53.0)
   if(h.reply)info.append(promptAnswer(h));
   row.append(icon('handoff','row-ico'),info);
@@ -103,14 +104,16 @@ async function promptRefresh(full){
   promptBusy=true;
   try{
     const box=promptPanel();
-    const [rows,computers]=await Promise.all([api('prompt_handoffs_list',{limit:20}),full||!$('prompt-to').options.length?api('computers_list'):null]);
+    const [rows,computers]=await Promise.all([api('prompt_handoffs_list',{limit:listWant('prompt-list',20,200),waiting_first:true}),full||!$('prompt-to').options.length?api('computers_list'):null]);
     if(computers)promptTargets(computers);
+    panelNote(box,null);
     const list=$('prompt-list'),open=new Set([...list.querySelectorAll('details[open]')].map(d=>d.closest('[data-id]')?.dataset.id));
-    list.replaceChildren(...rows.map(h=>{const r=promptRow(h);r.dataset.id=h.id;if(open.has(h.id)){const d=r.querySelector('details');if(d)d.open=true}return r}));
+    list.replaceChildren(...rows.slice(0,listN('prompt-list',20)).map(h=>{const r=promptRow(h);r.dataset.id=h.id;if(open.has(h.id)){const d=r.querySelector('details');if(d)d.open=true}return r}));
     if(!rows.length)list.append(emptyState('ill-inbox','No tasks sent yet.','Write one above: the answer shows up here.',true));
     fold(list,{keep:4,noun:'tasks',key:'prompt-list'});
+    listEnd(list,{key:'prompt-list',start:20,cap:200,got:rows.length,noun:'tasks',foldKey:'prompt-list',load:async()=>{for(let i=0;i<50&&promptBusy;i++)await new Promise(r=>setTimeout(r,100));await promptRefresh()}});   // 1.231.0: the ones that wait come first, whatever their age
     box.hidden=false;
-  }catch(e){/* an older hub has no prompt handoffs: show nothing */}
+  }catch(e){panelNote(promptPanel(),e,'the quick tasks',()=>promptRefresh(true))}   // quiet on an older hub (static/js/helpers.js)
   finally{promptBusy=false}
 }
 setInterval(()=>promptRefresh(false),20000);

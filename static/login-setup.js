@@ -24,7 +24,8 @@ function loginSetupStart(o={}){
  async function api(op,args={}){
   const r=await fetch(B+'api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
   const d=await r.json().catch(()=>({}));
-  if(r.status===401&&d.error==='Authentication required'){location.assign(signinUrl(false));throw Error('Signing in again...')}
+  if(r.status===401&&d.error==='Authentication required'){sessionEnded(signinUrl(false));throw Error('Sign in to continue, then try again.')}   // 1.231.0: in a window of its own, so what you typed stays (static/js/reauth.js)
+  if((r.ok||d.stepup)&&typeof reauthOk==='function')reauthOk();
   if(r.status===403&&d.stepup){stepupBanner(true);throw Error('Confirm it is you first (the button at the top), then try again.')}
   if(!r.ok)throw Error(d.error||'Request failed');
   return d;
@@ -253,6 +254,7 @@ function loginSetupStart(o={}){
   if(go){const target=where&&$(where);if(target)target.scrollIntoView()}   // the page grew after loading, so go back to the section asked for
  };
  const first=run(()=>load(true))();
+ if(!embedded&&typeof reauth==='object')reauth.back=()=>{if(!state)run(()=>load(true))()};   // 1.231.0: signed in again before anything was drawn
  // The portal loads it again each time Settings, Your account opens, and can send a section to show.
  return {loaded:first,reload:()=>run(()=>load(false))(),go:section=>{where=section||'';const t=where&&$(where);if(t)t.scrollIntoView({block:'start'})}};
 }

@@ -391,8 +391,10 @@ def scratch_check(hub, args, project, root, state):
     if not paths:
         if root is None or not state:
             raise ValueError('Name the paths you will change (in the project folder, the files changed there are used)')
-        manifest = hub.scan(root, hub.project_rule(root, offline=True))
-        known = state.get('manifest') or {}
+        left = {}
+        manifest = hub.scan(root, hub.project_rule(root, offline=True), left)
+        # a file that cannot be read is not a deletion (aihub-1.90.0)
+        known = {n: h for n, h in (state.get('manifest') or {}).items() if n in manifest or not any(n == s or s.endswith('/') and n.startswith(s) for s in left)}
         changed = sorted(p for p, h in manifest.items() if known.get(p) != h) + sorted(set(known) - set(manifest))
         if not changed:
             print(f'No file changed in this folder since revision {base}: nothing to check. Name the paths you are about to change.')

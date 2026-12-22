@@ -6,8 +6,8 @@ and it puts the old version and its data back if the new one does not start heal
 
 ## What you need
 
-- Python 3.8 or newer on the computer that runs Docker (standard library only, nothing to install).
-- Docker running, the same as for `start.sh` / `start.ps1`.
+- Python 3.8 or newer on the computer that runs the hub (standard library only, nothing to install).
+- Docker running, the same as for `start.sh` / `start.ps1`, or for a hub without Docker, the Python that runs it.
 - Your own files (`.env`, `update.json`, `backups/`) are never touched. Files you edited or added are kept
   (see "Your own changes" below).
 
@@ -29,6 +29,35 @@ shortcuts for `python update.py`.
 | `python update.py configure` | Shows or changes where updates come from (see below). | 0 |
 
 `--config other.json` uses another settings file instead of `update.json`.
+
+## How this folder runs the hub
+
+`update.py` rebuilds and checks the hub this folder runs, so it needs to know which one that is. `setup.py` writes it into
+`update.json`; a package started with `start.sh`, `start.ps1` or `docker compose` needs nothing. For a hub set up before
+`setup.py` wrote this down (hub 1.232.0), say it once:
+
+| How the hub runs | Say once |
+|---|---|
+| The package's Docker stack (`compose.yaml`) | nothing (`--kind package` goes back to it) |
+| Docker with your own domain (`compose.standalone.yaml`) | `python update.py configure --kind domain` |
+| Without Docker (`deploy/host/host.py`) | `python update.py configure --kind host` |
+
+**From the source.** In a folder that holds the hub's source (a Git clone or GitHub's source ZIP) updates are the source of
+each release, not the package. `setup.py` records the files as you downloaded them, so only files you changed count as yours.
+A source folder without that record takes the original files from the release it came from; when GitHub has no such release,
+you are asked about each file the update changes.
+
+**Without Docker.** The settings and data stay in `~/.ai-hub`, outside this folder. Use the hub's own Python:
+`.venv/bin/python update.py apply` (Windows: `.venv\Scripts\python update.py apply`), or any Python when the hub's is in `.venv`.
+
+- A hub that starts at sign-in through its systemd entry (`host.py service`) is stopped, updated and started again by itself.
+- A hub you started in a terminal, or with Windows Task Scheduler: stop it first. The update starts the new version once to
+  check it, stops it and prints the command that starts it again.
+- The snapshot holds the whole data folder except the hub's own checked backups, which are left alone. Python packages are
+  installed again only when `requirements.txt` changed.
+
+With `AI_HUB_DATA` set to a folder instead of a Docker volume, an update's snapshot does not hold the hub's data: make a full
+backup in the portal first ([full backups](docs/full-backups.md)).
 
 ## Where updates come from
 
@@ -90,8 +119,8 @@ cannot tell apart.
 
 ## What an update does
 
-1. **Download.** The release asset `ai-workspace-hub-test.zip` when the release has one, otherwise
-   GitHub's source ZIP of that release or commit. Downloads stay on GitHub's own addresses and are
+1. **Download.** The release asset `ai-workspace-hub-test.zip` when the release has one and this folder is not the
+   hub's source, otherwise GitHub's source ZIP of that release or commit. Downloads stay on GitHub's own addresses and are
    capped at `max_download_mb`.
 2. **Verify, before anything changes.** The ZIP must match the release's published `.sha256` file when
    there is one, every file must match the package's `MANIFEST.sha256` (or, for GitHub's source ZIP of a tag
@@ -158,7 +187,8 @@ answer from the hub it installs only with `"auto_install": true` in `update.json
   schtasks /Create /TN "AI Hub update" /SC MINUTE /MO 15 /TR "powershell -NoProfile -File C:\path\to\ai-workspace-hub-test\update.ps1 auto"
   ```
 
-The account running the timer needs Docker access, as for `start.sh`. `check` alone changes nothing and
+The account running the timer needs Docker access, as for `start.sh`. Without Docker, run it as the user the hub runs as; a hub
+started by hand is never stopped by a timer. `check` alone changes nothing and
 exits with 10 when an update is available, if you would rather only be told.
 
 ## Rolling back by hand
@@ -184,6 +214,11 @@ Unknown keys are refused.
 | Key | Default | Meaning |
 |---|---|---|
 | `repo` | `rickthestig/AI-Hub` | GitHub repository, `owner/name` |
+| `kind` | `docker` | `docker` or `host` (without Docker); `configure --kind` sets this and the next three |
+| `layout` | `package` | `source` when this folder holds the hub's source |
+| `compose` | `docker compose` | The Compose command and file, as a list of words |
+| `health_service` | `hub` | The hub's service in that file |
+| `host_config` | empty | Without Docker: the settings file, when you start the hub with `--config` |
 | `source` | `auto` | `release`, `branch`, or `auto` (latest release, else the branch) |
 | `branch` | (default branch) | Branch to follow |
 | `package_dir` | (repository root) | Folder inside the repository that holds the package, when it is not the root |

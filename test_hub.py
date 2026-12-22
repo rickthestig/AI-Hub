@@ -68,6 +68,7 @@ from hub_tests.blob_delta_cases import *  # noqa: F401,F403
 from hub_tests.audit_trail_cases import *  # noqa: F401,F403
 from hub_tests.audit_problems_cases import *  # noqa: F401,F403
 from hub_tests.secret_check_cases import *  # noqa: F401,F403
+from hub_tests.planted_cases import *  # noqa: F401,F403
 from hub_tests.guardrail_cases import *  # noqa: F401,F403
 from hub_tests.approvals_cases import *  # noqa: F401,F403
 from hub_tests.sso_cases import *  # noqa: F401,F403
@@ -213,15 +214,23 @@ from hub_tests.ask_cases import *  # noqa: F401,F403  (hub 1.211.0: in-portal qu
 from hub_tests.tablet_layout_cases import *  # noqa: F401,F403  (hub 1.213.0: the tablet layout, the task panel beside the board, the layout check's advisory tablet pass)
 from hub_tests.undo_cases import *  # noqa: F401,F403  (hub 1.214.0: Undo instead of "Are you sure?")
 from hub_tests.memory_housekeeping_cases import *  # noqa: F401,F403  (hub 1.215.0: memory housekeeping)
+from hub_tests.memory_history_cases import *  # noqa: F401,F403  (hub 1.229.0: memory history)
 from hub_tests.worker_providers_cases import *  # noqa: F401,F403  (1.216.0: the provider list for Docker workers)
 from hub_tests.display_choices_cases import *  # noqa: F401,F403  (1.217.0: display choices for dates, times and money)
 from hub_tests.project_rename_cases import *  # noqa: F401,F403  (hub 1.218.0: rename a project and edit its description)
+from hub_tests.receiver_cases import *  # noqa: F401,F403  (hub 1.230.0: failed saves on Agents now, long jobs past 30 minutes)
 from hub_tests.drop_upload_cases import *  # noqa: F401,F403  (hub 1.219.0: drop or paste files to upload, with a preview)
 from hub_tests.smalls_cases import *  # noqa: F401,F403  (1.220.0 to 1.224.0: shortcuts, offline banner, waiting count, copy and link, what's new)
 from hub_tests.glossary_help_cases import *  # noqa: F401,F403  (1.225.0: the glossary, help on the hub's words and the guides in the portal)
 from hub_tests.ask_confirms_board_cases import *  # noqa: F401,F403   (hub 1.226.0: every yes or no question asked with the portal's own pop-up)
 from hub_tests.jump_settings_cases import *  # noqa: F401,F403  (hub 1.227.0: Jump to lists settings before skills and finds every Settings panel)
 from hub_tests.browser_look_fixes_cases import *  # noqa: F401,F403  (hub 1.227.0: the dates form, outlined buttons, the provider form, Copy by a computer's id)
+from hub_tests.board_safety_cases import *  # noqa: F401,F403  (hub 1.228.0: one bad task, background job, half-written backup or full disk does not stop the rest)
+from hub_tests.portal_data_cases import *  # noqa: F401,F403  (hub 1.231.0: late answers, project Settings, redraws, paged history, long lists, role menus)
+from hub_tests.folder_sync_cases import *  # noqa: F401,F403   (sync safety: ignored files, a restored hub, conflicts file by file, renames)
+from hub_tests.portal_nav_cases import *  # noqa: F401,F403   (Back and Forward, the signed-out banner, panels that say what went wrong)
+from hub_tests.install_paths_cases import *  # noqa: F401,F403  (installing: the client download, names on the network, updates of each kind of install, what a package ships)
+from hub_tests.event_rules_cases import *  # noqa: F401,F403  (hub 1.233.0: "when this happens, do that" rules for a project)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

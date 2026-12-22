@@ -124,7 +124,7 @@ def _find_top(toks, words, start=0):
  return -1
 
 class Plan:
- """What to run for one SQLite statement. kind: sql, pragma, begin, commit, rollback, noop, drop_trigger."""
+ """What to run for one SQLite statement. kind: sql, pragma, begin, commit, rollback, savepoint, noop, drop_trigger."""
  __slots__ = ('kind', 'stmts', 'write', 'ddl', 'record', 'rowid', 'strip', 'pragma', 'immediate', 'schema_bound', 'upsert', 'name')
  def __init__(self, kind='sql'):
   self.kind = kind; self.stmts = []; self.write = False; self.ddl = False; self.record = None; self.rowid = False; self.strip = False
@@ -447,13 +447,13 @@ def translate_tokens(toks, schema, original, in_trigger=False):
  if first in ('COMMIT', 'END'): return Plan('commit')
  if first == 'ROLLBACK':
   if any(t.kind == 'id' and t.up == 'TO' for t in toks):
-   p = Plan('sql'); name = toks[-1]
+   p = Plan('savepoint'); name = toks[-1]
    p.stmts.append((f'ROLLBACK TO SAVEPOINT {_quote(_unquote(name))}', [])); return p
   return Plan('rollback')
  if first == 'SAVEPOINT':
-  p = Plan('sql'); p.stmts.append((f'SAVEPOINT {_quote(_unquote(toks[-1]))}', [])); return p
+  p = Plan('savepoint'); p.stmts.append((f'SAVEPOINT {_quote(_unquote(toks[-1]))}', [])); return p
  if first == 'RELEASE':
-  p = Plan('sql'); p.stmts.append((f'RELEASE SAVEPOINT {_quote(_unquote(toks[-1]))}', [])); return p
+  p = Plan('savepoint'); p.stmts.append((f'RELEASE SAVEPOINT {_quote(_unquote(toks[-1]))}', [])); return p
  if first in ('VACUUM', 'REINDEX'): return Plan('noop')
  if first == 'ANALYZE':
   p = Plan('sql'); p.stmts.append(('ANALYZE', [])); return p

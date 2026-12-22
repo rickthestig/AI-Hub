@@ -136,7 +136,7 @@ async def call_op(request):
  except sqlite3.IntegrityError as e:
   if 'legal hold' not in str(e): return _json({'error':'The hub could not do that'},500)
   return _json({'error':str(e)+". Settings, Data shows the hold; ending it is an owner's call"},400)
- except sqlite3.OperationalError: return _json({'error':'The hub is busy: retry shortly'},503,{'Retry-After':'2'})
+ except sqlite3.OperationalError as e: status,why,headers=store.db_answer(e,'the admin API','The hub is busy: retry shortly'); return _json({'error':why},status,headers)
  except Exception: return _json({'error':'The hub could not do that'},500)   # a bug: never a trace
 async def metrics(request):
  key,answer=await _key(request)
@@ -146,7 +146,7 @@ async def metrics(request):
   return _json({'error':'This admin API key does not have the metrics scope'},403)
  _read_done(request)
  try: db=await run_in_threadpool(store.admin_api_metrics_db)
- except sqlite3.OperationalError: return _json({'error':'The hub is busy: retry shortly'},503,{'Retry-After':'2'})
+ except sqlite3.OperationalError as e: status,why,headers=store.db_answer(e,'the admin API','The hub is busy: retry shortly'); return _json({'error':why},status,headers)
  fams=[dict(name='aihub_build_info',type='info',help="The hub's version and mode",samples=[('',dict(version=VERSION[0],mode='multi' if key['multi'] else 'single'),1)]),
   *db,*http_metrics.families(),
   dict(name='aihub_audit_unwritten_total',type='counter',help='Audit trail entries that could not be written since the hub started',samples=[('',{},audit_web.FAILED[0])]),

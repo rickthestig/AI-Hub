@@ -28,6 +28,7 @@ from hubstore.handoffs import _handoff_target, _own_pc
 from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _label, _pc_clients, _pc_name
 from hubstore.notify_events import alert_prompt_handoff
+from hubstore.planted_marks import planted_caution, planted_ready
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
@@ -128,6 +129,9 @@ def _view(c,r,full=True):
  else: d['to_label']=_target_label(c,d['to_device'])
  d['claimed_label']=_label(c,d['claimed_by']) if d['claimed_by'] else ''
  if d['status'] in WAITING and d['created']<time.time()-HANDOFF_DAYS*86400: d['status']='expired'
+ if d['status'] in WAITING:   # 1.234.0: signs of planted instructions in the prompt (hubstore/planted_marks.py)
+  caution=planted_caution(c,[('',d['prompt'])],'handoff')
+  if caution: d['caution']=caution
  if not full:  # lists: the start of each; prompt_handoff_get / handoff_result give the whole text
   d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],LIST_PROMPT)
   if d['reply']: d['reply_length']=len(d['reply']); d['reply']=_cut(d['reply'],LIST_REPLY)
@@ -226,6 +230,7 @@ def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=Fa
  if not isinstance(project,str) or len(project)>200: raise ValueError('project: a hub project id')
  if project and sender!='web': raise ValueError('Only the portal and its board name a project for a task')
  found=secret_gate('handoffs',sender,dict(prompt=prompt))   # possible secrets in the prompt: warned or refused (hubstore/secret_checks.py)
+ planted_ready([('',prompt)],'handoff')   # 1.234.0: before the write lock is taken (hubstore/planted_marks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if needs is None and isinstance(to,str) and not to.strip() and _routing().route_anyone(c): needs=[]  # the owner sends "anyone" tasks through the inbox
@@ -309,6 +314,9 @@ def _work_scope(c,handoff):
 
 def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,attempt_id=''):
  """Device or connector: take a waiting prompt handoff, so nobody else takes it as well. Returns it whole."""
+ with connect() as c:   # 1.234.0: the prompt is looked at before the write lock is taken (hubstore/planted_marks.py)
+  r=c.execute('SELECT prompt FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone() if isinstance(handoff_id,str) else None
+  if r: planted_ready([('',r['prompt'])],'handoff',c)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
   if not isinstance(attempt_id,str) or (attempt_id and not re.fullmatch('[0-9a-f]{32}',attempt_id)):
@@ -444,13 +452,15 @@ def prompt_handoff_withdraw(device_id,handoff_id):
  with connect() as c:
   if c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=? WHERE id=? AND from_device=? AND status IN ('pending','claimed')",(time.time(),handoff_id,device_id)).rowcount!=1: raise ValueError('No such unanswered prompt handoff from you')
  return {'cancelled':True}
-def prompt_handoffs_list(limit: int=30):
+def prompt_handoffs_list(limit: int=30,waiting_first: bool=False):
  """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply. A task that waits with nothing happening carries
- `hint`: why, in a sentence (an old client, a receiver that is not running, a question nobody answers, a computer with no desktop to ask on)."""
+ `hint`: why, in a sentence (an old client, a receiver that is not running, a question nobody answers, a computer with no desktop to ask on).
+ waiting_first=true lists the ones still waiting or under way before the finished ones, so newer finished work (board runs are kept here too)
+ never pushes a task you can still withdraw off the list (1.231.0)."""
  now=time.time()
  with connect() as c:
   out=[]
-  for r in c.execute('SELECT * FROM prompt_handoffs ORDER BY created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall():
+  for r in c.execute("SELECT * FROM prompt_handoffs ORDER BY "+("CASE WHEN status IN ('pending','claimed') THEN 0 ELSE 1 END," if waiting_first is True else '')+'created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall():
    d=_view(c,r,full=False); hint=_hint(c,d,now)
    if hint: d['hint']=hint
    out.append(d)

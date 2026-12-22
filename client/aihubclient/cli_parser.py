@@ -72,7 +72,10 @@ def _receiver_verbs(sub):
 
 def _project_verbs(sub):
     init = sub.add_parser('init'); init.add_argument('project'); init.add_argument('--create', action='store_true')
-    sub.add_parser('pull'); sub.add_parser('status'); sub.add_parser('unlink')
+    pull = sub.add_parser('pull', help='bring this folder to the hub\'s latest revision; refuses to overwrite local edits (sync combines them)')
+    pull.add_argument('--after-restore', action='store_true', help='the hub was put back from a backup: take its version; files here that differ are first copied to .aihub/kept')
+    sub.add_parser('status'); sub.add_parser('unlink')
+    sub.add_parser('repair', help='rebuild a damaged .aihub/state.json from this folder and the hub, changing no file of the project').add_argument('project', nargs='?', default='')
     sub.add_parser('retry').add_argument('--wait', action='store_true', help='retry transient connection failures until the checkpoint is sent')
     lp = sub.add_parser('link')
     lp.add_argument('--after-pull', action='append', default=[], metavar='CMD'); lp.add_argument('--action', action='append', default=[], metavar='NAME=CMD')
@@ -89,7 +92,14 @@ def _project_verbs(sub):
     pushp.add_argument('--summary', required=True); pushp.add_argument('--prompt', default=''); pushp.add_argument('--next-steps', default='')
     pushp.add_argument('--allow-empty', action='store_true', help='save a checkpoint even if no files changed')
     pushp.add_argument('--no-merge', action='store_true', help='fail when the hub has newer work instead of merging it in')
-    sub.add_parser('sync', help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
+    pushp.add_argument('--after-restore', action='store_true', help='the hub was put back from a backup: send this folder\'s version as a new save')
+    pushp.add_argument('--remove-ignored', nargs='*', metavar='FILE', help='also delete files this folder ignores from the hub: the ones named (a folder ends in /), or every one; the copies here stay')
+    sy = sub.add_parser('sync', help='combine newer work on the hub with local edits (three-way merge); pull refuses when there are local edits')
+    how = sy.add_mutually_exclusive_group()
+    how.add_argument('--mine', nargs='*', metavar='FILE', help='settle files changed on both sides: keep this folder\'s version')
+    how.add_argument('--theirs', nargs='*', metavar='FILE', help='settle files changed on both sides: take the hub\'s version (yours is copied to .aihub/kept first)')
+    how.add_argument('--resolved', nargs='*', metavar='FILE', help='settle files changed on both sides: you merged the hub\'s version (.aihub/conflicts/hub/) into them')
+    sy.add_argument('--all', action='store_true', help='with --mine, --theirs or --resolved: every waiting file')
 
 def _module_verbs(sub, status_hooks):
     """Verbs whose own options belong to their module (aihub.py task -h, skills -h, ...)."""

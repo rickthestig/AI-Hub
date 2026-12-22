@@ -41,7 +41,7 @@ async def hook(request):
   if e.status in (401,400):
    audit_web.note(request,'tracker_signature',f'{kind} webhook',kind='sign-in'); audit_web.refuse(request,e.why)
   return _plain('Refused' if e.status==401 else e.why,e.status)
- except sqlite3.OperationalError: return _plain('The hub is busy: retry shortly',503)
+ except sqlite3.OperationalError as e: status,why,_=store.db_answer(e,'a tracker webhook','The hub is busy: retry shortly'); return _plain(why,status)
  if out is None: return _plain('Not found',404)   # no such link, paused, or no signing secret: as if there were nothing here
  if call: call.throttle=False; call.handled=True   # a good signature: what it starts is recorded by hubstore/trackers.py
  return JSONResponse(out,headers={'Cache-Control':'no-store'})

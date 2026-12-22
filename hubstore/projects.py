@@ -100,15 +100,33 @@ def get_project(project_id: str, revision: int | None=None, history: bool=True, 
     meta=json.loads(x['metadata']); p['history'].append(dict(revision=x['revision'],created=x['created'],metadata=meta if full_history else _brief(meta)))
    for x in c.execute('SELECT * FROM pruned WHERE project=? ORDER BY revision DESC LIMIT ?',(project_id,limit-len(p['history']))):
     p['history'].append(dict(revision=x['revision'],created=x['created'],pruned=True,metadata=dict(summary=x['summary'],model=x['model'],device=x['device'],event_id='')))
-   from hubstore.provenance import pv_brief_for   # 1.128.0: each listed revision's signed provenance, in short (hubstore/provenance.py)
-   signed=pv_brief_for(c,project_id,[h['revision'] for h in p['history']])
-   for h in p['history']:
-    if h['revision'] in signed: h['provenance']=signed[h['revision']]
-   try:
-    from hubstore.work_log import wl_readable_history   # 1.155.0: readable titles for worker saves, the hub's start page saves marked
-    wl_readable_history(c,project_id,p['history'])
-   except Exception: pass
+   _history_marks(c,project_id,p['history'])
   return p
+def _history_marks(c,project_id,rows):
+ from hubstore.provenance import pv_brief_for   # 1.128.0: each listed revision's signed provenance, in short (hubstore/provenance.py)
+ signed=pv_brief_for(c,project_id,[h['revision'] for h in rows])
+ for h in rows:
+  if h['revision'] in signed: h['provenance']=signed[h['revision']]
+ try:
+  from hubstore.work_log import wl_readable_history   # 1.155.0: readable titles for worker saves, the hub's start page saves marked
+  wl_readable_history(c,project_id,rows)
+ except Exception: pass
+def project_history(project_id: str,before: int=0,limit: int=100):
+ """Portal (1.231.0): one page of a project's revisions, newest first, kept and pruned ones in one order: those below `before` (0: from the newest),
+ at most `limit` (1 to 500), each as get_project lists it. more says whether older ones are left; ask again with the last revision as `before`."""
+ for name,v in (('before',before),('limit',limit)):
+  if not isinstance(v,int) or isinstance(v,bool): raise ValueError(f'{name} must be a whole number')
+ limit=max(1,min(limit,500)); below=min(before,2**31-1) if before>0 else 2**31-1
+ with connect() as c:
+  project(c,project_id); rows=[]
+  for x in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? AND revision<? ORDER BY revision DESC LIMIT ?',(project_id,below,limit+1)):
+   rows.append(dict(revision=x['revision'],created=x['created'],metadata=_brief(json.loads(x['metadata']))))
+  for x in c.execute('SELECT * FROM pruned WHERE project=? AND revision<? ORDER BY revision DESC LIMIT ?',(project_id,below,limit+1)):
+   rows.append(dict(revision=x['revision'],created=x['created'],pruned=True,metadata=dict(summary=x['summary'],model=x['model'],device=x['device'],event_id='')))
+  rows.sort(key=lambda r:-r['revision']); more=len(rows)>limit; rows=rows[:limit]
+  _history_marks(c,project_id,rows)
+  return dict(project=project_id,history=rows,more=more,history_total=c.execute('SELECT count(*) FROM checkpoints WHERE project=?',(project_id,)).fetchone()[0],
+   pruned_total=c.execute('SELECT count(*) FROM pruned WHERE project=?',(project_id,)).fetchone()[0])
 def read_file(project_id: str,path: str,revision: int | None=None,include_text: bool=True,include_base64: bool=True,start_line: int | None=None,line_count: int | None=None):
  """Retrieve a versioned file as text and base64 bytes. For a text file pass include_base64=false to get only `text` (half the size);
  pass include_text=false to get only the bytes. A binary file always returns base64. start_line (1-based) and line_count read just those lines of a

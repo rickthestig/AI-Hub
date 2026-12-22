@@ -45,7 +45,8 @@ write the project's agent.json entry with `"docker_stack": {"stack": ..., "mode"
 ## Deploying
 
 Each later sync of the project deploys it: Deploy now in Settings, or a board deploy you approve after its work is done. The computer pulls
-the revision, runs the project's own `after_pull` steps if it has any, checks the compose file again, labels each service with the project,
+the revision, runs the project's own `after_pull` steps if it has any (again at the next sync when they failed or were cut off, client
+aihub-1.90.0), checks the compose file again, labels each service with the project,
 and runs `docker compose up -d --build --wait` (5 minutes to become healthy) for the project's own services only. A new stack also drops
 services the compose file no longer has; a joined stack never touches the other services. When the start fails, the images the services ran
 before are tagged back and started again, and the task fails with the output. The revision that went live is kept in

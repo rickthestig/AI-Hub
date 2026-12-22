@@ -58,12 +58,13 @@ class SetupChooserTests(unittest.TestCase):  # noqa: F405
             setup.main(['nonsense'])
 
     def test_host_option_installs_creates_secrets_and_starts_only_when_asked(self):
-        option = _load('option_host'); rec = Recorder(ROOT)  # noqa: F405
+        root = Path(tempfile.mkdtemp())  # noqa: F405  (setup writes update.json into the folder it sets up)
+        option = _load('option_host'); rec = Recorder(root)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(option.run(rec), 0)
         self.assertIn('pip', rec.cmds[-2] if len(rec.cmds) == 2 else rec.cmds[1])
         self.assertTrue(rec.cmds[-1][-1] == 'init'); self.assertFalse(any(c[-1] == 'run' for c in rec.cmds))
-        rec = Recorder(ROOT, answers=[True])  # noqa: F405
+        rec = Recorder(root, answers=[True])
         with contextlib.redirect_stdout(io.StringIO()):
             option.run(rec)
         self.assertEqual(rec.cmds[-1][-1], 'run')
@@ -94,4 +95,5 @@ class SetupChooserTests(unittest.TestCase):  # noqa: F405
             for option in (local, domain):
                 rec = Recorder(ROOT, docker=False); self.assertEqual(option.run(rec), 1); self.assertEqual(rec.cmds, [])  # noqa: F405
             full = Path(tempfile.mkdtemp()); (full / 'x').write_text('y')  # noqa: F405
-            rec = Recorder(ROOT, answers=[str(full)]); self.assertEqual(local.run(rec), 1); self.assertEqual(rec.cmds, [])  # noqa: F405
+            source = Path(tempfile.mkdtemp()); (source / 'release').mkdir(); (source / 'release/build_package.py').write_text('')  # noqa: F405  (a package has none, and is started as it is)
+            rec = Recorder(source, answers=[str(full)]); self.assertEqual(local.run(rec), 1); self.assertEqual(rec.cmds, [])  # noqa: F405

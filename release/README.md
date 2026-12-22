@@ -28,6 +28,12 @@ Release refresh 2026-11-11, source revision 42: include expanded regression test
 
 Release refresh 2026-11-12: source revision 49, Hub 1.7.0 / client aihub-1.5. README covers backups, alerts, modes, merging, unattended runs and overflow. Portable Compose exposes backup interval/retention and optional webhook; backups default to data/backups on the same disk. 142 server tests with client suites, seed lifecycle and fresh-install smoke including a real verified backup pass. No README publishing instructions permitted.
 
+## What the package holds
+
+Every guide in docs/ ships, except the pages kept for the people and agents building the hub (`DOCS_INTERNAL`, the same list as `hubweb/help_docs.py`), with all of docs/releases. A link to one of those kept pages becomes plain words in the package. Any other link in a shipped page to a file the package does not carry stops the build and names the page and the link: add the file to `FILES` or fix the link. `setup.py`, `deploy/setup/`, `deploy/standalone/` and `compose.standalone.yaml` ship too, so the package can also run without Docker or with a domain of its own.
+
+`MANIFEST.sha256` and `SOURCE.json` are made for each package and are never kept in the source: update.py reads them in a package, and old copies in the source made it take untouched files for changed ones. `update.py`, `UPDATING.md` and `updater/` are kept twice, at the root and in release/template: change both.
+
 ## README images
 
 The package README shows diagrams and screenshots from docs/images: four animated SVG diagrams, thirteen PNG portal screenshots and two animated WebPs, portal-animations.webp and portal-themes.webp (about 4.1 MB in all, taken from a throwaway hub with sample data only: made-up projects, computers and people). They are not saved in the hub, because the hub's tools can't take binary files of that size; the current set is in docs/images of the GitHub repository. Until they are saved under release/template/docs/images, build with `--images <folder>` pointing at a copy of that folder; images already in the template win. The build stops if README.md shows an image the package lacks. PNG, GIF, JPEG and WebP files are read as bytes and still scanned for private references.

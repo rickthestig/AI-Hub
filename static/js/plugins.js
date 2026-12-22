@@ -94,6 +94,7 @@ function pluginsPreview(out,p,args){
   const head=el('p');head.append(el('strong',`${p.name} ${p.version}`),' ',el('span',`(${p.id})`,'muted'),p.author?' by '+p.author:'');
   const body=[head];
   if(p.description)body.push(el('p',p.description));
+  if(p.planted&&p.planted.length&&typeof plantedNote==='function')body.push(plantedNote(p.planted,'This plugin'));   // 1.234.0 (static/js/planted.js)
   if(p.fetched_from)body.push(el('p','Read from '+p.fetched_from,'muted small-note'));
   if(p.too_old)body.push(el('p',p.too_old,'banner banner-warn'));
   if(p.installed)body.push(el('p',`A plugin with this id is already installed (${PLUGINS_ORIGIN[p.installed.origin]||p.installed.origin}, version ${p.installed.version}).`,'banner banner-warn'));
@@ -126,6 +127,7 @@ function pluginsRow(p,r){
   if(p.collect)what.push('collects data');
   info.append(head,el('small',what.join(' · '),'muted'));
   if(p.description)info.append(el('small',p.description,'muted'));
+  if(p.planted&&p.planted.length&&typeof plantedMark==='function')info.append(plantedMark(p.planted));
   if(p.collect){
     const dp=p.settings.data_projects,k=p.collect.key;
     info.append(el('small',`Reads ${p.collect.reads.map(pluginsReadName).join(', ')} · ${dp==='all'?'in every project':dp.length?'in '+dp.length+' project'+(dp.length>1?'s':''):'no projects picked yet (Settings)'} · ${k?'read key made '+pluginsWhen(k.made)+', last read '+pluginsWhen(k.used)+(k.reads?' ('+k.reads+' reads)':''):'no read key'}`,'muted'));
@@ -242,7 +244,8 @@ function pluginsUpdate(p,box,r){
     await pluginsSave('plugin_update_apply',{id:p.id,approve:picked},`${p.name} is now version ${p.pending.version}.`);
   });
   const row=el('div',undefined,'actions start');row.append(go);
-  box.replaceChildren(el('p',p.pending.text_changed?'Its agent or job text changed: check it with Add a plugin before you put it in.':'Only the version changed what it brings.','small-note'),...(ticks?[el('p','It needs these new permissions:','small-note'),ticks]:[]),row);
+  const marks=p.pending.planted&&p.pending.planted.length&&typeof plantedNote==='function'?[plantedNote(p.pending.planted,'The new version')]:[];   // 1.234.0
+  box.replaceChildren(...marks,el('p',p.pending.text_changed?'Its agent or job text changed: check it with Add a plugin before you put it in.':'Only the version changed what it brings.','small-note'),...(ticks?[el('p','It needs these new permissions:','small-note'),ticks]:[]),row);
 }
 /* ---- data collectors (1.113.0) ---- */
 async function pluginsKey(p,box){

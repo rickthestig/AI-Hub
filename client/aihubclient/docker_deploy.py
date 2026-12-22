@@ -509,7 +509,7 @@ def preview_addresses(stack, files, env=None, cwd=None):
 
 def deploy(hub, root, entry, project, revision):
     """Start or update the project's services in its stack. (ok, output). Puts the earlier images back when the start fails."""
-    conf = hub.agent_config()
+    conf = getattr(hub, 'agent_settings', hub.agent_config)()
     if not allowed(conf):
         return False, 'Docker deploys are off on this computer (aihub.py deploys docker on)'
     spec = entry.get('docker_stack') or {}

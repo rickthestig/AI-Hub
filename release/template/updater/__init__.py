@@ -7,6 +7,7 @@ Modules, in the order an update uses them:
   package         safe unpacking, the MANIFEST.sha256 check and the verified package (Staged)
   archive_source  install over a ZIP-extracted folder; git_source  install into a Git checkout
   stack           Docker Compose: images, volumes, start/stop, health
+  host_stack      the same for a hub that runs without Docker (deploy/host/host.py)
   snapshot        what is saved before an update, rollback, history
   flows           check / apply / rollback / status
 """

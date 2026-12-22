@@ -27,7 +27,7 @@ class SyncMergeTests:
   got=store.get_project(self.project); self.assertEqual((got['revision'],got['checkpoint']['summary']),(3,'from b'))
   self.assertEqual(base64.b64decode(store.read_file(self.project,'code.py')['content_base64']).decode(),'a=10\nb=2\nc=3\nd=40\n'); self.assertEqual(set(got['manifest']),{'code.py','keep.txt','theirs.txt','added.txt','mine.txt'})
   client.pull(self.a); self.assertEqual((self.a/'mine.txt').read_text(),'from b')
- def test_sync_stops_on_a_real_conflict_without_touching_anything(self):
+ def test_a_real_conflict_waits_and_everything_else_is_combined(self):
   self.start({'code.py':'a=1\nb=2\n','bin.dat':'x','del.txt':'d','other.txt':'o'})
   self.write(self.a,'code.py','a=5\nb=2\n'); (self.a/'bin.dat').write_bytes(b'\xff\xfe\x00A'); self.write(self.a,'del.txt','changed'); self.write(self.a,'other.txt','o2'); self.write(self.a,'both.txt','a'); client.push(self.a,'from a')
   self.write(self.b,'code.py','a=6\nb=2\n'); (self.b/'bin.dat').write_bytes(b'\xff\xfe\x00B'); (self.b/'del.txt').unlink(); self.write(self.b,'both.txt','b')
@@ -36,10 +36,11 @@ class SyncMergeTests:
   text=str(failed.exception)
   for name in ('code.py (both sides changed the same lines)','bin.dat (not mergeable text','del.txt (deleted on one side','both.txt (added on both sides)'): self.assertIn(name,text)
   self.assertNotIn('other.txt',text)
-  self.assertEqual({p.relative_to(self.b).as_posix():p.read_bytes() for p in self.b.rglob('*') if p.is_file() and '.aihub' not in p.parts},before)
-  self.assertEqual(client.load(self.b/'.aihub'/'state.json')['revision'],1); self.assertFalse((self.b/'.aihub'/'staging').exists()); self.assertFalse((self.b/'.aihub'/'sync.lock').exists())
-  with self.assertRaisesRegex(RuntimeError,'nothing was changed'): client.push_merging(self.b,'cannot')
-  self.assertFalse((self.b/'.aihub'/'pending.json').exists())
+  # the file only the hub changed arrived (before the conflicts waited one by one, sync changed nothing at all); every file in conflict is as it was here
+  self.assertEqual({p.relative_to(self.b).as_posix():p.read_bytes() for p in self.b.rglob('*') if p.is_file() and '.aihub' not in p.parts},{**before,'other.txt':b'o2'})
+  self.assertEqual(client.load(self.b/'.aihub'/'state.json')['revision'],2); self.assertFalse((self.b/'.aihub'/'staging').exists()); self.assertFalse((self.b/'.aihub'/'sync.lock').exists())
+  with self.assertRaisesRegex(RuntimeError,'Cannot combine 4 files'): client.push_merging(self.b,'cannot')
+  self.assertFalse((self.b/'.aihub'/'pending.json').exists()); self.assertEqual(store.get_project(self.project)['revision'],2)
  def test_sync_without_local_edits_is_a_pull_and_is_idempotent(self):
   self.start({'x.txt':'1'}); self.write(self.a,'x.txt','2'); client.push(self.a,'two')
   client.sync(self.b); self.assertEqual((self.b/'x.txt').read_text(),'2'); client.sync(self.b)

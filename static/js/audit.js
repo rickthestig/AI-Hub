@@ -9,14 +9,14 @@
    Result filter has "Refused or failed", a Reason filter narrows them, and a line above the list counts the last seven days' problems by
    reason, with a button for each that filters to it. */
 const AUDIT_TRAIL_WORDS={checkpoint:'Saved files',patch_files:'Changed files',restore_revision:'Restored a revision',create_project:'Made a project',
-  project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',undo_restore:'Brought back a deleted item',memory_rename:'Renamed a memory',memory_move:'Moved a memory',memory_batch:'Changed several memories',memory_import:'Imported memories',skill_publish:'Published a skill',
+  project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',undo_restore:'Brought back a deleted item',memory_rename:'Renamed a memory',memory_move:'Moved a memory',memory_batch:'Changed several memories',memory_import:'Imported memories',memory_version_restore:'Brought back an earlier or deleted memory',memory_history_clear:'Removed a memory\'s earlier versions for good',me_memory_restore:'Brought back an earlier or deleted memory',skill_publish:'Published a skill',
   handoff_create:'Handed work to a computer',handoff_prompt:'Sent a quick task',handoff_to_device:'Handed work to a computer',lock_files:'Locked files',unlock_files:'Unlocked files',
   lock_break:'Broke a lock',scratchpad_post:'Posted to the scratchpad',tokens_create:'Made a key',tokens_revoke:'Removed a key',key_policy:'Changed a key',
   key_check:'Key turned away',request_refused:'Request turned away',refused_calls_left_out:'More refused calls, counted',sign_in:'Signed in to the portal',
   sign_in_denied:'Turned down an app',portal_sign_out:'Signed out of the portal',app_register:'An app asked to connect',app_connected:'An app connected',
   app_token:'An app got a key',computer_key_asked:'A computer asked for a key',computer_key_issued:'A computer got a key',first_run_setup:'First-run setup',
   project_download:'Downloaded a project',audit_trail_export:'Exported the audit trail',audit_trail_settings_set:'Changed the audit trail settings',
-  audit_trail_forward_test:'Sent a test entry',secret_found:'Possible secret found',secret_check_settings_set:'Changed the secret checks',
+  audit_trail_forward_test:'Sent a test entry',secret_found:'Possible secret found',secret_check_settings_set:'Changed the secret checks',planted_found:'Text to look at',planted_fine:'Said a marked text is fine',planted_settings_set:'Changed the hold on marked skills',
   secret_check_project_set:'Changed a project\'s secret checks',
   agents_stop:'Stopped every agent',agents_resume:'Let agents run again',guardrail_key_set:'Changed a key\'s guardrails',guardrail_person_set:'Changed a person\'s guardrails',
   guardrails_default_set:'Changed the default guardrails',agent_status:'Agent status',get_project:'Opened a project',read_file:'Read a file',list_projects:'Listed projects',

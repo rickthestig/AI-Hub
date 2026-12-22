@@ -69,9 +69,10 @@ async function approvalsWidgetLoad(){
     approvalsWidgetAllowed=typeof portalMay!=='function'||portalMay('approvals_inbox',w);
     if(!approvalsWidgetAllowed){if(approvalsWidgetBox)approvalsWidgetBox.hidden=true;return}
     const inbox=await api('approvals_inbox');
+    if(approvalsWidgetBox&&typeof panelNote==='function')panelNote(approvalsWidgetBox,null);
     approvalsWidgetPaint(inbox);
     if(typeof approvalsCount==='function')approvalsCount(inbox.count);
-  }catch(e){/* an older hub, or a read the hub refused: leave the page as it is */}
+  }catch(e){panelNote(approvalsWidgetPanel(),e,'what waits for your yes',approvalsWidgetLoad)}   // quiet on an older hub, and for a role that may not read it
   finally{approvalsWidgetBusy=false}
 }
 // Settings, Approvals at one item (approvals.js shows it once the tab has loaded), or the whole tab.

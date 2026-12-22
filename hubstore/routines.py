@@ -227,6 +227,13 @@ def routine_run(id: str):
  with connect() as c: r=_get(c,id)
  return _send(r,'now',time.time())
 
+def routine_run_rule(id: str,now=None):
+ """1.233.0 (hubstore/event_rules.py): an event rule runs this routine now, by itself. The run's how is 'rule', so no rule runs on what comes of
+ it. Skipped while the routine's previous run still waits or runs, as a scheduled run is."""
+ now=now or time.time()
+ with connect() as c: r=_get(c,id); busy=_busy(c,id,now)
+ return dict(routine=id,outcome='skipped',detail='its previous run had not finished') if busy else _send(r,'rule',now)
+
 def _send(r,how,now):
  """One run: the routine's prompt as a quick task from the web portal, recorded in its runs (a refusal is recorded as failed, not raised).
  A routine with a recipe runs the recipe instead (hubstore/recipes.py)."""

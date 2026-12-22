@@ -24,7 +24,7 @@ function makeEnv({mode='single',hash='',store={},who,panes=true}={}){
     portalWho:fresh=>{calls.who+=fresh?1:0;return Promise.resolve(who===undefined?{mode:env.hubMode,hub_account:true}:who)},portalMay:()=>true,
     api:async(op,args)=>{calls.api.push(op);return env.answers[op]||{}},answers:{},hubMode:mode,
     openHubSettings:(tab,panel)=>{calls.open.push([tab,panel])},revealIn:node=>{calls.reveal.push(node.id)},
-    notice:(t,e)=>calls.notices.push([t,!!e]),connections:async()=>{calls.connections++},
+    notice:(t,e)=>calls.notices.push([t,!!e]),connectionsAgain:async()=>{calls.connections++},
     emptyState:(ill,title,note)=>{const n=mk('div','','empty');n.append(mk('strong',title),mk('p',note));return n},
     SETTINGS_TABS:[['general','General'],['data','Data'],['security','Security'],['plugins','Plugins']],SETTINGS_SUBS:SUBS,SETTINGS_SUB_OF:SUB_OF,settingsSubBars:{},
     SI_INTENTS:[{say:'Stop spending',tab:'usage'}],

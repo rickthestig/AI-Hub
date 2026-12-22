@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from .sync_rules import left_text, split_paths
 
 OUTPUT_KEEP = 5000
 PULL_TIMEOUT = 900
@@ -172,7 +173,8 @@ def task(hub, task, conf, run=subprocess.run):
         try:
             remote = hub.api('get_project', project_id=task['project'], revision=task['revision'], history=False)
             caps = {'blob': True}
-            for path, h in sorted(remote['manifest'].items()):
+            held, left = split_paths(hub, remote['manifest'])   # a path no computer holds (dist/x, from an agent's save) does not stop a test
+            for path, h in sorted(held.items()):
                 if not hub.valid_hash(h):
                     raise RuntimeError('Invalid blob hash for ' + path)
                 dest = hub.local_path(work, path)
@@ -183,6 +185,8 @@ def task(hub, task, conf, run=subprocess.run):
         overlay = job.get('overlay') or {}
         if overlay:   # aihub-1.85.0: a repair's candidate, the patched files laid over the pinned revision (hub 1.168.0)
             try:
+                overlay, more = split_paths(hub, overlay)
+                left.update(more)
                 for path, h in sorted(overlay.items()):
                     dest = hub.local_path(work, path)
                     if h is None:
@@ -195,7 +199,9 @@ def task(hub, task, conf, run=subprocess.run):
                     hub.fetch_file(task['project'], path, h, remote['revision'], dest, caps)
             except Exception as e:
                 return _result('infra', [f'Could not lay the candidate files over revision {task["revision"]}: {e}'], started, commands=fp)
-        lines.append(f"Revision {remote['revision']} ({len(remote['manifest'])} files) in a temporary folder"+(f", with {len(overlay)} file(s) of a repair candidate laid over it" if overlay else ''))
+        lines.append(f"Revision {remote['revision']} ({len(held)} files) in a temporary folder"+(f", with {len(overlay)} file(s) of a repair candidate laid over it" if overlay else ''))
+        if left:
+            lines.append('Not among them, because computers never hold them: ' + left_text(left))
         ref = None
         if image:
             if not shutil.which('docker'):

@@ -20,9 +20,10 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.holders import _key_label
 from hubstore.lookups import _key_person
-from hubstore.memory import _memory_base
+from hubstore.memory import _memory_base, _memory_drop, _memory_row, _memory_write
 from hubstore.notify import notify_wanted, notify_wanted_people
 from hubstore.notify_send import notify_event
+from hubstore.planted_marks import planted_approved, planted_new, planted_plain, planted_ready, planted_skill
 from hubstore.policy import Forbidden
 from hubstore.review_rules import ITEM_KINDS, REVIEW_HOOKS
 from hubstore.skills import _skill_blob, _skill_store
@@ -46,13 +47,20 @@ def _review_item(c,r):
   what=f'publish version {latest+1} of the skill {name}' if latest else f'publish the new skill {name}'
   extra=dict(name=name,action='publish',based_on=base,latest=latest,stale=base!=latest,files=len(body.get('files') or {}))
   summary=body.get('changelog') or body.get('description') or ''
+  found=_review_marks(c,name,latest,body)
  else:
   now=_memory_now(c,name)
   what=(f'delete the hub-wide memory {name}' if r['action']=='delete' else f'change the hub-wide memory {name}' if now else f'add the hub-wide memory {name}')
   extra=dict(name=name,action=r['action'],stale=_memory_base(now)!=r['base'],exists=bool(now))
   summary='' if r['action']=='delete' else ' '.join(r['body'].split())
+  found=planted_new(c,{name:r['body']},{name:now[0]} if now else {},'memory') if r['action']!='delete' else []
+ if found:   # 1.234.0: signs of planted instructions in what a yes would bring (hubstore/planted_marks.py), named on every screen that asks
+  extra['planted']=planted_plain(found); what+=f" (marked: {', '.join(dict.fromkeys(f['why'] for f in found))})"
  return dict(id=f"{r['kind']}:{r['id']}",project='',project_name=REVIEW_WHERE[r['kind']],what=what,asked_by=_key_label(c,r['key']),at=r['at'],
              summary=_cut(summary,200),decide=['approve','decline'],**extra),r['key']
+def _review_marks(c,name,latest,body):
+ r=c.execute('SELECT files,changelog FROM skill_versions WHERE name=? AND version=?',(name,latest)).fetchone() if latest else None
+ return planted_new(c,planted_skill(body.get('files') or {},body.get('changelog')),planted_skill(json.loads(r['files']),r['changelog']) if r else {},'skill',notes=True)
 def _review_rows(c,kind): return c.execute('SELECT * FROM content_reviews WHERE kind=? ORDER BY at,id',(kind,)).fetchall()
 def _review_items(kind):
  with connect() as c: return [_review_item(c,r)[0] for r in _review_rows(c,kind)]
@@ -84,6 +92,7 @@ def _review_diff(c,r):
   status='added' if path not in old else 'removed' if path not in new else 'changed'
   diff,cut=_udiff(old.get(path,''),new.get(path,''),path)
   out[status].append(path); files.append(dict(path=path,status=status,diff=diff,truncated=cut))
+ if item.get('planted'): item['planted']=planted_plain(item['planted'],planted_skill(new,json.loads(r['body']).get('changelog')) if r['kind']=='skill' else new)   # with what is hidden made visible, for whoever decides
  return dict(item,**out,unchanged=sum(1 for p in old if p in new and old[p]==new[p]),files=files,
              changelog=json.loads(r['body']).get('changelog','') if r['kind']=='skill' else '')
 def _review_ref(id):
@@ -114,6 +123,9 @@ def review_diff_mine(key,id):
 def review_decide(ref,decision,by,actor=None):
  """approvals._approve and _decline: a yes stores the change as the key that proposed it; a no drops it. The roles that may call this are
  the owner, co-owners and security admins (hubstore/admins.py ROLE_OPS), and hub maintainers through approval_decide_mine."""
+ with connect() as c:   # what it brings is looked at before the write lock is taken (hubstore/planted_marks.py)
+  r=c.execute('SELECT * FROM content_reviews WHERE id=?',(ref,)).fetchone()
+  if r: _review_item(c,r)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   r=c.execute('SELECT * FROM content_reviews WHERE id=?',(ref,)).fetchone()
@@ -121,16 +133,14 @@ def review_decide(ref,decision,by,actor=None):
   item,key=_review_item(c,r); done={}
   if decision=='approved':
    if r['kind']=='skill':
-    body=json.loads(r['body'])
+    body=json.loads(r['body']); planted_approved(c,_review_marks(c,r['name'],_review_latest(c,r['name']),body),by)   # 1.234.0: a yes to a marked version says that its marks are fine
     got=_skill_store(c,r['name'],body['files'],body.get('changelog',''),body.get('description',''),key)
     done=dict(version=got['version'],unchanged=bool(got.get('unchanged')))
    elif r['action']=='delete':
-    n=c.execute('DELETE FROM hub_memories WHERE name=?',(r['name'],)).rowcount
-    if n: c.execute("DELETE FROM memory_marks WHERE scope='*' AND name=?",(r['name'],))
+    n,_=_memory_drop(c,'',r['name'],True,key)   # 1.229.0: kept as an earlier version, as every delete is (hubstore/memory_versions.py)
     done=dict(deleted=bool(n))
    else:
-    c.execute('INSERT OR REPLACE INTO hub_memories VALUES(?,?,?,?)',(r['name'],r['body'],time.time(),str(key or 'web')[:64]))
-    done=dict(saved=True)
+    done=dict(saved=True,**_memory_write(c,'',r['name'],r['body'],True,key,_memory_row(c,'',r['name'],True)))
   c.execute('DELETE FROM content_reviews WHERE id=?',(ref,))
  return dict(item,kind=r['kind'],done=done)
 def _review_decider(kind):

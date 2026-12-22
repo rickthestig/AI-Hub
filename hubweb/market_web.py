@@ -35,7 +35,7 @@ def _refused(request,token,op):
 async def _run(request,fn,*args,op):
  token=_token(request)
  try: out=await run_in_threadpool(fn,token,*args)
- except sqlite3.OperationalError: return _json({'error':'The hub is busy: retry shortly'},503)
+ except sqlite3.OperationalError as e: status,why,_=store.db_answer(e,'the marketplace','The hub is busy: retry shortly'); return _json({'error':why},status)
  except Forbidden as e:
   _good(request)
   if 'does not publish' in str(e): return _json({'error':'Not found'},404)   # a hub that does not publish says nothing about it

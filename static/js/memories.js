@@ -39,6 +39,7 @@ function memoryCard(m,similarity){
   const card=el('button',undefined,'card');card.type='button';
   const top=el('div',undefined,'card-top');top.append(icon(m.hub_wide?'memory':'project','card-ico'),el('span',memoryScope(m),'badge'+(m.hub_wide?' info':'')));
   if(similarity)top.append(el('span',searchSimilarWords(similarity),'badge info'));
+  if(m.planted&&typeof plantedMark==='function')top.append(plantedMark(m.planted));   // 1.234.0: signs of planted instructions (static/js/planted.js)
   const meta=el('small',undefined,'card-foot');meta.append((m.author?memoryAuthor(m)+' · ':''),timeEl(m.updated));
   if(m.stale){const p=pill('not touched lately','warn');p.title=`Not saved, found by a search or marked still true since ${date(m.touched)}`;meta.append(' ',p)}
   card.append(top,el('h2',m.name),el('p',m.body.length>220?m.body.slice(0,220)+'…':m.body),meta);
@@ -80,7 +81,7 @@ function staleSetting(box){
   form.onsubmit=busyHandler(save,async()=>{
     const r=await api('memory_settings',{stale_days:parseInt(days.value||'0',10)||0});memoryStaleDays=r.stale_days;
     notice(r.stale_days?`Memories not touched in ${r.stale_days} days are flagged.`:'Memories are no longer flagged.');
-    if(currentView==='memories')await memories();
+    await memoriesAgain();
   });
   if(slot){
     const p=el('article',undefined,'panel');p.id='memory-stale-panel';
@@ -88,12 +89,17 @@ function staleSetting(box){
     slot.append(p);
   }else box.after(form);
 }
-async function memories(){
-  view('memories');if(!memoryList.length)$('memory-list').replaceChildren(...skelCards(4));
+/* Loading and showing are two things (hub 1.231.0): memories() is the way to the page; memoriesLoad() only brings its data up to date, and
+   memoriesAgain() does that after a change, wherever you are by then. A slow save used to end in memories() and pull you back here. */
+async function memories(){view('memories');await memoriesLoad()}
+async function memoriesAgain(){if(currentView==='memories'||memoryList.length)await memoriesLoad()}   // a list other pages use (Jump to, the search) stays right too
+async function memoriesLoad(){
+  if(!memoryList.length)$('memory-list').replaceChildren(...skelCards(4));
   const [rows,ps,cfg]=await Promise.all([api('memory_catalog'),projects.length?projects:api('list_projects'),api('memory_settings')]);
   projects=ps;memoryList=rows;memoryStaleDays=cfg.stale_days;staleOption();fillScopeSelects();renderMemories(true);renderMemorySummary();
   if($('memory-stale-days'))$('memory-stale-days').value=String(memoryStaleDays);
   memoryTidyRefresh().catch(e=>notice(e.message,true));   // static/js/memory-tidy.js: the tidy-up queue
+  if(typeof memoryHistoryGone==='function')memoryHistoryGone().catch(e=>notice(e.message,true));   // 1.229.0 (static/js/memory-history.js): Recently deleted
 }
 // "Not touched lately" in the scope menu, third after All and Hub-wide (fillScopeSelects keeps the first three).
 function staleOption(){
@@ -109,14 +115,16 @@ function showMemory(m){
   $('memory-meta').textContent=`${memoryScope(m)}${m.hub_wide?' · seen by every project and agent':''} · ${m.author?memoryAuthor(m)+' · ':''}${date(m.updated)}${m.used?' · last found by a search '+ago(m.used):''}${m.reviewed?' · marked still true '+ago(m.reviewed):''}${m.stale?' · not touched lately':''}`;
   reviewButton();
   $('memory-body').value=m.body;
+  if(typeof plantedNote==='function')plantedBefore($('memory-body').closest('label')||$('memory-body'),plantedNote(m.planted,'This memory'));
   if(typeof memoryKeepOpen==='function')memoryKeepOpen(m);   // 1.215.0: the Name and Where it lives fields, and unsaved changes from before
+  if(typeof memoryHistoryOpen==='function')memoryHistoryOpen(m);   // 1.229.0: its earlier versions, read when that part is opened
   openDialog($('memory-dialog'));
 }
 // "Still true": the memory was checked and stays; it stops being flagged until it goes untouched again.
 function reviewButton(){
   if($('review-memory'))return;
   const b=el('button','Still true');b.id='review-memory';b.type='button';b.title='Mark this memory as checked, so it is not flagged as not touched lately';
-  b.onclick=busyHandler(b,async()=>{if(!openMemory)return;await api('memory_review',memoryArgs(openMemory));shut($('memory-dialog'));notice('Marked '+openMemory.name+' as still true.');await memories()});
+  b.onclick=busyHandler(b,async()=>{if(!openMemory)return;await api('memory_review',memoryArgs(openMemory));shut($('memory-dialog'));notice('Marked '+openMemory.name+' as still true.');await memoriesAgain()});
   $('delete-memory').after(b);
 }
 $('memories-tab').onclick=run(memories);
@@ -128,22 +136,27 @@ $('close-memory').onclick=()=>shut($('memory-dialog'));
 $('memory-edit').onsubmit=busyHandler($('memory-edit').querySelector('button[type=submit]'),async()=>{
   if(!openMemory)return;
   if(typeof memoryKeepSave==='function')return memoryKeepSave();
-  await api('memory_save',{...memoryArgs(openMemory),body:$('memory-body').value});shut($('memory-dialog'));notice('Saved '+openMemory.name+'.');await memories();
+  await api('memory_save',{...memoryArgs(openMemory),body:$('memory-body').value});shut($('memory-dialog'));notice('Saved '+openMemory.name+'.');await memoriesAgain();
 });
 // 1.214.0: no question first. The memory goes at once and the message offers Undo for ten seconds (static/js/undo.js, hubstore/undo.py).
 function memoryDeleted(m,got){
   if(got&&got.waiting)notice(`Deleting "${m.name}" waits for approval (Settings, Approvals).`);
-  else undoOffer(undoText(m.name),got,()=>currentView==='memories'?memories():null);
+  else undoOffer(undoText(m.name),got,()=>memoriesAgain());
 }
 $('delete-memory').onclick=busyHandler($('delete-memory'),async()=>{
   const m=openMemory;if(!m)return;
   const got=await api('memory_delete',{...memoryArgs(m),undo:true});
   if(typeof memoryKeepForget==='function')memoryKeepForget(m);   // 1.215.0: nothing typed in the pop-up is worth keeping now
-  shut($('memory-dialog'));memoryDeleted(m,got);await memories();
+  shut($('memory-dialog'));memoryDeleted(m,got);await memoriesAgain();
 });
 $('memory-form').onsubmit=run(async()=>{
   const pid=$('memory-new-scope').value,name=$('memory-new-name').value.trim();
-  if(memoryList.some(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide))&&!await askYesNo({title:'Replace this memory?',text:`A memory named "${name}" already exists there. Replace its text?`,yes:'Replace text',danger:true}))return;
-  await api('memory_save',{project_id:pid,name,body:$('memory-new-body').value,hub_wide:!pid});
-  $('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memories();
+  const there=memoryList.find(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide));
+  if(there&&!await askYesNo({title:'Replace this memory?',text:`A memory named "${name}" already exists there. Replace its text?`,yes:'Replace text',danger:true}))return;
+  try{await api('memory_save',{project_id:pid,name,body:$('memory-new-body').value,hub_wide:!pid,base:there?there.base:''})}   // 1.229.0: never over a text this page has not seen
+  catch(e){
+    if(!/^Conflict:/.test(e.message))throw e;
+    await memoriesAgain();throw Error(`"${name}" was saved or changed there after this page loaded, so nothing was replaced. Look at it, then press Save memory again.`);
+  }
+  $('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memoriesAgain();
 });

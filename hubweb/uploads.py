@@ -13,7 +13,9 @@ from hubweb.bodies import BodyTooLarge, read_body, too_large
 
 
 def _error(message,status): return JSONResponse({'error':message},status_code=status)
-def _busy(): return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
+def _db(e):
+ """The database's own fault: busy (503), its disk full (507) or something else (500, logged; hubstore/faults.py, 1.228.0)."""
+ status,why,headers=store.db_answer(e,'a file upload'); return JSONResponse({'error':why},status_code=status,headers=headers)
 
 
 async def blob_put(request):
@@ -45,7 +47,7 @@ async def _put_part(request,h,limit,device):
  if body is None: return _error(f'Limit: {store.PART_MAX>>20} MiB per part',413)
  try: return JSONResponse(await run_in_threadpool(store.blob_part_put,h,seq,parts,body,device,request.query_params.get('sha','')))
  except ValueError as e: return _error(str(e),507 if str(e).startswith('Low disk') else 400)
- except sqlite3.OperationalError: return _busy()
+ except sqlite3.OperationalError as e: return _db(e)
 
 
 async def _put_delta(request,h,limit,device):
@@ -62,7 +64,7 @@ async def _put_delta(request,h,limit,device):
   message=str(e)
   if message=='Blob not found': return _error('Base file not found',404)
   return _error(message,507 if message.startswith('Low disk') else 413 if message.startswith('Limit:') else 400)
- except sqlite3.OperationalError: return _busy()
+ except sqlite3.OperationalError as e: return _db(e)
 
 
 async def _put_limited(request,h,limit,device):
@@ -78,7 +80,7 @@ async def _put_limited(request,h,limit,device):
  except BodyTooLarge: return too_large(request.scope.get('body_cap') or 0)
  try: return JSONResponse(await run_in_threadpool(store.put_blob,h,buf,device))
  except ValueError as e: return _error(str(e),400)
- except sqlite3.OperationalError: return _busy()
+ except sqlite3.OperationalError as e: return _db(e)
 
 
 async def _put_exempt(request,h,device):
@@ -96,7 +98,7 @@ async def _put_exempt(request,h,device):
   if refused: return _error(*refusals[refused])
   return JSONResponse(await run_in_threadpool(store.put_blob_file,h,tmp,device))
  except ValueError as e: return _error(str(e),400)
- except sqlite3.OperationalError: return _busy()
+ except sqlite3.OperationalError as e: return _db(e)
  finally:
   with contextlib.suppress(OSError): os.unlink(tmp)
 
@@ -150,7 +152,7 @@ async def blob_ranges(request):
  except (ValueError,AttributeError): return _error('Send {"ranges": [[start, length], ...]}',400)
  try: pairs,total,size=await run_in_threadpool(store.check_ranges,h,ranges)
  except ValueError as e: return _error(str(e),404 if str(e)=='Blob not found' else 400)
- except sqlite3.OperationalError: return _busy()
+ except sqlite3.OperationalError as e: return _db(e)
  async def stream():
   for batch in store.range_batches(pairs):
    yield await run_in_threadpool(store.read_ranges,h,batch)   # each batch opens and closes its own connection in a worker thread

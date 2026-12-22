@@ -14,7 +14,7 @@ class Node {
   get textContent() { return this.own + this.kids.map(k => k instanceof Node ? k.textContent : k.text).join(''); }
   get lastChild() { return this.kids[this.kids.length - 1]; }
   setAttribute(k, v) { this.attrs[k] = String(v); } removeAttribute(k) { delete this.attrs[k]; }
-  scrollIntoView() {} focus() {}
+  remove() { this.gone = true; } scrollIntoView() {} focus() {}
   all(pred, out = []) { if (pred(this)) out.push(this); for (const k of this.kids) if (k instanceof Node) k.all(pred, out); return out; }
 }
 const ids = ['note', 'stepup', 'stepup-link', 'cl-back', 'cl-all', 'cl-list', 'cl-list-text', 'cl-rows', 'cl-detail', 'cl-project', 'cl-title', 'cl-facts',
@@ -74,6 +74,40 @@ const buttons = (n, text) => n.all(x => x.tagName === 'BUTTON' && (!text || x.te
     await press(p, p.byId['cl-land']);
     assert.ok(p.calls.some(([op, a]) => op === 'approval_approve' && a.id === c.id));
     assert.strictEqual(p.byId['note'].textContent, 'Landed as revision 99.');
+  }
+
+  // Hub 1.231.0: text typed under Write my own survives a pick elsewhere, and Land it waits until it is kept or thrown away.
+  {
+    const two = JSON.parse(JSON.stringify(c)), f = two.files.find(x => x.status === 'clash'), r1 = f.regions[0];
+    f.regions = [{ ...r1, region: 1, lines: [1, 1], pick: '' }, { ...r1, region: 2, lines: [9, 11], pick: 'incoming' }]; two.files = [f]; two.open = 1; two.ready = false;
+    const after = JSON.parse(JSON.stringify(two)); after.files[0].regions[0].pick = 'incoming'; after.open = 0; after.ready = true;
+    const mine = JSON.parse(JSON.stringify(after)); mine.files[0].regions[1].pick = { text: 'my line' };
+    let changed = null; const sent = [];
+    p = await page('', '#' + id, (op, args) => { sent.push([op, args]); return op === 'clash_get' ? two : changed || (args.keep === 'text' ? mine : after); });
+    const part = n => p.byId['cl-files'].all(x => x.className === 'cl-region')[n], area = n => part(n).all(x => x.tagName === 'TEXTAREA')[0], own = n => part(n).all(x => x.className === 'cl-own')[0];
+    const left = () => p.byId['cl-left'].textContent, land = p.byId['cl-land'];
+    buttons(part(1), 'Write my own')[0].onclick(); area(1).value = 'my line'; area(1).oninput();
+    part(1).all(x => x.tagName === 'DETAILS')[0].open = true; part(1).all(x => x.tagName === 'DETAILS')[0].ontoggle();
+    await press(p, buttons(part(0), 'The incoming side')[0]);
+    assert.strictEqual(area(1).value, 'my line'); assert.strictEqual(own(1).hidden, false); assert.strictEqual(part(1).all(x => x.tagName === 'DETAILS')[0].open, true); assert.strictEqual(own(0).hidden, true);
+    assert.strictEqual(land.disabled, true); assert.ok(left().includes('Your own text for 1 part is not kept yet'), left());
+    // Going to the list and back keeps it too.
+    p.byId['cl-list'].hidden = true; await p.go('#' + 'ab12ab12'); await p.go('#' + id); assert.strictEqual(area(1).value, 'my line');
+    // Kept: nothing is open any more, and Land it is ready.
+    await press(p, buttons(part(1), 'Keep my text')[0]);
+    assert.deepStrictEqual(sent[sent.length - 1][1], { id: c.id, path: f.path, region: 2, keep: 'text', text: 'my line' });
+    assert.strictEqual(land.disabled, false); assert.ok(left().startsWith('Every choice is made'));
+    // Changed again and thrown away: back to what is kept.
+    area(1).value = 'other'; area(1).oninput(); assert.strictEqual(land.disabled, true); buttons(part(1), 'Throw it away')[0].onclick(); assert.strictEqual(area(1).value, 'my line'); assert.strictEqual(land.disabled, false);
+    // Every part of this file asks first (the stand-in answers yes), then the text is gone.
+    area(1).value = 'other'; area(1).oninput(); await press(p, buttons(p.byId['cl-files'], 'The incoming side')[0]);
+    assert.strictEqual(land.disabled, false); assert.strictEqual(own(1).hidden, false, 'Write my own was opened here and stays open'); assert.notStrictEqual(area(1).value, 'other');
+    // The project changed the file again: the part has other lines, and the text is shown to copy instead of lost.
+    area(1).value = 'keep me'; area(1).oninput(); changed = JSON.parse(JSON.stringify(two)); changed.files[0].regions[1].lines = [20, 22]; changed.files[0].picks_dropped = true;
+    await press(p, buttons(part(0), 'The incoming side')[0]);
+    const stray = p.byId['cl-files'].all(x => x.className === 'panel cl-stray');
+    assert.strictEqual(stray.length, 1); assert.strictEqual(stray[0].all(x => x.tagName === 'TEXTAREA')[0].value, 'keep me'); assert.ok(stray[0].textContent.includes('lines 9 to 11')); assert.strictEqual(land.disabled, true);
+    assert.notStrictEqual(area(1).value, 'keep me');
   }
 
   // A maintainer's page (?me=1): the me_ operations, and the way back to /me.

@@ -22,6 +22,8 @@ class FakeHub:
     def valid_hash(self, h):
         return True
 
+    SKIP, safe_name = aihub.SKIP, staticmethod(aihub.safe_name)
+
     def local_path(self, root, name):
         return Path(root) / name
 

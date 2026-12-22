@@ -148,10 +148,11 @@ async function inboxRefresh(full){
       if($('task-routing'))$('task-routing').hidden=false;
     }
     const list=$('inbox-list');list.replaceChildren(...rows.map(inboxRow));
+    panelNote(box,null);panelNote($('task-routing'),null);
     if(!rows.length)list.append(emptyState('ill-inbox','No routed tasks waiting.','Send a task to Auto above: it waits here until a computer takes it.',true));
     fold(list,{keep:4,noun:'tasks',key:'inbox-list'});
     box.hidden=false;
-  }catch(e){/* an older hub has no task routing: show nothing */}
+  }catch(e){panelNote(currentView==='settings'?$('task-routing'):inboxPanel(),e,currentView==='settings'?'the task routing':'the task inbox',()=>inboxRefresh(true))}   // quiet on an older hub (static/js/helpers.js)
   finally{inboxBusy=false}
 }
 setInterval(()=>inboxRefresh(false),20000);

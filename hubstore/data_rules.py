@@ -24,6 +24,7 @@ project or person and who acted, never the hold's reason. Nothing here names a c
 import json, secrets, sqlite3, time
 from hubstore.db import connect
 from hubstore.admins import admin_name
+from hubstore.agent_status import _problems_tidy
 from hubstore.audit_trail import AT_DEFAULTS, _at_settings, audit_trail_settings_set
 from hubstore.blobs import _drop_blobs, _unreferenced
 from hubstore.deploys import _forget
@@ -31,6 +32,7 @@ from hubstore.handoffs import _handoffs_tidy
 from hubstore.holds import (HELD_KEYS, HELD_PROJECTS, HELD_USERS, HOLD_REASON_MAX, HOLD_SCOPES, Held, RT_BUILTIN, RT_KINDS, RT_LIMITS,
  RT_TASKS_BUILTIN, _rt_conf, person_held, project_held, rt_days, rt_task_days)
 from hubstore.lookups import project
+from hubstore.memory_versions import MV_DAYS, MV_KEEP, mv_tidy
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
 from hubstore.prompt_handoffs import _tidy as _prompt_tidy
@@ -59,6 +61,7 @@ def _key_user(*refs):
   f"(SELECT user FROM hold_keys WHERE key IN ({keys}) AND user IN {HELD_USERS} LIMIT 1),'')")
 _KEEP=(   # table, the copy's project, the copy's person, when a hold covers the row
  ('memories','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
+ ('memory_versions',"CASE WHEN OLD.scope='*' THEN '' ELSE OLD.scope END",_key_user('OLD.author','OLD.who'),f'OLD.scope IN {HELD_PROJECTS} OR OLD.author IN {HELD_KEYS} OR OLD.who IN {HELD_KEYS}'),   # 1.229.0
  ('handoffs','OLD.project',_key_user('OLD.from_device','OLD.to_device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.from_device IN {HELD_KEYS} OR OLD.to_device IN {HELD_KEYS}'),
  ('prompt_handoffs',"''",_key_user('OLD.from_device','OLD.to_device','OLD.claimed_by'),f'OLD.from_device IN {HELD_KEYS} OR OLD.to_device IN {HELD_KEYS} OR OLD.claimed_by IN {HELD_KEYS}'),
  ('tasks','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
@@ -67,7 +70,8 @@ _KEEP=(   # table, the copy's project, the copy's person, when a hold covers the
  ('locks','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),
  ('usage_tokens','OLD.project',"COALESCE(OLD.user,'')",f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
  ('audit_trail','OLD.project','OLD.user',f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
- ('agent_status','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'))
+ ('agent_status','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),
+ ('agent_save_problems','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'))   # 1.230.0
 def _json(c,table,ref):
  return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
 def _copy(c,table,project_expr,user_expr,ref='OLD'):
@@ -144,6 +148,8 @@ def _view(c):
   dict(what='Scratchpad entries',keeps=_teamwork_values(c)['scratch_days'],where='Settings, Teamwork'),
   dict(what='Project history',keeps=None,where="each project's Settings tab",
    text='Kept in full'+(f'; {weekly} project{"s" if weekly!=1 else ""} thin{"" if weekly!=1 else "s"} out old revisions weekly' if weekly else ''))]
+ also.append(dict(what='Earlier versions of memories',keeps=None,where='',
+  text=f"The newest {MV_KEEP} of each memory; those of a deleted memory for {MV_DAYS} days"))   # 1.229.0 (hubstore/memory_versions.py)
  projects=[dict(id=r['id'],name=r['name'],archived=bool(r['archived']),held=bool(r['held'])) for r in
   c.execute(f'SELECT p.id,p.name,f.archived,p.id IN {HELD_PROJECTS} AS held FROM projects p LEFT JOIN project_flags f ON f.project=p.id ORDER BY p.name COLLATE NOCASE')]
  people=[dict(id=r['id'],name=r['name'],disabled=bool(r['disabled']),keys=r['keys'],held=bool(r['held'])) for r in
@@ -257,7 +263,7 @@ def _row_json(r):
 def project_export(project_id: str,_actor=None):
  """Admin (portal), owners and security admins: everything the hub keeps about one project as one JSON file (filename, mime, content,
  count, truncated): its history (each revision's details and file count), the files of its newest revision (path and hash; the files
- themselves are its ZIP download), memories, handoffs with their reports, deploy tasks and logs, scratchpad, locks, members and groups,
+ themselves are its ZIP download), memories and their kept earlier versions, handoffs with their reports, deploy tasks and logs, scratchpad, locks, members and groups,
  token reports, Agents now rows, audit trail entries, legal holds and kept copies. A legal hold does not stop an export."""
  with connect() as c:
   p=project(c,project_id); ex=_Export()
@@ -270,6 +276,7 @@ def project_export(project_id: str,_actor=None):
   ex.rows(c,'history','SELECT revision,created,metadata,manifest FROM checkpoints WHERE project=? ORDER BY revision DESC',(project_id,),_meta)
   ex.rows(c,'pruned_history','SELECT revision,created,summary,model,device FROM pruned WHERE project=? ORDER BY revision DESC',(project_id,))
   ex.rows(c,'memories','SELECT name,body,updated FROM memories WHERE project=? ORDER BY updated DESC',(project_id,))
+  ex.rows(c,'memory_versions','SELECT id,name,body,saved,author,at,who,how FROM memory_versions WHERE scope=? ORDER BY n DESC',(project_id,))   # 1.229.0: earlier and deleted ones
   handoffs=ex.rows(c,'handoffs','SELECT * FROM handoffs WHERE project=? ORDER BY created DESC',(project_id,))
   ids=[h['id'] for h in handoffs]
   ex.rows(c,'handoff_reports',f'SELECT * FROM handoff_reports WHERE handoff IN ({_in(ids)}) ORDER BY at DESC',tuple(ids))
@@ -281,6 +288,9 @@ def project_export(project_id: str,_actor=None):
   ex.rows(c,'groups','SELECT g.grp,h.name,g.role,g.added FROM group_projects g LEFT JOIN hub_groups h ON h.id=g.grp WHERE g.project=? ORDER BY g.added DESC',(project_id,))
   ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE project=? ORDER BY at DESC',(project_id,))
   ex.rows(c,'agents_now','SELECT agent,session,folder,state,task,updated FROM agent_status WHERE project=? ORDER BY updated DESC',(project_id,))
+  ex.rows(c,'failed_saves','SELECT agent,session,text,at FROM agent_save_problems WHERE project=? ORDER BY at DESC',(project_id,))   # 1.230.0
+  _maybe(ex,c,'event_rules','SELECT * FROM event_rules WHERE project=? ORDER BY created DESC',(project_id,))   # 1.233.0 (hubstore/event_rules.py)
+  _maybe(ex,c,'event_rule_runs','SELECT * FROM event_rule_runs WHERE project=? ORDER BY id DESC',(project_id,))
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
   _flight(ex,c,project=project_id)   # 1.127.0: the agent flight recorder's entries, opened (hubstore/flight_recorder.py)
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
@@ -329,6 +339,7 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE user=? ORDER BY at DESC',(user,))
   ex.rows(c,'usage_alerts',"SELECT id,kind,scope,target,settings,enabled,created,updated,owner=? AS their_own FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user,user))   # 1.71.0
   ex.rows(c,'usage_alerts_sent','SELECT rule,at,title,body FROM usage_alert_log WHERE owner=? OR person=? ORDER BY at DESC',(user,user))
+  _maybe(ex,c,'event_rules','SELECT * FROM event_rules WHERE by_user=? ORDER BY created DESC',(user,))   # 1.233.0: the rules they made
   _maybe(ex,c,'memory_checks','SELECT at,total,counts,names,title,body,sent FROM memory_check_log WHERE person=? ORDER BY at DESC',(user,))   # 1.80.0
   _maybe(ex,c,'widgets','SELECT id,spec,shared,created,updated FROM widget_defs WHERE owner=? ORDER BY created',(user,))   # 1.92.0: their own widgets and page layouts (hubstore/widgets.py)
   _maybe(ex,c,'widget_layouts','SELECT page,layout,updated FROM widget_layouts WHERE person=?',(user,))
@@ -337,6 +348,7 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
+  ex.rows(c,'failed_saves',f'SELECT device,agent,session,project,text,at FROM agent_save_problems WHERE device IN ({marks}) ORDER BY at DESC',tuple(keys))   # 1.230.0
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE user=? ORDER BY id DESC',(user,))
   _flight(ex,c,user=user)   # 1.127.0
   ex.rows(c,'offboarding','SELECT at,by,detail FROM person_offboards WHERE user=? ORDER BY at DESC',(user,))
@@ -372,6 +384,7 @@ def project_data_delete(project_id: str,confirm: str='',_actor=None):
   if not isinstance(confirm,str) or confirm not in (project_id,p['name']): raise ValueError("To delete it, type the project's name exactly")
   hashes=_project_delete_in(c,project_id)   # refuses a held project (Held)
   c.execute('DELETE FROM usage_tokens WHERE project=?',(project_id,)); c.execute('DELETE FROM agent_status WHERE project=?',(project_id,))
+  c.execute('DELETE FROM agent_save_problems WHERE project=?',(project_id,))   # 1.230.0
   c.execute('DELETE FROM memory_marks WHERE scope=?',(project_id,))
   budgets=[r[0] for r in c.execute("SELECT id FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))]
   c.executemany('DELETE FROM usage_budget_alerts WHERE budget=?',[(b,) for b in budgets]); c.execute("DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))
@@ -460,4 +473,6 @@ def data_rules_tick(now=None,force=False):
   _prompt_tidy(c,now); _handoffs_tidy(c,now)
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)
   c.execute(f'DELETE FROM agent_status WHERE updated<? AND project NOT IN {HELD_PROJECTS} AND device NOT IN {HELD_KEYS}',(now-rt_days(c,'activity')*86400,))
+  mv_tidy(c,now)   # 1.229.0: the versions of memories deleted a month ago (hubstore/memory_versions.py)
+  _problems_tidy(c)   # 1.230.0: what went wrong with a save goes with its agent's row
  return True

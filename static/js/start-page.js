@@ -17,7 +17,7 @@ function startPageBox(){
     if(back&&!await askYesNo({title:'Let the hub write its part again?',text:'The hub replaces what is between the two marker lines of the start page with its own part again.',yes:'Replace that part',danger:true}))return;
     const r=await api('start_page_write',{project_id:id,take_back:back});
     notice(r.revision?(r.created?`Made ${r.file} with the start page as revision ${r.revision}.`:`Brought the start page in ${r.file} up to date as revision ${r.revision}.`):'The start page in the file is already up to date.');
-    if(r.revision)await openProject(id);else await renderProjectState();
+    if(r.revision)await projectReload(id);else await renderProjectState();
   });
   const panel=$('project-state-panel'),page=$('state-page');
   if(page&&page.parentNode===panel)panel.insertBefore(box,page);else panel.append(box);

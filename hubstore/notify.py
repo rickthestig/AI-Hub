@@ -19,6 +19,7 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'lock_refused':'A save was refused because of a lock','lock_broken':'A lock was broken',
  'approvals':'Something new waits for your yes: a deploy, a removal, a clash, a skill version or a hub-wide memory change (Settings, Approvals)',
  'removal_asked':'An agent asked to remove files or restore a revision in a project that needs your yes',
+ 'planted':'A text agents share shows signs of planted instructions (Settings, Security, Texts to look at; only where you tick it)',   # hub 1.234.0 (hubstore/planted_marks.py)
  'secrets':'A possible secret was found in a save, memory, post or handoff',
  'admins':'A hub admin role changed, an admin can no longer sign in, or the break-glass account was used or tried (always on)',
  'people':'A person was added or offboarded, your identity provider added, turned off or brought back a person, or a group\'s projects changed',   # hub 1.46.0
@@ -39,7 +40,8 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'weekly':'Weekly digest: what every agent did across your projects this week, what looks stuck and what needs you (Status, Weekly digest)',   # hub 1.114.0 (hubstore/weekly_digest.py)
  'lessons':'A lesson from board reviews waits for you to keep or drop (Board, Lessons; only where you tick it)',   # hub 1.119.0 (hubstore/lessons.py)
  'impact':'Impact map: a change in one project may affect another project that uses it (the flagged project\'s Overview, Impact map)',   # hub 1.124.0 (hubstore/impact.py)
- 'detections':'A detection rule opened a case: many files deleted, a key used from another computer or a new network, and the like (Settings, Security, Detections)'}   # hub 1.126.0 (hubstore/detections.py)
+ 'detections':'A detection rule opened a case: many files deleted, a key used from another computer or a new network, and the like (Settings, Security, Detections)',   # hub 1.126.0 (hubstore/detections.py)
+ 'rules':'A rule of a project sent an alert, or turned itself off after failing (a project\'s Settings tab, When this happens, do that)'}   # hub 1.233.0 (hubstore/event_rules.py)
 NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
 # Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
 NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
@@ -49,9 +51,10 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
  'usage':'One of your usage alerts crossed its line, or one about your usage (your own page, Your usage)',   # hub 1.71.0
  'memories':'Your weekly memory check: memories of your projects that may be stale, unused or doubled up (your own page, Memories to check)',   # hub 1.80.0
  'dependencies':'Dependency checks: a new known security issue (or a newer version) in a project you maintain',   # hub 1.90.0
- 'impact':'Impact map: a change in a project you are in may affect another project you are in'}   # hub 1.124.0
+ 'impact':'Impact map: a change in a project you are in may affect another project you are in',   # hub 1.124.0
+ 'rules':'A rule in a project you maintain sent an alert, or turned itself off after failing'}   # hub 1.233.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
-NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
+NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons','planted')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
 # Hub 1.109.0: ready-made choices of events for a destination, so a phone can be set to buzz only for what needs you. The portal shows them
 # as a list above each destination's boxes; a destination whose events match none of them shows Custom. Opt-in events are never in one.

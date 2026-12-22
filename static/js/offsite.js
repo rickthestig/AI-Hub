@@ -238,10 +238,10 @@ async function offsiteRefresh(full,got){
   offsiteBusy=true;
   try{
     const box=offsitePanel(),cfg=got||await api('offsite_get'),list=$('offsite-list');
-    offsiteLast=cfg;
+    offsiteLast=cfg;panelNote(box,null);
     offsiteHead(cfg);
     offsiteKeyBox(cfg);
-    try{fullLast=await api('backup_full_get');fullLine(fullLast)}catch(e){$('offsite-full').replaceChildren()}   // a hub before 1.104.0
+    try{fullLast=await api('backup_full_get');fullLine(fullLast)}catch(e){if(!panelNote($('offsite-full'),e,'the restore test',()=>offsiteRefresh(false))&&!panelAway(e))$('offsite-full').replaceChildren()}   // nothing on a hub before 1.104.0
     const editing=new Map([...list.querySelectorAll('.offsite-editing')].map(n=>[n.dataset.id,n]));   // a place being edited keeps its form
     list.replaceChildren(...cfg.targets.map(t=>editing.get(t.id)||offsiteRow(t,cfg)));
     if(!cfg.targets.length)list.append(emptyState('ill-inbox','No places yet.','Add one below: a folder on another disk, a storage bucket or one of your computers.',true));
@@ -249,7 +249,7 @@ async function offsiteRefresh(full,got){
     box.hidden=false;
     clearTimeout(offsiteTimer);
     if(cfg.running||fullLast?.running||Date.now()-offsiteFast<15000)offsiteTimer=setTimeout(()=>offsiteRefresh(false),3000);   // a copy or drill is running: follow it
-  }catch(e){/* an older hub, or a key that may not change settings: show nothing */}
+  }catch(e){panelNote(offsitePanel(),e,'the off-disk copies',()=>offsiteRefresh(true))}   // quiet on an older hub, and for a role that may not read them
   finally{offsiteBusy=false}
 }
 setInterval(()=>offsiteRefresh(false),20000);

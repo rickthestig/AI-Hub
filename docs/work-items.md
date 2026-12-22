@@ -4,6 +4,24 @@ The full record of each row of the Work in progress table in AI_CONTEXT.md, as i
 was cut to one line each (December 20 review, item 4). Newer detail is in docs/in-progress.md and each item's note in docs/pending/ or
 docs/history.md. Keep an item here until what it still needs is done; then move it to docs/plan-archive.md.
 
+## SOLID
+
+Owner: Claude Duet. Latest version: 1.234.0.
+
+The next major improvements (Erek, Dec 22: "find more major improvements, features to add, fixes etc and start those after the fixes"). Found by running
+the hub, the client, the installer and the portal and breaking them on purpose; about 35 faults, most of them reproduced. Strongest first: work that can be
+lost, then things that get stuck, then the portal acting on the wrong thing, then the first day.
+
+- 1.228.0: One thing going wrong no longer stops the rest: a bad board answer, a failing background job, a half-written backup, a full disk (releases/1.228.0.md, pending/one-bad-thing-2026-12-22.md).
+- 1.229.0: Memories keep earlier versions, deleted ones can be restored for 30 days, and a save over someone else's change stops (releases/1.229.0.md, pending/memory-history-2026-12-22.md).
+- 1.230.0 with client aihub-1.90.0: Safer syncing and saves on computers: ignored files, conflicts file by file, a restored hub, failed saves tried again, jobs never run twice (releases/1.230.0.md, pending/sync-safety-2026-12-22.md).
+- 1.231.0: The portal keeps your place and the project and task you chose: Back and Forward, one signed-out line, whole history, long lists, a calm board (releases/1.231.0.md, pending/portal-navigation-2026-12-22.md).
+- 1.232.0: Setting up, updating and connecting more computers for every kind of install (releases/1.232.0.md, pending/install-paths-2026-12-22.md).
+- 1.233.0: When this happens, do that: rules a person makes for a project (a deploy failed, work needs you, a check failed: add work, run a routine or send an alert) (releases/1.233.0.md, pending/event-rules-2026-12-22.md).
+- 1.234.0: Skills, memories, handoffs and plugin texts are checked for hidden or planted instructions: marks only, and a hold that is off until the owner turns it on (releases/1.234.0.md, pending/planted-instructions-2026-12-22.md).
+
+What it still needs: Not yet seen in a real browser: the memory History part, Back and Forward, the signed-out line, older revisions. On each computer: `aihub.py update`. Choices only the owner can make are listed in his own document and are not built.
+
 ## QOL
 
 Owner: Claude Duet. Hub 1.210.1 (note pending/qol-pass-1.210.1-2026-12-21.md, audit audits/qol-2026-12-21/README.md) and 1.210.2 (note

@@ -186,7 +186,7 @@ class UndoStoreTests(unittest.TestCase):
   self.assertIn('undo_restore',adm.ADMIN_ACTOR_OPS)
   self.assertIn('hubstore.undo',[m.__name__ for m in store.MODULES])
   self.assertLess([m.__name__ for m in store.MODULES].index('hubstore.undo'),[m.__name__ for m in store.MODULES].index('hubstore.memory'))
-  self.assertEqual(set(un.UNDO_KINDS),{'memory','routine','widget','lesson'})
+  self.assertEqual(set(un.UNDO_KINDS),{'memory','routine','widget','lesson','event_rule'})
   target,project,_,_,detail=audit_web.summary('undo_restore',{'id':'memory-ab'},dict(id='memory-ab',kind='memory',names=['x'],count=1,left=[],restored='memory "x"'))
   self.assertEqual((target,detail['restored']),('memory-ab','memory "x"'))   # the trail names what came back
   _,project,_,_,detail=audit_web.summary('memory_delete',{'project_id':'p1','name':'x','undo':True},{'deleted':True,'undo':'memory-ab'})

@@ -1,6 +1,8 @@
 """The install folder's Docker Compose stack: its images and named volumes, stop and start, volume tarballs,
 and the health check that proves which version is running."""
 import json
+import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -14,6 +16,9 @@ class StackError(Exception):
 
 
 class Stack:
+    needs_image = True   # its volumes are copied with a tool from a built image (host_stack.py, without Docker, needs none)
+    note = ''   # what is left for the person to do after a start (host_stack.py)
+
     def __init__(self, root, cfg, run=subprocess.run, sleep=time.sleep):
         self.root, self.cfg, self.run, self.sleep = Path(root), cfg, run, sleep
         self._config = None
@@ -22,7 +27,8 @@ class Stack:
         try:
             done = self.run(words, cwd=self.root, capture_output=capture, text=True, timeout=timeout)
         except FileNotFoundError:
-            raise StackError(f'{words[0]} is not installed or not on PATH') from None
+            raise StackError(f'{words[0]} is not installed or not on PATH' + (
+                '. A hub that runs without Docker says so once: python update.py configure --kind host' if words[0] == 'docker' else '')) from None
         except subprocess.TimeoutExpired:
             raise StackError(f'{" ".join(words[:3])} took too long') from None
         if done.returncode:
@@ -45,9 +51,20 @@ class Stack:
         return self._call([*self.cfg['docker'], *args], **kw)
 
     def ready(self):
-        """Fail early, before anything changes, when Docker or Compose cannot run here."""
+        """Fail early, before anything changes, when Docker or Compose cannot run here, or this is not the stack that runs here."""
+        if self._other_stack():
+            raise StackError('This folder runs the hub with compose.standalone.yaml (its .env names AI_HUB_DOMAIN), and update.json does not say so. '
+                             'Run once: python update.py configure --kind domain')
         self.docker('info', '--format', '{{.ServerVersion}}', timeout=60)
         self.config()
+
+    def _other_stack(self):
+        """A hub set up with `setup.py domain` before setup.py wrote update.json: updating compose.yaml's stack would leave it untouched."""
+        env = self.root / '.env'
+        if self.cfg['compose'] != ['docker', 'compose'] or os.environ.get('COMPOSE_FILE') or not (self.root / 'compose.standalone.yaml').is_file() or not env.is_file():
+            return False
+        lines = env.read_text(encoding='utf-8', errors='replace').splitlines()
+        return any(re.match(r'AI_HUB_DOMAIN=\s*\S', x) for x in lines) and not any(x.startswith('COMPOSE_FILE=') for x in lines)
 
     def config(self):
         if self._config is None:

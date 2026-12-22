@@ -96,7 +96,7 @@ function board(opts={}){
   env.window=env;
   vm.createContext(env);
   const src=read('board');
-  vm.runInContext(src.slice(0,src.indexOf('setInterval(()=>boardRefresh()')),env);
+  vm.runInContext(src.slice(0,src.indexOf('/* Every 20 seconds only where')),env);
   vm.runInContext(read('board_live'),env);
   const draw=()=>{list.replaceChildren(...Object.values(full).map(t=>env.boardCard(t)))};
   vm.runInContext('boardTasks=new Map()',env);
@@ -230,7 +230,7 @@ async function pressAndAnswer(B,label,answer,how){
   assert.equal(B.title(),'Rework the layout');
   await B.asked[n].answer(true);await going;
   B.same(B.calls.slice(sent),[['board_task_set',{id:'t1',status:'done'}]],'the task that asked, not the one on show');
-  assert.equal(B.title(),'Fix the greeting','and that task is drawn again');
+  assert.equal(B.title(),'Rework the layout','and the one on show stays (hub 1.231.0): it was opened last');
   // With no question open the width still turns the panel into a pop-up and back.
   B.state.wide=false;for(const fn of B.state.mediaListeners)fn();
   assert(d.open&&d.modal&&!d.classList.contains('tp-docked'),'a pop-up on a narrower window');

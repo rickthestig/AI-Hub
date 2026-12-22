@@ -732,7 +732,7 @@ class BoardItemTests(_Base):
   self.api_leader({'tasks':[{'title':'Replanned','size':'small'}]})
   tid=store.board_task_add('Restart')["id"]
   with store.connect() as c:
-   _board._set(c,tid,1,status='underway',stage='breakdown',handoff='api',reviewer='leader:controller',sent=1)
+   _board._set(c,tid,1,status='underway',stage='breakdown',handoff='api',reviewer='leader:controller',sent=time.time()-3600)   # 1.228.0: left more than a day ago, it would be yours to ask again (board_safety_cases)
   store.board_tick()
   self.assertEqual(_t(tid)['title'],'Replanned')
   self.assertEqual(_t(tid)['kind'],'task')

@@ -209,6 +209,7 @@ function marketItems(s,box,r){
 }
 function marketPreview(out,p,s,it,r){
   const v=p.preview,body=[el('p',`Signed by ${p.publisher}; its contents match what was signed (digest ${String(p.digest).slice(0,16)}…).`,'small-note')];
+  if(v.planted&&v.planted.length&&typeof plantedNote==='function')body.push(plantedNote(v.planted,p.kind==='skill'?'This skill':'This plugin'));   // 1.234.0 (static/js/planted.js)
   if(p.kind==='skill'){
     if(v.changelog)body.push(el('p','What changed: '+v.changelog,'small-note'));
     for(const f of v.files){const d=el('details');d.append(el('summary',f.path),el('pre',f.text,'plugins-text'));body.push(d)}

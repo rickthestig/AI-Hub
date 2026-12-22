@@ -89,7 +89,7 @@ class KeepChangesTests(unittest.TestCase):
         (self.here / 'aihubclient').mkdir(); (self.here / 'aihubclient' / 'mine.py').write_text('X = 1\n')
         self.hub(OLD); self.assertTrue(self.hub(OLD.replace('B = 2', 'B = 20')))
         self.assertEqual((self.here / 'aihubclient' / 'mine.py').read_text(), 'X = 1\n')
-        aihub.rollback()
+        aihub.rollback(restart=False)
         self.assertEqual(self.mine(), OLD); self.assertIsNone(self.base())
         self.assertTrue(self.hub(OLD.replace('B = 2', 'B = 20')))   # the rolled-back file is the hub's old one, not a change made here
 

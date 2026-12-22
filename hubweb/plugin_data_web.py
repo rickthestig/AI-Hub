@@ -27,7 +27,7 @@ async def read(request):
  token=auth[7:].strip() if auth[:7].lower()=='bearer ' else ''
  q=request.query_params
  try: out=await run_in_threadpool(store.plugin_data_read,token,q.get('kinds'),q.get('since'),q.get('limit'))
- except sqlite3.OperationalError: return _json({'error':'The hub is busy: retry shortly'},503)
+ except sqlite3.OperationalError as e: status,why,_=store.db_answer(e,'plugin data','The hub is busy: retry shortly'); return _json({'error':why},status)
  except Forbidden as e:
   if call: call.throttle=False; call.handled=True
   return _json({'error':str(e)},403)

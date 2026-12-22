@@ -192,6 +192,16 @@ def me_memory_check_set(device_id: str,on: bool):
 def me_memory_keep(device_id: str,project_id: str,name: str,hub_wide: bool=False):
  """Mark a memory you may change still true: it leaves your check until it is saved again or the stale period passes."""
  return store.me_memory_keep_of(device_id,project_id,name,hub_wide)
+# ---- what a memory said before (hub 1.229.0, hubstore/memory_history.py; the same panels on their page) ------------------------------------------
+def me_memory_history(device_id: str,project_id: str,name: str,hub_wide: bool=False,version: str=''):
+ """The earlier versions of a memory you may read, or one of them whole; may_restore says whether you may bring one back."""
+ return store.me_memory_history_of(device_id,project_id,name,hub_wide,version)
+def me_memory_deleted(device_id: str):
+ """The memories deleted in the last 30 days where you may save one: your projects', and the hub-wide ones when you may change those."""
+ return store.me_memory_deleted_of(device_id)
+def me_memory_restore(device_id: str,project_id: str,name: str,id: str,hub_wide: bool=False):
+ """Bring back an earlier version of a memory you may change, or a deleted one. It is saved as you; the text it replaces is kept."""
+ return store.me_memory_restore_of(device_id,project_id,name,id,hub_wide)
 # ---- a person's own widgets (hub 1.92.0, hubstore/widgets.py; their page's widget section, static/js/widgets.js) --------------------------------
 def me_widgets_get(device_id: str):
  """Your own page's widgets: its layout (yours, your group's, everyone's or the built-in one), the built-in widgets, the widgets you may place
@@ -233,13 +243,33 @@ def me_prefs_set(device_id: str,changes: dict,base: int=0,device: str=''):
 def me_prefs_clear(device_id: str):
  """Forget every synced choice of yours and stop syncing (turn it back on with me_account_set sync=true). Each device keeps what it shows."""
  return store.me_prefs_clear_of(device_id)
+# ---- event rules in the projects you maintain (hub 1.233.0, hubstore/event_rules.py; their page's rules panel, static/js/me-event-rules.js) ---------
+def me_event_rules(device_id: str,project_id: str=''):
+ """The projects you maintain, and the event rules of one of them (project_id, else the first): each as a sentence with its settings, its last
+ runs, and the choices for a new one."""
+ return store.me_event_rules_of(device_id,project_id)
+def me_event_rule_save(device_id: str,project_id: str,when: str,then: str,id: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',text: str='',
+ routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True):
+ """Add an event rule to a project you maintain, or change one (id). As event_rule_save in the portal; you may run or watch only the project's
+ own routines, and the hub's owners may keep rules that start work to themselves."""
+ return store.me_event_rule_save_of(device_id,project_id,when,then,id,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled)
+def me_event_rule_switch(device_id: str,project_id: str,id: str,on: bool):
+ """Turn an event rule of a project you maintain on or off."""
+ return store.me_event_rule_switch_of(device_id,project_id,id,on)
+def me_event_rule_delete(device_id: str,project_id: str,id: str,undo: bool=False):
+ """Delete an event rule of a project you maintain. undo: keep it for an hour and answer with `undo`, the value me_undo_restore takes."""
+ return store.me_event_rule_delete_of(device_id,project_id,id,undo)
+def me_event_rule_try(device_id: str,project_id: str,id: str):
+ """What an event rule of a project you maintain would do with the latest event of its kind. Starts, sends and records nothing."""
+ return store.me_event_rule_try_of(device_id,project_id,id)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
                                me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_desktop_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
                                me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
                                me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
-                               me_memory_check,me_memory_check_set,me_memory_keep,
+                               me_memory_check,me_memory_check_set,me_memory_keep,me_memory_history,me_memory_deleted,me_memory_restore,
                                me_widgets_get,me_widget_save,me_widget_delete,me_undo_restore,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick,
-                               me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear,me_flight,me_provenance)}
+                               me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear,me_flight,me_provenance,
+                               me_event_rules,me_event_rule_save,me_event_rule_switch,me_event_rule_delete,me_event_rule_try)}
 PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_alert_desktop_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
-PERSON_READS={'me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
- 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance'}   # access.READ_OPS: a read-only rule never stops these
+PERSON_READS={'me_memory_history','me_memory_deleted','me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
+ 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance','me_event_rules','me_event_rule_try'}   # access.READ_OPS: a read-only rule never stops these

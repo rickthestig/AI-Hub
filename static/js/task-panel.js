@@ -7,7 +7,8 @@
    - The footer keeps one main button for the likely next step, two or three common ones, and the rest under More (a menu button: arrow
      keys, Home, End, Escape, a press outside). Every button board.js and board-views.js made is still there, under the same name.
    - A reply being written stays with its task for this visit: redrawing the task, or looking at another one and coming back, keeps it,
-     and the panel keeps its place when the same task is drawn again.
+     and the panel keeps its place when the same task is drawn again. So do the other boxes in it (hub 1.231.0: acceptance criteria, task
+     group, a folder to allow, a note to a running agent), unless the hub's own text in one changed because you saved it.
    Every top-level name here starts with tp. Nothing here uses innerHTML. */
 const TP_ID='board-task-dialog',TP_DOCK='(min-width:1280px)';
 const TP_NAV=['Previous','Next'];
@@ -17,6 +18,8 @@ const TP_MAIN=['Approve','Approve tools','Restart with current settings','Review
 const TP_COMMON=['Approve tools','Decline tools','Edit tools','Review again','Move to review','Mark done','Pause','Resume','Back to To do','Remove','Check again','Add as one task'];
 const TP_OWN=['Save the list','Back'];   // the tools list has its own two buttons (boardToolsEdit): left as they are
 const tpDrafts=new Map();   // task id -> a reply not sent yet; this visit only
+const tpBoxes=new Map();   // task id -> what was typed or picked in its other boxes and not saved (hub 1.231.0)
+let tpPressed='';   // the part of the panel whose button was pressed last
 let tpTask='',tpInside=false,tpReshow=0,tpQuiet=false,tpMenuEsc=0;
 function tpDialog(){return $(TP_ID)||null}
 function tpIsModal(d){try{return !!d.matches(':modal')}catch(e){return false}}
@@ -88,8 +91,41 @@ function tpMark(id){
     if(on)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');
   }
 }
+// The part of the panel a control stands in: the heading above it, without the state that may stand beside the heading's words.
+function tpPart(n){
+  const body=$('board-task-body');let x=n;
+  while(x&&x.parentNode&&x.parentNode!==body)x=x.parentNode;
+  for(;x;x=body.children[[...body.children].indexOf(x)-1])if(String(x.tagName||x.tag||'').toUpperCase()==='H3')return String((x.firstChild||x).textContent||'').trim();
+  return '';
+}
+function tpControls(){
+  const body=$('board-task-body');if(!body||!body.querySelectorAll)return [];
+  const seen={};
+  return [...body.querySelectorAll('input,select,textarea')].filter(n=>n.id!=='board-reply-text'&&n.type!=='file').map(n=>{
+    const wrap=n.closest&&n.closest('label'),name=[tpPart(n),n.placeholder||(wrap?String((wrap.firstChild||wrap).textContent||'').trim():'')].join('\n');
+    seen[name]=(seen[name]||0)+1;
+    return {n,key:name+'\n'+seen[name],box:n.type==='checkbox'||n.type==='radio',get value(){return this.box?String(!!n.checked):n.value}};
+  });
+}
+function tpBoxesKeep(){
+  const kept=tpControls().filter(c=>c.n._tpWas!==undefined&&c.value!==c.n._tpWas).map(c=>({key:c.key,value:c.value,was:c.n._tpWas}));
+  if(kept.length)tpBoxes.set(tpTask,kept);else tpBoxes.delete(tpTask);
+}
+function tpBoxesBack(id){
+  const kept=new Map((tpBoxes.get(id)||[]).map(k=>[k.key,k]));
+  for(const c of tpControls()){
+    const k=kept.get(c.key);c.n._tpWas=c.value;
+    if(!k||c.n.disabled||c.value===k.value)continue;
+    // The hub's own value changed: saved from this part a moment ago, or a pick someone else changed. Typed text stays when it was neither.
+    if(c.value!==k.was&&(tpPressed===tpPart(c.n)||c.box||String(c.n.tagName||c.n.tag).toUpperCase()==='SELECT'))continue;
+    if(c.box)c.n.checked=k.value==='true';else c.n.value=k.value;
+    const f=c.n.closest&&c.n.closest('details');if(f)f.open=true;
+  }
+  tpPressed='';
+}
 function tpKeep(){
   if(!tpTask)return;
+  if(!$('board-task-body')?.querySelector('.board-tools-edit'))tpBoxesKeep();   // the tools list has boxes of its own: what was kept stays
   const box=$('board-reply-text');if(!box)return;   // not on show (the tools list): what was kept stays
   if(box.value&&box.value.trim())tpDrafts.set(tpTask,box.value);else tpDrafts.delete(tpTask);
 }
@@ -216,6 +252,7 @@ function tpAfter(id,state){
   const acts=$('board-task-actions'),body=$('board-task-body'),box=$('board-reply-text'),draft=tpDrafts.get(id);
   if(acts)tpFooter(acts);
   if(box&&draft&&!box.value)box.value=draft;
+  try{tpBoxesBack(id)}catch(e){}
   if(body)body.scrollTop=state.same?state.scroll:0;   // the same task keeps its place; another one starts at its top
   tpMark(id);
   // Focus: what was pressed in the task is gone with the old drawing, so the same control in the new one takes it, else the title. A card
@@ -232,6 +269,7 @@ function tpAfter(id,state){
     let state={same:false,scroll:0,inside:false,focus:null};
     try{state=tpBefore(id)}catch(e){}
     const r=await f.call(this,id,...a);
+    if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn
     try{tpAfter(id,state)}catch(e){}
     return r;
   });
@@ -250,6 +288,7 @@ function tpAfter(id,state){
     },true);
     // Escape in the More menu closed the menu: the pop-up under it stays.
     document.addEventListener('cancel',e=>{if(e.target&&e.target.id===TP_ID&&Date.now()-tpMenuEsc<300){e.preventDefault();e.stopImmediatePropagation()}},true);
+    document.addEventListener('click',e=>{const t=e.target,b=t&&t.closest&&t.closest('button'),body=$('board-task-body');if(b&&body&&body.contains(b))tpPressed=tpPart(b);else if(b&&tpDialog()?.contains(b))tpPressed=''},true);
     document.addEventListener('focusin',e=>{const d=tpDialog();if(d&&d.open)tpInside=d.contains(e.target)});
     document.addEventListener('input',e=>{const t=e.target;if(!t||t.id!=='board-reply-text'||!tpTask)return;if(t.value&&t.value.trim())tpDrafts.set(tpTask,t.value);else tpDrafts.delete(tpTask)});
     document.addEventListener('click',e=>{const m=$('board-task-more-menu'),w=m&&m.parentNode;if(w&&!m.hidden&&!w.contains(e.target)&&typeof w._menu==='function')w._menu(false,false)});

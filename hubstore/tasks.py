@@ -96,8 +96,11 @@ def task_create(project_id: str,target: str,kind: str='sync',name: str='',create
   p=project(c,project_id); _device(c,target); c.execute('BEGIN IMMEDIATE'); _inbox_check(c,target,created_by)
   id=_queue(c,project_id,target,kind,name,p['revision'],str(created_by)[:64],created_by)
   return {'id':id,'status':c.execute('SELECT status FROM tasks WHERE id=?',(id,)).fetchone()[0]}
-def tasks_claim(device_id,limit=5):
- """Device: take the oldest pending tasks addressed to this device. Tasks claimed long ago by an agent that never reported are handed out again."""
+def tasks_claim(device_id,limit=5,running=None):
+ """Device: take the oldest pending tasks addressed to this device. Tasks claimed long ago by an agent that never reported are handed out again,
+ except those it names in `running` (hub 1.230.0, client aihub-1.90.0): the ids of tasks it took and still works on beside its check-ins."""
+ if running is not None and (not isinstance(running,list) or any(not isinstance(x,str) for x in running)): raise ValueError('running is a list of task ids')
+ running=(running or [])[:200]; still=f" AND id NOT IN ({','.join('?'*len(running))})" if running else ''
  now=time.time(); limit=max(1,min(int(limit),20))
  from hubstore.guardrails import stopped_now   # here, not at the top: guardrails comes later (store.py MODULES)
  if stopped_now(): return []   # 1.42.0: every agent is stopped, so no computer takes new work (the tasks wait)
@@ -105,8 +108,8 @@ def tasks_claim(device_id,limit=5):
   c.execute('BEGIN IMMEDIATE')
   # An interrupted deploy may already have changed the host. Do not repeat its side effects.
   c.execute("""UPDATE tasks SET status='failed',finished=?,result='Deployment receipt missing. Verify the host before retrying.'
-               WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)""",(now,device_id,now-CLAIM_TTL))
-  c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?",(device_id,now-CLAIM_TTL))
+               WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)"""+still,(now,device_id,now-CLAIM_TTL,*running))
+  c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?"+still,(device_id,now-CLAIM_TTL,*running))
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)   # 1.55.0: retention and legal holds (hubstore/holds.py)
   rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
   for r in rows: c.execute("UPDATE tasks SET status='running',claimed=? WHERE id=?",(now,r['id'])); r['status']='running'

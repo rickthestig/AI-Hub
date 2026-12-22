@@ -25,11 +25,11 @@ FILES += ['static/me.html','static/me.css']  # a person's own page, served at /m
 FILES += ['docs/team-sign-in.md','docs/provisioning.md']  # the owner's guides for team sign-in and for groups, offboarding and SCIM (hub 1.46.0), which docs/design.md names
 FILES += ['update_bridge.py']  # how update.py on the hub's computer talks to the running hub about updates (hub 1.48.0; hubstore/updates.py)
 FILES += ['deploy/opencode/'+name for name in ('Dockerfile','compose.yaml','gateway.py','start.mjs','.dockerignore','README.md')]
-FILES += ['deploy/verify_backup.py','release/preflight.py','docs/git-release-checklist.md','docs/restore-drill.md','docs/board-workflows.md','docs/orchestration-roadmap.md']
+FILES += ['deploy/verify_backup.py','release/preflight.py','docs/git-release-checklist.md','docs/restore-drill.md','docs/board-workflows.md']
 FILES += ['deploy/restore_backup.py']  # opens an off-disk backup copy with its recovery key (hubstore/offsite_crypt.py), on any computer
 FILES += ['static/sw.js','static/alerts.html','static/alerts.css','static/alerts.js']  # the installable app (server.py serves its manifest, service worker and icons, hubweb/app_icons.py draws them) and the Alerts page both portal pages link
 FILES += ['static/settings-menu.css','static/login-setup.html','static/login-setup.css','static/login-setup.js','static/qr-code.js']  # the settings menu both portal pages load, and the Sign-in and passkeys page they link (its styles, script and QR code)
-FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'hub_tests').glob('*.py')) if p.name!='setup_cases.py']  # test_hub.py imports its tests from here; setup.py and deploy/setup are not exported, so neither are their tests
+FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'hub_tests').glob('*.py'))]  # test_hub.py imports its tests from here
 FILES += ['portal_tests/syntax_test.js','portal_tests/layout_check.py']  # the portal checks hub_tests/portal_cases.py runs
 FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'hosted').glob('*.py'))]+['deploy/hosted/compose.yaml','deploy/hosted/init.sh','docs/hosted-hub.md']  # the hosted hub for teams (hub 1.135.0): hub_tests/hosted_cases.py imports it
 FILES += ['portal_tests/route_test.js','portal_tests/diff_view_test.js']  # node checks hub_tests/settings_page_cases.py and diff_view_cases.py run
@@ -49,6 +49,10 @@ FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'desktop').rglob('*')) 
 FILES += ['docs/desktop-apps.md']  # the desktop apps' guide (hub 1.111.0); README and the Alerts page name it
 FILES += ['static/clashes.html','static/clashes.css','static/clashes.js','docs/clashes.md','portal_tests/clashes_page_test.js']  # the clash screen (hub 1.96.0, hubstore/clashes.py) and its page check
 FILES += ['docs/help-and-glossary.md']  # Help: the glossary, help on the hub's words and the guides read in the portal (hub 1.225.0; hubweb/help_docs.py lists whichever guides a package holds)
+DOCS_INTERNAL=('in-progress','work-items','plan-archive','orchestration-roadmap','generalization-plan','history','ui-redesign','design-teamwork','design-skills-and-state')   # pages for the people and agents building the hub: hubweb/help_docs.py HELP_INTERNAL without docs/design.md, which ships
+FILES += [n for n in (str(p.relative_to(ROOT)) for p in sorted((ROOT/'docs').glob('*.md')) if p.stem not in DOCS_INTERNAL) if n not in FILES]   # every guide: the README, the portal's Help and the guides themselves link each other, and _build stops at a link to a page that is missing
+FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'docs/releases').glob('*.md'))]   # the release notes the README and the portal's What's new link
+FILES += ['setup.py','compose.standalone.yaml']+[str(p.relative_to(ROOT)) for folder in ('deploy/setup','deploy/standalone') for p in sorted((ROOT/folder).iterdir()) if p.is_file()]   # the other ways to run the hub, which the guides name
 LOCAL='http://localhost:8080/ai'   # the neutral default hub the source's client files name (hubstore/identity.py DEFAULT_ORIGIN + /ai)
 MACHINE_NAMES={'cringeus':'LAPTOP2','funnypc':'a desktop','eg-server':'the home server','schewl':'WORKPC'}   # the original installation's computers, as some tests and comments name them
 MACHINES=re.compile(r'(?<![\w-])(?:'+'|'.join(map(re.escape,MACHINE_NAMES))+r')(?![\w-])',re.I)
@@ -125,6 +129,25 @@ def check_readme_images(package,required=True):
     if missing and not required: print(f'Note: README.md shows {len(missing)} images this package does not carry; the hub does not need them.'); return
     if missing: raise RuntimeError('README.md shows images the package lacks: '+', '.join(missing)+'. Pass --images with a folder that holds them, such as docs/images of the current repository.')
 
+LINK=re.compile(r'(?<!\!)\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|\bhref="([^"]+)"')
+def dead_links(package):
+    """[(page, link)] for each link in the package's Markdown pages to a file the package does not carry. Web addresses, links inside a page and
+    code are not looked at; pictures are check_readme_images'."""
+    found=[]
+    for page in sorted(package.rglob('*.md')):
+        text=re.sub(r'(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$','',page.read_text(encoding='utf-8'))
+        text=re.sub(r'(`+)(?!`).+?(?<!`)\1(?!`)',lambda m:'' if '](' in m.group(0) else m.group(0),text)
+        for a,b in LINK.findall(text):
+            link=(a or b).split('#',1)[0].split('?',1)[0]
+            if not link or re.match(r'[a-z][a-z0-9+.-]*:|//',link,re.I): continue
+            target=(package if link.startswith('/') else page.parent)/link.lstrip('/')
+            if not target.exists() or package.resolve() not in (target.resolve(),*target.resolve().parents): found.append((str(page.relative_to(package)),a or b))
+    return found
+
+def without_internal_links(text):
+    """A guide as the package ships it: a link to a page kept for the people building the hub (DOCS_INTERNAL) becomes its words alone."""
+    return re.sub(r'(?<!\!)\[([^\[\]]+)\]\((?:docs/|\.\./docs/)?(?:'+'|'.join(map(re.escape,DOCS_INTERNAL))+r')\.md(?:#[^)\s]*)?\)',r'\1',text)
+
 def build(output,images=None,images_required=True):
     """Build the package into output/ai-workspace-hub-test (and its ZIP). A build that stops leaves no half-made package behind."""
     package=output/'ai-workspace-hub-test'
@@ -151,10 +174,10 @@ def _build(output,package,images,images_required):
     add_readme_images(package,images)
     check_readme_images(package,images_required)
     (package/'env.example').rename(package/'.env.example')
-    p=package/'server.py';p.write_text(replace_once(p.read_text(),"'127.0.0.1:*','ai-hub:8790']","'127.0.0.1:*','hub:8790']"))   # the package's compose service is called hub
+    p=package/'server.py';p.write_text(replace_once(p.read_text(),"'127.0.0.1:*','ai-hub:8790']","'127.0.0.1:*','hub:8790','ai-hub:8790']"))   # the package's compose service is called hub; compose.standalone.yaml's is ai-hub
     p=package/'hubstore/identity.py'   # the default address is already the neutral one in the source; a downloaded copy starts with no sidebar links, even with projects
     p.write_text(replace_once(p.read_text(),"LEGACY_LINKS=[{'label':'Server monitor','url':'/fleet/'}]","LEGACY_LINKS=[]"))
-    p=package/'test_hub.py';p.write_text(replace_once(p.read_text(),'from hub_tests.setup_cases import *  # noqa: F401,F403\n',''))   # its cases test setup.py, which the package does not ship
+    p=package/'test_hub.py'
     p.write_text(replace_once(p.read_text(),'from deploy.test_git_mirror import *  # noqa: F401,F403  (deploy/git_mirror.py; skipped without git)\n',''))   # the package does not ship deploy/git_mirror.py or its tests
     unshipped=[m for m in re.findall(r'^from (\S+) import \*',p.read_text(),re.M) if not (package/(m.replace('.','/')+'.py')).is_file()]
     if unshipped: raise RuntimeError('test_hub.py imports test modules the package does not ship: '+', '.join(unshipped))   # GitHub's Tests run would fail on the import
@@ -175,6 +198,11 @@ def _build(output,package,images,images_required):
                 raise RuntimeError('README must not include GitHub upload instructions: '+str(p))
             if leaks(content,extra):
                 raise RuntimeError('Private installation reference or credential-like string: '+str(p)+' ('+leaks(content,extra)+')')
+    for p in [*(package/'docs').rglob('*.md'),package/'README.md']:
+        text=p.read_text(encoding='utf-8');plain=without_internal_links(text)
+        if plain!=text: p.write_text(plain,encoding='utf-8')
+    dead=dead_links(package)
+    if dead: raise RuntimeError('Pages of the package link to files it does not carry (add them to FILES or fix the link): '+'; '.join(f'{page}: {link}' for page,link in dead))
     # Descriptor lists the exact portable snapshot; no private project history is copied.
     shutil.copyfile(package/'.env.example',package/'env.example')
     kit_files={str(p.relative_to(package/'builtin/agent-kit')):str(p.relative_to(package)) for p in sorted((package/'builtin/agent-kit').rglob('*')) if p.is_file()}

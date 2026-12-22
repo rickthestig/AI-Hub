@@ -4,12 +4,13 @@
 'use strict';
 const $=id=>document.getElementById(id);
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-function notice(text,bad){const n=el('div',text,'toast'+(bad?' error':''));$('me-notice').append(n);setTimeout(()=>n.remove(),bad?9000:5000)}
+function notice(text,bad){if(bad&&reauthQuiet(text))return;const n=el('div',text,'toast'+(bad?' error':''));$('me-notice').append(n);setTimeout(()=>n.remove(),bad?9000:5000)}
 function when(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js, with this person's display choices
 async function api(op,args={}){
   const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
   const data=await r.json().catch(()=>({}));
-  if(r.status===401){stepUp('','oauth/portal?next='+encodeURIComponent(location.pathname+location.hash));throw Error('Sign in to continue, then retry.')}
+  if(r.status===401){sessionEnded('oauth/portal?next='+encodeURIComponent(location.pathname+location.hash));throw reauthError()}   // static/js/reauth.js
+  if(r.ok||data.stepup)reauthOk();
   if(r.status===403&&data.stepup){stepUp(data.url);throw Error('Confirm it is you, then try again.')}
   if(!r.ok)throw Error(data.error||'Request failed');
   return data;
@@ -21,6 +22,7 @@ function row(title,sub,...actions){
 }
 function button(text,cls,fn){const b=el('button',text,'sm'+(cls?' '+cls:''));b.type='button';b.onclick=act(b,fn);return b}
 let me=null;
+reauth.back=()=>{if(!me)load()};   // 1.231.0: signed in again before anything was drawn
 async function load(){
   try{me=await api('me_info')}
   catch(x){
@@ -124,7 +126,7 @@ async function approvals(){
     const look=content?[button('Show changes','ghost',async()=>{   // 1.52.0: what a yes to a skill version or hub-wide memory change would change
       if(!shown.hidden){shown.hidden=true;return}
       const d=await api('me_review_diff',{id:i.id});
-      shown.textContent=d.conflicts&&d.conflicts.length?'It no longer applies to the latest revision: '+d.conflicts.map(x=>x.path+' ('+x.reason+')').join('; '):d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.';
+      shown.textContent=(d.planted||[]).map(f=>`To look at: ${f.why} (${f.path?f.path+' ':''}line ${f.line})${f.excerpt?': '+f.excerpt:''}\n`).join('')+(d.conflicts&&d.conflicts.length?'It no longer applies to the latest revision: '+d.conflicts.map(x=>x.path+' ('+x.reason+')').join('; '):d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.');
       shown.hidden=false;
     })]:[];
     rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.kind==='tools'?(i.tools||[]).map(x=>x.name+': '+(x.reason||'no reason given')).join('; '):'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):'',i.live_checks?i.live_checks.note:''].filter(Boolean).join(' · '),...look,

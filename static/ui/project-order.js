@@ -77,6 +77,8 @@ function toolbar() {
   const hint = el('span', 'order-hint muted', 'Pin a project from its page to keep it first.');
   row.append(label, hint);
   list.before(row);
+  const plain = $('project-sort-plain');   // the default look's own sort menu (static/js/projects.js), when it was made first
+  if (plain) plain.parentNode.hidden = true;
   const paintHint = () => { hint.textContent = pins.length ? `${pins.length} pinned · Alt+←/→ moves a pinned card` : 'Pin a project from its page to keep it first.'; };
   paintHint();
   U.__paintPinHint = paintHint;

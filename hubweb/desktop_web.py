@@ -23,7 +23,7 @@ async def alerts(request):
  auth=request.headers.get('authorization','')
  token=auth[7:].strip() if auth[:7].lower()=='bearer ' else ''
  try: out=await run_in_threadpool(store.desktop_alerts,token,request.query_params.get('after'),request.query_params.get('app',''))
- except sqlite3.OperationalError: return _json({'error':'The hub is busy: retry shortly'},503)
+ except sqlite3.OperationalError as e: status,why,_=store.db_answer(e,'desktop alerts','The hub is busy: retry shortly'); return _json({'error':why},status)
  if out is None:
   audit_web.note(request,'desktop_alerts','Desktop app alerts',kind='sign-in'); audit_web.refuse(request,'Unknown desktop app token' if token else 'No desktop app token')
   return _json({'error':'This app is not set up for alerts on this hub (or was removed): set it up again from Alerts and notifications'},401)

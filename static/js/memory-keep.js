@@ -217,13 +217,13 @@ async function memoryKeepBatch(action,to){
   if(action==='delete')args.undo=true;
   const got=await api('memory_batch',args),n=got.count||0,many=countNoun(n,'memory','memories');
   for(const d of got.done||[])memoryKeepPicked.delete(memoryKeepKey(d));
-  const again=()=>typeof currentView!=='undefined'&&currentView==='memories'?memories():null;
+  const again=()=>memoriesAgain();
   if(n){
     if(action==='delete')undoOffer(n===1?undoText(got.done[0].name):`Deleted ${many}.`,got,again);
     else notice(action==='review'?`Marked ${many} as still true.`:`Moved ${many} to ${to?(projects.find(p=>p.id===to)||{}).name||to:'the hub-wide memories'}.`);
   }
   const why=memoryKeepFailed(got.failed);if(why)notice(why,true);
-  await memories();
+  await memoriesAgain();
 }
 
 /* ---- export and import ---- */
@@ -285,7 +285,7 @@ function memoryKeepPreview(p,items,plan,errors,fileName){
   const say=()=>{const n=add.length+ticks.filter(([t])=>t.checked).length;go.textContent=n?`Import ${countNoun(n,'memory','memories')}`:'Import';go.disabled=!n};
   for(const [t] of ticks)t.onchange=say;say();
   go.onclick=busyHandler(go,async()=>{
-    const replace=ticks.filter(([t])=>t.checked).map(([,r])=>memoryKeepRef(r));
+    const replace=ticks.filter(([t])=>t.checked).map(([,r])=>({...memoryKeepRef(r),...(r.base?{base:r.base}:{})}));   // base: refused if it changed after this preview
     const send=[...add,...rep].map(([,m])=>({name:m.name,body:m.body,hub_wide:m.hub_wide,project_id:m.project_id}));
     const got=await api('memory_import',{items:send,replace}),c=got.counts||{};
     popupClose('memory-import');
@@ -293,7 +293,7 @@ function memoryKeepPreview(p,items,plan,errors,fileName){
     notice(parts.join(', ')+'.');
     const no=(got.items||[]).filter(r=>r.outcome==='refused');
     if(no.length)notice(memoryKeepFailed(no),true);
-    await memories();
+    await memoriesAgain();
   });
   acts.append(go);box.append(acts);
   p.body.replaceChildren(box);
@@ -367,10 +367,13 @@ async function memoryKeepSave(){
       m.hub_wide=!where;m.project_id=where;m.project_name=pname;
       said.push(where?`Moved it to ${pname}.`:'Moved it to the hub-wide memories.');
     }
-    if(ch.text){await api('memory_save',{...memoryArgs(m),body});changed=true;m.body=body;if(!said.length)said.push(`Saved ${m.name}.`);else said.push('Saved its text.')}
+    if(ch.text){   // 1.229.0: base names the text the pop-up started from, so what an agent saved meanwhile is not lost (static/js/memory-history.js)
+      const got=await api('memory_save',{...memoryArgs(m),body,...(m.base===undefined?{}:{base:m.base})});changed=true;m.body=body;if(got&&got.base)m.base=got.base;if(!said.length)said.push(`Saved ${m.name}.`);else said.push('Saved its text.');
+    }
   }catch(e){
-    if(changed){memoryKeepDrafts.delete(key);notice(said.join(' '));memories().catch(()=>{})}   // what worked is on the hub: say so, and keep the pop-up for the rest
+    if(changed){memoryKeepDrafts.delete(key);notice(said.join(' '));memoriesAgain().catch(()=>{})}   // what worked is on the hub: say so, and keep the pop-up for the rest
+    if(typeof memoryHistoryConflict==='function'&&memoryHistoryIsConflict(e))return memoryHistoryConflict(m,body,memoryKeepSave);
     throw e;
   }
-  memoryKeepDrafts.delete(key);memoryKeepForget(m);shut($('memory-dialog'));notice(said.join(' '));await memories();
+  memoryKeepDrafts.delete(key);memoryKeepForget(m);shut($('memory-dialog'));notice(said.join(' '));await memoriesAgain();
 }

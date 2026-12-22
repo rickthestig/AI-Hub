@@ -249,7 +249,7 @@ async function portalHandlers(){
 
   // A skill: the skill that was open when the question was asked is the one deleted.
   const nodes={};
-  Object.assign(env,{$:id=>nodes[id]||(nodes[id]=p.make('button',id)),shut:d=>{if(d.open)d.close();else d.shutNow=true},skills:async()=>{}});   // ask.js closes its own pop-up with shut() when the page has one
+  Object.assign(env,{$:id=>nodes[id]||(nodes[id]=p.make('button',id)),shut:d=>{if(d.open)d.close();else d.shutNow=true},skillsAgain:async()=>{}});   // ask.js closes its own pop-up with shut() when the page has one
   vm.runInContext("let openSkill={name:'deploy-check'};\n"+cut('static/js/skills.js',"$('delete-skill').onclick=",'\n'),env);
   p.body.append(nodes['delete-skill']);
   calls.length=0;done=p.press(nodes['delete-skill']);

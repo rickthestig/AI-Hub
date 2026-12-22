@@ -103,8 +103,8 @@ function boardPanel(){
   const selector=el('label','Card detail ','board-density');selector.append(density);
   const acts=el('div',undefined,'actions');
   acts.append(bButton('Add','sm primary',()=>boardAdd()),
-    bButton('Look now','sm ghost',async()=>{await api('board_run_now');await boardRefresh(true)}),
-    bButton('Work Log','sm ghost',()=>workLogOpen()));   // hub 1.155.0
+    bButton('Look now','sm',async()=>{await api('board_run_now');await boardRefresh(true)}),
+    bButton('Work Log','sm',()=>workLogOpen()));   // hub 1.155.0
   acts.append(selector);
   head.append(t,acts);
   const sum=el('p','','muted small-note board-summary');sum.id='board-summary';
@@ -187,7 +187,7 @@ function boardCard(t){
   }   // hub 1.141.0: who has the work and since when
   if(t.verified?.verdict&&t.verified.verdict!=='unverified')b.append(el('small',boardVerifiedWord(t.verified),'board-verified board-verified-'+t.verified.verdict));   // hub 1.154.0
   b.append(timeEl(t.updated,undefined,t.status==='done'?'finished ':''));
-  b.onclick=run(()=>boardOpen(t.id));
+  b.onclick=run(()=>boardOpen(t.id),true);   // 1.231.0: every press counts, the last one wins (base.js run)
   if(t.kind==='task'&&t.skip_review?.choice==='skip')b.insertBefore(el('small','Skips review','muted'),b.children[1]||null);   // hub 1.134.0
   if(!boardCanMove(t))return b;
   const w=el('div',undefined,'board-card-wrap');w.setAttribute('role','listitem');w.dataset.id=t.id;b.removeAttribute('role');   // hub 1.134.0: a button can't hold a button
@@ -315,6 +315,63 @@ async function boardMoveToReview(id,after){
 function boardTakeover(o){   // hub 1.117.0: which agent took over and why
   return o.again?'Tried again on '+o.took+', since no other agent could take it ('+o.why+')':o.took+' took over from '+(o.gone||'the last agent')+': '+o.why;
 }
+/* ---- a redraw that leaves alone what did not change (hub 1.231.0) ----
+   The board is read again when something moved, and its cards were all made anew each time: focus, selected text, and a press that began before
+   the redraw were lost. boardPut puts freshly made nodes in a list, and keeps the node that is there when it is the same card: untouched
+   when it looks the same, its words brought up to date in place when only those moved, replaced only when its lines are other ones.
+   A node's key (_k, or a card's data-id) names what its buttons act on, so a kept button always acts on what it says. */
+function boardKids(n){return [...(n.childNodes||n.children||[])]}
+function boardTag(n){return String(n.tagName||n.tag||'')}
+function boardTimeTag(n){return /^time$/i.test(boardTag(n))}
+function boardSig(n){   // how it looks; a time counts as its moment, since display.js keeps its words fresh
+  const kids=boardKids(n);
+  return [boardTag(n),n.className||'',n.title&&!boardTimeTag(n)?n.title:'',n.getAttribute&&n.getAttribute('aria-label')||'',boardTimeTag(n)&&n.dataset?.t?n.dataset.t+(n.dataset.prefix||''):kids.length?kids.map(boardSig).join('\u0001'):n.textContent||''].join('\u0002');
+}
+function boardShape(n){return boardTag(n)+'('+(boardTimeTag(n)?'':boardKids(n).map(boardShape).join())+')'}
+function boardCopy(old,now){
+  if(old.setAttribute){
+    const cls=(now.className||'')+(old.classList.contains('board-card-open')?' board-card-open':'');   // task-panel.js marks the open one
+    if(old.className!==cls)old.className=cls;
+    if((old.title||'')!==(now.title||''))old.title=now.title||'';
+    const label=now.getAttribute('aria-label');if(label!=null&&label!==old.getAttribute('aria-label'))old.setAttribute('aria-label',label);
+    if(boardTimeTag(old)){Object.assign(old.dataset,now.dataset);const at=now.getAttribute('datetime');if(at)old.setAttribute('datetime',at)}
+  }
+  const a=boardKids(old),b=boardKids(now);
+  if(a.length&&!boardTimeTag(old))a.forEach((k,i)=>boardCopy(k,b[i]));
+  else if(old.textContent!==now.textContent)old.textContent=now.textContent;
+}
+function boardPut(list,nodes){
+  const key=(n,i)=>n._k||(n.dataset&&n.dataset.id?'t:'+n.dataset.id:'i:'+i),have=new Map([...list.children].map((n,i)=>[key(n,i),n]));
+  const want=nodes.map((n,i)=>{
+    const old=have.get(key(n,i)),sig=n._list?'':boardSig(n);
+    n._sig=sig;
+    if(!old||old===n||!old._list!==!n._list)return n;
+    if(n._list){boardPut(old,[...n.children]);old._rest=n._rest;return old}   // a fold, a group, a job: kept, and its own rows put the same way
+    if((old._sig===undefined?boardSig(old):old._sig)===sig)return old;
+    if(boardShape(old)!==boardShape(n))return n;
+    boardCopy(old,n);old._sig=sig;return old;
+  });
+  const stay=new Set(want);for(const n of [...list.children])if(!stay.has(n))n.remove();
+  let at=list.firstChild;
+  for(const n of want){if(n===at)at=at.nextSibling;else list.insertBefore(n,at)}
+}
+// What had focus on the board has it after a redraw: the same control on the same task, also in another column; the next one when it is gone.
+function boardKeepFocus(fn){
+  const box=$('board-panel'),at=document.activeElement,saved=at&&box&&box.contains(at)&&typeof accRemember==='function'?accRemember(at):null;
+  const id=at&&at.closest&&at.closest('[data-id]')?.dataset.id,row=()=>[...box.querySelectorAll('[data-id]')].find(n=>n.dataset.id===id),of=n=>n?[n,...accAll(n,()=>true)].filter(accControl):[],i=saved&&id?of(row()).indexOf(at):-1;
+  const list=i<0?null:at.closest('.board-list,.board-item-list,.board-done-list'),near=list?[...new Set([...list.querySelectorAll('[data-id]')].map(n=>n.dataset.id))]:[];
+  fn();
+  if(!saved||document.activeElement===at&&box.contains(at))return;
+  // by its place in the task's row first (the words on a card move with its state), then as when a pop-up closes (access-keys.js)
+  const now=i<0?[]:of(row()),card=k=>[...box.querySelectorAll('.board-card')].find(n=>n.dataset.id===k),k=near.indexOf(id);
+  const next=now.length?null:near.slice(k+1).concat(near.slice(0,Math.max(0,k)).reverse()).map(card).find(Boolean);   // gone: the next card of its list, else the one before
+  const to=now[Math.min(i,now.length-1)]||next||accBackTarget(saved,document);if(!to)return;
+  delete to.accGone;try{to.focus({preventScroll:true})}catch(e){}
+}
+// A press that is going on (button down, not yet up) is waited for, two seconds at most, so its card is still there when it ends.
+let boardPressAt=0;
+async function boardPressOver(){while(boardPressAt&&Date.now()-boardPressAt<2000)await new Promise(r=>setTimeout(r,50))}
+let boardDrawnAt=0;   // when the board was last drawn from an answer
 async function boardRefresh(drawSettings){
   if(boardBusy||document.hidden||currentView!=='board')return;
   boardBusy=true;
@@ -326,21 +383,25 @@ async function boardRefresh(drawSettings){
     const box=boardPanel();
     // 1.210.1: a read that fails says so with a Retry, and a board already on the page stays there (it used to vanish with no word)
     if(!b){if(!boardTasks.size||boardLoadMissing(failed))box.hidden=true;boardLoadNote(failed);return}
+    await boardPressOver();
     boardLoadNote(null);
     box.hidden=false;
     boardTasks=new Map();for(const t of b.items||[])boardTasks.set(t.id,t);for(const k in b.columns)for(const t of b.columns[k])boardTasks.set(t.id,t);
     const items=$('board-items'),live=(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status));   // finished items are on the Completed row (1.89.0)
     items.hidden=!live.length;items.querySelector('.board-count').textContent=String(live.length);
-    items.querySelector('.board-item-list').replaceChildren(...live.map(boardCard));
+    boardKeepFocus(()=>{
+    boardPut(items.querySelector('.board-item-list'),live.map(boardCard));
     boardRunsDraw(b.repeating);
     boardDependenciesDraw();
     for(const [k] of BOARD_OPEN_COLS){
       const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=b.columns[k]||[];
       col.querySelector('.board-count').textContent=String(b.counts[k]||0);
       const list=col.querySelector('.board-list');
-      list.replaceChildren(...(rows.length?(BOARD_FOLDED.includes(k)?boardFolds(rows,k):rows.map(boardCard)):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]));
+      boardPut(list,rows.length?(BOARD_FOLDED.includes(k)?boardFolds(rows,k):rows.map(boardCard)):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]);
       col.classList.toggle('board-col-quiet',(k==='cancelled'||k==='needs_you')&&!rows.length);
     }
+    });
+    boardDrawnAt=Date.now();
     api('board_shown',{cards:[...boardTasks.values()].slice(0,500).map(t=>({id:t.id,updated:t.updated}))}).catch(()=>{});   // hub 1.155.0: the cards this browser drew
     const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),broken=ic.todo||0;
     $('board-summary').textContent=[open?`${open} open`:'Nothing open',broken?`${broken} being broken into tasks`:'',you?`${you} need${you===1?'s':''} you`:'',c.underway?`${c.underway} with an agent`:''].filter(Boolean).join(' · ');
@@ -348,6 +409,7 @@ async function boardRefresh(drawSettings){
     if(drawSettings||!boardAgentsState){await boardRoster();await boardSettings()}
     if(typeof portalMay!=='function'||portalMay('agent_results_list',w))await boardResults();
     boardInsights(w);
+    return true;
   }finally{boardBusy=false}
 }
 /* hub 1.108.0 (Erek, Dec 15: "To do's need to scale better"): To do folds by item, and inside an item by task group, so a long To do
@@ -367,24 +429,25 @@ function boardFolds(rows,col='todo'){
   const out=[];
   for(const [item,ts] of byItem){
     const it=item&&boardTasks.get(item),name=item?(it?.title||'An item'):'Tasks on their own';
-    const f=el('details',undefined,'board-fold');f.open=!boardFoldShut.has(fk(item));
+    const f=el('details',undefined,'board-fold');f._k='f:'+fk(item);f._list=true;f.open=!boardFoldShut.has(fk(item));
     f.ontoggle=()=>{f.open?boardFoldShut.delete(fk(item)):boardFoldShut.add(fk(item))};
     const sum=el('summary');sum.append(el('span',name,'board-fold-name'),el('span',String(ts.length),'board-count'));
     const why=boardFoldWhy(col,ts,it).filter(Boolean).join(' · ');
     if(why)sum.append(el('small',why,'muted board-fold-why'));
-    f.append(sum);
+    sum._k='sum';f.append(sum);
     const groups=new Map();for(const t of ts){const g=t.group||'';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(t)}
     const cards=[];
     for(const [g,gs] of groups){
       if(!g){cards.push(...gs.map(boardCard));continue}
-      const box=el('div',undefined,'board-group');box.setAttribute('role','group');box.setAttribute('aria-label','Task group '+g);
+      const box=el('div',undefined,'board-group');box._k='g:'+g;box._list=true;box.setAttribute('role','group');box.setAttribute('aria-label','Task group '+g);
       box.append(el('small','Task group '+g+': one agent does these together','muted board-group-head'),...gs.map(boardCard));cards.push(box);
     }
     const shown=boardFoldMore.has(fk(item))?cards:cards.slice(0,BOARD_FOLD_SHOWN);
     f.append(...shown);
     if(cards.length>shown.length){
       const more=el('button',`Show ${cards.length-shown.length} more`,'link-button board-fold-more');more.type='button';
-      more.onclick=()=>{boardFoldMore.add(fk(item));more.replaceWith(...cards.slice(shown.length))};f.append(more);
+      more._k='more';f._rest=cards.slice(shown.length);   // on the fold: a redraw that keeps this button brings the newest cards for it
+      more.onclick=()=>{const rest=more.parentNode._rest||[];boardFoldMore.add(fk(item));more.replaceWith(...rest);const first=rest[0]&&(rest[0].querySelector('.board-card')||rest[0]);if(first&&first.focus)first.focus()};f.append(more);
     }
     out.push(f);
   }
@@ -400,7 +463,7 @@ function boardInsights(w){
     const section=el('details',undefined,'board-result'),bar=el('div',undefined,'panel-heading'),status=el('p','','muted small-note'),rows=el('div',undefined,'rows');
     section.id=id;
     status.setAttribute('role','status');
-    const refresh=el('button','Refresh','sm ghost');
+    const refresh=el('button','Refresh','sm');
     refresh.type='button';
     refresh.setAttribute('aria-label','Refresh '+title.toLowerCase());
     async function load(){
@@ -452,12 +515,24 @@ function boardDialog(){
   const body=el('div',undefined,'dialog-body');body.id='board-task-body';
   const acts=el('div',undefined,'actions');acts.id='board-task-actions';
   d.append(head,body,acts);d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});document.body.append(d);
+  d.addEventListener('close',()=>{if(boardOpenPast){boardOpenPast=false;return}boardOpenSeq++;boardWanted='';boardToolsOpen=false});   // 1.231.0
   return d;
 }
+/* Which task the pop-up is for (hub 1.231.0): the card pressed last wins, whichever answer comes first, and closing it wins over an answer on its
+   way. An action that finishes redraws its own task only while that task is still the one wanted (again), so it never takes the pop-up back
+   from another task, opens it again after it was closed, or wipes a tools list you are editing. A call that drew nothing answers false:
+   the scripts around boardOpen (board-views.js, task-panel.js, view-link.js, route.js) stop there. */
+let boardOpenSeq=0,boardWanted='',boardOpenPast=false,boardToolsOpen=false;
 // hub 1.213.0: beside the board on a wide window (static/js/task-panel.js decides, and opens it there), a pop-up everywhere else
 function boardShow(d){if(typeof tpShow==='function')tpShow(d);else openDialog(d)}
-async function boardOpen(id){
-  const t=await api('board_task_get',{id}),d=boardDialog();
+async function boardOpen(id,{again:redo=false}={}){
+  const was=$('board-task-dialog'),place=typeof currentView==='undefined'?'':currentView;
+  if(redo&&(boardWanted!==id||boardToolsOpen||!was||!was.open||was._closing))return false;
+  const seq=++boardOpenSeq;boardWanted=id;boardOpenPast=!!(was&&was.open&&was._closing);
+  let t;
+  try{t=await api('board_task_get',{id})}catch(e){if(seq!==boardOpenSeq)return false;throw e}
+  if(seq!==boardOpenSeq||(typeof currentView!=='undefined'&&currentView!==place))return false;
+  const d=boardDialog();boardToolsOpen=false;
   $('board-task-title').textContent=t.title;
   const meta=$('board-task-meta');meta.replaceChildren(pill(BOARD_COLS.find(c=>c[0]===t.status)?.[1]||t.status,BOARD_PILL[t.status]));
   const bits=[boardLabel(t),'added by '+t.created_by_label].filter(Boolean);
@@ -485,7 +560,7 @@ async function boardOpen(id){
       if(!task){list.append(el('li','Prerequisite unavailable or outside this view','muted'));continue}
       const link=el('button',task.title,'link-button');
       link.type='button';
-      link.onclick=run(()=>boardOpen(key));
+      link.onclick=run(()=>boardOpen(key),true);
       row.append(pill(BOARD_COLS.find(c=>c[0]===task.status)?.[1]||task.status,BOARD_PILL[task.status]),' ');
       row.append(link);
       list.append(row);
@@ -497,16 +572,16 @@ async function boardOpen(id){
   if(t.kind==='task'&&(t.status==='todo'&&!t.handoff||t.group)){   // hub 1.108.0: a task group goes to one agent as one prompt
     const g=bInput(t.group,'none',60),fixed=t.status!=='todo'||!!t.handoff;g.disabled=fixed;
     const row=el('div',undefined,'actions board-group-edit');row.append(bField('Task group',g));
-    if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id)}));
+    if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id,{again:true})}));
     body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.','muted small-note'),row);
   }
-  if(t.skip_review&&!['done','cancelled'].includes(t.status))body.append(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.134.0
-  if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.87.0: the tools it needs
-  if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.98.0
+  if(t.skip_review&&!['done','cancelled'].includes(t.status))body.append(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.134.0
+  if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.87.0: the tools it needs
+  if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.98.0
   if(t.took_over){const p=el('p');p.append(timeEl(t.took_over.at),' '+boardTakeover(t.took_over));body.append(el('h3','Who has it now'),p)}   // hub 1.117.0
   if(t.verified)body.append(...boardVerifiedPart(t.verified));   // hub 1.154.0: its claims next to what the hub found
-  if(t.acceptance)body.append(...boardAcceptancePart(t,async()=>{await boardRefresh();await boardOpen(id)}));   // hub 1.163.0: what done means
-  if(t.kind==='task'&&t.project&&t.handoff&&t.handoff!=='api')body.append(...boardPreviewPart(t,async()=>{await boardOpen(id)}));   // hub 1.163.0: a private preview
+  if(t.acceptance)body.append(...boardAcceptancePart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.163.0: what done means
+  if(t.kind==='task'&&t.project&&t.handoff&&t.handoff!=='api')body.append(...boardPreviewPart(t,async()=>{await boardOpen(id,{again:true})}));   // hub 1.163.0: a private preview
   {const go=el('button','Whole history in the Work Log','link-button'),line=el('p',undefined,'small-note');go.type='button';go.onclick=run(()=>workLogTask(t.id));line.append(go);body.append(line)}   // hub 1.155.0 (1.194.1: append() returns nothing, so chaining it threw and no card opened)
   if(t.shots?.length)body.append(...boardShotsPart(t));   // hub 1.121.0: before and after pictures from its last try
   if(t.live?.out&&typeof boardLivePart==='function')body.append(...boardLivePart(t));   // hub 1.122.0: watch and steer (static/js/board_live.js)
@@ -520,7 +595,7 @@ async function boardOpen(id){
     body.append(el('h3','History'),list);
   }
   const acts=$('board-task-actions');acts.replaceChildren();
-  const after=async()=>{await boardRefresh();await boardOpen(id)};
+  const after=async()=>{await boardRefresh();await boardOpen(id,{again:true})};
   const out=t.handoff&&['underway','review'].includes(t.status);
   if(out&&t.settings_newer)body.append(el('p','Settings changed since this run started ('+t.settings_newer+'). This run keeps the settings it started with: Restart with current settings to use the new ones now.','board-note'));   // hub 1.112.0
   const split=item&&t.tasks?.length;
@@ -573,9 +648,9 @@ async function boardOpen(id){
   }
   if(['done','cancelled'].includes(t.status)&&!out)acts.append(bButton('Remove','sm danger',async()=>{
     if(!await askYesNo({title:item?'Remove this item?':'Remove this task?',text:item?'Its tasks and their history are removed too.':'Its history is removed too.',yes:item?'Remove item':'Remove task',danger:true}))return;
-    await api('board_task_remove',{id});shut(d);await boardRefresh()}));
+    await api('board_task_remove',{id});if(boardWanted===id)shut(d);await boardRefresh()}));
   const close=el('button','Close','sm');close.type='button';close.onclick=()=>shut(d);acts.append(close);
-  boardShow(d);
+  boardShow(d);boardOpenPast=false;
 }
 /* ---- skip review (hub 1.134.0, hubstore/board_fast.py): put working code first ---- */
 function boardSkipPart(t,id,after){
@@ -611,7 +686,7 @@ function boardFoldersPart(t,after){
     const pair=el('div',undefined,'field-pair');pair.append(bField('Folder',path),bField('Access',acc),bField('Why',why));
     det.append(el('summary',t.kind==='product'?'Allow a folder for all its tasks':'Allow a folder'),pair,bButton('Allow it','sm',async()=>{
       if(!path.value.trim())throw Error('Type the folder first.');
-      await api('board_folder_allow',{id:t.id,path:path.value.trim(),access:acc.value,reason:why.value.trim()});notice('Allowed.');await after()}));
+      await api('board_folder_allow',{id:t.id,path:path.value.trim(),access:acc.value,reason:why.value.trim()});path.value=why.value='';notice('Allowed.');await after()}));
     out.push(det);
   }
   out.push(el('p','Only Claude Code on a computer with client aihub-1.38.0 or newer gets these folders. Reviews and breakdowns get them read only. System folders, whole home folders and folders that hold keys are refused.','muted small-note'));
@@ -633,6 +708,8 @@ function boardToolsPart(t,after){
   return [head,list,...(who?[el('p',who,'muted small-note')]:[]),how];
 }
 function boardToolsEdit(t,after){
+  if(typeof tpKeep==='function')tpKeep();   // what is typed in the panel's boxes comes back with Back
+  boardToolsOpen=true;
   const d=boardDialog(),body=$('board-task-body'),acts=$('board-task-actions');
   const rows=el('div',undefined,'board-tools-edit');
   const add=x=>{
@@ -645,8 +722,8 @@ function boardToolsEdit(t,after){
     bButton('Add a tool','sm',async()=>add({})));
   acts.replaceChildren(bButton('Save the list','sm primary',async()=>{
     const tools=[...rows.children].map(r=>{const [k,n,w]=r.querySelectorAll('select,input');return {kind:k.value,name:n.value.trim(),reason:w.value.trim()}}).filter(x=>x.name);
-    const r=await api('board_tools_edit',{id:t.id,tools});notice(r.state==='not_used'?'Saved. Use tools is off for it, so none were added.':'Saved. New ones are on its project now.');await after()}),
-    bButton('Back','sm',async()=>after()));
+    const r=await api('board_tools_edit',{id:t.id,tools});notice(r.state==='not_used'?'Saved. Use tools is off for it, so none were added.':'Saved. New ones are on its project now.');boardToolsOpen=false;await after()}),
+    bButton('Back','sm',async()=>{boardToolsOpen=false;return after()}));
   boardShow(d);
 }
 function boardReadinessPreview(form,proj){
@@ -658,7 +735,7 @@ function boardReadinessPreview(form,proj){
   function clear(){generation++;result.replaceChildren()}
   proj.addEventListener('change',clear);
   size.addEventListener('change',clear);
-  const check=bButton('Check readiness','sm ghost',async()=>{
+  const check=bButton('Check readiness','sm',async()=>{
     const seq=++generation;
     result.replaceChildren();
     const p=await api('board_preflight',{project_id:proj.value,size:size.value});
@@ -688,7 +765,7 @@ function projectWorkGroups(open){
 function boardLoadMissing(err){return !err||/unknown operation/i.test(err.message||'')}
 function boardLoadNote(err){
   let n=$('board-load-note');
-  if(boardLoadMissing(err)){if(n)n.remove();return}
+  if(boardLoadMissing(err)||(typeof panelAway==='function'&&panelAway(err))){if(n)n.remove();return}   // 1.231.0: offline or signed out, a banner says it
   const box=$('board-panel');
   if(!box||!box.parentNode)return;
   if(!n){n=el('div',undefined,'banner banner-warn');n.id='board-load-note';n.setAttribute('role','status')}
@@ -796,8 +873,9 @@ function installedBlock(r){   // the agents your computers report, each with its
 async function boardRoster(){
   const panel=$('board-roster'),box=panel?.lastElementChild;
   if(!box||boardEditing)return;
-  const r=boardAgentsState=await api('board_agents').catch(()=>null);
-  if(!r){box.replaceChildren();return}
+  let failed=null;const r=boardAgentsState=await api('board_agents').catch(e=>{failed=e;return null});
+  if(typeof panelNote==='function')panelNote(panel,failed,'the sub agents',boardRoster);   // 1.231.0: said, and what is there stays
+  if(!r)return;
   panel.hidden=false;
   const rows=el('div',undefined,'rows'),order=r.agents.map(a=>a.id);
   const move=async(a,by)=>{   // hub 1.79.0: swap with the next agent of the same tier, then send the whole order
@@ -914,8 +992,9 @@ function leaderBlock(which,name,about,ctl,s){
 async function boardSettings(){
   const panel=$('board-settings'),box=panel?.lastElementChild;
   if(!box)return;
-  const s=boardSettingsState=await api('board_settings').catch(()=>null);
-  if(!s){box.replaceChildren();return}
+  let failed=null;const s=boardSettingsState=await api('board_settings').catch(e=>{failed=e;return null});
+  if(typeof panelNote==='function')panelNote(panel,failed,'the board settings',boardSettings);
+  if(!s)return;
   panel.hidden=false;
   const w=typeof portalWho==='function'?await portalWho():null,edit=typeof portalMay!=='function'||portalMay('board_settings_set',w);
   const f={};
@@ -991,8 +1070,9 @@ async function boardSkipProjects(edit){   // hub 1.134.0: projects whose tasks s
 }
 /* ---- what agents last did ---- */
 async function boardResults(){
-  const rows=await api('agent_results_list',{limit:20}).catch(()=>null),box=resultsPanel();
-  if(!rows){box.hidden=true;return}
+  let failed=null;const rows=await api('agent_results_list',{limit:20}).catch(e=>{failed=e;return null}),box=resultsPanel();
+  if(typeof panelNote==='function')panelNote(box,failed,'the agents\' results',boardResults);
+  if(!rows)return;
   box.hidden=false;
   const list=$('results-list'),open=new Set([...list.querySelectorAll('details[open]')].map(d=>d.dataset.key));
   if(list.querySelector('textarea:focus')||[...list.querySelectorAll('textarea')].some(t=>t.value))return;   // a reply being written stays
@@ -1042,17 +1122,16 @@ function boardDependenciesDraw(){
   section.hidden=!total;
   section.firstElementChild.textContent=['Dependencies',blocked&&blocked+' blocked',uncertain&&uncertain+' unknown',
     total>limit&&'showing '+limit+' of '+total].filter(Boolean).join(' \u00b7 ');
-  const grid=section.lastElementChild;
-  grid.replaceChildren();
-  if(!section.open)return;
+  const grid=section.lastElementChild,cols=[];
+  if(!section.open){grid.replaceChildren();return}
   function link(task,label,tone){
     const b=el('button',undefined,'board-card');b.type='button';
     b.append(pill(label,tone),el('strong',task.title,'board-title'));
-    b.onclick=run(()=>boardOpen(task.id));
+    b.onclick=run(()=>boardOpen(task.id),true);
     return b;
   }
   for(const {task,group,edges} of groups.flat().slice(0,limit)){
-    const col=el('div',undefined,'board-run-job board-list');
+    const col=el('div',undefined,'board-run-job board-list');col._k=[task,...edges].map(p=>p?p.id:'-').join();
     col.append(link(task,['Blocked','Status unknown','Prerequisites met'][group],['warn','neutral','success'][group]),
       el('small','Requires','muted'));
     for(const p of edges.slice(0,3)){
@@ -1061,8 +1140,9 @@ function boardDependenciesDraw(){
       col.append(link(p,batch?'Awaiting batch review':BOARD_COLS.find(c=>c[0]===p.status)?.[1]||p.status,batch?'success':BOARD_PILL[p.status]));
     }
     if(edges.length>3)col.append(bButton('View all '+edges.length,'sm ghost',()=>boardOpen(task.id)));
-    grid.append(col);
+    cols.push(col);
   }
+  boardPut(grid,cols);
 }
 function boardRunsSection(){
   const d=document.createElement('details');d.className='board-runs';d.id='board-runs';d.hidden=true;
@@ -1077,15 +1157,15 @@ function boardRunsDraw(r){
   const you=r.counts?.needs_you||0;
   d.querySelector('summary .board-count').textContent=(open.length?`${open.length} open`:'nothing open')+(you?` · ${you} need${you===1?'s':''} you`:'');
   d.classList.toggle('board-runs-you',!!you);
-  d.querySelector('.board-run-jobs').replaceChildren(...jobs.map(j=>{
-    const box=el('section',undefined,'board-run-job');box.setAttribute('aria-label',j.label);
+  boardPut(d.querySelector('.board-run-jobs'),jobs.map(j=>{
+    const box=el('section',undefined,'board-run-job');box._k='j:'+j.job;box._list=true;box.setAttribute('aria-label',j.label);
     const h=el('h4',undefined,'board-col-head');
     const bits=[j.open?`${j.open} open`:'',j.needs_you?`${j.needs_you} need${j.needs_you===1?'s':''} you`:'',j.done?`${j.done} done`:'',j.cancelled?`${j.cancelled} cancelled`:''].filter(Boolean);
     h.append(el('span',j.label),el('span',bits.join(' · '),'board-count'));box.append(h);
     const mine=open.filter(t=>t.job===j.job);
-    if(mine.length){const l=el('div',undefined,'board-list board-scroll');l.setAttribute('role','list');l.append(...mine.map(boardCard));box.append(l)}
+    if(mine.length){const l=el('div',undefined,'board-list board-scroll');l.setAttribute('role','list');l.append(...mine.map(boardCard));l._k='list';l._list=true;box.append(l)}
     if(j.last){const p=el('p',undefined,'muted small-note');p.append(`Last ${j.last.status==='done'?'finished':'cancelled'}: ${j.last.title} `,timeEl(j.last.at));box.append(p)}
-    const all=el('button','All its runs','link-button');all.type='button';all.onclick=run(()=>boardPageShow('runs',j.job));box.append(all);
+    const all=el('button','All its runs','link-button');all.type='button';all.onclick=run(()=>boardPageShow('runs',j.job));all._k='all';box.append(all);
     return box;
   }));
 }
@@ -1094,7 +1174,7 @@ function boardDoneSection(){
   const h=el('h3',undefined,'board-col-head');h.append(el('span','Completed'),el('span','0','board-count'));
   const list=el('div',undefined,'board-done-list');list.setAttribute('role','list');
   const acts=el('div',undefined,'actions start board-done-acts');
-  const more=bButton('Show more','sm ghost',async()=>{boardDoneShown=Math.min(boardDoneShown+12,100);await boardDoneDraw(null,true)});more.dataset.role='more';
+  const more=bButton('Show more','sm',async()=>{boardDoneShown=Math.min(boardDoneShown+12,100);await boardDoneDraw(null,true)});more.dataset.role='more';
   const page=el('button','Open the Completed tab','link-button');page.type='button';page.onclick=run(()=>boardPageShow('projects'));
   acts.append(more,page);sec.append(h,list,acts);
   return sec;
@@ -1102,11 +1182,12 @@ function boardDoneSection(){
 async function boardDoneDraw(total,force){
   const sec=$('board-done');if(!sec)return;
   if(total===0&&!force){sec.hidden=true;return}
-  const r=await api('board_completed',{view:'all',limit:boardDoneShown}).catch(()=>null);
-  if(!r){sec.hidden=true;return}
+  let failed=null;const r=await api('board_completed',{view:'all',limit:boardDoneShown}).catch(e=>{failed=e;return null});
+  if(typeof panelNote==='function')panelNote(sec,failed,'the finished tasks',()=>boardDoneDraw(total,true));
+  if(!r)return;
   sec.hidden=!r.total;
   sec.querySelector('.board-count').textContent=String(r.total);
-  sec.querySelector('.board-done-list').replaceChildren(...r.rows.map(boardCard));
+  await boardPressOver();boardKeepFocus(()=>boardPut(sec.querySelector('.board-done-list'),r.rows.map(boardCard)));
   const more=sec.querySelector('[data-role="more"]');more.hidden=!r.more||boardDoneShown>=100;
 }
 function boardPagePanel(){
@@ -1136,7 +1217,7 @@ async function boardPageShow(viewName,job,project){
 function boardPageList(args,into){   // one page of finished work, with Show more for the next
   const list=el('div',undefined,'board-done-list');list.setAttribute('role','list');
   const acts=el('div',undefined,'actions start');
-  const more=bButton('Show more','sm ghost',async()=>{await page(list.children.length)});
+  const more=bButton('Show more','sm',async()=>{await page(list.children.length)});
   acts.append(more);into.append(list,acts);
   async function page(offset){
     const r=await api('board_completed',{...args,offset,limit:30});
@@ -1176,7 +1257,7 @@ async function renderBoardWork(){
   if(!p){
     p=el('article',undefined,'panel');p.id='board-work-panel';p.hidden=true;
     const heading=el('div',undefined,'panel-heading');
-    heading.append(el('h3','Board work'),bButton('Refresh','sm ghost',renderBoardWork));
+    heading.append(el('h3','Board work'),bButton('Refresh','sm',renderBoardWork));
     p.append(heading,el('div'));
     pane.append(p);
   }
@@ -1226,7 +1307,10 @@ async function renderBoardWork(){
   }
   box.replaceChildren(...parts);
 }
-setInterval(()=>boardRefresh(),20000);   // only while the Board shows (boardRefresh looks at currentView)
+/* Every 20 seconds only where the small check below gives no answer (an older hub, or a role without it); where it does, a change or a new
+   minute redraws the board, and this only catches a check that stopped (1.231.0). */
+let boardStampAt=0,boardStampTried=0;
+setInterval(()=>{if(Date.now()-boardStampAt>15000||Date.now()-boardDrawnAt>90000)boardRefresh()},20000);   // only while the Board shows (boardRefresh looks at currentView)
 let boardStampSeen='',boardStampBusy=false;   // hub 1.141.0: a small check every 3 seconds redraws the board as soon as something moves
 setInterval(async()=>{
   if(boardStampBusy||boardBusy||document.hidden||currentView!=='board')return;
@@ -1234,10 +1318,18 @@ setInterval(async()=>{
   boardStampBusy=true;
   try{
     const r=await api('board_stamp',{}).catch(()=>null);
-    if(r?.stamp&&r.stamp!==boardStampSeen){const first=!boardStampSeen;boardStampSeen=r.stamp;if(!first)await boardRefresh()}
+    if(!r?.stamp)return;
+    boardStampAt=Date.now();
+    if(r.stamp===boardStampSeen)return;
+    if(!boardStampSeen&&boardDrawnAt){boardStampSeen=r.stamp;return}   // the board was drawn a moment ago, when the page opened
+    if(Date.now()-boardStampTried<12000)return;   // the last try failed: not every 3 seconds
+    if(await boardRefresh()===true){boardStampSeen=r.stamp;boardStampTried=0}   // 1.231.0: seen only once it is drawn
+    else if(!boardBusy)boardStampTried=Date.now();   // (busy: another look was under way, so ask again at the next check)
   }finally{boardStampBusy=false}
 },3000);
 document.addEventListener('visibilitychange',()=>boardRefresh());
+document.addEventListener('pointerdown',e=>{if(e.target&&e.target.closest&&e.target.closest('#board-panel'))boardPressAt=Date.now()},true);
+for(const type of ['pointerup','pointercancel'])document.addEventListener(type,()=>setTimeout(()=>{boardPressAt=0},0),true);
 new MutationObserver(()=>{if(document.body.dataset.view==='board'){boardEditing='';boardRefresh(true)}}).observe(document.body,{attributes:true,attributeFilter:['data-view']});
 $('board-tab').onclick=()=>view('board');
 // ---- hub 1.121.0: screenshots in the board's UI review (hubstore/board_shots.py) ----

@@ -29,7 +29,8 @@ function stepupBanner(on,url){$('stepup-link').href=signinUrl(true,url);$('stepu
 async function api(op,args={}){
  const r=await fetch('../api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
  const d=await r.json().catch(()=>({}));
- if(r.status===401&&d.error==='Authentication required'){location.assign(signinUrl(false));throw Error('Signing in again...')}
+ if(r.status===401&&d.error==='Authentication required'){sessionEnded(signinUrl(false));throw Error('Sign in to continue, then try again.')}   // 1.231.0: in a window of its own, so what you typed stays (static/js/reauth.js)
+ if((r.ok||d.stepup)&&typeof reauthOk==='function')reauthOk();
  if(r.status===403&&d.stepup){stepupBanner(true,d.url);throw Error('Confirm it is you first (the button at the top), then press Land it again.')}
  if(!r.ok)throw Error(d.error||'Request failed');
  return d;
@@ -38,7 +39,7 @@ const run=f=>async e=>{
  const btn=e&&e.currentTarget&&e.currentTarget.tagName==='BUTTON'?e.currentTarget:null;
  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true')}
  try{note('');await f()}catch(x){note(x.message||String(x),true)}
- finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy')}}
+ finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');if(btn===$('cl-land')||btn===$('cl-drop'))bar()}}
 };
 const OP=ME?{get:'me_clash_get',pick:'me_clash_pick'}:{get:'clash_get',pick:'clash_pick'};
 const decide=(id,yes)=>ME?api('me_approval_decide',{id:'clash:'+id,decision:yes?'approve':'decline'}):api(yes?'approval_approve':'approval_decline',{id:'clash:'+id});
@@ -77,28 +78,56 @@ function codeBox(title,text,picked,kind){
  else pre.textContent=text;
  box.append(head,pre);return box;
 }
-function choice(id,path,region,keep,label,pickedNow){
- const b=button(label,'sm'+(pickedNow?'':' ghost'),async()=>{await pickAndShow(id,{path,keep,...(region==null?{}:{region})})});
+/* What was typed under Write my own and not kept yet (hub 1.231.0). A pick anywhere draws the page again from the hub's answer: the typed text,
+   an open Write my own and an open base come back with it, for this visit. A part is known by its clash, file, lines and base text, since its
+   number moves when the project changes. While some text is not kept, Land it waits, so it is never landed without it. */
+const typed=new Map(),opened=new Set();
+const partKey=(id,path,reg)=>[id,path,reg.lines.join('-'),reg.base].join('\n');
+const notKept=id=>[...typed.values()].filter(t=>t.id===id);
+const linesWord=reg=>{const [a,b]=reg.lines;return b<a?`New lines after line ${a-1}`:a===b?`Line ${a}`:`Lines ${a} to ${b}`};
+const forget=id=>{for(const [k,t] of [...typed])if(t.id===id)typed.delete(k)};
+let shown=null;   // the clash on screen: {id, d, closed}
+function bar(){
+ if(!shown)return;
+ const n=notKept(shown.id).length,d=shown.d;
+ $('cl-drop').disabled=!!shown.closed;$('cl-land').disabled=!!shown.closed||!d.ready||n>0;
+ if(shown.closed)return;
+ const total=d.files.reduce((k,f)=>k+(f.status==='clash'?f.regions.length:f.status==='whole'?1:0),0);
+ $('cl-left').textContent=(d.ready?(n?'':'Every choice is made. Land it to save the result as a new revision.'):`${plural(d.open,'choice')} still to make, of ${total}.`)
+  +(n?(d.ready?'':' ')+`Your own text for ${plural(n,'part')} is not kept yet: press Keep my text there, or Throw it away.`:'');
+}
+addEventListener('beforeunload',e=>{if(typed.size){e.preventDefault();e.returnValue=''}});
+function choice(id,path,region,keep,label,pickedNow,key){
+ const b=button(label,'sm'+(pickedNow?'':' ghost'),async()=>{
+  const mine=region==null?notKept(id).filter(t=>t.path===path):[];
+  if(mine.length&&!await askYesNo({title:'Lose the text you wrote?',text:`Your own text for ${plural(mine.length,'part')} of ${path} is not kept yet. Keeping one side for every part throws it away.`,yes:'Keep one side',danger:true}))return;
+  await pickAndShow(id,{path,keep,...(region==null?{}:{region})},region==null?[...typed.keys()].filter(k=>mine.includes(typed.get(k))):[key]);
+ });
  b.setAttribute('aria-pressed',pickedNow?'true':'false');return b;
 }
-async function pickAndShow(id,args){const d=await api(OP.pick,{id:'clash:'+id,...args});paint(id,d)}
+async function pickAndShow(id,args,done){const d=await api(OP.pick,{id:'clash:'+id,...args});for(const k of done||[])typed.delete(k);if(current()===id)paint(id,d)}
 const KEEP_WORD={project:"The project's side",incoming:'The incoming side',both:"Both, the project's first",both_incoming_first:'Both, the incoming first'};
 function regionBox(id,f,reg){
  const box=el('div',undefined,'cl-region'),head=el('div',undefined,'cl-region-head');
- const [a,b]=reg.lines;head.append(el('strong',b<a?`New lines after line ${a-1}`:a===b?`Line ${a}`:`Lines ${a} to ${b}`),el('span',' of the base','muted'));
- const p=reg.pick;
+ head.append(el('strong',linesWord(reg)),el('span',' of the base','muted'));
+ const p=reg.pick,key=partKey(id,f.path,reg);
  if(p)head.append(pill('Kept: '+(typeof p==='object'?'your own text':KEEP_WORD[p]),'success'));else head.append(pill('Pick one','warn'));
  const sides=el('div',undefined,'cl-sides');
  sides.append(codeBox("The project's version now",reg.project,p==='project'||p==='both'||p==='both_incoming_first'),codeBox('Incoming: '+(f.who||'the kept save'),reg.incoming,p==='incoming'||p==='both'||p==='both_incoming_first'));
  const base=el('details',undefined,'cl-base');base.append(el('summary','What it was before either change'),codeBox('Base',reg.base,false));
+ base.open=opened.has('base\n'+key);base.ontoggle=()=>{base.open?opened.add('base\n'+key):opened.delete('base\n'+key)};
  const row=el('div',undefined,'cl-choices');
- for(const k of ['project','incoming','both','both_incoming_first'])row.append(choice(id,f.path,reg.region,k,KEEP_WORD[k],p===k));
- const own=el('div',undefined,'cl-own');own.hidden=!(p&&typeof p==='object');
- const area=el('textarea');area.setAttribute('aria-label','Your own text for these lines');area.value=p&&typeof p==='object'?p.text:reg.project;
- const save=button('Keep my text','sm primary',async()=>{await pickAndShow(id,{path:f.path,region:reg.region,keep:'text',text:area.value})});
- own.append(area,el('div',undefined,'actions start'));own.lastChild.append(save);
+ for(const k of ['project','incoming','both','both_incoming_first'])row.append(choice(id,f.path,reg.region,k,KEEP_WORD[k],p===k,key));
+ const own=el('div',undefined,'cl-own');own.hidden=!(p&&typeof p==='object'||typed.has(key)||opened.has(key));
+ const area=el('textarea');area.setAttribute('aria-label','Your own text for these lines');
+ const kept=p&&typeof p==='object'?p.text:reg.project;area.value=typed.has(key)?typed.get(key).text:kept;
+ const save=button('Keep my text','sm primary',async()=>{await pickAndShow(id,{path:f.path,region:reg.region,keep:'text',text:area.value},[key])});
+ const away=button('Throw it away','sm ghost');away.hidden=!typed.has(key);
+ away.onclick=()=>{typed.delete(key);area.value=kept;away.hidden=true;bar()};
+ area.oninput=()=>{if(area.value===kept)typed.delete(key);else typed.set(key,{id,path:f.path,where:linesWord(reg),text:area.value});away.hidden=!typed.has(key);bar()};
+ own.append(area,el('div',undefined,'actions start'));own.lastChild.append(save,away);
  const write=button('Write my own','sm'+(p&&typeof p==='object'?'':' ghost'));write.setAttribute('aria-pressed',p&&typeof p==='object'?'true':'false');
- write.onclick=()=>{own.hidden=!own.hidden;if(!own.hidden)area.focus()};
+ write.onclick=()=>{own.hidden=!own.hidden;own.hidden?opened.delete(key):opened.add(key);if(!own.hidden)area.focus()};
  row.append(write);
  box.append(head,sides,base,row,own);return box;
 }
@@ -130,31 +159,45 @@ function paint(id,d){
  $('cl-facts').textContent=[d.asked_by?'Saved by '+d.asked_by+(d.session?' (session '+d.session+')':''):'',d.source==='change'?'an approved proposed change':'',
   `made on revision ${d.base_revision}; the project is at revision ${d.latest} now`,ago(d.created)].filter(Boolean).join(' · ')+'.';
  $('cl-why').textContent=d.prompt||'';$('cl-why-box').hidden=!d.prompt;
+ shown={id,d};
  const total=d.files.reduce((n,f)=>n+(f.status==='clash'?f.regions.length:f.status==='whole'?1:0),0),done=total-d.open;
  $('cl-bar').className='w'+(total?Math.round(done/total*10)*10:100);
- $('cl-left').textContent=d.ready?'Every choice is made. Land it to save the result as a new revision.':`${plural(d.open,'choice')} still to make, of ${total}.`;
- $('cl-land').disabled=!d.ready;
  for(const f of d.files)f.who=d.asked_by;
- $('cl-files').replaceChildren(...d.files.map(f=>fileBox(id,f)));
+ $('cl-files').replaceChildren(...strayText(id,d),...d.files.map(f=>fileBox(id,f)));
+ bar();
+}
+// Text typed for a part that is no longer there (the project changed the file again): shown to copy, and never dropped by itself.
+function strayText(id,d){
+ const here=new Set(d.files.flatMap(f=>(f.regions||[]).map(reg=>partKey(id,f.path,reg)))),out=[];
+ for(const [k,t] of typed){
+  if(t.id!==id||here.has(k))continue;
+  const box=el('section',undefined,'panel cl-stray'),area=el('textarea');area.readOnly=true;area.value=t.text;area.setAttribute('aria-label','Your text for '+t.where+' of '+t.path);
+  const away=button('Throw it away','sm ghost');away.onclick=()=>{typed.delete(k);box.remove();bar()};
+  box.append(el('p',`${t.path} changed again since you wrote this for ${t.where.toLowerCase()}, so it was not used. Copy what you need, pick again below, then throw it away.`),area,away);out.push(box);
+ }
+ return out;
 }
 async function showOne(id){
  $('cl-list').hidden=true;$('cl-detail').hidden=false;$('cl-all').hidden=false;
  const d=await api(OP.get,{id:'clash:'+id});
- if(!['open','landing'].includes(d.state)){$('cl-files').replaceChildren();$('cl-title').textContent=d.summary||'A save';$('cl-left').textContent='';
+ if(current()!==id)return;   // 1.231.0: another clash was opened meanwhile
+ if(!['open','landing'].includes(d.state)){forget(id);shown={id,d,closed:true};$('cl-files').replaceChildren();$('cl-title').textContent=d.summary||'A save';$('cl-left').textContent='';
   $('cl-facts').textContent=`This clash is ${d.state}`+(d.revision?` (revision ${d.revision})`:'')+(d.decided_by?` by ${d.decided_by}`:'')+'.';$('cl-land').disabled=true;$('cl-drop').disabled=true;return}
  $('cl-drop').disabled=false;paint(id,d);
 }
 $('cl-land').onclick=run(async()=>{
  const id=current();if(!id)return;
+ if(notKept(id).length)throw Error('Your own text is not kept yet: press Keep my text, or Throw it away, first.');
  if(!await askYesNo({title:'Land the result as a new revision?',text:'It is saved under the name of the agent that made the clash, and the project\'s deploy rules apply.',yes:'Land it'}))return;
  const d=await decide(id,true),said=d.revision?`Landed as revision ${d.revision}.`:'Landed: the project already had it, so nothing changed.';stepupBanner(false);
+ forget(id);
  if(ME){flash=said;location.hash='';return}   // a maintainer reads only clashes that still wait
  note(said);await showOne(id);
 });
 $('cl-drop').onclick=run(async()=>{
  const id=current();if(!id)return;
  if(!await askYesNo({title:'Drop this clash?',text:'The incoming change is not saved, and the agent sees it was dropped.',yes:'Drop clash',danger:true}))return;
- await decide(id,false);flash='Dropped.';location.hash='';
+ await decide(id,false);forget(id);flash='Dropped.';location.hash='';
 });
 $('cl-all').onclick=e=>{e.preventDefault();location.hash=''};
 async function route(){try{const id=current();if(id)await showOne(id);else await showList()}catch(x){note(x.message||String(x),true)}}
@@ -162,5 +205,6 @@ let flash='';   // what to say once the page moved back to the list
 addEventListener('hashchange',()=>{note(flash);flash='';route()});
 if(ME){$('cl-back').href='../me';$('cl-back').textContent='← Back to your page'}
 if(new URLSearchParams(location.search).get('stepup')==='done')note('Signed in again: press Land it once more.');
+if(typeof reauth==='object')reauth.back=()=>{if(!$('cl-files').children.length&&!$('cl-rows').children.length)route()};   // 1.231.0: signed in again before anything was drawn
 route();
 })();

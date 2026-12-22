@@ -18,6 +18,7 @@ Module map, in import order (each imports only modules above it, so there are no
              which imports nothing, and registers its save check when projects imports it
   projects   list, create and read projects and files
   redact     strip secrets from task output and logs before they are stored
+  faults     what a database error means (busy, disk full, other), and the background jobs that keep failing (hub 1.228.0)
   deploys    full task logs and deploy status (did a saved revision go live on its home device)
   tasks      per-device task queue
   holders    who is doing something: the key, its agent session and agent (docs/design-teamwork.md)
@@ -25,6 +26,9 @@ Module map, in import order (each imports only modules above it, so there are no
   teamwork   teamwork settings (merge saves, locks, the scratchpad, the hub mode and multi-user mode's extra controls)
   secret_checks  secret checks on every save, memory, scratchpad post and handoff (hub 1.41.0): the known key formats from redact, warn or
              refuse by the owner's settings and a project's own mode; the save check, and secret_gate for the other areas
+  planted    planted instructions (hub 1.234.0, pure): the signs in a text of something hidden from people or asked of the agents reading it
+  planted_marks  what the hub does with them: marks and cautions, Texts to look at, "It's fine" by a text's hash, the hold on marked skills and
+             plugin updates, and the background look; before memory and skills, which call it
   revisions  checkpoints, diffs, restore, prune, archive, delete; merging a save made on an older revision
   textpatch  apply exact replacements and unified diffs to one file's text (pure)
   patches    patch_files: save a revision that changes part of some files (merge=true merges onto a newer revision)
@@ -34,15 +38,19 @@ Module map, in import order (each imports only modules above it, so there are no
              the queue it waits in (content_reviews); before memory and skills, which check it
   undo       undo for deletes (hub 1.214.0): what the portal's delete of a memory, routine, widget or lesson keeps for an hour (undo_bin)
              and how undo_restore puts it back as it was; before memory, routines, widgets and lessons, which register with it
+  memory_versions  earlier versions of memories (hub 1.229.0): what every save over and delete of a memory keeps first, how many and how long
   memory     project and hub-wide memories
   memory_keep  memory housekeeping for the portal (hub 1.215.0): rename, move between hub-wide and a project, one action on several
              memories (delete with one undo, mark still true, move), and import with a preview that replaces nothing unseen
+  memory_history  a memory's earlier versions to read (memory_history, also an MCP tool), recently deleted memories, bringing one back and
+             removing the versions for good; after access, which a person's own restore goes through
   users      other people on a multi-user hub: people and roles, which person each key belongs to, project members, the hub mode switch,
              the member check access.authorize adds, and the require-a-lock save check (docs/design-teamwork.md, subtask 4)
   access     protected projects, restricted keys, authorize() (with the member check from users)
   guardrails what each key may do (save, deploy, handoff, publish) and how fast (calls per minute and hour), a key's own pause, and the stop
              switch that stops every agent at once (hub 1.42.0); access.authorize and tokens.token_auth call it
   blob_delta changed parts only: block fingerprints of a stored file, a file built from a stored one and a delta, byte ranges of a file
+  partials   half-written backup files (hub 1.228.0): written under a lock, removed when a killed hub left them
   backups    verified database backups
   backup_full  full backups (hub 1.104.0): each backup's label, the scheduled full restore test, carried secrets; the test itself is
                backup_check.py, which opens no database so deploy/verify_backup.py --full can use it
@@ -243,6 +251,8 @@ Module map, in import order (each imports only modules above it, so there are no
   merge_queue      the merge queue (hub 1.183.0): queued changes tested alone and together in order on temporary revisions, incompatible pairs held
   support_bundle   support bundles (hub 1.182.0): a redacted incident bundle (versions, flight recorder, deploy gate, Work Log), previewed, never sent
   route_shadow     routing shadow runs (hub 1.181.0): a proposed routing policy replayed on recorded hand-outs, changes, violations, costs, quality
+  event_rules      "when this happens, do that" (hub 1.233.0): a project's rules, looked at in the routines' background thread; once per event,
+                   a cool-down, a cap, no loops, and events' text quoted as data; board items, routines and alerts through their own paths
   setup_package    setup packages (hub 1.180.0): one project's files, template, decisions and policy carried to another hub, preview, import, undo
                  in history, a small packet per task with sources and token savings, access checked on every read (docs/project-decisions.md)
 

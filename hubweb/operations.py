@@ -14,7 +14,7 @@ from hubweb.help_docs import OPS as HELP_OPS
 
 OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.memory_search,store.memory_save,store.memory_delete,store.file_sizes,store.search_files,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,store.skill_tags_list,
  store.diff_revisions,store.restore_revision,store.project_stats,store.project_rule,store.handoffs_list,store.computers_list,store.blob_parts,
- store.patch_files,store.deploy_status,store.deploy_log,store.memory_find,store.brief_me,
+ store.patch_files,store.deploy_status,store.deploy_log,store.memory_find,store.brief_me,store.memory_history,   # memory_history: 1.229.0 (hubstore/memory_history.py); the hub names the caller
  store.project_state,store.project_state_configure,store.project_notes_merge,store.memory_stale,store.start_page,store.start_page_write,   # start_page: 1.123.0 (hubstore/start_page.py)
  store.graph_view,store.graph_trace,store.graph_compare,   # 1.170.0: the project knowledge graph (hubstore/graph.py); the hub names the caller
  store.impact_map,store.impact_check,store.impact_use_set,store.impact_use_remove,store.impact_flag_set,store.impact_flag_board,   # 1.124.0: the impact map (hubstore/impact.py); the hub names the caller (server._rpc_args)
@@ -53,6 +53,7 @@ def prompt_handoff_read(id):
 ADMIN.update(prompt_handoff_send=prompt_handoff_send,prompt_handoff_read=prompt_handoff_read)
 ADMIN.update(LOGIN_OPS); ADMIN.update(PORTAL_OPS)  # connector sign-in setup (password + TOTP, passkeys): the portal only
 ADMIN.update(LOOK_OPS)  # portal look: animated or classic (hubweb/portal_look.py)
+ADMIN.update(project_history=store.project_history); UNAUDITED+=('project_history',)   # 1.231.0: older revisions for the portal's History (hubstore/projects.py); keys read a project's history with get_project
 ADMIN.update(HELP_OPS); UNAUDITED+=tuple(HELP_OPS)   # 1.225.0: the hub's own guides read in the portal's Help, an allow-list of docs/ (hubweb/help_docs.py)
 ADMIN.update(hub_identity=store.hub_identity,hub_identity_set=store.hub_identity_set); UNAUDITED+=('hub_identity',)   # the hub's name and sidebar links (hubstore/identity.py)
 ADMIN.update(hub_branding_set=store.hub_branding_set)   # 1.50.0: the owner's own logo and tab icon (hubstore/identity.py); hub_identity reads them
@@ -97,9 +98,9 @@ UNAUDITED+=('backup_full_get',)
 # and reads the recovery key (fresh sign-in for both changes and the key).
 ADMIN.update({f.__name__:f for f in (store.atrest_status,store.atrest_set,store.atrest_recovery_key)})
 UNAUDITED+=('atrest_status',)
-def prompt_handoffs_list(limit: int=30):
+def prompt_handoffs_list(limit: int=30,waiting_first: bool=False):
  """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply; one a routine sent names it (routine)."""
- rows=store.prompt_handoffs_list(limit); names=store.routine_names([r['id'] for r in rows])
+ rows=store.prompt_handoffs_list(limit,waiting_first); names=store.routine_names([r['id'] for r in rows])
  for r in rows:
   if r['id'] in names: r['routine']=names[r['id']]
  return rows
@@ -322,6 +323,15 @@ ADMIN['undo_restore']=store.undo_restore
 # 1.215.0: memory housekeeping (hubstore/memory_keep.py, static/js/memory-keep.js): rename, move, one action on several memories and
 # import with a preview. Owners' (deny by default for the narrower admin roles), run as the portal and written to the audit log.
 ADMIN.update({f.__name__:f for f in (store.memory_rename,store.memory_move,store.memory_batch,store.memory_import)})
+# 1.229.0: memory history (hubstore/memory_history.py, docs/memories.md): recently deleted memories, bringing back an earlier version and removing
+# the versions for good. Owners' (deny by default); reading one memory's versions is memory_history, for any key that may read the memory.
+ADMIN.update({f.__name__:f for f in (store.memory_deleted,store.memory_version_restore,store.memory_history_clear)})
+UNAUDITED+=('memory_deleted',)
+# 1.234.0: signs of planted instructions in the texts agents share (hubstore/planted.py, planted_marks.py, docs/planted-instructions.md): the list in
+# Settings, Security, Texts to look at (security admins and auditors read it without excerpts), "It's fine" and the hold, both owners' alone.
+# Reading the list is not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.planted_list,store.planted_fine,store.planted_settings_set)})
+UNAUDITED+=('planted_list',)
 # 1.93.0: changes that wait for review (hubstore/proposals.py, docs/proposed-changes.md): a project's Settings tab, Changes wait for review.
 # Owners (and security admins) turn it on and say which keys, computers, agents, people and groups must propose; any key that may save proposes
 # (propose_change), reads its own proposals and withdraws one; approving is the approvals inbox's (approval_approve, kind change), and review_diff
@@ -633,6 +643,14 @@ from hubstore import worker_providers as _worker_providers
 ADMIN.update({f.__name__:f for f in (_worker_providers.worker_providers_get,_worker_providers.worker_provider_save,_worker_providers.worker_provider_remove)})
 DEVICE.update(worker_provider_models=_worker_providers.worker_provider_models)
 UNAUDITED+=('worker_providers_get','worker_provider_models')
+# 1.233.0: a project's "When this happens, do that" rules (hubstore/event_rules.py, docs/event-rules.md, static/js/event-rules.js): a project's
+# Settings tab, and the hub's settings for them in Settings, Projects. Owners make and change them (auditors and security admins read them, deny
+# by default for the rest); on a hub for more than one person a project's maintainers do on their own page (hubweb/sso_ops.py me_event_*). A key
+# only reads a project's rules (project_event_rules): a rule can start paid work, so no key makes one. Reading and Try it are not audited.
+ADMIN.update({f.__name__:f for f in (store.event_rules_get,store.event_rule_save,store.event_rule_switch,store.event_rule_delete,store.event_rule_try,
+ store.event_rules_hub_get,store.event_rules_hub_set,store.project_event_rules)})
+DEVICE.update(project_event_rules=store.project_event_rules)
+UNAUDITED+=('event_rules_get','event_rule_try','event_rules_hub_get','project_event_rules')
 # 1.224.0: What's new after an update: the hub's own release notes since a version, for the portal's card (hubstore/release_notes.py)
 ADMIN.update(release_notes=store.release_notes)
 UNAUDITED+=('release_notes',)

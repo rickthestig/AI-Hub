@@ -34,6 +34,7 @@ services:
       AI_BACKUP_COPY_DIRS: ${AI_BACKUP_COPY_DIRS:-}   # folders offered for off-disk copies (deploy/standalone/env.example)
       AI_ALERT_WEBHOOK: ${AI_ALERT_WEBHOOK:-}
       PUBLIC_PREFIX: ${AI_HUB_PATH:-/ai}   # the path the hub answers under; the gateway uses the same value
+      AI_EXTRA_HOSTS: ${AI_EXTRA_HOSTS:-}   # more names agents may use for this hub (docs/other-computers.md)
       AI_OAUTH_REDIRECTS: ${AI_OAUTH_REDIRECTS:-}   # more apps' sign-in callbacks for MCP connectors (deploy/standalone/env.example)
     volumes:
       - ${AI_HUB_DATA:-hub-data}:/data

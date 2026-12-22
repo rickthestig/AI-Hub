@@ -17,12 +17,14 @@ written to the audit log like memory_save and memory_delete. Agents' own tools (
   shown. Every memory written goes through memory_save, so the secret checks, legal holds' kept copies and the limits apply as for any save.
 
 A kept lesson (hubstore/lessons.py) names its memory, so a rename or a move is followed there and the lesson keeps counting. The meaning
-index and the tidy-up queue read the live tables and follow by themselves. Plain SQL that runs on SQLite and PostgreSQL; no new table."""
+index and the tidy-up queue read the live tables and follow by themselves. Earlier versions (hub 1.229.0, hubstore/memory_versions.py) follow a
+rename and stay behind on a move. Plain SQL that runs on SQLite and PostgreSQL; no new table."""
 import sqlite3
 from hubstore.db import connect
 from hubstore.holds import hold_refuse
 from hubstore.lookups import project
-from hubstore.memory import _mark, _memory_keep, _memory_name, _memory_scope, memory_save
+from hubstore.memory import _mark, _memory_base, _memory_drop, _memory_name, _memory_scope, memory_save
+from hubstore.memory_versions import mv_move, mv_rename
 from hubstore.policy import Forbidden
 from hubstore.secret_checks import secret_gate, with_secrets
 
@@ -72,7 +74,7 @@ def memory_rename(project_id: str,name: str,new_name: str,hub_wide: bool=False):
   _mk_taken(c,project_id,new_name,hub_wide)
   if hub_wide: c.execute('UPDATE hub_memories SET name=? WHERE name=?',(new_name,name))
   else: c.execute('UPDATE memories SET name=? WHERE project=? AND name=?',(new_name,project_id,name))   # a legal hold's trigger keeps the row as it was (hubstore/data_rules.py)
-  scope=_mk_scope(project_id,hub_wide); _mk_marks_move(c,scope,name,scope,new_name)
+  scope=_mk_scope(project_id,hub_wide); _mk_marks_move(c,scope,name,scope,new_name); mv_rename(c,scope,name,new_name)
   _mk_lessons_follow(c,(project_id,name,hub_wide),(project_id,new_name,hub_wide))
  return with_secrets(dict(renamed=True,name=new_name,was=name,project_id=project_id,hub_wide=hub_wide,changed=f'{name} to {new_name}'[:80]),found)
 
@@ -85,7 +87,7 @@ def _mk_move_in(c,src,dst,body=None):
  if body is not None and r['body']!=body: raise ValueError('It was changed while this ran: try again')
  if not to_hub and not c.execute('SELECT 1 FROM projects WHERE id=?',(to_pid,)).fetchone(): raise ValueError('Project not found')
  if not hub: hold_refuse(c,pid,'moved out of it')   # leaving a held project is a delete there
- _mk_taken(c,to_pid,name,to_hub)
+ _mk_taken(c,to_pid,name,to_hub); mv_move(c,_mk_scope(pid,hub),name,r,_mk_scope(to_pid,to_hub),'web')
  if to_hub: c.execute('INSERT INTO hub_memories(name,body,updated,author) VALUES(?,?,?,?)',(name,r['body'],r['updated'],r['author'] if hub else 'web'))
  else: c.execute('INSERT INTO memories(project,name,body,updated) VALUES(?,?,?,?)',(to_pid,name,r['body'],r['updated']))
  if hub: c.execute('DELETE FROM hub_memories WHERE name=?',(name,))
@@ -141,10 +143,7 @@ def memory_batch(action: str,items: list,to_project_id: str='',to_hub_wide: bool
      if action=='review': _mark(c,_mk_scope(pid,hub),[name],'reviewed')
      else:
       if not hub: hold_refuse(c,pid,'deleted')   # 1.55.0: legal holds, as memory_delete
-      if undo: token=_memory_keep(c,pid,name,hub,'web',token)
-      if hub: c.execute('DELETE FROM hub_memories WHERE name=?',(name,))
-      else: c.execute('DELETE FROM memories WHERE project=? AND name=?',(pid,name))
-      c.execute('DELETE FROM memory_marks WHERE scope=? AND name=?',(_mk_scope(pid,hub),name))
+      _,token=_memory_drop(c,pid,name,hub,'web',undo,token)
    except ValueError as e: fail(m,e); continue   # Held is a ValueError; each check comes before the first write
    done.append(_mk_ref(m))
  words={'delete':'deleted','review':'marked still true','move':'moved'}[action]
@@ -163,11 +162,12 @@ def memory_import(items: list,replace: list | None=None,dry_run: bool=False):
  Each answer row says what happens to it: add (new), replace (a memory with that name is there with other text), same (it is there with
  this text), or refused with `why` (a bad name or text, an unknown project, the secret checks). dry_run true writes nothing and only
  says so: show that to the person. Without it, a memory that would replace one is written only when `replace` names it ({project_id,
- name, hub_wide}); otherwise it is left as it is and answered as kept. Every memory written is saved like any other (memory_save)."""
+ name, hub_wide}); otherwise it is left as it is and answered as kept. dry_run gives each such memory's `base`; named with it in `replace`,
+ it is refused when it changed after the preview. Every memory written is saved like any other (memory_save)."""
  if not isinstance(items,list) or not items or len(items)>MK_BATCH_MAX: raise ValueError(f'A file holds 1 to {MK_BATCH_MAX} memories')
  if not isinstance(dry_run,bool): raise ValueError('dry_run must be true or false')
  if replace is not None and (not isinstance(replace,list) or len(replace)>MK_BATCH_MAX): raise ValueError('replace is a list of the memories to replace')
- over={_mk_item(i) for i in (replace or [])}
+ over={_mk_item(i):i.get('base') for i in (replace or [])}
  rows=[]; seen=set()
  for n,i in enumerate(items):
   ref=dict(name=str(i.get('name') or '')[:160] if isinstance(i,dict) else '',project_id=i.get('project_id','') if isinstance(i,dict) and isinstance(i.get('project_id',''),str) else '',
@@ -182,10 +182,11 @@ def memory_import(items: list,replace: list | None=None,dry_run: bool=False):
    plan='add' if not old else 'same' if old['body']==body else 'replace'
    if dry_run:
     got=secret_gate('memories','web',dict(name=name,body=body),'' if hub else pid) if plan!='same' else {}   # raises when the checks would refuse it
-    rows.append(dict(ref,outcome=plan,**({'warnings':got['warnings']} if got else {}))); continue
+    rows.append(dict(ref,outcome=plan,**({'base':_memory_base((old['body'],))} if plan=='replace' else {}),**({'warnings':got['warnings']} if got else {}))); continue
    if plan=='same': rows.append(dict(ref,outcome='same')); continue
    if plan=='replace' and (pid,name,hub) not in over: rows.append(dict(ref,outcome='kept',why='A memory with this name is there with other text, and it was not ticked to be replaced')); continue
-   got=memory_save(pid,name,body,hub,'web')
+   seen_base=over.get((pid,name,hub)) if plan=='replace' else None   # what the preview showed; without it, what is there now
+   got=memory_save(pid,name,body,hub,'web',base=seen_base if seen_base is not None else _memory_base((old['body'],) if old else None))
    rows.append(dict(ref,outcome='added' if plan=='add' else 'replaced',**({'warnings':got['warnings'],'secrets':got['secrets']} if got.get('secrets') else {})))
   except (ValueError,Forbidden) as e: rows.append(dict(ref,outcome='refused',why=str(e)))
  counts={}

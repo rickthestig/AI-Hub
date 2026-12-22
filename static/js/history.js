@@ -9,14 +9,57 @@ function previousKept(rows,h){
   const shownAll=current.history.length>=current.history_total+current.pruned_total;
   return shownAll?0:h.revision-1;
 }
+/* Older revisions (hub 1.231.0): the project opens with its newest 200 rows, and Show older revisions reads the next page (project_history), kept and
+   pruned ones in one order. What was read stays while the project is open again (a save, another revision), until a prune changes the list. */
+const HISTORY_PAGE=200;
+let historyPaged=null;   // {project, kept, pruned, rows, before, end}
+function historyMerge(){
+  const s=historyPaged;
+  if(!s)return;
+  if(s.project!==current.id||s.pruned!==current.pruned_total||s.kept>current.history_total){historyPaged=null;return}
+  const have=new Set(current.history.map(h=>h.revision));
+  current.history.push(...s.rows.filter(h=>!have.has(h.revision)));
+}
+// Where the next page starts: below the last one read, or at the first number missing from what is shown (the first read lists kept ones first).
+function historyBefore(){
+  if(historyPaged)return historyPaged.before;
+  const have=new Set(current.history.map(h=>h.revision));
+  let r=current.revision;while(r>0&&have.has(r))r--;
+  return r+1;
+}
+async function historyOlder(){
+  const still=projectStill(),id=current.id,before=historyBefore();
+  const r=await api('project_history',{project_id:id,before,limit:HISTORY_PAGE});
+  if(!still())return;
+  const have=new Set(current.history.map(h=>h.revision)),fresh=r.history.filter(h=>!have.has(h.revision));
+  current.history.push(...fresh);
+  historyPaged={project:id,kept:current.history_total,pruned:current.pruned_total,rows:[...current.history],before:r.history.length?r.history[r.history.length-1].revision:before,end:!r.more};
+  foldOpen.add('history');renderHistory();
+  const first=fresh.length&&[...$('history').querySelectorAll('.rev-link')].find(b=>b.textContent==='Revision '+fresh[0].revision);
+  if(first&&!first.disabled)first.focus();
+}
+// Any revision by its number, also one that is not in the list yet.
+function historyOpenForm(){
+  let f=$('history-open');
+  if(!f){
+    f=el('form',undefined,'actions start history-open');f.id='history-open';
+    const n=el('input');n.type='number';n.min='1';n.step='1';n.required=true;n.id='history-open-number';n.inputMode='numeric';
+    const l=el('label','Open revision ','inline');l.append(n);
+    const go=el('button','Open','sm');go.type='submit';f.append(l,go);
+    f.onsubmit=busyHandler(go,async()=>{const at=parseInt(n.value,10);if(!(at>=1&&at<=current.revision))throw Error(`Type a number from 1 to ${current.revision}.`);await openProject(current.id,at);n.value=''});
+    $('history-note').after(f);
+  }
+  f.hidden=current.revision<2;$('history-open-number').max=String(current.revision);
+}
 let historyShowAuto=false;   // hub 1.155.0: the hub's own start page saves are folded until asked for
 function renderHistory(){
-  const box=$('history');
+  const box=$('history'),project=current.id;
   box.replaceChildren();
+  historyMerge();historyOpenForm();
   const all=historyRows(),auto=all.filter(h=>h.automated&&h.revision!==current.revision&&h.revision!==current.selected_revision);
   const rows=historyShowAuto?all:all.filter(h=>!auto.includes(h));
   const note=$('history-note');
-  note.textContent=`${countNoun(current.history_total,'revision')} kept`+(current.pruned_total?`, ${current.pruned_total} pruned`:'')+(current.history.length<current.history_total+current.pruned_total?` · showing the newest ${current.history.length}`:'');
+  note.textContent=`${countNoun(current.history_total,'revision')} kept`+(current.pruned_total?`, ${current.pruned_total} pruned`:'')+(current.history.length<current.history_total+current.pruned_total?` · showing ${current.history.length} of ${current.history_total+current.pruned_total}`:'');
   for(const h of rows){
     const m=h.metadata||{};
     const n=el('div',undefined,'history-item'+(h.pruned?' pruned':'')+(h.revision===current.selected_revision?' selected':''));
@@ -26,7 +69,7 @@ function renderHistory(){
       b.disabled=true;
       b.title='Pruned: only the summary is kept';
     }else{
-      b.onclick=run(()=>openProject(current.id,h.revision));
+      b.onclick=run(()=>openProject(current.id,h.revision),true);
     }
     head.append(b);
     if(h.revision===current.revision)head.append(pill('latest','success'));
@@ -41,7 +84,7 @@ function renderHistory(){
       head.append(c);
       if(h.provenance&&typeof provenanceShow==='function'){
         const pv=el('button','Provenance','sm ghost');pv.type='button';pv.title='Who made this save, as the hub verified and signed it';
-        pv.onclick=busyHandler(pv,()=>provenanceShow(current.id,h.revision,pv));
+        pv.onclick=busyHandler(pv,()=>provenanceShow(project,h.revision,pv));
         head.append(pv);
       }
     }
@@ -62,21 +105,30 @@ function renderHistory(){
     const t=el('button',historyShowAuto?`Hide the ${auto.length} automated start page update${auto.length===1?'':'s'}`:`Show ${auto.length} automated start page update${auto.length===1?'':'s'}`,'link-button');
     t.type='button';t.onclick=()=>{historyShowAuto=!historyShowAuto;renderHistory()};box.append(t);
   }
+  $('history-older')?.remove();
+  const left=current.history_total+current.pruned_total-current.history.length;
+  if(left>0&&!(historyPaged&&historyPaged.end)){
+    const o=el('button',`Show older revisions (${left} more)`,'sm');o.type='button';o.onclick=busyHandler(o,historyOlder);
+    const at=el('div',undefined,'actions start history-older');at.id='history-older';at.append(o);(box._foldBtn||box).after(at);
+  }
 }
 /* ---- Diff dialog ----
    Unified or side by side (hub 1.35.0: the choice is remembered; narrow windows always get unified), and the restore preview: restoring a revision
    first shows what the restore would bring back, take away and change compared with the latest files, with the Restore button in the dialog.
    Hub 1.68.0: each file in the preview has its own Restore (Remove for a file that revision did not have), which saves just that file as a new
    revision and keeps the preview open on what is left. */
-let diffState=null;
+let diffState=null,diffSeq=0;
 let diffSideBySide=(()=>{try{return localStorage.getItem('aihub-diff-side')==='1'}catch(e){return false}})();
 const diffNarrow=matchMedia('(max-width:760px)');
 function diffRow(cls,o,n,text){const r=el('span',text||' ','dl '+cls);r.dataset.o=o;r.dataset.n=n;return r}
 async function showDiff(a,b,restore){
-  const d=await api('diff_revisions',{project_id:current.id,a,b});
-  diffState={a:d.a,b:d.b,restore:restore||null};
+  const seq=++diffSeq,project=current.id,name=current.name,still=projectStill();
+  const d=await api('diff_revisions',{project_id:project,a,b});
+  // 1.231.0: a comparison that comes late never opens over another project or page, nor replaces one asked for after it
+  if(seq!==diffSeq||!still()||(typeof currentView!=='undefined'&&currentView!=='detail'))return;
+  diffState={project,a:d.a,b:d.b,restore:restore||null};
   const words=restore?{added:'comes back',removed:'removed',changed:'changed back'}:{added:'added',removed:'removed',changed:'changed'};
-  $('diff-title').textContent=restore?`Restore revision ${restore}?`:`Changes: revision ${d.a} → ${d.b}`;
+  $('diff-title').textContent=(restore?`Restore revision ${restore}?`:`Changes: revision ${d.a} → ${d.b}`)+(name?' · '+name:'');
   $('diff-summary').replaceChildren(pill(d.added.length+' '+(restore?'come back':'added'),'success'),pill(d.removed.length+' removed','danger'),pill(d.changed.length+' '+words.changed,'info'),pill(d.unchanged+' unchanged'));
   if(restore)$('diff-summary').append(el('span',` The files of revision ${restore} become a new revision on top of ${d.a}. Nothing leaves the history. Open a file to see what it changes, or restore just that file with its own button.`,'restore-note'));
   const box=$('diff-paths');
@@ -112,21 +164,21 @@ function diffRestoreRow(btn,kind,path,from){
 async function restoreOneFile(path,from,gone){
   if(!diffState||diffState.restore!==from)return;
   if(gone){   // hub 1.226.0: the portal's own question does not block the page, so afterwards check that this preview is still the one showing
-    const id=current.id;
+    const id=diffState.project;
     if(!await askYesNo({title:`Remove ${path}?`,text:`Revision ${from} did not have it. It stays in the history, so it can be brought back.`,yes:'Remove file',danger:true}))return;
-    if(!diffState||diffState.restore!==from||current.id!==id)throw Error('The preview changed while the question was open, so nothing was removed.');
+    if(!diffState||diffState.restore!==from||diffState.project!==id||!current||current.id!==id)throw Error('The preview changed while the question was open, so nothing was removed.');
   }
-  const r=await api('restore_revision',{project_id:current.id,revision:from,base_revision:diffState.a,paths:[path]});
-  await openProject(current.id,from);   // stay on the revision being restored from: the latest moved on by one
-  await showDiff(current.revision,from,from);
+  const id=diffState.project,r=await api('restore_revision',{project_id:id,revision:from,base_revision:diffState.a,paths:[path]});
+  await projectReload(id,from);   // stay on the revision being restored from: the latest moved on by one
+  if(current&&current.id===id)await showDiff(current.revision,from,from);
   notice(r.unchanged?`${path} already matches revision ${from}; nothing to restore.`:gone?`Removed ${path} as new revision ${r.revision}.`:`Restored ${path} from revision ${from} as new revision ${r.revision}.`);
 }
 $('diff-restore').onclick=busyHandler($('diff-restore'),async()=>{
   const from=diffState&&diffState.restore;
   if(!from)return;
-  const r=await api('restore_revision',{project_id:current.id,revision:from,base_revision:diffState.a});
+  const id=diffState.project,r=await api('restore_revision',{project_id:id,revision:from,base_revision:diffState.a});
   shut($('diff-dialog'));
-  await openProject(current.id);
+  await projectReload(id);
   notice(r.unchanged?`Revision ${from} already matches the latest files; nothing to restore.`:`Restored revision ${from} as new revision ${r.revision}.`);
 });
 /** The unified diff as rows of {cls, o, n, text}: the line numbers on each side and the line itself. */
@@ -178,8 +230,10 @@ function diffSideRows(rows){
   return grid;
 }
 async function loadFileDiff(path){
-  const d=await api('diff_revisions',{project_id:current.id,a:diffState.a,b:diffState.b,path});
-  diffState.path=path;diffState.file=d.file||{};
+  const s=diffState;s.path=path;
+  const d=await api('diff_revisions',{project_id:s.project,a:s.a,b:s.b,path});
+  if(diffState!==s||s.path!==path)return;   // 1.231.0: another file or comparison was opened meanwhile
+  s.file=d.file||{};
   paintFileDiff();
 }
 function paintFileDiff(){

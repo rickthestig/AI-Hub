@@ -6,6 +6,8 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   tasks           prompt handoffs: take tasks sent here, bring back answers to tasks sent from here
   skills          skill sync: install and update the hub skills this computer follows, report Claude Code's uses
   projects        project folders: scan, push, pull and sync
+  sync_rules      what push, pull and sync agree on: which paths move, ignored files, a hub put back from a backup, writing to disk
+  sync_conflicts  files changed both here and on the hub: they wait one by one for sync --mine, --theirs or --resolved
   delta           changed parts only: push, pull and sync move just the changed blocks of a file (aihub-1.20.0, hub 1.39.0)
   agents          agent hooks, the MCP bridge, install codex|claude|opencode
   token_usage     token reports: the tokens each Claude Code or Codex turn used, for Usage and cost (aihub-1.24.0, hub 1.54.0)

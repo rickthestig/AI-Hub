@@ -4,7 +4,7 @@ People can change a project's text files right in the portal: in a project's fil
 **Edit** button next to Download, and the folder you are in has **New file**. The editor shows line numbers and colours the code where
 the portal's highlighter knows the language. Before anything is saved it shows a diff against the newest revision. Saves follow the same
 rules as an agent's save. Code: [`static/js/file-editor.js`](../static/js/file-editor.js), [`hubstore/file_edit.py`](../hubstore/file_edit.py);
-tests: [`hub_tests/file_edit_cases.py`](../hub_tests/file_edit_cases.py), [`portal_tests/file_editor_test.js`](../portal_tests/file_editor_test.js).
+tests: [`hub_tests/file_edit_cases.py`](../hub_tests/file_edit_cases.py), `portal_tests/file_editor_test.js`.
 No new package; it works in a phone's browser.
 
 ## Who sees Edit

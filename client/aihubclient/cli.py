@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 
@@ -41,6 +42,13 @@ def doctor(hub):
     _reach(url.hostname, port)
     latest = _doctor_call(hub, 'client_latest')['client']
     print('Authenticated. Hub offers:', latest)
+    problem = mcp_problem(hub)   # agents use another path (/mcp) than this program (/remote/): a hub or a proxy can refuse that one alone
+    if not problem: print("MCP OK: agents can use the hub's tools")
+    _doctor_project(hub)
+    if problem: raise RuntimeError('This program can use the hub, but agents cannot (MCP): ' + problem)
+
+
+def _doctor_project(hub):
     try: root = hub.root_at()
     except RuntimeError:
         print('Project check skipped outside an enrolled folder.')
@@ -81,6 +89,35 @@ def _doctor_call(hub, op, **args):
             raise RuntimeError(f'{op} failed with HTTP {cause.code}.') from None
         if 'CERTIFICATE_VERIFY_FAILED' in str(error): raise RuntimeError('TLS certificate verification failed.') from None
         raise RuntimeError('No valid hub response for ' + op + '. Check the URL and gateway.') from None
+
+
+def mcp_problem(hub):
+    """'' when the hub's MCP endpoint answers an agent's first message as it should, else what is wrong and what to do."""
+    cfg = hub.load(hub.CONFIG); url = cfg['url'].rstrip('/') + '/mcp'
+    body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+        'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'aihub-doctor', 'version': hub.CLIENT}}}).encode()
+    request = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', **hub.auth_headers(cfg)})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as answer: text = answer.read(200000).decode('utf-8', 'replace')
+    except urllib.error.HTTPError as error:
+        error.close()
+        return mcp_refused(cfg['url'], error.code)
+    except (OSError, ValueError): return 'no answer at ' + url + '. Check the gateway or proxy in front of the hub.'
+    lines = [x[5:].strip() for x in text.splitlines() if x.startswith('data:')] or [text]
+    for line in lines:
+        with contextlib.suppress(ValueError, AttributeError):
+            if 'serverInfo' in json.loads(line).get('result', {}): return ''
+    return url + ' answered with something that is not the hub\'s MCP server. Check the gateway or proxy in front of the hub.'
+
+
+def mcp_refused(url, code):
+    """What an HTTP error from the MCP endpoint means, for doctor and the bridge."""
+    host = urllib.parse.urlsplit(url).netloc.rsplit('@', 1)[-1]
+    return {421: f'the hub does not know the address {host} as its own. On the hub\'s computer, add {urllib.parse.urlsplit(url).hostname} to extra_hosts (a hub without Docker) or '
+                 'AI_EXTRA_HOSTS (Docker) and restart the hub, or use its own address here: aihub.py setup --url ADDRESS. See docs/other-computers.md.',
+            401: 'the key was refused. Run aihub.py setup again.',
+            403: 'this key may not use the hub\'s tools. Check its permissions in the portal (Connect devices).',
+            404: 'nothing answers at /mcp there. The proxy in front of the hub must pass that path on too.'}.get(code, f'the hub answered HTTP {code}.')
 
 
 # ---- What each verb does. Verbs in STANDALONE run anywhere; ENROLL_FIRST verbs first offer to enroll this client; FOLDER verbs work in the
@@ -264,7 +301,7 @@ def cmd_hook(hub, args):
 
 def cmd_init(hub, args):
     root = Path.cwd().resolve(); path = root / '.aihub' / 'state.json'
-    if path.exists(): raise RuntimeError('Already enrolled')
+    if path.exists(): hub.folder_state(root); raise RuntimeError('Already enrolled')
     project = hub.api('create_project', name=args.project) if args.create else hub.api('get_project', project_id=args.project)
     hub.save(path, {'project': project['id'], 'revision': 0, 'manifest': {}})
     hub.remember_folder(root)
@@ -280,14 +317,33 @@ OUTSIDE_FOLDER = {
 
 def cmd_push(hub, root, args):
     model = hub.push_agent(args.agent)
+    if args.after_restore:
+        if args.only or args.remove_ignored is not None: raise RuntimeError('--after-restore sends the whole folder: use it without --only and --remove-ignored')
+        if not hub.after_restore(root): print('The hub still has the revision this folder is based on, so it was not put back from a backup: saving as usual.')
+    if args.remove_ignored is not None:
+        if args.only or args.no_merge: raise RuntimeError('Use --remove-ignored without --only and --no-merge')
+        hub.push_merging(root, args.summary, args.prompt, args.next_steps, model=model, allow_empty=args.allow_empty, remove_ignored=args.remove_ignored); return
     if args.only: hub.push(root, args.summary, args.prompt, args.next_steps, model=model, allow_empty=args.allow_empty, only=args.only)
     else: (hub.push if args.no_merge else hub.push_merging)(root, args.summary, args.prompt, args.next_steps, model=model, allow_empty=args.allow_empty)
+    if not args.only: hub.client_part('save_problems').worked(hub, root)   # aihub-1.90.0: a failed end-of-turn save this one made good
+
+
+def cmd_sync(hub, root, args):
+    how = next((h for h in ('mine', 'theirs', 'resolved') if getattr(args, h) is not None), None)
+    if args.all and (not how or getattr(args, how)): raise RuntimeError('--all goes with --mine, --theirs or --resolved and no file names')
+    if not how: return hub.sync(root)
+    if not getattr(args, how) and not args.all: raise RuntimeError(f'Name the files, or --all for every waiting one: aihub.py sync --{how} FILE')
+    hub.sync(root, how, None if args.all else getattr(args, how))
 
 
 def cmd_retry(hub, root, args):
+    if not (root / '.aihub' / 'pending.json').exists(): print('Nothing waits to be sent: aihub.py push saves this folder.'); return
     while True:
         try:
-            with hub.Lock(root): hub.finish_pending(root, hub.load(root / '.aihub' / 'state.json'))
+            with hub.Lock(root):
+                state = hub.folder_state(root)
+                if state['revision']: hub.check_restored(state, hub.api_opt('get_project', {'history': False}, project_id=state['project']))
+                hub.finish_pending(root, state)
             return
         except RuntimeError as error:
             if not args.wait or not isinstance(error.__cause__, hub.TransientError): raise
@@ -296,18 +352,22 @@ def cmd_retry(hub, root, args):
 
 
 def cmd_status(hub, root, args):
-    state = hub.load(root / '.aihub' / 'state.json'); manifest = hub.scan(root, hub.project_rule(root, offline=True))
-    changed = sorted(p for p, h in manifest.items() if state['manifest'].get(p) != h)
-    deleted = sorted(set(state['manifest']) - set(manifest))
+    left = {}; state = hub.folder_state(root); manifest = hub.scan(root, hub.project_rule(root, offline=True), left)
+    state, stopped, _, changed, deleted = hub.folder_plan(root, state, manifest)
     print(json.dumps({'project': state['project'], 'local_revision': state['revision'], 'pending': (root / '.aihub' / 'pending.json').exists(),
-                      'changed_files': changed, 'deleted_files': deleted}, indent=2))
+                      'changed_files': changed, 'deleted_files': deleted,
+                      'conflicts': {n: c['why'] for n, c in sorted((state.get('conflicts') or {}).items())},
+                      'left_out': left, 'ignored_here_still_on_hub': sorted(state['ignored'])}, indent=2))
     remote = hub.api_opt('get_project', {'history': False}, project_id=state['project'])
     print('Server revision:', remote['revision']); print('Latest checkpoint:', remote['checkpoint'].get('summary', 'None'))
+    try: hub.check_restored(state, remote)
+    except RuntimeError as e: print('Warning:', e)
 
 
 FOLDER = {
-    'pull': lambda hub, root, args: hub.pull(root),
-    'sync': lambda hub, root, args: hub.sync(root),
+    'pull': lambda hub, root, args: hub.pull(root, after_restore=args.after_restore),
+    'repair': lambda hub, root, args: hub.repair(root, args.project),
+    'sync': cmd_sync,
     'link': lambda hub, root, args: hub.link(root, args.after_pull, args.action),
     'headless': lambda hub, root, args: hub.headless_set(root, args.state == 'on'),
     'checks': lambda hub, root, args: hub.checks_set(root, args.action, args.name, args.commands),

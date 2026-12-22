@@ -22,10 +22,14 @@ const SI_INTENTS=[
     why:'The app that sent the work, the computer, the controller, the worker and the actual author are told apart; each agent\'s own key carries its name.'},
   {say:'Where did my change go?',words:'where did my change go change proposed approval approvals merged deployed saved verified waiting review',tab:'approvals',where:'Approvals',
     why:'Proposed, saved, merged, deployed and verified are different steps: a change waiting for you is here; a saved one is in the project\'s History; a deploy shows on the project.'},
+  {say:'Check texts for hidden instructions',words:'hidden planted instructions prompt injection invisible characters poisoned malicious skill memory plugin text to look at safe hold marked',tab:'security',panel:'settings-planted',where:'Security › Agent security › Texts to look at',
+    why:'The hub marks texts agents read that hold something people do not see, and tells the agent. It refuses nothing. A switch there makes a marked skill wait for approval; Secret checks beside it look for keys instead.'},
   {say:'Undo an update',words:'undo an update rollback roll back revert downgrade previous version update history',tab:'updates',panel:'settings-updates-history',where:'Updates › History',
     why:'Rolling the hub back, pinning a client version and restoring a project revision (the project\'s History) are three different undos.'},
   {say:'Hide widgets',words:'hide widgets home layout customize simpler home calm dashboard panels rearrange',go:()=>view('home'),page:'home',where:'Home',
     why:'Customize under Home\'s widgets arranges them for you only; Try the simpler Home folds the rest away, in this browser.'},
+  {say:'When a deploy fails, do something',words:'when this happens do that event rule rules automatic automatically react trigger if then deploy fails failed notify needs you',tab:'projects',panel:'event-rules-hub-panel',where:'Projects › When this happens, do that',
+    why:'The rules themselves are in each project\'s Settings tab: when a deploy, a check or a routine fails, files change or a project goes quiet, add an item to the board, run a routine or send an alert. Here you turn them all off, and see which projects have some.'},
   {say:'Move my hub',words:'move my hub migrate migration move server backup restore export copy new machine',tab:'data',panel:'settings-data-export',where:'Data › Export and restore',
     why:'A full backup restores this hub elsewhere; a setup package (Work Log) carries one project\'s setup. Computers and sign-ins are reconnected after either.'}];
 // The best few intents for a query: (nearly) every word of the query starts a word of the entry's request or its usual words.

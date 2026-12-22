@@ -2,6 +2,8 @@
 Input: a shell.Shell. Output: exit code. The router needs TCP 80 and 443 forwarded to this computer (deploy/standalone/README.md)."""
 import re
 
+import record
+
 COMPOSE = ['docker', 'compose', '-f', 'compose.standalone.yaml']
 NAME = re.compile(r'^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$')
 
@@ -24,7 +26,7 @@ def run(sh):
     if not valid_domain(domain):
         print('That is not a domain name. Use a name like myhub.duckdns.org (not an IP address, no https://, no path).')
         return 1
-    env = sh.root / '.env'
+    env, fresh = sh.root / '.env', not record.used(sh.root)
     if env.exists() and not sh.yes(f'{env} exists. Replace it?'):
         print('Left .env as it is: set AI_HUB_DOMAIN and AI_HUB_ORIGIN there yourself.')
     elif sh.dry:
@@ -32,6 +34,7 @@ def run(sh):
     else:
         env.write_text(env_text((sh.root / 'deploy' / 'standalone' / 'env.example').read_text(encoding='utf-8'), domain), encoding='utf-8')
         print(f'Wrote {env} (it stays on this computer: .env is ignored by sync and Docker builds).')
+    record.remember(sh, 'domain', fresh)
     print('\nBefore starting: forward TCP 80 and 443 (and UDP 443) on your router to this computer, and point the name at your public IP.')
     print('Start:  docker compose -f compose.standalone.yaml up -d --build --wait\nCode:   docker compose -f compose.standalone.yaml run --rm init show')
     if sh.yes('Start it now?'):

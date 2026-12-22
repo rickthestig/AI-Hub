@@ -99,19 +99,26 @@ class PolicyCodeStoreTests(unittest.TestCase):
   self.assertTrue(store.policy_check(text=file(r))['unchanged'])   # the same file again finds the rule it made, by its name
 
 class PolicyCodeDryRunTests(unittest.TestCase):
- def setUp(self): single(); keep_rules(self); self.t=tag()
+ """A dry run reads the whole audit trail and shows five examples a finding: what other classes left there may not take their places."""
+ def setUp(self):
+  single(); keep_rules(self); self.t=tag(); real=pc._audit_rows
+  def mine(c,since):
+   ids={r[0] for r in c.execute("SELECT id FROM tokens WHERE label LIKE ?",('dry %'+self.t,))}; return [r for r in real(c,since) if r['key'] in ids]
+  m=unittest.mock.patch.object(pc,'_audit_rows',mine); m.start(); self.addCleanup(m.stop)
  def finding(self,k,rule,what):
   got=[f for f in k['dry_run']['findings'] if f['rule']==rule and what in f['what']]
   self.assertEqual(len(got),1,k['dry_run']['findings']); return got[0]
  def test_guardrails_find_refused_actions_and_calls_over_a_new_rate(self):
-  key=store.tokens_create('dry key '+self.t)['id']; p=project(); now=time.time()
-  for i in range(4): store.audit_trail_record('checkpoint',key=key,project=p,at=now-120+i)
+  key=store.tokens_create('dry key '+self.t)['id']; p=project(); now=(time.time()-120)//60*60   # the four in one minute, whatever the clock says
+  other=store.tokens_create('another class '+self.t)['id']
+  for i in range(6): store.audit_trail_record('prompt_handoff_create',key=other,project=p,at=now-60+i)   # what other tests leave behind
+  for i in range(4): store.audit_trail_record('checkpoint',key=key,project=p,at=now+i)
   r=rules(); r['guardrails']['keys']=dict(actions=['save','deploy','handoff','publish'],per_minute=2,per_hour=0)
   f=self.finding(store.policy_check(text=file(r)),'guardrails','calls-per-minute')
-  self.assertGreaterEqual(f['count'],2); self.assertIn('over 2 per minute',f['examples'][0]['why'])
+  self.assertEqual(f['count'],2); self.assertIn('over 2 per minute',f['examples'][0]['why'])
   r['guardrails']['keys']=dict(actions=['deploy'],per_minute=0,per_hour=0)
   f=self.finding(store.policy_check(text=file(r)),'guardrails','action limit')
-  self.assertGreaterEqual(f['count'],4); self.assertEqual(f['examples'][0]['why'],'save not allowed')
+  self.assertEqual(f['count'],4); self.assertEqual({e['why'] for e in f['examples']},{'save not allowed'})
  def test_deploys_and_removals_find_the_saves_that_would_have_waited(self):
   key=store.tokens_create('dry saver '+self.t)['id']; p=project(); other=store.tokens_create('dry home '+self.t)['id']
   store.home_set(p,other)

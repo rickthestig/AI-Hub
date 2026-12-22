@@ -1,10 +1,11 @@
 """Scheduled, verified copies of the database. On PostgreSQL (hub 1.67.0) each copy is the same SQLite file, written from one snapshot of the
 PostgreSQL database by hubstore/pg_copy.py, so every backup tool and restore works the same on both kinds of storage."""
-import os, re, secrets, shutil, sqlite3, time
+import os, re, shutil, sqlite3, time
 from hubstore.atrest import AtRestLocked, backup_encrypt_wanted
 from hubstore.db import PG, connect
 from hubstore.offsite_crypt import SUFFIX, encrypt_file
 from hubstore.formats import file_size
+from hubstore.partials import partial_file, partials_sweep
 from hubstore.settings import BACKUP_DIR, BACKUP_HOURS, BACKUP_KEEP, DB
 
 BACKUP_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3(\.aihb)?')   # .aihb: encrypted with the recovery key (hub 1.102.0, hubstore/atrest.py)
@@ -32,13 +33,12 @@ def backup_now():
  """Admin: copy the database now, check that the copy can be restored, and keep the newest AI_BACKUP_KEEP copies. Also run on a schedule."""
  now=time.time(); error=''; name=''
  try:
-  BACKUP_DIR.mkdir(parents=True,exist_ok=True)
+  BACKUP_DIR.mkdir(parents=True,exist_ok=True); partials_sweep(BACKUP_DIR)   # 1.228.0: what a killed backup left goes first, so it does not cost this one its room
   if PG:
    with connect() as c: size=c.execute('SELECT pg_database_size(current_database())').fetchone()[0]
   else: size=sum(file_size(f) for f in (DB,DB.with_name(DB.name+'-wal')))
   if shutil.disk_usage(BACKUP_DIR).free<2*size: raise OSError('not enough free disk space for a backup')
-  tmp=BACKUP_DIR/('.partial-'+secrets.token_hex(4))
-  try:
+  with partial_file(BACKUP_DIR) as tmp:
    if PG:
     from hubstore.pg_copy import export_sqlite
     live=export_sqlite(tmp)
@@ -56,13 +56,8 @@ def backup_now():
    label=stamp_backup(tmp,key,now)   # 1.104.0: the label (version, counts, encryption) inside the copy, before it is checked and sealed
    _backup_check(tmp,live)
    if key:   # 1.102.0: encrypted with the recovery key as soon as it passed its check; the plain copy never reaches its name
-    sealed=BACKUP_DIR/('.partial-'+secrets.token_hex(4)+SUFFIX)
-    try: encrypt_file(tmp,sealed,key); os.replace(sealed,BACKUP_DIR/(name+SUFFIX)); name+=SUFFIX
-    finally:
-     if sealed.exists(): sealed.unlink()
+    with partial_file(BACKUP_DIR,SUFFIX) as sealed: encrypt_file(tmp,sealed,key); os.replace(sealed,BACKUP_DIR/(name+SUFFIX)); name+=SUFFIX
    else: os.replace(tmp,BACKUP_DIR/name)
-  finally:
-   if tmp.exists(): tmp.unlink()
   for old in backups_list()[BACKUP_KEEP:]: (BACKUP_DIR/old['name']).unlink()
   from hubstore.backup_full import record_backup
   record_backup(name,label)

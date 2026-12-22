@@ -35,7 +35,7 @@ on state other classes left behind (open hand-offs, lock settings) now set or ig
   Anything else (code, tests, packaging, compose, policy files, a page removed, a broken link) runs the full gate. AIHUB_DOCS_FAST=0 turns
   it off. The hub reads no Markdown page at run time, so the running image is not affected.
 
-To use it on eg-server: copy deploy/home-deploy.py over /home/eg/server/ai-hub-home-deploy.py (the pinned copy), as for earlier gate fixes.
+To use it where a hub deploys itself with `deploy/home-deploy.py`: copy that file over the pinned copy the timer or service runs (outside the project folder), as for earlier gate fixes.
 
 ## On Home
 

@@ -339,7 +339,7 @@ def project_archive(project_id: str,archived: bool=True):
 PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
 # Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
 # rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
-_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','provenance_records')   # provenance_records: 1.128.0 (hubstore/provenance.py)
+_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items')   # provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0
 def _del_maybe(c,sql,args):
  try: c.execute(sql,args)
  except sqlite3.OperationalError: pass
@@ -351,6 +351,7 @@ def _project_delete_in(c,project_id):
  for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
  for table in _PROJECT_MAYBE: _del_maybe(c,f'DELETE FROM {table} WHERE project=?',(project_id,))
  _del_maybe(c,'DELETE FROM memory_marks WHERE scope=?',(project_id,))
+ for table in ('memory_versions','memory_writers'): _del_maybe(c,f'DELETE FROM {table} WHERE scope=?',(project_id,))   # 1.229.0 (hubstore/memory_versions.py)
  _del_maybe(c,'DELETE FROM undo_bin WHERE project=?',(project_id,))   # 1.214.0: what a delete kept for Undo (hubstore/undo.py)
  _del_maybe(c,"DELETE FROM usage_budget_alerts WHERE budget IN (SELECT id FROM usage_budgets WHERE scope='project' AND target=?)",(project_id,))
  _del_maybe(c,"DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))

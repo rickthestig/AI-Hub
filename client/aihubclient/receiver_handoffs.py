@@ -23,11 +23,7 @@ def wait_for_folder(hub,handoff_id,lock,deadline):
  folder is free; False when the handoff no longer waits for this computer, as when that other client took it. Raises past the deadline."""
  lock=Path(lock)
  while True:
-  try:
-   pid=int(lock.read_text().strip() or 0) or None
-   if (pid is not None and not hub.pid_alive(pid)) or (pid is None and time.time()-lock.stat().st_mtime>=60): return True
-  except FileNotFoundError: return True
-  except (ValueError,OSError): pass
+  if hub.lock_left(lock): return True
   with contextlib.suppress(RuntimeError):
    row=next((h for h in hub.api('handoffs_pending') if h['id']==handoff_id),None)
    if row is None or row.get('my_state') in ('declined','failed','opened','running','done'): return False
@@ -94,7 +90,7 @@ def announce_handoffs(hub,seen):
   if 'Unknown operation' in str(e): return  # older hub
   raise
  remind=float(options.get('remind_minutes',10))*60; repeats=int(options.get('reminders',3)); now=time.time()
- projects=hub.agent_config()['projects']
+ projects=getattr(hub,'agent_settings',hub.agent_config)()['projects']
  for h in waiting:
   if h.get('my_state') in ('declined','failed','opened','running','done'): continue
   last=seen.get(h['id'])

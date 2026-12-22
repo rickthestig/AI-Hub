@@ -141,6 +141,8 @@ function bvBulkPlan(kind,tasks){
   }
   return {change,skip};
 }
+// A redraw keeps the cards that did not change (hub 1.231.0), so their ticks are set to what is selected now.
+function bvTicks(){for(const c of document.querySelectorAll('#board-panel .board-select input')){const on=bvSelected.has(c.closest('[data-id]')?.dataset.id);if(c.checked!==on)c.checked=on}}
 function bvBulkBar(){
   const bar=$('bv-bulk');if(!bar)return;
   const tasks=[...bvSelected].map(id=>boardTasks.get(id)).filter(Boolean);
@@ -164,11 +166,13 @@ function bvBulkBar(){
     await boardRefresh();
   });
   const n=k=>k+' task'+(k===1?'':'s');
+  const at=document.activeElement,had=at&&bar.contains(at)?at.textContent:'';
   bar.replaceChildren(count,
     act('Set task group','group',(k,g)=>g?`Put ${n(k)} in task group ${g}? One agent then does them together.`:`Take ${n(k)} out of their task group?`),
     act('Pause','pause',k=>`Pause ${n(k)}? Work out now finishes; the rest waits until you resume.`),
     act('Resume','resume',k=>`Resume ${n(k)}?`),
     bButton('Clear','sm ghost',()=>{bvSelected.clear();for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
+  if(had)[...bar.children].find(b=>b.textContent===had)?.focus({preventScroll:true});   // 1.231.0
 }
 async function bvLoadNames(){
   if(bvNames||bvNamesBusy||(typeof bProjects==='function'&&bProjects().length))return;
@@ -248,10 +252,11 @@ function bvFallback(id,err){
   const wrap=(name,fn)=>{const f=window[name];if(typeof f==='function')window[name]=fn(f)};
   wrap('boardPanel',f=>function(...a){return bvPanel(f.apply(this,a))});
   wrap('boardCard',f=>function(t,...a){const n=f.call(this,t,...a);try{return bvCard(n,t)}catch(e){return n}});
-  wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvBulkBar()}catch(e){}return r});   // project names show from the next refresh
+  wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvTicks();bvBulkBar()}catch(e){}return r});   // project names show from the next refresh
   wrap('boardOpen',f=>async function(id,...a){
     let r;
     try{r=await f.call(this,id,...a)}catch(e){bvFallback(id,e);return}
+    if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn
     try{bvEnhance(id)}catch(e){}
     return r;
   });

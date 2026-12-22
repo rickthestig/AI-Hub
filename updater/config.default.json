@@ -1,4 +1,7 @@
 {
+  "kind": "docker",
+  "layout": "package",
+  "host_config": "",
   "repo": "rickthestig/AI-Hub",
   "source": "auto",
   "branch": "",

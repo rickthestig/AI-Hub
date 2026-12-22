@@ -27,11 +27,12 @@ def save(path,obj):
   fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
   try:
    os.fchmod(fd,0o600)
-   with os.fdopen(fd,'wb') as f: f.write(data)
+   with os.fdopen(fd,'wb') as f: f.write(data); f.flush(); os.fsync(fd)   # or a power cut can leave an empty file under the final name
   except Exception:
    with contextlib.suppress(OSError): tmp.unlink()
    raise
- else: tmp.write_bytes(data)
+ else:
+  with open(tmp,'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
  os.replace(tmp,path)
 def load(path): return json.loads(path.read_text(encoding='utf-8'))
 def machine_id():
@@ -66,7 +67,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.89.0'
+CLIENT='aihub-1.90.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
@@ -138,7 +139,14 @@ def install_files(here,staged):
    shutil.copy2(target,target.with_name(target.name+'.bak'))
    if os.name!='nt': tmp.chmod(target.stat().st_mode & 0o777)
   os.replace(tmp,target)
-def rollback(version=''):
+def restart_installed(here):
+ """After the client files here were replaced: the new code tells the hub its version and how each agent opens here; a running receiver keeps the
+ old code until restarted."""
+ with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here/'aihub.py'),'--config',str(CONFIG),'enroll'],timeout=120)
+ if sys.platform.startswith('linux') and shutil.which('systemctl'):
+  with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run(['systemctl','--user','try-restart','aihub-agent.service'],timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ elif sys.platform=='win32': print('Restart the receiver to use it: sign out and in, or end its pythonw process and run: aihub.py install agent')
+def rollback(version='',restart=True):
  """Put back the files of a version saved by `update` (the newest when none is named). The replaced files are saved first, so a rollback can be undone."""
  here=Path(__file__).resolve().parent; versions=client_versions(here)
  if not versions: raise RuntimeError('No earlier client version is saved here')
@@ -151,10 +159,15 @@ def rollback(version=''):
    text=data.decode('utf-8')
    if name.endswith('.py'): compile(text,name,'exec')
   except (SyntaxError,UnicodeDecodeError) as e: raise RuntimeError(f'{name} in saved version {version} does not compile ({e}); nothing was changed') from e
+ warning=''
+ with contextlib.suppress(Exception): warning=client_part('sync_conflicts').going_back(HERE,version)   # while this version's modules are still here
  save_version(here,list(staged)); install_files(here,staged)
  keep=keep_part()
  if keep: keep.forget(here)   # these are the hub's files of that version, not changes made here: the next update replaces them as before
- print('Rolled back to '+version+': '+', '.join(sorted(staged))); return True
+ print('Rolled back to '+version+': '+', '.join(sorted(staged)))
+ if warning: print(warning)
+ if restart: restart_installed(here)
+ return True
 def keep_part():
  """The module that keeps changes made on this computer through an update (aihubclient/keep_changes.py), or None where it cannot load."""
  try: return client_part('keep_changes')
@@ -173,8 +186,9 @@ def pin_client(version=''):
  if not PIN_RE.fullmatch(version): raise RuntimeError('A client version looks like aihub-1.15.0')
  if version!=installed:
   if version not in client_versions(here): raise RuntimeError(f'This computer runs {installed} and has no saved {version} to go back to (saved: '+(', '.join(client_versions(here)) or 'none')+')')
-  rollback(version)
+  rollback(version,restart=False)
  conf=agent_config(); conf['pin_client']=version; save(AGENT_CONFIG,conf)
+ if version!=installed: restart_installed(here)   # after the pin: a receiver with "auto_update" would fetch the newer client again
  with contextlib.suppress(Exception): api('device_register',_retries=False,_timeout=20,info=device_info())   # tell the hub now, not at the next check-in
  print(f'This computer stays on {version}. Run aihub.py update --unpin to follow the hub again.'); return version
 def unpin_client():
@@ -228,12 +242,7 @@ def update(check=False,restart=True,prefer=''):
  if keep: keep.record(here,{**same,**staged})   # the hub's own files, never the merged ones
  print('Updated to '+(r.get('client') or 'the hub version')+': '+', '.join(sorted(write))+' (previous files kept as .bak and in .client-versions/; `update --rollback` restores them)'
        +(f'. Changes made here were merged into '+', '.join(sorted(merged)) if merged else '')+(f'. Kept this computer\'s '+', '.join(sorted(kept)) if kept else ''))
- if restart:
-  # The new code tells the hub its version and how each agent opens here; a running receiver keeps the old code until restarted.
-  with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here/'aihub.py'),'--config',str(CONFIG),'enroll'],timeout=120)
-  if sys.platform.startswith('linux') and shutil.which('systemctl'):
-   with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run(['systemctl','--user','try-restart','aihub-agent.service'],timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-  elif sys.platform=='win32': print('Restart the receiver to use it: sign out and in, or end its pythonw process and run: aihub.py install agent')
+ if restart: restart_installed(here)
  return True
 def remember_folder(root):
  """Note where a project lives on this computer (projects.json next to the config), so handoffs, pickups and Agent Kit updates find the folder.
@@ -299,6 +308,8 @@ def _open(req,timeout):
  except urllib.error.HTTPError as e: raise _fail(e) from e
  except (urllib.error.URLError,socket.timeout,TimeoutError,ConnectionError,http.client.HTTPException) as e:
   raise TransientError('network error: '+str(e)) from e
+ except ValueError as e:   # aihub-1.90.0: a proxy's own page with status 200 (maintenance, a sign-in), or an answer cut off half way
+  raise TransientError("the hub's address answered with something that is not the hub's (a proxy or sign-in page?)") from e
 SIGNED_RPC=re.compile(rb'^\{"op":\s*"(?:checkpoint|patch_files|restore_revision)"')   # the saves a run signs (hub 1.128.0)
 def _save_signature(data):
  """hub 1.128.0: {X-AIHub-Signature: ...} when the request is a save, signed by this run's own key (aihubclient/signing.py), else {}. The op is
@@ -361,31 +372,75 @@ def pid_alive(pid):
 class SyncBusy(RuntimeError):
  """Another sync holds this project folder's lock (.path), for instance a second client on this computer working on the same folder."""
  def __init__(self,message,path=None): super().__init__(message); self.path=path
+def process_start(pid):
+ """When this process started, as text that stays the same while it runs and that a later process with the same number does not share: the
+ boot and the start tick on Linux, the start time on Windows and macOS. '' when the system does not say."""
+ try:
+  if sys.platform.startswith('linux'):
+   return Path('/proc/sys/kernel/random/boot_id').read_text().strip()+':'+Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[19]
+  if os.name=='nt':
+   import ctypes
+   handle=ctypes.windll.kernel32.OpenProcess(0x1000,False,pid)
+   if not handle: return ''
+   t=[ctypes.c_ulonglong() for _ in range(4)]; ok=ctypes.windll.kernel32.GetProcessTimes(handle,*(ctypes.byref(x) for x in t)); ctypes.windll.kernel32.CloseHandle(handle)
+   return str(t[0].value) if ok else ''
+  return subprocess.run(['ps','-o','lstart=','-p',str(pid)],capture_output=True,text=True,timeout=10,env={**os.environ,'LC_ALL':'C'}).stdout.strip()
+ except Exception: return ''
+def process_age(pid):
+ """Seconds since this process started, or None: how a lock without a note of its holder's start (an older client's) is told from a reused number."""
+ try:
+  if sys.platform.startswith('linux'): return float(Path('/proc/uptime').read_text().split()[0])-int(Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[19])/os.sysconf('SC_CLK_TCK')
+  if os.name=='nt': return time.time()-(int(process_start(pid))/1e7-11644473600)
+  return time.time()-time.mktime(time.strptime(process_start(pid)))
+ except Exception: return None
+def lock_left(path):
+ """Whether a sync.lock was left behind: its process is gone, or its number now belongs to a process that started after the lock was made (a
+ crash or power cut, then a restart). The note beside it (sync.lock.owner) says when its holder started; sync.lock itself keeps only the number,
+ as older clients read it. An unreadable lock counts as left after a minute."""
+ try:
+  made=path.stat(); text=path.read_text().strip()
+ except FileNotFoundError: return True
+ except OSError: return False
+ try: pid=int(text)
+ except ValueError: return time.time()-made.st_mtime>=60
+ if not pid_alive(pid): return True
+ now=process_start(pid)
+ with contextlib.suppress(OSError,ValueError,AttributeError):
+  note=load(path.with_name(path.name+'.owner'))
+  if note.get('pid')==pid and note.get('lock')==[made.st_ino,made.st_mtime_ns] and note.get('start') and now: return note['start']!=now
+ age=process_age(pid)
+ return age is not None and time.time()-made.st_mtime-age>600   # ten minutes of doubt: a clock set right after the start must not free a held lock
 class Lock:
- def __init__(self,root): self.path=root/'.aihub'/'sync.lock'
+ def __init__(self,root): self.path=root/'.aihub'/'sync.lock'; self.note=self.path.with_name('sync.lock.owner')
  def __enter__(self):
   for attempt in range(2):
-   try: self.fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600); os.write(self.fd,str(os.getpid()).encode()); return self
+   try: self.fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
    except FileExistsError:
-    try: pid=int(self.path.read_text().strip())
-    except (ValueError,OSError): pid=None
-    if pid is not None and pid_alive(pid): break
-    if pid is None and time.time()-self.path.stat().st_mtime<60: break
+    if not lock_left(self.path): break
     log('Removing stale sync lock left by a process that is no longer running')
-    try: self.path.unlink()
-    except FileNotFoundError: pass
+    for left in (self.note,self.path): left.unlink(missing_ok=True)
+    continue
+   os.write(self.fd,str(os.getpid()).encode())
+   with contextlib.suppress(OSError):
+    made=os.stat(self.path); save(self.note,{'pid':os.getpid(),'start':process_start(os.getpid()),'lock':[made.st_ino,made.st_mtime_ns]})
+   return self
   raise SyncBusy('Another sync is running (see '+str(self.path)+').',self.path)
- def __exit__(self,*args): os.close(self.fd); self.path.unlink()
+ def __exit__(self,*args):
+  os.close(self.fd)
+  with contextlib.suppress(OSError): self.note.unlink()
+  self.path.unlink()
 
 MERGE_LIMIT=2*1024*1024  # files larger than this, or not UTF-8 text, are never merged: both sides changing one is a conflict to settle by hand
 
 ASKING=('permission_prompt','elicitation_dialog')  # Claude Notification types that wait for the user's answer; idle_prompt only means the turn ended
+SAVE_LEFT_OUT={}   # {path: why}: the files this run's last save had to leave out (aihubclient/projects.py push)
 STATUS_HOOKS=('claude-notify','claude-tool','opencode-status')  # status-only hook modes: they report and never push
 
 def agent_config():
  try: conf=load(AGENT_CONFIG)
  except FileNotFoundError: return {'projects':{}}
- if not isinstance(conf.get('projects'),dict): raise RuntimeError('agent.json needs a "projects" object')
+ except ValueError as e: raise RuntimeError(f'{AGENT_CONFIG} is damaged and cannot be read ({e})') from e
+ if not isinstance(conf,dict) or not isinstance(conf.get('projects'),dict): raise RuntimeError('agent.json needs a "projects" object')
  return conf
 class _Here:
  """This program as an object for the aihubclient modules: each attribute is read from the live globals (main() changes CONFIG, tests patch
@@ -421,7 +476,8 @@ def sync_skills():
 def client_part(name):
  """A module of this client in aihubclient/ beside this program (projects, agents, kit, receiver, tasks, ...). A computer that has this program
  without its modules (a lone download of aihub.py, or an update by a client before aihub-1.12, which skips package files) fetches the missing ones
- from the hub once: the same client version only, each checked against the hub's SHA-256 and compiled before it is written."""
+ from the hub once, when it already has a key: the same client version only, each checked against the hub's SHA-256 and compiled before it is
+ written. Without a key it says where to get the whole client (lone_message)."""
  here=Path(__spec__.origin if __spec__ and __spec__.origin else __file__).resolve().parent   # the real folder, also while tests move __file__
  if str(here) not in sys.path: sys.path.insert(0,str(here))
  try: return importlib.import_module(PACKAGE_DIR+'.'+name)
@@ -429,9 +485,17 @@ def client_part(name):
   if e.name!=PACKAGE_DIR and not str(e.name).startswith(PACKAGE_DIR+'.'): raise
  fetch_parts(here); importlib.invalidate_caches()
  return importlib.import_module(PACKAGE_DIR+'.'+name)
+def has_key():
+ """Whether this computer already has its hub key. setup writes the address alone first (aihubclient/signin.py), so a config can be there without one."""
+ try: return bool(load(CONFIG).get('token'))
+ except (OSError,ValueError,AttributeError): return False
+def lone_message():
+ """What to do with an aihub.py that came without its aihubclient folder on a computer with no key yet: nothing can be fetched from the hub without one."""
+ return ('this is aihub.py on its own, and it needs the aihubclient folder that comes with it. Open the portal at '+SETUP_URL['default'].rstrip('/')+'/, go to Connect devices, '
+         'Add a computer, press Download the client (ZIP), unzip all of it into one folder, and run setup from that folder. A key ZIP works the same way: unzip all of it and run setup there.')
 def fetch_parts(here):
  """Write the aihubclient/ modules of this client version that are missing here, from the hub (see client_part). Nothing that exists is replaced."""
- if not CONFIG.exists(): raise RuntimeError('This client is missing its aihubclient/ folder: run aihub.py setup, then aihub.py update')
+ if not has_key(): raise RuntimeError(lone_message())
  r=api('client_files',have=local_client_files(here))
  if r.get('client')!=CLIENT: raise RuntimeError(f'This client ({CLIENT}) is missing its aihubclient/ folder and the hub carries {r.get("client") or "another version"}: run aihub.py update')
  staged={}
@@ -448,8 +512,9 @@ def fetch_parts(here):
 # ---- Moved to aihubclient/ (client aihub-1.17.0 onward). Each name in FORWARDED is made below by _forward: it loads its module and passes
 # this program, so commands, hooks, modelswitch.py and tests still find every name here, and tests can patch it here.
 FORWARDED={
+ 'sync_rules':'folder_state check_restored',
  'projects':('project_rule root_at safe_name local_path plan_changes preview scan write_checkpoint_body already_applied upload_blobs '
-   'send_checkpoint push settle_pending finish_pending merge3 sync push_merging fetch_file pull link headless_set unlink '
+   'send_checkpoint push settle_pending finish_pending merge3 sync push_merging fetch_file pull after_restore repair folder_plan link headless_set unlink '
    'checks_set'),
  'delta':'delta_signature delta_matches delta_encode delta_upload delta_locate delta_download',
  'agents':'report_status agent_of status_hook remember_conversation hook bridge_task_id tag_task_save relay_answer mcp_bridge mcp_wants_signature own_codex_notify codex_notify_set codex_mcp_add install',
@@ -469,6 +534,7 @@ FORWARDED={
    'handle_task check_task scope_prefix agent agent_loop restart_receiver apply_modes split_command install_agent'),
  'receiver_desktop':('receiver_options receiver_gui_env receiver_message close_note receiver_can_ask alert_options receiver_notice '
    'show_alerts'),
+ 'receiver_state':'agent_settings',
  'receiver_handoffs':'handoff_report handoff_waiting receive_handoff sync_busy wait_for_folder announce_handoffs announce_tasks',
 }
 def _forward(module,name):
@@ -524,7 +590,7 @@ def main():
   os.environ['AIHUB_CONFIG']=str(CONFIG)  # imported modelswitch/aihub must use the same device connection
  try: cli=client_part('cli')
  except Exception:
-  if [a for a in argv if a not in ('--config',path) and not a.startswith('--config=')]!=['update']: raise
+  if [a for a in argv if a not in ('--config',path) and not a.startswith('--config=')]!=['update'] or not has_key(): raise
   log('The aihubclient folder could not be loaded here: updating the client by itself'); update(); return
  cli.main(HERE,argv)
 if __name__=='__main__':

@@ -6,7 +6,10 @@ characters of prompts, so no device key may read it. A row still working or aski
 have been closed without a Stop hook).
 Results (hub 1.61.0): with a stopped report an agent may send `result`, what it last did (its final answer). The newest result of each session
 is kept in agent_results (secret-looking values redacted, RESULT_CHARS at most, the same retention as the rows), shown on Agents now and the
-Board, and the owner can answer it (agent_reply: a quick task back to that computer's key with the same agent, so its own rules decide)."""
+Board, and the owner can answer it (agent_reply: a quick task back to that computer's key with the same agent, so its own rules decide).
+Saves that failed (hub 1.230.0, client aihub-1.90.0): a client may add `save_problem`, one line on what went wrong with the save at the end of
+the turn. agent_save_problems keeps it per session until the client says that a later save worked (an empty save_problem) or the row it
+belongs to goes; Agents now shows it."""
 import re, time
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc
@@ -17,7 +20,7 @@ from hubstore.redact import redact
 from hubstore.settings import NAME_RE
 
 STATES=('working','asking','stopped')
-KEEP=20; TASK_CHARS=200; STALE_MINUTES=30; FORGET_DAYS=7; RESULT_CHARS=4000; RESULT_LIST=300; REPLY_MAX=4000
+KEEP=20; TASK_CHARS=200; STALE_MINUTES=30; FORGET_DAYS=7; RESULT_CHARS=4000; RESULT_LIST=300; REPLY_MAX=4000; SAVE_CHARS=300
 FREE=f'project NOT IN {HELD_PROJECTS} AND device NOT IN {HELD_KEYS}'   # rows no legal hold covers (hub 1.55.0)
 SESSION_RE=re.compile(r'[\w.:-]{1,128}')
 # Modules loaded after this one plug in here (docs/design-teamwork.md): STOPPED fn(device_id, session) runs once a session reports stopped,
@@ -28,6 +31,8 @@ with connect() as c:
   project TEXT NOT NULL,folder TEXT NOT NULL,state TEXT NOT NULL,task TEXT NOT NULL,updated REAL NOT NULL,PRIMARY KEY(device,agent,session))''')
  c.execute('''CREATE TABLE IF NOT EXISTS agent_results(device TEXT NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,agent TEXT NOT NULL,session TEXT NOT NULL,
   project TEXT NOT NULL,text TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(device,agent,session))''')
+ c.execute('''CREATE TABLE IF NOT EXISTS agent_save_problems(device TEXT NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,agent TEXT NOT NULL,session TEXT NOT NULL,
+  project TEXT NOT NULL,text TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(device,agent,session))''')
 
 def _clean(agent,state,session,project_id,folder,task):
  if not isinstance(agent,str) or not NAME_RE.fullmatch(agent): raise ValueError('Invalid agent name')
@@ -37,14 +42,16 @@ def _clean(agent,state,session,project_id,folder,task):
  if not isinstance(folder,str) or not isinstance(task,str): raise ValueError('folder and task must be text')
  folder=re.split(r'[\\/]',folder.strip())[-1][:100]  # a folder name, never a path
  return ' '.join(task.split()), folder
-def agent_status_report(device_id,agent: str,state: str,session: str='',project_id: str='',folder: str='',task: str='',result: str=''):
+def agent_status_report(device_id,agent: str,state: str,session: str='',project_id: str='',folder: str='',task: str='',result: str='',save_problem: str | None=None):
  """Device: say what an agent here is doing now. state: working (a prompt is running), asking (waiting for the user's answer or approval),
  stopped (the turn ended). task: the prompt being worked on (only the first 200 characters are kept; an empty task keeps the last one).
  result: with stopped, what the agent last did (its final answer, up to 4000 characters are kept, secret-looking values redacted): the owner
- sees it on Agents now and the Board and can send a fix back."""
+ sees it on Agents now and the Board and can send a fix back. save_problem: one line on a save that did not work at the end of a turn (cut to
+ 300 characters, secret-looking values redacted), shown until a report with an empty one says that a later save worked; left out, nothing changes."""
  task,folder=_clean(agent,state,session,project_id,folder,task)
  if not isinstance(result,str): raise ValueError('result must be text')
  result=redact(result.strip())
+ if save_problem is not None and not isinstance(save_problem,str): raise ValueError('save_problem must be text')
  now=time.time()
  with connect() as c:
   was=c.execute('SELECT state FROM agent_status WHERE device=? AND agent=? AND session=?',(device_id,agent,session)).fetchone()
@@ -56,6 +63,12 @@ def agent_status_report(device_id,agent: str,state: str,session: str='',project_
   c.execute(f'DELETE FROM agent_status WHERE updated<? AND {FREE}',(now-rt_days(c,'activity')*86400,))
   if result:
    c.execute('INSERT OR REPLACE INTO agent_results VALUES(?,?,?,?,?,?)',(device_id,agent,session,project_id,_cut(result,RESULT_CHARS),now))
+  if save_problem is not None:
+   problem=redact(' '.join(save_problem.split()))
+   if problem: c.execute('''INSERT INTO agent_save_problems VALUES(?,?,?,?,?,?) ON CONFLICT(device,agent,session) DO UPDATE SET text=excluded.text,at=excluded.at,
+    project=COALESCE(NULLIF(excluded.project,''),project)''',(device_id,agent,session,project_id,_cut(problem,SAVE_CHARS),now))
+   else: c.execute('DELETE FROM agent_save_problems WHERE device=? AND agent=? AND session=?',(device_id,agent,session))
+  _problems_tidy(c,f' AND device=? AND {FREE}',(device_id,))
   c.execute(f'DELETE FROM agent_results WHERE device=? AND NOT EXISTS (SELECT 1 FROM agent_status s WHERE s.device=agent_results.device AND s.agent=agent_results.agent '
    f'AND s.session=agent_results.session) AND {FREE}',(device_id,))
   c.execute(f'DELETE FROM agent_results WHERE at<? AND {FREE}',(now-rt_days(c,'activity')*86400,))
@@ -63,18 +76,24 @@ def agent_status_report(device_id,agent: str,state: str,session: str='',project_
  if state=='stopped':
   for fn in STOPPED: fn(device_id,session)
  return {'saved':True}
+def _problems_tidy(c,where='',args=()):
+ """A save problem goes with the row it belongs to (retention, the newest-KEEP limit, a deleted project)."""
+ c.execute('DELETE FROM agent_save_problems WHERE NOT EXISTS (SELECT 1 FROM agent_status s WHERE s.device=agent_save_problems.device '
+  'AND s.agent=agent_save_problems.agent AND s.session=agent_save_problems.session)'+where,args)
 def _computer(c,fingerprint,label):
  if not fingerprint: return '',label
  pc=_pc(fingerprint); return pc,_pc_name(_pc_clients(c,pc),pc)
 def agent_status_list():
  """Admin (portal): every reported agent, newest first, with its computer (id, name) and client key (id, name), the project and folder,
  state, task, when it last reported, and stale=true for a row still working or asking with no news for 30 minutes. A row from another person's
- key names them (person)."""
+ key names them (person). save_problem and save_problem_at (1.230.0): the save at the end of a turn that did not work, until a later one does."""
  now=time.time(); out=[]; names={}
  with connect() as c:
-  rows=c.execute('''SELECT a.*,t.label,t.fingerprint,p.name AS project_name,u.name AS person,r.text AS result,r.at AS result_at FROM agent_status a
+  rows=c.execute('''SELECT a.*,t.label,t.fingerprint,p.name AS project_name,u.name AS person,r.text AS result,r.at AS result_at,
+   b.text AS save_problem,b.at AS save_problem_at FROM agent_status a
    JOIN tokens t ON t.id=a.device LEFT JOIN projects p ON p.id=a.project LEFT JOIN token_users k ON k.token=a.device LEFT JOIN users u ON u.id=k.user
-   LEFT JOIN agent_results r ON r.device=a.device AND r.agent=a.agent AND r.session=a.session ORDER BY a.updated DESC''').fetchall()
+   LEFT JOIN agent_results r ON r.device=a.device AND r.agent=a.agent AND r.session=a.session
+   LEFT JOIN agent_save_problems b ON b.device=a.device AND b.agent=a.agent AND b.session=a.session ORDER BY a.updated DESC''').fetchall()
   for r in rows:
    key=r['fingerprint'] or 'key:'+r['device']
    if key not in names: names[key]=_computer(c,r['fingerprint'],r['label'])
@@ -82,7 +101,8 @@ def agent_status_list():
    out.append(dict(computer=pc,computer_name=name,client=r['device'],client_label=r['label'],agent=r['agent'],session=r['session'],project=r['project'],
     project_name=r['project_name'] or '',folder=r['folder'],state=r['state'],task=r['task'],updated=r['updated'],
     stale=r['state']!='stopped' and r['updated']<now-STALE_MINUTES*60,**(dict(person=r['person']) if r['person'] else {}),   # another person's key (hubstore/users.py)
-    **(dict(result=_cut(r['result'],RESULT_LIST),result_at=r['result_at']) if r['result'] else {})))
+    **(dict(result=_cut(r['result'],RESULT_LIST),result_at=r['result_at']) if r['result'] else {}),
+    **(dict(save_problem=r['save_problem'],save_problem_at=r['save_problem_at']) if r['save_problem'] else {})))
   for fn in LISTED: fn(c,out)
  return out
 

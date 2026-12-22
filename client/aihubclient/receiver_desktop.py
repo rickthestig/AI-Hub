@@ -15,7 +15,7 @@ import time
 
 
 def receiver_options(hub):
- options=hub.agent_config().get('handoffs') or {}
+ options=getattr(hub,'agent_settings',hub.agent_config)().get('handoffs') or {}
  if not isinstance(options,dict) or options.get('mode','notify') not in ('notify','auto','off'): raise RuntimeError('agent.json handoffs.mode must be notify, auto or off')
  return options
 
@@ -130,7 +130,7 @@ def receiver_message(hub,text,question=False,still_waiting=None,wait=None,check=
  return None
 
 def alert_options(hub):
- options=hub.agent_config().get('alerts') or {}
+ options=getattr(hub,'agent_settings',hub.agent_config)().get('alerts') or {}
  return options if isinstance(options,dict) else {}
 
 def receiver_notice(hub,text):

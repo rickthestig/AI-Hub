@@ -46,6 +46,7 @@ from hubstore import peer_hubs as _mk_peer
 from hubstore import provenance as _mk_pv
 from hubstore import plugins as _mk_pl
 from hubstore import skills as _mk_sk
+from hubstore import planted_marks as _mk_marks
 
 MK_META='marketplace'
 MK_DEFAULTS=dict(publish=False,public=False,reviews_in=False,browse=False,updates='ask',check_hours=24,name='')
@@ -573,7 +574,9 @@ def _mk_preview(kind,content,version):
  if kind=='skill':
   files=content.get('files')
   if not isinstance(files,dict): raise ValueError('The item holds no skill files')
-  return dict(version=version,changelog=_cut(str(content.get('changelog') or ''),2000),files=[dict(path=p,text=t) for p,t in sorted(files.items()) if isinstance(t,str)])
+  said=_mk_marks.planted_skill(files,_cut(str(content.get('changelog') or ''),2000))
+  with connect() as c: marks=_mk_marks.planted_look(c,sorted(said.items()),'skill')   # 1.234.0
+  return dict(version=version,planted=_mk_marks.planted_plain(marks,said),changelog=_cut(str(content.get('changelog') or ''),2000),files=[dict(path=p,text=t) for p,t in sorted(files.items()) if isinstance(t,str)])
  m=_mk_pl._pl_manifest(content.get('manifest'))
  m['source']={}
  return _mk_pl._pl_preview(m,None,'market','')
@@ -660,6 +663,9 @@ def _mk_check_source(sid,auto,by):
    continue
   if not _mk_newer(k[0],version,have['version']): continue
   found+=1
+  if auto and k[0]=='plugin':   # 1.234.0: looked at before the write lock is taken
+   try: _mk_marks.planted_plugin_ready(_mk_pl._pl_manifest(content.get('manifest')))
+   except (ValueError,PermissionError): pass   # refused below as well
   with connect() as c:
    c.execute('BEGIN IMMEDIATE')
    c.execute('INSERT INTO market_pending(kind,name,source,version,digest,package,found) VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET '
@@ -670,7 +676,7 @@ def _mk_check_source(sid,auto,by):
     try:
      m=_mk_pl._pl_manifest(content.get('manifest')); m['source']={}
      p=_mk_pl._pl_load(_mk_pl._pl_row(c,k[1]))
-     if _mk_pl._pl_safe(p,m): _mk_put(c,row,k[0],k[1],version,digest,content,by+' (a safe update, by itself)',update=True); applied=True
+     if _mk_pl._pl_safe(p,m) and not _mk_marks.planted_holds_update(c,p['m'],m): _mk_put(c,row,k[0],k[1],version,digest,content,by+' (a safe update, by itself)',update=True); applied=True
     except (ValueError,PermissionError): applied=False
    if not applied: _mk_log(c,'update waits',f'{k[0]} {k[1]} version {version}','the hub')
  return found

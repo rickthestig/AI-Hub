@@ -63,7 +63,7 @@ class RestoreFileTests(unittest.TestCase):
  def test_the_preview_has_a_restore_per_file(self):
   history=(ROOT/'static'/'js'/'history.js').read_text(encoding='utf-8')
   start=history.index('async function restoreOneFile'); one=history[start:history.index('notice(',start)]
-  self.assertIn("api('restore_revision',{project_id:current.id,revision:from,base_revision:diffState.a,paths:[path]})",one)
+  self.assertIn("id=diffState.project,r=await api('restore_revision',{project_id:id,revision:from,base_revision:diffState.a,paths:[path]})",one)   # 1.231.0: the project the preview was made for
   self.assertIn('if(!await askYesNo(',one[one.index('if(gone){'):])   # hub 1.226.0, the portal's own question: only for a file the revision did not have (gone), which the button calls Remove
   self.assertIn('showDiff(current.revision,from,from)',one)   # the preview stays open on what is left
   self.assertIn("box.append(restore?diffRestoreRow(btn,kind,path,restore):btn)",history)   # plain comparisons keep their plain rows

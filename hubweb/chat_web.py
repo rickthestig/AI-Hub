@@ -40,14 +40,14 @@ async def _handle(request,app,verify,answer):
   if e.status in (401,400):
    audit_web.note(request,'chat_signature',f'{app} request',kind='sign-in'); audit_web.refuse(request,e.why)
   return _plain('Refused' if e.status==401 else e.why,e.status)
- except sqlite3.OperationalError: return _plain('The hub is busy: retry shortly',503)
+ except sqlite3.OperationalError as e: status,why,_=store.db_answer(e,'a chat request','The hub is busy: retry shortly'); return _plain(why,status)
  if req is None: return _plain('Not found',404)   # the app is off: as if there were nothing here
  if call: call.throttle=False; call.handled=True   # a good signature: what it does is recorded by hubstore/chat_actions.py
  address=call.address if call else ''
  try: return await answer(req,address)
- except sqlite3.OperationalError: return JSONResponse(_busy(app),headers={'Cache-Control':'no-store'})
-def _busy(app):
- return {'response_type':'ephemeral','text':'The hub is busy: try again in a moment.'} if app=='slack' else {'type':'message','text':'The hub is busy: try again in a moment.'}
+ except sqlite3.OperationalError as e: return JSONResponse(_busy(app,store.db_answer(e,'a chat request','The hub is busy: try again in a moment.')[1]),headers={'Cache-Control':'no-store'})
+def _busy(app,why):
+ return {'response_type':'ephemeral','text':why} if app=='slack' else {'type':'message','text':why}
 
 def _slack_verify(raw,headers): return store.chat_slack_verify(raw,headers.get('x-slack-request-timestamp',''),headers.get('x-slack-signature',''))
 async def _slack_answer(req,address):

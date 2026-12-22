@@ -1,5 +1,5 @@
 """Find the newest package published on GitHub: the latest release (its ZIP asset and checksum when attached,
-otherwise the release's source archive), or the newest commit pushed to a branch (source "branch", or "auto" with no
+otherwise the release's source archive, always for "layout": "source"), or the newest commit pushed to a branch (source "branch", or "auto" with no
 release). A source archive is checked against the commit's Git tree; a release asset against its MANIFEST.sha256."""
 import re
 from urllib.parse import quote
@@ -31,6 +31,8 @@ def _from_release(client, cfg, release):
         versions.parse(tag)
     assets = {str(a.get('name')): a for a in release.get('assets') or [] if isinstance(a, dict)}
     package, checksum = assets.get(cfg['asset']), assets.get(cfg['asset'] + '.sha256')
+    if cfg['layout'] == 'source':   # a folder that holds the hub's source gets the source of that release, never the package, whose files differ
+        package = None
     target = dict(kind='release', ref=tag, name=str(release.get('name') or tag), version=found, checksum=None,
                   commit=commit_of(client, cfg, tag, required=not package))
     if package:
@@ -74,7 +76,7 @@ def release_for(client, cfg, installed):
             target = _from_release(client, cfg, release)
         except ValueError:
             continue
-        if target['version']['version'] == installed['version'] and target['version'].get('revision') == installed.get('revision'):
+        if target['version']['version'] == installed['version'] and target['version'].get('revision') in (None, installed.get('revision')):
             return target
     return None
 

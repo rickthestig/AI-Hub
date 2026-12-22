@@ -31,6 +31,9 @@ version: the lesson is added as a line under "## Lessons from reviews" in its SK
 change note "Lesson from board reviews of ...". The task's history says who kept it and where. **Drop** puts it away; later fixes like it
 join it quietly.
 
+What you type in one offer stays while you keep or drop another and when the page looks again; if an offer you are editing is settled elsewhere,
+your text stays there to copy (hub 1.231.0).
+
 Offers also show in **Approvals** as kind **Lesson**: Approve keeps it as suggested, Decline drops it, and Edit opens it in Board, Lessons.
 
 Open offers nobody touches for 30 days are put away, and at most 50 stay open (the oldest go first). Dropped and put-away offers are deleted

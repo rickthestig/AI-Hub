@@ -18,7 +18,7 @@ function signinChoices(d,code){
   const whose=typeof peoplePicker==='function'?peoplePicker('signin-person'):null;   // a multi-user hub asks whose key it is (static/js/people.js)
   form.onsubmit=busyHandler(approve,async()=>{
     const r=await api('device_code_approve',{user_code:code,name:name.value,mode:mode.value,user:whose?whose.querySelector('select').value:''});
-    notice(`Approved ${r.name}. The computer picks up its key within a few seconds.`);signinReset();await connections();
+    notice(`Approved ${r.name}. The computer picks up its key within a few seconds.`);signinReset();await connectionsAgain();
   });
   deny.onclick=busyHandler(deny,async()=>{await api('device_code_deny',{user_code:code});notice('Denied. That computer stops waiting.');signinReset();await signinWaiting()});
   buttons.append(approve,deny);form.append(nameLabel,modeLabel);if(whose)form.append(whose);form.append(buttons);

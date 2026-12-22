@@ -317,7 +317,7 @@ async function converted(){
   const cut=(file,from,to)=>{const s=read(file),a=s.indexOf(from);assert(a>=0,file+' has '+from);const b=s.indexOf(to,a+from.length);return s.slice(a,b<0?undefined:b)};
   // Key permissions: a list to pick from and a date box with "No expiry", in one pop-up
   let asked=null,answer=null;const calls=[];
-  const env={el:mk,run:f=>async()=>f(),api:async(op,args)=>{calls.push([op,args]);return {}},connections:async()=>{},askForm:async o=>{asked=o;return answer}};
+  const env={el:mk,run:f=>async()=>f(),api:async(op,args)=>{calls.push([op,args]);return {}},connectionsAgain:async()=>{},askForm:async o=>{asked=o;return answer}};
   vm.createContext(env);vm.runInContext(cut('static/js/connections.js','function policyButton(','\nasync function'),env);
   const key={id:'k1',label:'Laptop',read_only:false,can_publish:true,expires:Date.parse('2027-03-31T00:00:00Z')/1000};
   answer={mode:'read-only',date:'2027-06-01'};await env.policyButton(key).onclick();

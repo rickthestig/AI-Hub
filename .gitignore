@@ -7,3 +7,5 @@ backups/
 __pycache__/
 .venv
 deploy/demo/data/
+.env
+update.json

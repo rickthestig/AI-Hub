@@ -32,6 +32,7 @@ function page(opts={}){
     n.after=(...xs)=>{const p=n.parentNode;if(!p)return;let ref=n.nextSibling;for(const x of xs){const y=typeof x==='string'?mk('#text',x):x;p.insertBefore(y,ref)}};
     n.before=(...xs)=>{const p=n.parentNode;if(!p)return;for(const x of xs){const y=typeof x==='string'?mk('#text',x):x;p.insertBefore(y,n)}};
     Object.defineProperty(n,'firstElementChild',{get(){return n.children.find(c=>c.tag!=='#text')||null}});
+    if(!('lastElementChild' in n))Object.defineProperty(n,'lastElementChild',{configurable:true,get(){return n.children.filter(c=>c.tag!=='#text').pop()||null}});
     Object.defineProperty(n,'childElementCount',{get(){return n.children.filter(c=>c.tag!=='#text').length}});
     Object.defineProperty(n,'offsetParent',{get(){let c=n;while(c){if(c.hidden)return null;c=c.parentNode}return n.parentNode}});
     return n;

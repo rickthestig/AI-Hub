@@ -30,6 +30,7 @@ services:
       AI_SETUP_CODE_FILE: /secrets/setup-code
       PUBLIC_ORIGIN: ${AI_HUB_ORIGIN:-http://localhost:8080}
       PUBLIC_PREFIX: ${AI_HUB_PATH:-/ai}
+      AI_EXTRA_HOSTS: ${AI_EXTRA_HOSTS:-}   # more names agents may use for this hub (.env.example, docs/other-computers.md)
       AI_OAUTH_REDIRECTS: ${AI_OAUTH_REDIRECTS:-}   # more apps' sign-in callbacks for MCP connectors (.env.example)
     volumes:
       - data:/data

@@ -206,6 +206,25 @@ together (hub 1.82.1). A task the board hands to a computer may run to 120,000 c
 writes it to TASK.md in the task's own folder and its agent reads it from there, so it never goes on a command line, and every AI Hub client
 already does this. Longer details and answers are cut to share the room, and every task of an item's review is still in it.
 
+### Tasks that wait for each other, and one bad task (hub 1.228.0)
+
+- A task whose prerequisite was **cancelled** goes to Needs you and names it. **Back to To do** on it goes on without the cancelled one; or
+  put the cancelled one back to To do first, then this one, and it waits again. A prerequisite that was **removed** is not waited for.
+  An **item** that waits for a cancelled task is held the same way once, before it is broken down. Tasks of one item that already wait for the
+  same cancelled task come to Needs you together, in one alert.
+- When a leader's breakdown makes two tasks wait for each other (or go round in a longer circle), the board leaves out the part that closes
+  the circle and says so in the task's history. A circle an older hub made comes to Needs you on one of its tasks; **Back to To do** lets
+  that one go first. `board_task_set` refuses `depends` that would make a circle. Tasks of one group may depend on each other, as in a
+  breakdown, since one agent does them in one go.
+- A task the board itself stumbles over (an answer it cannot use, a fault in the hub) goes to Needs you with a plain reason and the answer,
+  and the other tasks go on. The error is in the hub's log. Before, one such task stopped the whole board until it was removed. When it is an
+  item's review, the item stays Underway and its finished tasks come to Needs you: **Review again** on the item sends them out for review again.
+- **Back to To do** on an item that was already broken into tasks goes on with those tasks. On a cancelled item, the tasks cancelled with it
+  come back too, one that had an answer straight to its review. An item with nothing left to go on with (all done) is broken down again.
+- When the hub stops while an API or local leader is thinking, the work is asked again as soon as the hub is back, whatever **Retry
+  interrupted work after missed heartbeats** says. That setting is for work on computers. Work left more than a day ago is not asked again by
+  itself, since a model may cost money: it comes to Needs you, and **Back to To do** (or **Review again**) asks again.
+
 ### Replying to the agent (hub 1.81.0)
 
 Every task's card has **Reply to the agent**, whatever its state but cancelled. With an answer to fix, your reply sends it back to the agent
@@ -389,7 +408,10 @@ from a client that sends no heartbeat at all is never called stalled, since noth
 
 A board task's answer now wakes the board's own loop as soon as it is stored, so finished work moves to review (and a dependent task
 goes out) within a second or two instead of up to 15. The Board page asks the hub every 3 seconds whether anything moved (a small stamp,
-`board_stamp`) and redraws only when it did; the 20-second refresh stays for anything missed. The hub keeps the time of each step
+`board_stamp`) and redraws only when it did, or when a minute passed; the 20-second refresh is only used where that check gives no answer.
+A redraw leaves a card that did not change alone, so focus, selected text and a press that is going on stay (hub 1.231.0). In the task panel the
+card you press last is the one that shows, an action on one task never brings it back over another, and what you type in its boxes stays while
+it is drawn again. The hub keeps the time of each step
 (sent to taken, taken to answered, answered to moved on, and moved on to shown on an open Board page) for 30 days; `board_pickup_timings`
 gives the count, median and 95th percentile of each, against a goal of 5 seconds from answer to shown. See [the release
 notes](releases/1.141.0.md).

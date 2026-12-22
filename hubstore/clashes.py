@@ -5,7 +5,8 @@ what to keep, instead of the second agent's work being refused and lost.
   before). The refusal now also keeps what that save meant to write (every file it touched, as it left them on top of its own base revision),
   unless the hub's teamwork setting clashes is off, the save came from the portal or the hub itself, or the save was a change being approved.
   The agent's answer names the kept clash (clash:<id>). A retry of the same save keeps no second copy. When that agent then saves the same files
-  itself (same key and session), its kept clash is dropped as replaced, so a person never lands work the agent already redid. A proposed change
+  itself (same key and session), each leaves its kept clash (1.228.0), which is dropped as replaced when none is left, so a person never lands
+  work the agent already redid. A proposed change
   (hubstore/proposals.py) that no longer applies when someone approves it is kept the same way, and lands as that proposal when settled.
 - Seeing: clash_get compares each kept file with the project's latest revision. A file nobody else changed since the base goes in as kept; a
   file both changed that merges line by line needs nothing; a file both changed on the same lines is split into regions (textpatch.merge_regions),
@@ -73,6 +74,9 @@ def _tidy(c):
  c.execute(f"DELETE FROM clashes WHERE state NOT IN {OPEN_STATES} AND id NOT IN (SELECT id FROM clashes WHERE state NOT IN {OPEN_STATES} ORDER BY updated DESC LIMIT ?)",(CLASHES_KEPT,))
  c.execute(f"DELETE FROM clash_files WHERE clash NOT IN (SELECT id FROM clashes WHERE state IN {OPEN_STATES})")
 
+def _sig(project_id,base_rev,key,session,source,ref,files):
+ """What tells one kept save from another, so a retry of the same one keeps no second copy: files is (path, incoming hash) pairs."""
+ return _sha(json.dumps([project_id,base_rev,key,session,source,ref,sorted(files)]).encode())
 # ---- keeping ------------------------------------------------------------------------------------------------------------------------------
 def _keep(c,keep,why_off=None):
  """Store one clash from a save's keep payload (patches._clash_payload, revisions._clash_sent). Returns (id, '') or (None, why not)."""
@@ -84,7 +88,7 @@ def _keep(c,keep,why_off=None):
  size=sum(len(d) for d in files.values() if d is not None)
  if size>CLASH_BYTES: return None,f'it was not kept for a person to settle: more than {CLASH_BYTES>>20} MiB of files'
  meta=keep.get('metadata') or {}; project_id=keep['project']
- sig=_sha(json.dumps([project_id,keep['base_rev'],auth,keep.get('session') or '',keep.get('source'),keep.get('ref') or '',sorted((p,None if d is None else _sha(d)) for p,d in files.items())]).encode())
+ sig=_sig(project_id,keep['base_rev'],auth,keep.get('session') or '',keep.get('source'),keep.get('ref') or '',((p,None if d is None else _sha(d)) for p,d in files.items()))
  same=c.execute("SELECT id FROM clashes WHERE sig=? AND state='open'",(sig,)).fetchone()
  if same:
   c.execute('UPDATE clashes SET against_rev=?,updated=? WHERE id=?',(keep['against_rev'],time.time(),same[0])); return same[0],''
@@ -123,7 +127,7 @@ def _keeper(err,keep):
   return Refused(f'{err} ({why})',err.details) if why else None
  _announce(ref)
  return Refused(f"{err} It was also kept as clash:{ref}: a person can pick what to keep from both sides on the clash screen (Settings, Approvals), "
-                'and it lands under your name then. If you redo the change yourself instead, saving those files drops the kept clash.',dict(err.details,clash='clash:'+ref))
+                'and it lands under your name then. If you redo the change yourself instead, each of those files you save again leaves the kept clash; it is dropped when none is left.',dict(err.details,clash='clash:'+ref))
 def clash_from_change(r,err):
  """hubstore/proposals._cr_decide: an approved change that no longer applies is kept as a clash (source change). Returns the clash id or ''."""
  from hubstore.patches import _clash_payload
@@ -141,17 +145,23 @@ def clash_from_change(r,err):
  return ref or ''
 @register_after
 def _replaced(c,project_id,revision,old,new,holder):
- """A save by the same key and session that changes a file of its own waiting clash: the agent redid the change itself, so the kept clash is
- dropped (state replaced), and nobody lands the old one on top of it."""
+ """A save by the same key and session that changes a file of its own waiting clash: the agent redid that file itself, so it leaves the kept
+ clash, and nobody lands the old one on top of it. Dropped (state replaced) once no file is left. Hub 1.228.0: until then the whole clash went
+ with the first of its files, so a day's work was lost to a note saved in a shared file."""
  key=(holder or {}).get('key') or ''
  if key in ('','web') or APPROVED.get()==project_id: return
  changed={p for p in set(old)|set(new) if old.get(p)!=new.get(p)}
  if not changed: return
- for r in c.execute("SELECT id,session FROM clashes WHERE project=? AND key=? AND state='open' AND source='save'",(project_id,key)).fetchall():
+ for r in c.execute("SELECT * FROM clashes WHERE project=? AND key=? AND state='open' AND source='save'",(project_id,key)).fetchall():
   if (holder.get('session') or '')!=r['session']: continue
   paths={x[0] for x in c.execute('SELECT path FROM clash_files WHERE clash=?',(r['id'],))}
-  if paths&changed:
-   c.execute("UPDATE clashes SET state='replaced',error=?,updated=? WHERE id=?",(f'Its key saved these files again in revision {revision}',time.time(),r['id'])); _drop_files(c,r['id'])
+  if not paths&changed: continue
+  if not paths-changed:
+   c.execute("UPDATE clashes SET state='replaced',error=?,updated=? WHERE id=?",(f'Its key saved these files again in revision {revision}',time.time(),r['id'])); _drop_files(c,r['id']); continue
+  for p in paths&changed: c.execute('DELETE FROM clash_files WHERE clash=? AND path=?',(r['id'],p))
+  left=c.execute('SELECT path,incoming_hash FROM clash_files WHERE clash=?',(r['id'],)).fetchall()
+  c.execute('UPDATE clashes SET files=?,picks=?,sig=?,updated=? WHERE id=?',(len(left),json.dumps({p:x for p,x in _picks(r).items() if p not in changed}),   # sig: of what is left, so the whole save sent once more is kept whole
+            _sig(project_id,r['base_rev'],r['key'],r['session'],r['source'],r['ref'],((x['path'],x['incoming_hash']) for x in left)),time.time(),r['id']))
 
 # ---- seeing -------------------------------------------------------------------------------------------------------------------------------
 def _side_text(c,h,data=None):
@@ -396,7 +406,7 @@ def clash_pick_mine(key,id,path,keep,region=None,text=''):
 def clashes_mine(project_id: str='',auth: str=''):
  """Your key's kept clashes, newest first: saves with merge=true that were refused because someone else changed the same lines, kept for a
  person to settle side by side. state open (waiting), landed (with the revision it landed as), dropped (with who dropped it), replaced (you
- saved those files again yourself), withdrawn or expired. Also clashes: keep or off, whether this hub keeps them."""
+ saved all of its files again yourself; one you saved again alone has left it), withdrawn or expired. Also clashes: keep or off, whether this hub keeps them."""
  if not isinstance(project_id,str): raise ValueError('project_id is text')
  with connect() as c:
   _tidy(c)

@@ -391,7 +391,7 @@ class WorkerProviderWorkTests(_Base):
         from hubstore import opencode_config_test as oct
         self.assertEqual(oct.worker_models(), (F, M, G))   # the three it always knew are still read from start.mjs
         self.assertIn('worker_providers.py', {p.name for p in (ROOT / 'client' / 'aihubclient').glob('*.py')})
-        self.assertIn("CLIENT='aihub-1.89.0'", (ROOT / 'client' / 'aihub.py').read_text(encoding='utf-8'))
+        self.assertRegex((ROOT / 'client' / 'aihub.py').read_text(encoding='utf-8'), r"(?m)^CLIENT='aihub-1\.(89|9\d|\d{3,})\.\d+'")   # 1.89.0 or newer
 
 
 class WorkerProviderGatewayTests(unittest.TestCase):

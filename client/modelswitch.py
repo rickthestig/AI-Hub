@@ -298,7 +298,7 @@ def client_part(name):
 FORWARDED = {
     'switch_launch': ('start_desktop build_argv to_clipboard notify terminal_command spawn_window start_in_window start_agent launch '
         'spawn_detached via_cmd cmd_safe prompt_file_for pointer cmd_argv'),
-    'switch_back': ('pick_next transcript_tail last_prompt mark_context write_note backup continuation_prompt out_of_usage usage_line '
+    'switch_back': ('pick_next transcript_tail last_prompt mark_context write_note waiting_files backup continuation_prompt out_of_usage usage_line '
         'plan_back switch cmd_hook cmd_now cmd_run'),
     'switch_return': 'parse_reset cmd_back_wait back_session cmd_back',
     'switch_handoffs': ('remember known_folder remember_conversation handoff_conversation cmd_send send_overflow resolve_model cmd_overflow '

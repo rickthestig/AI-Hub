@@ -48,7 +48,7 @@ class FakeHub:
             raise got
         return got
 
-    def scan(self, root, unlimited=False):
+    def scan(self, root, unlimited=False, left=None):
         return dict(self.local)
 
     def project_rule(self, root, offline=False):

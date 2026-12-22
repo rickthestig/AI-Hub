@@ -15,6 +15,10 @@ from pathlib import Path
 
 from . import package, snapshot
 
+# Never part of a download: what a hub, its setup, an earlier update or this computer adds to the folder.
+OWN_FILES = ('.env', 'update.json', 'web-token', 'KEY.txt', 'deploy/host/config.json', 'deploy/host/aihub-host.cmd')
+OWN_FOLDERS = ('.git', '.aihub', '.venv', 'venv', 'backups', '__pycache__', 'node_modules')
+OWN_ENDINGS = ('.pyc', '.zip', '.updating', '.sqlite3', '.sqlite3-wal', '.sqlite3-shm')
 STATE = 'installed.json'
 BASE = 'base'
 
@@ -61,9 +65,33 @@ def add_originals(root, folder, wanted):
     return found
 
 
-def current(root):
-    """The record of the last install, or one seeded from MANIFEST.sha256."""
-    return load(root) or seed(root)
+def current(root, layout='package'):
+    """The record of the last install, or one seeded from MANIFEST.sha256. The hub's source carries no such list (one in it is from an old
+    package): its record is made by setup.py (begin), or from the release it came from (ArchiveSource.prepare)."""
+    return load(root) or (seed(root) if layout == 'package' else dict(kind='', ref='', commit='', version={}, files={}, seeded=True))
+
+
+def downloaded(root):
+    """The files of a folder just unpacked from GitHub's source ZIP: {path: sha256}, without what is this computer's own."""
+    root, found = Path(root), {}
+    for folder, folders, names in os.walk(root):
+        folders[:] = sorted(d for d in folders if d not in OWN_FOLDERS)
+        for name in sorted(names):
+            path = Path(folder) / name
+            key = path.relative_to(root).as_posix()
+            if key not in OWN_FILES and not key.endswith(OWN_ENDINGS) and not path.is_symlink():
+                found[key] = package.sha256_file(path)
+    return found
+
+
+def begin(root, version):
+    """Record a folder of the hub's source as it is now, at setup: what later updates compare with, so files nobody touched are not taken for
+    your changes. Nothing happens in a Git clone (Git knows) or where a record exists already."""
+    if (Path(root) / '.git').exists() or load(root):
+        return False
+    files = downloaded(root)
+    save(root, package.Staged(root, files, version, '', files), dict(kind='', ref='', name=''))
+    return True
 
 
 def original(root, state, name):

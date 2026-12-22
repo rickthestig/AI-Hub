@@ -17,9 +17,9 @@
 - **Across agents:** every agent saves to the same projects as versioned checkpoints with prompts and continuation notes, picks up where another stopped, and follows the same skills and memories. **Agents now** shows what each one is doing and which are waiting for you.
 - **Across computers:** each computer gets its own key from a short code you approve. Hand a project or a plain prompt to another computer, or let the hub pick one that has the agent and the usage for it.
 - **Across people:** switch the hub to more than one person and add people with roles. Per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
-- **Around the work:** an agent board, a Work Log that checks what each agent says it did and can replay a task, project templates that set a project up for a kind of work in one step, a two-way Git link, issue trackers, README refreshes with release notes on each version, a dependency tracker for each project, one ranked search across all of it, widgets (panels on your pages that you arrange, build yourself and show as charts), proposed changes (an agent proposes an edit and it lands only after someone says yes), a setup guide that walks you through the choices a new hub starts with, a Setup and routing screen that shows what AI your computers have and where each kind of work goes under rules you set, profiles that carry those settings to another hub, routines that do set jobs on a project, deploys into Docker stacks on your own computers, checks a saved revision must pass before a home computer deploys it, a clash screen where you settle the lines two agents changed at once, keys and passwords that stay on your own computers, projects kept in step with another hub, encryption for stored secrets and backups, and a new hub that can start from another hub's saved backup.
+- **Around the work:** an agent board, a Work Log that checks what each agent says it did and can replay a task, project templates that set a project up for a kind of work in one step, a two-way Git link, issue trackers, README refreshes with release notes on each version, a dependency tracker for each project, one ranked search across all of it, a check for hidden instructions in the texts agents share, widgets (panels on your pages that you arrange, build yourself and show as charts), proposed changes (an agent proposes an edit and it lands only after someone says yes), a setup guide that walks you through the choices a new hub starts with, a Setup and routing screen that shows what AI your computers have and where each kind of work goes under rules you set, profiles that carry those settings to another hub, routines that do set jobs on a project, deploys into Docker stacks on your own computers, checks a saved revision must pass before a home computer deploys it, a clash screen where you settle the lines two agents changed at once, keys and passwords that stay on your own computers, projects kept in step with another hub, encryption for stored secrets and backups, and a new hub that can start from another hub's saved backup.
 
-This repository is the hub's full source: Hub 1.227.0 and client aihub-1.89.0. The package built from it for other people to run has its own README (`release/template/README.md`).
+This repository is the hub's full source: Hub 1.234.0 and client aihub-1.90.0. The package built from it for other people to run has its own README (`release/template/README.md`).
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -33,12 +33,16 @@ This repository is the hub's full source: Hub 1.227.0 and client aihub-1.89.0. T
 2. `local`: Docker, reachable only from this computer (builds the local package with `release/build_package.py`).
 3. `domain`: Docker with its own HTTPS gateway and your domain ([`deploy/standalone/README.md`](deploy/standalone/README.md), `compose.standalone.yaml` with Caddy).
 
+`python update.py apply` updates any of the three ([`UPDATING.md`](UPDATING.md)); `setup.py` writes down which one it is. For a second computer, see [`docs/other-computers.md`](docs/other-computers.md).
+
 All three start with first-run setup: there is no default login. You create a passkey, or a password with an authenticator app, using a one-time setup code only someone on the machine can read.
 
-Then connect a computer. Download `aihub.py` from the portal (**Connect devices, Add a computer**) and run:
+Once you are in, write down the recovery key (**Settings, Security, Encryption**, Show the recovery key) and keep it somewhere other than the hub's computer. Without it, encrypted backups cannot be opened if that computer is lost.
+
+Then connect a computer. In the portal, open **Connect devices, Add a computer**, press **Download the client (ZIP)** and unzip all of it into a folder you keep. In that folder run:
 
 ```sh
-python aihub.py setup --url https://your-hub/ai
+python3 aihub.py setup      # Windows: py aihub.py setup
 ```
 
 It shows a short code and the computer's name; enter the code in the portal, check the name and approve. The computer receives its own key, bound to it. Setup needs HTTPS except for a hub on the same computer (`--allow-http` also allows one on your local network, with a warning). [`client/SETUP.md`](client/SETUP.md) covers the rest: the MCP bridge for your coding apps, the handoff receiver and the Agent Kit.
@@ -64,8 +68,9 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Projects with history** | Files, prompts and continuation notes saved as revisions. Compare, restore (a whole revision or one file), prune, archive, download a revision as ZIP, and search everything at once: one ranked list of projects, files, notes, memories, skills and handoffs, with older revisions of files on request. Large files go up in resumable parts. Browse files as a list or in a file explorer, with Markdown shown properly. |
 | **Work together** | Every version of every file with who saved it, saves on an older revision merged line by line, file, folder and section locks, and an agent scratchpad for intents, notes and questions. See [`docs/design-teamwork.md`](docs/design-teamwork.md). |
 | **More than one person** | People as maintainers, members or viewers, project members, and keys that reach only their own projects. A one-person hub keeps the settings only an organisation needs out of the way; a team hub separates yours from everyone's, with **Mine** and **Everyone** on Connect devices. Each person (or the one-person hub's own account) sees their keys, computers and apps apart in **Settings, General, Your account**, their look and views sync between devices, and they choose how dates, times and money are written. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md). |
-| **Computers and handoffs** | Device sign-in by code, handoffs of a project to another computer, quick tasks and scheduled routines, switching to the next agent when one hits its usage limit (`client/modelswitch.py`), and a handoff that carries the agent's own conversation to the next computer when you allow it. |
-| **Skills and memories** | A shared, versioned skill store with purpose tags that computers follow by tag or name, and memories per project or hub-wide. `brief_me` gives an agent the state, memories, skills and locks in one call. See [`docs/design-skills-and-state.md`](docs/design-skills-and-state.md). |
+| **Computers and handoffs** | Device sign-in by code, handoffs of a project to another computer, quick tasks and scheduled routines, switching to the next agent when one hits its usage limit (`client/modelswitch.py`), and a handoff that carries the agent's own conversation to the next computer when you allow it. Syncing keeps the files a computer ignores, settles one conflicting file at a time and names what it leaves out. |
+| **Skills and memories** | A shared, versioned skill store with purpose tags that computers follow by tag or name, and memories per project or hub-wide, each with its history: one that was saved over or deleted can be brought back ([`docs/memories.md`](docs/memories.md)). `brief_me` gives an agent the state, memories, skills and locks in one call. See [`docs/design-skills-and-state.md`](docs/design-skills-and-state.md). |
+| **Texts to look at** | The hub looks through skills, memories, handoffs, plugins and project notes for signs of a planted instruction: characters nobody sees, text hidden in a comment, an encoded message, a command that fetches something from the web and runs it, or one that sends keys or settings away. A marked text shows **look at this** where you read it, a list under Settings, Security, Agent security, Texts to look at shows what is hidden, and an agent that reads one through the hub is told to treat it as data and tell you first. **It's fine** is remembered for that exact text. A mark is a sign, not proof, and no mark does not mean a text is safe. The hold is off as installed; an owner can switch it on to hold a marked skill from an agent until someone approves it. See [`docs/planted-instructions.md`](docs/planted-instructions.md). |
 | **Agent board** | A backlog where a leader you pick breaks a product into tasks for workers and a supervisor, with the tools its work uses kept per project (turn **Use tools** off and the work goes without them), folders outside a task's own allowed or declined one by one (the hub waits for your answer whichever agent does the work; only Claude Code with client aihub-1.38.0 gets the folder permissions, Codex and OpenCode keep each computer's own), finished work on its own Completed tab, repeating jobs in one group, and OpenCode work in Docker projects that merges into the project by itself once reviewed (deploying still asks), several tasks at once on one computer, tasks that touch the same files sent to one agent together as a task group, Pause and Resume for tasks waiting in To do, and every column folding by item, settings you can change while work is out, reviews that read the code and check the UI, your skills for workers, and an internet allow list for Docker workers. When an agent fails or runs out of usage, another takes the work, and a task can go to review when you choose. Each open card says which step its work is in, who took it and when it last checked in, you are warned when nobody takes sent work or an agent goes quiet, and finished work reaches Review within seconds. A task can list the acceptance criteria that say what done means and run as a preview before you approve it, and a project's policy can decide what may be handed out, merged or deployed by itself. See [`docs/agent-board.md`](docs/agent-board.md). |
 | **Work Log** | Every board task's whole history in one place: each attempt, the saves it made, what its agent claimed checked against the evidence the hub holds itself, review, fixes, approvals, deployment and recovery, with its outcome kept apart from where it is deployed. Search and export board work, save filters, see a daily list and how each model, agent or computer is doing, check a project's health before work goes out, replay a task from its original revision, retry one from a revision it saved, compare two or three agents on it in isolated previews that expire, and ask plain questions about your work. Its tools also cover scheduled tests and repairs proved before approval, the project graph, the cost ledger, a fair queue, decisions for agents, contracts between projects, release sets, incidents, drift, recovery targets, fixtures, reproduce, take over, setup packages, routing shadow, support bundles, a merge queue, a plugin lab, offline drafts, a model pool, jobs between hubs and a live demonstration. See [`docs/work-log.md`](docs/work-log.md). |
 | **Widgets** | Home (the portal's front page, with your work queue, decisions waiting for you and recent projects), Status and a person's own page start with a section of panels. **Customize** reorders them, makes them small or wide, takes built-in ones off (Right now's four tiles one by one) and builds your own from live data, links or a note, shown as a number, list, table or chart and narrowed to the rows where a column has a value, always showing only what the viewer may read. See [`docs/widgets.md`](docs/widgets.md). |
@@ -89,6 +94,7 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Git link** | A project linked both ways to a GitHub or GitLab branch: saves become commits, commits come back, pull requests for chosen keys, checks on a branch first and SSH-signed commits. See [`docs/git-link.md`](docs/git-link.md). |
 | **README refresh and release notes** | When a version rises, an agent brings the README up to date, writes the version's commit message and its release notes, and the push to Git waits for it. See [`docs/readme-refresh.md`](docs/readme-refresh.md). |
 | **Automation recipes** | A routine can do a set job on one project: a status, a summary of the changes, a README or release notes proposal (as a diff that waits for a yes in Approvals), a failed-check summary or a look for duplicate board tasks, on a schedule, after a save once the project is quiet, or when checks fail. A recipe can also carry a flow of board tasks that run side by side or one after another, with conditions on changed files, approvals, deploy steps, and recovery steps that start only when a step fails. See [`docs/recipes.md`](docs/recipes.md). |
+| **When this happens, do that** | Rules for a project: when a deploy, a check or a routine fails, board work needs you or finishes, some files change or nothing was saved for a while, add an item to the board, run a routine or send an alert. Off until a person makes one, with a pause and a daily most, and never on what a rule made. See [`docs/event-rules.md`](docs/event-rules.md). |
 | **Issue trackers** | Work started from a Jira or Linear issue, with the result posted back. See [`docs/trackers.md`](docs/trackers.md). |
 | **Webhooks and chat** | Signed event webhooks, and approvals, quick tasks and a daily digest from Slack or Teams. See [`docs/chat-and-webhooks.md`](docs/chat-and-webhooks.md). |
 | **Admin API and metrics** | Scoped admin API keys for scripts and a metrics endpoint for Prometheus or OpenTelemetry. See [`docs/admin-api.md`](docs/admin-api.md). |
@@ -178,6 +184,69 @@ python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-
 The full notes for each version are in [`docs/releases/`](docs/releases/); the shipped README keeps the longer list.
 
 <details open>
+<summary><b>1.234.0</b>: hidden instructions in the texts agents share are marked, and a marked skill can wait for your yes, client unchanged (aihub-1.90.0)</summary>
+
+<br>
+
+The hub now looks through the texts agents share (skills, memories, handoffs, plugins and project notes) for signs of a planted instruction: characters nobody sees, text hidden in a comment, an encoded message, a command that fetches something from the web and runs it, or one that sends keys or settings away. It marks a text where you read it and lists every one in Settings, Security, Agent security, Texts to look at with what is hidden made visible, and an agent that reads one through the hub is told to treat it as data and tell you first. By default nothing is refused or changed. An owner can switch on a hold so that a new skill or version sent by an agent or a computer waits for approval when it is marked or too large to look through, while the version in use stays. When you answer a mark with **It's fine**, the hub remembers it for that exact text. A look takes a quarter of a second at most, and a text too large to look through is named in the list without a mark. See [`docs/releases/1.234.0.md`](docs/releases/1.234.0.md).
+
+</details>
+
+<details>
+<summary><b>1.233.0</b>: rules that act when something happens, client unchanged (aihub-1.90.0)</summary>
+
+<br>
+
+A project can now have rules that act when something happens: when a deploy, a check before going live or a routine fails, when board work needs you or finishes, when files you name change, or when nothing was saved for a while, the hub can add an item to the board, run one of your routines or send an alert. Each rule reads as one sentence, **Try it** shows the exact item or alert without starting anything, and the last 10 runs are listed with how they went. A rule runs once for each thing that happens, with a pause between runs and a daily limit, never on work a rule itself made, and turns itself off after three failures in a row and tells you. On a hub for more than one person, maintainers make rules for their projects on their own page and owners can keep rules that start work to themselves; agents can read rules but never make them. A new hub starts with no rules, so nothing changes until you make one. See [`docs/releases/1.233.0.md`](docs/releases/1.233.0.md).
+
+</details>
+
+<details>
+<summary><b>1.232.0</b>: setting up and updating every kind of install, and a second computer, with client aihub-1.90.0</summary>
+
+<br>
+
+Setup and updates now work the same on every kind of install. **Add a computer** gives you the whole client as a ZIP, pointed at your hub with no key in it and with the line to type on Windows, macOS and Linux, so a new computer can be set up from the download. `python update.py apply` now also updates a hub with its own domain, one set up from the source and one without Docker, keeping your data and settings, checking that the new version starts and putting the old one back if it does not; a hub set up before this release says once how it runs, with `python update.py configure --kind domain` or `--kind host`. A hub without Docker can keep its settings in `~/.ai-hub/config.json`, so replacing its folder no longer loses them, and on Linux and macOS its data folder, database and backups are readable only by your user. A new guide shows an easy private HTTPS route to another computer; if agents there are refused because they use another name for your hub, you can add that name, and `aihub.py doctor` now says when that is why (run `aihub.py update` on a computer set up earlier to get it, as the client version number stays the same). Setup also reminds you to write down the recovery key. See [`docs/releases/1.232.0.md`](docs/releases/1.232.0.md).
+
+</details>
+
+<details>
+<summary><b>1.231.0</b>: the portal keeps your place and says when something could not load, with the whole history and long lists, client unchanged (aihub-1.90.0)</summary>
+
+<br>
+
+The portal keeps your place: **Back** and **Forward** move between the pages, projects and tasks you visited, scrolled to where you left them, instead of leaving the hub, and tabs add no steps. **History** now reaches the first revision with **Show older revisions** and **Open revision**, quick tasks, handoffs, device tasks and a file's history say when they stop with **Show more**, and Projects has a name filter and a sort menu. A panel that could not load says so, keeps what it shows and offers **Retry**; a session that ends shows one "You are signed out" line with a **Sign in** button instead of a sign-in window that keeps returning. The Board leaves unchanged cards, your place and a press under way alone as it refreshes, a slow save no longer pulls you back to the page you left, and a role change asks who and where before it takes effect. See [`docs/releases/1.231.0.md`](docs/releases/1.231.0.md).
+
+</details>
+
+<details>
+<summary><b>1.230.0</b>: syncing keeps ignored files, settles one conflict at a time and says when a save failed, with client aihub-1.90.0</summary>
+
+<br>
+
+Syncing on your computers no longer loses work quietly. A file you ignore on a computer is never overwritten or deleted, and adding one to `.aihubignore` stops sharing it without deleting the copies on the hub and your other computers. One conflicting file no longer holds up the rest: everything else is merged and saved, also when an agent finishes, and the file that needs you is settled with `sync --resolved`, `sync --mine` or `sync --theirs`, or on the clash screen. A hub put back from a backup is noticed before anything is touched, with `push --after-restore` and `pull --after-restore` to carry on, and renames now reach your other computers. Push and status name the files that are never synced, and why, so you know what stays on your computer. `aihub.py repair` rebuilds a damaged folder record without touching your files. A save that fails at the end of an agent's turn shows as **Not saved** on **Agents now** until a later save works, and is tried again by itself; finished jobs and answers survive an outage and are never run twice; Deploy again repeats its commands; and a long deploy no longer blocks quick tasks or handoffs. See [`docs/releases/1.230.0.md`](docs/releases/1.230.0.md).
+
+</details>
+
+<details>
+<summary><b>1.229.0</b>: memories keep their history, deleted ones can be brought back, and a save in the portal no longer overwrites someone else's change, client unchanged (aihub-1.89.0)</summary>
+
+<br>
+
+A memory that is saved over or deleted can be brought back: open a memory's **History** to see what it said before, who wrote it, who replaced it and when, and what changed, then **Restore** a version, and the text it replaces is kept too. **Recently deleted**, beside Memories, lists what was deleted in the last 30 days, by you or anyone else, with Restore. Saving a memory that changed after you opened it no longer overwrites the other text: nothing you typed is lost, and you pick **Save mine anyway** or **Use theirs**. Project memories also show who saved them last. See [`docs/releases/1.229.0.md`](docs/releases/1.229.0.md).
+
+</details>
+
+<details>
+<summary><b>1.228.0</b>: one failure no longer stops the rest, and failing background jobs show on Status, client unchanged (aihub-1.89.0)</summary>
+
+<br>
+
+A bad answer from an agent, a failing background job, a half-written backup or a full disk no longer holds up the rest of the hub. A task the board cannot use goes to **Needs you** with a plain reason while the other tasks keep moving; a leader's work is asked again after a restart; and tasks waiting for a cancelled or deleted task no longer wait for ever. A background job that keeps failing shows on **Status** and sends an alert, which clears when it works again; a full disk now says so instead of "Database busy"; a killed backup no longer leaves its half-written file behind; and a kept clash keeps each file its agent did not save again. See [`docs/releases/1.228.0.md`](docs/releases/1.228.0.md).
+
+</details>
+
+<details>
 <summary><b>1.227.0</b>: What's new whenever you want it, settings in Jump to, and fixes from a look at the portal, client unchanged (aihub-1.89.0)</summary>
 
 <br>
@@ -634,10 +703,10 @@ A project can be linked to a branch on GitHub or GitLab, both ways: each save be
 - **Can't sign in after setup?** The sign-in cookie is marked Secure, so use HTTPS or a browser that treats `http://localhost` as secure. A lost passkey and password: `python -m hubweb.recover --reset-factors` on the hub's machine (in Docker: `docker compose exec hub python -m hubweb.recover --reset-factors`) removes every sign-in method and opens setup again.
 - **A computer won't connect:** setup needs HTTPS unless the hub is on the same computer (`--allow-http` for one on your local network), and a code lasts 10 minutes and works once. Never approve a code someone sent you.
 - **Handoffs don't open:** read `receiver.log` beside the device config, restart the receiver after a client update, and see [`client/DESKTOP_HANDOFF.md`](client/DESKTOP_HANDOFF.md).
-- **A save is refused:** a conflict or someone else's lock. Pull the newer work (`aihub.py sync` merges what doesn't overlap), or save with `merge=true`; the answer lists each conflicting file.
+- **A save is refused:** a conflict or someone else's lock. Pull the newer work (`aihub.py sync` merges what doesn't overlap, saves the rest and leaves only the file that needs you, to settle with `sync --mine`, `sync --theirs` or `sync --resolved`), or save with `merge=true`; the answer lists each conflicting file.
 - **Updates:** `python aihub.py update` updates a client and keeps your own changes; the server follows [`UPDATING.md`](UPDATING.md) and rolls back by itself if the new version doesn't start healthy.
 - **Security problems:** report them privately as [`SECURITY.md`](SECURITY.md) describes, never in a public issue.
-- **More help:** the **Status** page shows what needs attention (backups, disk, computers, client versions, agent limits), and the docs listed under [What it does](#what-it-does) cover each area in depth.
+- **More help:** the **Status** page shows what needs attention (backups, disk, background jobs, computers, client versions, agent limits), and the docs listed under [What it does](#what-it-does) cover each area in depth.
 
 ## License
 

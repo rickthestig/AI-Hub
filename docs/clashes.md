@@ -14,6 +14,9 @@ changes: the save is still refused, and the agent's answer says so.
   cleanly go in as they were; only the clashing parts need a choice.
 - The same save sent twice is kept once. A save from the portal is never kept.
 - An approved proposed change (hub 1.93.0) that no longer applies cleanly becomes a clash too, instead of waiting as a failed approval.
+- A computer's project folder (`aihub.py push`, or the hook at the end of an agent's turn; clients after aihub-1.89.0): a file changed on both
+  sides waits in the folder while the rest is saved, and is kept here as a clash too. When it is settled here, the folder's next `sync` takes the
+  result; when it is settled there (`sync --mine`, `--theirs` or `--resolved`), the clash is withdrawn.
 - Limits: 10 MiB of files per clash, 200 clashes waiting on a hub and 50 per key. Past a limit the save is refused as before, and the answer
   says it was not kept.
 
@@ -29,7 +32,9 @@ Open it from Settings, Approvals (kind Clash, Open the clash screen), Settings, 
 | Clash | both changed the same lines: pick for each part |
 | Pick a side | one side is binary, deleted or too large: keep one of them whole |
 
-For each clashing part: keep the project's side, the incoming side, both (either order), or write your own text. The lines before either
+For each clashing part: keep the project's side, the incoming side, both (either order), or write your own text. Text you typed and
+did not keep yet stays when you pick something for another part, and Land it waits until you press Keep my text or Throw it away (hub 1.231.0).
+The lines before either
 change are behind a fold. A file's two buttons at the top pick one side for every part. Picks are saved as you go; if the project changes that
 file again before you land, its picks are dropped and the page asks again.
 
@@ -42,7 +47,9 @@ A clash whose key was revoked cannot land.
 - `clashes_mine(project_id)`: its key's kept clashes and what became of each: open, landed (with the revision), dropped, replaced, withdrawn
   or expired.
 - `clash_withdraw(id)`: takes back one that still waits.
-- Saving the same files again from the same key and session drops the kept clash (state replaced), so the redone change is never landed over.
+- A file saved again from the same key and session leaves the kept clash, so the redone change is never landed over; the other files stay, and
+  the clash is dropped (state replaced) when none is left. Before hub 1.228.0 the whole clash was dropped as soon as one of its files was
+  saved again, a shared notes file included.
 
 ## Settings
 

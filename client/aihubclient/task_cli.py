@@ -73,8 +73,12 @@ def main(hub, argv):
     take = sub.add_parser('takeover', help='carry on by hand a board task you took over from the portal (opens its agent in the task folder)')
     take.add_argument('--id', required=True, help='the task; its run folder is ~/.config/ai-hub/tasks/ID')
     take.add_argument('--agent', default='', help='the agent to open (default: the one the task asked for, else Claude)')
+    job = sub.add_parser('job', help='(the receiver runs this) one long job from jobs/ beside the config: receiver_jobs.py')
+    job.add_argument('--id', required=True)
     args = p.parse_args(argv)
-    if args.verb == 'send':
+    if args.verb == 'job':
+        hub.client_part('receiver_jobs').run(hub, args.id)
+    elif args.verb == 'send':
         prompt = sys.stdin.read() if args.prompt == '-' else args.prompt
         made = hub.api('prompt_handoff_create', prompt=prompt, to=args.to, agent=args.agent)
         print(f"Sent {made['id']} to {made['to_label']}.")

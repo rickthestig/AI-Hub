@@ -40,7 +40,8 @@ OPEN='''<p>First, create the sign-in that protects this hub. Nothing else opens 
 <div id="more-pw"><hr><p>A password and an authenticator app</p>
 <label for="more-pw1">Password (12 or more characters)</label><input id="more-pw1" type="password" autocomplete="new-password" maxlength="256">
 <label for="more-pw2">Password again</label><input id="more-pw2" type="password" autocomplete="new-password" maxlength="256"><button id="more-pw-go" class="alt" type="button">Add a password</button></div>
-<hr><button id="more-done" type="button">Finish and sign in</button></section>
+<hr><p id="more-recovery"><b>Next, write down the recovery key.</b> Without it, encrypted backups and off-disk copies cannot be opened if this server is lost, and nobody can make it again for you. Once you are signed in it is in <a href="../#settings/security/main">Settings, Security, Encryption</a>: press Show the recovery key and keep it somewhere other than this server.</p>
+<button id="more-done" type="button">Finish and sign in</button></section>
 <div id="msg" role="status" aria-live="polite"></div>'''
 CLOSED='<p>Sign in with your passkey, or your password and authenticator code.</p><p><a href="portal">Sign in</a></p>'
 JS='''(()=>{

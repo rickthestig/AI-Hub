@@ -9,6 +9,11 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+KINDS = {   # what `configure --kind` and setup.py write: how this folder runs the hub
+    'package': dict(kind='docker', compose=['docker', 'compose'], health_service='hub'),
+    'domain': dict(kind='docker', compose=['docker', 'compose', '-f', 'compose.standalone.yaml'], health_service='ai-hub'),
+    'host': dict(kind='host'),
+}
 DEFAULTS = Path(__file__).with_name('config.default.json')
 LOOPBACK = ('localhost', '127.0.0.1', '::1')
 
@@ -31,10 +36,23 @@ def load(root, path=None):
     return cfg
 
 
+def for_kind(root, name):
+    """The settings for an install of that kind in `root`. layout: "source" for the hub's source (a clone or GitHub's source ZIP, which can build
+    the package), whose updates are the source again, and "package" for a downloaded package."""
+    source = (Path(root) / 'release' / 'build_package.py').is_file()
+    return dict(KINDS[name], layout='source' if source else 'package')
+
+
 def validate(cfg):
     """Refuse settings that could point the updater somewhere unexpected."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', str(cfg['repo'])):
         raise ValueError('repo must look like owner/name')
+    if cfg['kind'] not in ('docker', 'host'):
+        raise ValueError('kind must be docker or host')
+    if cfg['layout'] not in ('package', 'source'):
+        raise ValueError('layout must be package or source')
+    if not isinstance(cfg['host_config'], str):
+        raise ValueError('host_config must be the path of a settings file')
     if cfg['source'] not in ('auto', 'release', 'branch'):
         raise ValueError('source must be auto, release or branch')
     for key in ('branch', 'package_dir'):

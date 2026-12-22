@@ -94,9 +94,12 @@ def hook(hub,client,payload):
  if not summary: summary='Agent finished; inspect project files for changes.'
  next_steps=''
  context=root/'AI_CONTEXT.md'
- if context.exists() and not context.is_symlink(): next_steps=context.read_text(encoding='utf-8')[:100000]
+ with contextlib.suppress(OSError):   # aihub-1.90.0: one unreadable note does not stop the save
+  if context.exists() and not context.is_symlink(): next_steps=context.read_text(encoding='utf-8',errors='replace')[:100000]
  # push_merging (client aihub-1.25.0): when someone else saved during the turn, their work is merged into this folder and the turn still saves.
- hub.push_merging(root,summary[:200000],prompt[:200000],next_steps,payload.get('model') or hub.agent_of(payload,client),str(payload.get('turn-id') or payload.get('event_id') or ''))
+ # aihub-1.90.0: a save that fails is said on Agents now, kept in .aihub/save-problem.json and tried again by the receiver (save_problems.py).
+ agent=hub.agent_of(payload,client)
+ hub.client_part('save_problems').save_turn(hub,root,client,agent,session,(summary[:200000],prompt[:200000],next_steps,payload.get('model') or agent,str(payload.get('turn-id') or payload.get('event_id') or '')))
 def bridge_task_id(hub,env=None,cwd=None):
  """The board or quick task this bridge serves, or ''. The client sets AIHUB_TASK_ID on every task run (aihub-1.53.1); an agent that hands
  MCP servers only some of its environment (Codex) still starts them in the task's folder, <config>/tasks/<id>."""
@@ -156,9 +159,11 @@ def mcp_bridge(hub):
     raw=r.read()
     if raw: relay_answer(hub,raw,(r.headers.get('Content-Type','') if getattr(r,'headers',None) else '').lower())
   except Exception as e:
-   print('AI Workspace MCP: '+str(e),file=sys.stderr)
+   why=str(e)
+   if isinstance(e,urllib.error.HTTPError) and e.code==421: why=hub.client_part('cli').mcp_refused(cfg['url'],421)   # the hub refuses the address this computer uses: say so and what to do
+   print('AI Workspace MCP: '+why,file=sys.stderr)
    if isinstance(message,dict) and 'id' in message:
-    print(json.dumps({'jsonrpc':'2.0','id':message['id'],'error':{'code':-32603,'message':str(e)}}),flush=True)
+    print(json.dumps({'jsonrpc':'2.0','id':message['id'],'error':{'code':-32603,'message':why}}),flush=True)
 def own_codex_notify(hub,notify):
  """aihub-1.57.0: whether Codex's notify is this client's own hook from an earlier install (another aihub.py path or Python), which an
  install may replace; anything else is someone else's command and is left alone."""

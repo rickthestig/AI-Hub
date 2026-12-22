@@ -56,8 +56,10 @@ function statusTools(may){
     }
   });
 }
-async function statusPage(){
-  view('status');
+// 1.231.0: loading and showing are two things: after Back up now the page loads again only while it is on screen.
+async function statusPage(){view('status');await statusLoad()}
+async function statusAgain(){if(currentView==='status')await statusLoad()}
+async function statusLoad(){
   const who=typeof portalWho==='function'?await portalWho():null;
   const may=op=>typeof portalMay!=='function'||portalMay(op,who);
   statusTools(may);
@@ -79,9 +81,9 @@ async function statusPage(){
   }
   const [s,tasks,devices,handoffs]=await Promise.all([
     api('hub_status'),
-    api('tasks_list',{limit:100}),
+    api('tasks_list',{limit:listWant('status-tasks',100,200)}),
     api('devices_list'),
-    api('handoffs_list',{limit:30}),
+    api('handoffs_list',{limit:listWant('status-handoffs',30,200)}),
     projects.length?null:api('list_projects').then(p=>{projects=p})
   ]);
   $('status-grid').replaceChildren(
@@ -115,18 +117,14 @@ async function statusPage(){
     const line=el('div',undefined,'backup-line');
     if(may('backup_now')){
       const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored';
-      now.onclick=run(async()=>{await api('backup_now');await statusPage()});
+      now.onclick=run(async()=>{await api('backup_now');notice('Backup made.');await statusAgain()});
       line.append(now);
     }
     line.append(el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
   }
   warn.hidden=!(bk||(s.warnings&&s.warnings.length));
-  renderTasks(tasks,devices);
-  const hb=$('status-handoffs');   // in the Recent handoffs pop-up since 1.74.0
-  hb.replaceChildren();
-  for(const h of handoffs)hb.append(handoffRow(h,true));
-  if(!handoffs.length)hb.append(emptyState('ill-inbox','No handoffs yet.','',true));
-  fold(hb,{keep:8,noun:'handoffs'});
+  statusTasksDraw(tasks,devices);
+  statusHandoffsDraw(handoffs);
   await usageDone;statusUsageTiles(seq);
 }
 // 1.74.0: a figure that opens its breakdown (popupTile in static/js/settings-page.js); a plain figure on a page without pop-ups.
@@ -166,6 +164,20 @@ function fullLogButton(id,pre){
     }catch(e){notice(e.message,true);b.disabled=false}
   };
   return b;
+}
+// The two lists in their pop-ups, which say when they stop and go on when asked (hub 1.231.0).
+function statusTasksDraw(tasks,devices){
+  const key='status-tasks';
+  renderTasks(tasks.slice(0,listN(key,100)),devices);
+  listEnd($('task-list'),{key,start:100,cap:200,got:tasks.length,noun:'device tasks',foldKey:'task-list',load:async()=>statusTasksDraw(await api('tasks_list',{limit:listWant(key,100,200)}),devices)});
+}
+function statusHandoffsDraw(handoffs){
+  const key='status-handoffs',hb=$('status-handoffs');   // in the Recent handoffs pop-up since 1.74.0
+  hb.replaceChildren();
+  for(const h of handoffs.slice(0,listN(key,30)))hb.append(handoffRow(h,true));
+  if(!handoffs.length)hb.append(emptyState('ill-inbox','No handoffs yet.','',true));
+  fold(hb,{keep:8,noun:'handoffs'});
+  listEnd(hb,{key,start:30,cap:200,got:handoffs.length,noun:'handoffs',foldKey:'status-handoffs',load:async()=>statusHandoffsDraw(await api('handoffs_list',{limit:listWant(key,30,200)}))});
 }
 function renderTasks(tasks,devices){
   const labels=Object.fromEntries(devices.map(d=>[d.id,d.label]));
@@ -218,7 +230,7 @@ $('gc-run').onclick=busyHandler($('gc-run'),async()=>{
   gcPreview=null;
   $('gc-run').hidden=true;
   $('gc-result').textContent=`Removed ${r.orphans} file(s), freed ${fmtBytes(r.bytes)}.`;
-  await statusPage();
+  await statusAgain();
 });
 $('status-tab').onclick=run(statusPage);
 $('status-refresh').onclick=busyHandler($('status-refresh'),statusPage);

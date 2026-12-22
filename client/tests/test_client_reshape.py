@@ -15,7 +15,7 @@ from aihubclient import task_agents, task_claims, task_cli, task_lease, task_rep
 AIHUB_VERBS = {'setup', 'enroll', 'computers', 'update', 'init', 'mcp', 'install', 'list', 'pull', 'retry', 'status', 'whoami', 'unlink',
                'rotate-key', 'agent', 'receive', 'link', 'checks', 'headless', 'docker-host', 'doctor', 'preview', 'push', 'sync', 'notice',
                'task', 'skills', 'backups', 'usage', 'lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'hook',
-               'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse'}   # aihub-1.66.0; plan-login aihub-1.70.0; worker-timings aihub-1.71.0; deploys aihub-1.78.0; rehearse aihub-1.83.0
+               'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'repair'}   # aihub-1.66.0; plan-login aihub-1.70.0; worker-timings aihub-1.71.0; deploys aihub-1.78.0; rehearse aihub-1.83.0
 MODELSWITCH_VERBS = {'detect', 'choose', 'install', 'hook', 'now', 'back', 'back-wait', 'sent', 'send', 'pickup', 'overflow', 'handoff-model',
                      'inbox', 'run', 'launch', 'statusline', 'guard', 'status', 'usage', 'carry'}
 
@@ -63,10 +63,12 @@ class UpdateWithoutTheCommandLine(unittest.TestCase):
     def test_a_bare_update_runs_when_the_command_line_module_cannot_load(self):
         ran = []
         def missing(name): raise ModuleNotFoundError('no aihubclient here', name='aihubclient.cli')
-        with patch.object(aihub, 'client_part', missing), patch.object(aihub, 'update', lambda *a, **k: ran.append(a)), \
+        with patch.object(aihub, 'client_part', missing), patch.object(aihub, 'update', lambda *a, **k: ran.append(a)), patch.object(aihub, 'has_key', lambda: True), \
              patch.object(aihub, 'log', lambda *a: None), patch.object(sys, 'argv', ['aihub.py', 'update']):
             aihub.main()
         self.assertEqual(ran, [()])
+        with patch.object(aihub, 'client_part', missing), patch.object(aihub, 'has_key', lambda: False), patch.object(sys, 'argv', ['aihub.py', 'update']):
+            with self.assertRaises(ModuleNotFoundError): aihub.main()   # no key: nothing to fetch with
         with patch.object(aihub, 'client_part', missing), patch.object(sys, 'argv', ['aihub.py', 'whoami']):
             with self.assertRaises(ModuleNotFoundError):
                 aihub.main()

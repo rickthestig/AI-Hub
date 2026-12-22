@@ -110,5 +110,5 @@ def review_answer(kind,rid,name,replaced,**extra):
  """What the agent that proposed the change is told."""
  what='This skill version' if kind=='skill' else 'This change to a hub-wide memory'
  return dict(name=name,waiting=True,review=f'{kind}:{rid}',replaced=replaced,**extra,
-  message=f'{what} waits for a yes before it reaches other projects and computers (the hub owner decides in Settings, Approvals). '
+  message=(extra['caution']+' ' if extra.get('caution') else '')+f'{what} waits for a yes before it reaches other projects and computers (the hub owner decides in Settings, Approvals). '
           +('It replaced your earlier change that was waiting. ' if replaced else '')+'Proposing it again replaces it.')

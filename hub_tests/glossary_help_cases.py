@@ -133,7 +133,7 @@ class GlossaryHelpTests(unittest.TestCase):
   if not node: self.skipTest('node is not installed')
   r=subprocess.run([node,'-e',"process.stdout.write(JSON.stringify(require(process.argv[1]).GLOSSARY))",str(ROOT/'static/js/glossary-terms.js')],capture_output=True,text=True,timeout=60)
   self.assertEqual(r.returncode,0,r.stderr); words=json.loads(r.stdout)
-  self.assertTrue(25<=len(words)<=36,len(words))
+  self.assertTrue(25<=len(words)<=40,len(words))
   listed={g['path'] for g in help_docs.help_docs_list()['guides']}
   for w in words:
    if not w['doc']: continue

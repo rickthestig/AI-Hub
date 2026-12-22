@@ -31,6 +31,7 @@ from hubstore.admins import admin_name
 from hubstore.file_versions import _marks, _marks_set
 from hubstore.holders import _key_label, _person_of
 from hubstore.holds import project_held, person_held
+from hubstore.memory import _memory_row, _memory_write
 from hubstore.offsite import _copy_key, _offsite_settings, _sha
 from hubstore.offsite_crypt import SUFFIX, decrypt_file
 from hubstore.offsite_targets import COPY_RE, OUTBOX, _folder, bucket, label
@@ -381,7 +382,7 @@ def _rs_restore_live(src,p0,live,copy,files,memories,keep_new,only_by,confirm,by
    metadata=dict(summary=summary,prompt='',next_steps='',model='',device='',event_id='',restored_from_copy=copy['name'],copy_revision=p0['revision'],restored_by=by)
    rev=live['revision']+1; warnings_out=_commit(c,pid,rev,metadata,plan['new'],'web'); out['revision']=rev
   ts=time.time()
-  for name in plan['mem_add']+plan['mem_replace']: c.execute('INSERT OR REPLACE INTO memories VALUES(?,?,?,?)',(pid,name,plan['mem0'][name],ts))
+  for name in plan['mem_add']+plan['mem_replace']: _memory_write(c,pid,name,plan['mem0'][name],False,'web',_memory_row(c,pid,name,False),ts)   # 1.229.0: what it replaces stays as an earlier version
  parts=[x for x in (f"{n} file{'s' if n!=1 else ''}" if n else '',f"{m} memor{'ies' if m!=1 else 'y'}" if m else '') if x]
  _alert('Project restored from a backup',f"{by} restored {' and '.join(parts)} of the project {live['name']} from {copy['where'].lower()} made {_rs_when(copy['made'])}.")
  return dict(out,**answer_details(warnings_out))
@@ -404,6 +405,9 @@ def _rs_restore_gone(src,p0,copy,memories,confirm,by):
   _rs_insert(c,'checkpoints',plan['history'],'OR REPLACE')
   _rs_insert(c,'pruned',_rs_rows(src,'SELECT * FROM pruned WHERE project=?',(pid,)),'OR REPLACE')
   _rs_insert(c,'memories',plan['memories'],'OR REPLACE')
+  if memories:   # 1.229.0: with their earlier versions and who wrote them (hubstore/memory_versions.py), when the copy's hub kept them
+   _rs_insert(c,'memory_versions',[{k:v for k,v in r.items() if k!='n'} for r in _rs_rows(src,'SELECT * FROM memory_versions WHERE scope=? ORDER BY n',(pid,))])
+   _rs_insert(c,'memory_writers',_rs_rows(src,'SELECT * FROM memory_writers WHERE scope=?',(pid,)),'OR REPLACE')
   c.execute('DELETE FROM file_versions WHERE project=?',(pid,))
   _rs_insert(c,'file_versions',_rs_rows(src,'SELECT * FROM file_versions WHERE project=?',(pid,)))
   marks=_marks(c); marks.pop(pid,None); _marks_set(c,marks)   # the background backfill fills in any revision the copy had no versions for

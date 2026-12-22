@@ -2,6 +2,7 @@
 import shutil, time
 from hubstore.backups import _backup_state, _meta_set
 from hubstore.db import connect
+from hubstore.faults import alert_cleared_words, disk_full_lately, loop_alert_id, loop_problems, loop_unsure, loop_words
 from hubstore.lookups import _restricted
 from hubstore.atrest import atrest_alerts
 from hubstore.offsite import offsite_alerts
@@ -10,10 +11,13 @@ from hubstore.settings import BACKUP_HOURS, DATA, LOW_DISK, SILENT_MINUTES, STAR
 
 def alerts():
  """What needs attention now, each {id, level, text, since}: low disk space, a failed or overdue backup, failed device tasks, a home device that
- stopped polling, deploys waiting for approval. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
+ stopped polling, deploys waiting for approval, a background job that keeps failing. Shown in the portal, sent to the optional webhook, and offered to the receivers on the user's computers (alerts_pending)."""
  now=time.time(); out=[]; add=lambda id,level,text: out.append(dict(id=id,level=level,text=text))
  free=shutil.disk_usage(DATA).free
  if free<LOW_DISK: add('disk-low','error',f'Low disk space: {free>>20} MiB free')
+ if disk_full_lately(now): add('disk-full','error','The hub could not save something because its disk is full: free some space')   # 1.228.0
+ for p in loop_problems():   # 1.228.0: a background job that keeps failing (hubstore/faults.py)
+  if p['alert']: add(loop_alert_id(p['name']),'error',loop_words(p))
  with connect() as c:
   b=_backup_state(c)
   if b['enabled']:
@@ -59,8 +63,9 @@ def alerts_tick():
   c.execute('BEGIN IMMEDIATE')
   known={r[0][6:] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'alert:%'")}
   for id in current.keys()-known: _meta_set(c,'alert:'+id,time.time())
+  known={id for id in known if id in current or not loop_unsure(id)}   # 1.228.0: a failing job is not "working again" just because the hub restarted
   for id in known-current.keys(): c.execute('DELETE FROM meta WHERE key=?',('alert:'+id,))
- return [current[id]['text'] for id in sorted(current.keys()-known)]+['Resolved: '+id for id in sorted(known-current.keys())]
+ return [current[id]['text'] for id in sorted(current.keys()-known)]+[alert_cleared_words(id) for id in sorted(known-current.keys())]
 def alerts_pending(device_id):
  """Device: the hub's current alerts, for this computer's receiver to show as a desktop notification. A restricted key gets none."""
  with connect() as c:

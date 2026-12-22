@@ -380,10 +380,10 @@ class SyncDeltaSkillsTests(unittest.TestCase):
                     projects.sync(aihub.HERE, proj)
             self.assertEqual((proj / 'd.bin').read_bytes(), local_b)
 
-            # 2) Blocking dir pre-checked before writing any files
+            # 2) A folder in the way of a file is checked before writing: that file waits, the others arrive
             proj2 = tmp / 'p2'
             (proj2 / '.aihub').mkdir(parents=True)
-            (proj2 / 'b_dir').mkdir()
+            (proj2 / 'b_dir').mkdir(); (proj2 / 'b_dir' / 'mine.txt').write_text('mine', encoding='utf-8')
             aihub.save(proj2 / '.aihub' / 'state.json', {'project': 'p2', 'revision': 1, 'manifest': {}})
             ha, hb2 = hashlib.sha256(b'AAA').hexdigest(), hashlib.sha256(b'BBB').hexdigest()
             blobs2 = {ha: b'AAA', hb2: b'BBB'}
@@ -391,7 +391,7 @@ class SyncDeltaSkillsTests(unittest.TestCase):
                  mock.patch.object(aihub, 'fetch_file', side_effect=lambda p, n, h, r, d, c, part=None, basis=None: d.write_bytes(blobs2[h])):
                 with self.assertRaisesRegex(RuntimeError, 'Local directory blocks file: b_dir'):
                     projects.sync(aihub.HERE, proj2)
-            self.assertFalse((proj2 / 'a.txt').exists())
+            self.assertEqual(((proj2 / 'a.txt').read_bytes(), (proj2 / 'b_dir' / 'mine.txt').read_text(encoding='utf-8')), (b'AAA', 'mine'))
 
             # 3) File deleted mid-sync raises clean RuntimeError
             proj3 = tmp / 'p3'

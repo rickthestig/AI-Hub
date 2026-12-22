@@ -19,6 +19,12 @@ Nothing here is on by default except the label and the weekly restore test of th
 A backup is a SQLite file (`hub-YYYYmmdd-HHMMSS.sqlite3`), also on a PostgreSQL hub. Once encryption at rest is on and the recovery key is
 written down it is encrypted with the recovery key (`.sqlite3.aihb`, see [encryption.md](encryption.md)).
 
+A backup, and a copy to a folder, is written under a `.partial-` name and gets its own name only when it is whole. When the hub is killed in
+the middle, that file stays behind, as large as the database. Since hub 1.228.0 the hub removes such leftovers when it starts and before each
+backup or copy, never one that is being written. In the hub's own folders they go at once. In a folder for off-disk copies, which may be a
+network share where file locks stop the copy itself, they go at the next copy there, once they are over an hour old and untouched for an hour;
+so do those an older hub left.
+
 ## The label
 
 Each backup carries a label inside it (meta row `backup_label`, JSON, format 1): `kind` "full", the hub version that made it, when, the
@@ -108,6 +114,12 @@ carries it. The label says "carried" or "enter again".
   `python -m hubstore.start_from stage FILE` there and restart (hub 1.106.0, [start-from-backup.md](start-from-backup.md)). It reads this
   label, runs the full restore test, opens stored and carried secrets with the recovery key, and never replaces a hub already in use.
 - The whole hub in place: open the copy with `deploy/restore_backup.py` and put it in place of `hub.sqlite3` with the hub stopped.
+
+**After a restore, look at the computers' folders.** They may hold saves made after the backup, which the restored hub no longer has. Each such
+folder notices this and stops before it changes anything (client versions after aihub-1.89.0; an older client would delete or revert that work on
+its next pull or sync, so update the client, or stop its receiver, before you start the restored hub). On the computer with the newest work run
+`aihub.py push --after-restore --summary "..."`, which sends that folder as a new save; on the others `aihub.py pull --after-restore`, which takes
+the hub's version and first copies what differs to `.aihub/kept`. Details: client/SETUP.md, "When the hub was put back from a backup".
 
 ## Untried
 

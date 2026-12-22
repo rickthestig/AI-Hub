@@ -133,6 +133,18 @@ class BlobRangeTests(unittest.TestCase):
   for h,whole in ((one,data),(split,split_data)):
    for start in (0,1,999,1000,1001,2500,4999,5000):
     self.assertEqual(b''.join(store.iter_blob(h,chunk=700,start=start)),whole[start:],(h==split,start))
+ @unittest.skipIf(store.PG,'SQLite only')
+ def test_a_download_read_by_several_threads_leaves_no_thread_with_an_old_copy_of_the_hub(self):
+  """1.230.0: the web server asks for each chunk from whichever worker thread is free; the first of them then served an old revision as the latest."""
+  import concurrent.futures as cf
+  a,b=cf.ThreadPoolExecutor(1),cf.ThreadPoolExecutor(1); self.addCleanup(a.shutdown); self.addCleanup(b.shutdown)
+  p=store.create_project('threads '+tag())['id']; data=os.urandom(3000); store.put_blob(sha(data),data)
+  g=store.iter_blob(sha(data),chunk=1000); got=a.submit(next,g).result(); kept=None
+  try:
+   while block:=b.submit(next,g,b'').result(): got+=block
+  except sqlite3.Error as e: kept=e   # what the web server holds on to while it reports the error
+  store.checkpoint(p,0,'one',files={'f':base64.b64encode(b'1').decode()})
+  self.assertEqual(a.submit(store.get_project,p).result()['revision'],1); self.assertIsNone(kept); self.assertEqual(got,data)
  def test_blob_get_answers_a_range_with_the_rest_of_the_file(self):
   one=os.urandom(4000); store.put_blob(sha(one),one)
   for h in (sha(one),self.parts(os.urandom(4000),1500)):

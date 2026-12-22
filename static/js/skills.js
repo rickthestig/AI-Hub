@@ -27,16 +27,31 @@ function renderSkillTags(){
   row.replaceChildren(el('span','Purpose','muted'),chip('','All',skillList.length,'Show every skill'),...skillTagList.map(t=>chip(t.id,t.label,t.skills,`Show the ${t.skills} skills for ${t.label}`)));
   row.hidden=!skillTagList.length;
 }
-function renderSkills(animate){
+/* Long libraries are drawn 60 cards at a time (hub 1.231.0), with Show 60 more under them, as Memories does. Another filter, purpose or sort starts
+   at the first 60 again. The count beside the filter, and the family chips of the Animated look, still speak of every skill. */
+const SKILL_PAGE=60;
+let skillLimit=SKILL_PAGE,skillView='',skillFilterTimer=0;
+function skillMore(list,total){
+  let row=$('skill-more');
+  if(total<=skillLimit){row?.remove();return}
+  if(!row){row=el('div',undefined,'memory-more');row.id='skill-more';list.after(row)}
+  const next=Math.min(SKILL_PAGE,total-skillLimit),b=el('button',`Show ${next} more`);b.type='button';
+  b.onclick=()=>{const from=skillLimit;skillLimit+=SKILL_PAGE;renderSkills(false,true);const c=list.children[from];if(c&&c.focus)c.focus()};
+  row.replaceChildren(el('span',`Showing ${skillLimit} of ${total}`,'muted small-note'),b);
+}
+function renderSkills(animate,more){
   const q=skillQuery(),list=$('skill-list');list.replaceChildren();
   const shown=skillList.filter(s=>(!q.text||(s.name+' '+s.description).toLowerCase().includes(q.text))&&q.tags.every(t=>(s.tags||[]).includes(t)));
   const sort=$('skill-sort').value;
   shown.sort(sort==='newest'?(a,b)=>(b.updated||0)-(a.updated||0):sort==='uses'?(a,b)=>(b.uses||0)-(a.uses||0)||(b.last_used||0)-(a.last_used||0)||a.name.localeCompare(b.name):(a,b)=>a.name.localeCompare(b.name));
   $('skill-count').textContent=shown.length===skillList.length?skillList.length+' skills':shown.length+' of '+skillList.length;
-  const cards=shown.map(s=>skillCard(s));
+  const view=JSON.stringify([q,sort]);if(view!==skillView){skillView=view;skillLimit=SKILL_PAGE}
+  const cards=shown.slice(0,skillLimit).map(s=>skillCard(s));
   list.append(...cards);
   if(animate)reveal(cards);
   if(!shown.length)list.append(skillList.length?emptyState('ill-search','No skills match that filter.','Try a shorter word or clear the filter.'):emptyState('ill-skills','No skills yet.','Import some above from a git repository, a folder or a pasted SKILL.md.'));
+  skillMore(list,shown.length);
+  if(more)return;   // the similar ones below are for the same words
   // 1.169.0: similar skills (search by meaning) under the list, leaving out the ones the filter already shows (static/js/search-all.js)
   let box=$('skill-similar');
   if(!box){box=el('div',undefined,'similar-results');box.id='skill-similar';box.setAttribute('aria-live','polite');list.after(box)}
@@ -51,16 +66,20 @@ function skillCard(s,similarity){
   const card=el('button',undefined,'card');card.type='button';
   const top=el('div',undefined,'card-top');top.append(icon('skill','card-ico'),el('span','v'+s.version,'badge'));
   if(similarity)top.append(el('span',searchSimilarWords(similarity),'badge info'));
+  if(s.planted&&typeof plantedMark==='function')top.append(plantedMark(s.planted));   // 1.234.0: signs of planted instructions (static/js/planted.js)
   const meta=el('small',undefined,'card-foot');meta.append(s.author+' · ',timeEl(s.updated),' · '+skillKb(s.bytes));
   if(s.uses)meta.append(` · opened ${s.uses} time${s.uses===1?'':'s'}`);
   if(s.installed)meta.append(` · synced to ${s.installed}`);
   card.append(top,el('h2',s.name),el('p',s.description.length>220?s.description.slice(0,220)+'…':s.description));
   if(s.tags&&s.tags.length)card.append(el('small',s.tags.map(tagLabel).join(' · '),'card-tags muted'));
   card.append(meta);
-  card.onclick=run(()=>showSkill(s.name));
+  card.onclick=run(()=>showSkill(s.name),true);
   return card;
 }
-async function skills(){view('skills');if(!skillList.length)$('skill-list').replaceChildren(...skelCards(4));[skillList,skillTagList]=await Promise.all([api('skill_catalog'),api('skill_tags_list')]);renderSkillTags();renderSkills(true);await renderSkillSubs()}
+// 1.231.0: loading and showing are two things: after an import or a delete the list loads again without pulling you back to this page.
+async function skills(){view('skills');await skillsLoad()}
+async function skillsAgain(){if(currentView==='skills'||skillList.length)await skillsLoad()}
+async function skillsLoad(){if(!skillList.length)$('skill-list').replaceChildren(...skelCards(4));[skillList,skillTagList]=await Promise.all([api('skill_catalog'),api('skill_tags_list')]);renderSkillTags();renderSkills(true);await renderSkillSubs()}
 {
   const s=document.createElement('select');s.id='skill-sort';s.setAttribute('aria-label','Sort skills');
   for(const [v,t] of [['name','A to Z'],['newest','Newest first'],['uses','Most used']]){const o=el('option',t);o.value=v;s.append(o)}
@@ -144,6 +163,7 @@ async function showSkill(name){
   openSkill=await api('skill_get',{name});
   $('skill-title').textContent=openSkill.name+' · v'+openSkill.version;
   $('skill-meta').textContent=`${openSkill.author} · ${date(openSkill.created)}${openSkill.changelog?' · '+openSkill.changelog:''}${openSkill.tags&&openSkill.tags.length?' · Purpose: '+openSkill.tags.map(tagLabel).join(', '):''}`;
+  if(typeof plantedNote==='function')plantedBefore($('skill-md'),plantedNote(openSkill.planted,'This skill'));
   $('skill-md').textContent=openSkill.skill_md;
   const files=$('skill-files-list');files.replaceChildren();
   for(const f of openSkill.files){
@@ -157,9 +177,9 @@ async function showSkill(name){
   openDialog($('skill-dialog'));
 }
 $('skills-tab').onclick=run(skills);
-$('skill-filter').oninput=()=>renderSkills(false);
+$('skill-filter').oninput=()=>{clearTimeout(skillFilterTimer);skillFilterTimer=setTimeout(()=>renderSkills(false),120)};
 $('close-skill').onclick=()=>shut($('skill-dialog'));
-$('delete-skill').onclick=run(async()=>{const s=openSkill;if(!s||!await askYesNo({title:'Delete skill '+s.name+' and all its versions?',text:'Agents on every site lose it.',yes:'Delete skill',danger:true}))return;await api('skill_delete',{name:s.name});shut($('skill-dialog'));notice('Deleted '+s.name+'.');await skills()});
+$('delete-skill').onclick=run(async()=>{const s=openSkill;if(!s||!await askYesNo({title:'Delete skill '+s.name+' and all its versions?',text:'Agents on every site lose it.',yes:'Delete skill',danger:true}))return;await api('skill_delete',{name:s.name});shut($('skill-dialog'));notice('Deleted '+s.name+'.');await skillsAgain()});
 let gitScan=null;
 function gitArgs(extra={}){return{url:$('git-url').value.trim(),ref:$('git-ref').value.trim(),subpath:$('git-path').value.trim(),...extra}}
 function renderGit(res,scan){
@@ -175,12 +195,12 @@ function renderGit(res,scan){
   if(res.skipped.length)box.append(el('p','Skipped (not text or too large): '+res.skipped.slice(0,10).join(', ')+(res.skipped.length>10?' …':''),'muted'));
   if(scan&&res.skills.some(s=>s.status==='ready')){
     const b=el('button','Import selected','primary');b.type='button';
-    b.onclick=run(async()=>{const names=[...box.querySelectorAll('.git-pick:checked')].map(x=>x.value);if(!names.length)throw Error('Select at least one skill.');b.disabled=true;try{const done=await api('skill_import_git',gitArgs({names}));renderGit(done,false);await skills();notice('Imported '+done.skills.filter(s=>['added','updated'].includes(s.status)).length+' skill(s).')}finally{b.disabled=false}});
+    b.onclick=run(async()=>{const names=[...box.querySelectorAll('.git-pick:checked')].map(x=>x.value);if(!names.length)throw Error('Select at least one skill.');b.disabled=true;try{const done=await api('skill_import_git',gitArgs({names}));renderGit(done,false);await skillsAgain();notice('Imported '+done.skills.filter(s=>['added','updated'].includes(s.status)).length+' skill(s).')}finally{b.disabled=false}});
     box.append(b);
   }
 }
 $('git-form').onsubmit=run(async()=>{const b=$('git-form').querySelector('button');b.disabled=true;notice('Scanning repository…');try{gitScan=await api('skill_import_git',gitArgs({dry_run:true}));renderGit(gitScan,true);notice('Found '+gitScan.skills.length+' skill folder(s).')}finally{b.disabled=false}});
-async function addFiles(entries,label){const files={};let skippedFiles=[];for(const[path,f]of entries){if(f.size>512*1024){skippedFiles.push(path);continue}const t=await f.text();if(t.includes('\0')||t.includes('�')){skippedFiles.push(path);continue}files[path]=t}if(!files['SKILL.md'])throw Error('No SKILL.md at the top of that selection.');const r=await api('skill_add',{files,changelog:'Added from the web UI ('+label+')'});await skills();notice(`${r.unchanged?'Unchanged':'Saved'} ${r.name} v${r.version}.`+(skippedFiles.length?' Skipped: '+skippedFiles.join(', '):''))}
+async function addFiles(entries,label){const files={};let skippedFiles=[];for(const[path,f]of entries){if(f.size>512*1024){skippedFiles.push(path);continue}const t=await f.text();if(t.includes('\0')||t.includes('�')){skippedFiles.push(path);continue}files[path]=t}if(!files['SKILL.md'])throw Error('No SKILL.md at the top of that selection.');const r=await api('skill_add',{files,changelog:'Added from the web UI ('+label+')'});await skillsAgain();notice(`${r.unchanged?'Unchanged':'Saved'} ${r.name} v${r.version}.`+(skippedFiles.length?' Skipped: '+skippedFiles.join(', '):''))}
 $('skill-folder').onchange=run(async()=>{try{const picked=[...$('skill-folder').files];const entries=picked.map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]);await addFiles(entries,'folder')}finally{$('skill-folder').value=''}});
 $('skill-files').onchange=run(async()=>{try{await addFiles([...$('skill-files').files].map(f=>[f.name,f]),'files')}finally{$('skill-files').value=''}});
 $('paste-form').onsubmit=run(async()=>{const t=$('paste-skill').value;if(!t.trim())throw Error('Paste a SKILL.md first.');await addFiles([['SKILL.md',new Blob([t])]],'pasted');$('paste-form').reset()});

@@ -41,7 +41,7 @@ def _sha(data):
 
 def settings(hub):
     try:
-        conf = hub.agent_config().get('skills')
+        conf = getattr(hub, 'agent_settings', hub.agent_config)().get('skills')
     except Exception:
         conf = None
     return conf if isinstance(conf, dict) else {}

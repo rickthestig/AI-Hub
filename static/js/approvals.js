@@ -110,6 +110,7 @@ async function approvalsShowChanges(item){
   if(d.kind==='skill')sum.append(pill(d.unchanged+' unchanged'));
   if(d.kind==='change'&&d.conflicts&&d.conflicts.length)sum.append(pill(d.conflicts.length+' conflict'+(d.conflicts.length===1?'':'s'),'danger'));   // 1.93.0: it no longer applies to the latest revision
   sum.append(el('span',` Asked by ${d.asked_by}.`+(d.kind==='change'&&d.title?` “${d.title}”`+(d.body?` ${d.body.slice(0,300)}`:''):'')+(d.kind==='change'&&d.conflicts&&d.conflicts.length?' It no longer applies to the latest revision: '+d.conflicts.slice(0,5).map(x=>x.path+' ('+x.reason+')').join('; ')+'. A yes would be refused; decline it and ask for a new one.':'')+(d.changelog?` “${d.changelog}”`:'')+(d.kind!=='change'&&d.stale?(d.kind==='skill'?` Version ${d.latest} was published after this was proposed (it was made from version ${d.based_on}): this compares it with version ${d.latest}, which a yes replaces.`:' The memory changed after this was proposed: this compares it with the memory as it is now.'):''),'restore-note'));
+  if(d.planted&&d.planted.length&&typeof plantedNote==='function')sum.append(plantedNote(d.planted,'What a yes brings'));   // 1.234.0 (static/js/planted.js); a yes also says that these are fine
   const box=$('diff-paths');box.replaceChildren();
   const words={added:'added',removed:'removed',changed:'changed'};
   for(const f of d.files){

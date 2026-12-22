@@ -32,7 +32,7 @@ function ofbQuietText(text){return OFB_QUIET.some(r=>r.test(String(text||'')))}
 function ofbClock(t){try{return new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch(e){return ''}}
 function ofbWords(){
   const last=ofb.lastOk?' Last reached the hub '+ofbClock(ofb.lastOk)+'.':'';
-  if(ofb.stale)return 'Back online. This page may be out of date: what you typed is still here.';
+  if(ofb.stale)return (ofb.kind==='signedin'?'Signed in again':'Back online')+'. This page may be out of date: what you typed is still here.';
   return (ofb.kind==='offline'?'You are offline.':'Cannot reach the hub. Trying again…')+last;
 }
 function ofbSay(text){
@@ -102,7 +102,7 @@ async function ofbTry(by){
 }
 /* Is something being typed, or a pop-up open? Then nothing is redrawn under the person. */
 function ofbBusyTyping(){
-  if(ofb.typed)return true;
+  if(ofb.typed||(typeof reauthTyped==='function'&&reauthTyped()))return true;   // 1.231.0: also what was typed before, in a box you have left since
   if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return true;
   const at=document.activeElement;
   return !!at&&(!!at.isContentEditable||(/^(TEXTAREA|INPUT)$/.test(at.tagName||'')&&!/^(checkbox|radio|button|submit)$/.test(at.type||'')&&!!at.value));
@@ -121,6 +121,13 @@ function ofbRefreshView(){
   try{Promise.resolve(how()).catch(()=>{})}catch(e){}
   if(typeof portalWho==='function'&&typeof portalWhoData!=='undefined'&&!portalWhoData)portalWho(true);
   return true;
+}
+/* Signed in again (static/js/reauth.js, hub 1.231.0): the page stood still meanwhile, so it is brought up to date once, or offers to when
+   something is being typed. */
+function ofbSignedIn(){
+  if(ofb.down)return;   // that recovery does the same
+  if(ofbBusyTyping()){ofb.stale=true;ofb.kind='signedin';ofbPaint();return}
+  ofbRefreshView();
 }
 /* Lost answers kept by pending-outcomes.js: ask what became of each, with its own read. Nothing is sent again. */
 function ofbCheckLost(){
@@ -150,7 +157,7 @@ function ofbStart(){
     const wrapped=async function(op,args,signal){
       let r;
       try{r=await f(op,args,signal)}
-      catch(e){const kind=ofbLost(e);if(kind)ofbDown(kind);else if(e&&e.name!=='AbortError'&&e.name!=='TimeoutError')ofbUp();throw e}
+      catch(e){const kind=ofbLost(e);if(kind)ofbDown(kind);else if(e&&e.name!=='AbortError'&&e.name!=='TimeoutError'&&!e.held)ofbUp();throw e}   // held: signed out, so it was never sent
       ofbUp();
       return r;
     };
@@ -158,6 +165,7 @@ function ofbStart(){
     window.api=wrapped;
   }
   if(Array.isArray(noticeListeners))noticeListeners.push(ofbHeard);
+  if(typeof reauth==='object'&&reauth){reauth.probe=()=>portalWho(true);reauth.back=ofbSignedIn}
   const said=el('p',undefined,'sr-only');said.id='offline-said';said.setAttribute('role','status');said.setAttribute('aria-live','polite');
   (document.getElementById('main')||document.body).append(said);
   ofbBox();

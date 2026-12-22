@@ -271,7 +271,7 @@ function hvScopeDraw(multi){
       b.onclick=async()=>{
         if(hvScope()===k)return;
         hvScopeSet(k);hvScopeDraw(true);
-        try{if(typeof connections==='function')await connections()}catch(e){if(typeof notice==='function')notice(e.message,true)}
+        try{if(typeof connectionsAgain==='function')await connectionsAgain()}catch(e){if(typeof notice==='function')notice(e.message,true)}
       };
       box.append(b);
     }
@@ -339,7 +339,7 @@ function hvStart(){
     w.addEventListener('aihub-prefs',e=>{
       const changed=e&&e.detail&&e.detail.changed||[];
       if(changed.includes(HV_OPEN_KEY))hvApply();
-      if(changed.includes(HV_SCOPE_KEY)&&hvMode==='multi'&&typeof currentView!=='undefined'&&currentView==='connections'&&typeof connections==='function')Promise.resolve(connections()).catch(()=>{});
+      if(changed.includes(HV_SCOPE_KEY)&&hvMode==='multi'&&typeof currentView!=='undefined'&&currentView==='connections'&&typeof connectionsAgain==='function')Promise.resolve(connectionsAgain()).catch(()=>{});
     });
   }
   hvStart();

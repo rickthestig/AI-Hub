@@ -74,7 +74,7 @@ def _files_note(folder, workspace=None):
     for base, dirs, files in os.walk(folder):
         if Path(base) == folder and workspace in dirs:
             dirs.remove(workspace)
-        made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log'))
+        made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log', 'answer.txt', '.aihub-end.json'))
     made.sort()
     made = [m for m in made if m != '.claude/settings.local.json']   # written by this client (task_tools), not by the agent
     if not made:

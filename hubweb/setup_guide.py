@@ -155,13 +155,16 @@ def _updates_step(mode):
   'The updater on the hub\'s computer fetches new versions from GitHub and installs them with a backup it can roll back to.',
   now=now,choices=choices,notes=notes,links=[('Settings, Updates',PORTAL+'#settings/updates')])
 
+RECOVERY='#settings/security/main'   # Encryption, Show the recovery key (static/js/encryption.js)
 def _safety_step():
  o=store.offsite_get(); n=store.notify_settings()
- return _step('safety','Backups and alerts',
+ return _step('safety','Backups, the recovery key and alerts',
   'The hub keeps daily backups on its own disk. Copies somewhere else (another disk, a NAS or a cloud bucket) survive the disk failing. '
+  'Write down the recovery key and keep it somewhere other than this computer: without it, encrypted backups, off-disk copies and the hub\'s '
+  'encrypted secrets cannot be opened when this computer is lost. Nobody can make it again for you. '
   'Alerts tell you on your phone, computer or a chat channel when an agent waits for you, a deploy fails or something security-related happens.',
-  now=[('Copies off this disk','On' if o.get('enabled') else 'Off'),('Alerts','On' if n.get('enabled') else 'Off')],
-  links=[('Backups and off-disk copies',PORTAL+'#settings/data'),('Alerts and notifications','alerts.html')])
+  now=[('Copies off this disk','On' if o.get('enabled') else 'Off'),('Recovery key','Written down' if o.get('key_saved') else 'Not written down yet'),('Alerts','On' if n.get('enabled') else 'Off')],
+  links=[('Write down the recovery key',PORTAL+RECOVERY),('Backups and off-disk copies',PORTAL+'#settings/data'),('Alerts and notifications','alerts.html')])
 
 def _git_step():
  d=store.GL_DEFAULTS

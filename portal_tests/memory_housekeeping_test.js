@@ -34,7 +34,7 @@ const env={ids,shown:[],calls:[],offers:[],answers:{},shut:[],opened:[],projects
   countNoun:(n,one,many)=>n+' '+(n===1?one:(many||one+'s')),
   memoryArgs:m=>({project_id:m.hub_wide?'':m.project_id,name:m.name,hub_wide:!!m.hub_wide}),
   undoText:name=>`Deleted "${name}".`,undoOffer:(text,got,after)=>{env.offers.push({text,got,after})},
-  memories:async()=>{env.reloads=(env.reloads||0)+1},renderMemories:()=>{env.renders=(env.renders||0)+1},
+  memoriesAgain:async()=>{env.reloads=(env.reloads||0)+1},renderMemories:()=>{env.renders=(env.renders||0)+1},
   showMemory:m=>{env.opened.push(m.name)},shut:d=>{env.shutCount=(env.shutCount||0)+1},
   popupMake:(key,title)=>{env.popup=env.popup||{body:node('div')};return env.popup},popupOpen:()=>{env.popupOpened=true},popupClose:()=>{env.popupClosed=true},
   localStorage:{v:{},getItem(k){return k in this.v?this.v[k]:null},setItem(k,x){this.v[k]=String(x)}},

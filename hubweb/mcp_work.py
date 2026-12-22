@@ -1,5 +1,6 @@
 """MCP tools added in hub 1.21.0: patch_files (change part of a file), upload_part (a large file in pieces), deploy_status and deploy_log (did a
-save go live, and the whole log), memory_find (memories ranked by words) and brief_me (the context for a task in one call).
+save go live, and the whole log), memory_find (memories ranked by words) and brief_me (the context for a task in one call); hub 1.229.0 adds
+memory_history (what a memory said before).
 hubweb/mcp_tools.register adds them; the access rules are the same as for the older tools (store.authorize with the calling key)."""
 import anyio
 from mcp.server.fastmcp import Context
@@ -33,4 +34,4 @@ async def deploy_status(project_id: str,revision: int | None=None,wait_seconds: 
 deploy_status.__doc__=store.deploy_status.__doc__+'\n wait_seconds (0 to 45) keeps asking while it is waiting or deploying; call again to keep waiting (a deploy can take several minutes).'
 def register(mcp):
  for fn in (patch_files,upload_part,deploy_status): mcp.tool()(fn)
- for fn in (store.deploy_log,store.memory_find,store.brief_me): mcp.tool()(_guarded(fn))
+ for fn in (store.deploy_log,store.memory_find,store.brief_me,store.memory_history): mcp.tool()(_guarded(fn))

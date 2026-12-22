@@ -22,7 +22,7 @@ demo.prepare_at_start()
 from hubstore import start_from   # 1.106.0: a new hub whose owner chose a saved backup in setup takes it as its database here, before it is opened
 start_from.apply_at_start()
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, plugin_data_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, extra_hosts, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, plugin_data_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
 from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
@@ -38,14 +38,14 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.227.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.234.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
 # Largest request body accepted: a full checkpoint (base64 inflates 50 MiB by a third) plus metadata. Keep nginx client_max_body_size at or above this.
 MAX_BODY=int(os.environ.get('AI_MAX_BODY_BYTES',72*1024*1024))
 BODIES=budget_from_env(os.environ)   # how many bytes of large bodies are held in memory at once (hubweb/bodies.py; the container has 512 MiB)
-mcp=FastMCP(store.DEFAULT_NAME,instructions=mcp_tools.INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urllib.parse.urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','ai-hub:8790'],allowed_origins=[ORIGIN]))
+mcp=FastMCP(store.DEFAULT_NAME,instructions=mcp_tools.INSTRUCTIONS,stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[urllib.parse.urlsplit(ORIGIN).netloc,'localhost:*','127.0.0.1:*','ai-hub:8790']+extra_hosts.allowed(),allowed_origins=[ORIGIN]))
 mcp_tools.register(mcp)
 
 def hub_status(include_storage: bool=True):
@@ -61,11 +61,15 @@ OPS['demo_info']=demo.demo_info   # 1.125.0: whether this is the demo hub and wh
 COMPUTER_ONLY=frozenset({'agent_key_issue','key_rotate_own','device_enroll','agent_keys_mine','signing_key_set','opencode_worker_config','opencode_key_fetch','worker_stack_files','plan_signin_fetch','plan_signin_return','plan_signin_login_report','setup_found_report'})   # 1.115.0: refused to an agent's own key (rpc below); 1.128.0: registering signing keys (hubstore/provenance.py)
 COMPUTER_ONLY|=frozenset({'conversation_key_set','handoff_conversation_keys','handoff_conversation_put','handoff_conversation_get'})   # conversation carrying: only the computer's own key holds the sealing keys (docs/conversation-carry.md)
 SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
+# 1.228.0: always a 503 when the database is at fault, since a client older than this hub gives up on any code it does not try again: it stops the
+# agent it runs, and drops its work, when a renewal of its claim is refused; and it loses a finished deploy's result (tasks_report), a worker's
+# staged or saved change (propose_change, patch_files) or a renewed plan sign-in (plan_signin_return). Not checkpoint: a push keeps its files.
+KEEPS_WORK=frozenset({'prompt_handoff_report','prompt_handoff_reply','tasks_report','propose_change','patch_files','plan_signin_return'})
 def _rpc_args(op,args,device):
  """The arguments a call really runs with: the hub, not the caller, names the acting device and the writer."""
  if op in DEVICE or op in PERSON or op in ('blob_parts','project_activity_summary'): args=dict(args,device_id=device)   # PERSON: a person's own page (team sign-in, hubweb/sso_ops.py); blob_parts/project_activity_summary: scoped to caller's key
  if op=='task_create': args=dict(args,created_by=device or 'web')
- if op in ('create_project','checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break','search_files','search_context','tasks_list','handoffs_list','git_propose','git_link_status','propose_change','proposals_mine','proposal_withdraw','clashes_mine','clash_withdraw','impact_map','impact_check','impact_use_set','impact_use_remove','impact_flag_set','impact_flag_board','file_edit_access','graph_view','graph_trace','graph_compare','contracts_check','decision_add','decision_withdraw','decisions_list','decision_packet'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author, or scoped reader) is the authenticated key, whatever the caller sent
+ if op in ('create_project','checkpoint','patch_files','restore_revision','lock_files','unlock_files','locks_list','scratchpad_post','scratchpad_read','check_interference','project_members','project_member_set','lock_break','search_files','search_context','tasks_list','handoffs_list','git_propose','git_link_status','propose_change','proposals_mine','proposal_withdraw','clashes_mine','clash_withdraw','impact_map','impact_check','impact_use_set','impact_use_remove','impact_flag_set','impact_flag_board','file_edit_access','graph_view','graph_trace','graph_compare','contracts_check','decision_add','decision_withdraw','decisions_list','decision_packet','memory_history'): args=dict(args,auth=device or 'web')  # the writer (or lock holder, or scratchpad author, or scoped reader) is the authenticated key, whatever the caller sent
  if op=='project_rename': args=dict(args,auth=device or 'web')   # 1.218.0: who renames a project is the authenticated key, as for project_member_set
  if op in ('memory_save','memory_delete'): args=dict(args,author=device or 'web')   # 1.52.0: a delete too, for the memory review rule
  if op in ('project_state_configure','project_notes_merge','start_page_write'): args=dict(args,by=device or 'web')
@@ -161,7 +165,9 @@ async def rpc(request):
  except sqlite3.IntegrityError as e:   # 1.55.0: a trigger (hubstore/data_rules.py) kept what a legal hold covers; any other is a real fault
   if 'legal hold' not in str(e): raise
   return JSONResponse({'error':str(e)+'. Settings, Data shows the hold; ending it is an owner\'s call'},status_code=400)
- except sqlite3.OperationalError: return JSONResponse({'error':'Database busy; retry shortly'},status_code=503,headers={'Retry-After':'2'})
+ except sqlite3.OperationalError as e:   # 1.228.0: busy, a full disk (507) and a real fault (500) are told apart (hubstore/faults.py)
+  status,why,headers=store.db_answer(e,'the call '+str(op)[:60])
+  return JSONResponse({'error':why},status_code=503 if op in KEEPS_WORK else status,headers=headers)
 
 async def plugin(request): return FileResponse('client/opencode-plugin.js')
 # Unversioned portal pages and scripts revalidate (no-cache + ETag -> 304) so a deploy shows at once; versioned (?v=<hash>) static assets
@@ -177,7 +183,7 @@ STYLE_BUNDLE_FILES=('style.css','palettes.css','settings-menu.css')
 CORE_WAVE2_3_FILES=('js/locks.js','js/scratchpad.js','js/people.js','js/state.js','js/start-page.js','js/task-inbox.js','js/routines.js','js/offsite.js','js/sso.js','js/admins.js','js/groups.js','js/scim.js')
 UI_CSS_BUNDLE_FILES=('ui/ui.css','ui/extras.css')
 UI_JS_BUNDLE_FILES=tuple('ui/'+n+'.js' for n in ('core','spark-cards','file-map','change-bars','computer-strip','storage-chart','glance','checks','newest-skills','handoff-target','save-facts','memory-scopes','prune-preview','bursts','command-palette','project-order','skill-groups','client-versions','start'))
-_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-memories.js')
+_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-event-rules.js','js/me-memories.js')
 _DEFER_SCRIPT_RE=re.compile(r'<script src="static/([^"]+)" defer></script>')
 _ASSET_LOCK=threading.Lock()
 _ASSET_STATE=None
@@ -355,12 +361,13 @@ class Revalidated(StaticFiles):
    response.headers.setdefault('x-frame-options','DENY')
   return response
 class ClientFiles(Revalidated):
- """/client/: the portal's download links (Download aihub.py, SETUP.md). The files that name the default hub address name this hub's own instead
+ """/client/: the portal's download links (the client ZIP, SETUP.md) and each client file. The files that name the default hub address name this hub's own instead
  (device_bundle.pointed_here, hub 1.85.0), as a device ZIP and `aihub.py update` do."""
  async def get_response(self,path,scope):
   import device_bundle, mimetypes
-  if path not in device_bundle.POINTED or scope.get('method') not in ('GET','HEAD'): return await super().get_response(path,scope)
-  try: data=await run_in_threadpool(lambda: device_bundle.pointed_here((Path(self.directory)/path).read_bytes()))
+  whole=path==device_bundle.CLIENT_ZIP   # the whole client with no key in it, made on each request: aihub.py alone cannot run setup
+  if not (whole or path in device_bundle.POINTED) or scope.get('method') not in ('GET','HEAD'): return await super().get_response(path,scope)
+  try: data=await run_in_threadpool(device_bundle.client_zip if whole else lambda: device_bundle.pointed_here((Path(self.directory)/path).read_bytes()))
   except OSError: return await super().get_response(path,scope)
   etag='"'+hashlib.sha256(data).hexdigest()[:32]+'"'
   hdrs={'Cache-Control':REVALIDATE['Cache-Control'],'ETag':etag,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
@@ -409,7 +416,7 @@ async def lifespan(app):
  finally: stop.set()
 inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
-_NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/')
+_NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/','/client/aihub-client.zip')
 class _SelectiveGZip:
  """Apply GZipMiddleware(minimum_size=500) to text/JS/CSS/HTML/JSON routes while leaving binary blobs, ZIPs, offsite copies, icons, SSE (/mcp), and Range responses untouched."""
  def __init__(self,app):

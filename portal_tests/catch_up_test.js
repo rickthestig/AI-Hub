@@ -31,14 +31,14 @@ const box=()=>nodes['home-catchup'];
   // What runs next.
   for(const want of ['What runs next (48 hours): 1, 1 on the same computer at once','Same computer at the same time as lint','The clocks in UTC move forward','Length unknown','Reading this sends nothing.'])assert(t.includes(want),want);
   // Opening Home again does not move the point; Mark reviewed does, and Undo puts it back.
-  await env.cuRefresh();assert.equal(prefs['aihub.catchup.seen'].at,at);
+  await env.cuRefresh(true);assert.equal(prefs['aihub.catchup.seen'].at,at);
   const mark=()=>walk(box()).find(n=>n.tag==='button'&&n.textContent==='Mark reviewed');
   mark().onclick();await new Promise(r=>setTimeout(r,10));
   assert(prefs['aihub.catchup.seen'].at>at&&prefs['aihub.catchup.seen'].prev===at);
   walk(box()).find(n=>n.tag==='button'&&n.textContent==='Undo').onclick();await new Promise(r=>setTimeout(r,10));
   assert.equal(prefs['aihub.catchup.seen'].at,at);
   // A part that fails: said, Retry offered, and Mark reviewed waits.
-  fail=true;await env.cuRefresh();
+  fail=true;await env.cuRefresh(true);
   assert(text(box()).includes('Could not load the Board')&&mark().disabled);
   console.log('Catch up: since the reviewed point only, one line per incident, failed parts block Mark reviewed, Undo; what runs next');
   // Why a task is stuck: one next step per kind.

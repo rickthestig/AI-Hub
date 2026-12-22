@@ -62,7 +62,7 @@ function viewLinkTask(id){
 function viewLinkStart(){
   if(typeof window.boardOpen==='function'){
     const f=window.boardOpen;
-    window.boardOpen=function(id,...rest){const p=f.call(this,id,...rest);Promise.resolve(p).then(()=>{try{viewLinkTask(id)}catch(e){}},()=>{});return p};
+    window.boardOpen=function(id,...rest){const p=f.call(this,id,...rest);Promise.resolve(p).then(r=>{if(r===false)return;try{viewLinkTask(id)}catch(e){}},()=>{});return p};
   }
   if(typeof hubToolButton==='function')hubToolButton({id:'hub-tool-link',label:'Link to this page',order:40,run:()=>viewLinkOpen(),
     paths:['M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1','M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1']});

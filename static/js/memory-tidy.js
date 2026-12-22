@@ -50,12 +50,12 @@ function memoryTidyRow(i,q){
   }
   const acts=el('div',undefined,'actions start tidy-actions');
   const keep=el('button','Keep','sm');keep.type='button';keep.title='Still true: leave it and take it off this list';
-  keep.onclick=busyHandler(keep,async()=>{await api('memory_review',memoryArgs(i));notice('Kept '+i.name+'.');await memories()});
+  keep.onclick=busyHandler(keep,async()=>{await api('memory_review',memoryArgs(i));notice('Kept '+i.name+'.');await memoriesAgain()});
   const edit=el('button','Edit','sm');edit.type='button';edit.title='Open the memory to change its text';
-  edit.onclick=run(async()=>{let m=memoryTidyFind(i);if(!m){await memories();m=memoryTidyFind(i)}if(!m)throw Error('That memory is no longer there.');showMemory(m)});
+  edit.onclick=run(async()=>{let m=memoryTidyFind(i);if(!m){await memoriesLoad();m=memoryTidyFind(i)}if(!m)throw Error('That memory is no longer there.');showMemory(m)});
   const del=el('button','Delete','sm danger');del.type='button';
   del.onclick=busyHandler(del,async()=>{   // 1.214.0: at once, with Undo (memoryDeleted in static/js/memories.js)
-    const got=await api('memory_delete',{...memoryArgs(i),undo:true});memoryDeleted(i,got);await memories();
+    const got=await api('memory_delete',{...memoryArgs(i),undo:true});memoryDeleted(i,got);await memoriesAgain();
   });
   acts.append(keep,edit,del);
   row.append(acts);

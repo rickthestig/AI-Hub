@@ -24,3 +24,4 @@
 .cl-progress>i{display:block;height:100%;width:0;background:var(--accent,var(--success));transition:width .3s}
 .cl-progress>i.w0{width:0%}.cl-progress>i.w10{width:10%}.cl-progress>i.w20{width:20%}.cl-progress>i.w30{width:30%}.cl-progress>i.w40{width:40%}
 .cl-progress>i.w50{width:50%}.cl-progress>i.w60{width:60%}.cl-progress>i.w70{width:70%}.cl-progress>i.w80{width:80%}.cl-progress>i.w90{width:90%}.cl-progress>i.w100{width:100%}
+.cl-stray textarea{width:100%;min-height:6rem;font-family:var(--mono,monospace);font-size:12.5px}

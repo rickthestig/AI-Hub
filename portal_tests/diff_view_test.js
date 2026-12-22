@@ -63,13 +63,14 @@ assert.strictEqual(goneRow.kids[1].textContent, 'Remove'); goneRow.kids[1].oncli
 
 async function restoreOneCases() {
   const run = async (gone, yes, answer) => {
-    const log = [], current = { id: 'p1', revision: 2 }, diffState = { a: 2, b: 1, restore: 1 };
-    const fn = new Function('api', 'openProject', 'showDiff', 'notice', 'askYesNo', 'diffState', 'current', 'return async ' + grab('restoreOneFile'))(
+    const log = [], current = { id: 'p1', revision: 2 }, diffState = { project: 'p1', a: 2, b: 1, restore: 1 };
+    const fn = new Function('api', 'openProject', 'showDiff', 'notice', 'askYesNo', 'diffState', 'current', 'projectReload', 'return async ' + grab('restoreOneFile'))(
       async (op, args) => { log.push(['api', op, args]); return answer; },
       async (id, rev) => { log.push(['open', id, rev]); current.revision = 3; },
       async (a, b, r) => log.push(['show', a, b, r]),
       text => log.push(['notice', text]),
-      async q => { log.push(['confirm', q.title, q.yes, q.danger]); return yes; }, diffState, current);   // hub 1.226.0: the portal's own question
+      async q => { log.push(['confirm', q.title, q.yes, q.danger]); return yes; }, diffState, current,
+      async (id, rev) => { log.push(['open', id, rev]); current.revision = 3; });   // hub 1.226.0: the portal's own question
     await fn(gone ? 'new.txt' : 'src/app.py', 1, gone);
     return log;
   };

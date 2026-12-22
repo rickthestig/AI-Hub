@@ -31,7 +31,8 @@ For one person:
 5. **The agent board**: run in the background (as installed), ask on the computer before each piece of work, or off.
 6. **Updates**: ask before installing (as installed) or install by itself; where updates come from is set on the hub's computer with
    `python update.py configure --source release|branch|auto`.
-7. **Backups and alerts**: links to off-disk copies and to alerts.
+7. **Backups, the recovery key and alerts**: links to off-disk copies, to the recovery key (write it down: without it, encrypted backups, off-disk
+   copies and the hub's encrypted secrets cannot be opened when the server is lost) and to alerts. It says whether you ticked it as written down.
 8. **Linking a project to GitHub or GitLab**: what a new link does until you change it in the Link form.
 9. **Agent Kit on your computers**: what the kit allows without asking, what the end-of-turn hook uploads, and how to turn each off.
 10. **Keeping your own copy on GitHub**: the package's release-on-push workflow, how to turn it off, and checking history before going public.

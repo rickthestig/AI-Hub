@@ -663,7 +663,7 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 .now-ico{width:14px;height:14px;flex:none}
 .now-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:var(--s3);padding:10px 12px;border-radius:var(--r-md);min-width:0;transition:background-color var(--d2) var(--ease-out)}
 .now-row:hover{background:var(--surface-2)}
-.now-row.is-working{--now-c:var(--success)}.now-row.is-asking{--now-c:var(--warn)}.now-row.is-stopped{--now-c:var(--neutral)}.now-row.is-stale{--now-c:var(--faint)}
+.now-row.is-working{--now-c:var(--success)}.now-row.is-asking{--now-c:var(--warn)}.now-row.is-stopped{--now-c:var(--neutral)}.now-row.is-stale{--now-c:var(--faint)}.now-row.is-unsaved{--now-c:var(--danger)}
 .now-dot{position:relative;width:10px;height:10px;margin-top:5px;border-radius:50%;background:var(--now-c);transition:background-color var(--d3) var(--ease-out),box-shadow var(--d3) var(--ease-out)}
 .is-asking .now-dot{box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 22%,transparent)}
 .is-stale .now-dot{background:transparent;box-shadow:inset 0 0 0 2px var(--faint)}
@@ -944,6 +944,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-model{display:block;min-width:0}
 .board-model input{width:100%}
 .now-result{color:var(--muted);-webkit-line-clamp:1}
+.now-unsaved,.now-compact .now-unsaved{color:var(--danger);-webkit-line-clamp:3}
 /* Allow from the alert (hub 1.72.0): the one removal an alert's Allow link names, on top of Settings, Approvals and of a person's own page */
 .allow-link,.me-allow{border-color:var(--accent-line)}
 /* Widgets (static/js/widgets.js, hub 1.92.0): the section at the top of Projects, Status and a person's own page. Each slot is display:contents,
@@ -1576,6 +1577,20 @@ body.tp-open .toasts{right:calc(var(--tp-w) + 20px)}
 .memory-import-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm);color:var(--muted)}
 .memory-import .memory-comparison{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0}
 @media (max-width:560px){.memory-files>button{flex:1 1 auto}.memory-pick-move select{max-width:100%}}
+/* ---- Memory history (hub 1.229.0, static/js/memory-history.js) ---- */
+.memory-history{margin-top:var(--s4)}
+.memory-history>summary{cursor:pointer;font-weight:600}
+.memory-history>div{margin-top:var(--s3)}
+.memory-history-text{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.memory-history-diff{margin:0 0 var(--s2);max-height:16rem;overflow:auto;overflow-wrap:anywhere}
+.memory-history-diff mark{color:inherit;border-radius:3px;padding:0 1px}
+.memory-history-diff .dl-del mark{background:color-mix(in srgb,var(--danger) 30%,transparent)}
+.memory-history-diff .dl-add mark{background:color-mix(in srgb,var(--success) 30%,transparent)}
+.memory-history-text .memory-comparison,.memory-conflict .memory-comparison{margin:0;max-height:14rem}
+.memory-conflict{margin-top:var(--s3);padding:var(--s3) var(--s4);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--surface-2);min-width:0}
+.memory-conflict .columns{margin:var(--s2) 0}
+.memory-conflict .columns>div{min-width:0}
+@media (max-width:560px){.memory-history-diff .dl{grid-template-columns:3ch 3ch minmax(0,1fr)}}
 /* ---- Model providers for Docker workers (hub 1.216.0) ---- */
 #settings-worker-providers .row-info,#settings-worker-providers .row-info small,#settings-worker-providers .row-info strong,#settings-worker-providers p,#settings-worker-providers label{min-width:0;overflow-wrap:anywhere}   /* an address or a model id has no break points */
 #settings-worker-providers #worker-providers-add{margin-top:var(--s3)}
@@ -1698,6 +1713,10 @@ html.jump-classic .cmdk-foot kbd{padding:2px 5px}
 .offline-banner .ico{margin-top:0;flex:none}
 .offline-banner .offline-text{flex:1 1 12rem;min-width:0}
 .offline-banner button{flex:none}
+/* A panel that could not be read (static/js/helpers.js panelNote): one line with Retry under its heading; one that was never read shows only that. */
+.panel-note{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:var(--s2) 0;font-size:var(--fs-sm)}
+.panel-note span{overflow-wrap:anywhere}
+.panel-unread>*:not(h2):not(h3):not(.panel-heading):not(.panel-note){display:none!important}
 @media print{.offline-banner{display:none!important}}
 /* ---- The count in the tab and recent messages (hub 1.222.0) ---- */
 /* static/js/recent-messages.js: the bell in the quick tools, its dot, and the list that opens under it. */
@@ -1801,3 +1820,32 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 @media (pointer:coarse){.help-doc button.help-anchor{opacity:1;padding:0 10px}}
 @media (max-width:600px){.help-tabs{padding-left:var(--s4);padding-right:var(--s4)}.help-term{padding:var(--s3)}}
 #settings-help-words label.inline{gap:8px;margin:var(--s2) 0}
+/* ---- Long lists (hub 1.231.0): the box above the project cards, older revisions, a revision by its number ---- */
+.list-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);margin:0 0 var(--s4);min-width:0}
+.list-tools label{display:inline-flex;align-items:center;gap:var(--s2);margin:0;min-width:0}
+.list-tools input[type=search]{width:16rem;max-width:100%;margin:0}
+.list-tools select{width:auto;margin:0}
+.list-none{grid-column:1/-1}
+.history-open{margin:var(--s2) 0}
+.history-open label{gap:var(--s2)}
+.history-open input{width:6.5rem;margin:0}
+.history-older{margin-top:var(--s2)}
+.list-end{margin:var(--s2) 0 0}
+/* hub 1.233.0: "when this happens, do that" (static/js/event-rules.js) */
+.event-rule .row-info>strong{overflow-wrap:anywhere}
+.event-rule .row-info>p{margin:var(--s1) 0 0}
+.event-rule-off{color:var(--danger)}
+.event-rule-run{margin:var(--s1) 0;overflow-wrap:anywhere}
+.event-rule-try pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:22em;overflow:auto;margin:var(--s2) 0 0}
+.event-rule-form{width:100%;min-width:0}
+.event-rule-form select,.event-rule-form textarea,.event-rule-form input{max-width:100%}
+.event-rule-editing{display:block}
+/* Texts to look at (hub 1.234.0, static/js/planted.js): what is hidden shows as text of its own and never widens the page */
+.planted-text{display:block;margin-top:var(--s1);white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm)}
+.planted-note{min-width:0;flex-basis:100%}
+.planted-note>div{min-width:0;overflow-wrap:anywhere}
+.planted-note ul{margin:var(--s1) 0;padding-left:1.2em}
+.planted-item{min-width:0;padding:var(--s2) 0;border-bottom:1px solid var(--line)}
+.planted-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;justify-content:space-between}
+.planted-item .row-info,.planted-item .row-title{min-width:0;overflow-wrap:anywhere}
+.card-top .planted-mark{margin-left:auto}

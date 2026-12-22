@@ -15,7 +15,7 @@ function lessonsPanel(){
   box=el('article',undefined,'panel');box.id='board-lessons';box.hidden=true;
   const head=el('div',undefined,'panel-heading'),t=el('div');
   t.append(el('h2','Lessons from reviews'),el('p','When reviews keep asking agents to fix the same thing, it waits here as a lesson. Keep it as a memory or in a skill so agents stop repeating the mistake, edit it first, or drop it. Kept lessons are also named in the board\'s prompts for that project. Nothing is kept by itself unless you turn that on below.','muted small-note'));
-  const acts=el('div',undefined,'actions');acts.append(lessonsButton('Look now','ghost',()=>lessonsRefresh(true)));
+  const acts=el('div',undefined,'actions');acts.append(lessonsButton('Look now','',()=>lessonsRefresh(true)));
   head.append(t,acts);
   const sum=el('p','','muted small-note');sum.id='lessons-summary';
   const list=el('div',undefined,'rows');list.id='lessons-list';list.setAttribute('role','list');
@@ -37,29 +37,57 @@ function lessonsExamples(o){
   return d;
 }
 function lessonsRow(o,s,skills,edit){
-  const row=el('div',undefined,'board-result lesson-row');row.dataset.lesson=o.id;row.setAttribute('role','listitem');
+  const row=el('div',undefined,'board-result lesson-row');row.dataset.lesson=o.id;row.setAttribute('role','listitem');row._server=JSON.stringify([o,skills,!!edit]);row._said=JSON.stringify([o.name,o.text,o.target,o.skill]);
   const name=bInput(o.name,'Name',160),text=bArea(o.text,'The lesson',4800);text.rows=3;
   const target=bSelect(LESSONS_TARGETS.filter(([k])=>k!=='memory'||o.project),o.target);
   const skill=bSelect([['','Pick a skill'],...skills.map(n=>[n,n])],o.skill);
   const skillField=bField('Skill',skill);skillField.hidden=target.value!=='skill';
   target.onchange=()=>{skillField.hidden=target.value!=='skill'};
+  const now=()=>JSON.stringify([name.value,text.value,target.value,skill.value]),drawn=now();
+  row._dirty=()=>edit&&!row._done&&now()!==drawn;row._text=()=>name.value+'\n\n'+text.value;   // 1.231.0: edited and not kept or dropped yet
   row.append(el('strong',o.name),el('small',lessonsFacts(o),'muted'),bField('Name',name),bField('Lesson',text),bField('Keep it in',target),skillField,lessonsExamples(o));
   if(edit){
     const acts=el('div',undefined,'actions start');
     acts.append(lessonsButton('Keep','primary',async()=>{
       if(target.value==='skill'&&!skill.value)throw Error('Pick the skill to add it to first.');
-      const got=await api('board_lesson_accept',{id:o.id,name:name.value,text:text.value,target:target.value,skill:target.value==='skill'?skill.value:''});
+      const got=await api('board_lesson_accept',{id:o.id,name:name.value,text:text.value,target:target.value,skill:target.value==='skill'?skill.value:''});row._done=true;
       notice('Kept: '+got.result+(got.secrets&&got.secrets.length?'. The secret checks flagged something in it: look at it again.':'.'));await lessonsRefresh(true);
     }),lessonsButton('Drop','danger-ghost',async()=>{   // 1.214.0: with Undo for ten seconds (static/js/undo.js)
-      const got=await api('board_lesson_decline',{id:o.id,undo:true});
+      const got=await api('board_lesson_decline',{id:o.id,undo:true});row._done=true;
       undoOffer(undoText(o.name,'Dropped')+' Fixes like it stay dropped.',got,()=>lessonsRefresh(true));await lessonsRefresh(true);
     }));
-    row.append(acts);
+    row._acts=acts;row.append(acts);
   }else for(const i of row.querySelectorAll('input,select,textarea'))i.disabled=true;
   return row;
 }
+/* The rows for the lessons that wait now (hub 1.231.0): a row whose lesson did not change stays as it is, open parts included, and so does one
+   you are editing: keeping one lesson, or the look every 30 seconds, no longer throws away the words typed in another. */
+function lessonsRows(list,got,edit){
+  const have=new Map([...list.children].filter(r=>r.dataset.lesson).map(r=>[r.dataset.lesson,r])),out=[];
+  const say=(r,text)=>{let n=r.querySelector('.lesson-moved');if(!text){n?.remove();return}if(!n){n=el('p',undefined,'note small-note lesson-moved');n.setAttribute('role','status');r.append(n)}n.textContent=text};
+  for(const o of got.lessons){
+    const old=have.get(o.id);have.delete(o.id);
+    if(old&&!old._gone&&old._server===JSON.stringify([o,got.skills,!!edit])){out.push(old);continue}
+    if(!old||!old._dirty()){out.push(lessonsRow(o,got.settings,got.skills,edit));continue}
+    if(old._gone){old._gone=false;old.querySelector('.lesson-gone')?.remove();old._acts.hidden=false}
+    say(old,old._said===JSON.stringify([o.name,o.text,o.target,o.skill])?'':'The review asked for it again in other words since you began. Your text is kept.');out.push(old);
+  }
+  for(const [id,old] of have){   // no longer waiting (kept, dropped or merged elsewhere) while you were editing it
+    if(!old._dirty())continue;
+    if(!old._gone){
+      old._gone=true;old._acts.hidden=true;say(old,'');
+      const acts=el('div',undefined,'actions start lesson-gone');
+      acts.append(el('p','This lesson no longer waits: it was kept or dropped somewhere else. Your text is still here to copy.','note small-note'),
+        lessonsButton('Copy my text','',async()=>{await navigator.clipboard.writeText(old._text());notice('Copied.')}),lessonsButton('Remove it','ghost',async()=>{old._done=true;await lessonsRefresh(true)}));
+      old.append(acts);
+    }
+    out.push(old);
+  }
+  return out;
+}
 function lessonsSettings(s,edit){
   const box=$('lessons-settings')?.lastElementChild;if(!box)return;
+  if(box._now&&box._now()!==box._drawn)return;   // 1.231.0: a choice changed and not saved yet stays
   const [onL,onC]=bCheck('Offer lessons from board work',s.on);
   const [rL,rC]=bCheck('From reviews that ask for a fix',s.review);
   const [oL,oC]=bCheck('From fixes you send back yourself',s.owner);
@@ -69,11 +97,12 @@ function lessonsSettings(s,edit){
   const parts=[onL,rL,oL,fL,pL,bField('Keep by themselves',auto),bField('Offer a lesson once a fix was asked for this many times',seen)];
   if(edit)parts.push(lessonsButton('Save settings','primary',async()=>{
     if(auto.value!=='off'&&!await askYesNo({title:'Keep lessons with no one checking?',text:'Lessons will become memories'+(auto.value==='memories_and_skills'?' and skill changes':'')+' with no one checking them first. Turn that on?',yes:'Turn it on'}))return;
-    await api('board_lessons_set',{on:onC.checked,review:rC.checked,owner:oC.checked,failure:fC.checked,in_prompts:pC.checked,auto:auto.value,min_seen:+seen.value});
+    await api('board_lessons_set',{on:onC.checked,review:rC.checked,owner:oC.checked,failure:fC.checked,in_prompts:pC.checked,auto:auto.value,min_seen:+seen.value});box._now=null;
     notice('Lesson settings saved.');await lessonsRefresh(true);
   }));
   else for(const n of parts)for(const i of n.querySelectorAll?.('input,select')||[])i.disabled=true;
   box.replaceChildren(...parts);
+  box._now=()=>JSON.stringify([onC.checked,rC.checked,oC.checked,fC.checked,pC.checked,auto.value,seen.value]);box._drawn=box._now();
 }
 async function lessonsRecent(){
   const box=$('lessons-recent')?.lastElementChild;if(!box)return;
@@ -91,12 +120,15 @@ async function lessonsRefresh(force){
     if(typeof portalMay==='function'&&!portalMay('board_lessons',w)){box.hidden=true;return}
     const list=$('lessons-list');
     if(!force&&list.contains(document.activeElement))return;   // a lesson being edited stays as it is
-    const got=await api('board_lessons',{}).catch(()=>null);
-    if(!got){box.hidden=true;return}
+    let failed=null;   // 1.231.0: a read that fails says so and what is there stays, edits with it (static/js/helpers.js)
+    const got=await api('board_lessons',{}).catch(e=>{failed=e;return null});
+    if(typeof panelNote==='function')panelNote(box,failed,'the lessons',()=>lessonsRefresh(true));
+    if(!got)return;
     box.hidden=false;
     const edit=typeof portalMay!=='function'||portalMay('board_lesson_accept',w),c=got.counts;
     $('lessons-summary').textContent=[c.offered?`${c.offered} waiting for you`:'Nothing waiting',c.gathering?`${c.gathering} not asked for often enough yet`:'',c.accepted?`${c.accepted} kept`:'',got.settings.on?'':'Offers are off'].filter(Boolean).join(' · ');
-    list.replaceChildren(...(got.lessons.length?got.lessons.map(o=>lessonsRow(o,got.settings,got.skills,edit)):[el('p','No lessons waiting. They show up here when reviews ask agents to fix something.','muted small-note')]));
+    const rows=lessonsRows(list,got,edit),same=rows.length&&rows.length===list.children.length&&rows.every((r,i)=>r===list.children[i]);
+    if(!same)list.replaceChildren(...(rows.length?rows:[el('p','No lessons waiting. They show up here when reviews ask agents to fix something.','muted small-note')]));
     lessonsSettings(got.settings,edit&&(typeof portalMay!=='function'||portalMay('board_lessons_set',w)));
     await lessonsRecent();
     if(lessonsFocusId){const r=list.querySelector(`[data-lesson="${CSS.escape(lessonsFocusId)}"]`);lessonsFocusId='';if(r){r.scrollIntoView({block:'center'});r.querySelector('textarea')?.focus()}}

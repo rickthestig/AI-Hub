@@ -69,7 +69,7 @@ async function loadFileSizes(){
     for(const s of $('files').querySelectorAll('.file-size'))s.textContent=fileInfo.sizes[s.dataset.path]==null?'':fmtBytes(fileInfo.sizes[s.dataset.path]);
     if(paneFile&&paneFile.size==null){paneFile.size=fileInfo.sizes[paneFile.path];$('file-pane-meta').textContent=fileMeta(paneFile)}
     if(typeof explorerSizesReady==='function')explorerSizesReady();   // the Files tab's Explorer (static/js/file-explorer.js, hub 1.103.0)
-  }catch{fileInfo={sizes:{},parts:new Set()}}  // an older hub without file_sizes: previews still work, sizes are checked by read_file
+  }catch{if(current&&current.id===id&&current.selected_revision===rev)fileInfo={sizes:{},parts:new Set()}}  // 1.231.0: another project's sizes stay; an older hub without file_sizes: previews still work, sizes are checked by read_file
 }
 function resetFilePane(hasFiles){
   paneFile=null;fileInfo={sizes:{},parts:new Set()};
@@ -112,11 +112,12 @@ function fileHistoryLine(v){
   const op=v.op==='add'?'added':v.op==='delete'?'deleted':'changed';
   return[`Revision ${v.revision}`,op,new Date(v.created*1000).toLocaleString(),v.by,v.session?'session '+v.session:'',v.pruned?'history thinned':''].filter(Boolean).join(' · ');
 }
-async function showFileHistory(box,file){
+const FILE_HISTORY_MAX=500;   // the most versions the hub lists for one file
+async function showFileHistory(box,file,n=50){
   const seq=(box._seq=(box._seq||0)+1);
   box.replaceChildren(...skelRows(3));
   let h;
-  try{h=await api('file_history',{project_id:file.project_id,path:file.path,limit:50})}catch{h=null}
+  try{h=await api('file_history',{project_id:file.project_id,path:file.path,limit:Math.min(n+1,FILE_HISTORY_MAX)})}catch{h=null}
   if(box._seq!==seq)return;
   const head=el('div',undefined,'actions start'),back=el('button','Back to the file','sm'),list=el('button','Back to history','sm');
   back.type=list.type='button';list.hidden=true;head.append(back,list);
@@ -124,7 +125,7 @@ async function showFileHistory(box,file){
   if(!h){box.replaceChildren(head,el('p','This hub keeps no file history.','muted small-note'));return}
   const rows=el('div',undefined,'rows file-history'),version=el('div',undefined,'preview-box');version.hidden=true;
   list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=true};
-  for(const v of h.versions){
+  for(const v of h.versions.slice(0,n)){
     const row=el('div',undefined,'token-row');const text=el('div');
     const line=el('p',fileHistoryLine(v));
     if(v.provenance&&typeof provenancePill==='function'){const mark=provenancePill(v.provenance);if(mark)line.append(' ',mark)}   // hub 1.128.0: whether this save is signed (static/js/provenance.js)
@@ -138,6 +139,10 @@ async function showFileHistory(box,file){
     rows.append(row);
   }
   if(!h.versions.length)rows.append(el('p','No recorded changes to this file yet.','muted small-note'));
+  if(h.versions.length>n){   // 1.231.0: the list says when it stops
+    const more=el('button','Show older versions','sm');more.type='button';more.onclick=busyHandler(more,()=>showFileHistory(box,file,Math.min(n+100,FILE_HISTORY_MAX)));
+    const end=el('div',undefined,'actions start list-end');end.append(more,el('span',`Newest ${n} versions shown.`,'muted small-note'));rows.append(end);
+  }else if(n>=FILE_HISTORY_MAX&&h.versions.length>=FILE_HISTORY_MAX)rows.append(el('p',`Newest ${n} versions shown. Older ones are in the project's History.`,'muted small-note list-end'));
   box.replaceChildren(head,...(h.complete?[]:[el('p','Older history is still being filled in.','muted small-note')]),rows,version);
 }
 fileHistoryButton($('file-pane-download'),'file-pane-history','file-pane-body',()=>paneFile);
@@ -151,6 +156,6 @@ if(!window.__AIHUB_BUNDLED){
 }
 function downloadBundle(){if(!deviceBundle)return;const bytes=Uint8Array.from(atob(deviceBundle.zip_base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=el('a');a.href=url;a.download=deviceBundle.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 $('download-bundle').onclick=downloadBundle;
-$('token-form').onsubmit=run(async()=>{const button=$('token-form').querySelector('button');button.disabled=true;try{const t=await api('create_device_bundle',{label:$('device-name').value,user:($('device-person')||{}).value||''});deviceBundle=t;$('token-value').value=t.token;$('new-token').hidden=false;downloadBundle();await connections();notice('Device created. Your ZIP contains the client, instructions, and key. If the download did not start, use Download device ZIP again.')}finally{button.disabled=false}});
+$('token-form').onsubmit=run(async()=>{const button=$('token-form').querySelector('button');button.disabled=true;try{const t=await api('create_device_bundle',{label:$('device-name').value,user:($('device-person')||{}).value||''});deviceBundle=t;$('token-value').value=t.token;$('new-token').hidden=false;downloadBundle();await connectionsAgain();notice('Device created. Your ZIP contains the client, instructions, and key. If the download did not start, use Download device ZIP again.')}finally{button.disabled=false}});
 $('copy-token').onclick=run(async()=>{await navigator.clipboard.writeText($('token-value').value);notice('Token copied.')});
 $('copy-resume').onclick=run(async()=>{await navigator.clipboard.writeText(resumeText());notice('Resume prompt copied.')});

@@ -118,6 +118,14 @@ def alert_secret_found(project_id,count,refused,key):
   n=f"{count} possible secret{'' if count==1 else 's'}"
   notify_event('secrets',f"Secret {'refused' if refused else 'warning'}{where}",f"{who} sent {n}{where}; "+('nothing was stored.' if refused else 'it was stored with a warning.')+' See the audit trail.')
  except Exception: pass
+def alert_planted_found(found):
+ """The background look (hubstore/planted_marks.py) marked texts for the first time: found is [(what it is, project id)]. How many and where, never
+ what they say or are called: a name can be made to say something too."""
+ if not notify_wanted('planted'): return
+ try:
+  with connect() as c: where=sorted({k.lower()+(f' in {_nt_project(c,p)}' if p else '') for k,p in found})
+  n=len(found); notify_event('planted',f"{n} text{'' if n==1 else 's'} to look at",f"Signs of planted instructions: {', '.join(where[:5])}{' and more' if len(where)>5 else ''}. Open Settings, Security, Texts to look at in the hub.")
+ except Exception: pass
 def alert_people(title,body):
  """Hub 1.46.0: a person was offboarded (hubstore/offboard.py), the identity provider created, turned off or brought back a person
  (hubstore/scim.py), or the projects a group reaches changed (hubstore/groups.py). Names and counts only."""

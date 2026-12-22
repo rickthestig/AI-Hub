@@ -224,6 +224,12 @@ class StaticBundleAndCacheTests(unittest.TestCase):
         cls.web_html = {**cls.web, 'Accept': 'text/html,application/xhtml+xml'}
         cls.web_post = {**cls.web, 'X-AI-Request': '1', 'Origin': lc.ORIGIN}
 
+    def setUp(self):   # a class before this one on the same worker may have left a sign-in required: the web token is then refused (401)
+        with store.connect() as c:
+            for tbl in ('portal_sessions', 'login_secrets', 'login_passkeys', 'login_failures', 'login_ip_failures', 'break_glass_sessions'):
+                c.execute(f'DELETE FROM {tbl}')
+        portal.invalidate_cache()
+
     def test_versioned_static_assets_and_bundles_gzip_and_cache_headers(self):
         v = self.server.asset_hash()
         self.assertRegex(v, r'^[0-9a-f]{12}$')

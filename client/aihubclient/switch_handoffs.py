@@ -92,8 +92,14 @@ def cmd_send(ms, args):
     project = ms.aihub.load(state_path)['project']
     ms.remember(root, project)
     context = root / 'AI_CONTEXT.md'
-    ms.aihub.push(root, 'Handoff to ' + (args.to or 'another computer') + (': ' + args.note if args.note else ''), args.note,
-               context.read_text(encoding='utf-8')[:100000] if context.is_file() and not context.is_symlink() else '', args.from_agent)
+    try:
+        ms.aihub.push(root, 'Handoff to ' + (args.to or 'another computer') + (': ' + args.note if args.note else ''), args.note,
+                   context.read_text(encoding='utf-8')[:100000] if context.is_file() and not context.is_symlink() else '', args.from_agent)
+    except RuntimeError as e:
+        saved, waits = ms.waiting_files(e)
+        if not saved:
+            raise
+        print(f'Saved as revision {saved}; {waits}. The other computer gets the hub\'s version of those.')
     if (root / '.aihub' / 'pending.json').exists():
         raise RuntimeError('The checkpoint did not reach the hub; run `aihub.py retry`, then send again')
     remote = ms.aihub.api_opt('get_project', {'history': False}, project_id=project)
@@ -259,13 +265,16 @@ def headless_pickup(ms, conf, reg, root, h, project, revision, note, args):
         raise RuntimeError(f"{e}. Sent on to {sent['to_label']}.") from e
     label = ms.entry_label(entry, reg)
     tail = ' '.join(output.split())[-300:]
+    waits = ''
     try:
         ms.aihub.push_merging(root, f"Unattended handoff run by {label} on {socket.gethostname()}: {tail[-150:] or 'finished'}", h['note'], model=entry['agent'],
                            event_id='headless-' + h['id'])
     except Exception as e:
-        raise RuntimeError(f'{label} finished, but saving the result failed, so the work is only in {root}: {e}') from e
+        saved, waits = ms.waiting_files(e)
+        if not saved:
+            raise RuntimeError(f'{label} finished, but saving the result failed, so the work is only in {root}: {e}') from e
     saved = ms.aihub.load(root / '.aihub' / 'state.json')['revision']
-    ms.aihub.handoff_report(h['id'], 'done', f"{label}; saved as revision {saved}. {tail}")
+    ms.aihub.handoff_report(h['id'], 'done', f"{label}; saved as revision {saved}{'; ' + waits if waits else ''}. {tail}")
     print(f'Unattended run finished with {label}; project is at revision {saved}.')
 
 

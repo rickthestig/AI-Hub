@@ -11,6 +11,9 @@
   python update.py auto         one pass for a timer: check and install as the portal's Settings, Updates say
   python update.py configure --repo owner/name --source release|branch|auto --branch NAME
                                 where updates come from (kept in update.json on this computer)
+  python update.py configure --kind package|domain|host
+                                how this folder runs the hub: the package's Docker stack, Docker with your own domain
+                                (compose.standalone.yaml), or without Docker. setup.py writes it for you.
 """
 import argparse
 import sys
@@ -32,13 +35,14 @@ def main(argv=None):
     pick = parser.add_mutually_exclusive_group()
     for choice in ('mine', 'theirs', 'merged'):
         pick.add_argument('--' + choice, dest='choice', action='store_const', const=choice)
+    parser.add_argument('--kind', choices=sorted(config.KINDS), help='configure: how this folder runs the hub')
     for key in ('repo', 'source', 'branch', 'package_dir', 'conflicts'):
         parser.add_argument('--' + key.replace('_', '-'), dest=key, help=f'configure: set {key}')
     parser.add_argument('--check-hours', type=float, help='configure: hours between automatic checks (0: never)')
     args = parser.parse_args(argv)
     try:
         if args.verb == 'configure':
-            changes = {k: getattr(args, k) for k in ('repo', 'source', 'branch', 'package_dir', 'conflicts', 'check_hours')
+            changes = {k: getattr(args, k) for k in ('kind', 'repo', 'source', 'branch', 'package_dir', 'conflicts', 'check_hours')
                        if getattr(args, k) is not None}
             if 'check_hours' in changes and changes['check_hours'].is_integer():
                 changes['check_hours'] = int(changes['check_hours'])

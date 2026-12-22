@@ -73,7 +73,7 @@ class FetchPartsTests(unittest.TestCase):
         self.here = Path(self.tmp.name).resolve()
         (self.here / 'aihub.py').write_text('X = 1\n'); (self.here / 'aihubclient').mkdir()
         (self.here / 'aihubclient' / 'tasks.py').write_bytes(b'T = 1\n')
-        self.config = self.here / 'config.json'; self.config.write_text('{}')
+        self.config = self.here / 'config.json'; self.config.write_text('{"token": "aih_x"}')
         for p in (patch.object(aihub, 'CONFIG', self.config), contextlib.redirect_stderr(io.StringIO())):
             p.__enter__(); self.addCleanup(p.__exit__, None, None, None)
 
@@ -105,10 +105,12 @@ class FetchPartsTests(unittest.TestCase):
         self.assertFalse((self.here / 'aihubclient' / 'projects.py').exists())
 
     def test_a_computer_that_is_not_set_up_is_told_what_to_run(self):
-        self.config.unlink()
-        with patch.object(aihub, 'api') as api, self.assertRaisesRegex(RuntimeError, 'aihub.py setup'):
-            aihub.fetch_parts(self.here)
-        api.assert_not_called()
+        self.config.write_text('{"url": "https://hub.example.com/ai"}')   # a setup cut off before its key came
+        for missing in (False, True):
+            if missing: self.config.unlink()
+            with patch.object(aihub, 'api') as api, self.assertRaisesRegex(RuntimeError, r'Download the client \(ZIP\)'):
+                aihub.fetch_parts(self.here)
+            api.assert_not_called()
 
 
 if __name__ == '__main__':

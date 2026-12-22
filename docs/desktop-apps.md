@@ -72,7 +72,9 @@ gives it a new token and keeps its name and choices.
 Only pages from the hub's own address get `window.aihubDesktop`: this install's id (the hub keeps only a fingerprint of it), the app's
 version and system, and two calls, `pair(token)` and `unpair()`. Those reach the app with a secret made fresh each time it starts, which
 only the hub's pages are given, so another site the window opens cannot pair the app with anything. The app's own commands answer only its
-setup page. Links to other sites open in your normal browser; single sign-on stays in the window.
+setup page. Links to other sites open in your normal browser; single sign-on stays in the window. The app has this one
+window, so when a sign-in ends or a change needs a fresh one, the sign-in page opens in it and comes back to the same place (hub 1.231.0): copy text
+you have not saved first.
 
 ## Known limits (untried on real computers when this was written)
 

@@ -23,6 +23,9 @@ def mounts(args):
 
 
 def compose(state, args):
+    if args[0] == '-f':   # a stack of its own file: which one is kept for the tests
+        state.setdefault('files', []).append(args[1])
+        args = args[2:]
     if args[0] == 'config':
         print(json.dumps(CONFIG))
     elif args[0] == 'stop':

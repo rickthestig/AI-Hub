@@ -149,7 +149,7 @@ const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
 // settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
 const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
-  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js
+  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['event-rules-hub-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js; 1.233.0: static/js/event-rules.js
 function settingsSlot(id){return $('settings-slot-'+id)}
 // 1.115.0: a long Settings tab opens a submenu beside the tab list (a row above its panels on a narrower window), and only the chosen part's
 // panels show. Each part names the panels, slots and places it holds; anything else on the tab goes to its first part. The tab's intro shows
@@ -165,7 +165,7 @@ const SETTINGS_SUB_OF={
   'settings-account':'you','settings-signin':'signin',
   'settings-agents-stop':'main','settings-encryption':'main','settings-audit':'main',
   'security-access':'access','settings-key-hygiene':'access','settings-admin-api':'access','settings-slot-hub-secrets-panel':'access','settings-share-links':'access',
-  'settings-guardrails':'agents','settings-secrets':'agents','settings-agent-keys':'agents','settings-compliance':'comply','settings-detections':'detect','settings-flight':'flight','settings-provenance':'provenance','settings-policy-code':'policy',
+  'settings-guardrails':'agents','settings-secrets':'agents','settings-planted':'agents','settings-agent-keys':'agents','settings-compliance':'comply','settings-detections':'detect','settings-flight':'flight','settings-provenance':'provenance','settings-policy-code':'policy',
   'settings-people':'people','project-members-panel':'people','groups-panel':'signin','scim-panel':'signin','settings-sso':'signin','admins-panel':'admins','admins-glass':'admins',
   'settings-data-retention':'keep','settings-data-holds':'keep','settings-data-export':'export','settings-data-restore':'export','settings-slot-offsite':'storage','settings-slot-gc-panel':'storage',
   'settings-teamwork-hubmode':'mode','settings-teamwork-saves':'mode','settings-teamwork-multi':'mode','settings-teamwork-locks':'locks','settings-teamwork-scratch':'locks','settings-teamwork-clashes':'locks',
@@ -476,6 +476,7 @@ function settingsBuild(){
   const access=el('div');access.id='security-access';$('settings-pane-security').append(access);
   if(typeof guardrailsBuild==='function')guardrailsBuild();   // Stop every agent and Agent guardrails (static/js/guardrails.js, hub 1.42.0)
   if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
+  if(typeof plantedBuild==='function')plantedBuild();   // Texts to look at: signs of planted instructions in what agents share (static/js/planted.js, hub 1.234.0)
   if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
   if(typeof adminApiBuild==='function')adminApiBuild();   // Admin API and metrics: keys for scripts and scrapers (static/js/admin-api.js, hub 1.65.0)
   if(typeof encryptionBuild==='function')encryptionBuild();   // Encryption at rest and in transit (static/js/encryption.js, hub 1.102.0)
@@ -778,7 +779,7 @@ async function loadSettingsPanels(key){
     await Promise.all([typeof accountLoad==='function'?accountLoad().catch(()=>{}):null,typeof signinSettingsLoad==='function'?signinSettingsLoad().catch(()=>{}):null]);
   }else if(key==='security'){
     const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
-    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof agentKeysLoad==='function'?agentKeysLoad():null,typeof shareLinksLoad==='function'?shareLinksLoad():null,typeof detectionLoad==='function'?detectionLoad():null,typeof flightRecorderLoad==='function'?flightRecorderLoad():null,typeof provenanceLoad==='function'?provenanceLoad():null,typeof policyCodeLoad==='function'?policyCodeLoad():null,typeof complianceLoad==='function'?complianceLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
+    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof plantedLoad==='function'?plantedLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof agentKeysLoad==='function'?agentKeysLoad():null,typeof shareLinksLoad==='function'?shareLinksLoad():null,typeof detectionLoad==='function'?detectionLoad():null,typeof flightRecorderLoad==='function'?flightRecorderLoad():null,typeof provenanceLoad==='function'?provenanceLoad():null,typeof policyCodeLoad==='function'?policyCodeLoad():null,typeof complianceLoad==='function'?complianceLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -799,6 +800,7 @@ async function loadSettingsPanels(key){
     $('settings-project-open').disabled=!pick.options.length;
     if(typeof removalBulkLoad==='function')await removalBulkLoad();   // 1.75.0: the removal guard summary on this tab
     if(typeof liveChecksHubLoad==='function')await liveChecksHubLoad();   // 1.95.0: checks every project must pass before going live
+    if(typeof eventRulesHubLoad==='function')await eventRulesHubLoad();   // 1.233.0: "when this happens, do that" rules on or off for the hub
   }else if(key==='approvals'){
     if(typeof approvalsLoad==='function')await approvalsLoad();
   }else if(key==='data'){
@@ -966,6 +968,7 @@ function buildSettingsSearch(){
         const labels=[...panel.querySelectorAll('label')].map(label=>typeof glossOwnText==='function'?glossOwnText(label):label.firstChild?.nodeValue||'');   // 1.225.0: whole when a word in it is underlined (static/js/glossary.js)
         const hints={
           'settings-appearance':'theme colours colors motion',
+          'settings-planted':'planted hidden instructions prompt injection invisible characters zero-width poisoned skill suspicious texts caution hold marked skills',   // 1.234.0
           'settings-display':'dates times clock 12-hour 24-hour am pm time zone timezone week first day money currency dollars usd exchange rate format',   // 1.217.0
           'settings-account':'account keys apps computers sync devices preferences rename',
           'settings-environments':'docker runtime containers development environments model escalation OpenCode limits',

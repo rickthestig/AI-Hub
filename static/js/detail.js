@@ -32,6 +32,18 @@ function showPane(name,focus){
 }
 function setCount(id,n,hot){const c=$(id);c.textContent=n?String(n):'';c.classList.toggle('hot',!!hot)}
 function lockDetail(on){for(const n of document.querySelectorAll('#detail-view .ph-side,#detail-view .pane'))n.inert=on}
+/* What belongs to one project on its page (hub 1.231.0). Opening another project hides these until each has its own answer, so no switch,
+   button or field of the project before is on screen, or can be pressed, under the new project's name, not even when a read fails. Each
+   part's own script shows its panel again. A panel whose rows are made afresh is emptied too (the second name). */
+const PROJECT_PANELS=[['project-access-panel','project-access'],['removal-guard-panel','removal-guard'],['change-review-panel','change-review'],['git-link-panel','git-link'],
+  ['peer-hubs-panel','peer-hubs'],['share-links-panel','share-links'],['readme-refresh-panel','readme-refresh'],['deps-panel','deps'],['live-checks-panel','live-checks'],['event-rules-panel','event-rules'],
+  ['project-templates-panel','project-templates'],['project-secrets-panel','project-secrets'],['secret-checks-panel','secret-checks-project'],['impact-panel','impact'],
+  ['project-members-panel','project-members-list'],['project-locks-panel','project-locks-list'],['project-scratch-panel','project-scratch-list'],
+  ['project-state-settings'],['project-state-panel'],['board-work-panel']];
+function projectPanelsBlank(){
+  for(const id of ['overview-tools','project-environment','project-egress','history-older'])$(id)?.remove();
+  for(const [id,body] of PROJECT_PANELS){const p=$(id);if(p)p.hidden=true;if(body)$(body)?.replaceChildren()}
+}
 function detailSkeleton(){
   $('project-shortcuts')?.remove();
   lockDetail(true);
@@ -50,12 +62,13 @@ async function openProject(id,revision){
   const seq=++openSeq,prevView=currentView,same=current&&current.id===id&&currentView==='detail';
   if(!same){
     if(!current||current.id!==id)showPane('overview');
+    if(!current||current.id!==id)projectPanelsBlank();
     view('detail');detailSkeleton();
   }
   $('detail-view').setAttribute('aria-busy','true');
   let data;
   try{data=await api('get_project',{project_id:id,history_limit:200,include_context:true,...(revision===undefined?{}:{revision})})}
-  catch(err){if(!same&&seq===openSeq){lockDetail(false);view(prevView==='detail'?'projects':prevView)}throw err}
+  catch(err){if(!same&&seq===openSeq){lockDetail(false);if(currentView==='detail')view(prevView==='detail'?'projects':prevView)}throw err}   // 1.231.0: not when you went somewhere else meanwhile
   finally{if(seq===openSeq)$('detail-view').removeAttribute('aria-busy')}
   if(seq!==openSeq)return;
   current=data;
@@ -306,7 +319,7 @@ function renderDetail(){
     label.append(el('span',name.slice(cut+1),'file-base'));
     const size=el('span','','file-size');size.dataset.path=name;
     b.append(icon('file','file-ico'),label,size);b.dataset.path=name;
-    b.onclick=run(()=>selectFile(name,b));
+    b.onclick=run(()=>selectFile(name,b),true);
     $('files').append(b);
   }
   if(!names.length)$('files').append(emptyState('ill-projects','No files yet.','Upload here or sync from an enrolled device.',true));

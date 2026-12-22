@@ -17,7 +17,7 @@ recipe_flow_preview walks a flow without running it: pick steps to fail (a faile
 steps run, are skipped, wait for approval, run as recovery, are not needed or stay blocked, and lists every deploy step that stays blocked.
 recipe_flow_run starts a run; recipe_flow_runs shows runs with each step's state; recipe_flow_approve approves an approval step.
 New tables only; plain SQL (SQLite and PostgreSQL)."""
-import fnmatch, json, re, secrets, time
+import fnmatch, json, re, secrets, threading, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
@@ -310,9 +310,12 @@ def _task_state(c,tid):
  if not t: return 'failed'
  return {'done':'done','needs_you':'failed','cancelled':'failed'}.get(t['status'],'started')
 
+_RF_LOCK=threading.Lock()   # 1.228.0: the board's thread and a page that shows the runs both tick: one at a time, or a recovery step started twice
 def rf_tick():
  """Bring running flows forward: note each step's task state, start recovery steps for failed steps and always steps once theirs ended,
  and end a run when nothing in it can move."""
+ with _RF_LOCK: _rf_tick()
+def _rf_tick():
  from hubstore import board
  with connect() as c: runs=c.execute("SELECT * FROM recipe_flow_runs WHERE state='running'").fetchall()
  for run in runs:

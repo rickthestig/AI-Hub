@@ -91,7 +91,7 @@ async function recipeMaintenancePlan(r,x){
 function recipeRun(r,x){
   const d=el('div'),line=el('small',undefined,'muted');
   const tone={failed:'danger',stale:'danger',answered:'info',proposed:'info',done:'success'}[x.state]||'neutral';
-  line.append(pill(x.state_text,tone),' ',timeEl(x.at),x.source?` · revision ${x.source}`:'',x.how==='now'?' · sent by you':x.how==='trigger'?' · after a save or check':' · on schedule');
+  line.append(pill(x.state_text,tone),' ',timeEl(x.at),x.source?` · revision ${x.source}`:'',x.how==='now'?' · sent by you':x.how==='trigger'?' · after a save or check':x.how==='rule'?' · by an event rule':' · on schedule');
   if(x.detail)line.append(' · '+x.detail);
   d.append(line);
   if(x.text){const pre=el('pre',x.text.slice(0,8000));pre.style.whiteSpace='pre-wrap';pre.style.maxHeight='18em';pre.style.overflow='auto';d.append(pre)}
@@ -186,7 +186,7 @@ function routineForm(r,done){
 }
 function routineRunLine(x){
   const line=el('small',undefined,'muted'),[label,kind]=RUN_STATUS[x.status]||[PROMPT_STATUS[x.status]||x.status,PROMPT_PILL[x.status]];
-  line.append(pill(label,kind),' ',timeEl(x.at),x.how==='now'?' · sent by you':' · on schedule');
+  line.append(pill(label,kind),' ',timeEl(x.at),x.how==='now'?' · sent by you':x.how==='rule'?' · by an event rule':' · on schedule');
   if(x.claimed_label)line.append(' · '+(x.status==='declined'?'declined by ':'taken by ')+x.claimed_label);
   if(x.detail)line.append(' · '+x.detail);
   return line;
@@ -261,6 +261,7 @@ async function routinesRefresh(full){
     const box=routinesPanel(),got=await api('routines_list'),list=$('routine-list');
     const open=new Set([...list.querySelectorAll('details[open]')].map(d=>d.closest('[data-id]')?.dataset.id+'|'+d.firstChild.textContent.split(' ')[0]));
     const editing=new Map([...list.querySelectorAll('.routine-editing')].map(n=>[n.dataset.id,n]));   // a routine being edited keeps its form
+    panelNote(box,null);
     list.replaceChildren(...got.routines.map(r=>{
       if(editing.has(r.id))return editing.get(r.id);
       const row=routineRow(r);
@@ -270,7 +271,7 @@ async function routinesRefresh(full){
     if(!got.routines.length)list.append(emptyState('ill-inbox','No routines yet.','Add one below: a task you send often, or one the hub sends on a schedule.',true));
     fold(list,{keep:5,noun:'routines',key:'routine-list'});
     box.hidden=false;
-  }catch(e){/* an older hub has no routines: show nothing */}
+  }catch(e){panelNote(routinesPanel(),e,'the routines',()=>routinesRefresh(true))}   // quiet on an older hub (static/js/helpers.js)
   finally{routineBusy=false}
 }
 setInterval(()=>routinesRefresh(false),20000);

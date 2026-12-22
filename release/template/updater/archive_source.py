@@ -39,8 +39,10 @@ class ArchiveSource:
 
     def prepare(self, staged, target, choices, prefer=''):
         """Plan the install; returns the conflicts still open after your saved answers, `choices` and `prefer`."""
-        self.target, self.state = target, install_state.current(self.root)
-        if self.state.get('seeded'):
+        self.target, self.state = target, install_state.current(self.root, self.cfg['layout'])
+        if self.state.get('seeded') and self.cfg['layout'] == 'source':
+            self._find_source()
+        elif self.state.get('seeded'):
             self._find_originals(staged)
         self.steps = merge.plan(self.root, self.state, staged)
         answers = review.choices(self.root, self.steps)
@@ -49,6 +51,18 @@ class ArchiveSource:
         if still and prefer in ('mine', 'theirs'):
             still = merge.decide(self.steps, {s['path']: prefer for s in still})
         return still
+
+    def _find_source(self):
+        """For a folder of the hub's source set up before setup.py kept a record: the release of the version it holds says what was downloaded.
+        Without that release, every file the update changes is asked about."""
+        try:
+            target = github.release_for(self.client, self.cfg, versions.read(self.root))
+            if target:
+                found = self.stage(target, self.work / 'originals')
+                self.state = dict(self.state, files=dict(found.files))
+                install_state.add_originals(self.root, found.root, found.files)
+        except (ValueError, OSError):
+            pass
 
     def _find_originals(self, staged):
         """For a folder installed before records were kept: fetch the release it was installed from, so files changed both

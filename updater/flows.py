@@ -7,6 +7,7 @@ from pathlib import Path
 from . import github, install_state, package, review, snapshot, versions, web
 from .archive_source import ArchiveSource
 from .git_source import GitSource
+from .host_stack import HostStack
 from .hub_bridge import HubBridge
 from .stack import Stack, StackError
 
@@ -19,7 +20,7 @@ class Updater:
     def __init__(self, root, cfg, say=print, **hooks):
         self.root, self.cfg, self.say = Path(root), cfg, say
         self.client = hooks.get('client') or web.Client(cfg['api'], os.environ.get(cfg['token_env'], ''))
-        self.stack = Stack(root, cfg, **{k: hooks[k] for k in ('run', 'sleep') if k in hooks})
+        self.stack = (HostStack if cfg['kind'] == 'host' else Stack)(root, cfg, **{k: hooks[k] for k in ('run', 'sleep') if k in hooks})
         self.git_run = hooks.get('run')
         self.hub = HubBridge(self.stack, cfg)
 
@@ -53,7 +54,7 @@ class Updater:
 def _tree_differs(up, target):
     """With no record of the commit installed here: whether the branch's files differ from the original package files.
     A file edited here before records were kept has no known original, so it cannot count either way."""
-    state = install_state.current(up.root)
+    state = install_state.current(up.root, up.cfg['layout'])
     blobs = github.tree(up.client, up.cfg, target['commit'])
     for name, blob in blobs.items():
         if name in state['files']:
@@ -139,6 +140,7 @@ def _snapshot(up, source, installed, staged):
     except (ValueError, StackError, OSError):
         up.say('The snapshot failed; nothing was changed. Starting the hub again.')
         up.stack.up(build=False)
+        _left(up)
         raise
     up.say(f'Snapshot saved in {snapdir.relative_to(up.root)}')
     return snapdir
@@ -148,7 +150,7 @@ def _install(up, source, snapdir, installed, staged, target, request=''):
     view = target_view(target, staged.version)
     try:
         source.install(staged)
-        up.say('Rebuilding and starting the new version...')
+        up.say('Starting the new version to check it...' if up.cfg['kind'] == 'host' else 'Rebuilding and starting the new version...')
         up.stack.up(build=True)
         running = up.stack.health()
         if running.get('version') != staged.version['version']:
@@ -165,7 +167,13 @@ def _install(up, source, snapdir, installed, staged, target, request=''):
     mine = kept.get('kept', 0) + kept.get('merged', 0)
     up.say(f"Updated to {versions.label(staged.version)}; the hub is healthy."
            + (f' {mine} file(s) with changes made here were kept.' if mine else '') + ' Undo with: python update.py rollback')
+    _left(up)
     return UP_TO_DATE
+
+
+def _left(up):
+    if up.stack.note:
+        up.say(up.stack.note)
 
 
 def _undo(up, source, snapdir, installed, staged, reason, view=None, request=''):
@@ -180,7 +188,8 @@ def _undo(up, source, snapdir, installed, staged, reason, view=None, request='')
         return ROLLBACK_FAILED
     snapshot.record(up.root, dict(entry, result='rolled_back'))
     up.hub.report('rolled_back', installed=installed, target=view or {}, request=request, message=reason)
-    up.say(f'Rolled back: {versions.label(installed)} is running again.')
+    up.say(f'Rolled back: {versions.label(installed)} is ' + ('back.' if up.stack.note else 'running again.'))
+    _left(up)
     return FAILED
 
 
@@ -202,6 +211,7 @@ def rollback(root, cfg, say=print, **hooks):
                                    snapshot=snapdir.name))
         up.hub.report('rolled_back_by_hand', installed=current, target=dict(version=meta['installed']))
         say(f"Rolled back to {versions.label(meta['installed'])}.")
+        _left(up)
         return UP_TO_DATE
 
 

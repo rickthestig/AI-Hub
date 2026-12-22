@@ -1,5 +1,6 @@
 """Content-addressed file storage: single-row blobs, sizes, streaming reads, garbage collection."""
 import hashlib, json, os, shutil, sqlite3, time
+from hubstore import db
 from hubstore.db import connect
 from hubstore.lookups import _needs_staged, _restricted
 from hubstore.settings import DATA, HASH_RE, LOW_DISK, MAX_FILE, MAX_FILES
@@ -115,8 +116,11 @@ def _read_row(c,table,rowid,chunk,skip=0):
   while block:=b.read(chunk): yield block
 def iter_blob(h,chunk=1<<20,start=0):
  """Yield a stored blob in chunks using SQLite incremental I/O, so a download never holds the whole file in memory. `start` skips that many
- bytes (a download resumed with an HTTP Range) without reading them: whole parts by their stored length, then a seek within the next one."""
- c=connect()
+ bytes (a download resumed with an HTTP Range) without reading them: whole parts by their stored length, then a seek within the next one.
+ The web server asks for each chunk from whichever worker thread is free, so this has a connection of its own that any thread may use (1.230.0): on a
+ thread's kept one, SQLite refused the second thread and the half-read file stayed open, and that thread then answered from an old copy of the
+ hub (an earlier revision as the latest, saves refused as busy) until it was cleared away."""
+ c=connect() if db.PG else sqlite3.connect(db.DB,timeout=30,check_same_thread=False)
  try:
   for table,rowid in _blob_rows(c,h):
    if start:

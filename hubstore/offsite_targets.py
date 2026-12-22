@@ -15,6 +15,7 @@ from hubstore.db import connect
 from hubstore.lookups import _key_person, _label, _multi_user, _restricted
 from hubstore.offsite_bucket import Bucket, check_endpoint, check_prefix
 from hubstore.offsite_crypt import SUFFIX
+from hubstore.partials import partial_file, partials_sweep
 from hubstore.settings import COPY_DIRS, DATA
 
 COPY_RE=re.compile(r'hub-\d{8}-\d{6}\.sqlite3'+re.escape(SUFFIX))
@@ -95,20 +96,19 @@ def delivered(t,name):
 def deliver(t,copy,keep):
  """Put the encrypted copy (copy: path, name, bytes, sha256, plain, made) at the target, record it, and drop the oldest beyond `keep`."""
  if t['kind']=='folder':
-  folder=_folder(t); tmp=folder/('.partial-'+secrets.token_hex(4))
-  try:
+  folder=_folder(t); partials_sweep(folder)   # 1.228.0
+  with partial_file(folder,share=True) as tmp:
    shutil.copyfile(copy['path'],tmp)
    with open(tmp,'rb') as f: os.fsync(f.fileno())
    if tmp.stat().st_size!=copy['bytes']: raise ValueError('the copy in the folder came out the wrong size')
    os.replace(tmp,folder/copy['name'])
-  finally:
-   if tmp.exists(): tmp.unlink()
  elif t['kind']=='bucket': bucket(t).put_file(copy['name'],copy['path'],copy['sha256'],copy['bytes'])
  else:
   with OUTBOX_LOCK:   # outbox_tidy (also run when a computer reports a fetch) must not delete a copy before its row exists
    OUTBOX.mkdir(parents=True,exist_ok=True); dst=OUTBOX/copy['name']
    if not dst.exists():
-    tmp=OUTBOX/('.partial-'+secrets.token_hex(4)); shutil.copyfile(copy['path'],tmp); os.replace(tmp,dst)
+    partials_sweep(OUTBOX)
+    with partial_file(OUTBOX) as tmp: shutil.copyfile(copy['path'],tmp); os.replace(tmp,dst)
    with connect() as c: _copy_row(c,t,copy)
   return prune(t,keep)
  with connect() as c: _copy_row(c,t,copy)

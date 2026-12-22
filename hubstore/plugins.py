@@ -35,6 +35,7 @@ from hubstore.formats import _pc
 from hubstore.routines import _parse as _pl_parse, _next as _pl_next, _zone as _pl_zone, _canon as _pl_canon
 from hubstore.widgets import _wg_spec, _wg_forget
 from hubstore import board as _pl_board
+from hubstore.planted_marks import planted_holds_update, planted_plugin, planted_plugin_ready
 
 PL_ROOT=Path(__file__).resolve().parent.parent
 PL_BUNDLED_DIR=PL_ROOT/'builtin'/'plugins'   # one folder per bundled plugin, each with its plugin.json
@@ -384,8 +385,9 @@ def _pl_view(c,p,h,full=True):
  if pend:
   pm=_pl_j(pend['manifest'],{})
   out['pending']=dict(version=pm.get('version',''),needs=_pl_perms(pm) if pm else [],new_perms=[x for x in (_pl_perms(pm) if pm else []) if x not in p['approved']],
-   text_changed=bool(pm) and _pl_text_sig(pm)!=_pl_text_sig(m),found=pend['found'],source=pend['source'],error=pend['error'],checked=pend['checked']) if pm or pend['error'] else None
+   text_changed=bool(pm) and _pl_text_sig(pm)!=_pl_text_sig(m),found=pend['found'],source=pend['source'],error=pend['error'],checked=pend['checked'],planted=planted_plugin(c,pm,True) if pm else []) if pm or pend['error'] else None
  else: out['pending']=None
+ out['planted']=planted_plugin(c,m) if p['origin']!='bundled' else []   # 1.234.0: signs of planted instructions in its texts (hubstore/planted_marks.py)
  if full: out['log']=[dict(at=r['at'],event=r['event'],detail=r['detail'],by=r['by']) for r in c.execute('SELECT * FROM plugin_log WHERE plugin=? ORDER BY id DESC LIMIT 10',(p['id'],))]
  return out
 def _pl_answer(c,actor=None):
@@ -402,6 +404,7 @@ def _pl_preview(m,c=None,origin='upload',where=''):
  if c is not None:
   r=c.execute('SELECT origin,manifest FROM plugins WHERE id=?',(m['id'],)).fetchone()
   if r: out['installed']=dict(origin=r[0],version=_pl_j(r[1],{}).get('version',''))
+ with connect() as c2: out['planted']=planted_plugin(c2,m,True)   # 1.234.0: signs of planted instructions, to read before installing
  return out
 
 # ---- the portal's operations (server.py passes _actor: None is the hub's own account) ------------------------------------------------------------
@@ -612,6 +615,7 @@ def plugin_update_check(id: str='',_actor=None):
  with connect() as c: return _pl_answer(c,_actor)
 def _pl_check_many(rows,h,by):
  found=[(p,)+_pl_check_one(None,p) for p in rows if (p['m'].get('source') or {}).get('github') and p['origin']!='bundled']
+ for _p,m,_where,_err in found: planted_plugin_ready(m)   # 1.234.0: before the write lock is taken
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); now=time.time()
   for p,m,where,err in found:
@@ -619,7 +623,7 @@ def _pl_check_many(rows,h,by):
    if not cur: continue
    p=_pl_load(cur)
    newer=_pl_store_pending(c,p,m,where,err,now)
-   if newer and h['updates']=='safe' and _pl_safe(p,m): _pl_apply(c,p,m,by+' (a safe update, by itself)',now)
+   if newer and h['updates']=='safe' and _pl_safe(p,m) and not planted_holds_update(c,p['m'],m): _pl_apply(c,p,m,by+' (a safe update, by itself)',now)
    elif newer: _pl_log(c,p['id'],'update waits',f"version {m['version']} found at {where}",'the hub')
 def plugin_update_apply(id: str,approve: list | None=None,_actor=None):
  """Admin (portal), owners: put in the newer version waiting for a plugin. approve: any new permission it needs, each named (one missing is

@@ -90,7 +90,7 @@ class ClashTests(unittest.TestCase):
   self.assertEqual(text(self.p,'a.txt'),'one\nsettled\nthree\nfour\nFIVE\n')
  def test_redoing_it_drops_the_kept_clash_and_decline_drops(self):
   cid=self.clash().details['clash']
-  store.patch_files(self.p,rev(self.p),'redo',[{'path':'a.txt','old':'five','new':'FIVE'}],auth=self.k,session='m-1')
+  store.patch_files(self.p,rev(self.p),'redo',[{'path':'a.txt','old':'five','new':'FIVE'},{'path':'c.txt','content':'new file, again\n'}],auth=self.k,session='m-1')
   self.assertEqual(store.clashes_mine(auth=self.k)['clashes'][0]['state'],'replaced')
   self.assertNotIn(cid,[i['id'] for i in store.approvals_inbox()['waiting']])
   cid=self.clash().details['clash']
@@ -148,7 +148,7 @@ class ClashTests(unittest.TestCase):
   self.assertIn('(maintainer)',store.clash_get(cid)['decided_by'])
  def test_the_pages(self):
   html=(ROOT/'static'/'clashes.html').read_text(encoding='utf-8'); js=(ROOT/'static'/'clashes.js').read_text(encoding='utf-8')
-  self.assertIn('<script src="clashes.js" defer></script>',html); self.assertEqual(html.count('<script'),3)   # theme-boot, the shared questions (js/ask.js, hub 1.211.0) and its own, no inline code
+  self.assertIn('<script src="clashes.js" defer></script>',html); self.assertEqual(html.count('<script'),4)   # theme-boot, signing in again in place (js/reauth.js, hub 1.231.0), the shared questions (js/ask.js, hub 1.211.0) and its own, no inline code
   self.assertNotIn('innerHTML',js); self.assertNotIn('eval(',js)
   for op in ('clashes_list','clash_get','clash_pick','approval_approve','approval_decline','me_approvals','me_clash_get','me_clash_pick','me_approval_decide'): self.assertIn(f"'{op}'",js)
   page=(ROOT/'static'/'js'/'settings-page.js').read_text(encoding='utf-8')

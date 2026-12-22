@@ -145,21 +145,24 @@ async function archiveAndPrune(){
   const a=asker(),calls=[],opened=[],said=[],byId={};
   const $=id=>byId[id]||(byId[id]={id,value:'10'});
   const env={$,askYesNo:a.askYesNo,busyHandler:(b,f)=>f,api:async(op,args)=>{calls.push([op,args]);return {revisions:4,bytes:2048}},openProject:async id=>{opened.push(id)},notice:t=>said.push(t),
-    current:{id:'p1',name:'Shop site',archived:false},prunePreview:{revisions:4,keep:10},keepLastValue:()=>10,resetPrune(){},fmtBytes:n=>n+' bytes'};
+    current:{id:'p1',name:'Shop site',archived:false},prunePreview:{project:'p1',revisions:4,keep:10},keepLastValue:()=>10,resetPrune(){},fmtBytes:n=>n+' bytes'};
   vm.createContext(env);
+  vm.runInContext(cut('static/js/helpers.js','function countNoun(','async function withBusy('),env);
   vm.runInContext(cut('static/js/actions.js',"$('archive-project').onclick=","$('delete-project').onclick="),env);
   vm.runInContext(cut('static/js/actions.js',"$('prune-run').onclick="),env);
   a.answers=[false];await byId['archive-project'].onclick();same(calls,[],'a no archives nothing');
   needsWords(a.asked[0]);assert.equal(a.asked[0].title,'Archive "Shop site"?');assert.equal(a.asked[0].yes,'Archive project');assert(!a.asked[0].danger,'archiving can be undone');
   // the person moves to another project (the browser's Back button) while the question is open: the project that was asked about is archived
   a.askYesNo=null;env.askYesNo=async o=>{a.asked.push(o);env.current={id:'p2',name:'Other',archived:false};return true};
-  await byId['archive-project'].onclick();same(calls,[['project_archive',{project_id:'p1',archived:true}]]);same(opened,['p1']);assert.equal(said.at(-1),'Project archived.');
+  await byId['archive-project'].onclick();same(calls,[['project_archive',{project_id:'p1',archived:true}]]);same(opened,[],'and you are not pulled back to it (1.231.0)');assert.equal(said.at(-1),'Project archived.');
   env.current={id:'p1',name:'Shop site',archived:true};calls.length=0;a.asked.length=0;env.askYesNo=async o=>{a.asked.push(o);return true};
   await byId['archive-project'].onclick();assert.equal(a.asked.length,0,'unarchiving asks nothing, as before');same(calls,[['project_archive',{project_id:'p1',archived:false}]]);
   calls.length=0;env.askYesNo=async o=>{a.asked.push(o);return false};await byId['prune-run'].onclick();same(calls,[],'a no prunes nothing');
-  const q=a.asked[0];needsWords(q);assert.equal(q.title,'Prune 4 old revision(s)?');assert.equal(q.danger,true);assert(q.text.includes('can no longer be opened, compared or restored')&&q.text.includes('The newest 10 revisions are kept.'));
-  env.askYesNo=async()=>{env.current={id:'p2',name:'Other'};return true};await byId['prune-run'].onclick();
+  const q=a.asked[0];needsWords(q);assert.equal(q.title,'Prune 4 old revisions of "Shop site"?');assert.equal(q.danger,true);assert(q.text.includes('can no longer be opened, compared or restored')&&q.text.includes('The newest 10 revisions are kept.'));
+  env.askYesNo=async()=>true;await byId['prune-run'].onclick();
   same(calls,[['checkpoints_prune',{project_id:'p1',keep_last:10,keep_days:0,dry_run:false}]]);assert.equal(opened.at(-1),'p1');
+  // 1.231.0: another project opened while the question is up: nothing is pruned
+  calls.length=0;env.askYesNo=async()=>{env.current={id:'p2',name:'Other'};return true};await assert.rejects(byId['prune-run'].onclick(),/nothing was pruned/);same(calls,[]);
 }
 
 async function handoffCancel(){
@@ -210,7 +213,7 @@ async function allowLink(){
 
 async function removeOneFile(){
   const log=[];let answer=true,move=null;
-  const env={current:{id:'p1',revision:2},diffState:{a:2,b:1,restore:1},api:async(op,args)=>{log.push([op,args.project_id]);return {revision:3}},openProject:async()=>{},showDiff:async()=>{},notice(){},
+  const env={current:{id:'p1',revision:2},diffState:{project:'p1',a:2,b:1,restore:1},projectReload:async()=>{},api:async(op,args)=>{log.push([op,args.project_id]);return {revision:3}},openProject:async()=>{},showDiff:async()=>{},notice(){},
     askYesNo:async()=>{if(move)move();return answer}};
   vm.createContext(env);vm.runInContext(cut('static/js/history.js','async function restoreOneFile(','\n}\n')+'\n}',env);
   answer=false;await env.restoreOneFile('new.txt',1,true);same(log,[]);

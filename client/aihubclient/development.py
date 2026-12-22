@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from . import worker_timings
+from .sync_rules import left_text, split_paths
 
 IMAGES = {
     'base': 'buildpack-deps:bookworm-scm',
@@ -241,6 +242,9 @@ def checkout(hub, project, root, maximum, revision=None):
     # `revision` checked an older manifest against the latest revision's sizes, so a review started after another task had landed failed with
     # "Project snapshot verification failed" on the files that task changed (Jobsite, Dec 15), and the finished work went round again.
     revision, files = data.get('selected_revision', data['revision']), data['manifest']
+    files, left = split_paths(hub, files)   # a path no computer holds (dist/x, from an agent's save) is not worth a failed task
+    if left:
+        hub.log(f'Revision {revision} without what computers never hold: ' + left_text(left))
     if not files:
         return revision, files
     sizes = hub.api('file_sizes', project_id=project, revision=revision)['sizes']

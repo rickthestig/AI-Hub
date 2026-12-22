@@ -86,6 +86,7 @@ class SelectivePush(unittest.TestCase):
             with patch.object(aihub, "project_rule", return_value=False), \
                  patch.object(aihub, "scan", return_value=current), \
                  patch.object(aihub, "secrets_guard") as guard, \
+                 patch.object(aihub, "api_opt", side_effect=lambda *a, **k: dict(revision=aihub.load(state)["revision"], manifest=dict(aihub.load(state)["manifest"]))), \
                  patch.object(aihub, "send_checkpoint", return_value={"revision": 2}) as send:
                 with self.assertRaises(RuntimeError):
                     aihub.push(root, "bad", only=["src/a", "missing"])

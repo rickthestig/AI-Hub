@@ -42,6 +42,7 @@ from .task_lease import _LeaseLost, _check_lease, _heartbeat  # (moved to task_l
 from .task_cli import wait_for, _print_task, main, takeover  # noqa: F401  (moved to task_cli.py in client aihub-1.57.0; still found here)
 from .task_agents import candidates, _limit_hit, run_agent, _files_note, wanted_model  # (moved to task_agents.py in client aihub-1.57.0; still found here)
 from . import task_live  # aihub-1.60.0: watch and steer (hub 1.122.0)
+from . import receiver_outbox as outbox, receiver_tidy  # aihub-1.90.0: answers kept until the hub has them; how a run ended
 
 try:
     from aihubclient import hub_patch
@@ -103,7 +104,7 @@ def _cut(text, limit):
 
 
 def options(hub):
-    opts = hub.agent_config().get('tasks') or {}
+    opts = getattr(hub, 'agent_settings', hub.agent_config)().get('tasks') or {}
     if not isinstance(opts, dict) or opts.get('mode', 'ask') not in MODES:
         raise RuntimeError('agent.json "tasks" needs "mode": "ask", "auto" or "off"')
     if opts.get('board', 'auto') not in BOARD:
@@ -213,6 +214,8 @@ def poll(hub, seen):
                 continue  # that question is still on screen
         if _holder(hub, tid):
             continue  # another AI Hub client here is asking about it or running it
+        if outbox.get(hub, 'answer', tid):
+            continue  # done here already: its answer is on its way (aihub-1.90.0)
         quiet = background(opts, t)
         auto = quiet or (opts.get('mode') == 'auto' and trusted(opts, t))
         hub.log(f"prompt handoff {t['id']} from {t.get('from_label', '')}: "
@@ -349,6 +352,9 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
 def run(hub, task_id, ask=False, ms=None):
     """Do one task waiting here: in the detached helper poll() starts, or by hand (`aihub.py task run --id ID`). Returns True when answered.
     While it asks or runs, no other helper on this computer (another AI Hub client's) asks about the same task."""
+    kept = outbox.get(hub, 'answer', task_id)
+    if kept:   # aihub-1.90.0: it ran here and only its answer did not get through
+        return outbox.send(hub, kept) == 'sent'
     if not _take(hub, task_id):
         hub.log(f'Prompt handoff {task_id}: another AI Hub client on this computer is already asking about it or running it')
         return False
@@ -414,8 +420,9 @@ def _run(hub, task_id, ask, ms):
         return False
     except Exception as e:
         hub.log(f'Prompt handoff {task_id} failed: {e}')
+        receiver_tidy.ended(hub, safe_id(task_id), 'failed')
         with contextlib.suppress(Exception):
-            hub.api('prompt_handoff_reply', handoff_id=task_id, reply=f'Could not do it on {socket.gethostname()}: {e}', failed=True)
+            outbox.send(hub, outbox.keep(hub, 'answer', task_id, f'Could not do it on {socket.gethostname()}: {e}', 'failed'))
         if ask:  # a task run in the background tells only its sender (the board), never this screen
             hub.receiver_notice('The task from ' + (t.get('from_label') or 'another computer') + ' did not finish:\n\n' + str(e)[:400])
         return False
@@ -423,12 +430,10 @@ def _run(hub, task_id, ask, ms):
         with contextlib.suppress(Exception):
             from . import worker_shots
             worker_shots.send(hub, task_id, hub.CONFIG.with_name('tasks').resolve() / safe_id(task_id))
-    try:
-        hub.api('prompt_handoff_reply', handoff_id=task_id, reply=answer)
-    except RuntimeError as e:
-        if t.get('lease_seconds') and 'lease' in str(e).lower():   # the hub has the last word on a leased claim (aihub-1.53.1)
-            hub.log(f'Prompt handoff {task_id}: reply refused ({e}); the run\'s output stays in run.log in this task\'s folder')
-            return False
-        raise
+    receiver_tidy.ended(hub, safe_id(task_id), 'answered')
+    # aihub-1.90.0: written down first, so an outage no longer loses it: the receiver sends it once the hub is back. The hub has the last word
+    # on a leased claim (aihub-1.53.1): an answer it refuses stays in this task's folder (answer.txt, and the run's output in run.log).
+    if outbox.send(hub, outbox.keep(hub, 'answer', task_id, answer)) != 'sent':
+        return False
     hub.log(f'Prompt handoff {task_id} answered')
     return True

@@ -68,6 +68,7 @@ const noticeListeners=[];
    stays ms milliseconds (10 seconds unless given; hovering or focusing it holds it), and calls opts.onGone(pressed) once when it leaves:
    pressed is true when the button was used. Returns the toast element. */
 const notice=(text,error=false,opts)=>{
+  if(error&&typeof reauthQuiet==='function'&&reauthQuiet(text))return null;   // 1.231.0: a timer's "sign in" while the signed-out banner says it
   const box=$('notice');
   toastHost(box);
   for(const fn of noticeListeners){try{fn(text,!!error)}catch(e){}}
@@ -130,12 +131,36 @@ function apiUnreachable(e){
   const n=new TypeError(off?'You are offline. Check your connection, then try again.':'Could not reach the hub. Check your connection, then try again.');
   n.cause=e;n.unreachable=true;return n;
 }
-async function api(op,args={},signal){let r;try{r=await fetch('api/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})})}catch(e){throw apiUnreachable(e)}const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){stepUp('','oauth/portal?next='+stepUpBack());throw Error('Sign in to continue, then retry.')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
+/* Reads that timers make over and over (hub 1.231.0, N7): each gives up after 20 seconds, so a connection that died while the laptop slept
+   cannot hold a panel still until the page is loaded again. Reads only, by name: a change is never cut off, it may have been made. */
+const API_READ_MS=20000,API_TIMED=new Set(['board_list','board_stamp','board_task_get','board_completed','board_agents','board_settings','board_lessons','agent_results_list',
+  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get']);
+function apiLate(){const e=Error('The hub has not answered for 20 seconds.');e.name='TimeoutError';return e}
+async function api(op,args={},signal){
+  if(typeof reauthHeld==='function'&&reauthHeld(op))throw reauthError(true);   // 1.231.0: signed out, and nobody pressed anything (static/js/reauth.js)
+  const timed=!signal&&API_TIMED.has(op),gaveUp=e=>timed&&(!!(signal&&signal.aborted)||!!e&&(e.name==='TimeoutError'||e.name==='AbortError'));
+  if(timed)signal=portalDeadline(API_READ_MS);
+  let r;
+  try{r=await fetch('api/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})})}
+  catch(e){throw gaveUp(e)?apiLate():apiUnreachable(e)}
+  const data=await r.json().catch(e=>{if(gaveUp(e))throw apiLate();return API_BAD}),d=data===API_BAD?{}:(data||{});
+  if(r.status===401&&d.error==='Authentication required'){
+    const to='oauth/portal?next='+stepUpBack();
+    if(typeof sessionEnded==='function'){sessionEnded(to);throw reauthError()}
+    stepUp('',to);throw Error('Sign in to continue, then retry.');
+  }
+  if((r.ok||d.stepup)&&typeof reauthOk==='function')reauthOk();
+  if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}
+  if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);
+  if(data===API_BAD)throw Error('The hub sent an unreadable response.');
+  if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);
+  return data;
+}
 let portalWhoPromise=null,portalWhoData=null;
-function portalDeadline(){
-  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)return AbortSignal.timeout(15000);
+function portalDeadline(ms=15000){
+  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)return AbortSignal.timeout(ms);
   const controller=new AbortController();
-  setTimeout(()=>controller.abort(),15000);
+  setTimeout(()=>controller.abort(),ms);
   return controller.signal;
 }
 function portalWho(fresh){
@@ -161,7 +186,27 @@ function portalMay(op,w=portalWhoData){
    the sign-in page comes straight back here, to the same view and tab (the whole address, with the # that static/js/route.js keeps, is the
    sign-in's next; hub 1.53.0), and the change is then made again by hand. */
 function stepUpBack(){return encodeURIComponent(location.pathname+location.hash)}
-function run(fn){return async e=>{if(e)e.preventDefault();try{await fn(e)}catch(err){notice(err.message,true)}}}
+/* run(fn): a handler that shows what goes wrong. Hub 1.231.0 (Q-15): a second press of the same button while the first still runs does nothing,
+   so nothing is made or sent twice. The place you are in counts: a way in (a tab, a project's card) pressed again after you went somewhere else
+   is a new press, and after a minute without an answer the button works again. again=true lets every press through (a board card: the last
+   one pressed wins). */
+const RUN_BUSY_MS=60000,runBusy=new WeakMap();   // button -> {place, at}
+function runButton(e){
+  const b=e&&(e.submitter||e.currentTarget);
+  return b&&/^(BUTTON|FORM)$/i.test(b.tagName||'')?b:null;
+}
+function runPlace(){return typeof currentView==='string'?currentView:''}
+function run(fn,again){return async e=>{
+  if(e)e.preventDefault();
+  const b=again?null:runButton(e),was=b&&runBusy.get(b),mine={place:'',at:Date.now()};
+  if(was&&was.place===runPlace()&&mine.at-was.at<RUN_BUSY_MS)return;
+  try{
+    const going=fn(e);
+    if(b&&going&&typeof going.then==='function'){mine.place=runPlace();runBusy.set(b,mine)}   // the place after the press: a tab has moved by now
+    await going;
+  }catch(err){notice(err.message,true)}
+  finally{if(b&&runBusy.get(b)===mine)runBusy.delete(b)}
+}}
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */
 function openDialog(d){
   if(d.open)return;

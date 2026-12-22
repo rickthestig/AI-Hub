@@ -22,7 +22,7 @@ $('archive-project').onclick=busyHandler($('archive-project'),async()=>{
   const archive=!current.archived,id=current.id;   // hub 1.226.0: the id is read before the question, which no longer blocks the page
   if(archive&&!await askYesNo({title:`Archive "${current.name}"?`,text:'It is hidden from the default list but everything is kept and it still syncs.',yes:'Archive project'}))return;
   await api('project_archive',{project_id:id,archived:archive});
-  await openProject(id);
+  await projectReload(id);
   notice(archive?'Project archived.':'Project unarchived.');
 });
 $('delete-project').onclick=busyHandler($('delete-project'),async()=>{
@@ -31,15 +31,15 @@ $('delete-project').onclick=busyHandler($('delete-project'),async()=>{
   if(!await askTyped({title:`Delete "${name}"?`,text:'This permanently deletes the project with its whole history. This cannot be undone.',expect:name,accept:[id],
     expectLabel:"Type the project's name to delete it: ",label:"The project's name",mismatch:'The typed name does not match, so nothing was deleted.',yes:'Delete project'}))return;
   await api('project_delete',{project_id:id,confirm:id});
-  current=null;
-  view('projects');
+  if(current&&current.id===id){const here=currentView==='detail';current=null;if(here)view('projects')}   // 1.231.0: not when another project was opened meanwhile
   await refresh();
   notice('Project deleted.');
 });
 /* ---- Project detail: storage and history ---- */
 let prunePreview=null;
 async function renderStats(){
-  const s=await api('project_stats',{project_id:current.id});
+  const still=projectStill(),s=await api('project_stats',{project_id:current.id});
+  if(!still())return;   // 1.231.0: another project was opened meanwhile
   const k='p:'+current.id+':';
   $('stats').replaceChildren(
     stat('files (latest)',s.files,'',{scope:k}),
@@ -62,9 +62,10 @@ function keepLastValue(){
   return n;
 }
 $('prune-preview').onclick=busyHandler($('prune-preview'),async()=>{
-  const keep=keepLastValue();
-  const r=await api('checkpoints_prune',{project_id:current.id,keep_last:keep,keep_days:0,dry_run:true});
-  prunePreview={keep,revisions:r.revisions};
+  const keep=keepLastValue(),id=current.id,still=projectStill();
+  const r=await api('checkpoints_prune',{project_id:id,keep_last:keep,keep_days:0,dry_run:true});
+  if(!still()||parseInt($('keep-last').value,10)!==keep)return;   // 1.231.0: these numbers belong to the project (and the number) they were asked for
+  prunePreview={project:id,keep,revisions:r.revisions};
   $('prune-result').textContent=r.revisions
     ?`Would prune ${r.revisions} revision(s) (${r.first} to ${r.last}) and free about ${fmtBytes(r.bytes)}.`
     :'Nothing to prune with that setting.';
@@ -76,8 +77,10 @@ $('prune-run').onclick=busyHandler($('prune-run'),async()=>{
   const keep=keepLastValue();
   if(keep!==prunePreview.keep){resetPrune();throw Error('Preview again after changing the number.')}
   const id=current.id;
-  if(!await askYesNo({title:`Prune ${prunePreview.revisions} old revision(s)?`,text:`Pruned revisions keep only a one-line summary and can no longer be opened, compared or restored. The newest ${keep} revisions are kept.`,yes:'Prune revisions',danger:true}))return;
+  if(prunePreview.project!==id){resetPrune();throw Error('Preview again: the numbers were for another project.')}
+  if(!await askYesNo({title:`Prune ${countNoun(prunePreview.revisions,'old revision')} of "${current.name}"?`,text:`Pruned revisions keep only a one-line summary and can no longer be opened, compared or restored. The newest ${keep} revisions are kept.`,yes:'Prune revisions',danger:true}))return;
+  if(!prunePreview||prunePreview.project!==id||!current||current.id!==id)throw Error('Another project was opened while the question was open, so nothing was pruned.');
   const r=await api('checkpoints_prune',{project_id:id,keep_last:keep,keep_days:0,dry_run:false});
-  await openProject(id);
+  await projectReload(id);
   notice(`Pruned ${r.revisions} revision(s), freed about ${fmtBytes(r.bytes)}.`);
 });

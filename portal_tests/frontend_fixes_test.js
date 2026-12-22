@@ -71,9 +71,8 @@ async function testBase() {
   Object.assign(popup.location,{origin:ctx.location.origin,pathname:ctx.location.pathname});
   checkPopup();
   ok(!modal.open&&popup.closed,'return closes the foreground window');
-  // Allow only same-origin provider redirects.
+  // Allow only same-origin provider redirects.   (reauth.js is loaded above; it holds its own state since hub 1.231.0, so once per page)
   assigned = '';
-  vm.runInContext(fs.readFileSync(path.join(staticDir,'js','reauth.js'),'utf8'),ctx);
   assigned=vm.runInContext("stepUpTarget('https://hub.example/ai/oauth/sso-start?p=okta&stepup=1')", ctx);
   same(assigned, '/ai/oauth/sso-start?p=okta&stepup=1&next=%2Fai%2F%23settings%2Fsecurity', 'base.js stepUp accepts same-origin SSO URL');
   assigned = '';

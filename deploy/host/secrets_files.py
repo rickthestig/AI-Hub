@@ -45,12 +45,35 @@ def new_code(cfg):
 def ensure(cfg):
     """Create whatever is missing. Returns True when a setup code was just made."""
     Path(cfg['data_dir']).mkdir(parents=True, exist_ok=True)
+    private_data(cfg)
     if not token_path(cfg).exists() or not token_path(cfg).read_text().strip():
         _write_private(token_path(cfg), secrets.token_urlsafe(48))
     if not code_path(cfg).exists() or not code_path(cfg).read_text().strip():
         new_code(cfg)
         return True
     return False
+
+
+def private_data(cfg):
+    """The data folder holds every project, memory and sign-in record: open to this user only, as are the database and the backups in it. Without
+    this they follow the computer's umask, which on many systems lets every account there read them. Not for Windows, where a folder under your
+    profile already is. Returns the paths that could not be changed (another user owns them), and says so."""
+    if os.name == 'nt':
+        return []
+    data, left = Path(cfg['data_dir']), []
+    backups = data / 'backups'
+    inside = [p for p in backups.rglob('*') if not p.is_symlink()] if backups.is_dir() and not backups.is_symlink() else []
+    for path in [data, *(p for p in data.glob('*.sqlite3*') if p.is_file() and not p.is_symlink()), *([backups] if backups.is_dir() else []), *inside]:
+        mode = 0o700 if path.is_dir() else 0o600
+        try:
+            if path.stat().st_mode & 0o777 != mode:
+                os.chmod(path, mode)
+        except OSError:
+            left.append(path)
+    if left:
+        print(f'Note: other accounts on this computer may be able to read {left[0]}' + (f' and {len(left) - 1} more' if len(left) > 1 else '')
+              + ': it belongs to another user.', flush=True)
+    return left
 
 
 def read_code(cfg):

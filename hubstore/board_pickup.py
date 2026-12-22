@@ -63,7 +63,7 @@ def _blocking(c,t):
  out=[]
  for d in deps:
   r=found.get(d)
-  if r is None: out.append(dict(id=d,title='a removed task',status='gone')); continue
+  if r is None: continue   # 1.228.0: a deleted task is not waited for (board._unfinished)
   if r['status']=='done' or (r['status']=='review' and r['stage']=='batch'): continue
   out.append(dict(id=r['id'],title=r['title'],status=r['status']))
  return out

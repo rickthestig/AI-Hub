@@ -18,6 +18,8 @@ import sys
 import time
 from pathlib import Path
 from .receiver_desktop import receiver_options, receiver_gui_env, receiver_can_ask, close_note, receiver_message, alert_options, receiver_notice, show_alerts  # noqa: F401  (moved to receiver_desktop.py in client aihub-1.57.0; still found here)
+from .receiver_state import CONF, after_pull_state  # aihub-1.90.0
+from .sync_rules import left_text, split_paths
 from .receiver_handoffs import handoff_report, sync_busy, wait_for_folder, handoff_waiting, receive_handoff, announce_handoffs, announce_tasks  # noqa: F401  (moved to receiver_handoffs.py in client aihub-1.57.0; still found here)
 def command_list(hub,value):
  """agent.json commands are argument lists (no shell), e.g. [["docker","compose","up","-d","--build"]]."""
@@ -123,13 +125,22 @@ def handle_task(hub,task,conf):
  if task['kind']=='sync':
   before=hub.load(root/'.aihub'/'state.json')['revision']
   docker=hub.client_part('docker_deploy') if entry.get('docker_stack') else None   # aihub-1.78.0: the project runs in a Docker stack here
-  if task['revision'] and before>=task['revision'] and not (docker and docker.needs_deploy(root,before)): return 'done',f'Already at revision {before}'
+  steps=entry.get('after_pull'); owed=bool(steps and after_pull_state(hub,root).get('owed'))
+  if task['revision'] and before>=task['revision'] and not owed and not (docker and docker.needs_deploy(root,before)): return 'done',f'Already at revision {before}'
   buffer=io.StringIO()
-  with contextlib.redirect_stdout(buffer): hub.pull(root)  # refuses to overwrite local edits or a pending checkpoint
+  if steps and not owed: after_pull_state(hub,root,{'owed':True})   # written first: a stop between the pull and the commands leaves it owed
+  try:
+   with contextlib.redirect_stdout(buffer): hub.pull(root)  # refuses to overwrite local edits or a pending checkpoint
+  except Exception:
+   if steps and not owed and hub.load(root/'.aihub'/'state.json')['revision']==before: after_pull_state(hub,root,{'owed':False})   # nothing moved, so nothing is owed
+   raise
   after=hub.load(root/'.aihub'/'state.json')['revision']
-  note=f'Pulled revision {before} -> {after}'
-  if entry.get('after_pull') and after!=before:
-   ok,output=hub.run_commands(entry['after_pull'],root,project=task['project'],use='deploys')
+  note=f'Pulled revision {before} -> {after}'+''.join('\n'+l for l in buffer.getvalue().splitlines() if l.startswith(('Cannot be read here','Kept a copy')))
+  if steps and after==before and not owed: after_pull_state(hub,root,{'owed':False})
+  if steps and (after!=before or owed):
+   if after==before: note+=' (its commands had not succeeded here yet, so they run again)'
+   ok,output=hub.run_commands(steps,root,project=task['project'],use='deploys')
+   if ok: after_pull_state(hub,root,{'owed':False,'done':after})
    if not ok or not docker: return ('done' if ok else 'failed'),note+'\n'+output
    note+='\n'+output
   if docker and docker.needs_deploy(root,after):
@@ -153,13 +164,13 @@ def check_task(hub,task,conf):
  work=Path(tempfile.mkdtemp(prefix='aihub-check-')).resolve()
  try:
   remote=hub.api('get_project',project_id=task['project'],revision=task['revision'],history=False)
-  caps={'blob':True}
-  for name,h in sorted(remote['manifest'].items()):
+  caps={'blob':True}; held,left=split_paths(hub,remote['manifest'])   # a path no computer holds (dist/x, from an agent's save) is not worth a failed check
+  for name,h in sorted(held.items()):
    if not hub.valid_hash(h): raise RuntimeError('Invalid blob hash for '+name)
    dest=hub.local_path(work,name); dest.parent.mkdir(parents=True,exist_ok=True)
    hub.fetch_file(task['project'],name,h,remote['revision'],dest,caps)
   ok,output=hub.run_commands(commands,work,project=task['project'],use='checks')
-  return ('done' if ok else 'failed'),f"Checked revision {remote['revision']} ({len(remote['manifest'])} files) in a temporary folder\n"+output
+  return ('done' if ok else 'failed'),f"Checked revision {remote['revision']} ({len(held)} files) in a temporary folder\n"+(f'Not among them, because computers never hold them: {left_text(left)}\n' if left else '')+output
  finally: shutil.rmtree(work,ignore_errors=True)
 def agent(hub,once=False,interval=30):
  """One receiver per device config; repeated starts cannot duplicate popups or tasks."""
@@ -228,13 +239,22 @@ def agent_loop(hub,once=False,interval=30):
   if secrets: secrets()
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()
- checked=checkin()
+ def look_in():
+  """checkin, where a fault of any kind costs that check-in only (aihub-1.90.0); the next try comes a minute later."""
+  try: return checkin()
+  except Exception as e: hub.log('check-in: '+(str(e) or repr(e))); return time.time()-540
+ jobs=hub.client_part('receiver_jobs'); outbox=hub.client_part('receiver_outbox'); saves=hub.client_part('save_problems'); tidy=hub.client_part('receiver_tidy')
+ CONF['loop']=True
+ if not once: jobs._load_all(hub)   # now, not when first needed: the program on disk may be another version by then (an update, --rollback, --pin)
+ checked=look_in()
  hub.log(f'AI Hub agent running on {socket.gethostname()}; computer pc-{hub.fingerprint()[:12]}')
  announced={}; asked={}; down=None; told=False; alerts_at=0; backups_at=time.time()-840   # the first automatic fetch a minute after start
  stack_at=time.time()-840   # aihub-1.66.0: the first look at the OpenCode stack a minute after start (an update restarts the receiver)
+ tidy_at=0; faults=0; fault=None; said=('',0)   # aihub-1.90.0: the clean-up of old task folders and the log; how many looks in a row went wrong, and what was logged about it
  while True:
   try:
-   if time.time()-checked>600: checked=checkin()  # also how a mode chosen in the portal arrives
+   if time.time()-checked>600: checked=look_in()  # also how a mode chosen in the portal arrives
+   outbox.resend(hub)   # aihub-1.90.0: what an outage left unsent goes first, before the hub hands the same work out again
    hub.announce_handoffs(announced)
    hub.announce_tasks(asked)
    if not once and time.time()-alerts_at>300: alerts_at=time.time(); hub.show_alerts()
@@ -246,25 +266,45 @@ def agent_loop(hub,once=False,interval=30):
     if stack_tick: stack_tick()
    if told: hub.receiver_notice('AI Hub is reachable again.')
    down=None; told=False
-   conf=hub.agent_config()
+   conf=hub.agent_settings()
    restart=False
-   for task in hub.api('tasks_claim'):
+   outbox.resend(hub)   # again: this look may have begun with the hub still away
+   here=[] if once else jobs.tick(hub); running=jobs.names(here)
+   for task in hub.api_opt('tasks_claim',{'running':running} if running else {}) if jobs.room(hub,here) else []:
     hub.log(f"task {task['id']}: {task['kind']} {task['name']} {task['project']}")
+    if task['id'] in running: continue   # still going here (an older hub hands it out again after 30 minutes)
+    kept=outbox.get(hub,'task',task['id'])
+    if kept: hub.log('  done here before: sending what came of it'); outbox.send(hub,kept); continue
+    if once: jobs.forget(hub,str(task['id']))   # left waiting by a receiver that no longer runs
+    elif jobs.is_long(hub,task,conf): jobs.add(hub,task,jobs.key_of(task,conf)); continue   # beside this loop (receiver_jobs.py)
     try: status,output=hub.handle_task(task,conf)
     except Exception as e: status,output='failed',str(e)
     hub.log(f'  -> {status}: {output.splitlines()[0] if output else ""}')
-    hub.api('tasks_report',task_id=task['id'],status=status,result=output)
+    outbox.send(hub,outbox.keep(hub,'task',task['id'],output,status))   # one that cannot be sent now is kept; the rest of the batch goes on
     if task.get('restart'): restart=True
+   for root in saves.due(hub):   # end-of-turn saves that failed, now that the hub answers (save_problems.py)
+    if once: saves.again(hub,root)
+    else:
+     job=jobs.save_job(root)
+     if not any(j['id']==job['id'] for j in here): jobs.add(hub,job,os.path.realpath(root),lane='save')
+   if not once: jobs.tick(hub)
+   if not once and time.time()-tidy_at>3600: tidy_at=time.time(); tidy.tick(hub)
+   if faults: hub.log('agent: working again'+(f' after {faults} tries' if faults>1 else '')); faults=0; said=('',0)
    if restart and not once: hub.restart_receiver()
-  except (RuntimeError,OSError) as e:
-   hub.log('agent: '+str(e))
+  except Exception as e:   # aihub-1.90.0: anything but a stop signal, or one bad answer would end the receiver for good
    if once: raise
+   faults+=1; fault=e; text=str(e) if isinstance(e,(RuntimeError,OSError)) and str(e) else repr(e)
+   if said[0]!=text or time.time()-said[1]>3600: hub.log('agent: '+text); said=(text,time.time())   # once, not at every look
    # Tell the person at this computer once when the hub stays unreachable, and once when it is back.
-   down=down or time.time(); options=hub.alert_options()
+   if not isinstance(e,(RuntimeError,OSError)): options={'mode':'off'}   # a fault here, not an outage: the log has it
+   else:
+    down=down or time.time()
+    try: options=hub.alert_options()
+    except RuntimeError: options={}   # agent.json is damaged and never was good
    if not told and options.get('mode','notify')!='off' and time.time()-down>=float(options.get('down_minutes',5))*60:
     told=True; hub.receiver_notice('AI Hub cannot be reached since '+time.strftime('%H:%M',time.localtime(down))+'.\n\n'+str(e)[:300])
   if once: return
-  time.sleep(interval)
+  jobs.rest(hub,interval if not faults or isinstance(fault,(RuntimeError,OSError)) else min(300,interval*2**min(faults-1,6)))   # a fault of this program itself: less and less often; an outage: as always
 def restart_receiver(hub):
  """After a portal-requested update replaced the client: tell the hub the new version (enroll with the new program) and run it."""
  here=Path(hub.__file__).resolve()

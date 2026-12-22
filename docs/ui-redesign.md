@@ -31,6 +31,26 @@ statuses, review rules and Card detail choice are unchanged. Test: portal_tests/
 
 Untried: a real phone and a wide desktop on the live hub; a screen reader on the new status words.
 
+## Getting around, and staying where you are, hub 1.231.0
+
+static/js/route.js, reauth.js, base.js and helpers.js. Tests: portal_tests/route_test.js, signed_out_test.js, portal_nav_test.js.
+
+- **Back and Forward stay in the hub.** Each page, project, board task, decision and Help has its own step in the browser's history; a tab, a
+  part of Settings or a revision changes the step you are on. The page comes back scrolled to where it was. Closing a task, decision or Help
+  goes back a step instead of adding one. Back closes a pop-up that is open, but one with something typed in it stays, and so do you; the file
+  editor asks about its changes. The token of an alert's Allow link is taken out of the history when you leave that place.
+- **Signed out.** When a sign-in ends, a button you press opens the sign-in window; a page that was only refreshing itself shows one line, "You
+  are signed out", with a Sign in button, and stops asking until you are back (it looks once a minute, and when you return to the tab, so a
+  sign-in in another tab counts). Then it catches up by itself, or offers to when you have something typed on it. Alerts, Clashes, the Setup
+  guide and Sign-in and passkeys do the same, so what you typed there stays. A change that needs a fresh sign-in asks as before.
+- **No pulling back.** A save, import or backup that takes a while no longer returns you to the page it started on.
+- **Panels that cannot be read** say "Couldn't load ..." with a Retry and keep what they show. Nothing is said for a feature an older hub does
+  not have or a role may not read, nor while offline or signed out, when a banner says it. The reads that repeat give up after 20 seconds, so one
+  dead connection cannot hold a panel still; a change is never cut off.
+- **One press, one action.** Pressing a button again while its first press still runs does nothing.
+
+Untried: a real browser, phone and the desktop app; swiping back on an iPhone.
+
 ## A calmer Home (UI-01, UI-07, UX-HOME), hub 1.196.0
 
 static/js/home-calm.js, a pilot you turn on and off with the chip on Home (Try the simpler Home, Classic Home), kept in this browser
@@ -230,7 +250,8 @@ portal_tests/catch_up_test.js, hub_tests/upcoming_cases.py.
   incidents_list and cost_ledger: tasks finished, new blockers (each with uxBlocker's why and next step), decisions made, incidents opened
   (one line per incident, however many failures it groups) and spending (reported apart from estimated). The point starts a day before your
   first visit and moves only on Mark reviewed (kept per account with prefs.js); Undo restores the previous one. Opening Home, a second tab or
-  a part that failed to load never moves it, and Mark reviewed stays off until every part has loaded.
+  a part that failed to load never moves it, and Mark reviewed stays off until every part has loaded. Both sections are read at most once a
+  minute, only while Home is on screen, and stay open through it; "50 or more" means the hub's answer was full (hub 1.231.0).
 - **What runs next (UX-18).** upcoming_runs(hours) lists routines (next_run), scheduled tests (maint_tests_get's next run, computers, zone,
   last run's length as an estimate) and automation windows (window_next) in time order. A clock change in the schedule's zone before a run is
   said; two runs on one computer whose times overlap (the estimate, or 15 minutes) are named on both and in conflicts. Home shows the next

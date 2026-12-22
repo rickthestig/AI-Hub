@@ -40,7 +40,7 @@ function policyButton(t,withExpiry=true){   // withExpiry=false for approved app
     const expires=date?Date.parse(date+'T00:00:00Z')/1000:null;
     if(date&&(!Number.isFinite(expires)||new Date(expires*1000).toISOString().slice(0,10)!==date))throw Error('Invalid date');
     await api('key_policy',{id:t.id,read_only:mode==='read-only',can_publish:mode==='publish',expires});
-    await connections();
+    await connectionsAgain();
   });
   return policy;
 }
@@ -54,8 +54,11 @@ function connComputerHead(pc,count){
   head.append(el('strong',pc.name),' ',id,' ',el('small',countNoun(count,'client'),'muted'));
   return head;
 }
-async function connections(){
-  view('connections');
+// 1.231.0: loading and showing are two things: after a change the list loads again only while this page is on screen, so a slow answer never pulls
+// you back here (every way in to the page loads it anyway).
+async function connections(){view('connections');await connectionsLoad()}
+async function connectionsAgain(){if(currentView==='connections')await connectionsLoad()}
+async function connectionsLoad(){
   if(!$('tokens').children.length||$('tokens').querySelector('.skel'))$('tokens').replaceChildren(...skelRows(2));
   const [allKeys,computers,latest,convs]=await Promise.all([api('tokens_list'),api('computers_list'),api('client_latest').catch(()=>({client:''})),api('conversations_list').catch(()=>[])]);
   // hub 1.212.0: on a multi-user hub, Mine or Everyone (static/js/hub-views.js); a one-person hub lists every key as before
@@ -81,7 +84,7 @@ async function connections(){
     if(t.groupHead)$('tokens').append(t.groupHead);
     const row=el('div',undefined,'token-row');
     const b=el('button','Revoke','danger-ghost sm');b.type='button';
-    b.onclick=run(async()=>{if(!await askYesNo({title:'Revoke access for '+t.label+'?',yes:'Revoke access',danger:true}))return;await api('tokens_revoke',{id:t.id});await connections()});
+    b.onclick=run(async()=>{if(!await askYesNo({title:'Revoke access for '+t.label+'?',yes:'Revoke access',danger:true}))return;await api('tokens_revoke',{id:t.id});await connectionsAgain()});
     const info=el('span',undefined,'row-info');
     const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.enrolled?'enrolled':t.bound?'needs enrollment':'not bound',t.enrolled?'success':t.bound?'warn':'neutral'));
     const whose=typeof hvWhose==='function'?hvWhose(t):t.person?[t.person+'\'s',t.person+'\'s key (Settings, People)']:null;   // another person's key (hub 1.32.0); under Everyone, whose every key is (1.212.0)
@@ -95,15 +98,15 @@ async function connections(){
     const detail=el('div',undefined,'computer-detail');
     detail.append(el('p',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted small-note'));
     const actions=el('span',undefined,'row-actions'),more=el('div',undefined,'actions start computer-settings');
-    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!await askYesNo({title:'Unbind '+t.label+'?',text:'The next computer to use its key becomes its device.',yes:'Unbind computer'}))return;await api('device_unbind',{id:t.id});await connections()});more.append(u)}
+    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!await askYesNo({title:'Unbind '+t.label+'?',text:'The next computer to use its key becomes its device.',yes:'Unbind computer'}))return;await api('device_unbind',{id:t.id});await connectionsAgain()});more.append(u)}
     more.append(policyButton(t));
     const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
-    restrict.onclick=run(async()=>{await api('device_restrict',{id:t.id,restricted:!t.restricted});await connections()});
+    restrict.onclick=run(async()=>{if(!await restrictAsk(t.label,t.restricted))return;await api('device_restrict',{id:t.id,restricted:!t.restricted});await connectionsAgain()});
     // Mode per client, chosen here and applied by the client at its next check-in (about every ten minutes). "computer decides" sends nothing.
     const modes=t.modes||{},wish=(key,label,options,actual)=>{
       const s=el('select',undefined,'sm mode-select');s.title=label+(actual?' (now on that computer: '+actual+')':'');
       for(const [value,text] of options){const o=el('option',text);o.value=value;if((modes[key]||'')===value)o.selected=true;s.append(o)}
-      s.onchange=run(async()=>{await api('device_mode_set',{id:t.id,handoffs:key==='handoffs'?s.value:modes.handoffs||'',launch:key==='launch'?s.value:modes.launch||''});await connections()});
+      choiceAsk(s,{save:async to=>{await api('device_mode_set',{id:t.id,handoffs:key==='handoffs'?to:modes.handoffs||'',launch:key==='launch'?to:modes.launch||''});notice(t.label+': '+label+' saved. The computer takes it on when it next checks in.');return connectionsAgain}});
       return s;
     };
     more.append(
@@ -117,10 +120,10 @@ async function connections(){
     if(set.length)detail.append(el('p',set.join(' · '),'muted small-note row-set'));
     const own=conversationsNext(convs.filter(r=>r.device===t.id&&!shown.has(r.computer)),t.label,'conv-'+t.id);   // a key on no computer of this list
     if(own){detail.append(own);fold(own.lastChild,{keep:12,noun:'conversations',key:own.dataset.key})}
-    if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,detail,more,connections);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
+    if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,detail,more,connectionsAgain);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
     detail.append(el('h3','Settings','computer-detail-head'),more);
     connDetails.set(t.id,{title:t.label,node:detail});
-    if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connections()});actions.append(w)}
+    if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connectionsAgain()});actions.append(w)}
     actions.append(gear,b);
     row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
@@ -147,7 +150,7 @@ function conversationsNext(rows,name,key){
       b.onclick=run(async()=>{
         if(!await askYesNo({title:`Start fresh on ${name}?`,text:`The next ${r.agent} session there on ${r.project_name||r.project} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`,yes:'Start fresh'}))return;
         const q=await api('conversation_fresh',{computer:r.computer||r.device,project_id:r.project,agent:r.agent});
-        notice(`Asked ${q.name||name} to start fresh. It takes effect when the computer next checks in.`);await connections();
+        notice(`Asked ${q.name||name} to start fresh. It takes effect when the computer next checks in.`);await connectionsAgain();
       });
       line.append(' ',b);
     }
@@ -157,6 +160,11 @@ function conversationsNext(rows,name,key){
   const box=el('div',undefined,'conv-next');box.dataset.key=key;
   box.append(el('small','Comes back next','muted conv-label'),lines);
   return box;
+}
+// Limit a key or an app to the projects granted to it, or let it into all of them: either way it says what changes first (hub 1.231.0).
+async function restrictAsk(name,restricted){
+  return await askYesNo(restricted?{title:`Let ${name} open all projects?`,text:'It can then read every project on this hub, and change them as far as its permissions allow.',yes:'Allow all projects'}
+    :{title:`Limit ${name} to granted projects?`,text:"It then reaches only the projects granted to it (each project's Settings tab). Every other project stops for it at once, work under way included.",yes:'Limit it'});
 }
 function windowText(p){return p.register_window?'Open for '+Math.ceil(p.register_window/60)+' more minute(s).':'Closed.'}
 async function connectors(){
@@ -171,10 +179,10 @@ async function connectors(){
     if(a.restricted)head.append(' ',pill('limited projects','neutral'));
     info.append(head,el('small',[a.host?'via '+a.host:'','approved '+ago(a.approved),a.last_seen?'last used '+ago(a.last_seen):'never used','stays signed in until '+new Date(a.renews_until*1000).toLocaleDateString()+' if unused'].filter(Boolean).join(' · '),'muted'));
     const actions=el('span',undefined,'row-actions'),revoke=el('button','Disconnect','danger-ghost sm');revoke.type='button';
-    revoke.onclick=run(async()=>{if(!await askYesNo({title:'Disconnect '+a.name+'?',text:'It must be approved again to reconnect.',yes:'Disconnect app',danger:true}))return;await api('tokens_revoke',{id:a.id});await connections()});
+    revoke.onclick=run(async()=>{if(!await askYesNo({title:'Disconnect '+a.name+'?',text:'It must be approved again to reconnect.',yes:'Disconnect app',danger:true}))return;await api('tokens_revoke',{id:a.id});await connectionsAgain()});
     const restrict=el('button',a.restricted?'Allow all projects':'Limit to granted projects','sm');restrict.type='button';
-    restrict.onclick=run(async()=>{await api('device_restrict',{id:a.id,restricted:!a.restricted});await connections()});
-    if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,actions,connections,true);   // last use, connect again by, Networks (1.51.0)
+    restrict.onclick=run(async()=>{if(!await restrictAsk(a.name,a.restricted))return;await api('device_restrict',{id:a.id,restricted:!a.restricted});await connectionsAgain()});
+    if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,actions,connectionsAgain,true);   // last use, connect again by, Networks (1.51.0)
     actions.append(policyButton(a,false),restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
   }
   if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in your AI app, as a connector (MCP server), and approve it.',true));
@@ -197,7 +205,7 @@ const ACCESS_FLAGS={require_fingerprint:'Require device signatures: a key works 
 function choiceSelect(options,value,onchange){
   const s=el('select',undefined,'sm');
   for(const [v,t] of options){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}
-  s.onchange=run(()=>onchange(s.value));
+  s.onchange=run(async()=>{try{await onchange(s.value);value=s.value}catch(e){s.value=value;throw e}});   // 1.231.0: a refused choice goes back
   return s;
 }
 function accessPanel(){
@@ -239,7 +247,7 @@ function heldDeploys(held){
     info.append(el('strong',`${d.project_name} → ${d.target_label}`),el('small',[`revision ${d.revision}`,d.summary.slice(0,140),d.saved_by?'saved by '+d.saved_by:'',d.kind==='run'?'runs '+d.name:'',ago(d.created)].filter(Boolean).join(' · '),'muted'));
     const ok=el('button','Approve','sm'),no=el('button','Decline','danger-ghost sm');ok.type=no.type='button';
     ok.onclick=run(async()=>{if(!await askYesNo({title:'Approve this deploy?',text:`Let ${d.target_label} ${d.kind==='run'?'run '+d.name+' on':'pull'} revision ${d.revision} of ${d.project_name}? Its own after-pull steps run there.`,yes:'Approve deploy'}))return;await api('deploy_approve',{id:d.id,revision:d.revision});await accessSettings()});
-    no.onclick=run(async()=>{await api('deploy_reject',{id:d.id});await accessSettings()});
+    no.onclick=run(async()=>{if(!await askYesNo({title:'Decline this deploy?',text:`Revision ${d.revision} of ${d.project_name} is not sent to ${d.target_label}, and this cannot be taken back. A newer save asks again.`,yes:'Decline deploy',danger:true}))return;await api('deploy_reject',{id:d.id});await accessSettings()});
     actions.append(ok,no);row.append(info,actions);list.append(row);
   }
   if(!held.length)list.append(el('p','Nothing is waiting.','muted small-note'));

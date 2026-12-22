@@ -106,6 +106,16 @@ def write_note(ms, folder, info, tail):
     return note
 
 
+def waiting_files(ms, error):
+    """What a SyncConflict means: (the revision the rest was saved as, 0 for none; a line naming the files that wait for a choice). (0, '') for
+    any other error."""
+    files, saved = list(getattr(error, 'files', None) or []), int(getattr(error, 'saved', 0) or 0)
+    if not files:
+        return 0, ''
+    named = ', '.join(files[:5]) + (f' and {len(files) - 5} more' if len(files) > 5 else '')
+    return saved, f'changed on both sides, so this folder\'s version is only here until someone chooses (aihub.py sync): {named}'
+
+
 def backup(ms, root, info):
     """Push a checkpoint. Returns a one-line, truthful description of what happened."""
     state_path = root / '.aihub' / 'state.json'
@@ -118,6 +128,9 @@ def backup(ms, root, info):
     try:
         ms.aihub.push(root, summary, info['prompt'][:200000], next_steps, info['from'], allow_empty=True)
     except Exception as e:  # network down, conflict, oversized file: carry on locally and say so
+        saved, waits = ms.waiting_files(e)
+        if saved:
+            return True, f'project {project}, checkpoint revision {saved} saved before switching; {waits}.'
         return False, f'project {project}: BACKUP FAILED ({e}). The work exists only in this folder; run `aihub.py retry` or `push`.'
     after = ms.aihub.load(state_path)['revision']
     if after == before:

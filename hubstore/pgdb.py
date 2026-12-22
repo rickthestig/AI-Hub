@@ -653,6 +653,9 @@ class Connection:
   if k == 'rollback':
    if not self._tx: raise sqlite3.OperationalError('cannot rollback - no transaction is active')
    return self.rollback()
+  if k == 'savepoint':   # 1.228.0: on its own, never inside _steps' hub_sp: releasing that would end this savepoint with it
+   if not self._tx: self._begin(False)
+   self._simple(plan.stmts[0][0]); return
   if k == 'drop_trigger': return self._schema_change(self._drop_trigger(plan), plan.record)
   if plan.ddl: return self._schema_change([s for s, _ in plan.stmts], plan.record)
   values = [self._values(prep, m, params) for _, m in plan.stmts]

@@ -77,7 +77,7 @@ const prefsSync=(()=>{
     finally{busy=false}
   }
   async function pull(){
-    if(busy)return null;
+    if(busy||(typeof reauth==='object'&&reauth.out))return null;   // 1.231.0: signed out: nothing to ask until you are back (static/js/reauth.js)
     busy=true;let again=false,r=null;
     try{r=await call(OPS.get,{since:state.seq});again=take(r)}catch(e){}finally{busy=false}
     if(again)return pull();

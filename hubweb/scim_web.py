@@ -77,8 +77,8 @@ async def _guarded(request,run,change=None,watch=False):
   if change and e.status not in (401,404) and call:
    audit_web.note(request,change,request.url.path,why=e.detail,status=e.status); call.outcome='refused' if e.status in (403,409) else 'failed'
   return _error(e)
- except sqlite3.OperationalError:
-  return _error(store.ScimError(503,'The hub is busy: retry shortly'),{'Retry-After':'2'})
+ except sqlite3.OperationalError as e:
+  status,why,headers=store.db_answer(e,'provisioning (SCIM)','The hub is busy: retry shortly'); return _error(store.ScimError(status,why),headers)
  except Exception as e:   # a bug: answer in SCIM's shape, never with a trace
   if call: audit_web.note(request,change or 'scim_call',request.url.path,why=type(e).__name__); call.outcome='failed'
   return _error(store.ScimError(500,'The hub could not do that'))

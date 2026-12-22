@@ -40,7 +40,7 @@ function statePanel(){
   merge.onclick=busyHandler(merge,async()=>{
     const id=current.id,r=await api('project_notes_merge',{project_id:id});
     notice(r.merged.length?`Merged ${r.merged.length} note(s) into ${r.archive} as revision ${r.revision}.`:(r.skipped?'Not merged: '+r.skipped+'.':'No notes to merge.'));
-    if(r.revision)await openProject(id);else await renderProjectState();
+    if(r.revision)await projectReload(id);else await renderProjectState();
   });
   form.onsubmit=busyHandler(save,async()=>{
     const num=id=>parseInt($(id).value||'0',10)||0;
@@ -56,7 +56,7 @@ async function renderProjectState(){
   const p=statePanel(),id=current.id;
   let s;
   const box=$('project-state-settings');
-  try{s=await api('project_state',{project_id:id})}catch(e){p.hidden=true;if(box)box.hidden=true;return}
+  try{s=await api('project_state',{project_id:id})}catch(e){if(current&&current.id===id){p.hidden=true;if(box)box.hidden=true}return}
   if(!current||current.id!==id)return;
   p.hidden=false;if(box)box.hidden=false;
   const st=s.state,cfg=s.settings;

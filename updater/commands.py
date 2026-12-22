@@ -45,6 +45,8 @@ def _answered(saved, item):
 
 def configure(root, cfg, changes, say=print, path=None, **hooks):
     """Set where updates come from (and other settings) in update.json; with no changes, show them."""
+    if changes.get('kind'):   # a kind stands for several settings (config.KINDS)
+        changes = {**changes, **config.for_kind(root, changes['kind'])}
     if changes:
         cfg = config.save(root, changes, path)
         say('Saved in ' + (str(path) if path else 'update.json') + '.')
@@ -52,6 +54,8 @@ def configure(root, cfg, changes, say=print, path=None, **hooks):
                + (cfg['branch'] or 'its default branch'), 'auto': 'its latest release (or, with none, its default branch)'}
     say(f"Updates come from github.com/{cfg['repo']}: {follows[cfg['source']]}"
         + (f", folder {cfg['package_dir']}" if cfg['package_dir'] else '') + '.')
+    say('This hub runs ' + ('without Docker (deploy/host/host.py)' if cfg['kind'] == 'host' else 'in Docker: ' + ' '.join(cfg['compose']))
+        + (", from the hub's source." if cfg['layout'] == 'source' else '.'))
     say(f"Conflicts: {cfg['conflicts']}; automatic checks every {cfg['check_hours']} hour(s) (python update.py auto, from a timer); "
         f"installs by itself: {'yes' if cfg['auto_install'] else 'only when the portal says so' if cfg['hub_installs'] else 'no'}.")
     state = install_state.load(root)

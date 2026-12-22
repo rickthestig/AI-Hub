@@ -151,14 +151,20 @@ def cmd_back(ms, args):
     if enrolled:
         state_path = root / '.aihub' / 'state.json'
         try:
-            if origin.get('sent_to'):
-                ms.aihub.sync(root)  # the other computer saved its work on the hub: combine it with this folder (stops on a real conflict)
-            else:
-                ctx = root / 'AI_CONTEXT.md'
-                ms.aihub.push(root, f"Switching back to {spec['name']}: work done by {stand_in_label} while it was out.", '',
-                           ctx.read_text(encoding='utf-8')[:100000] if ctx.is_file() and not ctx.is_symlink() else '', stand_in)
+            waits = ''
+            try:
+                if origin.get('sent_to'):
+                    ms.aihub.sync(root)  # the other computer saved its work on the hub: combine it with this folder (stops on a real conflict)
+                else:
+                    ctx = root / 'AI_CONTEXT.md'
+                    ms.aihub.push(root, f"Switching back to {spec['name']}: work done by {stand_in_label} while it was out.", '',
+                               ctx.read_text(encoding='utf-8')[:100000] if ctx.is_file() and not ctx.is_symlink() else '', stand_in)
+            except RuntimeError as e:   # files that wait for a choice: the rest was fetched or saved
+                saved, waits = ms.waiting_files(e)
+                if not waits or not (saved or origin.get('sent_to')):
+                    raise
             revision = ms.aihub.load(state_path)['revision']
-            backup_line = f"project {ms.aihub.load(state_path)['project']}, revision {revision}"
+            backup_line = f"project {ms.aihub.load(state_path)['project']}, revision {revision}{'; ' + waits if waits else ''}"
             if origin.get('revision') is not None and revision != origin['revision']:
                 try:
                     diff = ms.aihub.api('diff_revisions', project_id=ms.aihub.load(state_path)['project'], a=origin['revision'], b=revision)

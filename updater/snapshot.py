@@ -65,9 +65,9 @@ def _take(stack, source, staged, cfg, snapdir, meta, label):
     _write(snapdir, meta)
     stack.stop()
     if cfg['backup_volumes']:
-        if not meta['images']:
+        if not meta['images'] and stack.needs_image:
             raise ValueError('No built image is present to back up the volumes with')
-        tool = next(iter(meta['images'].values()))
+        tool = next(iter(meta['images'].values()), '')
         for volume in stack.volumes():
             if stack.exists('volume', volume):
                 stack.save_volume(volume, tool, snapdir / 'volumes', volume + '.tgz')
@@ -84,7 +84,7 @@ def restore(stack, source, snapdir):
     for image, tag in meta['images'].items():
         stack.tag(tag, image)
     if meta['volumes']:
-        tool = next(iter(meta['images'].values()))
+        tool = next(iter(meta['images'].values()), '')
         for volume in meta['volumes']:
             stack.load_volume(volume, tool, Path(snapdir) / 'volumes', volume + '.tgz')
     stack.up(build=not meta['images'])

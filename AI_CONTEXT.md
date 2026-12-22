@@ -8,6 +8,7 @@ One line each: who owns it, the newest version and what it still needs. The whol
 
 | ID | Owner | Version | What is left |
 |---|---|---|---|
+| [SOLID](docs/work-items.md#solid) | Claude Duet | 1.234.0 | Not yet seen in a real browser: the memory History part, Back and Forward, the signed-out line, older revisions. On each computer: `aihub.py update`. |
 | [QOL](docs/work-items.md#qol) | Claude Duet | 1.227.0 | Live since revision 975 (Dec 22): the 15 feature ideas Erek picked on Dec 21 ("Build all 15"), as 1.211.0 to 1.226.0, one release page each in docs/releases/. Seen in a real browser on Dec 22 (14 of 15 work; docs/pending/qol-browser-look-1.226.0-2026-12-22.md); 1.227.0 holds the eight fixes Erek picked from that look. Still open from the audit: docs/audits/qol-2026-12-21/README.md. |
 | [FLOW](docs/work-items.md#flow) | Codex |  | Verify Home task creation, profile selection, deployment approvals and foreground sign-in on a test project. |
 | [NET](docs/work-items.md#net) | Codex |  | Verify interrupted sign-in and authenticated assets through the proxy. |
@@ -127,7 +128,7 @@ One line each: who owns it, the newest version and what it still needs. The whol
 
 ## Versions and where it runs
 
-- Hub 1.227.0, client aihub-1.89.0. What each version added: docs/releases/ (one page each) and [work items](docs/work-items.md). Production is eg-server: Docker Compose container `ai-hub-hub-1` (/home/eg/server/ai-hub/compose.yaml) behind SWAG at https://phpwizard.cc/ai, started after boot by the user unit `aihub-compose.service`.
+- Hub 1.234.0, client aihub-1.90.0. What each version added: docs/releases/ (one page each) and [work items](docs/work-items.md). Production is eg-server: Docker Compose container `ai-hub-hub-1` (/home/eg/server/ai-hub/compose.yaml) behind SWAG at https://phpwizard.cc/ai, started after boot by the user unit `aihub-compose.service`.
 - Saving this project queues a home sync and deployment gate. A checkpoint is not a live release. Check deploy_status and deploy_log. Last verified baseline was 682.
 - server.py wires RPC, MCP and access checks. hubstore/__init__.py maps data modules. Both portal themes share static/js/. Client CLI delegates to client/aihubclient/ (commands in cli.py, options in cli_parser.py, names passed on through FORWARDED in aihub.py).
 - Test a local copy first. Use targeted unittest cases in hub_tests/ via test_hub and client/tests, then verify the Linux gate. See README.md for setup.
@@ -202,20 +203,20 @@ RECOVERY (Codex, Dec 20). Recipe flows now finish when recovery depends on a blo
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 990, 2026-12-22 06:50 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1033, 2026-12-22 13:07 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 990, 2026-12-22):** Refresh the README for 1.227.0: changed 1.227.0.md
+**Latest save (revision 1033, 2026-12-22):** Refresh the README for 1.234.0: changed README.md, README.md
 
 **Earlier saves:**
-- Revision 989, 2026-12-22: Refresh the README for 1.227.0: changed 1.227.0.md
-- Revision 988, 2026-12-22: Refresh the README for 1.227.0: changed 1.227.0.md
-- Revision 987, 2026-12-22: Refresh the README for 1.227.0: changed 1.227.0.md
-- Revision 986, 2026-12-22: Refresh the README for 1.227.0: changed README.md, README.md, 1.227.0.md
-- Revision 985, 2026-12-22: Hub 1.227.0 (part 3 of 3): version 1.227.0, release notes (docs/releases/1.227.0.md), the build note (docs/pending/browser-look-fixes-1.227.0-2026-12-22.md) and the tracking pages. Portal only: no ope…
+- Revision 1032, 2026-12-22: Refresh the README for 1.234.0: changed README.md, README.md
+- Revision 1031, 2026-12-22: Refresh the README for 1.234.0: changed README.md, README.md
+- Revision 1030, 2026-12-22: Refresh the README for 1.234.0: changed README.md, README.md, 1.234.0.md
+- Revision 1028, 2026-12-22: Refresh the README for 1.234.0: changed README.md, README.md, 1.234.0.md
+- Revision 1026, 2026-12-22: Refresh the README for 1.233.0: changed 1.233.0.md
 
 **Open on the board:** nothing.
 
-**Notes not merged yet:** 85 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 95 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->

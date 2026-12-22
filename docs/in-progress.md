@@ -1,5 +1,19 @@
 # Work in progress
 
+## SOLID - Claude Duet, 2026-12-22, base 991
+
+- Cause: Erek, Dec 22: "find more major improvements, features to add, fixes etc and start those after the fixes" (the fixes: 1.227.0).
+- Hub 1.228.0 ([note](pending/one-bad-thing-2026-12-22.md), [release page](releases/1.228.0.md)): One thing going wrong no longer stops the rest: a bad board answer, a failing background job, a half-written backup, a full disk. Paths: hubstore/board.py, board_pickup.py, faults.py (new), partials.py (new), backups.py, offsite_targets.py, clashes.py, alerts.py, status.py, hubweb/maintenance.py, server.py, store.py, hub_tests/board_safety_cases.py (new).
+- Hub 1.229.0 ([note](pending/memory-history-2026-12-22.md), [release page](releases/1.229.0.md)): Memories keep earlier versions, deleted ones can be restored for 30 days, and a save over someone else's change stops. Paths: hubstore/memory*.py, hubweb/, static/js/memory-history.js (new), memories.js, memory-keep.js, me-memories.js, hub_tests/memory_history_cases.py (new).
+- Hub 1.230.0 and client aihub-1.90.0 ([note](pending/sync-safety-2026-12-22.md), [release page](releases/1.230.0.md)): Safer syncing and saves on computers: ignored files, conflicts file by file, a restored hub, failed saves tried again, jobs never run twice. Paths: client/, hubstore/formats.py, receiver-reliability-2026-12-22.md and client-review-fixes-2026-12-22.md in docs/pending.
+- Hub 1.231.0 ([note](pending/portal-navigation-2026-12-22.md), [release page](releases/1.231.0.md)): The portal keeps your place and the project and task you chose: Back and Forward, one signed-out line, whole history, long lists, a calm board. Paths: static/js/, static/style.css, hubstore/projects.py, access.py, demo.py, prompt_handoffs.py, portal-data-2026-12-22.md in docs/pending.
+- Hub 1.232.0 ([note](pending/install-paths-2026-12-22.md), [release page](releases/1.232.0.md)): Setting up, updating and connecting more computers for every kind of install. Paths: updater/, update.py, setup.py, release/, deploy/host/, client/, docs/other-computers.md (new).
+- Hub 1.233.0 ([note](pending/event-rules-2026-12-22.md), [release page](releases/1.233.0.md)): When this happens, do that: rules a person makes for a project (a deploy failed, work needs you, a check failed: add work, run a routine or send an alert). Paths: hubstore/event_rules.py (new), static/js/event-rules.js and me-event-rules.js (new), hubstore/board.py, routines.py, revisions.py, hubweb/maintenance.py, docs/event-rules.md (new), hub_tests/event_rules_cases.py (new).
+- Hub 1.234.0 ([note](pending/planted-instructions-2026-12-22.md), [release page](releases/1.234.0.md)): Skills, memories, handoffs and plugin texts are checked for hidden or planted instructions: marks only, and a hold that is off until the owner turns it on. Paths: hubstore/planted.py and planted_marks.py (new), static/js/planted.js (new), hubstore/skills.py, memory.py, briefing.py, handoffs.py, plugins.py, marketplace.py, reviews.py, docs/planted-instructions.md (new).
+- Checks: each part has its own cases that fail before the change; the whole suite in the cloud copy gives the same result as the revision before it; two
+  independent reviews of the first three before anything was saved, and their findings fixed; then the whole suite and the layout check on the deploy gate.
+- Blockers: none.
+
 ## QOL - Claude Duet, 2026-12-21, base 941
 
 - Cause: Erek, Dec 21: "let's cook up some QoL improvements to the hub": how it looks in a browser, positioning, accessibility, less specific to him, and feature ideas.

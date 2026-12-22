@@ -125,7 +125,7 @@ function dataRulesFillFields(s){
   $('data-retention-save').hidden=!owner;
   $('data-retention-note').textContent=owner?'Now kept: '+s.retention.map(k=>k.label.toLowerCase()+' '+dataRulesDays(k.keeps)).join('; ')+'.':'Only an owner changes these.';
   $('data-retention-also').replaceChildren(...s.also.map(a=>{
-    const p=el('p','','muted small-note');p.append(el('strong',a.what+': '),(a.keeps?dataRulesDays(a.keeps):a.text)+'. Set in '+a.where+'.');return p;
+    const p=el('p','','muted small-note');p.append(el('strong',a.what+': '),(a.keeps?dataRulesDays(a.keeps):a.text)+(a.where?'. Set in '+a.where:'')+'.');return p;
   }));
   // Legal holds
   const scope=$('data-hold-scope'),was=scope.value;

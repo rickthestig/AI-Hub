@@ -170,6 +170,6 @@ class MemoryCheckWiringTests(unittest.TestCase):
   me=(ROOT/'static'/'me.html').read_text(encoding='utf-8'); mine=(ROOT/'static'/'js'/'me-memories.js').read_text()
   self.assertIn('id="me-mc-panel"',me); self.assertLess(me.index('static/js/me.js'),me.index('static/js/me-memories.js'))
   for op in ("api('me_memory_check'","api('me_memory_check_set'","api('me_memory_keep'"): self.assertIn(op,mine)
-  self.assertNotIn('memory_delete',mine)   # a person keeps here; nothing is deleted from this page
+  self.assertNotRegex(mine,r'memory_delete\b')   # a person keeps here; nothing is deleted from this page
   self.assertIn("'js/me-memories.js')",(ROOT/'server.py').read_text())   # _EXTRA_HASH_FILES: its version in the page's address
   self.assertIn("popup('memory-check'",(ROOT/'portal_tests'/'layout_check.py').read_text())

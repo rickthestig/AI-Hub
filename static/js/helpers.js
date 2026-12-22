@@ -10,10 +10,35 @@ function fmtBytes(n){
 /* "1 file", "3 files" (hub 1.210.1). Its own name on purpose: widgets.js, clashes.js and ui/core.js each keep a plural() of their own that
    the other portal scripts cannot see. */
 function countNoun(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
+/* The open project at the moment of asking (hub 1.231.0): take it before a request, call it after. False once another project (or another
+   revision) is open, so a late answer is never drawn or acted on under a project it does not belong to. */
+function projectStill(){const id=current&&current.id,rev=current&&current.selected_revision;return ()=>!!current&&current.id===id&&current.selected_revision===rev}
+/* After a save: open the project again, but only when it is still the one on screen, so a slow save never pulls you back to it. */
+async function projectReload(id,revision){if(current&&current.id===id&&(typeof currentView==='undefined'||currentView==='detail'))await openProject(id,revision)}
+/* A form of a project was sent and another project is open now: its kept draft (polish.js) goes too, unless it was changed since. */
+function projectDraftSent(id,sent){
+  const d=typeof polishDrafts!=='undefined'&&polishDrafts.get(id);
+  if(d)for(const [f,text] of Object.entries(sent))if(d[f]===text)delete d[f];
+}
 function dur(s){
   if(s<3600)return Math.floor(s/60)+' min';
   if(s<86400)return Math.floor(s/3600)+' h';
   return Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h';
+}
+/* A menu that changes what someone may do (hub 1.231.0). ask(to, was) gives the question, or nothing when none is needed; save(to) sends it and
+   may give back what to do after (draw the list again), which can fail without the menu going back. The
+   menu goes back to what it was when the answer is no or the hub refuses, so it never shows a role the hub does not hold. */
+function choiceAsk(select,{ask,save}){
+  let was=select.value;
+  select.onchange=run(async()=>{
+    const to=select.value;if(to===was)return;
+    const q=ask&&ask(to,was);
+    if(q&&!await askYesNo(q)){select.value=was;return}
+    select.disabled=true;let after;
+    try{after=await save(to);was=to}catch(e){select.value=was;throw e}finally{select.disabled=false}
+    if(typeof after==='function')await after();
+  });
+  return select;
 }
 async function withBusy(btn,fn){
   const was=btn.disabled;
@@ -52,6 +77,29 @@ function stat(label,value,cls,opts={}){
   if(opts.sub)box.append(el('span',opts.sub,'stat-sub'));
   return box;
 }
+/* ---- A list the hub sends the newest part of (hub 1.231.0): it says when it stops, with Show more while the hub has more to give. The page asks
+   for one row more than it shows (listWant), so it knows. key: the list; start: rows shown at first; cap: the most the hub sends. The
+   choice is kept while the page is open. ---- */
+const listShown=new Map();
+function listN(key,start){return listShown.get(key)||start}
+function listWant(key,start,cap){return Math.min(listN(key,start)+1,cap)}
+// Under the list (box) and its Show all button. got: how many rows came; load: asks and draws again; foldKey: the list's key in fold().
+function listEnd(box,{key,start,cap,got,noun,foldKey,load}){
+  if(box._listEnd){box._listEnd.remove();box._listEnd=null}
+  const n=listN(key,start);
+  if(got<=n&&!(n>=cap&&got>=cap))return;
+  const line=el('div',undefined,'actions start list-end');
+  if(n<cap){
+    const b=el('button','Show more','sm');b.type='button';b.setAttribute('aria-label','Show more '+noun);
+    b.onclick=busyHandler(b,async()=>{
+      listShown.set(key,Math.min(n+Math.max(start,50),cap));if(foldKey)foldOpen.add(foldKey);
+      try{await load()}catch(e){listShown.set(key,n);throw e}
+      const next=box._listEnd&&box._listEnd.querySelector('button');if(next)next.focus({preventScroll:true});
+    });
+    line.append(b,el('span',`Newest ${n} ${noun} shown.`,'muted small-note'));
+  }else line.append(el('span',`Newest ${cap} ${noun} shown. Older ones are not listed here.`,'muted small-note'));
+  (box._foldBtn||box).after(line);box._listEnd=line;
+}
 /* ---- Long lists: show the first few rows and a button for the rest. The choice is kept per list while the page is open.
    rows: the rows to fold (default: the box's children); pin(row): rows always shown (a failed task, the open revision). ---- */
 const foldOpen=new Set();
@@ -73,4 +121,33 @@ function fold(box,{keep=2,rows,noun='items',key,pin}={}){
   paint();
   box.after(btn);
   box._foldBtn=btn;
+}
+/* ---- A panel that could not be read (hub 1.231.0, Q-07). It used to stay away with no word. Now it says "Couldn't load …" with a Retry,
+   and what it already shows stays. No word where there is nothing to do about it: an older hub that has no such thing, a role that may not
+   read it, and while offline or signed out, when a banner says so. ---- */
+const PANEL_NONE=/^unknown operation|^not allowed|^not available|^only (an?|the) /i;
+function panelAway(err){return !!(err&&err.signedOut)||(typeof reauth==='object'&&reauth.out)||(typeof ofb==='object'&&ofb.down)}
+function panelQuiet(err){return !err||err.name==='AbortError'||PANEL_NONE.test(err.message||'')||panelAway(err)}
+/* box: the panel; err: what went wrong, or nothing once it was read; name: what it holds ("the routines"); retry: reads it again. A panel
+   that is still hidden because it was never read shows its heading and the note alone (.panel-unread in style.css). */
+function panelNote(box,err,name,retry){
+  if(!box)return false;
+  let n=box._panelNote;
+  if(panelQuiet(err)){
+    if(n){n.remove();box._panelNote=null}
+    if(box.classList.contains('panel-unread')){box.classList.remove('panel-unread');if(err)box.hidden=true}
+    return false;
+  }
+  if(box.hidden){box.classList.add('panel-unread');box.hidden=false}
+  if(!n||n.parentNode!==box){
+    n=box._panelNote=el('p',undefined,'panel-note');n.setAttribute('role','status');
+    const again=el('button','Retry','sm');again.type='button';
+    n.append(el('span'),again);
+    const first=box.children[0];
+    if(first&&(/^(H\d|SUMMARY)$/.test(first.tagName||'')||first.classList.contains('panel-heading')))first.after(n);else box.prepend(n);
+  }
+  const text=`Couldn't load ${name}: ${String(err.message||'no answer').replace(/\.$/,'')}. `,said=n.children[0],b=n.children[1];
+  if(said.textContent!==text)said.textContent=text;   // the same trouble again is not read out again
+  b.onclick=run(async()=>{b.disabled=true;try{await retry()}finally{b.disabled=false}});
+  return true;
 }

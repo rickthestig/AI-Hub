@@ -226,7 +226,8 @@ async def page(request):
  q=request.query_params
  d,f,p,h=q.get('d',''),q.get('f',''),q.get('p',''),q.get('h','')=='1'
  try: v=await run_in_threadpool(store.share_view,token,d,f,p,h)
- except sqlite3.OperationalError: return _plain(503,('Busy','The hub is busy. Try again in a moment.'))
+ except sqlite3.OperationalError as e:
+  status,why,_=store.db_answer(e,'a share link','The hub is busy. Try again in a moment.'); return _plain(status,('Busy' if status==503 else 'Not available',why if status==503 else 'The hub had a problem and could not show this. Try again later.'))
  except ValueError:
   if call: call.throttle=False; call.handled=True
   return _plain(404,NOT_FOUND)

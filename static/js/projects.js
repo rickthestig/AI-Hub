@@ -21,7 +21,7 @@ $('new-project').onclick=run(async()=>{
   if(!portalMay('environment_defaults'))return;
   const policy=await api('environment_defaults').catch(()=>null);
   creationField.hidden=!(policy?.enabled&&policy.controller);
-});
+},true);   // true: the form is open before the settings answer, so a press after Cancel opens it again
 $('cancel-project').onclick=()=>shut($('project-dialog'));
 const projectStarters={
   software:['Software project','Setup\n\n## Architecture\n\n## Tests\n\n## Release checklist'],
@@ -140,12 +140,42 @@ $('projects-tab').onclick=run(async()=>{view('projects');await refresh()});
 $('back').onclick=$('projects-tab').onclick;
 $('refresh').onclick=run(refresh);
 $('connections-tab').onclick=run(connections);
-$('checkpoint-form').onsubmit=run(()=>withBusy($('checkpoint-form').querySelector('button'),async()=>{await api('checkpoint',{project_id:current.id,base_revision:current.selected_revision,summary:$('summary').value,prompt:$('prompt').value,next_steps:$('next-steps').value,device:'Web browser',model:'Manual'});$('checkpoint-form').reset();await openProject(current.id);notice('Checkpoint saved.')}));
+$('checkpoint-form').onsubmit=run(()=>withBusy($('checkpoint-form').querySelector('button'),async()=>{const id=current.id,still=projectStill(),name=current.name,sent={summary:$('summary').value,prompt:$('prompt').value,'next-steps':$('next-steps').value};await api('checkpoint',{project_id:id,base_revision:current.selected_revision,summary:$('summary').value,prompt:$('prompt').value,next_steps:$('next-steps').value,device:'Web browser',model:'Manual'});if(still()){$('checkpoint-form').reset();await projectReload(id);notice('Checkpoint saved.')}else{projectDraftSent(id,sent);notice(`Checkpoint saved in "${name}".`)}}));   // 1.231.0: what was typed on another project meanwhile stays
 async function sha256(buffer){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))].map(b=>b.toString(16).padStart(2,'0')).join('')}
 // 1.219.0: the picked files go to the preview first (static/js/drop-upload.js): what is new, what would be replaced, what is refused. Nothing is sent from here.
 $('upload').onchange=run(()=>{const picked=[...$('upload').files];$('upload').value='';return duPicked(picked,'button')});
 /* ---- Projects list ---- */
 let showArchived=false;
+/* A filter by name above the cards, from nine projects on, and in the default look the sort menu too (hub 1.231.0; the Animated look has its own,
+   ui/project-order.js, and both keep the choice under the same key). The filter reads name, id and description and is not kept; the search box
+   above still looks through everything on the hub. */
+const PROJECT_FILTER_FROM=9,PROJECT_SORT_KEY='aihub-project-sort',PROJECT_SORTS=[['updated','Last updated'],['name','Name'],['saves','Most saves']];
+let projectFilter='',projectSort=(()=>{try{const v=JSON.parse(localStorage.getItem(PROJECT_SORT_KEY));return PROJECT_SORTS.some(([k])=>k===v)?v:'updated'}catch(e){return 'updated'}})();
+function projectMatch(p){const text=[p.name,p.id,p.description].join(' ').toLowerCase();return projectFilter.toLowerCase().split(/\s+/).every(w=>text.includes(w))}
+function projectSorted(list){   // Last updated is the hub's own order
+  if($('project-order')||projectSort==='updated')return list;
+  const by=projectSort==='name'?(a,b)=>String(a.name).localeCompare(String(b.name),undefined,{sensitivity:'base',numeric:true}):(a,b)=>(b.revision||0)-(a.revision||0)||(b.updated||0)-(a.updated||0);
+  return [...list].sort(by);
+}
+function projectTools(count,all){
+  let box=$('project-tools');
+  if(!box){
+    box=el('div',undefined,'list-tools');box.id='project-tools';box.setAttribute('role','search');box.setAttribute('aria-label','Projects on this page');
+    const f=el('input');f.type='search';f.id='project-filter';f.placeholder='Name or description';f.autocomplete='off';f.spellcheck=false;
+    f.oninput=()=>{projectFilter=f.value.trim();renderProjects(false)};
+    const fl=el('label','Filter ');fl.append(f);
+    const n=el('span','','muted small-note');n.id='project-filter-count';n.setAttribute('role','status');
+    const s=el('select');s.id='project-sort-plain';
+    for(const [k,t] of PROJECT_SORTS){const o=el('option',t);o.value=k;s.append(o)}
+    s.value=projectSort;s.onchange=()=>{projectSort=s.value;try{localStorage.setItem(PROJECT_SORT_KEY,JSON.stringify(projectSort))}catch(e){}renderProjects(false)};
+    const sl=el('label','Sort ');sl.append(s);
+    box.append(fl,n,sl);$('project-list').before(box);
+  }
+  box.hidden=all<PROJECT_FILTER_FROM&&!projectFilter;
+  $('project-sort-plain').parentNode.hidden=!!$('project-order');
+  box.classList.toggle('fx-off',$('project-list').classList.contains('fx-off'));   // the Explorer shows instead (file-explorer.js)
+  $('project-filter-count').textContent=projectFilter?`${count} of ${all}`:'';
+}
 function renderProjects(animate){
   const list=$('project-list');
   list.replaceChildren();
@@ -154,7 +184,8 @@ function renderProjects(animate){
   toggle.hidden=!archivedCount;
   toggle.textContent=(showArchived?'Hide archived (':'Show archived (')+archivedCount+')';
   toggle.setAttribute('aria-pressed',String(showArchived));
-  const shown=projects.filter(p=>showArchived||!p.archived);
+  const all=projects.filter(p=>showArchived||!p.archived),shown=projectSorted(projectFilter?all.filter(projectMatch):all);
+  projectTools(shown.length,all.length);
   const cards=[];
   for(const p of shown){
     const card=el('button',undefined,'card'+(p.archived?' is-archived':''));card.type='button';card.dataset.pid=p.id;   // 1.75.0: static/js/removal-guard-bulk.js marks guarded cards
@@ -177,7 +208,14 @@ function renderProjects(animate){
   list.append(...cards);
   if(animate)reveal(cards);
   if(typeof removalBulkMark==='function')removalBulkMark();
-  if(!shown.length){
+  const stored=projectFilter&&!showArchived?projects.filter(p=>p.archived&&projectMatch(p)).length:0;
+  if(projectFilter&&(stored||!shown.length)){   // nothing by that name here: where else it may be
+    const line=el('div',undefined,'actions start list-none');
+    if(!shown.length)line.append(el('span','No project here is called that.'));
+    if(stored){const b=el('button',`Show ${stored} in archived`,'sm');b.type='button';b.onclick=()=>{showArchived=true;renderProjects(false)};line.append(b)}
+    if(!shown.length){const b=el('button',`Search everything for "${projectFilter}"`,'sm');b.type='button';b.onclick=busyHandler(b,async()=>{$('search').value=projectFilter;$('search-kind').value='search_everything';$('search-history-row').hidden=false;$('search').focus();await runSearch(false)});line.append(b)}
+    list.append(line);
+  }else if(!shown.length){
     if(projects.length)list.append(emptyState('ill-projects','Everything is archived.','Use "Show archived" to see archived projects.'));
     else list.append(emptyState('ill-projects','Your next session starts here.','Create a project, connect a device, and keep your progress between assistants.'));
   }

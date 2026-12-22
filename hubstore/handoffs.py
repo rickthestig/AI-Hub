@@ -6,6 +6,7 @@ from hubstore.holds import HELD_KEYS, HELD_PROJECTS, rt_days
 from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _client, _label, _pc_clients, _pc_name, project
 from hubstore.notify_events import alert_handoff
+from hubstore.planted_marks import planted_caution, planted_ready
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
 
@@ -23,6 +24,9 @@ def _handoff(c,r):
  from hubstore.conversation_carry import handoff_conversation_brief
  d['conversation']=handoff_conversation_brief(c,d['id'])   # what came with it (no content): docs/conversation-carry.md
  name=c.execute('SELECT name FROM projects WHERE id=?',(d['project'],)).fetchone(); d['project_name']=name[0] if name else d['project']
+ if d['note'] and d['status'] in ('pending','claimed'):   # 1.234.0: signs of planted instructions in the note (hubstore/planted_marks.py)
+  caution=planted_caution(c,[('',d['note'])],'handoff')
+  if caution: d['caution']=caution
  return d
 def _own_pc(c,device_id):
  r=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(device_id,)).fetchone()
@@ -55,6 +59,7 @@ def handoff_create(device_id,project_id,to='',note='',agent=''):
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
  if not isinstance(to,str): raise ValueError('Invalid target device')
  found=secret_gate('handoffs',device_id,dict(note=note),project_id) if note else {}   # possible secrets in the note (hubstore/secret_checks.py)
+ planted_ready([('',note)],'handoff')   # 1.234.0: before the write lock is taken (hubstore/planted_marks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
   if not p['revision']: raise ValueError('Nothing to hand off: the project has no checkpoint yet')
@@ -117,6 +122,9 @@ def handoffs_sent(device_id,limit=10):
  with connect() as c: return [_handoff(c,r) for r in c.execute('SELECT * FROM handoffs WHERE from_device=? ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]
 def handoff_claim(device_id,handoff_id):
  """Device: take a pending handoff so no other computer picks it up as well."""
+ with connect() as c:   # 1.234.0: the note is looked at before the write lock is taken
+  r=c.execute('SELECT note FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
+  if r: planted_ready([('',r['note'])],'handoff',c)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   sender=c.execute('SELECT from_device FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
