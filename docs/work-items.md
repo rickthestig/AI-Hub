@@ -4,6 +4,22 @@ The full record of each row of the Work in progress table in AI_CONTEXT.md, as i
 was cut to one line each (December 20 review, item 4). Newer detail is in docs/in-progress.md and each item's note in docs/pending/ or
 docs/history.md. Keep an item here until what it still needs is done; then move it to docs/plan-archive.md.
 
+## DASH
+
+Owner: Claude Duet. Latest version: 1.240.0.
+
+What came after SOLID (Erek, Dec 22: "Let's keep going with the hub work, start with the Git ignore change then keep working on improvements, like draggable and
+resizable widgets like in service now").
+
+- 1.235.0 with client aihub-1.91.0: Folders without git follow their .gitignore (releases/1.235.0.md, pending/gitignore-without-git-2026-12-22.md).
+- 1.236.0: Arrange: drag and resize widgets on Home, Status and a person's own page (releases/1.236.0.md, pending/arrange-widgets-2026-12-22.md, widgets.md).
+- 1.237.0: A shared project's link pauses and asks when the other hub comes back from a backup; what names a replaced key follows the new one; Git gets exactly the approved revision (releases/1.237.0.md, pending/links-1.237.0-2026-12-22.md).
+- 1.238.0 with client aihub-1.92.0: Alerts wait out an outage; a computer that lost power answers for the routine it was running; a refused webhook event is skipped (releases/1.238.0.md, pending/alerts-keep-going-2026-12-22.md).
+- 1.239.0: Edit a task in its pop-up, order To do by hand, bulk actions, a filter with named views, board tasks in search (releases/1.239.0.md, pending/board-by-hand-2026-12-22.md, agent-board.md).
+- 1.240.0: Press a widget to open what is behind it; eleven ready-made widgets, limits, copies, cost and tokens (releases/1.240.0.md, pending/widgets-open-ready-2026-12-22.md, widgets.md).
+
+What it still needs: `aihub.py update` on each computer; a real Windows folder; Arrange on a real phone, in Safari and Firefox.
+
 ## SOLID
 
 Owner: Claude Duet. Latest version: 1.234.0.

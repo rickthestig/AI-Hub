@@ -61,6 +61,11 @@ Answer with any 2xx within 10 seconds. Anything else is retried after 30 seconds
 after that the webhook is paused and the hub raises an alert. A `410 Gone` answer pauses it at once. **Resume** sends what waited: events are
 kept for 3 days for a webhook that is behind (the list shows how many it missed). Redirects are never followed.
 
+Since hub 1.238.0 one event your receiver cannot handle no longer holds up the rest: when it answers the same event with `400`, `413` or `422`
+three times (about 2.5 minutes), the hub skips that event, counts it as missed, shows it on the webhook's row and goes on with the next. Three
+events skipped in a row with none taken between them mean that the receiver refuses everything, so nothing more is skipped: the hub retries
+as above, then pauses the webhook, and the events wait.
+
 ### What the hub refuses
 
 Each address is looked up before every send and the connection goes to the address that was checked. Loopback, link-local (cloud metadata),

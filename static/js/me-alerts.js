@@ -62,6 +62,13 @@ function quietPick(t){
   if(t.quiet)box.append(' ',button('No quiet hours','ghost',async()=>{await api('me_alert_set',{id:t.id,quiet:''});notice(t.name+' has no quiet hours.');await load()}));
   return box;
 }
+// Hub 1.238.0: alerts that wait for a place that cannot be reached, or why the hub paused it (static/alerts.js says the same to the owner).
+function waits(t){
+  const lost=t.dropped?t.dropped+' alert'+(t.dropped===1?' was':'s were')+' not delivered here and '+(t.dropped===1?'is':'are')+' gone.':'';
+  if(!t.enabled&&t.paused_why)return 'The hub paused it because '+t.paused_why+'.'+(t.waiting?' '+t.waiting+' alert'+(t.waiting===1?' waits.':'s wait.'):'')+(lost?' '+lost:'');
+  if(!t.waiting)return lost;
+  return (lost?lost+' ':'')+t.waiting+' alert'+(t.waiting===1?' waits':'s wait')+' for this place'+(t.failing_since?', which could not be reached since '+when(t.failing_since):'')+'.'+(t.next_try?' Next try '+when(t.next_try)+'.':'');
+}
 function target(t){
   const r=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),title=el('span'),acts=el('span',undefined,'row-actions');
   title.append(el('strong',t.name),' ',el('span',KIND[t.kind]||t.kind,'pill pill-neutral'));
@@ -79,12 +86,14 @@ function target(t){
     const lab=el('label');lab.append(box,ev.label);ticks.append(lab);
   }
   info.append(title,last);
+  if(waits(t))info.append(el('small',waits(t),'me-al-bad'));
   if(state.presets&&state.presets.length)info.append(presetPick(t));
   info.append(ticks);
   if(t.kind==='push'||t.kind==='desktop')info.append(quietPick(t));
+  if(t.enabled&&t.failing_since)acts.append(button('Try again','ghost',async()=>{await api('me_alert_set',{id:t.id,enabled:true});notice(t.waiting?'Trying '+t.name+' again: what waits goes in a few seconds.':'Trying '+t.name+' again with its next alert.');await load()}));
   acts.append(
     button('Test','ghost',async()=>{const [text,bad]=tested((await api('me_alert_test',{id:t.id})).results);notice(text,bad);await load()}),
-    button(t.enabled?'Pause':'Turn on','ghost',async()=>{await api('me_alert_set',{id:t.id,enabled:!t.enabled});notice(t.enabled?t.name+' is paused.':t.name+' gets alerts again.');await load()}),
+    button(t.enabled?'Pause':t.paused_why?'Try again':'Turn on','ghost',async()=>{await api('me_alert_set',{id:t.id,enabled:!t.enabled});notice(t.enabled?t.name+' is paused.':t.name+' gets alerts again.');await load()}),
     button('Remove','danger-ghost',async()=>{
       if(!await askYesNo({title:'Stop sending your alerts to "'+t.name+'"?',yes:'Stop alerts',danger:true}))return;
       if(t.kind==='push'&&isHere(t)){const sub=await currentSubscription();if(sub)await sub.unsubscribe()}

@@ -271,6 +271,180 @@ def home_pass(browser, url, out, problems):
         page.close()
 
 
+# 1.236.0: Arrange (static/js/widgets-arrange.js) with a real mouse, real keys and real touches: the widgets of Home are dragged and resized, never
+# overlap, are where they were left after a reload, and one press puts the page back. Where things landed is printed as advisory lines.
+ARRANGE_AT = r'''() => { const g = document.querySelector('#widgets-projects .widgets-grid'), o = g.getBoundingClientRect(), all = [], out = [];
+  for (const s of g.querySelectorAll(':scope > .widget-slot:not([data-widget-off])')) { const r = s.getBoundingClientRect(), k = [...s.children].find(n => !n.classList.contains('widget-frame') && !n.hidden);
+    if (r.height > 1) all.push({id: s.dataset.widgetId, x: Math.round(r.left - o.left), y: Math.round(r.top - o.top), w: Math.round(r.width), h: Math.round(r.height), in: k ? Math.round(k.getBoundingClientRect().height) : 0, wide: k ? k.scrollWidth - k.clientWidth : 0}); }
+  for (const a of all) { if (a.x < -1 || a.x + a.w > o.width + 1) out.push(`${a.id} leaves the page (${a.x} to ${a.x + a.w} of ${Math.round(o.width)})`);
+    if (a.wide > 1) out.push(`${a.id} scrolls sideways by ${a.wide}px in ${a.w}px`);
+    if (a.in > a.h + 1) out.push(`${a.id} is ${a.in}px tall in a place of ${a.h}px`);
+    for (const b of all) if (a !== b && a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1) out.push(`${a.id} lies over ${b.id}`); }
+  return {all, out, cols: g.classList.contains('is-one') ? 'one' : g.classList.contains('is-free') ? 'free' : 'flow', width: Math.round(o.width)}; }'''
+
+# 1.240.0: a point in the middle of what shows of a widget, below its bar, that a finger there would really touch; null when something else is there.
+FINGER_AT = '''s => { const r = s.querySelector('.widget-frame').getBoundingClientRect(), bar = s.querySelector('.widget-grip').getBoundingClientRect(),
+  foot = document.querySelector('.widgets-arrange-bar').getBoundingClientRect().top, x = r.left + r.width / 2, y = (Math.max(bar.bottom, 0) + Math.min(r.bottom, foot, innerHeight)) / 2, n = document.elementFromPoint(x, y);
+  return n && n.closest('.widget-slot') === s && !n.closest('.widget-grip, .widget-more, .widget-handle') ? {x, y, up: scrollY, down: document.documentElement.scrollHeight - innerHeight - scrollY} : null; }'''
+
+arranged = []   # what arrange_pass saw, for main() to print
+
+
+def arrange_pass(browser, url, out, problems):
+    notes = []
+    for width, touch in ((1400, False), (900, False), (390, True)):
+        tag = f'{width}px arrange'
+        ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme='light' if touch else 'dark', has_touch=touch, is_mobile=touch)
+        page = ctx.new_page(); page.set_default_timeout(10000); errors = []
+        page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None)
+
+        def look(where, wait=400):
+            page.wait_for_timeout(wait); checked[0] += 1
+            page.screenshot(path=str(out / f'{width}-arrange-{where}.png'), full_page=True)
+            got = page.evaluate(ARRANGE_AT)
+            for p in got['out'] + page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {p}')
+            errors.clear()
+            notes.append(f"{width}px {where} ({got['cols']}, {got['width']}): " + ' '.join(f"{a['id']}@{a['x']},{a['y']}+{a['w']}x{a['h']}" for a in got['all']))
+            return {a['id']: a for a in got['all']}
+
+        def expect(ok, what):
+            if not ok: problems.append(f'{tag}: {what}')
+
+        try:
+            page.goto(url); page.wait_for_load_state('networkidle')
+            page.click('#home-tab', force=True); page.wait_for_load_state('networkidle')
+            page.wait_for_selector('#home-overview .home-grid'); area = '#widgets-projects '
+            before = look('before')
+            page.click(area + '.widgets-arrange'); page.wait_for_selector(area + '.widget-frame')
+            first = look('open'); expect({'home-totals', 'home-queue', 'approvals', 'agents-now'} & set(first) >= {'home-totals', 'agents-now'}, f'not every widget has its bar ({sorted(first)})')
+            slot = lambda i: page.locator(f'{area}[data-widget-id="{i}"]')
+            grip = lambda i: slot(i).locator('.widget-grip')
+            if not touch:
+                grip('agents-now').scroll_into_view_if_needed(); b = grip('agents-now').bounding_box(); up = slot('home-totals').bounding_box()
+                page.mouse.move(b['x'] + 60, b['y'] + 12); page.mouse.down(); page.mouse.move(b['x'] + 60, b['y'] - 60, steps=6)
+                for _ in range(60):   # near the top edge the page scrolls by itself until Home's first widget is in reach
+                    up = slot('home-totals').bounding_box()
+                    if up['y'] > 60: break
+                    page.mouse.move(b['x'] + 60, 20); page.wait_for_timeout(60)
+                page.mouse.move(b['x'] + 60, up['y'] + 6, steps=8); page.wait_for_timeout(120)
+                expect(page.locator(area + '.widget-landing').count() == 1, 'no box shows where the widget lands')
+                page.screenshot(path=str(out / f'{width}-arrange-held.png'))
+                page.mouse.up()
+                got = look('dropped'); expect(got['agents-now']['y'] < got['home-totals']['y'], 'a widget dropped at the top did not land there')
+                h = slot('agents-now').locator('.widget-handle.at-se'); h.scroll_into_view_if_needed(); b = h.bounding_box(); x, y = b['x'] + b['width'] / 2, b['y'] + b['height'] / 2
+                page.mouse.move(x, y); page.mouse.down(); page.mouse.move(x - got['agents-now']['w'] / 2, y - 60, steps=10); page.mouse.up()
+                small = look('resized'); expect(small['agents-now']['w'] < got['agents-now']['w'] * 0.7, f"dragging the corner left {small['agents-now']['w']}px of {got['agents-now']['w']}px")
+                grip('approvals').focus() if grip('approvals').count() else grip('home-totals').focus()
+                page.keyboard.press('ArrowDown'); page.keyboard.press('Shift+ArrowLeft'); page.keyboard.press('ArrowRight')
+                look('keys')
+                page.keyboard.press('Enter'); page.wait_for_selector('dialog.widgets-dialog[open]'); look('options'); page.keyboard.press('Escape')
+                page.wait_for_selector('dialog.widgets-dialog:not([open])', state='attached')
+            else:
+                cdp = ctx.new_cdp_session(page); send = lambda kind, x=0, y=0: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x, 'y': y}]})
+                order = sorted(first, key=lambda i: first[i]['y']); one, two = order[1], order[2]
+                grip(one).scroll_into_view_if_needed(); b = grip(one).bounding_box(); x, y = b['x'] + 80, b['y'] + 20; far = first[two]['h'] * 0.75
+                send('touchStart', x, y)
+                for n in range(1, 13): send('touchMove', x, y + far * n / 12); page.wait_for_timeout(30)
+                page.wait_for_timeout(250); page.screenshot(path=str(out / f'{width}-arrange-held.png')); send('touchEnd')
+                got = look('dropped'); expect(got[two]['y'] < got[one]['y'], f'a finger on the bar did not move {one} under {two}')
+                spot = None; rows = lambda: [a['id'] for a in sorted(page.evaluate(ARRANGE_AT)['all'], key=lambda a: a['y'])]
+                for i in sorted(got, key=lambda i: -got[i]['h']):   # the tallest first: its middle is far from its bar
+                    slot(i).evaluate("s => s.scrollIntoView({block: 'center', behavior: 'instant'})"); page.wait_for_timeout(150); spot = slot(i).evaluate(FINGER_AT)
+                    if spot and max(spot['up'], spot['down']) >= 150: break
+                mark = lambda ok, what: ok or notes.append(f'{width}px: look at this: {what}')   # printed only, until a real browser has shown this step holds
+                mark(spot, 'no widget has room for a finger below its bar')
+                if spot:
+                    was = page.evaluate('scrollY'); before_it = rows(); x, y = spot['x'], spot['y']; way = -1 if spot['down'] >= 150 else 1   # up the screen, or down where the page ends
+                    send('touchStart', x, y)
+                    for n in range(1, 11): send('touchMove', x, y + way * 20 * n); page.wait_for_timeout(16)
+                    send('touchEnd'); page.wait_for_timeout(600); now = page.evaluate('scrollY')
+                    notes.append(f"{width}px: a finger on {i} itself, at {round(x)},{round(y)}, scrolled the page from {was} to {now}")
+                    mark((was - now) * way >= 80, f'a finger on {i} itself did not scroll the page ({was} to {now})'); mark(rows() == before_it, f'a finger on {i} itself moved a widget')
+            page.click(area + '.widgets-arrange-bar button:text-is("Done")'); page.wait_for_selector(area + '.widget-frame', state='detached')
+            done = look('done'); page.reload(); page.wait_for_load_state('networkidle')
+            page.click('#home-tab', force=True); page.wait_for_load_state('networkidle'); page.wait_for_timeout(1200)
+            back = look('reloaded'); near = lambda a, b: all(abs(a[k] - b[k]) <= 60 for k in 'xw')
+            expect(set(back) == set(done) and all(near(back[i], done[i]) for i in done) and sorted(back, key=lambda i: (back[i]['y'], back[i]['x'])) == sorted(done, key=lambda i: (done[i]['y'], done[i]['x'])), 'after a reload the widgets are not where they were left')
+            page.click(area + '.widgets-customize'); page.click('dialog.widgets-dialog button:has-text("Reset to")'); page.wait_for_timeout(600); page.keyboard.press('Escape'); page.wait_for_timeout(600)
+            after = look('reset'); expect(set(after) == set(before) and all(abs(after[i]['w'] - before[i]['w']) <= 2 for i in before), 'the reset page is not as it was')
+        except Exception as e:
+            problems.append(f'{tag}: stopped early ({type(e).__name__}: {(str(e).strip().splitlines() or [""])[0][:300]})')
+        ctx.close()
+        arranged.extend(notes); notes = []
+
+
+# 1.239.0: a card of the board dragged by its ⠿ (static/js/board-arrange.js), once with a mouse and once with a finger: the last waiting task goes
+# first, nothing that floats stays behind, and Undo puts it back, also after a reload.
+BOARD_LINE = "() => [...document.querySelectorAll('.board-col[data-col=todo] .board-card-wrap')].map(n => n.dataset.id)"
+
+
+def board_drag_pass(browser, url, out, problems):
+    for width, touch in ((1400, False), (390, True)):
+        tag = f'{width}px board drag'
+        ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme='light' if touch else 'dark', has_touch=touch, is_mobile=touch)
+        page = ctx.new_page(); page.set_default_timeout(10000); errors = []
+        page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+
+        def look(where):
+            checked[0] += 1; page.screenshot(path=str(out / f'{width}-board-{where}.png'))
+            for p in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {p}')
+            errors.clear()
+
+        def board():
+            page.wait_for_load_state('networkidle'); page.click('#board-tab', force=True); page.wait_for_selector('.board-col[data-col=todo] .ba-grip'); return page.evaluate(BOARD_LINE)
+
+        try:
+            page.goto(url); was = board()
+            if len(was) < 2: problems.append(f'{tag}: fewer than two waiting tasks to drag'); ctx.close(); continue
+            grip = lambda i: page.locator(f'.board-card-wrap[data-id="{i}"] .ba-grip')
+            boxes = lambda: (grip(was[-1]).bounding_box(), page.locator(f'.board-card-wrap[data-id="{was[0]}"]').bounding_box())
+            grip(was[-1]).scroll_into_view_if_needed(); page.wait_for_timeout(200); a, b = boxes()
+            page.evaluate('d => scrollBy(0, d)', (a['y'] + a['height'] + b['y']) / 2 - 450); page.wait_for_timeout(200); a, b = boxes()
+            x, y, up = a['x'] + a['width'] / 2, a['y'] + a['height'] / 2, b['y'] + 8
+            # The page scrolls by itself within 48 px of the window's edge while a card is held: both ends of the drag stay clear of that.
+            if b['y'] < 60 or a['y'] + a['height'] > 840 or min(a['x'], b['x']) < 0 or max(a['x'] + a['width'], b['x'] + b['width']) > width:
+                problems.append(f"{tag}: not dragged, the first and the last card do not fit in one window (from {b['y']:.0f} to {a['y'] + a['height']:.0f} px)"); ctx.close(); continue
+            if touch:
+                cdp = ctx.new_cdp_session(page); send = lambda kind, x=0, y=0: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x, 'y': y}]})
+                send('touchStart', x, y)
+                for n in range(1, 11): send('touchMove', x, y + (up - y) * n / 10); page.wait_for_timeout(30)
+            else: page.mouse.move(x, y); page.mouse.down(); page.mouse.move(x, up, steps=10)
+            page.wait_for_selector('.ba-ghost'); page.wait_for_selector('.ba-landing'); page.wait_for_timeout(150); look('held')
+            if touch: send('touchEnd')
+            else: page.mouse.up()
+            page.wait_for_selector('.toast-action'); page.wait_for_timeout(300); look('dropped')
+            want = [was[-1], *was[:-1]]; got = page.evaluate(BOARD_LINE)
+            if got != want: problems.append(f'{tag}: the last card was dropped first, and the order is {got} (it was {was})')
+            if page.query_selector('.ba-ghost') or page.query_selector('.ba-landing'): problems.append(f'{tag}: what floats while dragging is still there')
+            page.click('.toast-action'); page.wait_for_timeout(600); page.reload(); back = board()
+            if back != was: problems.append(f'{tag}: after Undo the order is {back}, not {was}')
+        except Exception as e:
+            problems.append(f'{tag}: stopped early ({type(e).__name__}: {(str(e).strip().splitlines() or [""])[0][:300]})')
+        ctx.close()
+
+
+# 1.240.0: built widgets that open what is behind them, once in a real browser: advisory, its notes are printed and never fail the check.
+def widgets_pass(browser, url, out):
+    for width, scheme in ((1400, 'dark'), (390, 'light')):
+        page = browser.new_page(viewport={'width': width, 'height': 900}, color_scheme=scheme); page.set_default_timeout(10000); notes = []
+        try:
+            page.on('pageerror', lambda e: notes.append('script error: ' + str(e)))
+            page.goto(url); page.wait_for_load_state('networkidle')
+            if width == 1400:
+                page.evaluate("async () => { const got = await api('widgets_get'); for (const r of got.ready) await api('widget_save', {spec: r.spec, page: 'projects'}); }")
+                page.reload(); page.wait_for_load_state('networkidle')
+            page.click('#home-tab', force=True); page.wait_for_selector('#widgets-projects .widget-hit'); page.wait_for_timeout(600)
+            page.screenshot(path=str(out / f'{width}-widgets.png'), full_page=True); checked[0] += 1
+            page.locator('#widgets-projects .widget-hit').last.focus(); page.keyboard.press('Enter'); page.wait_for_selector('dialog.widgets-dialog[open] td')
+            page.screenshot(path=str(out / f'{width}-widgets-rows.png')); notes += page.evaluate(PROBE, [MIN_CONTROL, ROWS])
+            page.keyboard.press('Escape'); notes.append('back on ' + page.evaluate("String(document.activeElement.getAttribute('class'))"))
+            page.locator('#widgets-projects .widget-legend-go').first.click(); page.wait_for_selector('dialog.widgets-dialog[open]')
+            page.locator('dialog.widgets-dialog[open] a.widget-go').first.click(); page.wait_for_timeout(600); notes.append('a row led to ' + page.evaluate('location.hash'))
+        except Exception as e: notes.append(f'stopped early ({type(e).__name__}: {str(e).strip().splitlines()[0][:200]})')
+        page.close(); arranged.extend(f'{width}px widgets: {n}' for n in notes)
+
+
 def glass_pass(browser, url, out, problems):
     for width in WIDTHS:
         for scheme in SCHEMES:
@@ -470,6 +644,9 @@ def run(out, chromium):
             home_pass(browser, url, out, problems)
             try: tablet['notes'], tablet['views'] = tablet_pass(browser, url, out)   # advisory: never part of problems
             except Exception as e: tablet['notes'], tablet['views'] = [f'the pass did not run ({type(e).__name__})'], 0
+            arrange_pass(browser, url, out, problems)
+            board_drag_pass(browser, url, out, arranged)   # advisory the first time it runs: printed, never part of problems
+            widgets_pass(browser, url, out)
             browser.close()
     finally:
         srv.should_exit = True
@@ -505,6 +682,7 @@ def main():
         import traceback
         report(out, 'Portal layout check CRASHED:', traceback.format_exc().splitlines())
         raise
+    for n in arranged: print('advisory (arrange): ' + n[:420], flush=True)
     advise(out)   # the tablet pass's notes first, so the result below stays the last thing printed (callers may keep only the end)
     views = checked[0]
     if problems:

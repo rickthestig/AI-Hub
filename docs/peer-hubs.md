@@ -47,6 +47,27 @@ are what controls them. A no in Approvals leaves that change out until the other
 **Never crosses, either way:** the paths the Git link keeps private (`.git`, `.env*`, keys, credentials, the AI Hub client's own files,
 archives and databases), the link's own patterns, and files over this hub's file size limit (they stay on the other hub and are listed).
 
+## When the other hub was restored from a backup (hub 1.237.0)
+
+A hub that comes back from a backup holds an older version of the project, and its old files look like new changes. The linked hub notices:
+the other hub's newest revision is below the one it last saw, or a revision it has seen is another save now (also when people have already
+worked on there). Nothing crosses then, whatever the link's settings say. The link pauses, you get the Shared projects alert, and the panel
+says what happened and lists the files that differ. You choose for all of them:
+
+- **Send our newer version**: this hub's version of those files goes to the other hub as one save. A file you deleted here since the backup
+  ("deleted here" in the list) is deleted there again. Its own version stays in its history.
+- **Take their version**: the other hub's version comes in as a new revision. This hub's version stays in History, one revision back.
+
+Files that are only on the other hub and that this hub never had are the other hub's own. They stay there whichever you choose, and where the
+link takes changes in they arrive as new files afterwards, as usual. On a link that only sends they are not listed at all. A file left there for
+its size stays as it is too.
+
+**Look again** checks whether the other hub is back where it was, and starts the link when it is. When someone saves there between your look
+and your choice, nothing is sent: the panel shows the files anew. A link that only takes changes in offers only the second choice, one that
+only sends only the first. When your choice could not reach the other hub and it changed again meanwhile, you get the alert again. What you saved here and had not crossed yet is an ordinary change and crosses afterwards as usual.
+
+The hub cannot tell when more than 50 saves were made there since the restore and its numbers have passed the last one seen.
+
 ## Safety
 
 - The key in the code is sealed on the linked hub (`peer-token:<project>`) and never shown again. A random fingerprint made with the link

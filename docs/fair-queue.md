@@ -7,6 +7,9 @@ shows the order and its settings.
 
 ## The order
 
+0. A task you gave a place yourself (hub 1.239.0; drag its card on the Board, docs/agent-board.md) goes to that place, before all of the below. It
+   stands behind the task you put it behind; the others keep this order, and a move, a new priority or a finished task shifts none of them among
+   themselves. One you put last stays last. With no place given, nothing below changes.
 1. A task that has waited longer than the aging time (default 24 hours) goes first, oldest first, whatever its priority, project or kind.
 2. Work a person asked for goes before maintenance. Maintenance is the runs of a repeating job (README refresh, dependency scans) and
    repair asks.
@@ -27,4 +30,5 @@ recent pace, each roster computer and what keeps it from taking the task, and ho
 ## Operations
 
 Admin: `queue_view()`, `queue_explain(task_id)`, `queue_settings()`, `queue_settings_set(on, reserve_interactive, maintenance_share,
-aging_hours)`.
+aging_hours)`. `board_task_place` gives and takes back places (hub 1.239.0; table `board_places`, hubstore/board_places.py): it holds with the fair
+queue off too.

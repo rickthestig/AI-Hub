@@ -123,6 +123,7 @@ from hub_tests.glass_cases import *  # noqa: F401,F403  (1.77.0: see-through pan
 from hub_tests.approvals_widget_cases import *  # noqa: F401,F403  (1.82.0: approvals on the Projects front page)
 from hub_tests.neutral_source_cases import *  # noqa: F401,F403  (1.85.0: a new install names no other installation)
 from hub_tests.widget_cases import *  # noqa: F401,F403  (1.92.0: the widget section and builder)
+from hub_tests.widget_ready_cases import *  # noqa: F401,F403  (hub 1.240.0: ready-made widgets, limits on a number, copies, cost and tokens, and what a press opens)
 from hub_tests.proposals_cases import *  # noqa: F401,F403  (1.93.0: proposed changes wait for review)
 from hub_tests.setup_guide_cases import *  # noqa: F401,F403  (1.94.0: the setup guide a fresh hub offers)
 from hub_tests.live_checks_cases import *  # noqa: F401,F403  (1.95.0: checks before a save goes live)
@@ -157,6 +158,7 @@ from hub_tests.worker_deploy_cases import *  # noqa: F401,F403  (hub 1.136.0: Do
 from hub_tests.meaning_cases import *  # noqa: F401,F403  (hub 1.132.0: search by meaning)
 from hub_tests.file_edit_cases import *  # noqa: F401,F403  (hub 1.133.0: the portal code editor)
 from hub_tests.peer_hubs_cases import *  # noqa: F401,F403  (1.101.0: sharing a project between two hubs)
+from hub_tests.links_cases import *  # noqa: F401,F403  (1.237.0: a restored other hub, replaced keys, approved pushes, names in Git that differ in capitals)
 from hub_tests.account_cases import *  # noqa: F401,F403  (1.107.0: accounts with several keys and synced choices)
 from hub_tests.desktop_alerts_cases import *  # noqa: F401,F403  (1.111.0: alerts in the AI Hub desktop app)
 from hub_tests.agent_keys_cases import *  # noqa: F401,F403  (1.114.0: each agent's own key under its computer)
@@ -231,6 +233,9 @@ from hub_tests.folder_sync_cases import *  # noqa: F401,F403   (sync safety: ign
 from hub_tests.portal_nav_cases import *  # noqa: F401,F403   (Back and Forward, the signed-out banner, panels that say what went wrong)
 from hub_tests.install_paths_cases import *  # noqa: F401,F403  (installing: the client download, names on the network, updates of each kind of install, what a package ships)
 from hub_tests.event_rules_cases import *  # noqa: F401,F403  (hub 1.233.0: "when this happens, do that" rules for a project)
+from hub_tests.notify_retry_cases import *  # noqa: F401,F403  (hub 1.238.0: alerts wait for a place that cannot be reached)
+from hub_tests.keeps_going_cases import *  # noqa: F401,F403  (hub 1.238.0: routines skipped again and again, a webhook held up by one event, the cost ledger)
+from hub_tests.board_arrange_cases import *  # noqa: F401,F403  (hub 1.239.0: edit a task where you see it, your own order for To do, bulk actions, a filter with views, board tasks in search)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

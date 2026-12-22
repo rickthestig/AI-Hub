@@ -88,6 +88,7 @@ def _integrations(stop):
  last_digest=0.0
  while not stop.wait(WEBHOOK_TICK):
   with store.loop_step('Event webhooks'): store.webhooks_tick()   # a receiver's fault is recorded on its webhook; a busy database is tried again at the next tick
+  with store.loop_step('Alerts that wait'): store.notify_retry_tick()   # 1.238.0: alerts an outage kept back go again (hubstore/notify_retry.py)
   if time.time()-last_digest>=DIGEST_TICK:
    last_digest=time.time()
    with store.loop_step('Daily digest'): store.chat_digest_tick()

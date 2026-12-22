@@ -60,6 +60,7 @@ function integrationsWebhookRow(h,w,owner,plist){
   const state=[`Sent ${h.sent}`,h.last_ok?'last delivered '+integrationsWhen(h.last_ok):'nothing delivered yet'];
   if(h.waiting)state.push(`${h.waiting} waiting`);
   if(h.missed)state.push(`${h.missed} missed (kept 3 days)`);
+  if(h.skipped)state.push(`${h.skipped.count} of them refused by the receiver and skipped, the last ${h.skipped.type} of ${integrationsWhen(h.skipped.at)} (HTTP ${h.skipped.status})`);   // 1.238.0
   if(h.fails)state.push(`${h.fails} failed in a row: ${h.last_error||'HTTP '+h.last_status}`+(h.next_try?', next try '+integrationsWhen(h.next_try):''));
   if(h.old_secret_until)state.push('old secret also signs until '+integrationsWhen(h.old_secret_until));
   info.append(el('small',state.join(' · '),h.fails?'':'muted'));

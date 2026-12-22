@@ -17,6 +17,7 @@ function hcSetMode(mode){
   document.body.dataset.home=mode;
   const box=$('home-overview');if(box)box.replaceChildren();
   hcSwitch();hcNewMenu();
+  if(window.AIHubWidgets&&AIHubWidgets.redraw)AIHubWidgets.redraw();   // 1.236.0: an arranged Home shows this Home's panels
   if(typeof homeRefresh==='function')homeRefresh();
 }
 function hcSwitch(){
@@ -122,7 +123,7 @@ function hcPaint(sources,again){
   for(const [key] of sources){if(hcState[key]==='ok')ok[key]=true;else if(hcState[key]==='failed')fail.add(key)}
   const plan=hcPlan(d,ok,new Set(sources.map(x=>x[0]))),root=el('div',undefined,'hc-root home-grid'),name=Object.fromEntries(sources.map(([k,,n])=>[k,n])),src=Object.fromEntries(sources.map(s=>[s[0],s]));
   // Continue
-  const cont=hcSection('hc-continue','Continue');
+  const cont=hcSection('hc-continue','Continue');cont.dataset.part='calm-continue';
   if(plan.firstUse){
     cont.querySelector('h2').textContent='Welcome';
     const p=el('div',undefined,'hc-first');p.append(el('p','Start with an example or bring in your work.','muted'));
@@ -141,7 +142,7 @@ function hcPaint(sources,again){
   else cont.append(el('p','Nothing open. Start a task or a project with New.','muted'));
   root.append(cont);
   // Needs attention
-  const att=hcSection('hc-attention','Needs attention');
+  const att=hcSection('hc-attention','Needs attention');att.dataset.part='calm-attention';
   const urgent=plan.attention.filter(x=>x.urgent).length;
   if(plan.attention.length){
     att.querySelector('h2').textContent='Needs attention ('+plan.attention.length+')';
@@ -154,7 +155,7 @@ function hcPaint(sources,again){
   }
   root.append(att);
   // In progress
-  const prog=hcSection('hc-progress','In progress',()=>view('board'),'View all');
+  const prog=hcSection('hc-progress','In progress',()=>view('board'),'View all');prog.dataset.part='calm-progress';
   if(plan.active.length){
     for(const t of plan.active.slice(0,5))prog.append(hcRow({kind:'task',id:t.id,title:t.title,why:[typeof bvProject==='function'?bvProject(t):'',t.assignee_label||t.reviewer_label||''].filter(Boolean).join(' · '),t}));
     if(plan.active.length>5)prog.append(el('p',plan.active.length-5+' more on the board','muted small-note'));
@@ -165,13 +166,13 @@ function hcPaint(sources,again){
   }
   root.append(prog);
   // Recent changes
-  const rec=hcSection('hc-recent','Recent changes',()=>view('projects'),'View all');
+  const rec=hcSection('hc-recent','Recent changes',()=>view('projects'),'View all');rec.dataset.part='calm-recent';
   if(plan.recent.length)for(const x of plan.recent)rec.append(hcRow(x));
   else if(fail.has('list'))rec.append(hcFailed(name.list,src.list,again));
   else rec.append(el('p',hcState.list==='ok'?'No recent changes.':'Loading…','muted'));
   root.append(rec);
   // One line about the computers; the detail folded
-  const sys=el('details',undefined,'panel hc-system');
+  const sys=el('details',undefined,'panel hc-system');sys.dataset.part='calm-system';
   const bits=[];
   if(plan.workers)bits.push(plan.fresh+' of '+plan.workers.length+' computer'+(plan.workers.length===1?'':'s')+' reporting');
   else bits.push(fail.has('insights')?'Computers: could not be read':'Computers: not known');
@@ -179,7 +180,7 @@ function hcPaint(sources,again){
   const failing=(d.deploys?.projects||[]).reduce((n,p)=>n+(p.homes||[]).filter(h=>h.state==='failed').length,0);
   if(d.deploys)bits.push(failing?failing+' deploy'+(failing===1?'':'s')+' failing':'deploys fine');
   sys.append(el('summary',bits.join(' · ')));
-  const prev=box.querySelector('.hc-system');sys.open=!!prev?.open;
+  const prev=($('home-view')||box).querySelector('.hc-system');sys.open=!!prev?.open;
   for(const w of (plan.workers||[]).slice(0,6))if(typeof boardWorkerRow==='function')sys.append(boardWorkerRow(w));
   if(plan.workers&&!plan.workers.length)sys.append(el('p','No computer has reported yet.','muted small-note'));
   root.append(sys);
@@ -190,12 +191,13 @@ function hcPaint(sources,again){
     let n=$('hc-new-updates');
     if(!n){n=el('button','','hc-updates sm');n.id='hc-new-updates';n.type='button';box.prepend(n)}
     n.textContent=(urgent-hcLastUrgent)+' new update'+(urgent-hcLastUrgent===1?'':'s');
-    n.onclick=()=>{const held=hcHeld;hcHeld=null;if(held){hcLastUrgent=urgent;box.replaceChildren(held);scrollTo({top:0})}};
+    n.onclick=()=>{const held=hcHeld;hcHeld=null;if(held){hcLastUrgent=urgent;hcShow(box,held);scrollTo({top:0})}};
     return;
   }
   hcLastUrgent=urgent;
-  box.replaceChildren(root);
+  hcShow(box,root);
 }
+function hcShow(box,root){if(typeof homeShow==='function')homeShow(box,root);else box.replaceChildren(root)}   // 1.236.0: on an arranged Home each part is a widget
 async function hcRefresh(){
   if(hcBusy||currentView!=='home'||document.hidden)return;
   const box=$('home-overview'),state=$('home-state'),reload=$('home-refresh');if(!box)return;
@@ -207,7 +209,9 @@ async function hcRefresh(){
       ['insights','board_insights','Computers'],['list','list_projects','Projects'],['deploys','deploy_pipelines','Deployments']]
       .filter(([,op])=>portalMay(op,who));
     const use=sources.filter(s=>!(s[0]==='inbox'&&sources.some(x=>x[0]==='incidents')));   // the decision inbox, where it can be read, holds the approvals
-    const paint=()=>{if(gen!==hcGen||currentView!=='home')return;if(box.contains(document.activeElement)&&box.childElementCount)return;hcPaint(use,again)};
+    const paint=()=>{if(gen!==hcGen||currentView!=='home')return;if(box.childElementCount&&(typeof homeFocused==='function'?homeFocused():box.contains(document.activeElement)))return;hcPaint(use,again)};
+    if(typeof homeKnown==='function')await homeKnown();
+    if(typeof homeDraw!=='undefined')homeDraw=paint;
     const fetch=async([key,op,,args={}])=>{
       try{hcData[key]=await api(op,args,typeof portalDeadline==='function'?portalDeadline():undefined);hcState[key]='ok'}
       catch(e){hcState[key]='failed'}

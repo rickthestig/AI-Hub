@@ -31,7 +31,7 @@ for it (they still count in Usage and cost).
 | --- | --- |
 | Held | The work is still out. Its estimate is held. |
 | Settled | A final report came, or the work ended and the reports went quiet for 6 hours. It settles once: a later correction changes the amount and is counted as a correction, never a second settlement. |
-| Unknown | The work ended and nothing (or nothing final) came. It stays unknown, in its own month and under "still unknown from earlier months", across restarts, until a report settles it. |
+| Unknown | The work ended and nothing (or nothing final) came. It stays unknown, in its own month and under "still unknown from earlier months", across restarts, until a report settles it. The hub stops looking at it two days after the work ended (1.238.0); a report that comes later still settles it. |
 
 ## Where
 

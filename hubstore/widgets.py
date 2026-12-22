@@ -13,6 +13,11 @@ which each person arranges for themselves, and widgets they build.
   short reason instead (usable false), and nobody may build a widget on a source they may not read.
 - Parts (1.97.0, WG_PARTS): a built-in panel made of tiles, Right now on Projects, lets each person take any of its tiles off (layout
   hidden: {panel: [parts]}), as long as one stays; taking them all off is taking the panel off.
+- Arranged pages (1.236.0): a person may drag widgets anywhere on a page of twelve columns and resize them. The layout then also holds place:
+  {id: {x: the first column 0 to 11, w: columns 3 to 12, h: height in steps of 40 px, 0 for as tall as what is in it}}; how far down a widget
+  sits follows from the order and what is above it, so nothing overlaps on any screen (static/js/widget-grid.js). A layout without place is
+  the older flow (order, small or wide), which stays as it was until someone arranges the page; size is kept beside place for an older hub.
+  On an arranged Home its own panels (WG_HOME: the work queue, decisions, recent projects and so on) are widgets too, first unless moved.
 - One-person hub: the hub's own account arranges its pages and builds widgets. Nothing else shows.
 - Multi-user hub: everyone arranges their own pages and, unless the owners turn it off (members_build), builds their own widgets: people on
   their own page from the sources the owners allow (member_sources), hub admins in the portal from the sources their role reads. Owners (the
@@ -20,11 +25,16 @@ which each person arranges for themselves, and widgets they build.
   lock widgets so nobody but an owner takes them off. A person's own layout wins over a group's (their groups by name), a group's over
   everyone's, and that over the built-in one. Locked widgets are always on the page, and a built-in widget added in a later version joins the
   end of every layout that never had it, so a widget someone took off never comes back by itself.
+- 1.240.0: ready-made widgets the builder starts from (WG_READY: ordinary specs, offered only where the viewer may read the source); limits on
+  a number (limits: warn, bad and way, up or down); cost and tokens as a source, behind usage_cost and me_usage; and a copy of a widget put
+  beside it (widget_save beside).
 - Records: these are portal operations (and the person's own page's), so the audit trail keeps every change like any other call; reading
   and arranging your own page are reads. A note's text goes through the hub's secret checks (area memories). A person's widgets and layouts
   go with their data (hubstore/data_rules.py: export and delete). New tables only."""
 import json, secrets, time
 from urllib.parse import urlsplit
+from hubstore.board import _LONE, _sound
+_MARK=chr(0xfffd)   # what stands in for half an emoji
 from hubstore.db import connect
 from hubstore.policy import Forbidden
 from hubstore.teamwork import hub_mode
@@ -44,8 +54,18 @@ WG_DEFAULTS=dict(
  me=(('me-usage','Your usage','The tokens and cost your agents reported, when the owner shows people their usage'),
      ('me-approvals','Waiting for your yes','Deploys and removals waiting for you in the projects you maintain')))
 WG_DEFAULT_IDS=frozenset(i for page in WG_DEFAULTS.values() for i,_,_ in page)
-def _wg_src(label,op,me_op,filters,displays,text,needs=(),any_key=False,columns=(),by='',days=False):
- return dict(label=label,op=op,me_op=me_op,filters=tuple(filters),displays=tuple(displays),needs=tuple(needs),any_key=any_key,text=text,
+# 1.236.0: Home's own panels, widgets on an arranged Home (static/js/home.js, home-calm.js): id, title and the Home they are on (classic or
+# simple). They join in this order, above the rest, with the place they have before anyone moves them.
+WG_HOME=dict(projects=(
+ ('home-totals','Totals','classic',(0,12)),('home-attention','Needs your attention','classic',(0,12)),('home-running','Running now','classic',(0,7)),
+ ('home-queue','Work queue','classic',(0,7)),('home-checks','Integration checks','classic',(7,5)),('home-deploys','Deploys','classic',(7,5)),
+ ('home-recent','Recent projects','classic',(7,5)),('home-systems','Workers and orchestration','classic',(7,5)),
+ ('calm-continue','Continue','simple',(0,12)),('calm-attention','Needs attention','simple',(0,12)),('calm-progress','In progress','simple',(0,7)),
+ ('calm-recent','Recent changes','simple',(7,5)),('calm-system','Computers','simple',(0,12))))
+def _wg_home(page): return [i for i,*_ in WG_HOME.get(page,())]
+def _wg_builtin(page): return [i for i,_,_ in WG_DEFAULTS[page]]+_wg_home(page)
+def _wg_src(label,op,me_op,filters,displays,text,needs=(),any_key=False,columns=(),by='',days=False,measures=()):
+ return dict(measures=tuple(measures),label=label,op=op,me_op=me_op,filters=tuple(filters),displays=tuple(displays),needs=tuple(needs),any_key=any_key,text=text,
   columns=tuple(columns),by=by,days=days)
 # any_key: an operation every key may call (the member check still decides what it answers), so every admin role may build on it. The rest
 # are portal operations: an admin role builds on them only when it may call them (admins.admin_may). me_op: the call on a person's own page.
@@ -75,18 +95,39 @@ WG_SOURCES=dict(
  deploy=_wg_src('Deploy','deploy_status','deploy_status',('project',),('text',),'Whether the latest save of a project went live',needs=('project',),any_key=True),
  board=_wg_src('Board','board_list','',('project',),('list','number','table','chart'),'Tasks on the agent board',
   columns=(('task','Task'),('where','Where'),('when','Updated')),by='where',days=True),
- audit=_wg_src('Audit trail','audit_trail_list','',('project','person','words'),('list','table','number','chart'),'The newest audit trail entries',
-  columns=(('call','Call'),('outcome','Outcome'),('who','Who'),('when','When')),by='outcome',days=True))
+ audit=_wg_src('Audit trail','audit_trail_list','',('project','person','words','days'),('list','table','number','chart'),'The newest audit trail entries',
+  columns=(('call','Call'),('outcome','Outcome'),('who','Who'),('when','When')),by='outcome',days=True),
+ # 1.240.0: what agents reported (hubstore/usage_cost.py). usage_cost is behind the admin roles that read it; me_usage is a person's own usage,
+ # where the owner shows people theirs. measures: what a number, bars and a chart add up.
+ cost=_wg_src('Cost and tokens','usage_cost','me_usage',('project','days'),('number','bars','chart','table'),'What your agents reported they used: cost at list prices, and tokens',
+  columns=(('project','Project'),('agent','Agent'),('model','Model'),('cost','Cost'),('tokens','Tokens')),by='day',days=True,measures=('cost','tokens')))
 WG_FILTERS=dict(project='project',computer='computer',person='person',words='words to look for',days='number of days',path='file path')
 WG_KINDS=('data','links','note'); WG_SIZES=('small','wide'); WG_DISPLAYS=('number','list','bars','table','text','chart')
-WG_KEYS=frozenset({'kind','title','size','source','filters','display','refresh','rows','links','text','where','chart','by'})
+WG_KEYS=frozenset({'kind','title','size','source','filters','display','refresh','rows','links','text','where','chart','by','measure','limits'})
 WG_HOWS=('has','is','not','lacks')   # contains, is, is not, does not contain (case does not matter)
 WG_CHARTS=('bars','line','donut'); WG_WHERE_MAX=3; WG_VALUE_MAX=120
-WG_TIME_COLUMNS=frozenset({'when'})   # "33 min ago": a filter may use it, a chart counts by day instead
+WG_TIME_COLUMNS=frozenset({'when','cost','tokens'})   # "33 min ago": a filter may use it, a chart counts by day instead (nor by an amount)
+WG_WAYS=('up','down'); WG_LIMIT_MAX=10**12   # 1.240.0: a number's limits count at or above (up) or at or below (down)
+# 1.240.0: what the builder offers to start from. Each is an ordinary spec: nothing in it names a person, a computer or a project.
+def _wg_ready_one(id,text,title,source,display,**more): return dict(id=id,text=text,spec=dict(kind='data',title=title,size=more.pop('size','small'),source=source,filters=more.pop('filters',{}),display=display,refresh=more.pop('refresh',300),rows=more.pop('rows',5),**more))
+WG_READY=(
+ _wg_ready_one('needs-me','What waits for your yes, the oldest first','Needs me','waiting','list',refresh=60),
+ _wg_ready_one('board-needs-me','Board tasks that stopped and need you','Tasks that need me','board','list',where=[dict(column='where',how='is',value='needs you')]),
+ _wg_ready_one('failed-calls','How many calls failed in the last 7 days, with a warning when there are many','Failed calls this week','audit','number',filters=dict(days=7),
+  where=[dict(column='outcome',how='is',value='failed')],limits=dict(warn=10,bad=50,way='up')),
+ _wg_ready_one('cost-per-day','What the work cost each day, at list prices','Cost per day','cost','bars',filters=dict(days=14),measure='cost'),
+ _wg_ready_one('cost-by-project','Which projects cost the most in the last 30 days','Cost by project','cost','chart',filters=dict(days=30),measure='cost',chart='bars',by='project'),
+ _wg_ready_one('tokens-by-model','The share of each model in the last 30 days','Tokens by model','cost','chart',filters=dict(days=30),measure='tokens',chart='donut',by='model'),
+ _wg_ready_one('quiet-computers','Computers that are not online, and when each was last seen','Quiet computers','computers','table',where=[dict(column='now',how='is',value='offline')]),
+ _wg_ready_one('my-projects','Your projects, the newest save first','My projects by last save','projects','table',size='wide',rows=8),
+ _wg_ready_one('saves-per-day','How many saves each day','Saves per day','saves','bars',filters=dict(days=14)),
+ _wg_ready_one('board-by-status','How the open board tasks are spread','Board by status','board','chart',chart='donut',by='where'),
+ _wg_ready_one('agents-working','What each agent that is not stopped is doing','Agents at work','agents','list',refresh=60,where=[dict(column='state',how='not',value='stopped')]))
 # Built-in panels made of parts a person may take off one by one (layout hidden), as long as one stays.
 WG_PARTS={'right-now':(('saves','Saves'),('computers','Computers'),('waiting','Waiting for you'),('latest','Latest save'))}
 WG_TITLE_MAX=80; WG_NOTE_MAX=4000; WG_LINKS_MAX=20; WG_URL_MAX=500; WG_LABEL_MAX=80; WG_SPEC_MAX=8192
-WG_PER_PERSON=40; WG_LAYOUT_MAX=60; WG_ROWS_MAX=20; WG_DAYS_MAX=90; WG_REFRESH_MIN=30; WG_REFRESH_MAX=3600
+WG_COLUMNS=12; WG_WIDTH_MIN=3; WG_HEIGHT_MIN=2; WG_HEIGHT_MAX=30   # 1.236.0: an arranged page's columns, and heights in steps of 40 px
+WG_PER_PERSON=40; WG_LAYOUT_MAX=80; WG_ROWS_MAX=20; WG_DAYS_MAX=90; WG_REFRESH_MIN=30; WG_REFRESH_MAX=3600
 WG_SETTING_KEYS=('default_layouts','group_layouts','locked','members_build','member_sources')
 with connect() as c:
  c.executescript('''
@@ -107,7 +148,8 @@ def _wg_person(c,key):
  when people may not and is never held by a lock, as in the portal."""
  p=_wg_me(c,key)
  role=_wg_admin_role(c,p['id'])
- return dict(person=p['id'],role=role,key=key,surface='me',owner=role=='owner',mode='multi',name=p['name'])
+ from hubstore.usage_cost import _uc_conf
+ return dict(person=p['id'],role=role,key=key,surface='me',owner=role=='owner',mode='multi',name=p['name'],usage=_uc_conf(c)['people_see_own']=='on')
 def _wg_pages(ctx): return [p for p,s in WG_PAGES.items() if s==ctx['surface']]
 def _wg_page(ctx,page):
  if page not in WG_PAGES: raise ValueError(f"page must be one of {', '.join(WG_PAGES)}")
@@ -149,6 +191,7 @@ def _wg_source_why(ctx,s,source):
  if ctx['surface']=='me':
   if not src['me_op']: return f"{src['label']} is read in the portal, not on your own page"
   if source not in _wg_member_sources(s): return f"The hub's owners do not offer {src['label'].lower()} on people's own pages"
+  if source=='cost' and not ctx.get('usage'): return "The hub's owner does not show people their own usage"   # 1.240.0: the rule me_usage has
   return ''
  if src['any_key'] or admin_may(ctx['role'],src['op']): return ''
  return f"Your admin role does not read {src['label'].lower()}"
@@ -157,17 +200,18 @@ def _wg_sources(ctx,s):
  for k,src in WG_SOURCES.items():
   if _wg_source_why(ctx,s,k): continue
   out.append(dict(id=k,label=src['label'],text=src['text'],op=src['me_op'] if ctx['surface']=='me' else src['op'],filters=list(src['filters']),
-   displays=list(src['displays']),needs=list(src['needs']),columns=[dict(id=i,label=l) for i,l in src['columns']],by=src['by'],days=src['days']))
+   displays=list(src['displays']),needs=list(src['needs']),columns=[dict(id=i,label=l) for i,l in src['columns']],by=src['by'],days=src['days'],**({'measures':list(src['measures'])} if src['measures'] else {})))
  return out
+def _wg_ready(ctx,s): return [r for r in WG_READY if not _wg_source_why(ctx,s,r['spec']['source'])] if _wg_may_build(ctx,s) else []
 def _wg_may_build(ctx,s): return ctx['mode']!='multi' or ctx['role']=='owner' or s['members_build']
 
 # ---- checking a widget -----------------------------------------------------------------------------------------------------------------------
 def _wg_bad_chars(text,newlines=False):
- return any((ord(ch)<32 and not (newlines and ch in '\n\t')) or ord(ch)==127 for ch in text)
+ return any((ord(ch)<32 and not (newlines and ch in '\n\t')) or ord(ch)==127 or 0xd800<=ord(ch)<=0xdfff for ch in text)
 def _wg_line(v,name,most,need=False):
  if v is None: v=''
  if not isinstance(v,str): raise ValueError(f'{name} must be text')
- v=' '.join(v.split())
+ v=_LONE.sub(_MARK,' '.join(v.split()))   # 1.240.0: half an emoji, which a page can send and no answer can carry
  if need and not v: raise ValueError(f'A widget needs a {name}')
  if len(v)>most: raise ValueError(f'{name[0].upper()+name[1:]} is longer than {most} characters')
  return v
@@ -184,6 +228,21 @@ def _wg_filter(k,v):
   if not v or len(v)>300 or v.startswith('/') or '\\' in v or _wg_bad_chars(v) or '..' in v.split('/'): raise ValueError("The file path is a project's own path, such as docs/notes.md")
   return v
  return _wg_line(v,WG_FILTERS[k],120 if k!='words' else 100)
+def _wg_limits(v):
+ """A number's limits (1.240.0): Warn at, Bad at, or both, at or above (up) or at or below (down); None for none."""
+ if v in (None,{}): return None
+ if not isinstance(v,dict) or set(v)-{'warn','bad','way'}: raise ValueError('limits are warn, bad and way')
+ way=v.get('way') or 'up'
+ if way not in WG_WAYS: raise ValueError('way is up (at or above) or down (at or below)')
+ out={}
+ for k,name in (('warn','Warn at'),('bad','Bad at')):
+  n=v.get(k)
+  if n is None: continue
+  if isinstance(n,bool) or not isinstance(n,(int,float)) or not 0<=n<=WG_LIMIT_MAX: raise ValueError(f'{name} must be a number from 0 to {WG_LIMIT_MAX}')
+  out[k]=int(n) if n==int(n) else round(n,4)
+ if not out: return None
+ if len(out)==2 and (out['bad']<=out['warn'] if way=='up' else out['bad']>=out['warn']): raise ValueError('Bad at must be '+('above' if way=='up' else 'below')+' Warn at')
+ return dict(out,way=way)
 def _wg_url(u):
  if not isinstance(u,str): raise ValueError('A link must be an https:// address')
  u=u.strip()
@@ -219,6 +278,10 @@ def _wg_spec(spec):
   refresh=_wg_int(spec.get('refresh',0),'refresh',0,WG_REFRESH_MAX)
   if refresh and refresh<WG_REFRESH_MIN: raise ValueError(f'A widget refreshes every {WG_REFRESH_MIN} seconds at most often, or never (0)')
   out.update(source=source,filters=filters,display=display,refresh=refresh,rows=_wg_int(spec.get('rows',5),'rows',1,WG_ROWS_MAX))
+  if spec.get('measure') and spec['measure'] not in src['measures']: raise ValueError(f"{src['label']} adds up {' or '.join(src['measures'])}" if src['measures'] else f"{src['label']} has nothing to choose to add up")
+  if src['measures']: out['measure']=spec.get('measure') or src['measures'][0]
+  limits=_wg_limits(spec.get('limits'))
+  if limits and display=='number': out['limits']=limits
   cols=[k for k,_ in src['columns']]
   where=spec.get('where') or []
   if not isinstance(where,list) or len(where)>WG_WHERE_MAX: raise ValueError(f'A widget keeps rows by up to {WG_WHERE_MAX} conditions')
@@ -250,7 +313,7 @@ def _wg_spec(spec):
  else:
   text=spec.get('text')
   if not isinstance(text,str) or not text.strip(): raise ValueError('A note needs some text')
-  text=text.replace('\r\n','\n').strip()
+  text=_LONE.sub(_MARK,text.replace('\r\n','\n').strip())
   if len(text)>WG_NOTE_MAX: raise ValueError(f'A note holds up to {WG_NOTE_MAX} characters')
   if _wg_bad_chars(text,newlines=True): raise ValueError('A note is plain text')
   out['text']=text
@@ -260,7 +323,7 @@ def _wg_spec(spec):
 def _wg_load(r):
  try: spec=json.loads(r['spec'])
  except (TypeError,ValueError): spec={}
- return dict(id=r['id'],owner=r['owner'],spec=spec if isinstance(spec,dict) else {},shared=bool(r['shared']),created=r['created'],updated=r['updated'])
+ return dict(id=r['id'],owner=r['owner'],spec=_sound(spec) if isinstance(spec,dict) else {},shared=bool(r['shared']),created=r['created'],updated=r['updated'])
 def _wg_plugins(c,ctx=None):
  """1.100.0: the widgets of plugins that are on (hubstore/plugins.py), for this viewer when ctx is given. Nobody saves, deletes or shares them."""
  from hubstore.plugins import plugin_widget_rows
@@ -271,7 +334,7 @@ def _wg_visible(c,ctx):
  else: rows=c.execute('SELECT * FROM widget_defs WHERE owner=? ORDER BY created',(ctx['person'],))
  return [_wg_load(r) for r in rows]+_wg_plugins(c,ctx)
 def _wg_known(c,ctx,page,shared_only=False):
- ids=[i for i,_,_ in WG_DEFAULTS[page]]
+ ids=_wg_builtin(page)
  if shared_only: ids+=[r[0] for r in c.execute('SELECT id FROM widget_defs WHERE shared=1 ORDER BY created')]+[w['id'] for w in _wg_plugins(c)]
  else: ids+=[w['id'] for w in _wg_visible(c,ctx)]
  return ids
@@ -299,16 +362,33 @@ def _wg_part_title(i):
   for d,t,_ in page:
    if d==i: return t
  return i
+def _wg_places_check(place,known,order,strict=True):
+ """An arranged page's places, kept to the widgets on it: whole numbers inside the page. {} for a page nobody arranged."""
+ if place is None: place={}
+ if not isinstance(place,dict) or len(place)>WG_LAYOUT_MAX:
+  if strict: raise ValueError('place must be an object of widget ids')
+  return {}
+ out={}
+ for i,p in place.items():
+  if i not in known:
+   if strict: raise ValueError(f'There is no widget {str(i)[:40]} you may place here')
+   continue
+  v=[p.get(k,0) for k in 'xwh'] if isinstance(p,dict) and not set(p)-set('xwh') else []
+  if len(v)!=3 or not all(isinstance(n,int) and not isinstance(n,bool) for n in v) or not (WG_WIDTH_MIN<=v[1]<=WG_COLUMNS and 0<=v[0]<=WG_COLUMNS-v[1] and (v[2]==0 or WG_HEIGHT_MIN<=v[2]<=WG_HEIGHT_MAX)):
+   if strict: raise ValueError(f'A place is x (0 to {WG_COLUMNS-WG_WIDTH_MIN}) and w ({WG_WIDTH_MIN} to {WG_COLUMNS}) in {WG_COLUMNS} columns, and h ({WG_HEIGHT_MIN} to {WG_HEIGHT_MAX}, or 0 for as tall as what is in it)')
+   continue
+  if i in order: out[i]=dict(x=v[0],w=v[1],h=v[2])
+ return out
 def _wg_layout_check(c,ctx,page,layout,known,locked=()):
- """A layout someone sends ({order, size, removed, hidden}), kept to the ids they may place on this page."""
+ """A layout someone sends ({order, size, removed, hidden, place}), kept to the ids they may place on this page."""
  if not isinstance(layout,dict): raise ValueError('layout must be an object')
- bad=sorted(set(layout)-{'order','size','removed','hidden'})
+ bad=sorted(set(layout)-{'order','size','removed','hidden','place'})
  if bad: raise ValueError(f'Unknown layout setting {bad[0]}')
  order=layout.get('order') or []; removed=layout.get('removed') or []; size=layout.get('size') or {}
  for name,v in (('order',order),('removed',removed)):
   if not isinstance(v,list) or len(v)>WG_LAYOUT_MAX or not all(isinstance(i,str) for i in v): raise ValueError(f'{name} must be a list of up to {WG_LAYOUT_MAX} widget ids')
  if not isinstance(size,dict) or len(size)>WG_LAYOUT_MAX: raise ValueError('size must be an object of widget ids')
- known=set(known); defaults={i for i,_,_ in WG_DEFAULTS[page]}
+ known=set(known); defaults=set(_wg_builtin(page))
  for i in order+removed+list(size):
   if i not in known: raise ValueError(f'There is no widget {i[:40]} you may place on {WG_PAGE_NAMES[page]}')
  order=list(dict.fromkeys(order)); removed=[i for i in dict.fromkeys(removed) if i in defaults and i not in order]
@@ -316,15 +396,20 @@ def _wg_layout_check(c,ctx,page,layout,known,locked=()):
   if s not in WG_SIZES: raise ValueError('A widget is small or wide')
  for i in locked:
   if i in known and i not in order: raise ValueError(f"{_wg_title(c,i)} is locked by the hub's owners: it stays on the page")
- return dict(order=order,size={i:s for i,s in size.items() if i in order},removed=removed,hidden=_wg_hidden(page,layout.get('hidden')))
+ place=_wg_places_check(layout.get('place'),known,order)
+ size={**{i:s for i,s in size.items() if i in order},**{i:'wide' if p['w']>WG_COLUMNS//2 else 'small' for i,p in place.items()}}
+ return dict(order=order,size=size,removed=removed,hidden=_wg_hidden(page,layout.get('hidden')),place=place)
 def _wg_title(c,wid):
  for page in WG_DEFAULTS.values():
   for i,t,_ in page:
    if i==wid: return t
+ for page in WG_HOME.values():
+  for i,t,*_ in page:
+   if i==wid: return t
  for w in _wg_plugins(c) if wid.startswith('p_') else ():
   if w['id']==wid: return w['spec'].get('title') or 'That widget'
  r=c.execute('SELECT spec FROM widget_defs WHERE id=?',(wid,)).fetchone()
- try: return json.loads(r[0]).get('title') or 'That widget'
+ try: return _sound(json.loads(r[0])).get('title') or 'That widget'
  except (TypeError,ValueError,AttributeError): return 'That widget'
 def _wg_groups_of(c,person):
  if not person: return []
@@ -347,7 +432,10 @@ def _wg_resolve(c,ctx,page,s):
  if lay is None: lay,came=dict(order=list(defaults)),'built-in'
  known=set(_wg_known(c,ctx,page))
  order=[i for i in dict.fromkeys(x for x in (lay.get('order') or []) if isinstance(x,str)) if i in known]
- removed=[i for i in dict.fromkeys(x for x in (lay.get('removed') or []) if isinstance(x,str)) if i in defaults and i not in order]
+ home=_wg_home(page); place=_wg_places_check(lay.get('place'),known,order,strict=False)
+ removed=[i for i in dict.fromkeys(x for x in (lay.get('removed') or []) if isinstance(x,str)) if (i in defaults or i in home) and i not in order]
+ if place: order=[i for i in home if i not in order and i not in removed]+order   # Home's own panels: widgets once the page is arranged, above the rest at first
+ else: order=[i for i in order if i not in home]
  for i in _wg_locked(c,ctx,s):
   if i in known and i not in order: order.append(i)
   if i in removed: removed.remove(i)
@@ -355,7 +443,7 @@ def _wg_resolve(c,ctx,page,s):
   if i not in order and i not in removed: order.append(i)
  size=lay.get('size') if isinstance(lay.get('size'),dict) else {}
  return dict(order=order,size={i:v for i,v in size.items() if i in order and v in WG_SIZES},removed=removed,
-  hidden=_wg_hidden(page,lay.get('hidden'),strict=False),came=came)
+  hidden=_wg_hidden(page,lay.get('hidden'),strict=False),place=place,came=came)
 def _wg_view(c,ctx,w,s,names):
  why=_wg_source_why(ctx,s,w['spec'].get('source')) if w['spec'].get('kind','data')=='data' else ''
  by='the '+w['plugin_name']+' plugin' if w.get('plugin') else names.get(w['owner'],'A removed person') if w['owner'] else 'the hub account'
@@ -368,10 +456,11 @@ def _wg_answer(c,ctx):
  hub=ctx['owner'] and ctx['mode']=='multi' and ctx['surface']=='portal'
  out=dict(mode=ctx['mode'],surface=ctx['surface'],pages=[dict(id=p,name=WG_PAGE_NAMES[p]) for p in pages],
   may=dict(build=_wg_may_build(ctx,s),hub=hub,share=hub),count=dict(mine=mine,max=WG_PER_PERSON),
-  sources=_wg_sources(ctx,s),displays=list(WG_DISPLAYS),charts=list(WG_CHARTS),hows=list(WG_HOWS),
+  sources=_wg_sources(ctx,s),ready=_wg_ready(ctx,s),displays=list(WG_DISPLAYS),charts=list(WG_CHARTS),hows=list(WG_HOWS),
   parts={i:[dict(id=k,title=t) for k,t in v] for i,v in WG_PARTS.items()},
   defaults={p:[dict(id=i,title=t,text=x,locked=i in locked,locked_for_others=i in everyone_locked,parts=[dict(id=k,title=n) for k,n in WG_PARTS.get(i,())])
    for i,t,x in WG_DEFAULTS[p]] for p in pages},
+  home={p:[dict(id=i,title=t,look=k,x=x,w=w) for i,t,k,(x,w) in WG_HOME[p]] for p in pages if p in WG_HOME},
   layouts={p:_wg_resolve(c,ctx,p,s) for p in pages},
   widgets=[dict(_wg_view(c,ctx,w,s,names),locked=w['id'] in locked,locked_for_others=w['id'] in everyone_locked) for w in _wg_visible(c,ctx)])
  if hub: out['settings']=_wg_hub_view(c,s,names)
@@ -388,8 +477,15 @@ def _wg_hub_view(c,s,names):
 
 def _wg_get(ctx_of):
  with connect() as c: return _wg_answer(c,ctx_of(c))
-def _wg_save(ctx_of,spec,id='',page=''):
+def _wg_beside(lay,id,beside):
+ """1.240.0: a copy goes right after the widget it was made from, as wide and as tall; on an arranged page beside it, where there is room."""
+ at=lay['order'].index(beside)+1; lay['order'].insert(at,id)
+ if beside in lay['size']: lay['size'][id]=lay['size'][beside]
+ p=lay['place'].get(beside)
+ if p: lay['place'][id]=dict(p,x=p['x']+p['w'] if p['x']+2*p['w']<=WG_COLUMNS else p['x']-p['w'] if p['x']>=p['w'] else p['x'])
+def _wg_save(ctx_of,spec,id='',page='',beside=''):
  spec=_wg_spec(spec)
+ if beside and (id or not page or not isinstance(beside,str)): raise ValueError('beside is for a new widget on a page: the id of the widget it goes next to')
  with connect() as c: ctx=ctx_of(c)
  gate=secret_gate('memories',ctx['key'],{'text':spec['text']}) if spec['kind']=='note' else {}
  with connect() as c:
@@ -410,13 +506,15 @@ def _wg_save(ctx_of,spec,id='',page=''):
    id='w_'+secrets.token_hex(6)
    c.execute('INSERT INTO widget_defs(id,owner,spec,shared,created,updated) VALUES(?,?,?,0,?,?)',(id,ctx['person'],json.dumps(spec),now,now))
    if page:   # straight onto the page it was built on, at the top
-    lay=_wg_resolve(c,ctx,page,s); lay['order']=[id]+[i for i in lay['order'] if i!=id]; lay.pop('came',None)
+    lay=_wg_resolve(c,ctx,page,s); lay.pop('came',None)
+    if beside in lay['order']: _wg_beside(lay,id,beside)
+    else: lay['order']=[id]+lay['order']
     _wg_layout_store(c,ctx['person'],page,lay)
   out=dict(_wg_answer(c,ctx),id=id)
  return with_secrets(out,gate)
 def _wg_layout_store(c,person,page,lay):
  c.execute('INSERT INTO widget_layouts(person,page,layout,updated) VALUES(?,?,?,?) ON CONFLICT(person,page) DO UPDATE SET layout=excluded.layout,updated=excluded.updated',
-  (person,page,json.dumps(dict(order=lay['order'],size=lay['size'],removed=lay['removed'],hidden=lay.get('hidden') or {})),time.time()))
+  (person,page,json.dumps(dict(order=lay['order'],size=lay['size'],removed=lay['removed'],hidden=lay.get('hidden') or {},place=lay.get('place') or {})),time.time()))
 def _wg_forget(c,wid):
  """A deleted widget leaves the hub-wide layouts and locks (people's own layouts drop it when they are read)."""
  s=_wg_settings(c); changed=False
@@ -425,7 +523,8 @@ def _wg_forget(c,wid):
   for lay in lays.values():
    if isinstance(lay,dict) and wid in (lay.get('order') or []):
     lay['order']=[i for i in lay['order'] if i!=wid]; changed=True
-    if isinstance(lay.get('size'),dict): lay['size'].pop(wid,None)
+    for k in ('size','place'):
+     if isinstance(lay.get(k),dict): lay[k].pop(wid,None)
  if changed: _wg_settings_save(c,s)
 def _wg_delete(ctx_of,id,undo=False):
  if not isinstance(undo,bool): raise ValueError('undo must be true or false')
@@ -443,7 +542,8 @@ def _wg_places(lay,wid):
  order=lay.get('order') if isinstance(lay,dict) else None
  if not isinstance(order,list) or wid not in order: return None
  size=lay.get('size') if isinstance(lay.get('size'),dict) else {}
- return dict(at=order.index(wid),size=size.get(wid))
+ place=lay.get('place') if isinstance(lay.get('place'),dict) else {}
+ return dict(at=order.index(wid),size=size.get(wid),place=place.get(wid))
 def _wg_snapshot(c,wid):
  """What deleting a widget takes away: its row, its lock and place in the hub-wide layouts, and its place on each person's own pages."""
  s=_wg_settings(c)
@@ -464,6 +564,7 @@ def _wg_place(lay,wid,pl):
  if pl.get('size') in WG_SIZES:
   if not isinstance(lay.get('size'),dict): lay['size']={}
   lay['size'][wid]=pl['size']
+ if pl.get('place') and lay.get('place'): lay['place'][wid]=pl['place']   # 1.236.0: on a page that is still arranged
  return True
 def _wg_restore(c,p,ctx,row):
  """The widget as it was: the same id, text, sharing and dates, locked again when it was, and back at its place on every page that still
@@ -489,7 +590,12 @@ undo_kind('widget',_wg_restore,owner=False,noun=('widget','widgets'))
 def _wg_layout_set(ctx_of,page,layout):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); ctx=ctx_of(c); _wg_page(ctx,page); s=_wg_settings(c)
-  lay=_wg_layout_check(c,ctx,page,layout,_wg_known(c,ctx,page),_wg_locked(c,ctx,s))
+  known=_wg_known(c,ctx,page); lay=_wg_layout_check(c,ctx,page,layout,known,_wg_locked(c,ctx,s))
+  if 'place' not in layout:   # a tab opened before the hub was updated: it knows no places, so the arranged page keeps the ones it has
+   r=c.execute('SELECT layout FROM widget_layouts WHERE person=? AND page=?',(ctx['person'],page)).fetchone()
+   try: old=json.loads(r[0]) if r else {}
+   except ValueError: old={}
+   lay['place']=_wg_places_check(old.get('place') if isinstance(old,dict) else None,set(known),lay['order'],strict=False)
   _wg_layout_store(c,ctx['person'],page,lay)
   return _wg_answer(c,ctx)
 def _wg_layout_reset(ctx_of,page):
@@ -504,20 +610,22 @@ def widgets_get(_actor=None):
  for everyone, or the built-in one), the built-in widgets, the widgets you may place (yours and, on a multi-user hub, the shared ones, each
  with whether you may read what it shows), the sources you may build on and, for owners on a multi-user hub, the hub-wide widget settings."""
  return _wg_get(lambda c:_wg_portal(c,_actor))
-def widget_save(spec: dict,id: str='',page: str='',_actor=None):
+def widget_save(spec: dict,id: str='',page: str='',beside: str='',_actor=None):
  """Admin (portal): build a widget (no id) or change one of yours. spec: kind (data, links or note), title, size (small or wide); for data a
  source, its filters, display, refresh (seconds, 0 for never, else 30 to 3600) and rows, and (1.97.0) where: up to 3 {column, how (has,
  is, not or lacks), value} on the source's columns, and for display chart: chart (bars, line or donut) and by (day or a column); for links
- up to 20 {label, url} with https addresses; for a note its text (the hub's secret checks read it). page (projects or status): put a new widget at the top of that page. You
- build only on what you may read; on a multi-user hub the owners may turn building off for everyone but owners."""
- return _wg_save(lambda c:_wg_portal(c,_actor),spec,id,page)
+ up to 20 {label, url} with https addresses; for a note its text (the hub's secret checks read it). page (projects or status): put a new widget at the top of that page, or
+ (1.240.0) with beside, a widget's id, right after that one. Also 1.240.0: limits, for display number: {warn, bad, way (up: at or above, down:
+ at or below)}, and measure (cost or tokens) for the source cost. You build only on what you may read; on a multi-user hub the owners may turn building off for everyone but owners."""
+ return _wg_save(lambda c:_wg_portal(c,_actor),spec,id,page,beside)
 def widget_delete(id: str,undo: bool=False,_actor=None):
  """Admin (portal): delete one of your widgets. It leaves every page it was on, and the hub-wide layouts and locks. undo (hub 1.214.0):
  keep it for an hour and answer with `undo`, the value undo_restore takes to bring it back where it was."""
  return _wg_delete(lambda c:_wg_portal(c,_actor),id,undo)
 def widget_layout_set(page: str,layout: dict,_actor=None):
  """Admin (portal): arrange your own page (projects or status): layout {order: the widgets shown, top first; size: {id: small or wide};
- removed: the built-in widgets you took off; hidden (1.97.0): {panel: [parts]}, the tiles of Right now you took off, one at least kept}. A
+ removed: the built-in widgets you took off; hidden (1.97.0): {panel: [parts]}, the tiles of Right now you took off, one at least kept; place
+ (1.236.0): {id: {x, w, h}} for a page of twelve columns you arranged by dragging, h in steps of 40 px or 0 for as tall as what is in it}. A
  widget the hub's owners locked stays on (owners themselves may take it off)."""
  return _wg_layout_set(lambda c:_wg_portal(c,_actor),page,layout)
 def widget_layout_reset(page: str,_actor=None):
@@ -577,7 +685,8 @@ def widgets_hub_set(locked: list | None=None,members_build: bool | None=None,mem
     if isinstance(order,list):
      left_out=[i for i in order if isinstance(i,str) and i not in known]
      given['order']=[i for i in order if i not in left_out]
-    if isinstance(given.get('size'),dict): given['size']={i:v for i,v in given['size'].items() if i not in left_out}
+    for k in ('size','place'):
+     if isinstance(given.get(k),dict): given[k]={i:v for i,v in given[k].items() if i not in left_out}
     target[page]=_wg_layout_check(c,ctx,page,given,known)
    if group and not s['group_layouts'][group]: s['group_layouts'].pop(group,None)
   _wg_settings_save(c,s)
@@ -586,8 +695,8 @@ def widgets_hub_set(locked: list | None=None,members_build: bool | None=None,mem
 # ---- a person's own page (hubweb/sso_ops.py me_widgets_*; the hub fills device_id with their portal key) ------------------------------------
 def me_widgets_get_of(device_id):
  return _wg_get(lambda c:_wg_person(c,device_id))
-def me_widget_save_of(device_id,spec,id='',page=''):
- return _wg_save(lambda c:_wg_person(c,device_id),spec,id,page)
+def me_widget_save_of(device_id,spec,id='',page='',beside=''):
+ return _wg_save(lambda c:_wg_person(c,device_id),spec,id,page,beside)
 def me_widget_delete_of(device_id,id,undo=False):
  return _wg_delete(lambda c:_wg_person(c,device_id),id,undo)
 def me_widget_layout_set_of(device_id,page,layout):

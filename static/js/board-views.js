@@ -9,11 +9,12 @@
    - The task pop-up starts with What happened, What is blocking it and What you can do; Check again (a read) and Previous and Next through
      the cards in the order they show; the history folds; on a wide screen it sits at the side, with the board left in view. If the full
      detail cannot be read, the pop-up still opens with what the board already knows and a Retry.
-   - Select: tick cards, then Set task group, Pause or Resume them; a preview says which change and which are left out and why, and the
-     ones that fail stay ticked. No bulk approvals, deploys or removals.
+   - Select: tick cards (Select all in a column, or a run of them with Shift), then Set task group, Pause or Resume them, and since hub 1.239.0
+     Set priority, Back to To do, Review again or Cancel; a preview says which change and which are left out and why, how many running tasks
+     stop or runs start, and the ones that fail stay ticked. No bulk approvals, deploys, Remove or Mark done.
    Nothing here uses innerHTML. */
 const BV_VIEW_KEY='aihub.board.view',bvSelected=new Set();
-let bvSelecting=false,bvNames=null,bvNamesBusy=false;
+let bvSelecting=false,bvNames=null,bvNamesBusy=false,bvLastTick='';   // bvLastTick: the box pressed last, where a Shift-press starts from
 function bvMode(){
   let v='';if(typeof prefGet==='function')v=prefGet(BV_VIEW_KEY,'');else try{v=localStorage.getItem(BV_VIEW_KEY)||''}catch(e){}   // 1.205.0: per account
   if(v==='board'||v==='list')return v;
@@ -34,7 +35,7 @@ function bvProject(t){
 function bvWho(t){
   if(t.status==='review')return t.reviewer_label||'A reviewer';
   if(t.kind==='product'&&t.reviewer_label)return t.reviewer_label;
-  return t.assignee_label||t.pickup?.taken_by||'';
+  return t.assignee_label||(t.pickup?.taken_by?t.pickup.computer||t.pickup.taken_by:'');
 }
 /* One status in words, with how long, and how it should look: warn when it waits on you or something went wrong. */
 function bvStatus(t){
@@ -61,7 +62,7 @@ function bvStatus(t){
     if(p.alert==='stalled')return {text:'The agent has gone quiet · last check-in '+(bvMins(p.heartbeat)||since)+' ago',kind:'warn'};
     if(p.lease==='lost')return {text:'The agent lost its hold on it · '+since,kind:'warn'};
     if(p.alert==='quiet')return {text:'Running, no output for '+bvMins(p.progress||p.since)+' (maybe a long build)',kind:'info'};
-    return {text:'Running'+(p.taken_by?' on '+p.taken_by:'')+(since?' · '+since:''),kind:'info'};
+    return {text:'Running'+(p.taken_by?' on '+(p.computer||p.taken_by):'')+(since?' · '+since:''),kind:'info'};
   }
   if(open)return {text:'Waiting for '+open+' prerequisite'+(open===1?'':'s'),kind:'neutral'};
   if(p.blocking?.length)return {text:'Waiting for '+p.blocking.map(b=>b.title||b.id).join(', '),kind:'neutral'};
@@ -87,10 +88,12 @@ function bvCard(node,t){
   }
   const who=[bvProject(t),bvWho(t)].filter(Boolean).join(' · ');
   const s=bvStatus(t),line=el('span',undefined,'board-status-line');line.append(bvChip(s.text,s.kind));
+  const marks=typeof baMarks==='function'?baMarks(t):[];   // 1.239.0: Next, a priority, a place of yours (static/js/board-arrange.js)
+  for(const [text,kind,why] of marks){const m=el('span',text,'ba-mark ba-mark-'+kind);if(why)m.title=why;line.append(' ',m)}
   const title=b.querySelector('.board-title'),after=title?title.nextSibling:null;
   if(who)b.insertBefore(el('small',who,'board-who muted'),after);
   b.insertBefore(line,after);
-  b.setAttribute('aria-label',[t.title,who,s.text].filter(Boolean).join('. '));
+  b.setAttribute('aria-label',[t.title,who,s.text,...marks.map(m=>m[0])].filter(Boolean).join('. '));
   // A tick box beside the card (not inside it: a button cannot hold a control), shown while selecting.
   let w=b.parentNode&&b.parentNode.classList&&b.parentNode.classList.contains('board-card-wrap')?b.parentNode:null;
   if(!w){
@@ -99,7 +102,8 @@ function bvCard(node,t){
   }
   const label=el('label',undefined,'board-select'),box=el('input');box.type='checkbox';box.checked=bvSelected.has(t.id);
   box.setAttribute('aria-label','Select '+t.title);
-  box.onchange=()=>{box.checked?bvSelected.add(t.id):bvSelected.delete(t.id);bvBulkBar()};
+  box.onchange=()=>{box.checked?bvSelected.add(t.id):bvSelected.delete(t.id);bvLastTick=t.id;bvBulkBar()};
+  box.onclick=e=>{if(e&&e.shiftKey)bvRange(t.id,box.checked)};   // comes before the change: 1.239.0
   label.append(box,el('span','Select','board-select-word'));
   w.prepend(label);
   return node;
@@ -121,19 +125,58 @@ function bvPanel(box){
   }
   const sel=el('button','Select','chip bv-select');sel.type='button';sel.setAttribute('aria-pressed','false');
   sel.onclick=()=>{bvSelecting=!bvSelecting;if(!bvSelecting)bvSelected.clear();box.classList.toggle('board-selecting',bvSelecting);sel.setAttribute('aria-pressed',String(bvSelecting));
-    for(const c of box.querySelectorAll('.board-select input'))c.checked=bvSelected.has(c.closest('[data-id]')?.dataset.id);bvBulkBar()};
+    bvLastTick='';for(const c of box.querySelectorAll('.board-select input'))c.checked=bvSelected.has(c.closest('[data-id]')?.dataset.id);bvBulkBar()};
   if(acts)acts.prepend(sw,sel);
   const bar=el('div',undefined,'bv-bulk');bar.id='bv-bulk';bar.hidden=true;bar.setAttribute('role','region');bar.setAttribute('aria-label','Selected tasks');
   const cols=box.querySelector('.board-cols');if(cols)box.insertBefore(bar,cols);else box.append(bar);
   bvSetMode(box,bvMode(),false);
   return box;
 }
+/* ---- picking many at once (1.239.0) ---- */
+// The boxes on show, in the order of the page: a card in a closed fold or behind Show more is not among them.
+function bvShown(){return [...document.querySelectorAll('#board-panel .board-select input')].filter(c=>{const f=c.closest('details');return !f||f.open})}
+function bvRange(id,on){   // from the box pressed last to this one: all as this one is now
+  const all=bvShown(),of=x=>all.findIndex(c=>c.closest('[data-id]')?.dataset.id===x),a=of(bvLastTick),b=of(id);if(a<0||b<0||a===b)return;
+  for(const c of all.slice(Math.min(a,b),Math.max(a,b)+1)){c.checked=on;const k=c.closest('[data-id]').dataset.id;on?bvSelected.add(k):bvSelected.delete(k)}
+}
+// Every task of a column the filter lets through, those folded away too: the bar says how many are ticked.
+function bvColumn(k){const rows=boardLast?.columns?.[k]||[];return (typeof bfOn==='function'&&bfOn()?rows.filter(bfFits):rows).map(t=>t.id)}
+function bvColumnAll(){   // Select all beside a column's name, while selecting
+  for(const col of document.querySelectorAll('#board-panel .board-col')){
+    const head=col.querySelector('.board-col-head'),ids=bvSelecting?bvColumn(col.dataset.col):[];let b=head&&head.querySelector('.bv-all');
+    if(!ids.length){if(b)b.remove();continue}
+    if(!b){b=el('button','','link-button bv-all');b.type='button';head.insertBefore(b,head.querySelector('.board-count'));
+      b.onclick=()=>{const now=bvColumn(col.dataset.col),all=now.every(x=>bvSelected.has(x));for(const x of now)all?bvSelected.delete(x):bvSelected.add(x);bvTicks();bvBulkBar()}}
+    const text=ids.every(x=>bvSelected.has(x))?'Select none':'Select all',name=text+' in '+(head.firstChild.textContent||'this column');
+    if(b.textContent!==text)b.textContent=text;if(b.getAttribute('aria-label')!==name)b.setAttribute('aria-label',name);
+  }
+}
+function bvOut(t){return !!t.handoff&&['underway','review'].includes(t.status)}
+/* What a bulk action sets going or stops, for its question: the running tasks a cancel stops (an item's too), the runs Back to To do starts, the
+   reviews Review again starts (one for all of an item's tasks when the leader reviews). */
+function bvBulkEffect(kind,change){
+  const kids=t=>t.kind==='product'?[...boardTasks.values()].filter(k=>k.product===t.id&&!['done','cancelled'].includes(k.status)):[];
+  if(kind==='cancel'){const all=new Map();for(const t of change)for(const x of [t,...kids(t)])all.set(x.id,x);return {stop:[...all.values()].filter(bvOut).length,with:all.size-change.length}}
+  if(kind==='todo')return {start:change.filter(t=>!t.paused).length};
+  if(kind==='review'){
+    const leader=!boardSettingsState?.review||boardSettingsState.review==='leader',sets=new Set();let n=0;
+    for(const t of change)if(t.kind==='product')leader?sets.add(t.id):n+=kids(t).filter(k=>k.status==='needs_you'&&k.result).length;else if(leader&&t.product)sets.add(t.product);else n++;
+    return {start:boardSettingsState?.review==='off'?0:n+sets.size};
+  }
+  return {};
+}
 // What a bulk action would do: which of the ticked tasks change, and which are left out and why. Exported for the node test.
-function bvBulkPlan(kind,tasks){
-  const change=[],skip=[];
+function bvBulkPlan(kind,tasks,priority){
+  const change=[],skip=[],items=new Set(tasks.filter(t=>t.kind==='product').map(t=>t.id));
+  const answered=t=>t.kind==='product'?[...boardTasks.values()].some(k=>k.product===t.id&&k.status==='needs_you'&&k.result):t.result;
   for(const t of tasks){
     let why='';
     if(['done','cancelled'].includes(t.status))why='finished';
+    else if((kind==='cancel'||(kind==='review'&&t.status==='needs_you'))&&items.has(t.product))why='goes with its item';
+    else if(kind==='priority'&&t.priority===priority&&!(t.kind==='product'&&[...boardTasks.values()].some(k=>k.product===t.id&&k.status==='todo'&&k.priority!==priority)))why='has that priority already';
+    else if(kind==='todo'&&t.status!=='needs_you')why=t.status==='todo'?'already in To do':'an agent or a reviewer has it: cancel it first';
+    else if(kind==='review'&&t.kind!=='product'&&t.status!=='needs_you')why='only a task in Needs you goes back to review';
+    else if(kind==='review'&&!answered(t))why='it has no answer to review';
     else if(kind==='group'&&(t.kind!=='task'||t.status!=='todo'||t.handoff))why='only a waiting task joins a task group';
     else if(kind==='pause'&&t.paused)why='already paused';
     else if(kind==='resume'&&!t.paused)why='not paused';
@@ -145,21 +188,26 @@ function bvBulkPlan(kind,tasks){
 function bvTicks(){for(const c of document.querySelectorAll('#board-panel .board-select input')){const on=bvSelected.has(c.closest('[data-id]')?.dataset.id);if(c.checked!==on)c.checked=on}}
 function bvBulkBar(){
   const bar=$('bv-bulk');if(!bar)return;
-  const tasks=[...bvSelected].map(id=>boardTasks.get(id)).filter(Boolean);
-  for(const id of [...bvSelected])if(!boardTasks.has(id))bvSelected.delete(id);   // gone from this view
-  bar.hidden=!bvSelecting;
+  for(const id of [...bvSelected]){const t=boardTasks.get(id);if(!t||(typeof bfOn==='function'&&bfOn()&&!bfFits(t)))bvSelected.delete(id)}   // gone from this view, or hidden by the filter: never act on what is not on show
+  const tasks=[...bvSelected].map(id=>boardTasks.get(id));
+  bar.hidden=!bvSelecting;bvColumnAll();
   if(bar.hidden)return;
   const count=el('strong',tasks.length?tasks.length+' selected':'Tick the cards to act on');
-  const act=(label,kind,ask)=>bButton(label,'sm',async()=>{
-    const plan=bvBulkPlan(kind,tasks);
+  const act=(label,kind,ask,danger)=>bButton(label,'sm',async()=>{
+    let priority=0;
+    if(kind==='priority'){
+      const p=await askChoice({title:'Set the priority of '+countNoun(tasks.length,'task'),options:BOARD_PRIORITY.map(([v,t])=>({value:v,label:t})),value:'2',yes:'Next'});if(p===null)return;priority=+p;
+    }
+    const plan=bvBulkPlan(kind,tasks,priority);
     if(!plan.change.length)throw Error('None of the selected tasks can be changed this way: '+[...new Set(plan.skip.map(s=>s[1]))].join('; ')+'.');
     let group='';
     if(kind==='group'){group=await askText({title:'Set task group',label:'Task group name for '+plan.change.length+' task'+(plan.change.length===1?'':'s'),hint:'Leave it empty to take them out of their group.',maxlength:60,yes:'Next'});if(group===null)return;group=group.trim().slice(0,60)}
     const left=plan.skip.length?'\n\nLeft out: '+plan.skip.map(([t,why])=>t.title+' ('+why+')').join('; '):'';
-    if(!await askYesNo({text:ask(plan.change.length,group)+left,yes:label}))return;
+    if(!await askYesNo({text:ask(plan.change.length,group||priority,bvBulkEffect(kind,plan.change),plan.change)+left,yes:label==='Cancel'?'Cancel them':label,...(danger?{danger:true,no:'Keep them'}:{})}))return;
     const failed=[];
     for(const t of plan.change){
-      try{await api('board_task_set',kind==='group'?{id:t.id,group}:{id:t.id,paused:kind==='pause'});bvSelected.delete(t.id)}
+      const args=kind==='group'?{group}:kind==='priority'?{priority,...(t.kind==='product'?{with_tasks:true}:{})}:kind==='todo'?{status:'todo',was:{status:t.status}}:kind==='review'?{status:'review'}:kind==='cancel'?{status:'cancelled'}:{paused:kind==='pause'};
+      try{await api('board_task_set',{id:t.id,...args});bvSelected.delete(t.id);for(const [k,why] of plan.skip)if(why==='goes with its item'&&k.product===t.id)bvSelected.delete(k.id)}
       catch(e){failed.push(t.title+': '+e.message)}
     }
     notice(failed.length?`${plan.change.length-failed.length} changed; ${failed.length} did not and stay ticked: ${failed.join('; ')}`:`${plan.change.length} changed.`,!!failed.length);
@@ -171,7 +219,11 @@ function bvBulkBar(){
     act('Set task group','group',(k,g)=>g?`Put ${n(k)} in task group ${g}? One agent then does them together.`:`Take ${n(k)} out of their task group?`),
     act('Pause','pause',k=>`Pause ${n(k)}? Work out now finishes; the rest waits until you resume.`),
     act('Resume','resume',k=>`Resume ${n(k)}?`),
-    bButton('Clear','sm ghost',()=>{bvSelected.clear();for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
+    act('Set priority','priority',(k,p,x,change)=>`Give ${n(k)} the priority ${BOARD_PRIORITY.find(o=>o[0]===String(p))[1]}?`+(change.some(t=>t.kind==='product')?" An item's waiting tasks get it too.":'')),
+    act('Back to To do','todo',(k,_,x)=>`Put ${n(k)} back in To do? ${x.start?'That starts '+countNoun(x.start,'new run')+', as agents are free.':'Nothing starts: '+(k===1?'it is':'they are')+' paused.'}`),
+    act('Review again','review',(k,_,x)=>`Send ${n(k)} back for review? ${x.start?'That starts '+countNoun(x.start,'new review')+'.':'Nobody reviews on this board, so '+(k===1?'it goes':'they go')+' to Done.'}`),
+    act('Cancel','cancel',(k,_,x)=>`Cancel ${n(k)}?`+(x.with?` ${countNoun(x.with,'task')} of the chosen items ${x.with===1?'goes':'go'} too.`:'')+(x.stop?` ${countNoun(x.stop,'running task')} ${x.stop===1?'stops':'stop'} now, and what ${x.stop===1?'it':'they'} did so far is not kept.`:(k===1?' It is not running now.':' None of them is running now.')),true),
+    bButton('Clear','sm ghost',()=>{bvSelected.clear();bvLastTick='';for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
   if(had)[...bar.children].find(b=>b.textContent===had)?.focus({preventScroll:true});   // 1.231.0
 }
 async function bvLoadNames(){

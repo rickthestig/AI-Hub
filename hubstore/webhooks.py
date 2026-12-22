@@ -30,7 +30,10 @@ address it gives is checked: loopback, link-local (cloud metadata), multicast an
 (carrier NAT, Tailscale) addresses only with allow_local (a homelab's own service). The connection goes to the address that was checked, so a
 name that changes between the check and the send cannot point it elsewhere; redirects are never followed. Retries back off (WH_BACKOFF); after
 WH_FAIL_LIMIT failures in a row a webhook is paused and the owner gets an alert ('alerts'). A 410 answer pauses it at once.
-New tables only (webhooks, webhook_events); the state is the meta row webhooks_state."""
+Hub 1.238.0: an event the receiver itself refuses (WH_REFUSED: 400, 413 or 422) WH_REFUSED_TRIES times is skipped and counted as missed, so one
+event it cannot handle no longer holds up every later one. After WH_SKIP_ROW skipped in a row with none taken between, the receiver refuses
+everything rather than one event: nothing more is skipped, and it is retried and paused as for any other failure.
+New tables only (webhooks, webhook_events, webhook_refused); the state is the meta row webhooks_state."""
 import base64, hashlib, hmac, http.client, ipaddress, json, secrets, socket, ssl, threading, time
 from urllib.parse import urlsplit
 from hubstore.db import connect
@@ -66,6 +69,7 @@ WH_MAX=20; WH_NAME_MAX=60; WH_URL_MAX=2000; WH_PROJECTS_MAX=50
 WH_TIMEOUT=10; WH_ANSWER_MAX=65536
 WH_BACKOFF=(30,120,600,1800,3600,3*3600,6*3600,12*3600)   # seconds before each retry; after the last, the webhook is paused
 WH_FAIL_LIMIT=len(WH_BACKOFF)+1   # the first try and one retry after each wait
+WH_REFUSED=(400,413,422); WH_REFUSED_TRIES=3; WH_SKIP_ROW=3   # 1.238.0: when one event is skipped
 WH_KEEP=3*86400; WH_KEEP_ROWS=20000   # events kept for webhooks that are behind
 WH_BATCH=500                          # audit trail entries read per tick
 WH_SEND_MAX=100; WH_TICK_SECONDS=20   # sends per tick, and the time one tick may spend sending
@@ -79,6 +83,9 @@ with connect() as c:
   people INTEGER NOT NULL DEFAULT 0,allow_local INTEGER NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 1,paused TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL,cursor INTEGER NOT NULL DEFAULT 0,next_try REAL NOT NULL DEFAULT 0,fails INTEGER NOT NULL DEFAULT 0,last_ok REAL,
   last_status INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '',sent INTEGER NOT NULL DEFAULT 0,missed INTEGER NOT NULL DEFAULT 0)''')
+ # 1.238.0: for each webhook the event it refuses now and how often, how many were skipped since it last took one, and the last skipped (its kind and time only)
+ c.execute('''CREATE TABLE IF NOT EXISTS webhook_refused(webhook TEXT PRIMARY KEY,event INTEGER NOT NULL DEFAULT 0,times INTEGER NOT NULL DEFAULT 0,
+  in_row INTEGER NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0,last_type TEXT NOT NULL DEFAULT '',last_at REAL,last_status INTEGER NOT NULL DEFAULT 0)''')
  c.execute('CREATE TABLE IF NOT EXISTS webhook_events(id INTEGER PRIMARY KEY AUTOINCREMENT,at REAL NOT NULL,type TEXT NOT NULL,project TEXT NOT NULL DEFAULT \'\',data TEXT NOT NULL)')
 
 # ---- state -----------------------------------------------------------------------------------------------------------------------------
@@ -190,11 +197,12 @@ def _wh_open(r,field):
 # ---- the owner's operations -------------------------------------------------------------------------------------------------------------
 def _wh_view(c,r,newest):
  behind=c.execute('SELECT count(*) FROM webhook_events WHERE id>?',(r['cursor'],)).fetchone()[0] if newest>r['cursor'] else 0
- now=time.time()
+ now=time.time(); x=c.execute('SELECT * FROM webhook_refused WHERE webhook=?',(r['id'],)).fetchone()
  return dict(id=r['id'],name=r['name'],shown=r['host']+(f'/…{r["tail"]}' if r['tail'] else ''),
   host=r['host'],events=json.loads(r['events']),projects=json.loads(r['projects']),people=bool(r['people']),allow_local=bool(r['allow_local']),
   enabled=bool(r['enabled']),paused=r['paused'],created=r['created'],last_ok=r['last_ok'],last_status=r['last_status'],last_error=r['last_error'],
   fails=r['fails'],next_try=r['next_try'] if r['fails'] else None,sent=r['sent'],missed=r['missed'],waiting=behind,
+  skipped=dict(count=x['skipped'],type=x['last_type'],at=x['last_at'],status=x['last_status']) if x and x['skipped'] else None,   # 1.238.0
   secret_ok=sealed_ok(r['secret'],f'webhook-secret:{r["id"]}') and sealed_ok(r['url'],f'webhook-url:{r["id"]}'),
   old_secret_until=r['old_until'] if r['old_secret'] and r['old_until']>now else None)
 def webhooks_list():
@@ -251,6 +259,7 @@ def webhook_set(id: str,name: str | None=None,url: str | None=None,events: list 
    sets['enabled']=int(_wh_bool(enabled,'enabled'))
    if enabled: sets.update(paused='',fails=0,next_try=0)
    else: sets['paused']='Paused by you'
+  if enabled: c.execute('UPDATE webhook_refused SET event=0,times=0,in_row=0 WHERE webhook=?',(id,))
   if sets: c.execute(f"UPDATE webhooks SET {','.join(k+'=?' for k in sets)} WHERE id=?",(*sets.values(),id))
   newest=c.execute('SELECT coalesce(max(id),0) FROM webhook_events').fetchone()[0]
   return _wh_view(c,_wh_row(c,id),newest)
@@ -271,6 +280,7 @@ def webhook_remove(id: str):
  """Admin (portal): remove a webhook; nothing more is sent to it."""
  with connect() as c:
   if not c.execute('DELETE FROM webhooks WHERE id=?',(id,)).rowcount: raise ValueError('No such webhook')
+  c.execute('DELETE FROM webhook_refused WHERE webhook=?',(id,))
  return dict(removed=id)
 def webhook_test(id: str):
  """Admin (portal): send a webhook.test event to one webhook now and say how it went (the receiver should answer 2xx). It does not count
@@ -402,23 +412,33 @@ def _wh_deliver(now,budget):
  for r in hooks:
   events=json.loads(r['events']); projects=set(json.loads(r['projects'])); cursor=r['cursor']; fails=r['fails']; done=0; missed=0   # missed: counted in _wh_prune
   if oldest and cursor<oldest-1: cursor=oldest-1   # what it had not had was forgotten (WH_KEEP) before it caught up
-  with connect() as c: rows=c.execute('SELECT * FROM webhook_events WHERE id>? ORDER BY id LIMIT ?',(cursor,WH_BATCH)).fetchall()
-  ok=True; status=0; error=''; last_ok=None
+  with connect() as c: rows=c.execute('SELECT * FROM webhook_events WHERE id>? ORDER BY id LIMIT ?',(cursor,WH_BATCH)).fetchall(); x=c.execute('SELECT * FROM webhook_refused WHERE webhook=?',(r['id'],)).fetchone()
+  x=dict(x) if x else dict(webhook=r['id'],event=0,times=0,in_row=0,skipped=0,last_type='',last_at=None,last_status=0); was=dict(x)   # 1.238.0
+  ok=True; status=0; good=0; error=''; last_ok=None
   for e in rows:
    if sent>=budget or time.monotonic()>end: break
    if WH_TYPES.get(e['type']) not in events or (projects and e['project'] not in projects): cursor=e['id']; continue
    ok,status,error=_wh_send(r,f"msg_{prefix}_{e['id']}",e['type'],e['at'],json.loads(e['data'])); sent+=1
+   if not ok and status in WH_REFUSED:   # 1.238.0: this event, not the line
+    x.update(event=e['id'],times=x['times']+1 if x['event']==e['id'] else 1)
+    if x['times']>=WH_REFUSED_TRIES and x['in_row']<WH_SKIP_ROW:
+     x.update(event=0,times=0,in_row=x['in_row']+1,skipped=x['skipped']+1,last_type=e['type'],last_at=e['at'],last_status=status)
+     cursor=e['id']; missed+=1; fails=0; ok=True; continue
    if not ok: break
-   cursor=e['id']; done+=1; last_ok=time.time()
+   cursor=e['id']; done+=1; last_ok=time.time(); good=status; fails=0; x.update(event=0,times=0,in_row=0)
   pause=''
   with connect() as c:
    if ok:
     c.execute('UPDATE webhooks SET cursor=?,fails=0,next_try=0,sent=sent+?,missed=missed+?,last_ok=coalesce(?,last_ok),last_status=CASE WHEN ? THEN ? ELSE last_status END,last_error=CASE WHEN ? THEN \'\' ELSE last_error END WHERE id=? AND cursor=?',
-              (cursor,done,missed,last_ok,done>0,status,done>0,r['id'],r['cursor']))
+              (cursor,done,missed,last_ok,done>0,good,done>0,r['id'],r['cursor']))
    else:
     fails+=1; pause='' if status!=410 and fails<WH_FAIL_LIMIT else ('The receiver answered 410 Gone' if status==410 else f'Paused after {fails} failed tries in a row')
     c.execute('UPDATE webhooks SET cursor=?,fails=?,next_try=?,sent=sent+?,missed=missed+?,last_status=?,last_error=?,enabled=CASE WHEN ? THEN 0 ELSE enabled END,paused=CASE WHEN ? THEN ? ELSE paused END,last_ok=coalesce(?,last_ok) WHERE id=? AND cursor=?',
               (cursor,fails,now+WH_BACKOFF[min(fails,len(WH_BACKOFF))-1],done,missed,status,error,bool(pause),bool(pause),pause,last_ok,r['id'],r['cursor']))
+  if x!=was:
+   with connect() as c:
+    if c.execute('SELECT 1 FROM webhooks WHERE id=?',(r['id'],)).fetchone(): c.execute('INSERT INTO webhook_refused(webhook,event,times,in_row,skipped,last_type,last_at,last_status) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(webhook) DO UPDATE SET '
+     'event=excluded.event,times=excluded.times,in_row=excluded.in_row,skipped=excluded.skipped,last_type=excluded.last_type,last_at=excluded.last_at,last_status=excluded.last_status',tuple(x[k] for k in ('webhook','event','times','in_row','skipped','last_type','last_at','last_status')))
   if pause: notify_event('alerts',f"Webhook paused: {r['name']}",f"{pause} ({error or 'no answer'}). Events wait for 3 days: fix the receiver, then resume it in Settings, Integrations.")
  return sent
 def _wh_prune(now):

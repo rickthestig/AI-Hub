@@ -67,7 +67,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.90.0'
+CLIENT='aihub-1.92.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again

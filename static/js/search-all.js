@@ -1,10 +1,10 @@
 /* Search across everything (hubstore/search_all.py, hub 1.33.0): the "Everything" choice of the Projects search, and the "Found in" results of
-   Jump to. One query looks through projects, current files, checkpoint notes, memories, skills and handoffs, and a click opens the hit where it
+   Jump to. One query looks through projects, current files, checkpoint notes, memories, skills, handoffs and board tasks, and a click opens the hit where it
    lives. Since 1.91.0 the Projects search shows one ranked list, best first, with a chip per kind to narrow it, and "Also search older
    revisions" adds older versions of files (old_files). Both looks load this script, before projects.js. */
 // kind: [group name, icon, word shown before a hit's details in the ranked list ('' when the details already say what it is)]
 const SEARCH_GROUPS={projects:['Projects','project','Project'],files:['Files','file','File'],notes:['Checkpoint notes','check','Checkpoint note'],
-  memories:['Memories','memory',''],skills:['Skills','skill',''],handoffs:['Handoffs','handoff',''],old_files:['Older file versions','file','']};
+  memories:['Memories','memory',''],skills:['Skills','skill',''],handoffs:['Handoffs','handoff',''],board:['Board tasks','check',''],old_files:['Older file versions','file','']};
 /** [title, details] of one hit, for a result row or a Jump to line. */
 function searchHitLines(kind,h){
   const status=s=>(typeof PROMPT_STATUS!=='undefined'&&PROMPT_STATUS[s])||s;   // static/js/prompt-handoffs.js
@@ -15,6 +15,7 @@ function searchHitLines(kind,h){
     case 'notes':return [h.name+' · revision '+h.revision,h.summary||''];
     case 'memories':return [h.name,h.hub_wide?'Hub-wide memory':'Memory in '+h.project_name];
     case 'skills':return [h.name,'Skill · version '+h.version+(h.uses?' · used '+h.uses+(h.uses===1?' time':' times'):'')];
+    case 'board':return [h.title,(h.item?'Board item':'Board task')+' · '+(BOARD_COLS.find(c=>c[0]===h.status)?.[1]||h.status)+(h.name?' · '+h.name:'')];   // hub 1.239.0
     case 'handoffs':return h.kind==='prompt'?[h.prompt||'Task',`Task from ${h.from_label} · ${status(h.status)}`+(h.taken_by?' · '+h.taken_by:'')]
       :[h.name,`Project handed off from ${h.from_label} · revision ${h.revision} · ${status(h.status)}`];
   }
@@ -34,7 +35,7 @@ function searchHitButton(kind,h,words,sayKind){
     if(code)codeInto(ex,h.path,text);
     markWords(ex,words);b.append(ex);
   }
-  b.title={files:'Preview this file',old_files:'Preview this older version',memories:'Open this memory',skills:'Open this skill',handoffs:'Open this handoff'}[kind]||'Open this project';
+  b.title={files:'Preview this file',old_files:'Preview this older version',memories:'Open this memory',skills:'Open this skill',handoffs:'Open this handoff',board:'Open this task on the Board'}[kind]||'Open this project';
   b.onclick=run(()=>openSearchHit(kind,h,words));
   return b;
 }
@@ -139,6 +140,7 @@ async function openSearchHit(kind,h,words=[]){
     return showMemory(m);
   }
   if(kind==='skills'){$('skills-tab').click();return showSkill(h.name)}
+  if(kind==='board'){view('board');return boardOpen(h.id)}
   if(kind==='handoffs')return h.kind==='prompt'?showFoundTask(h.id):openProject(h.project,h.revision);
 }
 /** Jump to (static/ui/command-palette.js): what a query finds inside the hub, as palette items. */

@@ -12,7 +12,8 @@ binding, modes, guardrails and network limit, and shows its secret once; or, wit
 or later) replaces it at its next check-in (device_register answers rotate) with key_rotate_own, and nobody sees the new secret. A client also
 does that by itself a day before the reminder would go, so a computer that checks in never needs one. The old key keeps working until ten
 minutes after the new one is first used (so a request it already started can finish), or until its grace ends: 7 days for a key made in the
-portal, a day for one the computer made. Then its pending work, locks and open intents move to the new key and it is revoked. A key the
+portal, a day for one the computer made. Then its pending work, locks and open intents move to the new key and it is revoked. Everything else
+that names the key (the board's roster, followed skills, checks, scheduled tests, allowed computers) follows it too (hubstore/key_moves.py, 1.237.0). A key the
 computer made but never used (it could not save it) is dropped instead, and the old key stays. Apps renew their own key every hour, so an app is never replaced: it is
 revoked and connected again.
 
@@ -34,8 +35,10 @@ import ipaddress, json, re, secrets, sqlite3, threading, time
 from hubstore.admins import admin_name
 from hubstore.audit_trail import audit_trail_record
 from hubstore.db import connect
+from hubstore.faults import loop_failed, loop_ok
 from hubstore.formats import _info
 from hubstore.key_life import KH_DAY, KH_MAX_DAYS, KH_REMIND_MAX, _hygiene_view, _kh, _kh_person, _kh_saved, _kind, _life, _nets_of
+from hubstore.key_moves import _key_moves, _km_is, key_moves_repair, key_moves_used
 from hubstore.key_networks import CLOUDFLARE, LOCAL, SERVICES, _ip, _within, key_network_of
 from hubstore.notify_events import alert_key_due, alert_keys_revoked
 from hubstore.policy import Forbidden
@@ -49,7 +52,7 @@ KH_AFTER_USE=600         # once the new key is used, the old one works this much
 KH_NETS_MAX=20
 NET_WORDS={'local':'the local network','anthropic':SERVICES[0][1]}
 _ANTHROPIC=SERVICES[0][2]
-# Copied to the new key when a key is replaced: (table, the column that names the key). Anything else stays with the old key and goes with it.
+# Copied to the new key when a key is replaced: (table, the column that names the key). What follows it later is in hubstore/key_moves.py.
 COPIED=(('token_users','token'),('homes','device'),('grants','device'),('client_modes','device'),('guardrail_rules','subject'),('inbox_rules','receiver'),
  ('routing_receivers','device'),('key_networks','key'),('key_net_limits','key'),('deploy_heads','target'),('approval_grants','key'))
 # Moved to the new key when the old one is retired: (table, column, the rows' condition). Work in progress and its history stay with the computer.
@@ -209,9 +212,11 @@ def key_use_seen(key,ip=''):
   with connect() as c:
    c.execute('BEGIN IMMEDIATE')
    if not c.execute('SELECT 1 FROM tokens WHERE id=?',(key,)).fetchone(): return
+   first=c.execute("SELECT old FROM key_rotations WHERE new=? AND NOT EXISTS(SELECT 1 FROM key_moved m WHERE m.old=key_rotations.old AND m.new=key_rotations.new AND m.what='used')",(key,)).fetchone()   # 1.237.0: written with the copy itself, so one that failed goes again at the next request
    c.execute('INSERT INTO key_use(key,at,address,net) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET at=excluded.at,address=excluded.address,net=excluded.net',
     (key,time.time(),str(ip or '')[:80],net))
    c.execute('UPDATE key_rotations SET grace_until=min(grace_until,?) WHERE new=?',(time.time()+KH_AFTER_USE,key))   # the old key goes soon after (key_hygiene_tick)
+  if first: key_moves_used(first[0],key)   # 1.237.0: before this first request is answered, so a skill sync does not find an empty list
   with _KU_LOCK:
    if len(_KU)>=KU_CACHE_MAX: _KU.clear()
    _KU[key]=(time.monotonic(),ip)
@@ -230,6 +235,7 @@ def _replace_in(c,old,by,how,grace):
  if kind=='app': raise ValueError('An app renews its own key every hour, so it is never replaced: to start it afresh, revoke it and connect the app again')
  if kind=='portal': raise ValueError("A person's team sign-in key is not replaced: revoke all their keys (People) to sign them out everywhere")
  pending=c.execute('SELECT new FROM key_rotations WHERE old=?',(old,)).fetchone()
+ if pending and _km_is(c,old,pending[0],'used'): _key_moves(c,pending[0],old)   # 1.237.0: it was used, so what had followed it comes back first and follows the next one
  if pending: tokens_revoke_in(c,pending[0])   # a replacement never used (its computer did not save it, or the secret was lost): this one takes its place
  token='aih_'+secrets.token_urlsafe(40); new=secrets.token_hex(8); now=time.time()
  c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(new,r['label'],_hash_token(token),now))
@@ -255,6 +261,8 @@ def _retire_in(c,old,new):
   _agent_keys_move(c,old,new)   # 1.115.0: the computer's agents keep their own keys, now under the new key
   from hubstore.provenance import _pv_signers_move
   _pv_signers_move(c,old,new)   # 1.128.0: and its registered signing keys (hubstore/provenance.py)
+  _key_moves(c,old,new)   # 1.237.0: and everything else that names it (hubstore/key_moves.py)
+  c.execute('UPDATE key_rotations SET new=? WHERE new=?',(new,old))   # one replaced twice: the key before this one, still waiting to retire, gives way to the newest
  tokens_revoke_in(c,old)
  return dict(old=old,label=r['label'])
 def _replace(id,mode,by):
@@ -365,16 +373,26 @@ def key_hygiene_view(ids):
 # ---- background --------------------------------------------------------------------------------------------------------------------------
 def key_hygiene_tick(now=None):
  """Every few minutes (hubweb/maintenance.py): retire the replaced keys whose grace ended, and send the reminders (once per stage: within
- remind_days, within the last day, stopped)."""
- now=time.time() if now is None else now; sends=[]; retired=[]; kept=[]
+ remind_days, within the last day, stopped). Each key retires in a transaction of its own (1.237.0): one that fails is tried again at the next look
+ and holds up nothing else; the background job "Replaced keys" says so (hubstore/faults.py)."""
+ now=time.time() if now is None else now; sends=[]; retired=[]; kept=[]; failed=[]
+ with connect() as c: ended=[r[0] for r in c.execute('SELECT old FROM key_rotations WHERE grace_until<=?',(now,)).fetchall()]
+ for old in ended:
+  try:
+   with connect() as c:
+    c.execute('BEGIN IMMEDIATE')
+    r=c.execute('SELECT old,new,how FROM key_rotations WHERE old=? AND grace_until<=?',(old,now)).fetchone(); out=None; drop=False   # as it is now: it may have been replaced again
+    if not r: continue
+    if r['how']=='computer' and not c.execute('SELECT 1 FROM key_use WHERE key=? UNION SELECT 1 FROM tokens WHERE id=? AND last_seen IS NOT NULL',(r['new'],r['new'])).fetchone():
+     tokens_revoke_in(c,r['new']); drop=True   # the computer never used the key it made (it could not save it): keep the old one, which asks again
+    else:
+     used=bool(c.execute('SELECT 1 FROM key_use WHERE key=?',(r['new'],)).fetchone())
+     out=_retire_in(c,r['old'],r['new'])
+   if drop: kept.append(r['old'])
+   if out: retired.append(dict(out,new=r['new'],used=used))
+  except Exception as e: failed.append(e)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  for r in c.execute('SELECT old,new,how FROM key_rotations WHERE grace_until<=?',(now,)).fetchall():
-   if r['how']=='computer' and not c.execute('SELECT 1 FROM key_use WHERE key=? UNION SELECT 1 FROM tokens WHERE id=? AND last_seen IS NOT NULL',(r['new'],r['new'])).fetchone():
-    tokens_revoke_in(c,r['new']); kept.append(r['old']); continue   # the computer never used the key it made (it could not save it): keep the old one, which asks again
-   used=bool(c.execute('SELECT 1 FROM key_use WHERE key=?',(r['new'],)).fetchone())
-   out=_retire_in(c,r['old'],r['new'])
-   if out: retired.append(dict(out,new=r['new'],used=used))
   c.execute('DELETE FROM key_life WHERE key NOT IN (SELECT id FROM tokens)')
   s=_kh(c)
   if s['remind_days'] and (s['max_days'] or s['app_max_days'] or s['people_max_days']):
@@ -392,4 +410,10 @@ def key_hygiene_tick(now=None):
  for key,stage,left in sends: alert_key_due(key,stage,left)
  for r in retired: audit_trail_record('key_replaced',key=r['new'],target=r['label'],detail=dict(old=r['old'],why='the new key is in use' if r['used'] else 'its grace period ended'))
  for k in kept: audit_trail_record('key_replace_dropped',key=k,detail=dict(why='the computer never used the key it made, so it keeps its old one'))
+ try:   # last: it reads the audit entries just written, and its trouble is no other key's
+  repaired,trouble=key_moves_repair(); failed+=trouble
+  for old,new in repaired: audit_trail_record('key_links_repaired',key=new,detail=dict(old=old,why='what still named a key replaced before hub 1.237.0 now names the key that took its place'))
+ except Exception as e: failed.append(e)
+ if failed: loop_failed('Replaced keys',failed[0])
+ else: loop_ok('Replaced keys')
  return dict(reminded=len(sends),retired=len(retired),dropped=len(kept))

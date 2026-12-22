@@ -12,6 +12,13 @@
      more than they could read anyway; one they may not read says why instead.
    - On a hub for more than one person, the hub's owners also get For everyone: whether people build widgets, what people may build on on
      their own page, the layout people start with (for everyone or a group), locks (a locked widget stays on everyone's page) and sharing.
+   - 1.236.0: Arrange (beside Customize) lets the person drag widgets anywhere on a page of twelve columns and resize them, with a mouse, a
+     finger or the keys (static/js/widgets-arrange.js; the sums are in widget-grid.js). An arranged page keeps a place for each widget, and on
+     Home its own panels (the work queue, decisions, recent projects...) are widgets too: home.js hands them over with AIHubWidgets.panels().
+     A page nobody arranged looks as it always did.
+   - 1.240.0: a row, a number, a bar or a part of a chart opens what is behind it (static/js/widgets-open.js says where; a reader gives each row
+     its go). The builder starts from ready-made widgets the hub offers (state.ready: ordinary specs). A number may have limits, a widget may be
+     copied beside itself, and cost and tokens are a source.
    - The panels that were already on these pages place themselves through window.AIHubWidgets.place(id, box) and skip their reads while a
      person has taken them off (AIHubWidgets.off(id)). A page without this script, or a hub that refuses the read, keeps them as they were.
    - Both looks and a person's own page load this script. Everything people wrote is set as text, never as HTML, and links open with
@@ -30,9 +37,16 @@ const REFRESH=[[0,'Never'],[30,'Every 30 seconds'],[60,'Every minute'],[300,'Eve
 const DISPLAY_NAMES={number:'A number',list:'A list',bars:'Bars per day',table:'A table',text:'Text',chart:'A chart'};
 const CHART_NAMES={bars:'Bars',line:'A line over days',donut:'A donut'};
 const HOW_NAMES={has:'contains',is:'is',not:'is not',lacks:'does not contain'};
-const DAYS_SHOWN=14,WIDE_READ=200;
+const DAYS_SHOWN=14,WIDE_READ=200,COUNT_READ=500;   // the most entries of the audit trail one read gives
+const MEASURE_NAMES={cost:'Cost',tokens:'Tokens'};
+const LIMIT_WORDS={ok:['✓','Fine'],warn:['▲','Warning'],bad:['✕','Bad'],unknown:['?','Not known']},NO_AMOUNT=new Set(['when','cost','tokens']);
 const CACHE_FOR=25000,STALE_AFTER=60000,ONLINE_FOR=600;
 const SVG='http://www.w3.org/2000/svg';
+const arranger=window.AIHubArrange&&window.AIHubGrid?window.AIHubArrange({h,btn,say,field,choose,NAMES,area,slot,titleOf,idsOf,itemsOf,modeOf,placeOf,sizeOf,layOut,blend,keep,isFree,
+  layout:page=>state&&state.layouts[page],home:page=>((state&&state.home||{})[page]||[]).filter(p=>p.look===homeLook()),widgetOf,defaultOf,known:(page,id)=>!!(defaultOf(page,id)||homeOf(page,id,true)||widgetOf(id)),locked:(page,id)=>!!((defaultOf(page,id)||widgetOf(id)||{}).locked),
+  show(page,lay){state.layouts[page]=lay;paint()},drawn(){const got=parked;parked=null;if(got)take(got);else if(later)paint()},reset:page=>keep(page,null),
+  ready:()=>state?Promise.resolve(state):load(true),frame,customize:page=>openCustomize(page),edit:(page,w)=>openBuilder(page,w),mayCopy,copy:copyWidget}):null;   // static/js/widgets-arrange.js
+const opens=window.AIHubOpens?window.AIHubOpens({h,btn,say,frame,ME,off,resting:()=>!!(arranger&&arranger.arranging()),close(){if(dialog&&dialog.open)dialog.close()}}):null;   // static/js/widgets-open.js
 let state=null,loading=null,projectNames=null,hubPick={who:'',page:''},listN=0;
 const watchers=[];
 const areas={},cards=new Map(),cache=new Map();   // cards: page+' '+id, so one widget may sit on two pages
@@ -67,7 +81,7 @@ function ago(t){
   if(s<60)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago';
 }
 function plural(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
-function shown(page){return ME||document.body.dataset.view===page}
+function shown(page){const v=document.body.dataset.view;return ME||v===page||page==='projects'&&v==='home'}   // 1.236.0: Home holds the 'projects' section, so its widgets are read again there too
 function field(label,input,note){const l=h('label',label,'widget-field');l.append(input);if(note)l.append(h('small',note,'muted'));return l}
 function choose(options,value){const s=h('select');for(const [v,t] of options){const o=h('option',t);o.value=v;s.append(o)}s.value=value;return s}
 function safeUrl(u){try{const p=new URL(u);return p.protocol==='https:'&&p.hostname?p.href:''}catch(e){return ''}}
@@ -85,10 +99,13 @@ function area(page){
   const box=h('section',undefined,'widgets-area');box.id='widgets-'+page;box.dataset.page=page;box.setAttribute('aria-label',NAMES[page]+' widgets');
   const grid=h('div',undefined,'widgets-grid');
   const bar=h('div',undefined,'widgets-bar');bar.hidden=true;
+  const move=h('button','Arrange','chip widgets-arrange');move.type='button';move.hidden=!arranger;
+  move.title='Drag the widgets of '+NAMES[page]+' where you want them and resize them. Only you see your layout.';
+  move.onclick=()=>arranger.start(page,move);
   const custom=h('button','Customize','chip widgets-customize');custom.type='button';custom.setAttribute('aria-haspopup','dialog');
   custom.title='Arrange '+NAMES[page]+': reorder, resize, take a panel off or add a widget. Only you see your layout.';
   custom.onclick=()=>openCustomize(page);
-  bar.append(custom);box.append(grid,bar);
+  bar.append(custom);if(arranger)bar.prepend(move);box.append(grid,bar);
   at[1][at[0]](box);
   return areas[page]={box,grid,bar,slots:new Map()};
 }
@@ -111,6 +128,7 @@ function place(id,box){
   const page=pageOf(id);if(!page||!box)return false;
   const s=slot(page,id);if(!s)return false;
   if(box.parentNode!==s)s.append(box);
+  if(arranger)arranger.dress(page);
   return true;
 }
 function off(id){
@@ -130,40 +148,140 @@ function watch(fn){if(typeof fn==='function')watchers.push(fn)}
 /* ---- arranging a page from the layout the hub sent ---- */
 function widgetOf(id){return (state&&state.widgets||[]).find(w=>w.id===id)||null}
 function defaultOf(page,id){return ((state&&state.defaults||{})[page]||[]).find(d=>d.id===id)||null}
-function titleOf(page,id){const d=defaultOf(page,id);if(d)return d.title;const w=widgetOf(id);return w?w.spec.title:'A widget'}
+function titleOf(page,id){const d=defaultOf(page,id)||homeOf(page,id);if(d)return d.title;const w=widgetOf(id);return w?w.spec.title:'A widget'}
+function sizeOf(page,id,lay){return lay.size[id]||(defaultOf(page,id)?'wide':(widgetOf(id)||{spec:{}}).spec.size||'small')}
 function arrange(page){
   const a=area(page),lay=state&&state.layouts&&state.layouts[page];if(!a||!lay)return;
-  const keep=new Set(lay.order);
-  for(const id of lay.order){
-    const s=slot(page,id),d=defaultOf(page,id);
-    s.classList.toggle('is-wide',(lay.size[id]||(d?'wide':(widgetOf(id)||{spec:{}}).spec.size||'small'))==='wide');
-    delete s.dataset.widgetOff;a.grid.append(s);
-    if(!d)card(page,id,s);
+  const free=isFree(page),ids=idsOf(page),keep=new Set(ids),want=[];
+  for(const id of ids){
+    const s=slot(page,id),own=defaultOf(page,id)||homeOf(page,id);
+    s.classList.toggle('is-wide',sizeOf(page,id,lay)==='wide');
+    if(homeOf(page,id))s.classList.add('home-grid');
+    delete s.dataset.widgetOff;want.push(s);
+    if(!own)card(page,id,s);
+    else if(free&&parts[id]&&empty(s))content(s,parts[id]);   // put back: what it last showed, until Home reads again
   }
   for(const [id,s] of a.slots){
     if(keep.has(id))continue;
-    if((BUILT_IN[page]||[]).includes(id)){s.dataset.widgetOff='';a.grid.append(s)}
+    if((BUILT_IN[page]||[]).includes(id)||homeOf(page,id,true)){s.dataset.widgetOff='';want.push(s)}
     else{s.remove();a.slots.delete(id);cards.delete(page+' '+id)}
   }
+  inOrder(a.grid,want);
+  a.grid.classList.toggle('is-free',free);
+  if(free)layOut(page);else plain(a);
   a.bar.hidden=false;
+  if(arranger)arranger.dress(page);
 }
+
+/* ---- 1.236.0: an arranged page (widget-grid.js) ---- */
+const Grid=window.AIHubGrid||null,ROW=4;   // the page's rows are 4 px, so a widget takes as many as it is tall
+function isFree(page){const l=state&&state.layouts&&state.layouts[page];return !!(Grid&&l&&l.place&&Object.keys(l.place).length)}
+function homeLook(){return typeof hcMode==='function'&&hcMode()==='simple'?'simple':'classic'}
+/* One of Home's own panels: of the Home this person uses, or with any, of either. */
+function homeOf(page,id,any){return ((state&&state.home||{})[page]||[]).find(p=>p.id===id&&(any||p.look===homeLook()))||null}
+/* The widgets on the page now, in order: the panels of the other Home are left out. */
+function idsOf(page){return state.layouts[page].order.filter(id=>!homeOf(page,id,true)||(isFree(page)&&homeOf(page,id)))}
+/* Put the slots in this order, moving none that is right already: moving one takes the keyboard's focus and a list's scrolling away. */
+function inOrder(grid,want){
+  const now=[...grid.children].filter(n=>n.dataset&&n.dataset.widgetId);
+  if(now.length===want.length&&now.every((n,i)=>n===want[i]))return;
+  const had=document.activeElement;grid.append(...want);
+  if(had&&had!==document.activeElement&&typeof grid.contains==='function'&&grid.contains(had))had.focus({preventScroll:true});
+}
+function plain(a){for(const s of a.slots.values())if(s.style){s.style.gridColumn=s.style.gridRow='';s.classList.remove('has-height')}a.grid.classList.remove('is-one')}
+function empty(s){return ![...s.children].some(n=>!n.hidden&&!n.classList.contains('widget-frame'))}
+function placeOf(page,id){const l=state.layouts[page];const own=homeOf(page,id);return l.place[id]||(own?{x:own.x,w:own.w,h:0}:{w:sizeOf(page,id,l)==='wide'?Grid.COLS:4,h:0})}
+/* The page as widget-grid.js wants it: each widget with its place and how tall it is now. */
+function itemsOf(page){
+  const a=area(page);
+  return idsOf(page).map(id=>({id,place:placeOf(page,id),px:Math.ceil((slot(page,id).offsetHeight||0)/ROW)*ROW}));
+}
+function modeOf(page){return Grid.modeOf(area(page).grid.clientWidth||1200,page==='me'?640:undefined)}   // a person's own page is one narrow column of the screen
+let watching=null;const due=new Set(),watched=new WeakSet();
+function layOut(page){
+  const a=area(page),mode=modeOf(page);
+  a.grid.classList.toggle('is-one',mode==='one');
+  for(const id of idsOf(page)){
+    const s=slot(page,id),tall=placeOf(page,id).h,on=!!tall&&(!empty(s)||a.grid.classList.contains('is-arranging'));
+    s.classList.toggle('has-height',on);if(on)s.style.setProperty('--wh',tall*Grid.STEP+'px');
+    const c=Grid.cells(placeOf(page,id),mode);s.style.gridColumn=mode==='one'?'1 / -1':(c.x===null?'':c.x+1+' / ')+'span '+c.w;   // its width first: how tall it is depends on it
+  }
+  const items=itemsOf(page),{at}=Grid.pack(items,mode);
+  for(const it of items){
+    const s=slot(page,it.id),c=at[it.id],col=mode==='one'?'1 / -1':c.x+1+' / span '+c.w,row=c.top/ROW+1+' / span '+Math.max(1,it.px/ROW);
+    if(s.style.gridColumn!==col)s.style.gridColumn=col;
+    if(s.style.gridRow!==row)s.style.gridRow=row;
+  }
+  if(!watching&&typeof ResizeObserver==='function')watching=new ResizeObserver(list=>{for(const e of list){const p=e.target.closest('.widgets-area');if(p)due.add(p.dataset.page)}requestAnimationFrame(again)});
+  if(watching)for(const n of [a.grid,...idsOf(page).map(id=>slot(page,id))])if(!watched.has(n)){watched.add(n);watching.observe(n)}
+  return at;
+}
+function again(){for(const p of due)if(state&&isFree(p)&&area(p).grid.clientWidth&&!(arranger&&arranger.holding()))layOut(p);due.clear()}
+/* Home's own panels, handed over by home.js and home-calm.js while Home is arranged: {id: the panel}. One that is not in the map has
+   nothing to show now. True: they are placed, so Home keeps no copy. */
+function panels(page,map){
+  if(!isFree(page)||!area(page))return false;
+  const on=new Set(idsOf(page));parts=map;
+  for(const p of (state.home||{})[page]||[]){
+    if(on.has(p.id))content(slot(page,p.id),map[p.id]||null);
+    else{const s=area(page).slots.get(p.id);if(s)content(s,null)}   // taken off, or of the other Home
+  }
+  layOut(page);if(arranger)arranger.dress(page);
+  return true;
+}
+/* What a slot shows. A widget with a height of its own scrolls inside, and Home draws its panels again every 15 seconds: where someone was reading stays. */
+function content(s,node){
+  let at=0;for(const n of [...s.children])if(!n.classList.contains('widget-frame')&&n!==node){at=at||n.scrollTop||0;n.remove()}
+  if(node&&node.parentNode!==s){s.append(node);if(at)node.scrollTop=at}
+}
+/* A change made on the page itself shows at once. Saves go to the hub one at a time, so they arrive in the order they were made: a change made
+   meanwhile waits, and only the newest one of a page is sent. lay null: the person's own layout is forgotten. */
+let later=null,parked=null,parts={},going=null,saving='',kept={};const waiting=new Map();   // parked: an answer that came while someone held a widget; kept: each page as the hub last said it is
+function keep(page,lay){
+  if(lay){state.layouts[page]=Object.assign({},lay,{came:'yours'});paint()}
+  waiting.set(page,lay);
+  return going=going||send().finally(()=>{going=null});
+}
+async function send(){
+  while(waiting.size){
+    const [page,lay]=waiting.entries().next().value;waiting.delete(page);saving=page;
+    try{const got=lay?await call(OP.set,{page,layout:sendable(lay)}):await call(OP.reset,{page});saving='';take(got)}
+    catch(e){
+      saving='';if(waiting.has(page))continue;   // a newer change is on its way and says so itself if it fails too
+      say('Your layout was not saved: '+e.message,true);
+      if(kept[page])take(Object.assign({},state,{layouts:Object.assign({},state.layouts,{[page]:JSON.parse(kept[page])})}));   // the page as the hub has it
+      await load(true);
+    }
+  }
+}
+function sendable(lay){return {order:lay.order,size:lay.size,removed:lay.removed,hidden:lay.hidden||{},place:lay.place||{}}}
 function placeStatic(){for(const [id,boxId] of Object.entries(STATIC_BOX)){const b=$(boxId);if(b)place(id,b)}}
 async function load(fresh){
   if(loading&&!fresh)return loading;
   loading=(async()=>{
-    try{state=await call(OP.get)}
-    catch(e){state=null;return null}   // an older hub, or one that refuses: the page stays as it was
-    paint();return state;
+    try{take(await call(OP.get))}
+    catch(e){return state}   // an older hub, or one that refuses: the page stays as it was
+    return state;
   })();
   return loading;
 }
 function paint(){
   if(!state)return;
+  if(arranger&&arranger.holding()){later=true;return}   // someone holds a widget: drawn when they let go
+  later=null;
   for(const p of state.pages||[])arrange(p.id);
   for(const [key,c] of cards)if(!widgetOf(key.slice(c.page.length+1)))cards.delete(key);
   for(const fn of watchers){try{fn()}catch(e){console.warn('[widgets]',e)}}
 }
-function take(answer){if(answer&&answer.layouts){state=answer;paint()}return answer}
+function take(answer){
+  if(!answer||!answer.layouts)return answer;
+  if(arranger&&arranger.holding()){parked=answer;return answer}   // someone holds a widget: taken when they let go
+  for(const [p,l] of Object.entries(answer.layouts)){
+    if(state&&state.layouts[p]&&(waiting.has(p)||saving===p))answer.layouts[p]=state.layouts[p];   // changed here since: that change is on its way
+    else kept[p]=JSON.stringify(l);
+  }
+  state=answer;paint();return answer;
+}
 
 /* ---- a built widget on the page ---- */
 function card(page,id,s){
@@ -175,22 +293,25 @@ function card(page,id,s){
     if(w.plugin)head.append(h('span','from '+w.by,'muted widget-meta'));   // 1.100.0: a plugin's widget
     else if(!w.mine&&state.mode==='multi')head.append(h('span','shared by '+w.by,'muted widget-meta'));
     const body=h('div',undefined,'widget-body');
-    box.append(head,body);s.replaceChildren(box);
+    box.append(head,body);content(s,box);
     c={page,id,box,body,updated:w.updated,loaded:0,busy:false};cards.set(page+' '+id,c);
     fill(c,w).catch(()=>{});
-  }else if(c.box.parentNode!==s)s.replaceChildren(c.box);
+  }else if(c.box.parentNode!==s)content(s,c.box);
 }
 async function fill(c,w,quiet){
   if(c.busy)return;c.busy=true;
+  const free=async()=>{while(quiet&&dialog&&dialog.open)await new Promise(done=>dialog.addEventListener('close',done,{once:true}))};   // 1.240.0: a read that was on its way when a pop-up opened waits for it to close, so the keyboard finds what opened it
   try{
     const spec=w.spec;
     if(!w.usable){c.body.replaceChildren(h('p',w.why||'You may not read what this widget shows','muted small-note'));return}
     if(spec.kind==='links'){c.body.replaceChildren(linksView(spec.links||[]));return}
     if(spec.kind==='note'){c.body.replaceChildren(noteView(spec.text||''));return}
     if(!quiet&&!c.loaded)c.body.replaceChildren(h('p','Reading…','muted small-note'));
-    const view=await dataView(spec);
-    c.body.replaceChildren(view);c.loaded=Date.now();
-  }catch(e){c.body.replaceChildren(h('p','Could not read it: '+e.message,'muted small-note'))}
+    const view=await dataView(spec,null,true),came=Date.now();await free();
+    const press=()=>[...c.body.querySelectorAll('a,button,[tabindex]')],at=document.activeElement?press().indexOf(document.activeElement):-1;
+    c.body.replaceChildren(view);c.loaded=came;
+    if(at>=0){const all=press(),n=all[Math.min(at,all.length-1)];if(n)n.focus({preventScroll:true})}   // read again under the keyboard: it stays where it was
+  }catch(e){await free();c.body.replaceChildren(h('p','Could not read it: '+e.message,'muted small-note'))}
   finally{c.busy=false}
 }
 function linksView(links){
@@ -210,108 +331,115 @@ function noteView(text){
 
 /* ---- reading a source with the viewer's own rights ---- */
 function sourceOf(id){return (state&&state.sources||[]).find(s=>s.id===id)||null}
+/* The same read by several widgets is one call, also while it is under way; one that failed is not kept. */
 async function read(op,args){
   const key=op+' '+JSON.stringify(args||{}),hit=cache.get(key);
   if(hit&&Date.now()-hit.at<CACHE_FOR)return hit.data;
-  const data=await call(op,args);cache.set(key,{at:Date.now(),data});
+  const one={at:Date.now(),data:call(op,args)};cache.set(key,one);
   if(cache.size>60)cache.delete(cache.keys().next().value);
-  return data;
+  try{return await one.data}catch(e){if(cache.get(key)===one)cache.delete(key);throw e}
 }
-async function names(){
+function names(){   // a promise, kept as it is: twelve widgets that ask at once share one list; after a failure the next one asks again
   if(projectNames&&Date.now()-projectNames.at<CACHE_FOR*4)return projectNames.map;
-  const map=new Map();
-  try{for(const p of await read('list_projects'))map.set(p.id,p.name)}catch(e){}
-  projectNames={at:Date.now(),map};return map;
+  const mine=projectNames={at:Date.now(),map:read('list_projects').then(list=>new Map(list.map(p=>[p.id,p.name]))).catch(()=>{if(projectNames===mine)projectNames=null;return new Map()})};
+  return mine.map;
 }
 function has(text,words){if(!words)return true;const t=String(text||'').toLowerCase();return words.toLowerCase().split(/\s+/).filter(Boolean).every(w=>t.includes(w))}
 function dayKey(t){const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function lastDays(n){const out=[],d=new Date();d.setHours(12,0,0,0);for(let i=n-1;i>=0;i--){const x=new Date(d);x.setDate(d.getDate()-i);out.push(dayKey(x.getTime()/1000))}return out}
 /* What a source answers, as one shape every display draws: rows [{label, detail, cells (in the order of the source's columns, which the hub
    sends), at (a time) or times, perDay (with dayKeys), value (a number a chart adds up; otherwise a row counts 1)}], number(rows) {value,
-   caption}, noun [one, many], text, note, empty. A reader gets opts.wide when the widget filters or charts, and then reads more rows. */
+   caption}, noun [one, many], text, note (words, or note(rows)), empty, more (the hub has more than it sent) and read (how many it sent). A reader gets opts.wide when the widget filters or charts, and then reads more rows. */
+const NOWHERE=()=>null;   // 1.240.0: go(kind, id) in a reader gives where a row opens, or null; in a preview nothing opens
+/* fine: with more figures, where two amounts that differ would read the same. */
+function shortNumber(n,fine){const one=(x,unit)=>x.toFixed(1).replace(/\.0$/,'')+unit;return fine?Number(n).toLocaleString():n>=999.95e6?one(n/1e9,'B'):n>=999500?one(n/1e6,'M'):n>=1e4?Math.round(n/1e3)+'K':Number(n).toLocaleString()}
+function moneyText(x,fine){return typeof fmtMoney==='function'?fmtMoney(x,fine?{max:4}:{under:true}):'$'+Number(x).toFixed(fine?4:2)}
+function daysAgo(n){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-n+1);return d.getTime()/1000}   // the start of the first of the last n days, today included
 function total(rows){return rows.reduce((a,r)=>a+(typeof r.value==='number'?r.value:1),0)}
 const READERS={
-  async saves(f,op){
+  async saves(f,op,{go}){
     const days=f.days||14,got=await read(op,{days}),map=await names(),since=Date.now()/1000-days*86400,rows=[];
     for(const [pid,times] of Object.entries(got||{})){
       if(f.project&&pid!==f.project)continue;
       const mine=(times||[]).filter(t=>t>=since);if(!mine.length)continue;
       const name=map.get(pid)||pid;
-      rows.push({label:name,detail:plural(mine.length,'save'),cells:[name,String(mine.length)],value:mine.length,times:mine});
+      rows.push({label:name,detail:plural(mine.length,'save'),cells:[name,String(mine.length)],value:mine.length,times:mine,go:go('project',pid),one:n=>({cells:[name,String(n)],value:n})});
     }
     rows.sort((a,b)=>b.value-a.value);
     return {rows,span:days,noun:['save','saves'],number:r=>{const n=total(r);return {value:n,caption:(n===1?'save':'saves')+' in the last '+plural(days,'day')}}};
   },
-  async projects(f,op){
+  async projects(f,op,{go}){
     const list=(await read(op)).filter(p=>!p.archived&&has(p.name+' '+(p.description||''),f.words));
     list.sort((a,b)=>(b.updated||0)-(a.updated||0));
-    return {rows:list.map(p=>({label:p.name,detail:'r'+p.revision+' · '+ago(p.updated)+(p.last&&p.last.summary?' · '+p.last.summary:''),cells:[p.name,'r'+p.revision,ago(p.updated)],at:p.updated})),
+    return {rows:list.map(p=>({label:p.name,detail:'r'+p.revision+' · '+ago(p.updated)+(p.last&&p.last.summary?' · '+p.last.summary:''),cells:[p.name,'r'+p.revision,ago(p.updated)],at:p.updated,go:go('project',p.id)})),
       noun:['project','projects'],number:r=>({value:r.length,caption:r.length===1?'project':'projects'})};
   },
-  async computers(f,op){
+  async computers(f,op,{go}){
     const now=Date.now()/1000,list=(await read(op)).filter(p=>has(p.name,f.words));
     const rows=list.map(p=>{const on=!!(p.last_seen&&now-p.last_seen<ONLINE_FOR);
-      return {label:p.name,detail:(on?'online':'seen '+ago(p.last_seen))+' · '+plural((p.clients||[]).length,'client'),cells:[p.name,on?'online':'offline',ago(p.last_seen)],on}});
-    return {rows,noun:['computer','computers'],number:r=>({value:r.filter(x=>x.on).length,caption:'of '+plural(r.length,'computer')+' online'})};
+      return {label:p.name,detail:(on?'online':'seen '+ago(p.last_seen))+' · '+plural((p.clients||[]).length,'client'),cells:[p.name,on?'online':'offline',ago(p.last_seen)],on,go:go('computer',p.id,(p.clients||[]).map(c=>c.id))}});
+    return {rows,noun:['computer','computers'],number:r=>{const on=r.filter(x=>x.on);return {value:on.length,caption:'of '+plural(r.length,'computer')+' online',rows:on}}};
   },
-  async agents(f,op){
+  async agents(f,op,{go}){
     const states={working:'working',asking:'needs you',stopped:'stopped'};
     const list=(await read(op)).filter(r=>(!f.project||r.project===f.project)&&has(r.computer_name+' '+r.computer,f.computer)&&has(r.person||'',f.person)
       &&has([r.agent,r.task,r.project_name,r.folder].join(' '),f.words));
     const rows=list.map(r=>{const st=r.stale?'no news':states[r.state]||r.state;
       return {label:r.agent+' on '+r.computer_name,detail:st+(r.task?' · '+r.task:'')+' · '+ago(r.updated),cells:[r.agent,r.computer_name||'',st,r.project_name||r.folder||'',r.task||''],
-        at:r.updated,busy:r.state!=='stopped'&&!r.stale}});
-    return {rows,noun:['agent','agents'],number:r=>{const busy=r.filter(x=>x.busy).length;return {value:busy,caption:busy===1?'agent working or asking':'agents working or asking'}}};
+        at:r.updated,busy:r.state!=='stopped'&&!r.stale,go:go('project',r.project)||go('computer',r.computer,[r.client])}});
+    return {rows,noun:['agent','agents'],number:r=>{const on=r.filter(x=>x.busy),busy=on.length;return {value:busy,caption:busy===1?'agent working or asking':'agents working or asking',rows:on}}};
   },
-  async waiting(f,op){
+  async waiting(f,op,{go}){
     const got=await read(op);const list=(Array.isArray(got&&got.waiting)?got.waiting:[]).filter(i=>!f.project||i.project===f.project);
     return {rows:list.map(i=>({label:i.what||i.kind,detail:[i.project_name,i.asked_by?'asked by '+i.asked_by:'',ago(i.at)].filter(Boolean).join(' · '),
-      cells:[i.what||i.kind||'',i.project_name||'',i.asked_by||'',ago(i.at)],at:i.at})),
+      cells:[i.what||i.kind||'',i.project_name||'',i.asked_by||'',ago(i.at)],at:i.at,go:go('approval',i.id)})),
       noun:['item waiting','items waiting'],number:r=>({value:r.length,caption:'waiting for a yes'}),empty:got&&got.allowed===false?got.why:''};
   },
   async handoffs(f,op,o){
-    const list=(await read(op,{limit:o&&o.wide?WIDE_READ:50})).filter(r=>has(r.prompt,f.words));
-    return {rows:list.map(r=>({label:r.prompt||'(no prompt)',detail:[r.status,r.to_label?'to '+r.to_label:'',ago(r.created)].filter(Boolean).join(' · '),
-      cells:[r.prompt||'(no prompt)',r.status||'',r.to_label||'',ago(r.created)],at:r.created,open:r.status==='pending'||r.status==='claimed'})),
-      noun:['quick task','quick tasks'],number:r=>{const open=r.filter(x=>x.open).length;return {value:open,caption:open===1?'quick task waiting':'quick tasks waiting'}}};
+    // A number asks for the ones still open first: with a finished one among them, or fewer than it asked for, it has them all.
+    const most=o.wide?WIDE_READ:50,first=o.count&&!o.where.length,got=await read(op,first?{limit:most,waiting_first:true}:{limit:most}),list=got.filter(r=>has(r.prompt,f.words)),isOpen=r=>r.status==='pending'||r.status==='claimed';
+    return {read:got.length,more:got.length>=most&&!(first&&got.some(r=>!isOpen(r))),rows:list.map(r=>({label:r.prompt||'(no prompt)',detail:[r.status,r.to_label?'to '+r.to_label:'',ago(r.created)].filter(Boolean).join(' · '),
+      cells:[r.prompt||'(no prompt)',r.status||'',r.to_label||'',ago(r.created)],at:r.created,open:isOpen(r),go:o.go('handoff',r.id)})),
+      noun:['quick task','quick tasks'],number:r=>{const on=r.filter(x=>x.open),open=on.length;return {value:open,caption:open===1?'quick task waiting':'quick tasks waiting',rows:on}}};
   },
   async activity(f,op){
     const days=f.days||14,got=await read(op,{days,tz_minutes:-new Date().getTimezoneOffset()});
     const sum=d=>Object.values(d||{}).reduce((a,b)=>a+(typeof b==='number'?b:0),0);
     const rows=(got.rows||[]).filter(r=>has(r.who,f.person)).map(r=>{const perDay=(r.per_day||[]).map(sum),n=perDay.reduce((a,b)=>a+b,0);
-      return {label:r.who,detail:plural(n,'thing')+' done',cells:[r.who,String(n)],value:n,perDay}});
+      return {label:r.who,detail:plural(n,'thing')+' done',cells:[r.who,String(n)],value:n,perDay,one:v=>({cells:[r.who,String(v)],value:v})}});
     return {rows,dayKeys:got.days||[],noun:['thing done','things done'],
       number:r=>({value:total(r),caption:'saves, handoffs, tasks and skill uses in '+plural(days,'day')})};
   },
-  async memories(f,op){
+  async memories(f,op,{go}){
     const list=await read(op,{project_id:f.project||'',query:f.words||'',limit:20});
-    return {rows:list.map(m=>{const text=String(m.body||'').slice(0,160);return {label:m.name,detail:(m.hub_wide?'hub-wide · ':'')+text,cells:[m.name,m.hub_wide?'hub-wide':'project',text]}}),
+    return {rows:list.map(m=>{const text=String(m.body||'').slice(0,160);return {label:m.name,detail:(m.hub_wide?'hub-wide · ':'')+text,cells:[m.name,m.hub_wide?'hub-wide':'project',text],go:go('memory',m)}}),
       noun:['memory','memories']};
   },
-  async skills(f,op){
+  async skills(f,op,{go}){
     const list=await read(op,{query:f.words||'',limit:20});
-    return {rows:list.map(s=>({label:s.name,detail:s.description||'',cells:[s.name,s.description||'']})),noun:['skill','skills']};
+    return {rows:list.map(s=>({label:s.name,detail:s.description||'',cells:[s.name,s.description||''],go:go('skill',s.name)})),noun:['skill','skills']};
   },
-  async state(f,op){
+  async state(f,op,{go}){
     const s=await read(op,{project_id:f.project});
     const text=s.state&&s.state.text?s.state.text:'This project has no state page yet ('+((s.state&&s.state.file)||'AI_CONTEXT.md')+').'+(s.latest?'\n\nLatest save r'+s.latest.revision+': '+(s.latest.summary||''):'');
-    return {text};
+    return {text,go:go('project',f.project),to:'Open the project'};
   },
-  async file(f,op){
+  async file(f,op,{go}){
     const r=await read(op,{project_id:f.project,path:f.path,include_base64:false,line_count:80});
-    return {text:(r.text||'')+(r.total_lines>80?'\n… '+(r.total_lines-80)+' more lines':''),note:f.path+' · r'+r.revision};
+    return {text:(r.text||'')+(r.total_lines>80?'\n… '+(r.total_lines-80)+' more lines':''),note:f.path+' · r'+r.revision,go:go('file',{project:f.project,revision:r.revision,path:f.path}),to:ME?'Open the project':'Open the file'};
   },
-  async deploy(f,op){const d=await read(op,{project_id:f.project});return {text:'r'+d.revision+': '+(d.message||d.state)}},
-  async board(f,op){
+  async deploy(f,op,{go}){const d=await read(op,{project_id:f.project});return {text:'r'+d.revision+': '+(d.message||d.state),go:go('project',f.project),to:'Open the project'}},
+  async board(f,op,{go}){
     const b=await read(op,{project_id:f.project||''}),cols={todo:'to do',underway:'underway',review:'in review',needs_you:'needs you'};
     const list=[];for(const k of Object.keys(cols))for(const t of (b.columns||{})[k]||[])list.push([t,k]);
-    return {rows:list.map(([t,k])=>({label:t.title||t.id,detail:cols[k]+(t.updated?' · '+ago(t.updated):''),cells:[t.title||t.id,cols[k],t.updated?ago(t.updated):''],at:t.updated})),
+    return {rows:list.map(([t,k])=>({label:t.title||t.id,detail:cols[k]+(t.updated?' · '+ago(t.updated):''),cells:[t.title||t.id,cols[k],t.updated?ago(t.updated):''],at:t.updated,go:go('task',t.id)})),
       noun:['open task','open tasks'],number:r=>({value:r.length,caption:r.length===1?'open task':'open tasks'})};
   },
   async audit(f,op,o){
     // A condition on Outcome that names one outcome is asked of the hub too, so the newest matching entries come back, not the newest of all.
-    const args={project:f.project||'',who:f.person||'',q:f.words||'',limit:o&&o.wide?WIDE_READ:20};
-    for(const w of (o&&o.where)||[]){
+    const args={project:f.project||'',who:f.person||'',q:f.words||'',limit:o.count?COUNT_READ:o.wide?WIDE_READ:20};
+    if(f.days)args.since=daysAgo(f.days);
+    for(const w of o.where){
       if(w.column!=='outcome')continue;
       const v=String(w.value).trim().toLowerCase(),how=w.how||'has',all=['ok','refused','failed'];
       const fit=all.filter(x=>how==='is'?x===v:how==='has'?x.includes(v):how==='not'?x!==v:!x.includes(v));
@@ -320,8 +448,23 @@ const READERS={
     }
     const got=await read(op,args);
     const list=got.entries||[];
-    return {rows:list.map(e=>({label:e.op+(e.target?' '+e.target:''),detail:[e.outcome,e.person||e.key_label||'',ago(e.at)].filter(Boolean).join(' · '),
-      cells:[e.op+(e.target?' '+e.target:''),e.outcome||'',e.person||e.key_label||'',ago(e.at)],at:e.at})),noun:['entry','entries']};
+    return {span:f.days,more:!!got.more,read:list.length,rows:list.map(e=>({label:e.op+(e.target?' '+e.target:''),detail:[e.outcome,e.person||e.key_label||'',ago(e.at)].filter(Boolean).join(' · '),
+      cells:[e.op+(e.target?' '+e.target:''),e.outcome||'',e.person||e.key_label||'',ago(e.at)],at:e.at,go:o.go('audit',e)})),noun:['entry','entries'],
+      ...(f.days?{number:r=>({value:r.length,caption:(r.length===1?'entry':'entries')+' in the last '+plural(f.days,'day')})}:{})};
+  },
+  // 1.240.0: what agents reported, a row for each project, agent and model (usage_cost, or me_usage on a person's own page). measure: what is added up.
+  async cost(f,op,{go,measure}){
+    const days=f.days||14,got=await read(op,f.project?{days,project:f.project}:{days}),money=measure!=='tokens',at=money?1:2,fmt=money?moneyText:shortNumber;
+    const cells=(r,cost,tokens)=>[r.project_name,r.agent,r.model,moneyText(cost),shortNumber(tokens)];
+    const rows=(got.rows||[]).filter(r=>!f.project||r.project===f.project).map(r=>{
+      const perDay=(got.days||[]).map(()=>0),both={};for(const x of r.per_day||[]){perDay[x[0]]=x[at];both[x[0]]=x}
+      return {label:r.project_name,detail:r.agent+' · '+r.model+' · '+moneyText(r.cost),cells:cells(r,r.cost,r.tokens),value:money?r.cost:r.tokens,unpriced:r.unpriced_tokens||0,perDay,go:go('project',r.project),
+        one:(n,i)=>({cells:cells(r,both[i][1],both[i][2]),value:n})};
+    });
+    rows.sort((a,b)=>b.value-a.value);
+    return {rows,dayKeys:got.days||[],fmt,top:'highest',noun:['row','rows'],empty:got.shown===false?got.why:'',
+      number:r=>({value:total(r),caption:(money?'':'tokens ')+'in the last '+plural(days,'day')+(money?', at list prices':'')}),
+      note:r=>{const n=r.reduce((a,x)=>a+x.unpriced,0);return n&&money?shortNumber(n)+' tokens have no price and are not in the cost':''}};   // of the rows this widget counts
   }
 };
 /* Keep the rows where every condition holds: has (contains), is, not (is not), lacks (does not contain); case does not matter. */
@@ -344,113 +487,182 @@ function daySeries(got,rows){
 function whereText(where,cols){
   return 'Only where '+where.map(w=>{const c=cols.find(x=>x.id===w.column);return (c?c.label:w.column)+' '+(HOW_NAMES[w.how]||w.how)+' "'+w.value+'"'}).join(' and ');
 }
-async function dataView(spec,seen){
+/* 1.240.0: the rows of one day, each with what it did that day alone. */
+function rowsOn(got,rows,day){
+  const i=got.dayKeys?got.dayKeys.indexOf(day):-1,out=[];
+  for(const r of rows){
+    const n=got.dayKeys?(r.perDay||[])[i]||0:(r.times||(r.at?[r.at]:[])).filter(t=>dayKey(t)===day).length;
+    if(n)out.push(r.one?Object.assign({},r,r.one(n,i)):r);
+  }
+  return out;
+}
+/* A number against its limits: 'bad', 'warn' or 'ok'. way: at or above them (up) or at or below (down). more: not everything was counted, so
+   the number can only be higher: one that is past an upper limit, or above a lower one, stays so, and anything else is 'unknown'. */
+function limitOf(l,v,more){
+  const hit=x=>typeof x==='number'&&(l.way==='down'?v<=x:v>=x),level=hit(l.bad)?'bad':hit(l.warn)?'warn':'ok';
+  return more&&(level==='ok')===(l.way!=='down')?'unknown':level;
+}
+/* fmt(x, fine) writes an amount. fine in the answer: the number and a limit would read the same though they differ, so both show more figures. */
+function limitView(l,v,fmt,got){
+  const fine=[l.warn,l.bad].some(x=>typeof x==='number'&&x!==v&&fmt(x)===fmt(v)),level=limitOf(l,v,got.more),[mark,word]=LIMIT_WORDS[level],near=typeof l.warn==='number'?l.warn:l.bad,down=l.way==='down';
+  const p=h('p',undefined,'widget-limit is-'+level),sign=h('span',mark,'widget-limit-mark');sign.setAttribute('aria-hidden','true');
+  p.append(sign,h('span',word+': '+(level==='unknown'?'only the newest '+got.read+' were counted':(level==='ok'?(down?'above ':'below '):down?'at or below ':'at or above ')+fmt(level==='ok'?near:l[level],fine))));
+  return {level,p,fine};
+}
+async function dataView(spec,seen,live){
   const src=sourceOf(spec.source);
   if(!src||!READERS[spec.source])throw Error('This hub does not offer that here');
   const cols=src.columns||[],where=(spec.where||[]).filter(w=>w&&w.column&&String(w.value||'').trim());
-  const got=await READERS[spec.source](spec.filters||{},src.op,{wide:!!where.length||spec.display==='chart',where});
+  const to=live&&opens?opens.places(await names()):{},go=live&&opens?(kind,...a)=>to[kind]?to[kind](...a):null:NOWHERE,count=spec.display==='number';
+  const got=await READERS[spec.source](spec.filters||{},src.op,{wide:!!where.length||spec.display==='chart'||count,count,where,go,measure:spec.measure||(src.measures||[])[0]});
   const rows=matching(got.rows||[],cols,where),show=spec.rows||5;
   if(seen)seen(got.rows||[]);
-  const wrap=h('div',undefined,'widget-data');
-  if(spec.display==='number'){
-    const noun=got.noun||['item','items'],n=where.length?(t=>({value:t,caption:(t===1?noun[0]:noun[1])+' that match'}))(total(rows))
+  const wrap=h('div',undefined,'widget-data'),noun=got.noun||['item','items'],fmt=got.fmt||String;
+  // What a number, a bar, a part or "+3 more" opens: the rows behind it. only: a condition of its own, said with the widget's; what: words for it.
+  const behind=(list,only,what)=>opens.rows({title:spec.title||src.label,list,cols,source:spec.source,noun,more:got.more,
+    says:[what||'',where.length||only?whereText([...where,...(only?[only]:[])],cols)+'.':''].filter(Boolean).join(' ')||src.label+': every row this widget reads.'});
+  const press=live&&opens?(cls,parts,name,fn)=>{const b=opens.link({here:true,run:fn},undefined,cls);b.append(...parts);if(name)b.setAttribute('aria-label',name);b.setAttribute('aria-haspopup','dialog');return b}:null;
+  const day=press?d=>behind(rowsOn(got,rows,d),null,'On '+d+'.'):null,all=press?()=>behind(rows):null;
+  const more=n=>{const p=h('p',press?undefined:'+'+n+' more','muted small-note');if(press)p.append(press('widget-go',['+'+n+' more'],n+' more: show every row',all));return p};
+  const first=r=>r.go&&opens?opens.link(r.go,r.label):null;
+  if(count){
+    const n=where.length&&!got.fmt?(t=>({value:t,caption:(t===1?noun[0]:noun[1])+' that match'}))(total(rows))
       :got.number?got.number(rows):{value:rows.length,caption:rows.length===1?noun[0]:noun[1]};
-    const big=h('p',undefined,'widget-number');big.append(h('strong',n.value),' ',h('span',n.caption,'muted'));wrap.append(big);
-  }else if(spec.display==='bars')wrap.append(bars(daySeries(got,rows)));
-  else if(spec.display==='chart')wrap.append(chartView(spec,got,rows,cols));
+    const limit=spec.limits?limitView(spec.limits,Math.round(n.value*1e4)/1e4,fmt,got):null;   // as exact as the hub keeps a limit: eight times $0.10 is $0.80
+    const big=h('p',undefined,'widget-number'),words=[h('strong',fmt(n.value,limit&&limit.fine)+(got.more?'+':'')),' ',h('span',n.caption,'muted')],list=n.rows||rows;
+    big.append(...(press&&list.length?[press('widget-go',words,'',()=>behind(list,null,words[0].textContent+' '+n.caption+'.'))]:words));wrap.append(big);
+    if(limit){big.className+=' is-'+limit.level;wrap.append(limit.p)}
+  }else if(spec.display==='bars')wrap.append(bars(daySeries(got,rows),got,press,day,all));
+  else if(spec.display==='chart')wrap.append(chartView(spec,got,rows,cols,press,behind,day,all));
   else if(spec.display==='table'){
     const list=rows.slice(0,show);
     if(!list.length)wrap.append(h('p',got.empty||(where.length?'No rows match.':'Nothing to show.'),'muted small-note'));
     else{
       const t=h('table',undefined,'widget-table'),head=h('tr');for(const c of cols.length?cols.map(x=>x.label):['Name','Detail'])head.append(h('th',c));
       const th=h('thead');th.append(head);const tb=h('tbody');
-      for(const r of list){const tr=h('tr');for(const c of r.cells||[r.label,r.detail])tr.append(h('td',c));tb.append(tr)}
-      t.append(th,tb);wrap.append(t);if(rows.length>list.length)wrap.append(h('p','+'+(rows.length-list.length)+' more','muted small-note'));
+      for(const r of list){if(opens){tb.append(opens.line(r));continue}const tr=h('tr');for(const c of r.cells||[r.label,r.detail])tr.append(h('td',c));tb.append(tr)}
+      t.append(th,tb);wrap.append(t);if(rows.length>list.length)wrap.append(more(rows.length-list.length));
     }
-  }else if(spec.display==='text'){const pre=h('pre',got.text||'','widget-text');wrap.append(pre)}
+  }else if(spec.display==='text'){const pre=h('pre',got.text||'','widget-text');wrap.append(pre);if(got.go){const p=h('p',undefined,'small-note');p.append(opens.link(got.go,got.to));wrap.append(p)}}
   else{
     const list=rows.slice(0,show);
     if(!list.length)wrap.append(h('p',got.empty||(where.length?'No rows match.':'Nothing to show.'),'muted small-note'));
     else{
       const ul=h('ul',undefined,'widget-list');
-      for(const r of list){const li=h('li');li.append(h('strong',r.label));if(r.detail)li.append(h('small',r.detail,'muted'));ul.append(li)}
-      wrap.append(ul);if(rows.length>list.length)wrap.append(h('p','+'+(rows.length-list.length)+' more','muted small-note'));
+      for(const r of list){const li=h('li'),name=first(r),b=h('strong',name?undefined:r.label);if(name)b.append(name);li.append(b);if(r.detail)li.append(h('small',r.detail,'muted'));ul.append(li)}
+      wrap.append(ul);if(rows.length>list.length)wrap.append(more(rows.length-list.length));
     }
   }
   if(where.length)wrap.append(h('p',whereText(where,cols),'muted small-note widget-where'));
-  if(got.note)wrap.append(h('p',got.note,'muted small-note'));
+  const note=typeof got.note==='function'?got.note(rows):got.note;if(note)wrap.append(h('p',note,'muted small-note'));
   return wrap;
 }
 function svgEl(tag,attrs){const n=document.createElementNS(SVG,tag);for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n}
-function bars(days){
-  const box=h('div',undefined,'widget-bars');
-  if(!days.length){box.append(h('p','Nothing to show.','muted small-note'));return box}
-  const most=Math.max(1,...days.map(d=>d[1])),w=8,gap=3,hgt=56;
-  const svg=svgEl('svg',{viewBox:`0 0 ${days.length*(w+gap)} ${hgt}`,class:'widget-bars-svg',role:'img','aria-label':days.map(([d,n])=>d+': '+n).join(', ')});
+/* 1.240.0: each day that has something is a button over its bar or its part of the line, with a name of its own. One stop for the keyboard: the
+   arrows, Home and End go through the days, Enter or Space opens one. A press beside them opens the nearest, since many days are narrow. xOf gives a day's left edge and its width. */
+function dayHits(svg,days,high,xOf,fmt,press,day){
+  if(!press)return;
+  const hits=[],dayOf=new Map(),open=d=>{if(!(arranger&&arranger.arranging()))day(d)};
+  days.forEach(([d,n],i)=>{
+    if(!n)return;
+    const [x,wide]=xOf(i),r=svgEl('rect',{x,y:0,width:wide,height:high,class:'widget-hit',role:'button',tabindex:-1,'aria-label':d+': '+fmt(n),'aria-haspopup':'dialog'}),t=svgEl('title');
+    t.textContent=d+': '+fmt(n);r.append(t);
+    r.addEventListener('click',()=>open(d));
+    r.addEventListener('keydown',e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();open(d);return}
+      const at=hits.indexOf(r),next={ArrowRight:at+1,ArrowLeft:at-1,Home:0,End:hits.length-1}[e.key];
+      if(next===undefined)return;
+      e.preventDefault();const to=hits[Math.max(0,Math.min(hits.length-1,next))];r.setAttribute('tabindex','-1');to.setAttribute('tabindex','0');to.focus();
+    });
+    hits.push(r);dayOf.set(r,d);svg.append(r);
+  });
+  if(!hits.length)return;
+  hits[hits.length-1].setAttribute('tabindex','0');svg.setAttribute('role','group');   // the newest day first
+  svg.addEventListener('click',e=>{
+    if(dayOf.has(e.target))return;
+    const far=r=>{const b=r.getBoundingClientRect();return Math.max(b.left-e.clientX,e.clientX-b.right,0)};
+    open(dayOf.get(hits.reduce((a,r)=>far(r)<far(a)?r:a)));
+  });
+}
+/* The line under bars and lines: what they add up to. Press it for the rows of every day. */
+function daySum(days,got,press,all){
+  const fmt=got.fmt||String,sum=days.reduce((a,d)=>a+d[1],0),text=fmt(sum)+' in '+plural(days.length,'day')+' · '+(got.top||'busiest')+' '+fmt(Math.max(0,...days.map(d=>d[1])));
+  const p=h('p',press&&sum?undefined:text,'muted small-note');if(press&&sum)p.append(press('widget-go',[text],'',all));return p;
+}
+function bars(days,got={},press,day,all){
+  const box=h('div',undefined,'widget-bars'),fmt=got.fmt||String;
+  if(!days.length){box.append(h('p',got.empty||'Nothing to show.','muted small-note'));return box}
+  const most=Math.max(0,...days.map(d=>d[1]))||1,w=8,gap=3,hgt=56;
+  const svg=svgEl('svg',{viewBox:`0 0 ${days.length*(w+gap)} ${hgt}`,class:'widget-bars-svg',role:'img','aria-label':days.map(([d,n])=>d+': '+fmt(n)).join(', ')});
   days.forEach(([d,n],i)=>{
     const bh=n?Math.max(2,Math.round(n/most*(hgt-2))):1;
     const r=svgEl('rect',{x:i*(w+gap),y:hgt-bh,width:w,height:bh,rx:2});
     if(!n)r.setAttribute('class','is-zero');
-    const t=svgEl('title');t.textContent=d+': '+n;r.append(t);svg.append(r);
+    const t=svgEl('title');t.textContent=d+': '+fmt(n);r.append(t);svg.append(r);
   });
-  const sum=days.reduce((a,d)=>a+d[1],0);
-  box.append(svg,h('p',sum+' in '+plural(days.length,'day')+' · busiest '+most,'muted small-note'));
+  dayHits(svg,days,hgt,i=>[i*(w+gap)-gap/2,w+gap],fmt,press,day);
+  box.append(svg,daySum(days,got,press,all));
   return box;
 }
 /* A chart: by day (bars or a line) or by a column's values (bars across, or a donut), the biggest first, the rest as Other. */
-function chartView(spec,got,rows,cols){
+function chartView(spec,got,rows,cols,press,behind,day,all){
   const by=spec.by||'day',type=spec.chart||'bars';
-  if(by==='day'){const days=daySeries(got,rows);return type==='line'?lineChart(days):bars(days)}
-  const i=cols.findIndex(c=>c.id===by),groups=new Map();
-  for(const r of rows){const x=(r.cells||[])[i],k=String(x==null||x===''?'(none)':x);groups.set(k,(groups.get(k)||0)+(typeof r.value==='number'?r.value:1))}
+  if(by==='day'){const days=daySeries(got,rows);return (type==='line'?lineChart:bars)(days,got,press,day,all)}
+  const i=cols.findIndex(c=>c.id===by),groups=new Map(),keyOf=r=>{const x=(r.cells||[])[i];return String(x==null||x===''?'(none)':x)};
+  for(const r of rows){const k=keyOf(r);groups.set(k,(groups.get(k)||0)+(typeof r.value==='number'?r.value:1))}
   let list=[...groups].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
   const most=type==='donut'?6:8;
   if(list.length>most){const rest=list.slice(most-1).reduce((a,x)=>a+x[1],0);list=[...list.slice(0,most-1),['Other',rest]]}
-  const what=i<0?by:cols[i].label;
-  if(!list.length){const box=h('div',undefined,'widget-chart');box.append(h('p','Nothing to show.','muted small-note'));return box}
-  return type==='donut'?donut(list,what):acrossBars(list,what);
+  const what=i<0?by:cols[i].label,named=new Set(list.map(x=>x[0])),rest=k=>k==='Other'&&!groups.has(k);
+  const pick=press?k=>behind(rest(k)?rows.filter(r=>!named.has(keyOf(r))):rows.filter(r=>keyOf(r)===k),rest(k)?null:{column:by,how:'is',value:k},rest(k)?what+' is none of those shown.':''):null;
+  if(!list.length){const box=h('div',undefined,'widget-chart');box.append(h('p',got.empty||'Nothing to show.','muted small-note'));return box}
+  return (type==='donut'?donut:acrossBars)(list,what,got.fmt||String,press,pick);
 }
-function acrossBars(list,what){
-  const box=h('div',undefined,'widget-chart'),ul=h('ul',undefined,'widget-hbars'),most=Math.max(1,...list.map(x=>x[1]));
+function acrossBars(list,what,fmt,press,pick){
+  const box=h('div',undefined,'widget-chart'),ul=h('ul',undefined,'widget-hbars'),most=Math.max(0,...list.map(x=>x[1]))||1;
   ul.setAttribute('aria-label','By '+what);
   for(const [k,n] of list){
-    const li=h('li',undefined,'widget-hbar'),track=h('span',undefined,'widget-hbar-track'),fill=h('span',undefined,'widget-hbar-fill');
+    const track=h('span',undefined,'widget-hbar-track'),fill=h('span',undefined,'widget-hbar-fill');
     if(fill.style)fill.style.width=Math.max(2,Math.round(n/most*100))+'%';
-    track.append(fill);li.append(h('span',k,'widget-hbar-label'),track,h('span',String(n),'widget-hbar-n'));ul.append(li);
+    track.append(fill);
+    const kids=[h('span',k,'widget-hbar-label'),track,h('span',fmt(n),'widget-hbar-n')],li=h('li',undefined,press?undefined:'widget-hbar');
+    li.append(...(press?[press('widget-hbar',kids,what+' '+k+': '+fmt(n),()=>pick(k))]:kids));ul.append(li);
   }
-  box.append(ul,h('p','By '+what.toLowerCase()+' · '+list.reduce((a,x)=>a+x[1],0)+' in all','muted small-note'));
+  box.append(ul,h('p','By '+what.toLowerCase()+' · '+fmt(list.reduce((a,x)=>a+x[1],0))+' in all','muted small-note'));
   return box;
 }
-function donut(list,what){
+function donut(list,what,fmt,press,pick){
   const box=h('div',undefined,'widget-chart widget-donut'),sum=list.reduce((a,x)=>a+x[1],0)||1;
-  const svg=svgEl('svg',{viewBox:'0 0 42 42',class:'widget-donut-svg',role:'img','aria-label':'By '+what+': '+list.map(([k,n])=>k+' '+n).join(', ')});
+  const svg=svgEl('svg',{viewBox:'0 0 42 42',class:'widget-donut-svg',role:'img','aria-label':'By '+what+': '+list.map(([k,n])=>k+' '+fmt(n)).join(', ')});
   svg.append(svgEl('circle',{cx:21,cy:21,r:15.9155,class:'widget-donut-hole'}));
   let at=0;
   list.forEach(([k,n],i)=>{
     const part=n/sum*100,c=svgEl('circle',{cx:21,cy:21,r:15.9155,class:'widget-donut-part '+(k==='Other'?'wc-other':'wc-'+i),'stroke-dasharray':part.toFixed(2)+' '+(100-part).toFixed(2),'stroke-dashoffset':(25-at).toFixed(2)});
-    const t=svgEl('title');t.textContent=k+': '+n;c.append(t);svg.append(c);at+=part;
+    const t=svgEl('title');t.textContent=k+': '+fmt(n);c.append(t);svg.append(c);at+=part;
+    if(pick){c.setAttribute('class',c.getAttribute('class')+' is-live');c.addEventListener('click',()=>{if(!(arranger&&arranger.arranging()))pick(k)})}   // for a mouse; the names beside it are the buttons
   });
   const legend=h('ul',undefined,'widget-legend');
-  list.forEach(([k,n],i)=>{const li=h('li');li.append(h('i',undefined,'widget-swatch '+(k==='Other'?'wc-other':'wc-'+i)),h('span',k,'widget-legend-name'),h('span',n+' · '+Math.round(n/sum*100)+'%','muted'));legend.append(li)});
+  list.forEach(([k,n],i)=>{const li=h('li'),kids=[h('i',undefined,'widget-swatch '+(k==='Other'?'wc-other':'wc-'+i)),h('span',k,'widget-legend-name'),h('span',fmt(n)+' · '+Math.round(n/sum*100)+'%','muted')];
+    li.append(...(press?[press('widget-legend-go',kids,what+' '+k+': '+fmt(n),()=>pick(k))]:kids));legend.append(li)});
   box.append(svg,legend);
   return box;
 }
-function lineChart(days){
-  const box=h('div',undefined,'widget-chart widget-line');
-  if(!days.length){box.append(h('p','Nothing to show.','muted small-note'));return box}
-  const W=Math.max(60,days.length*10),H=56,most=Math.max(1,...days.map(d=>d[1])),n=days.length;
+function lineChart(days,got={},press,day,all){
+  const box=h('div',undefined,'widget-chart widget-line'),fmt=got.fmt||String;
+  if(!days.length){box.append(h('p',got.empty||'Nothing to show.','muted small-note'));return box}
+  const W=Math.max(60,days.length*10),H=56,most=Math.max(0,...days.map(d=>d[1]))||1,n=days.length;
   const x=i=>n===1?W/2:2+i/(n-1)*(W-4),y=v=>H-3-v/most*(H-8);
   const line='M'+days.map(([,v],i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join('L');
-  const svg=svgEl('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none',class:'widget-line-svg',role:'img','aria-label':days.map(([d,v])=>d+': '+v).join(', ')});
+  const svg=svgEl('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none',class:'widget-line-svg',role:'img','aria-label':days.map(([d,v])=>d+': '+fmt(v)).join(', ')});
   svg.append(svgEl('path',{d:line+`L${x(n-1).toFixed(1)},${H}L${x(0).toFixed(1)},${H}Z`,class:'widget-line-area'}),svgEl('path',{d:line,class:'widget-line-stroke'}));
-  const sum=days.reduce((a,d)=>a+d[1],0);
-  box.append(svg,h('p',sum+' in '+plural(n,'day')+' · busiest '+most,'muted small-note'));
+  dayHits(svg,days,H,i=>{const half=n===1?W/2:(W-4)/(n-1)/2;return [Math.max(0,x(i)-half),Math.min(W,x(i)+half)-Math.max(0,x(i)-half)]},fmt,press,day);
+  box.append(svg,daySum(days,got,press,all));
   return box;
 }
 
 /* ---- keeping widgets fresh: only while their page shows and the tab is visible ---- */
 function tick(force){
-  if(!state||document.hidden)return;
+  if(!state||document.hidden||dialog&&dialog.open)return;   // 1.240.0: not under an open pop-up, so closing it goes back to what opened it
   for(const c of cards.values()){
     const w=widgetOf(c.id);if(!w||!shown(c.page)||w.spec.kind!=='data'||!w.usable)continue;
     const every=(w.spec.refresh||0)*1000,old=Date.now()-c.loaded;
@@ -460,6 +672,9 @@ function tick(force){
 setInterval(()=>tick(false),15000);
 document.addEventListener('visibilitychange',()=>tick(true));
 if(!ME)new MutationObserver(()=>tick(true)).observe(document.body,{attributes:true,attributeFilter:['data-view']});
+
+/* The whole order with the widgets on show in their new order; the ones not on show (the other Home's) keep their place in it. */
+function blend(order,shownIds){const on=new Set(shownIds),next=[...shownIds];return order.map(id=>on.has(id)?next.shift():id)}
 
 /* ---- Customize: one page's layout, for this person ---- */
 let dialog=null;
@@ -478,7 +693,7 @@ function frame(title,sub){
 }
 const CAME={yours:'This is your own layout.',group:"This is the layout the hub's owners set for your group: your first change makes it yours.",
   everyone:"This is the layout the hub's owners set for everyone: your first change makes it yours.",'built-in':'This is the built-in layout.'};
-async function setLayout(page,lay){return take(await call(OP.set,{page,layout:{order:lay.order,size:lay.size,removed:lay.removed,hidden:lay.hidden||{}}}))}
+async function setLayout(page,lay){if(going)await going;const got=take(await call(OP.set,{page,layout:sendable(lay)}));if(arranger)arranger.touched(page);return got}
 async function openCustomize(page,keepTab){
   if(!state)await load(true);
   if(!state){say('This hub does not keep widget layouts yet',true);return}
@@ -494,8 +709,9 @@ async function openCustomize(page,keepTab){
   customizeMine(page,mine);
   if(state.may&&state.may.hub)hubPane(page,hub);
   pick(keepTab||'mine');
-  if(state.may&&state.may.build&&state.count.mine<state.count.max)actions.prepend(btn('Build a widget','',()=>openBuilder(page,null)));
+  if(state.may&&state.may.build&&state.count.mine<state.count.max)actions.prepend(btn('Build a widget','',()=>openReady(page)));
   actions.prepend(btn(state.mode==='multi'?'Reset to the hub\'s layout':'Reset to the built-in layout','ghost',async()=>{
+    if(going)await going;
     take(await call(OP.reset,{page}));say('Reset '+NAMES[page]);openCustomize(page);
   }));
 }
@@ -503,25 +719,32 @@ function customizeMine(page,box){
   const lay=state.layouts[page],locked=new Set([...(state.defaults[page]||[]).filter(d=>d.locked).map(d=>d.id),...state.widgets.filter(w=>w.locked).map(w=>w.id)]);
   const list=h('ol',undefined,'widgets-order');list.setAttribute('aria-label','On this page, top first');
   const redo=async next=>{await setLayout(page,next);openCustomize(page)};
-  lay.order.forEach((id,i)=>{
-    const li=h('li',undefined,'widgets-order-row'),d=defaultOf(page,id),w=widgetOf(id);
+  const free=isFree(page),ids=idsOf(page);
+  ids.forEach((id,i)=>{
+    const li=h('li',undefined,'widgets-order-row'),d=defaultOf(page,id)||homeOf(page,id),w=widgetOf(id);
     const info=h('span',undefined,'row-info');info.append(h('strong',titleOf(page,id)));
     info.append(h('small',d?'Built in'+(d.locked||locked.has(id)?' · locked by the hub\'s owners':''):w?(w.mine?'Yours':w.plugin?'From '+w.by:'Shared by '+w.by)+(w.usable?'':' · '+w.why)+(locked.has(id)?' · locked by the hub\'s owners':''):'','muted'));
-    const size=lay.size[id]||(d?'wide':(w&&w.spec.size)||'small');
+    const size=sizeOf(page,id,lay);
+    const move=to=>{   // on an arranged page one step is the next place above or below it, not the next in the list
+      if(free){const got=Grid.step(itemsOf(page),id,to,modeOf(page));return got?redo({...lay,order:blend(lay.order,got.map(x=>x.id))}):undefined}
+      const o=[...ids],j=i+to;[o[j],o[i]]=[o[i],o[j]];return redo({...lay,order:o});
+    };
     const acts=h('span',undefined,'row-actions');
-    const up=btn('Up','ghost',()=>{const o=[...lay.order];[o[i-1],o[i]]=[o[i],o[i-1]];return redo({...lay,order:o})});up.disabled=i===0;up.setAttribute('aria-label','Move '+titleOf(page,id)+' up');
-    const down=btn('Down','ghost',()=>{const o=[...lay.order];[o[i+1],o[i]]=[o[i],o[i+1]];return redo({...lay,order:o})});down.disabled=i===lay.order.length-1;down.setAttribute('aria-label','Move '+titleOf(page,id)+' down');
-    const grow=btn(size==='wide'?'Make small':'Make wide','ghost',()=>redo({...lay,size:{...lay.size,[id]:size==='wide'?'small':'wide'}}));
+    const up=btn('Up','ghost',()=>move(-1));up.disabled=i===0;up.setAttribute('aria-label','Move '+titleOf(page,id)+' up');
+    const down=btn('Down','ghost',()=>move(1));down.disabled=i===ids.length-1;down.setAttribute('aria-label','Move '+titleOf(page,id)+' down');
+    const grow=btn(size==='wide'?'Make small':'Make wide','ghost',()=>redo({...lay,size:{...lay.size,[id]:size==='wide'?'small':'wide'},
+      ...(free?{place:{...lay.place,[id]:Grid.widen({x:0,...placeOf(page,id)},size==='wide'?4:Grid.COLS,'wide')}}:{})}));
     const drop=btn(d?'Take off':'Remove','ghost',()=>redo({...lay,order:lay.order.filter(x=>x!==id),removed:d?[...lay.removed,id]:lay.removed}));
     if(locked.has(id)){drop.disabled=true;drop.title="Locked by the hub's owners"}
     acts.append(up,down,grow);
     if(w&&w.mine)acts.append(btn('Edit','ghost',()=>openBuilder(page,w)));
+    if(w&&mayCopy(w)){const copy=btn('Duplicate','ghost',async()=>{await copyWidget(page,w);openCustomize(page)});copy.setAttribute('aria-label','Duplicate '+titleOf(page,id));acts.append(copy)}
     acts.append(drop);li.append(info,acts);
     if(d&&(d.parts||[]).length)li.append(partChips(d,lay,redo));
     list.append(li);
   });
   box.append(h('h3','On this page'),list);
-  const addable=[...lay.removed.map(id=>[id,'Put back: '+titleOf(page,id)]),...state.widgets.filter(w=>!lay.order.includes(w.id)).map(w=>[w.id,w.spec.title+(w.mine?'':w.plugin?' (from '+w.by+')':' (shared by '+w.by+')')])];
+  const addable=[...lay.removed.filter(id=>!homeOf(page,id,true)||free&&homeOf(page,id)).map(id=>[id,'Put back: '+titleOf(page,id)]),...state.widgets.filter(w=>!lay.order.includes(w.id)).map(w=>[w.id,w.spec.title+(w.mine?'':w.plugin?' (from '+w.by+')':' (shared by '+w.by+')')])];
   if(addable.length){
     const sel=choose([['','Choose a widget'],...addable],''),row=h('div',undefined,'actions start');
     row.append(field('Add to this page',sel),btn('Add','',async()=>{if(!sel.value)return;await redo({...lay,order:[sel.value,...lay.order],removed:lay.removed.filter(x=>x!==sel.value)})}));
@@ -529,7 +752,7 @@ function customizeMine(page,box){
   }
   if(!state.may.build)box.append(h('p',"The hub's owners have turned off building widgets for people.",'muted small-note'));
   else if(state.count.mine>=state.count.max)box.append(h('p','You keep up to '+state.count.max+' widgets: delete one to build another.','muted small-note'));
-  else box.append(h('p','Only you see your layout and the widgets you build'+(state.mode==='multi'?", unless an owner shares one":'')+'. A widget reads with your own rights.','muted small-note'));
+  else box.append(h('p',(arranger?'Arrange, beside this button, lets you drag widgets and resize them on the page. ':'')+'Only you see your layout and the widgets you build'+(state.mode==='multi'?", unless an owner shares one":'')+'. A widget reads with your own rights.','muted small-note'));
 }
 
 /* The tiles of a built-in panel (Right now): each chip shows or hides one; the last one shown stays (take the panel off to hide it all). */
@@ -550,14 +773,35 @@ function partChips(d,lay,redo){
   return row;
 }
 
+/* ---- a copy of a widget, beside it (1.240.0): one of yours, or a shared one you may read. The copy is yours to change. ---- */
+function mayCopy(w){return !!(state.may&&state.may.build&&state.count.mine<state.count.max&&w.usable&&state.ready)}
+async function copyWidget(page,w){
+  if(going)await going;
+  const title=[...w.spec.title].slice(0,73).join('').trim()+' (copy)';   // whole characters: an emoji is two units
+  take(await call(OP.save,{spec:Object.assign({},w.spec,{title}),page,beside:w.id}));
+  if(arranger)arranger.touched(page);
+  say('Added '+title);
+}
+
 /* ---- the builder ---- */
-function emptySpec(){const first=(state.sources||[])[0];return {kind:first?'data':'note',title:'',size:'small',source:first?first.id:'',filters:{},display:'',refresh:0,rows:5,links:[{label:'',url:''}],text:'',where:[],chart:'bars',by:''}}
+/* 1.240.0: start from a ready-made widget, or an empty one. A hub that offers none (an older one, or a role that reads none) goes straight on. */
+function openReady(page){
+  const ready=state.ready||[];if(!ready.length)return openBuilder(page,null);
+  const {body}=frame('Build a widget','Start from one of these and change what you like, or from an empty one.'),ul=h('ul',undefined,'widget-ready');
+  for(const r of [{text:'Choose everything yourself',spec:null},...ready]){
+    const li=h('li'),b=btn(undefined,'widget-ready-one',()=>openBuilder(page,null,r.spec));
+    b.append(h('strong',r.spec?r.spec.title:'Empty'),h('small',r.text,'muted'));li.append(b);ul.append(li);
+  }
+  body.append(ul);
+}
+function emptySpec(){const first=(state.sources||[])[0];return {kind:first?'data':'note',title:'',size:'small',source:first?first.id:'',filters:{},display:'',refresh:0,rows:5,links:[{label:'',url:''}],text:'',where:[],chart:'bars',by:'',measure:'',limits:null}}
 /* What a chart may count by on a source: day (its rows carry a time) and its columns, but not one that only says how long ago. */
-function countsBy(src){return [...(src.days?[['day','Day']]:[]),...(src.columns||[]).filter(c=>c.id!=='when').map(c=>[c.id,c.label])]}
-async function openBuilder(page,w){
-  const spec=Object.assign(emptySpec(),w?JSON.parse(JSON.stringify(w.spec)):{});
+function countsBy(src){return [...(src.days?[['day','Day']]:[]),...(src.columns||[]).filter(c=>!NO_AMOUNT.has(c.id)).map(c=>[c.id,c.label])]}
+async function openBuilder(page,w,from){
+  const spec=Object.assign(emptySpec(),w||from?JSON.parse(JSON.stringify(w?w.spec:from)):{});
   if(!Array.isArray(spec.links)||!spec.links.length)spec.links=[{label:'',url:''}];
   if(!Array.isArray(spec.where))spec.where=[];
+  spec.limits=Object.assign({way:'up'},spec.limits);
   let seenRows=[],fillers=[],wait=null;
   const later=()=>{clearTimeout(wait);wait=setTimeout(()=>show(),450)};   // the preview follows what you change
   const {body,actions}=frame(w?'Edit '+w.spec.title:'Build a widget',w?'':'It goes at the top of '+NAMES[page]+'. Only you see it'+(state.mode==='multi'?', unless an owner shares it':'')+'.');
@@ -573,7 +817,18 @@ async function openBuilder(page,w){
     if(kind.value==='data'){
       const src=choose(state.sources.map(s=>[s.id,s.label]),sourceOf(spec.source)?spec.source:state.sources[0].id);
       const about=h('small','','muted'),filters=h('div',undefined,'widget-builder-filters'),display=h('select'),rows=h('input'),refresh=choose(REFRESH.map(([v,t])=>[String(v),t]),String(spec.refresh||0));
-      const where=h('fieldset',undefined,'widget-where-box'),chartBox=h('div',undefined,'widget-builder-chart');
+      const where=h('fieldset',undefined,'widget-where-box'),chartBox=h('div',undefined,'widget-builder-chart'),limitBox=h('fieldset',undefined,'widget-where-box'),measure=h('select'),measureField=field('Adds up',measure);
+      // 1.240.0: a number's limits, and for a source with amounts what to add up
+      const drawLimits=()=>{
+        limitBox.hidden=spec.display!=='number';if(limitBox.hidden)return;
+        const row=h('div',undefined,'widget-limit-row'),way=choose([['up','At or above'],['down','At or below']],spec.limits.way||'up'),one=(k,name)=>{
+          const i=h('input');i.type='number';i.min=0;i.step='any';i.inputMode='decimal';i.value=typeof spec.limits[k]==='number'?spec.limits[k]:'';i.placeholder='None';
+          i.oninput=()=>{const n=parseFloat(i.value);if(Number.isFinite(n))spec.limits[k]=n;else delete spec.limits[k];later()};return field(name,i)};
+        way.onchange=()=>{spec.limits.way=way.value;later()};
+        row.append(field('When it is',way),one('warn','Warn at'),one('bad','Bad at'));
+        limitBox.replaceChildren(h('legend','Limits (optional)'),row,h('small','The number shows a color, a mark and a word when it gets there.'+(spec.measure==='cost'?' In US dollars.':''),'muted'));
+      };
+      measure.onchange=()=>{spec.measure=measure.value;drawLimits();later()};
       rows.type='number';rows.min=1;rows.max=20;rows.value=spec.rows||5;
       const drawChart=()=>{
         chartBox.replaceChildren();const s=sourceOf(spec.source);
@@ -585,7 +840,7 @@ async function openBuilder(page,w){
         if(!allowed.some(([k])=>k===spec.by))spec.by=allowed.some(([k])=>k===s.by)?s.by:(allowed[0]||[''])[0];
         const pickBy=choose(allowed,spec.by);pickBy.disabled=allowed.length<2;
         pickChart.onchange=()=>{spec.chart=pickChart.value;drawChart();later()};pickBy.onchange=()=>{spec.by=pickBy.value;later()};
-        chartBox.append(field('Chart',pickChart),field('Count by',pickBy,spec.by==='day'?'Rows per day over the last '+((spec.filters.days)||DAYS_SHOWN)+' days.':'Rows per value'+(s.id==='saves'||s.id==='activity'?', adding up their numbers.':'.')));
+        chartBox.append(field('Chart',pickChart),field('Count by',pickBy,spec.by==='day'?'Rows per day over the last '+((spec.filters.days)||DAYS_SHOWN)+' days.':'Rows per value'+(s.id==='saves'||s.id==='activity'||s.measures?', adding up their numbers.':'.')));
       };
       const drawWhere=()=>{
         where.replaceChildren(h('legend','Only rows where (optional)'));fillers=[];const s=sourceOf(spec.source),cols=(s&&s.columns)||[];
@@ -620,11 +875,13 @@ async function openBuilder(page,w){
         for(const k of Object.keys(spec.filters))if(!s.filters.includes(k))delete spec.filters[k];
         display.replaceChildren();for(const v of s.displays){const o=h('option',DISPLAY_NAMES[v]||v);o.value=v;display.append(o)}
         display.value=s.displays.includes(spec.display)?spec.display:s.displays[0];spec.display=display.value;
+        const adds=s.measures||[];measure.replaceChildren(...adds.map(v=>{const o=h('option',MEASURE_NAMES[v]||v);o.value=v;return o}));
+        measureField.hidden=!adds.length;spec.measure=adds.includes(spec.measure)?spec.measure:adds[0]||'';measure.value=spec.measure;drawLimits();
         const ids=new Set((s.columns||[]).map(c=>c.id));spec.where=spec.where.filter(w=>ids.has(w.column));
         seenRows=[];drawWhere();drawChart();
       };
-      src.onchange=()=>{redo();later()};display.onchange=()=>{spec.display=display.value;drawChart();later()};rows.onchange=()=>{spec.rows=Number(rows.value)||5;later()};refresh.onchange=()=>{spec.refresh=Number(refresh.value)};
-      parts.append(field('From',src,''),about,filters,field('Shown as',display),chartBox,where,field('Rows',rows),field('Read it again',refresh));
+      src.onchange=()=>{redo();later()};display.onchange=()=>{spec.display=display.value;drawChart();drawLimits();later()};rows.onchange=()=>{spec.rows=Number(rows.value)||5;later()};refresh.onchange=()=>{spec.refresh=Number(refresh.value)};
+      parts.append(field('From',src,''),about,filters,measureField,field('Shown as',display),chartBox,limitBox,where,field('Rows',rows),field('Read it again',refresh));
       redo();
     }else if(kind.value==='links'){
       const list=h('div',undefined,'widget-builder-links');
@@ -652,6 +909,8 @@ async function openBuilder(page,w){
       const where=spec.where.filter(w=>w.column&&String(w.value||'').trim()).map(w=>({column:w.column,how:w.how||'has',value:String(w.value).trim()}));
       if(where.length)out.where=where;
       if(spec.display==='chart')Object.assign(out,{chart:spec.chart||'bars',by:spec.by||'day'});
+      if(spec.measure)out.measure=spec.measure;
+      if(spec.display==='number'&&['warn','bad'].some(k=>typeof spec.limits[k]==='number'))out.limits=Object.assign({},spec.limits);
     }
     else if(spec.kind==='links')out.links=spec.links.filter(l=>(l.url||'').trim()).map(l=>({label:(l.label||'').trim(),url:l.url.trim()}));
     else out.text=spec.text;
@@ -668,6 +927,7 @@ async function openBuilder(page,w){
   body.append(form,h('h3','Preview'),preview);
   show();
   actions.prepend(btn('Preview','ghost',show));
+  if(!w&&(state.ready||[]).length)actions.prepend(btn('Start from another','ghost',()=>openReady(page)));
   if(w&&w.mine){
     actions.prepend(btn('Delete','danger',async()=>{   // 1.214.0: your own widget goes at once, with Undo; a shared one still asks, since it leaves everyone's pages
       if(w.shared&&!await askYesNo({title:'Delete '+w.spec.title+'?',text:'It leaves every page it is on, including everyone\'s. You can undo this for a few seconds.',yes:'Delete widget',danger:true}))return;
@@ -717,8 +977,16 @@ function hubPane(page,box){
       const o=ordered.filter(i=>on[i].checked);
       const sizes={};for(const i of o)sizes[i]=wide[i].checked?'wide':'small';
       const hidden={};for(const [i,boxes] of Object.entries(partOn)){const offParts=boxes.filter(([,c])=>!c.checked).map(([k])=>k);if(offParts.length)hidden[i]=offParts}
-      take(await call('widgets_hub_set',{page:p,group:g,layout:{order:o,size:sizes,removed:builtIn.filter(i=>!on[i].checked),hidden}}));
-      say('Saved the layout people start with');openCustomize(page,'hub');
+      // 1.236.0: an arranged start layout keeps its places and Home's own panels; ticking Wide or not sets that widget's width
+      const place=JSON.parse(JSON.stringify(saved&&saved.place||{})),home=i=>homeOf(p,i,true),gone=((saved&&saved.removed)||[]).filter(home);
+      for(const i of o)if(place[i]&&(place[i].w>6)!==wide[i].checked)Object.assign(place[i],wide[i].checked?{x:0,w:12}:{w:4});
+      const before=((saved&&saved.order)||[]).filter(i=>home(i)||o.includes(i)),stay=o.filter(i=>before.includes(i));
+      await saveLayout({order:[...blend(before,stay),...o.filter(i=>!before.includes(i))],size:sizes,removed:[...builtIn.filter(i=>!on[i].checked),...gone],hidden,place});
+    };
+    const saveLayout=async layout=>{
+      if(layout.place)for(const i of Object.keys(layout.place))if(!layout.order.includes(i))delete layout.place[i];
+      const got=take(await call('widgets_hub_set',{page:p,group:g,layout}));
+      say('Saved the layout people start with'+(got&&got.left_out&&got.left_out.length?'. Widgets you did not share stay out of it.':''));openCustomize(page,'hub');
     };
     rows.forEach((id,i)=>{
       const li=h('li',undefined,'widgets-order-row'),show=h('input'),big=h('input'),lock=h('input');
@@ -744,6 +1012,7 @@ function hubPane(page,box){
     });
     const acts=h('div',undefined,'actions start');
     acts.append(btn('Save this start layout','',()=>saveStart(rows)));
+    if(isFree(p)){const same=btn('Use the page as I arranged it','ghost',()=>saveLayout(JSON.parse(JSON.stringify(sendable(state.layouts[p])))));same.title='People start with '+NAMES[p]+' as you see it, with your built-in and shared widgets where you put them';acts.append(same)}
     if(saved)acts.append(btn('Clear it','ghost',()=>set({page:p,group:g,clear:true},'Cleared: '+(g?"that group starts with everyone's layout":'people start with the built-in layout'))));
     editor.replaceChildren(list,acts,h('p',saved?'Saved for '+(g?'this group':'everyone')+'. Ticked widgets show, top first; Locked applies on every page and for everyone.':'Not set: '+(g?"this group starts with everyone's layout.":'people start with the built-in layout.'),'muted small-note'));
   };
@@ -756,7 +1025,7 @@ function hubPane(page,box){
 }
 
 /* ---- start ---- */
-window.AIHubWidgets=Object.freeze({place,off,hidden,watch,load:()=>load(true),get ready(){return loading||load()}});
+window.AIHubWidgets=Object.freeze({place,off,hidden,watch,panels,arranged:isFree,redraw:paint,load:()=>load(true),get ready(){return loading||load()}});
 for(const p of Object.keys(BUILT_IN))area(p);
 placeStatic();
 const begin=()=>load().then(placeStatic);

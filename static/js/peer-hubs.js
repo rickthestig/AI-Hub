@@ -80,7 +80,7 @@ function peerShares(g,project,edit){
 function peerLinked(g,project,edit){
   const out=[],s=g.settings;
   const facts=[`Linked to “${g.remote_name||g.remote}” on ${g.name} (${g.url})`,PEER_DIRECTIONS[s.direction].toLowerCase(),
-    g.state==='paused'?(g.why==='conflict'?'paused: files changed on both hubs':g.why==='owner'?'paused by you':'paused'):'on',
+    g.state==='paused'?(g.why==='conflict'?'paused: files changed on both hubs':g.why==='rewound'?'paused: the other hub went back to an older version':g.why==='owner'?'paused by you':'paused'):'on',
     g.last_ok?'last in step '+peerWhen(g.last_ok):'not in step yet',`${g.received} change${g.received===1?'':'s'} taken in, ${g.sent} sent`];
   if(!g.can_send&&s.direction!=='receive')facts.push('the other hub lets this one only receive');
   out.push(el('p',facts.join(' · ')+'.','small-note'));
@@ -94,7 +94,8 @@ function peerLinked(g,project,edit){
     const n=el('p',undefined,'muted small-note'),go=el('button','Settings, Approvals','link-button');go.type='button';go.dataset.settingsLink='approvals';
     n.append(`A deploy of changes from ${g.name} waits for your yes in `,go,'.');out.push(n);
   }
-  if(g.conflicts.length){
+  if(g.rewound)out.push(peerRewound(g,project,edit));
+  if(g.conflicts.length&&!g.rewound){
     const c=el('div',undefined,'banner banner-warn');c.id='peer-conflicts';
     c.append(el('p',`These files changed on both hubs in ways that cannot be put together. Nothing crosses until you keep one side:`));
     const ul=el('ul');for(const x of g.conflicts)ul.append(el('li',`${x.path}: ${x.why}`+(x.keep?` (keeping ${x.keep==='mine'?'this hub\'s':'the other hub\'s'})`:'')));c.append(ul);
@@ -110,13 +111,30 @@ function peerLinked(g,project,edit){
   const acts=el('div',undefined,'actions start');
   const sync=el('button','Sync now','sm');sync.type='button';sync.id='peer-sync';
   sync.onclick=busyHandler(sync,async()=>{const r=await api('peer_link_sync_now',{project_id:project});await renderPeerHubs();notice(r.last_error?'Could not reach the other hub: '+r.last_error:'Looked at the other hub.')});
-  const pause=el('button',g.state==='paused'?'Start again':'Pause','sm');pause.type='button';pause.id='peer-pause';
-  pause.onclick=busyHandler(pause,async()=>{await api('peer_link_pause',{project_id:project,paused:g.state!=='paused'});await renderPeerHubs();notice(g.state==='paused'?'Started again.':'Paused. Nothing crosses until you start it again.')});
+  const pause=el('button',g.rewound?'Look again':g.state==='paused'?'Start again':'Pause','sm');pause.type='button';pause.id='peer-pause';
+  pause.onclick=busyHandler(pause,async()=>{const r=await api('peer_link_pause',{project_id:project,paused:g.state!=='paused'});await renderPeerHubs();notice(g.rewound&&r.rewound?'Looked again: the other hub is still at an older version.':g.state==='paused'?'Started again.':'Paused. Nothing crosses until you start it again.')});
   const drop=el('button','Unlink','danger-ghost sm');drop.type='button';drop.id='peer-unlink';
   drop.onclick=busyHandler(drop,async()=>{if(!await askYesNo({title:`Unlink this project from ${g.name}?`,text:'Both hubs keep their copy as it is, and nothing crosses any more.',yes:'Unlink project',danger:true}))return;await api('peer_link_remove',{project_id:project});await renderPeerHubs();notice('Unlinked.')});
   acts.append(sync,pause,drop);out.push(acts);
   const d=el('details');d.id='peer-link-settings';d.append(el('summary','Settings and a new code'),...peerLinkForm(g,project,g));out.push(d);
   return out;
+}
+/* The other hub was restored from a backup (1.237.0): nothing crossed, and the owner sends this hub's version or takes theirs. */
+function peerRewound(g,project,edit){
+  const w=g.rewound,box=el('div',undefined,'banner banner-warn'),c=el('div');box.id='peer-rewound';box.append(c);c.style.minWidth='0';c.style.overflowWrap='anywhere';   // one column: a banner lays its own children side by side
+  c.append(el('p',(w.kind==='older'?`${g.name} went back to an older version: it is at revision ${w.rev}, and this hub had already seen its revision ${w.seen}.`
+    :`${g.name} went back to an older version: its revision ${w.seen} is not the save this hub had seen under that number.`)+' It was probably restored from a backup. Its older files were not taken in, and nothing crosses until you choose:'));
+  const ul=el('ul');for(const [path,what] of w.files.slice(0,20))ul.append(el('li',`${path} (${what})`));
+  if(w.count>20)ul.append(el('li',`and ${w.count-20} more`));c.append(ul);
+  if(w.files.some(f=>f[1]==='only there'))c.append(el('p',`Files that are only there are ${g.name}'s own: they stay there, whichever you choose.`,'small-note'));
+  if(!edit)return box;
+  const a=el('div',undefined,'actions start');
+  const answer=(id,label,title,text,yes,keep,done)=>{const b=el('button',label,'sm');b.type='button';b.id=id;
+    b.onclick=busyHandler(b,async()=>{if(!await askYesNo({title:title,text:text,yes:yes}))return;const r=await api('peer_link_resolve',{project_id:project,keep});await renderPeerHubs();
+      notice(r.rewound?'The other hub changed since you looked. Check the files again.':r.last_error?'Not done yet: '+r.last_error:done)});a.append(b)};
+  if(w.mine)answer('peer-back-mine','Send our newer version',`Send this hub's version to ${g.name}?`,`This hub's version of these files goes to ${g.name}, and files deleted here are removed there too. Files that are only there stay. Its version stays in its history.`,'Send our version','mine','Sent. Both hubs have this hub\'s version.');
+  if(w.theirs)answer('peer-back-theirs','Take their version',`Take ${g.name}'s older version?`,`${g.name}'s version of these files comes in as a new revision, and files that are not there any more are removed here. This hub's version stays in History.`,'Take their version','theirs','Taken in as a new revision. This hub\'s version is in History.');
+  c.append(a);return box;
 }
 function peerLinkForm(g,project,link){
   const s=(link||g).settings||{},ch=g.choices||{};

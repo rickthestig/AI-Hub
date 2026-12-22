@@ -165,6 +165,8 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS board_replies(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,message TEXT NOT NULL,at REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS board_repeating(task TEXT PRIMARY KEY,job TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS board_paused(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,at REAL NOT NULL,by TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS board_places(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,seq INTEGER NOT NULL,
+  behind TEXT NOT NULL DEFAULT '[]',at REAL NOT NULL,by TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS board_groups(task TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,scope TEXT NOT NULL,name TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS board_groups_scope ON board_groups(scope,name);
  CREATE TABLE IF NOT EXISTS board_settings_changes(project TEXT PRIMARY KEY,at REAL NOT NULL,what TEXT NOT NULL DEFAULT '');
@@ -965,7 +967,7 @@ def _view(c,r,full=False,agents=None,s=None):
   d['last_failure']=_last_failure(c,d['id'])   # 1.106.1: what the last failed try reported, until the task finishes
   d['shots']=board_shots.shots_view(c,d['id']) if d['kind']=='task' else []   # 1.121.0: before and after pictures from its last try
   d['live']=board_live.live_view(c,r)   # 1.122.0: its work out now, to watch and steer (hubstore/board_live.py)
-  d['events']=[dict(at=e['at'],text=e['text']) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
+  d['events']=[dict(at=e['at'],text=board_verify.bv_said(c,e['text'])) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id DESC LIMIT ?',(d['id'],EVENTS_KEPT))]
   d['replies']=[dict(at=e['at'],message=e['message']) for e in c.execute('SELECT at,message FROM board_replies WHERE task=? ORDER BY id',(d['id'],))]   # 1.81.0: waiting to go
   try:
    from hubstore.acceptance import ac_status
@@ -984,7 +986,8 @@ def _clean_task(title,detail,size,priority):
  if not isinstance(detail,str) or len(detail)>DETAIL_MAX: raise ValueError(f'detail: up to {DETAIL_MAX} characters')
  if size not in SIZES: raise ValueError('size is small (a worker can do it) or big (for the supervisor)')
  if isinstance(priority,bool) or priority not in (1,2,3): raise ValueError('priority is 1 (first), 2 or 3')
- return ' '.join(title.split()),detail.strip()
+ return ' '.join(title.split()),_lines(detail).strip()
+def _lines(text): return text.replace('\r\n','\n').replace('\r','\n')   # 1.239.0: a text box gives \n, so a detail kept with \r\n looked changed as soon as Edit opened
 def _may_add(c,key,project_id,s):
  """Multi-user hubs: whether this key may add a task (add_by), and whether it then waits for a yes (people_need_yes)."""
  if not key or key=='web' or not _multi_user(c): return False
@@ -1123,7 +1126,8 @@ def board_list(device_id='web',project_id: str='',done: int=20):
  that project's board. A key sees the projects it may read. Hub 1.89.0: runs of repeating jobs (README refreshes, dependency scans, anything
  added with repeating) are not in the columns or items but under repeating: the open runs, and for each job how many runs are open, need
  you or are finished, with the last one; completed_total counts the finished items and tasks that are not part of an item (board_completed
- pages through them)."""
+ pages through them). Hub 1.239.0, the portal's own board only: queue, the waiting tasks in the order the board tries them (order), the first
+ that can go (next), how many runs of repeating jobs are ahead of it (runs_ahead) and those you gave a place yourself (placed)."""
  if isinstance(done,bool) or not isinstance(done,int) or not 0<=done<=200: raise ValueError('done is 0 to 200')
  if not isinstance(project_id,str): raise ValueError('project_id must be text')
  with connect() as c:
@@ -1150,11 +1154,17 @@ def board_list(device_id='web',project_id: str='',done: int=20):
     if not j['last'] or at>j['last']['at']: j['last']=dict(id=r['id'],title=r['title'],status=r['status'],at=at)
   fs,fa=_finished_sql('all')
   total=c.execute(f"SELECT count(*) FROM board_tasks WHERE status IN ('done','cancelled') AND {fs}{where}",(*fa,*args)).fetchone()[0]
+  queue={}
+  if device_id in (None,'','web') and not project_id:   # 1.239.0: To do in the order it is handed out; the portal's whole board only. Over /api/rpc the portal has no key (None); a computer's or an agent's call always names one
+   from hubstore.board_places import places_queue
+   try: queue=dict(queue=places_queue(c))
+   except Exception as e:   # the board shows without it, in its old order
+    if db_fault(e): raise
   # 1.155.0: display latency is recorded only when the portal acknowledges the cards it drew (board_shown), not when it asks for the board
   return dict(columns=out,counts={k:len(v) for k,v in out.items()},items=items,
    item_counts={k:sum(1 for x in items if x['status']==k) for k in STATUSES},
    repeating=dict(open=runs,jobs=sorted(jobs.values(),key=lambda j:(-j['open'],j['label'].lower())),counts={k:sum(1 for x in runs if x['status']==k) for k in OPEN}),
-   completed_total=total,now=time.time())
+   completed_total=total,now=time.time(),**queue)
 def board_completed(device_id='web',view: str='all',project_id: str='',job: str='',query: str='',offset: int=0,limit: int=30):
  """Finished board work (hub 1.89.0), newest first, a page at a time: done and cancelled. view all: items and the tasks that are not part of
  one (an item stands for its tasks); tasks: every finished task on its own, those of items too; runs: finished runs of repeating jobs (job:
@@ -1201,7 +1211,8 @@ def board_task_get(device_id='web',id: str=''):
   return _view(c,r,True)
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
  depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None,
- paused: bool | None=None,group: str | None=None,restart: bool | None=None,to_review: bool | None=None,skip_review: str | None=None):
+ paused: bool | None=None,group: str | None=None,restart: bool | None=None,to_review: bool | None=None,skip_review: str | None=None,
+ was: dict | None=None,with_tasks: bool | None=None):
  """Admin: change a board task. status: todo (back to To do, from Needs you, Done or Cancelled; its count of tries starts again; an item that
  has tasks goes on with them, hub 1.228.0), cancelled
  (withdraws work out now), done (you accept it as it is), review (hub 1.82.1: a task in Needs you that has an answer goes back to Review, and
@@ -1215,7 +1226,9 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
  are now (Docker environment, internet allow list, tools); its count of tries does not change. to_review (hub 1.134.0): true moves an Underway
  task's work to review now: its computer's client stops the agent and hands back what it has so far, which goes to review marked as stopped
  early (hubstore/board_fast.py). skip_review (hub 1.134.0): 'skip' (its finished work goes to Done once its checks pass, with no review),
- 'review' (always reviewed, whatever its item or project says) or '' (follow its item, then its project)."""
+ 'review' (always reviewed, whatever its item or project says) or '' (follow its item, then its project). was (hub 1.239.0): the title, detail,
+ size, priority, depends or status as you read them before you changed them: the save is refused, with nothing changed, when one of them is
+ another one now. with_tasks (hub 1.239.0, with priority): true gives an item's tasks that still wait in To do the item's new priority too."""
  _NO_LOOP.clear()   # 1.228.0: your change may move a circle of dependencies
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id); now=time.time(); sets={}; withdraw=''; more=[]
@@ -1225,6 +1238,8 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
   if purpose=='profile' and as_task: raise ValueError('Profile selection cannot become an editing task')
   if purpose and status=='todo' and r['status'] in ('done','cancelled'):
    raise ValueError('Create a new board request for this project')
+  if was is not None: _still(c,r,was)   # 1.239.0
+  if with_tasks and (priority is None or r['kind']!='product'): raise ValueError("with_tasks goes with an item's priority")
   if title is not None or detail is not None or size is not None or priority is not None:
    t,d=_clean_task(r['title'] if title is None else title,r['detail'] if detail is None else detail,r['size'] if size is None else size,r['priority'] if priority is None else priority)
    sets.update(title=t,detail=d,size=r['size'] if size is None else size,priority=r['priority'] if priority is None else priority)
@@ -1234,6 +1249,9 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
    mates={m['id'] for m in _group_members(c,r)}   # one agent does a group in one go, so its tasks may build on each other, as in a breakdown (_break_loops)
    if any(_leads_back(c,_row(c,x),{id},True,x not in mates) for x in depends): raise ValueError('depends: that would go round in a circle (one of them already waits for this one)')   # 1.228.0
    sets['depends']=json.dumps(sorted(set(depends)))
+  _edited(c,r,sets,now)   # 1.239.0: a line in its history
+  if sets.get('priority',r['priority'])!=r['priority']: _moves_away(c,[id])
+  if with_tasks: also=_priority_down(c,id,sets['priority'],now)
   if ask is not None:
    _set_ask(c,id,ask); sets['updated']=now
    _event(c,id,('Asks on the computer before it runs' if ask else 'Runs in the background, with no question on the computer')+': set by you',now)
@@ -1307,22 +1325,54 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
    else:
     sets.update(status=status,handoff='',finished=now,note='')
     if status=='done':   # 1.154.0: who closed it, and what the hub's check still found unresolved
-     by=board_verify.bv_caller_label(); tail=board_verify.bv_closed_by_hand(c,id,by,now)
-     _event(c,id,_cut('Marked done by '+('you' if by in ('','web','you') else by)+tail,EVENT_MAX),now)
+     by=board_verify.bv_caller_label(c); tail=board_verify.bv_closed_by_hand(c,id,by,now)
+     _event(c,id,_cut('Marked done by '+by+tail,EVENT_MAX),now)
     else: _event(c,id,'Cancelled by you',now)
     if r['kind']=='product' and status=='cancelled':
-     for k in c.execute("SELECT id,handoff,status FROM board_tasks WHERE product=? AND status IN ('todo','underway','review','needs_you')",(id,)).fetchall():
+     kids=c.execute("SELECT id,handoff,status FROM board_tasks WHERE product=? AND status IN ('todo','underway','review','needs_you')",(id,)).fetchall(); _moves_away(c,[k['id'] for k in kids])
+     for k in kids:
       if k['handoff'] and k['status'] in ('underway','review'):
        c.execute("UPDATE board_tasks SET note='withdrawing' WHERE id=?",(k['id'],))
-      c.execute("UPDATE board_tasks SET status='cancelled',finished=?,updated=? WHERE id=?",(now,now,k['id'])); _event(c,k['id'],'Cancelled with its product',now)
+      c.execute("UPDATE board_tasks SET status='cancelled',finished=?,updated=? WHERE id=?",(now,now,k['id'])); _event(c,k['id'],'Cancelled with its product',now); c.execute('DELETE FROM board_places WHERE task=?',(k['id'],))
   if sets:
    _set(c,id,now,**sets)
   out=_view(c,_row(c,id),True)
+  if with_tasks: out['also']=also
  for h in [withdraw]*(withdraw not in ('','api'))+more:
   try: prompt_handoff_cancel(h)
   except ValueError: pass
  BOARD_WAKE.set()
  return out
+# ---- hub 1.239.0: a task's words, size, priority and what it waits for, changed where you see it ----
+EDITS=dict(title='title',detail='detail',size='size',priority='priority',depends='what it waits for')
+WAS=dict(EDITS,status='its column')   # what an editor read before: status for Back to To do, whose question may stay open for a while
+PRIORITIES={1:'First',2:'Normal',3:'Later'}
+def _deps(c,r):
+ """The tasks r waits for that are still there, as _view shows them."""
+ ids=_json(r['depends'],[])
+ return sorted(x[0] for x in c.execute(f"SELECT id FROM board_tasks WHERE id IN ({','.join('?'*len(ids))})",ids)) if ids else []
+def _still(c,r,was):
+ """Refuse an edit made from an older copy: was holds the fields as the editor read them. Nothing is saved then."""
+ if not isinstance(was,dict) or set(was)-set(WAS): raise ValueError('was holds '+', '.join(WAS))
+ now=dict(r,depends=_deps(c,r),detail=_lines(r['detail'])); had=dict(was)
+ if isinstance(had.get('depends'),list): had['depends']=sorted(map(str,had['depends']))
+ if isinstance(had.get('detail'),str): had['detail']=_lines(had['detail'])
+ moved=[WAS[k] for k in WAS if k in had and had[k]!=now[k]]
+ if moved: raise ValueError('This task changed since you opened it ('+', '.join(moved)+'), so nothing was saved')
+def _edited(c,r,sets,now):
+ what=[EDITS[k] for k in ('title','detail','size') if k in sets and sets[k]!=(_lines(r[k]) if k=='detail' else r[k])]
+ if 'depends' in sets and _deps(c,r)!=json.loads(sets['depends']): what.append(EDITS['depends'])
+ if 'priority' in sets and sets['priority']!=r['priority']: what.append(f"priority ({PRIORITIES.get(r['priority'],r['priority'])} to {PRIORITIES[sets['priority']]})")
+ if what: _event(c,r['id'],'Changed by '+board_verify.bv_caller_label(c)+': '+', '.join(what)+(' (the work out now keeps what it was given)' if _out(r) else ''),now)
+def _moves_away(c,ids):   # another priority moves them in line, or they leave it: a task you put behind one of them stays where it is
+ from hubstore.board_places import places_let_go
+ places_let_go(c,ids)
+def _priority_down(c,item,priority,now):
+ """The item's priority on its tasks still in To do (work that is out or finished keeps its own). Returns how many changed."""
+ rows=c.execute("SELECT * FROM board_tasks WHERE product=? AND status='todo' AND handoff='' AND priority<>?",(item,priority)).fetchall()
+ _moves_away(c,[k['id'] for k in rows])
+ for k in rows: _edited(c,k,dict(priority=priority),now); _set(c,k['id'],now,priority=priority)
+ return len(rows)
 # ---- hub 1.112.0: settings changed while work is out ----
 PROMPT_SETTINGS={'use_tools':'Use tools','ui_review':'UI review','skill_hints':'skill hints','ui_shots':'UI screenshots'}
 RESTART_STAGED='It already staged a change from this run: wait for it to land, or cancel it'
@@ -1471,7 +1521,7 @@ def board_task_remove(id: str):
   for x in ids:
    c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_failures WHERE task=?',(x,)); c.execute('DELETE FROM board_shots WHERE task=?',(x,)); c.execute('DELETE FROM board_steers WHERE task=?',(x,)); c.execute('DELETE FROM board_live WHERE task=?',(x,)); board_fast.forget(c,x); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
    c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
-   c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,)); c.execute('DELETE FROM board_takeovers WHERE task=?',(x,))
+   c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_places WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,)); c.execute('DELETE FROM board_takeovers WHERE task=?',(x,))
  return {'removed':len(ids)}
 
 # ---- prompts ----
@@ -2003,8 +2053,16 @@ def _set(c,id,now,**f):
     else:
      _alert_held(c,row['project'],row['target'],'sync','',row['revision'],'web')
    if f['status']=='done': _event(c,id,'Deployment sent for approval' if rows else 'No new revision to deploy',now)
+ if f.get('status') in ('done','cancelled'): c.execute('DELETE FROM board_places WHERE task=?',(id,))   # 1.239.0: its place in line was for this work
+ if 'status' in f or 'handoff' in f: _leaves_line(c,id,f)
  f['updated']=now
  c.execute(f"UPDATE board_tasks SET {','.join(k+'=?' for k in f)} WHERE id=?",(*f.values(),id))
+def _leaves_line(c,id,f):
+ """Hub 1.239.0: a task that goes out, or waits for you now, leaves the line. What you put behind it keeps its place among the others."""
+ if not c.execute('SELECT 1 FROM board_places LIMIT 1').fetchone(): return
+ r=c.execute('SELECT kind,status,handoff,needs_yes FROM board_tasks WHERE id=?',(id,)).fetchone()
+ waits=lambda t: t['kind']=='task' and (t['status']=='todo' and not t['needs_yes'] or t['status']=='review' and not t['handoff'])
+ if r and waits(r) and not waits({**dict(r),**f}): _moves_away(c,[id])
 def _needs_you(c,t,why,now):
  _set(c,t['id'],now,status='needs_you',handoff='',note=_cut(why,NOTE_MAX)); _event(c,t['id'],'Needs you: '+why,now)
  notify_event('board','A board task needs you',f"{t['title']}: {why}")
@@ -2544,7 +2602,15 @@ def _plan(c,s,now):
   product=c.execute('SELECT * FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
   out.append((t['id'],'review' if review else ('fix' if t['stage']=='fix' else 'work'),e,_review_prompt(c,t) if review else _work_prompt(c,t,product,e,group)))
  for t in rows: each(t,lambda: one_task(t))
- return out,notes
+ return [(*x,_planned(c,x[0])) for x in out],notes
+def _planned(c,id):
+ """Hub 1.239.0: what the prompt and the choice of agent for a task rest on (its own words and settings, its item's words, its group's tasks), to
+ see at the hand-out whether someone changed it since the plan."""
+ t=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
+ if not t: return None
+ item=c.execute('SELECT title,detail FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
+ with_=[(m['id'],*(m[k] for k in EDITS),bool(_paused(c,m))) for m in _group_members(c,t) if m['id']!=id and m['status']=='todo'] if t['status']=='todo' else []
+ return [*(t[k] for k in EDITS),t['status'],t['kind'],t['project'],t['fix'],bool(_paused(c,t)),item and tuple(item),with_]
 SENT={'breakdown':'Sent to ','review':'Sent for review to ','item_review':'Sent its finished tasks for one review to ','fix':'Sent back to work on '}
 def _hand_out(plan,now):
  """Send each planned piece of work, then record it (each in its own short transaction: a send may take its own). 1.228.0: one that raises
@@ -2561,10 +2627,11 @@ def _hand_out(plan,now):
 def _hand_out_rows(plan,now):
  """_hand_out's step for the work in plan (one, 1.228.0)."""
  sent=0
- for id,stage,e,prompt in plan:
+ for id,stage,e,prompt,had in plan:
   with connect() as c:
    c.execute('BEGIN IMMEDIATE'); t=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
    if t and (t['handoff'] or t['status'] not in (('underway',) if stage=='item_review' else ('todo','review'))): t=None   # changed meanwhile
+   elif t and _planned(c,id)!=had: t=None; BOARD_WAKE.set()   # 1.239.0: its words changed since the plan: the next look sends it as it is now
    elif t and (no:=route_rules.begin_dispatch(c,t,now,stage,not isinstance(e,str))): _set(c,id,now,note=_cut(no,NOTE_MAX)); t=None   # 1.149.0: a cap this pass reached
    elif t and isinstance(e,str):
     w=e[4:]; ctl=_settings(c)[w]; where=f" ({ctl['model']} at {urlsplit(ctl['base_url']).hostname or 'its address'})"
@@ -2586,17 +2653,25 @@ def _hand_out_rows(plan,now):
     elif tries>=MAX_TRIES: _set(c,id,now,tries=tries); _needs_you(c,_row(c,id),why,now)
     else: _set(c,id,now,tries=tries,avoid=_avoid(t,e['id']+'@'+e['target'] if e.get('placed') and not e['id'].startswith('any:') else e['id']),note=_cut(why,NOTE_MAX)); _event(c,id,why,now)
    continue
-  try: _sent_out(id,stage,e,t,hid,warning,now)
+  try:
+   if not _sent_out(id,stage,e,t,hid,warning,now,had):
+    BOARD_WAKE.set()
+    try: prompt_handoff_cancel(hid)
+    except ValueError: pass
+    continue
   except Exception:   # 1.228.0: it went out and could not be written down: take it back, or the next try would send the same work a second time
    try: prompt_handoff_cancel(hid)
    except Exception as err: print(f'Agent board: hand-off {hid} went out unrecorded and could not be withdrawn: {fault_line(err)}',flush=True)
    raise
   sent+=1
  return sent
-def _sent_out(id,stage,e,t,hid,warning,now):
- """Write down that task t went to roster entry e as hand-off hid."""
+def _sent_out(id,stage,e,t,hid,warning,now,had):
+ """Write down that task t went to roster entry e as hand-off hid. False (1.239.0): it was changed or taken off the board while it was being sent,
+ so nothing is written and this run is withdrawn."""
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); route_rules.end_dispatch(c,id); label=e.get('label') or (_target_label(c,e['target'])+(' · '+e['agent'] if e['agent'] else ''))
+  c.execute('BEGIN IMMEDIATE'); route_rules.end_dispatch(c,id)
+  if _planned(c,id)!=had: return False
+  label=e.get('label') or (_target_label(c,e['target'])+(' · '+e['agent'] if e['agent'] else ''))
   f=dict(handoff=hid,sent=now,note=_cut(warning,NOTE_MAX))
   if stage=='review': f.update(status='review',stage='review',reviewer=e['id'])
   elif stage=='item_review': f.update(stage='review',reviewer=e['id'])
@@ -2608,6 +2683,7 @@ def _sent_out(id,stage,e,t,hid,warning,now):
   work_log.wl_attempt(c,id,hid,stage,e['id'],label,now)   # 1.155.0: every attempt, for the Work Log
   if e.get('passed'): _event(c,id,_cut(e['passed'],600),now)
   _took_over(c,id,e['id']+'@'+e['target'] if e.get('placed') and not e['id'].startswith('any:') else e['id'],label,now)   # 1.117.0
+ return True
 def _api_leader(id):
  """Ask an api or local leader for one piece of work (outside any transaction: the model can be slow): break an item into tasks, review all
  of an item's finished tasks (1.79.0), or review one task. When it fails the work goes back with that leader last in line, so the next look

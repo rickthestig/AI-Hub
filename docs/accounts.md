@@ -28,6 +28,7 @@ change wins; a choice changed here and not sent yet wins over an older one from 
   overwriting it. To make this browser's look the account's, press **Use this browser's look everywhere**.
 - **Stop syncing** leaves every browser with what it shows now. What was synced stays on the hub until you **Clear and stop syncing**.
 - Browsers run by a script (`navigator.webdriver`, such as the hub's own layout check) never sync.
+- The Board's named views (hub 1.239.0, docs/agent-board.md) are one of the choices, read and written by the Board itself.
 - An account keeps up to 100 choices and 32,768 characters of them; a choice's name is lower-case letters, digits, dots, dashes and
   underscores, its value plain text up to 2,000 characters.
 

@@ -35,7 +35,7 @@ import socket
 import threading
 import time
 from pathlib import Path
-from .task_claims import _lock_path, _holder, _take, _release, still_waiting, trusted, _state_path, _load_state  # noqa: F401  (moved to task_claims.py in client aihub-1.57.0; still found here)
+from .task_claims import _lock_path, _holder, _take, _release, still_waiting, trusted, _state_path, _load_state, claim_note, claim_child, claim_over, cut_off, _note_path, _start_of, _runs  # noqa: F401  (moved to task_claims.py in client aihub-1.57.0; still found here)
 from .task_replies import reply_path, _stamp, save_reply, _arrived  # noqa: F401  (moved to task_replies.py in client aihub-1.57.0; still found here)
 from .task_save import _secret_env, _scrub, _hub_save, save_left  # noqa: F401  (moved to task_save.py in client aihub-1.57.0; still found here)
 from .task_lease import _LeaseLost, _check_lease, _heartbeat  # (moved to task_lease.py in client aihub-1.57.0; still found here)
@@ -164,6 +164,10 @@ def poll(hub, seen):
     to {at, count, proc, auto} while the receiver runs, and how often each task still waiting was asked is kept in tasks-state.json across
     restarts. A question nobody answered is asked again after tasks.remind_minutes (15), up to tasks.reminders (2) more times; a No is final. A
     task another helper on this computer is asking about or running (another AI Hub client's) is left to it."""
+    for v in seen.values():
+        if v.get('proc') is not None:
+            v['proc'].poll()   # aihub-1.92.0: one that ended is reaped, so it does not look alive below
+    cut_off(hub)
     state = _load_state(hub)
     first = 'since' not in state  # a fresh install starts from now: answers from before it are listed by `aihub.py task list`, not announced
     try:
@@ -375,6 +379,15 @@ def _ask(hub, t, task_id):
         return hub.receiver_message(question(t), question=True)
 
 
+def _answered(hub, task_id, text, state=''):
+    """Write an answer down, send it, and only then forget that this computer took the task (aihub-1.92.0): with neither done (a full disk
+    and no hub) the receiver answers it as cut off later."""
+    got = outbox.send(hub, outbox.keep(hub, 'answer', task_id, text, state))
+    if got != 'waiting' or outbox.get(hub, 'answer', task_id):
+        claim_over(hub, task_id)
+    return got
+
+
 def _run(hub, task_id, ask, ms):
     hub.receiver_gui_env()
     t = hub.api('prompt_handoff_get', handoff_id=task_id)
@@ -400,6 +413,7 @@ def _run(hub, task_id, ask, ms):
             return False
         if not answer:
             return False  # dismissed, or no way to ask on this desktop: asked again later
+    claim_note(hub, t)   # aihub-1.92.0: first, so a power cut at any moment leaves word of it
     try:
         if t.get('from_device') == 'web':
             optional = {'lease': True}
@@ -411,18 +425,23 @@ def _run(hub, task_id, ask, ms):
             t = hub.api('prompt_handoff_claim', handoff_id=task_id)
     except RuntimeError as e:
         hub.log(f'Prompt handoff {task_id} could not be claimed: {e}')
+        if outbox.refused(hub, e):
+            claim_over(hub, task_id)   # otherwise the hub may have it as taken: the receiver asks (cut_off)
         return False
+    if t.get('lease_seconds'):
+        claim_over(hub, task_id)   # the hub's own lease ends it
     try:
         with _heartbeat(hub, t) as task, task_live.watch(hub, task):
             answer = execute(hub, task, opts, ms)
     except _LeaseLost as e:   # aihub-1.60.0: task_live.TakenOver too (a person took it over from the portal)
         hub.log(f'Prompt handoff {task_id}: {e}, no reply sent')
+        claim_over(hub, task_id)
         return False
     except Exception as e:
         hub.log(f'Prompt handoff {task_id} failed: {e}')
         receiver_tidy.ended(hub, safe_id(task_id), 'failed')
         with contextlib.suppress(Exception):
-            outbox.send(hub, outbox.keep(hub, 'answer', task_id, f'Could not do it on {socket.gethostname()}: {e}', 'failed'))
+            _answered(hub, task_id, f'Could not do it on {socket.gethostname()}: {e}', 'failed')
         if ask:  # a task run in the background tells only its sender (the board), never this screen
             hub.receiver_notice('The task from ' + (t.get('from_label') or 'another computer') + ' did not finish:\n\n' + str(e)[:400])
         return False
@@ -433,7 +452,7 @@ def _run(hub, task_id, ask, ms):
     receiver_tidy.ended(hub, safe_id(task_id), 'answered')
     # aihub-1.90.0: written down first, so an outage no longer loses it: the receiver sends it once the hub is back. The hub has the last word
     # on a leased claim (aihub-1.53.1): an answer it refuses stays in this task's folder (answer.txt, and the run's output in run.log).
-    if outbox.send(hub, outbox.keep(hub, 'answer', task_id, answer)) != 'sent':
+    if _answered(hub, task_id, answer) != 'sent':
         return False
     hub.log(f'Prompt handoff {task_id} answered')
     return True

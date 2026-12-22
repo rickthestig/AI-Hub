@@ -145,6 +145,7 @@ def work_log_task(device_id='web',id: str=''):
  deployment and recovery, with its outcome apart from its deployment. Each event says its kind; results name their exact revision. Only for
  a key that may read the task's project."""
  from hubstore import board
+ from hubstore.board_verify import bv_said
  view=board.board_task_get(device_id,id)   # the board's own access check (a key sees the projects it may read)
  now=time.time()
  with connect() as c:
@@ -154,7 +155,7 @@ def work_log_task(device_id='web',id: str=''):
   revs=sorted({r['revision'] for a in attempts for r in a['revisions']})
   deploys=_deploy_of(c,t['project'],revs)
   outcome=wl_outcome(c,t,deploys)
-  events=[dict(at=e['at'],kind=wl_kind(e['text']),text=redact(e['text'])) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id',(id,))]
+  events=[dict(at=e['at'],kind=wl_kind(e['text']),text=redact(bv_said(c,e['text']))) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id',(id,))]
   for a in attempts:
    who=' · '.join(x for x in (a['agent'],a['model'],a['host'] and 'on '+a['host']) if x)
    if a['taken']: events.append(dict(at=a['taken'],kind='pickup',text=f"Taken: {who}",handoff=a['handoff']))

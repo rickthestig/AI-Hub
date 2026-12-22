@@ -416,6 +416,57 @@ it is drawn again. The hub keeps the time of each step
 gives the count, median and 95th percentile of each, against a goal of 5 seconds from answer to shown. See [the release
 notes](releases/1.141.0.md).
 
+### Change a task where you see it (hub 1.239.0)
+
+- **Edit** in a task's pop-up changes its title, detail, size (Small or Big), priority and what it waits for. Only what you changed is saved, and
+  each change is a line in the task's history. What you typed and did not save is there again when you press Edit later, until you reload the page.
+- If someone else, or the leader, changed the same task after you opened it, the save is refused and nothing changes: the form shows both texts,
+  you pick, and Save goes again. (`board_task_set` takes `was`, the fields as you read them, and refuses when one is another one now.)
+- A change saved in the moment the board hands the task out is not lost: that run is held back or withdrawn, and the next look sends the new words.
+- While its work is out, that run keeps what it was given and the change reaches the next one; a review that goes out later reads the new words.
+  **Save and restart** saves, then asks the same question as Restart with current settings.
+- An item's priority can go to its tasks still in To do too: tick **Also its N waiting tasks** (`with_tasks`). Work that is out keeps its own.
+- **⠿** on a card opens a small menu with the priority and the card's moves; a priority set there has **Undo**.
+
+### Your own order, and moving cards (hub 1.239.0)
+
+To do shows waiting tasks in the order the hub tries them (docs/fair-queue.md), and the first that can go has **Next**. A task ahead of it that
+cannot go yet (paused, waiting for another task or for your OK) keeps its place and is passed over. Items and task groups fold as before, in that
+order too.
+
+- **Drag ⠿** with a mouse, a finger or a pen, and a line shows where the card lands. Or put the keyboard on ⠿: up and down move the card one place,
+  left and right go to the column beside it, Enter opens the menu with First of all, Up one, Down one and Last of all. Escape puts a held card back.
+- The card then stands **right behind the one you put it behind** and says **Placed by you**. That place goes before aging, priority and turns. It
+  holds for that task only: the others keep the hub's order, and new work comes in as always. Once the task ahead has gone out, yours is behind the
+  one before that. Moving, changing or finishing one task never shifts the others among themselves. **Last of all** stays last: new work goes before
+  it. The place ends when the work is finished or cancelled, with **Back to the hub's own order** in the menu, or for all of them with
+  **Reset** over the column. Every move has **Undo**, and is a line in the task's history. Undo is refused when someone moved the same task again since.
+- With more than one owner, a place and the history name the co-owner who gave it. A co-owner reads "the hub account" for what its own sign-in did.
+- A task moves inside its item, and an item moves whole by the ⠿ on its heading, with the tasks a filter hides. An item whose tasks all wait for
+  your yes says so instead. The tasks of one task group go out with the first one, so they stand together where that one stands, whatever the
+  priority of the others. One that was sent back on its own stands on its own.
+- Over another column the card says what letting go does, or why it cannot go there. The moves are those the board always had, with their questions:
+  Underway to Review (Move to review), Underway to To do (stop it and send it again), Needs you to To do or, with an answer, to Review.
+- With no place given, the board hands out exactly what it did before. Admin API: `board_task_place(ids, before | after | first | last)`,
+  `board_task_place(ids, reset=true)` (no ids: every one), `board_task_place(undo=...)` with the `undo` of an earlier answer. The portal's
+  `board_list` carries `queue` (order, next, runs_ahead, goes_with for the tasks that go out with another one, placed).
+
+### Many at once, and finding work (hub 1.239.0)
+
+- **Select** also has Set priority, Back to To do, Review again and Cancel. The question says how many change, which are left out and why, how many
+  running tasks stop or how many new runs or reviews start. Those that fail stay ticked. Back to To do leaves a task alone that has left Needs you
+  while the question was open. **Select all** beside a column's name takes the whole column
+  (what the filter shows of it), and Shift takes every card between two ticks. Approving, deploying, Remove and Mark done stay one at a time.
+- **Find on the board**, over the columns, narrows the tasks that are loaded: words in the title, the first 600 characters of the detail (the bar says so when one is longer;
+  the hub's search looks at all of it), note, group, item and project, **Needs me**,
+  **Stuck** (nobody took it, its agent went quiet or stopped, or its last try failed), and under **More filters** the project, agent, computer and
+  priority. Each column says "4 of 31", and **Clear** shows everything. A card the filter hides is no longer ticked. Finished work is on the
+  Completed tab, which has its own search.
+- The filter is part of the page's address, so a reload keeps it and **Copy link** shares it (it opens the hub to nobody). **Save view** names it: up
+  to 12 views, kept with your account when its choices are synced, else in this browser. Jump to lists them.
+- The hub's search (Projects, Everything) and Jump to find board tasks and items by title and detail, finished ones too, within what the board
+  shows the one who asks.
+
 ### Completed work (hub 1.89.0)
 
 The columns are **To do**, **Underway**, **Review** and **Needs you**; each scrolls on its own when it gets long. Finished work leaves them:

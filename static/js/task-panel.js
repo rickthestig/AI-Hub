@@ -15,8 +15,8 @@ const TP_NAV=['Previous','Next'];
 // The one main button: the first of these the task offers (Restart only when board.js marked it, which it does when settings changed).
 const TP_MAIN=['Approve','Approve tools','Restart with current settings','Review again','Move to review','Resume'];
 // The common ones, in the order they are worth the room; what is left goes under More.
-const TP_COMMON=['Approve tools','Decline tools','Edit tools','Review again','Move to review','Mark done','Pause','Resume','Back to To do','Remove','Check again','Add as one task'];
-const TP_OWN=['Save the list','Back'];   // the tools list has its own two buttons (boardToolsEdit): left as they are
+const TP_COMMON=['Approve tools','Decline tools','Edit tools','Review again','Move to review','Edit','Mark done','Pause','Resume','Back to To do','Remove','Check again','Add as one task'];
+const TP_OWN=['Save the list','Save changes','Back'];   // the tools list and the edit form (board-edit.js) have their own buttons: left as they are
 const tpDrafts=new Map();   // task id -> a reply not sent yet; this visit only
 const tpBoxes=new Map();   // task id -> what was typed or picked in its other boxes and not saved (hub 1.231.0)
 let tpPressed='';   // the part of the panel whose button was pressed last

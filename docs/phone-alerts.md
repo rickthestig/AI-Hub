@@ -39,7 +39,9 @@ The same alert twice (the same kind and title) replaces the first on the phone i
 
 - **Nothing arrives on iPhone:** the hub must be opened from the Home Screen icon, not from Safari, when you press Get alerts on this device. iOS 16.4 or later is needed.
 - **Nothing arrives on Android:** check that notifications are allowed for the installed app (Android Settings, Apps) and that battery saving is not stopping it.
-- **A place shows "last try failed":** the hub tried and the push service refused. After five failures in a row the place pauses itself; **Turn on** clears it. A phone that unsubscribed (the app removed, site data cleared) is removed by itself; add it again from the phone.
+- **A place shows "last try failed" or that alerts wait for it (1.238.0):** the hub could not reach it (no internet, a busy or broken service). Its alerts are kept and go again by themselves, after waits that grow from 15 seconds to half an hour, also after the hub restarts. At most 50 wait for a place, none longer than 3 days. When the place answers again, up to three go one by one and more than that as one summary, so nothing floods your phone. A chat service that does not take the summary gets them one by one instead, a few at a time; an alert it refuses even then is gone, and the page says how many were. **Try again** sends them now.
+- **A place is paused by the hub:** it could not be reached for 3 days, or its address was refused five times in a row over about 20 minutes (HTTP 401, 403, 404 or 410: the webhook was most likely deleted), or it did not take five alerts in a row. The hub says so among its alerts (Status, with **Try again**, and your other places hear of it). While a place is paused it gets no new alerts. **Test** tries it without turning it on: the reason and **Try again** stay until you do.
+- **A phone is gone from the list:** a phone that unsubscribed (the app removed, site data cleared) is removed by itself; add it again from the phone.
 - The hub must be reached over https at the address you installed it from.
 
 ## On a computer (1.111.0)

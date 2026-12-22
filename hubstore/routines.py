@@ -10,8 +10,9 @@ Every run is an ordinary prompt handoff from the web portal, so nothing new runs
 agent.json lets that agent run tasks unattended, and an app sees it when it checks its handoffs. The answer shows on the routine (its last run
 and its runs) and in the quick tasks list. Only the owner makes routines (portal: Connect devices, Routines). A new hub has none, so nothing
 runs until the owner adds one. A scheduled run is skipped while the routine's previous run still waits or runs, so an offline computer does
-not pile up copies, and a time missed while the hub was down runs once when it is back. Own tables, so a release without this module only
-stops sending them.
+not pile up copies, and a time missed while the hub was down runs once when it is back. Skips in a row are one row with a count (hub 1.238.0);
+from the second one it is a hub alert, and an event rule on a failed routine counts it (hubstore/event_rules.py). Own tables, so a release
+without this module only stops sending them.
 """
 import datetime, re, secrets, time
 from hubstore.db import connect
@@ -29,6 +30,8 @@ DAY_SETS={'daily':tuple(range(7)),'weekdays':tuple(range(5)),'weekends':(5,6)}
 DAY_NAMES=('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
 TZ_RE=re.compile(r'[A-Za-z0-9_+\-/]{1,64}')
 SKIPPED='Skipped: the previous run had not finished'
+SKIPPED_MANY='Skipped %d times in a row: the previous run had not finished'; SKIPPED_LIKE='Skipped % times in a row: the previous run had not finished'   # 1.238.0
+SKIPPED_RE=re.compile(r'Skipped(?: (\d+) times in a row)?: the previous run had not finished')
 # 1.150.0: automation recipes (hubstore/recipes.py) hook in here, so recipes run on the routines' own schedule and background look.
 SAVERS=[]; VIEWS=[]; DELETES=[]; SENDERS=[]; TICKS=[]; PROMPTLESS=[]
 UNDO_TABLES=[('routine_runs','routine')]   # 1.214.0: the tables whose rows go with a routine (table, the column naming it), kept for Undo; recipes add theirs
@@ -117,6 +120,8 @@ def _when(p,zone_name):
 # ---- views -------------------------------------------------------------------------------------------------------------------------------
 def _run_view(c,r):
  d=dict(id=r['id'],at=r['at'],how=r['how'],outcome=r['outcome'],detail=r['detail'],handoff=r['handoff'],status=r['outcome'],reply='',claimed_label='',finished=None)
+ m=SKIPPED_RE.fullmatch(r['detail']) if r['outcome']=='skipped' else None
+ if m: d['skips']=int(m.group(1) or 1)   # 1.238.0: this row stands for so many
  if r['handoff']:
   h=c.execute('SELECT status,reply,claimed_by,finished,created FROM prompt_handoffs WHERE id=?',(r['handoff'],)).fetchone()
   if not h: d['status']='gone'   # quick tasks are kept 30 days
@@ -252,8 +257,43 @@ def _send(r,how,now):
   c.execute('BEGIN IMMEDIATE')
   if not c.execute('SELECT 1 FROM routines WHERE id=?',(r['id'],)).fetchone(): return dict(routine=r['id'],outcome=outcome,handoff=handoff,detail=detail)   # deleted meanwhile
   n=c.execute('INSERT INTO routine_runs(routine,at,how,outcome,handoff,detail) VALUES(?,?,?,?,?,?)',(r['id'],now,how,outcome,handoff,detail)).lastrowid
-  c.execute('DELETE FROM routine_runs WHERE routine=? AND id<=(SELECT id FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1 OFFSET ?)',(r['id'],r['id'],RUNS_KEEP))
+  _trim(c,r['id'])
   return dict(_run_view(c,c.execute('SELECT * FROM routine_runs WHERE id=?',(n,)).fetchone()),routine=r['id'])
+def _trim(c,routine_id):
+ """Keep the newest RUNS_KEEP runs, and always the newest one sent (hub 1.238.0): _busy goes by it, and with it gone an offline computer got
+ another copy each time."""
+ c.execute("DELETE FROM routine_runs WHERE routine=? AND id<=(SELECT id FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1 OFFSET ?) "
+           "AND id<>(SELECT COALESCE(max(id),0) FROM routine_runs WHERE routine=? AND outcome='sent')",(routine_id,routine_id,RUNS_KEEP,routine_id))
+def _skipped(r,now):
+ """Record a scheduled run skipped because the last one is not over: one row for all in a row (hub 1.238.0). Returns how many there are now."""
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); last=c.execute('SELECT id,outcome,detail FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1',(r['id'],)).fetchone()
+  if not c.execute('SELECT 1 FROM routines WHERE id=?',(r['id'],)).fetchone(): return 0   # deleted meanwhile
+  m=SKIPPED_RE.fullmatch(last['detail']) if last and last['outcome']=='skipped' else None
+  if m:
+   n=int(m.group(1) or 1)+1; c.execute('UPDATE routine_runs SET at=?,detail=? WHERE id=?',(now,SKIPPED_MANY%n,last['id'])); return n
+  c.execute('INSERT INTO routine_runs(routine,at,how,outcome,detail) VALUES(?,?,?,?,?)',(r['id'],now,'schedule','skipped',SKIPPED)); _trim(c,r['id'])
+ return 1
+def _stuck_words(c,r):
+ """Why a routine is skipped again and again: where its last run is, in words."""
+ h=c.execute("SELECT h.status,h.created,h.claimed_by FROM routine_runs x JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.routine=? AND x.outcome='sent' ORDER BY x.id DESC LIMIT 1",(r['id'],)).fetchone()
+ where=_target_text(c,r['target']) if r['target'] else 'any computer'; by=_label(c,h['claimed_by']) if h and h['claimed_by'] else ''
+ since=time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(h['created'])) if h else ''
+ return (f'its run of {since} is still marked as running on {by or where}' if h and h['status']=='claimed' else f'its run of {since} still waits for {where}')+', so the next ones are skipped until it ends (Connect devices, Routines)'
+def _skipped_twice(r):
+ """Hub 1.238.0: skipped twice in a row, a routine stands still until its last run is over: once for all skips in a row, in the audit trail (and
+ while it lasts among the hub's alerts, routine_alerts). It used to stop without a word when a computer lost power during a run."""
+ with connect() as c: why='Skipped twice in a row: '+_stuck_words(c,r)
+ from hubstore.audit_trail import audit_trail_problem
+ audit_trail_problem('routine_failed','failed','routine',why,key='web',target=r['name'],agent=r['agent'] or '',key_label='Routine',via='routine',detail=dict(routine=r['id'],how='schedule',sent_to=r['target'] or ''))
+ROUTINE_STUCK='routine-skipped:'
+def routine_alerts(c):
+ """For the hub's alerts (hubstore/alerts.py): the scheduled routines that are on, were skipped at least twice in a row and
+ still wait for their last run: (id, level, text)."""
+ out=[]
+ for r in c.execute("SELECT * FROM routines t WHERE enabled=1 AND schedule!='' AND EXISTS(SELECT 1 FROM routine_runs x WHERE x.routine=t.id AND x.outcome='skipped' AND x.detail LIKE ? AND x.id=(SELECT max(y.id) FROM routine_runs y WHERE y.routine=t.id)) ORDER BY lower(name)",(SKIPPED_LIKE,)).fetchall():
+  if _busy(c,r['id'],time.time()): out.append((ROUTINE_STUCK+r['id'],'warn',f"The routine \"{_cut(r['name'],80)}\" was skipped twice or more in a row: {_stuck_words(c,r)}"))
+ return out
 def _busy(c,routine_id,now):
  """Whether the routine's last sent run is still waiting or running (not expired, and not sent to a key that has since been removed)."""
  h=c.execute("SELECT h.status,h.created,h.to_device FROM routine_runs r JOIN prompt_handoffs h ON h.id=r.handoff WHERE r.routine=? AND r.outcome='sent' ORDER BY r.id DESC LIMIT 1",(routine_id,)).fetchone()
@@ -278,9 +318,7 @@ def routines_tick(now=None):
  out=[]
  for r,busy in due:
   if not busy: out.append(_send(r,'schedule',now)); continue
-  with connect() as c:
-   c.execute('INSERT INTO routine_runs(routine,at,how,outcome,detail) VALUES(?,?,?,?,?)',(r['id'],now,'schedule','skipped',SKIPPED))
-   c.execute('DELETE FROM routine_runs WHERE routine=? AND id<=(SELECT id FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1 OFFSET ?)',(r['id'],r['id'],RUNS_KEEP))
+  if _skipped(r,now)==2: _skipped_twice(r)
   out.append(dict(routine=r['id'],outcome='skipped'))
  return extra+out
 def routine_names(handoff_ids):

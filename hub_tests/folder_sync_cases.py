@@ -47,7 +47,9 @@ class FolderSyncTests(unittest.TestCase):
     if how=='.gitignore': subprocess.run(['git','init','-q'],cwd=self.a,check=True); self.write(self.a,how,'local.db\n')
     self.share({'app.py':'1\n'})
     if how=='.aihubignore': self.write(self.a,how,'local.db\n')
-    self.write(self.a,'local.db','UNSAVED ROWS'); self.write(self.b,'local.db','rows of b'); self.ok(client.push,self.b,'b')
+    self.write(self.a,'local.db','UNSAVED ROWS'); self.write(self.b,'local.db','rows of b')
+    if how=='.gitignore': self.write(self.b,'.aihubignore','!local.db\n')   # b has no git and follows .gitignore too (aihub-1.91.0): it shares this one on purpose
+    self.ok(client.push,self.b,'b')
     self.write(self.a,'app.py','1\n2\n'); out,err=self.turn_ends(self.a)
     self.assertIsNone(err); self.assertEqual((self.a/'local.db').read_text(),'UNSAVED ROWS'); self.assertIn('local.db',out); self.assertIn('sync --theirs',out)
     self.assertEqual(self.files(self.b)['local.db'],'rows of b'); self.assertIn('local.db',self.hub()['manifest'])   # and the hub keeps the other computer's

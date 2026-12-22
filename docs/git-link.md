@@ -43,6 +43,8 @@ With this setting, the hub sends its changes to Git only after you say yes:
    whose approvals are decided by maintainers, a maintainer can decide it too, unless it holds their own saves.
 4. **Approve** sends every revision up to N within seconds, as commits under each saver's name as usual. **Decline** keeps them in the hub;
    the next revision that passes asks again. A revision saved after the offer replaces it, and nothing is sent until that one is asked about.
+   A yes covers that revision and nothing after it: work saved while the hub is sending stays in the hub until you are asked about it
+   (since hub 1.237.0 also when the hub is far ahead and sends everything as one commit).
 
 **Once for each version** (the default since hub 1.81.0) asks only when the newest revision names a version that Git does not have yet, so
 one offer covers a whole version: *Send version 1.4.0 to owner/name@branch (revisions 52 to 58)?* Revisions that keep the version Git
@@ -126,6 +128,12 @@ Whatever the rules say, these stay on their own side: paths the hub refuses to s
 `node_modules`), the AI Hub client's own files (`.aihub`, `web-token`, `KEY.txt`, `client-config.json`, `config.json`, `backups`), archives
 (`.zip`), keys and certificates (`.key`, `.pem`, `.p12`, `.pfx`) and databases (`.db`, `.sqlite`). Add your own patterns under *Files that
 never cross* (`build/`, `*.log`). Files larger than the hub's file size limit stay in Git only; the panel lists them.
+
+**Names that differ only in capital letters (hub 1.237.0).** Git can hold `README.md` and `readme.md` side by side; Windows and macOS keep
+only one of them, so the hub cannot take both. A file from Git whose name differs from another only that way stays in Git: the hub's file goes
+on as before and its new twin is left out, and of two new ones neither comes in. The link's panel names them, everything else keeps crossing
+both ways, and the hub never writes over what it left there without asking. Rename or remove one of them in Git and the other comes in at the
+next look. The same goes for a file with the name of a folder (`Tool` and `tool/run.py`).
 
 ## Agents
 

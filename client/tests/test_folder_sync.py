@@ -189,7 +189,7 @@ class Git(unittest.TestCase):
         names = {'data/x', 'a.log', 'kept.log', 'app.py'}
         self.assertEqual(sync_rules.left_here(aihub.HERE, self.root, names), {'data/x', 'a.log'})   # kept.log: tracked although ignored
         (self.root / '.git').rename(self.root.parent / 'git')
-        self.assertEqual(sync_rules.left_here(aihub.HERE, self.root, names), set())   # without git no .gitignore is followed
+        self.assertEqual(sync_rules.left_here(aihub.HERE, self.root, names), {'kept.log'})   # without git, .gitignore counts for what is here (test_gitignore.py)
 
 
 class Locks(unittest.TestCase):

@@ -13,6 +13,7 @@ from hubstore.lookups import _key_person
 from hubstore.notify import (NT_DEVICE_KINDS, NT_KIND_NAMES, NT_PERSON_EVENTS, _nt_add, _nt_conf, _nt_events, _nt_forget, _nt_hook_url, _nt_name, _nt_presets,
                              _nt_push_endpoint, _nt_quiet, _nt_vapid, _nt_view, _nt_with_seen)
 from hubstore.identity import hub_name
+from hubstore.notify_retry import nr_again, nr_forget
 from hubstore.notify_send import _nt_message, _nt_room, notify_deliver
 from hubstore.policy import Forbidden
 from hubstore.teamwork import hub_mode
@@ -71,8 +72,8 @@ def notify_mine_set(key,id,name=None,events=None,enabled=None,quiet=None):
   if quiet is not None:
    if quiet and r['kind'] not in NT_DEVICE_KINDS: raise ValueError('Quiet hours are for a phone or computer; a chat channel has its own')
    c.execute('UPDATE notify_person_targets SET quiet=? WHERE id=?',(quiet,id))
-  if enabled is True: c.execute("UPDATE notify_person_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,))
-  if enabled is False: c.execute('UPDATE notify_person_targets SET enabled=0 WHERE id=?',(id,))
+  if enabled is True: c.execute("UPDATE notify_person_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,)); nr_again(c,id)   # 1.238.0
+  if enabled is False: c.execute('UPDATE notify_person_targets SET enabled=0,failures=0 WHERE id=?',(id,)); nr_forget(c,id)
   r=_np_mine(c,user,id)
  _nt_forget()
  return _nt_view(r)
@@ -80,7 +81,7 @@ def notify_mine_remove(key,id):
  """Remove one of your alert destinations."""
  with connect() as c:
   user=_np_user(c,key); _np_mine(c,user,id)
-  c.execute('DELETE FROM notify_person_targets WHERE id=? AND user=?',(id,user))
+  c.execute('DELETE FROM notify_person_targets WHERE id=? AND user=?',(id,user)); nr_forget(c,id)
  _nt_forget()
  from hubstore.notify_desktop import nd_forget
  nd_forget(id)   # 1.111.0: a desktop app's kept alerts

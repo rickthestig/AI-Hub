@@ -31,6 +31,18 @@ statuses, review rules and Card detail choice are unchanged. Test: portal_tests/
 
 Untried: a real phone and a wide desktop on the live hub; a screen reader on the new status words.
 
+## The board by hand, hub 1.239.0
+
+static/js/board-edit.js, board-arrange.js and board-filter.js, with Select in board-views.js and the drawing in board.js (boardDraw);
+hubstore/board_places.py. Tests: hub_tests/board_arrange_cases.py, portal_tests/board_edit_test.js, board_arrange_test.js, board_bulk_test.js,
+board_filter_test.js, and board_drag_pass in portal_tests/layout_check.py. What it does is in [the agent board](agent-board.md).
+
+- **One small button beside each open card** (⠿, a finger wide on a touch screen): drag it, press it for the menu, or use the arrow keys on it. It
+  sits beside the card's button, never inside it. Finished cards and runs of repeating jobs have none.
+- **What a card says about its place**: Next, Placed by you, and a priority that is not Normal, as words after the status.
+- **The board is not redrawn while a card or its ⠿ is held**, and what floats (the card's name, the landing line) never takes a press.
+- **Moves go to the hub one at a time, in the order you made them.** An answer to an older look at the board does not put the old order back.
+
 ## Getting around, and staying where you are, hub 1.231.0
 
 static/js/route.js, reauth.js, base.js and helpers.js. Tests: portal_tests/route_test.js, signed_out_test.js, portal_nav_test.js.

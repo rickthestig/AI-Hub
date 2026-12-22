@@ -17,7 +17,10 @@ with connect() as c:
  c.executescript('''CREATE TABLE IF NOT EXISTS skill_usage(name TEXT NOT NULL,caller TEXT NOT NULL,kind TEXT NOT NULL,uses INTEGER NOT NULL,first REAL NOT NULL,last REAL NOT NULL,version INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(name,caller,kind));
  CREATE TABLE IF NOT EXISTS skill_installs(caller TEXT NOT NULL,name TEXT NOT NULL,version INTEGER NOT NULL,at REAL NOT NULL,PRIMARY KEY(caller,name));
  CREATE TABLE IF NOT EXISTS skill_use_log(at REAL NOT NULL,caller TEXT NOT NULL,name TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS skill_use_log_at ON skill_use_log(at);''')
+ CREATE INDEX IF NOT EXISTS skill_use_log_at ON skill_use_log(at);
+ CREATE TABLE IF NOT EXISTS skill_retired(name TEXT PRIMARY KEY,latest INTEGER NOT NULL,at REAL NOT NULL);''')
+# skill_retired (1.237.0): a deleted skill's last version. A skill published again under the same name goes on from it, so a computer that still
+# holds the old one never takes the new one for the version it has.
 # skill_use_log (1.34.0): one row per use (not sync deliveries), kept USE_LOG_DAYS, for Usage by day on the Status page (hubstore/usage_days.py).
 USE_LOG_DAYS=120
 def _use(c,name,caller,kind,version=0):
@@ -105,10 +108,10 @@ def _skill_blob(c,name,version):
 def _skill_store(c,name,files,changelog,description,author):
  """Store a new version inside the caller's transaction (skill_publish, and a waiting version approved in hubstore/reviews.py)."""
  blob=json.dumps(files,sort_keys=True)
- cur=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone(); version=1
+ cur=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone(); gone=c.execute('SELECT latest FROM skill_retired WHERE name=?',(name,)).fetchone(); version=gone[0]+1 if gone else 1
  if cur:
   if _skill_blob(c,name,cur[0])==blob: return {'name':name,'version':cur[0],'unchanged':True}
-  version=cur[0]+1
+  version=max(cur[0]+1,version)
  now=time.time()
  c.execute('INSERT INTO skill_versions VALUES(?,?,?,?,?,?,?)',(name,version,now,author,changelog,description,blob))
  c.execute('INSERT INTO skills VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET description=excluded.description,latest=excluded.latest,updated=excluded.updated',(name,description,version,now))
@@ -198,7 +201,10 @@ def skill_delete(name: str):
  """Admin: remove a skill and all its versions."""
  _skill_name(name)
  with connect() as c:
-  if c.execute('DELETE FROM skills WHERE name=?',(name,)).rowcount!=1: raise ValueError('Skill not found')
+  cur=c.execute('SELECT latest FROM skills WHERE name=?',(name,)).fetchone()
+  if not cur: raise ValueError('Skill not found')
+  c.execute('INSERT INTO skill_retired(name,latest,at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET latest=max(skill_retired.latest,excluded.latest),at=excluded.at',(name,cur[0],time.time()))
+  c.execute('DELETE FROM skills WHERE name=?',(name,))
   c.execute('DELETE FROM skill_versions WHERE name=?',(name,)); c.execute('DELETE FROM skill_tags WHERE name=?',(name,))
   c.execute('DELETE FROM skill_usage WHERE name=?',(name,)); c.execute('DELETE FROM skill_installs WHERE name=?',(name,))
  return {'deleted':True}

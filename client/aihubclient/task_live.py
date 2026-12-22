@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 
+from .task_claims import claim_child
 from .task_lease import _LeaseLost
 
 FAST, SLOW, PIECE, HOLD = 2, 20, 64 * 1024, 4096
@@ -322,6 +323,7 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
             proc = _start(argv_for(note, ''.join(outs)[-4000:]), cwd, env)
         except OSError as e:
             return 'could not start', ''.join(outs), ''.join(errs) + str(e)
+        claim_child(proc.pid)   # aihub-1.92.0
         readers = [threading.Thread(target=_reader, args=(s, b, live), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
         for r in readers:
             r.start()

@@ -44,11 +44,12 @@ def local_path(hub,root,name):
   if os.path.islink(component): raise RuntimeError('Symlink excluded: '+name)
  if not p.resolve().is_relative_to(root): raise RuntimeError('Path escapes project')
  return p
-def scan(hub,root,unlimited=False,left=None):
+def scan(hub,root,unlimited=False,left=None,ours=None):
  """Return {path: sha256}. Hashes stream from disk; file contents are never held in memory. unlimited=True — the hub's per-project rule
  exempts this project from the file-size limits — skips the per-file and per-project size checks; the file-count limit always applies.
  left: a dict that gets what was left out by its name, {'docs/build/': why}, with each single file no save can carry (too large, unreadable, a
- name that is not UTF-8; an unreadable folder ends in a /), also noted in hub.SAVE_LEFT_OUT. Without it the first of those is an error."""
+ name that is not UTF-8; an unreadable folder ends in a /), also noted in hub.SAVE_LEFT_OUT. Without it the first of those is an error.
+ ours: the paths that stay in although .gitignore leaves them out, in a folder without git (default: what this folder shares already)."""
  strict=left is None
  def skip(name,why):
   shown=name.encode('utf-8','surrogateescape').decode('utf-8','replace')
@@ -63,16 +64,18 @@ def scan(hub,root,unlimited=False,left=None):
   raw=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z'],cwd=root)
   names=set(rules.git_text(raw).split('\0'))-{''}; git_project=True
  except (subprocess.CalledProcessError,FileNotFoundError):
-  names=set()
+  names=set(); fits=rules.no_git_ignore(root,patterns) or (lambda name,folder=False: False); ours=rules.shared(hub,root)[0] if ours is None else set(ours)
+  above={n[:i] for n in ours for i,c in enumerate(n) if c=='/'}   # folders with a shared file in them are looked through, ignored or not
   def unreadable(e):
    name=Path(os.path.relpath(e.filename or root,root)).as_posix()
    if not strict and not rules.ignored_by(patterns,name+'/x'): skip(name+'/','this folder cannot be read')
   for folder,dirs,files in os.walk(root,followlinks=False,onerror=unreadable):
    here=Path(folder).relative_to(root).as_posix(); here='' if here=='.' else here+'/'
+   dirs[:]=[d for d in dirs if here+d in above or not fits(here+d,True)]
    for d in dirs:
     if d.lower() in hub.SKIP and d.lower() not in rules.QUIET_FOLDERS and not rules.ignored_by(patterns,here+d+'/x'): left[here+d+'/']=rules.path_problem(hub,d+'/x')[1]
    dirs[:]=[d for d in dirs if d.lower() not in hub.SKIP and not os.path.islink(Path(folder)/d)]
-   names.update((Path(folder)/f).relative_to(root).as_posix() for f in files if not os.path.islink(Path(folder)/f))
+   names.update(here+f for f in files if not os.path.islink(Path(folder)/f) and (here+f in ours or not fits(here+f)))
  # In non-Git .NET projects, identify generated paths from real project files.
  # Do not globally exclude 'bin': it can contain source scripts in other projects.
  dotnet_dirs={str(Path(n).parent).replace('\\','/') for n in names if n.lower().endswith(('.csproj','.fsproj','.vbproj'))} if not git_project else set()
@@ -242,16 +245,18 @@ def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_emp
   if named: raise RuntimeError('Cannot be saved: '+', '.join(f'{n} ({left[n]})' for n in named))
   over=conflicts.over(state,{**dict.fromkeys(left,rules.UNREAD),**local},bool(remote))
   state,stopped,manifest,changed,deleted=folder_plan(hub,root,state,local,only)
+  news=not only and rules.gitignore_news(hub,root,state)   # what .gitignore keeps here, each name said once
   def say():
    if over: conflicts.clean(root,state.get('conflicts') or {})
    if left: print('Left out: '+rules.left_text(left))
+   if news: rules.say_gitignore(news)
    rules.say_ignored((),stopped)
   meta=dict(project_id=state['project'],base_revision=state['revision'],summary=summary,prompt=prompt,next_steps=next_steps,model=model,device=socket.gethostname(),event_id=event_id or socket.gethostname()+'-'+str(time.time_ns()))
   def waiting(saved=0):
    if state.get('conflicts') and not offline: conflicts.tell_hub(hub,root,state,meta)
    conflicts.stop(state,saved)
   if not changed and not deleted and not allow_empty and remove_ignored is None:
-   if stopped or over: hub.save(root/'.aihub'/'state.json',state)
+   if stopped or over or news: hub.save(root/'.aihub'/'state.json',state)
    say(); print('No file changes since revision',state['revision'],'- nothing saved'); waiting(); return
   whole=None
   if not offline:
@@ -260,7 +265,8 @@ def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_emp
     if moved: raise RuntimeError('Conflict: the hub has another version of '+', '.join(moved[:20])+' that this folder has not seen; run aihub.py sync')
     if remove_ignored is not None:
      gone=rules.ignored_on_hub(hub,root,remote,local,remove_ignored)
-     for name in gone: state['ignored'].pop(name,None)
+     for name in gone: state['ignored'].pop(name,None); state['manifest'].pop(name,None); manifest.pop(name,None)   # else the next sync takes it for deleted by someone and removes it here
+     changed=[n for n in changed if n not in gone]
      deleted=sorted({*deleted,*gone})
      if not changed and not deleted and not allow_empty: print('No ignored file is on the hub - nothing saved'); return
     whole={**remote['manifest'],**{n:manifest[n] for n in changed}}
@@ -451,7 +457,7 @@ def sync(hub,root,choose=None,names=None):
      wait(name,'too large to merge' if isinstance(e,ValueError) and 'too large' in str(e) else 'not mergeable text, or its earlier version is no longer on the hub'); continue
     if not clean: wait(name,'both sides changed the same lines'); continue
     dest=stage/str(len(take)); dest.write_bytes(text.encode('utf-8')); take[name]=dest; expect[name]=l; merged.append(name)
-   stays=rules.not_dropped(root,drop,take.get('.aihubignore') or root/'.aihubignore'); drop=[n for n in drop if n not in stays]; gone+=sorted(stays)
+   stays=rules.not_dropped(root,drop,take); drop=[n for n in drop if n not in stays]; gone+=sorted(stays)
    # Paths that cannot stand beside each other: a file where the other side has a folder, or two spellings of one name.
    going={n for n in theirs if n in base and n not in local and n not in held and n not in aside}
    for name,why in {**conflicts.collisions(theirs,set(local)-set(drop),going),**rules.blockers(disk,take,drop)}.items():
@@ -555,7 +561,7 @@ def pull(hub,root,after_restore=False):
    for name,h in expect.items():
     if disk.hash(hub,name)!=h: raise RuntimeError('File changed during pull: '+name)
    if not after_restore:
-    stays=rules.not_dropped(root,drop,take.get('.aihubignore') or root/'.aihubignore'); drop=[n for n in drop if n not in stays]; gone+=sorted(stays)
+    stays=rules.not_dropped(root,drop,take); drop=[n for n in drop if n not in stays]; gone+=sorted(stays)
    elif copies: print(f'Kept a copy of {len(copies)} file(s) of this folder in {rules.keep_copies(hub,root,copies)}/')
    if not after_restore: rules.keep_unmatched(hub,root,sorted(n for n in unmatched if (n in take or n in drop) and expect[n] is not None))
    rules.apply(hub,root,take,drop,expect,targets|extra,'pull',theirs,state['revision'])
@@ -605,7 +611,7 @@ def repair(hub,root,project=''):
   with contextlib.suppress(OSError,ValueError,AttributeError):
    if not project: project=next((k for k,v in hub.load(hub.CONFIG.with_name('projects.json')).items() if Path(v)==root),'')
   if not project: raise RuntimeError('The damaged record does not say which project this folder belongs to. Name it: aihub.py repair PROJECT_ID (aihub.py list shows them)')
-  remote=hub.api_opt('get_project',{'history':False},project_id=project); theirs,_=rules.split_paths(hub,remote['manifest']); local=hub.scan(root,bool(remote.get('no_file_limit')),{})
+  remote=hub.api_opt('get_project',{'history':False},project_id=project); theirs,_=rules.split_paths(hub,remote['manifest']); local=hub.scan(root,bool(remote.get('no_file_limit')),{},theirs)
   manifest={n:h for n,h in local.items() if theirs.get(n)==h}; older=0
   for name in sorted(n for n in local if n in theirs and n not in manifest)[:300]:
    with contextlib.suppress(RuntimeError):   # an older hub has no file history: the file then waits for a choice at the next sync

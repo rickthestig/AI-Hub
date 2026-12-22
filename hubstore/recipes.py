@@ -396,7 +396,7 @@ def _record(c,routine_id,key,plan,how,now,state,text='',detail='',handoff=''):
  return n
 def _routine_run(c,routine_id,now,how,outcome,detail,handoff=''):
  c.execute('INSERT INTO routine_runs(routine,at,how,outcome,handoff,detail) VALUES(?,?,?,?,?,?)',(routine_id,now,how,outcome,handoff,_cut(detail,600)))
- c.execute('DELETE FROM routine_runs WHERE routine=? AND id<=(SELECT id FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1 OFFSET ?)',(routine_id,routine_id,_rt.RUNS_KEEP))
+ _rt._trim(c,routine_id)
 def _skip(rid,plan,how,now,why,record=True):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')

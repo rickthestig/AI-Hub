@@ -4,6 +4,7 @@ from hubstore.backups import _backup_state, _meta_set
 from hubstore.db import connect
 from hubstore.faults import alert_cleared_words, disk_full_lately, loop_alert_id, loop_problems, loop_unsure, loop_words
 from hubstore.lookups import _restricted
+from hubstore.notify_retry import NR_FAILING, NR_PAUSED, nr_alerts, nr_cleared, nr_quiet
 from hubstore.atrest import atrest_alerts
 from hubstore.offsite import offsite_alerts
 from hubstore.backup_full import backup_full_alerts
@@ -26,6 +27,7 @@ def alerts():
   for a in backup_full_alerts(c,now): add(*a)   # 1.104.0: the last full restore test of a backup failed
   for a in offsite_alerts(c,now): add(*a)   # off-disk copies: failed, overdue, drill failed, not fetched, recovery key not written down
   for a in atrest_alerts(c,now): add(*a)   # 1.102.0: encrypted values do not open, recovery key not written down, keys over plain HTTP
+  for a in nr_alerts(c,now): add(*a)   # 1.238.0: an alert destination that fails, or that the hub paused (hubstore/notify_retry.py)
   failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
@@ -33,6 +35,10 @@ def alerts():
    from hubstore.deps import deps_alerts   # here, not at the top: deps comes later (store.py MODULES)
    names=deps_alerts(c)
    if names: add('deps-issues','warn',f"Known security issues in the dependencies of {', '.join(names[:5])}"+(f' and {len(names)-5} more' if len(names)>5 else '')+" (each project's Settings tab, Dependencies)")
+  except Exception: pass
+  try:
+   from hubstore.routines import routine_alerts   # 1.238.0, here for the same reason: a routine that stands still
+   for a in routine_alerts(c): add(*a)
   except Exception: pass
   try:
    from hubstore.impact import impact_alerts   # 1.124.0, here for the same reason
@@ -65,7 +71,8 @@ def alerts_tick():
   for id in current.keys()-known: _meta_set(c,'alert:'+id,time.time())
   known={id for id in known if id in current or not loop_unsure(id)}   # 1.228.0: a failing job is not "working again" just because the hub restarted
   for id in known-current.keys(): c.execute('DELETE FROM meta WHERE key=?',('alert:'+id,))
- return [current[id]['text'] for id in sorted(current.keys()-known)]+[alert_cleared_words(id) for id in sorted(known-current.keys())]
+ over=['' if id.startswith('routine-skipped:') else nr_cleared(id) if id.startswith((NR_FAILING,NR_PAUSED)) else alert_cleared_words(id) for id in sorted(known-current.keys())]
+ return [current[id]['text'] for id in sorted(current.keys()-known) if not nr_quiet(id)]+[line for line in over if line]
 def alerts_pending(device_id):
  """Device: the hub's current alerts, for this computer's receiver to show as a desktop notification. A restricted key gets none."""
  with connect() as c:

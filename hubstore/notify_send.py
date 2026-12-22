@@ -1,6 +1,7 @@
 """Delivers alerts in the background: a short queue and one worker thread, so a slow push service or chat app never holds up a
 handoff, a deploy report or an agent's status. A destination gets at most NT_RATE messages in NT_WINDOW seconds; a push subscription its service
-says is gone (404 or 410) is removed; one that fails NT_FAIL_LIMIT times in a row is paused until the owner turns it back on in the portal.
+says is gone (404 or 410) is removed. Hub 1.238.0: an alert that could not be sent waits in the database and goes again (hubstore/notify_retry.py);
+only a destination that fails for days, or refuses for good, is paused until the owner turns it back on in the portal.
 Requests go only to the address a destination was saved with (hubstore/notify.py checks it), and redirects are not followed.
 Hub 1.49.0: an alert may name the people it is about (people=): their own destinations get it too, when the owner allows people's alerts.
 Hub 1.72.0: an alert may carry an Allow button (allow=, the token of a one-time link from hubstore/allow_links.py): a button on a phone's or
@@ -15,11 +16,12 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
 from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_open, _nt_people_on, _nt_person_rows, _nt_vapid, _nt_vapid_secret, notify_wanted, notify_wanted_people
+from hubstore.notify_retry import nr_failed, nr_held, nr_keep, nr_ok, nr_tested, notify_retry
 from hubstore.redact import redact
 from hubstore.webpush import vapid_auth, wp_encrypt
 
 NT_QUEUE=queue.Queue(maxsize=200); NT_TIMEOUT=10; NT_TTL=24*3600; NT_FAIL_LIMIT=5; NT_RATE=30; NT_WINDOW=600; NT_TITLE_MAX=80; NT_BODY_MAX=300
-_NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']
+_NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']; _NT_RETRY=[False]
 NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1.72.0)
 # Hub 1.109.0: where a tapped push alert opens on the portal (static/js/route.js addresses). An alert may name its own (open=, such as a
 # project); otherwise its event's page here; otherwise the portal's home.
@@ -59,6 +61,11 @@ def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='
   if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
   _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open)); return True
  except Exception: return False   # a full queue drops the alert
+def nt_queue_retry():
+ """Have the worker send what waits (hubstore/notify_retry.py), once however often this is asked: one thread sends, so no alert goes twice."""
+ if _NT_RETRY[0]: return False
+ try: _nt_start(); _NT_RETRY[0]=True; NT_QUEUE.put_nowait(None); return True
+ except queue.Full: _NT_RETRY[0]=False; return False
 def _nt_start():
  with _LOCK:
   if not (_NT_WORKER and _NT_WORKER[0].is_alive()):
@@ -66,7 +73,9 @@ def _nt_start():
 def _nt_work():
  while True:
   msg=NT_QUEUE.get()
-  try: notify_deliver(msg)
+  try:
+   if msg is None: _NT_RETRY[0]=False; notify_retry()   # 1.238.0
+   else: notify_deliver(msg)
   except Exception as e: print('Alert not sent:',type(e).__name__,flush=True)
   finally: NT_QUEUE.task_done()
 def notify_flush(timeout=5.0):
@@ -91,15 +100,18 @@ def notify_deliver(msg,only=None,force=False,person=False):
    if msg.get('only_people') and not (only or force): rows=[]   # 1.71.0: a person's own alert never reaches the owner's destinations
    people=msg.get('people') or []
    theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
-  vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None
- out=[]
+  vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None; held=set() if force else nr_held(c)
+ out=[]; now=time.time()
  for table,group in (('notify_targets',rows),('notify_person_targets',theirs)):
   for r in group:
    chosen=json.loads(r['events'])
    always=msg['event'] in NT_ALWAYS and table=='notify_targets'   # an admin change or the break-glass account (hub 1.45.0): every destination of the owner's, never rate-limited away
    if not force and not always and (not any(e in chosen for e in (msg['event'],*msg.get('also',()))) or not _nt_room(r['id'])): continue
+   if r['id'] in held:   # 1.238.0: it cannot be reached just now: the alert joins those that wait, instead of one more try each
+    with connect() as c: nr_keep(c,r['id'],msg,now)
+    out.append({'id':r['id'],'name':r['name'],'ok':False,'error':'Waits: this place cannot be reached just now'}); continue
    ok,status,error=_nt_send(r,msg,vapid,conf['contact'],table)
-   _nt_result(r,ok,status,error,table); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
+   _nt_result(r,ok,status,error,table,None if force else msg,test=force); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
  return out
 class _NtNoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None   # a redirect is an error, never a second address
@@ -180,17 +192,23 @@ def _nt_send(r,msg,vapid,contact,table='notify_targets'):
    status=nd_keep(r,table,_nt_device_data(r,msg,table))
   else:
    url=_nt_open(r)   # 1.99.0: sealed in the database
-   if not url: return False,0,'The hub can no longer open this address (its web token was replaced): enter it again'
+   if not url: return False,-1,'The hub can no longer open this address (its web token was replaced): enter it again'
    status=_nt_post(url,json.dumps(_nt_hook_body(r['kind'],msg,table)).encode(),{'Content-Type':'application/json'})
  except urllib.error.URLError as e: return False,0,_cut('Could not connect: '+str(e.reason),200)
- except Exception as e: return False,0,_cut(str(e) if isinstance(e,ValueError) else type(e).__name__,200)
+ except ValueError as e: return False,-1,_cut(str(e),200)   # its keys do not open: no retry helps (1.238.0)
+ except Exception as e: return False,0,type(e).__name__
  return (True,status,'') if 200<=status<300 else (False,status,f'HTTP {status}')
-def _nt_result(r,ok,status,error,table='notify_targets'):
+def _nt_result(r,ok,status,error,table='notify_targets',msg=None,test=False,now=None):
+ """Write down how a send went. msg: the alert, kept for later when waiting can help (hub 1.238.0, notify_retry.nr_failed). A test only
+ leaves its error: it never counts towards a pause, and one that arrives at a place that is off does not take back why the hub paused it."""
  if table not in ('notify_targets','notify_person_targets'): raise ValueError('table')
  with connect() as c:
-  if ok: c.execute(f"UPDATE {table} SET last_ok=?,last_error='',failures=0 WHERE id=?",(time.time(),r['id']))
+  now=time.time() if now is None else now
+  if ok and test and not r['enabled']: nr_tested(c,table,r,now)
+  elif ok: c.execute(f"UPDATE {table} SET last_ok=?,last_error='',failures=0 WHERE id=?",(now,r['id'])); nr_ok(c,r['id'],now)
   elif r['kind']=='push' and status in (404,410): c.execute(f'DELETE FROM {table} WHERE id=?',(r['id'],))   # the browser unsubscribed
-  else: c.execute(f'UPDATE {table} SET last_error=?,failures=failures+1,enabled=CASE WHEN failures+1>=? THEN 0 ELSE enabled END WHERE id=?',(error,NT_FAIL_LIMIT,r['id']))
+  elif test: c.execute(f'UPDATE {table} SET last_error=? WHERE id=?',(error,r['id']))
+  else: nr_failed(c,table,r['id'],status,error,now,msg)
  if not ok: _nt_forget()
 def notify_test(id=''):
  """Admin (portal): send a test alert now, to one destination (id) or to every one that is on, even while alerts are off; says how each send went."""

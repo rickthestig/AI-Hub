@@ -20,7 +20,7 @@ const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Conn
 const MAX = 40, SETTINGS_MAX = 8;   // SETTINGS_MAX: the most lines found by their search words (the Settings panels) in one list
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [], lines = null;
 let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
-const FOUND_KINDS = ['files', 'notes', 'memories', 'handoffs'];
+const FOUND_KINDS = ['files', 'notes', 'memories', 'handoffs', 'board'];
 const call = fn => (typeof run === 'function' ? run(fn) : fn)();
 const navShown = id => { const b = $(id + '-tab'); return !!b && !b.hidden; };
 const settingsTabShown = key => { const b = $('settings-tabs-' + key); return !!b && !b.hidden; };
@@ -34,7 +34,7 @@ function actions() {
   const out = VIEWS.filter(([id]) => navShown(id)).map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
   const add = (ok, item) => { if (ok) out.push(item); };
   add(navShown('projects'), {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }});
-  add(navShown('projects') && may('search_everything'), {group: 'Actions', label: 'Search everything: files, notes, memories, skills and handoffs', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }});
+  add(navShown('projects') && may('search_everything'), {group: 'Actions', label: 'Search everything: files, notes, memories, skills, handoffs and board tasks', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }});
   add(navShown('connections'), {group: 'Actions', label: 'Approve a computer\'s code', hint: 'Action', run: () => { tab('connections')(); focusLater('signin-code'); }});
   add(navShown('memories'), {group: 'Actions', label: 'Add a memory', hint: 'Action', run: () => { tab('memories')(); focusLater('memory-new-name'); }});
   add(navShown('skills'), {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }});

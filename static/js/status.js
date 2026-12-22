@@ -111,7 +111,15 @@ async function statusLoad(){
   if(ha&&ha.failover)$('status-grid').append(stat('standby hubs',ha.standbys?`${ha.standbys} waiting`:'none waiting',ha.standbys?'':'warn',{count:false,sub:`active: ${ha.active||ha.node} · takes over within ${Math.round(ha.lease_seconds||15)} s`}));
   const warn=$('status-warnings');
   warn.replaceChildren();
-  for(const w of s.warnings||[]){const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b)}
+  for(const w of s.warnings||[]){
+    const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b);
+    const id=((s.alerts||[]).find(a=>a.text===w)?.id||'').match(/^notify-(?:failing|paused):(.+)$/)?.[1];   // 1.238.0: an alert destination that fails or was paused (hubstore/notify_retry.py)
+    if(id&&may('notify_target_set')){
+      const again=el('button','Try again','sm');again.type='button';
+      again.onclick=run(async()=>{await api('notify_target_set',{id,enabled:true});notice('Trying again: what waits goes in a few seconds.');await statusAgain()});
+      b.append(again);
+    }
+  }
   if(bk){
     // Backups: a verified copy of the database, made on a schedule; this makes one now.
     const line=el('div',undefined,'backup-line');

@@ -85,7 +85,7 @@ function boardPanel(){
   if(box)return box;
   box=el('article',undefined,'panel');box.id='board-panel';box.hidden=true;   // shown once the hub answers (an older hub has no board)
   const head=el('div',undefined,'panel-heading'),t=el('div');
-  t.append(el('h2','Tasks'),el('p','Open a card for details, history and actions.','muted small-note'));
+  t.append(el('h2','Tasks'),el('p','Open a card for details, history and actions. ⠿ on a card moves it or sets its priority.','muted small-note'));
   const density=el('select');
   density.setAttribute('aria-label','Card detail');
   for(const [key,label] of [['standard','Standard'],['compact','Compact'],['detailed','Detailed']]){
@@ -207,7 +207,7 @@ function boardPickupLine(p){
   const n=el('small',undefined,'board-pickup muted'+(p.alert?' board-pickup-alert':''));
   const bits=[p.label+(p.since?' ('+boardAgo(p.since)+')':'')];
   if(p.blocking?.length)bits.push((p.phase==='waiting_batch'?'its item still has ':'waits for ')+p.blocking.map(b=>b.title||b.id).join(', '));
-  if(p.taken_by)bits.push('taken by '+p.taken_by);
+  if(p.taken_by)bits.push('taken by '+(p.computer||p.taken_by));   // 1.239.0: the computer's name, not its key's id
   if(p.heartbeat)bits.push('last check-in '+boardAgo(p.heartbeat));
   if(p.progress)bits.push('last output '+boardAgo(p.progress));
   if(p.lease)bits.push({healthy:'lease healthy',late:'lease late',lost:'lease lost'}[p.lease]||'');   // hub 1.154.0: lease health apart from output
@@ -312,6 +312,10 @@ async function boardMoveToReview(id,after){
   notice('Moving to review: the agent stops and hands back what it has so far.');
   if(typeof after==='function')await after();else await boardRefresh();
 }
+async function boardRestart(id){   // hub 1.112.0; true once it was restarted
+  if(!await askYesNo({title:'Stop the work out now and send it again?',text:"The next agent gets a fresh prompt with the project's settings as they are now (Docker environment, internet allow list, tools). What this run did so far is not kept.",yes:'Stop and send again',danger:true}))return false;
+  await api('board_task_set',{id,restart:true});notice("Restarted: it goes out again at the board's next look, with the current settings.");return true;
+}
 function boardTakeover(o){   // hub 1.117.0: which agent took over and why
   return o.again?'Tried again on '+o.took+', since no other agent could take it ('+o.why+')':o.took+' took over from '+(o.gone||'the last agent')+': '+o.why;
 }
@@ -370,11 +374,38 @@ function boardKeepFocus(fn){
 }
 // A press that is going on (button down, not yet up) is waited for, two seconds at most, so its card is still there when it ends.
 let boardPressAt=0;
-async function boardPressOver(){while(boardPressAt&&Date.now()-boardPressAt<2000)await new Promise(r=>setTimeout(r,50))}
+async function boardPressOver(){while((boardPressAt&&Date.now()-boardPressAt<2000)||boardHeld())await new Promise(r=>setTimeout(r,50))}
+function boardHeld(moving){return typeof baHolding==='function'&&baHolding(moving)}   // 1.239.0: a card's ⠿ is pressed, or (moving) the card is being dragged (static/js/board-arrange.js)
 let boardDrawnAt=0;   // when the board was last drawn from an answer
+let boardLast=null;   // 1.239.0: that answer, to draw it again when only the filter or the order changed
+/* To do in the order the hub tries its tasks (1.239.0; board_list's queue, hubstore/board_places.py). What is not in that line (it waits for your
+   yes) comes after, as before; an answer without a queue keeps its own order. */
+function boardInLine(rows){
+  const at=new Map((boardLast?.queue?.order||[]).map((id,i)=>[id,i]));if(!at.size)return rows;
+  return rows.map((t,i)=>[at.has(t.id)?at.get(t.id):at.size+i,t]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+}
+function boardDraw(){   // the items, the repeating jobs and the columns, from boardLast; only what the filter lets through (static/js/board-filter.js)
+  const b=boardLast,box=boardPanel(),on=typeof bfOn==='function'&&bfOn(),pick=l=>on?l.filter(bfFits):l,count=(n,all)=>on?n+' of '+all:String(all);
+  const items=$('board-items'),all=(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status)),live=pick(all);   // finished items are on the Completed row (1.89.0)
+  items.hidden=!all.length||(on&&!live.length);items.querySelector('.board-count').textContent=count(live.length,all.length);
+  boardKeepFocus(()=>{
+  boardPut(items.querySelector('.board-item-list'),live.map(boardCard));
+  boardRunsDraw(on&&b.repeating?{...b.repeating,open:pick(b.repeating.open||[])}:b.repeating);
+  boardDependenciesDraw();
+  for(const [k] of BOARD_OPEN_COLS){
+    const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=k==='todo'?boardInLine(pick(b.columns[k]||[])):pick(b.columns[k]||[]);
+    col.querySelector('.board-count').textContent=count(rows.length,b.counts[k]||0);
+    const list=col.querySelector('.board-list');
+    boardPut(list,rows.length?(BOARD_FOLDED.includes(k)?boardFolds(rows,k):rows.map(boardCard)):[el('p',on&&b.counts[k]?'None match.':k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]);
+    col.classList.toggle('board-col-quiet',(k==='cancelled'||k==='needs_you')&&!rows.length);
+  }
+  });
+  if(typeof baDrawn==='function')baDrawn();
+  if(typeof bfDrawn==='function')bfDrawn();
+}
 async function boardRefresh(drawSettings){
-  if(boardBusy||document.hidden||currentView!=='board')return;
-  boardBusy=true;
+  if(boardBusy||boardHeld(true)||document.hidden||currentView!=='board')return;
+  boardBusy=true;const moves=typeof baMoves==='number'?baMoves:0;
   try{
     const w=typeof portalWho==='function'?await portalWho():null;
     if(typeof portalMay==='function'&&!portalMay('board_list',w))return;
@@ -387,20 +418,8 @@ async function boardRefresh(drawSettings){
     boardLoadNote(null);
     box.hidden=false;
     boardTasks=new Map();for(const t of b.items||[])boardTasks.set(t.id,t);for(const k in b.columns)for(const t of b.columns[k])boardTasks.set(t.id,t);
-    const items=$('board-items'),live=(b.items||[]).filter(t=>!['done','cancelled'].includes(t.status));   // finished items are on the Completed row (1.89.0)
-    items.hidden=!live.length;items.querySelector('.board-count').textContent=String(live.length);
-    boardKeepFocus(()=>{
-    boardPut(items.querySelector('.board-item-list'),live.map(boardCard));
-    boardRunsDraw(b.repeating);
-    boardDependenciesDraw();
-    for(const [k] of BOARD_OPEN_COLS){
-      const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=b.columns[k]||[];
-      col.querySelector('.board-count').textContent=String(b.counts[k]||0);
-      const list=col.querySelector('.board-list');
-      boardPut(list,rows.length?(BOARD_FOLDED.includes(k)?boardFolds(rows,k):rows.map(boardCard)):[el('p',k==='todo'?'Nothing waiting.':'—','muted small-note board-empty')]);
-      col.classList.toggle('board-col-quiet',(k==='cancelled'||k==='needs_you')&&!rows.length);
-    }
-    });
+    if(moves!==(typeof baMoves==='number'?baMoves:0)&&boardLast?.queue)b.queue=boardLast.queue;   // 1.239.0: asked before a move whose answer is here already: the newer order stays
+    boardLast=b;boardDraw();
     boardDrawnAt=Date.now();
     api('board_shown',{cards:[...boardTasks.values()].slice(0,500).map(t=>({id:t.id,updated:t.updated}))}).catch(()=>{});   // hub 1.155.0: the cards this browser drew
     const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),broken=ic.todo||0;
@@ -422,6 +441,8 @@ function boardFoldWhy(col,ts,it){
   if(col==='review')return [say(n(t=>t.stage==='batch'),'waiting to be reviewed together'),say(n(t=>t.settings_newer),'on older settings')];
   return [say(n(t=>t.result),'with an answer to look at')];
 }
+// 1.239.0: the task group a card stands with, '' for none: a waiting task that was sent back on its own goes out on its own, at its own place.
+function boardGroupOf(t){const w=boardLast?.queue?.goes_with;return t.group&&!(w&&t.status==='todo'&&t.stage&&!w[t.id]&&!Object.values(w).includes(t.id))?t.group:''}
 function boardFolds(rows,col='todo'){
   const keyOf=t=>t.product||'',byItem=new Map(),fk=item=>(col==='todo'?'':col+':')+(item||'-');
   for(const t of rows){if(!byItem.has(keyOf(t)))byItem.set(keyOf(t),[]);byItem.get(keyOf(t)).push(t)}
@@ -434,13 +455,15 @@ function boardFolds(rows,col='todo'){
     const sum=el('summary');sum.append(el('span',name,'board-fold-name'),el('span',String(ts.length),'board-count'));
     const why=boardFoldWhy(col,ts,it).filter(Boolean).join(' · ');
     if(why)sum.append(el('small',why,'muted board-fold-why'));
+    if(col==='todo'&&byItem.size>1&&typeof baFoldGrip==='function')baFoldGrip(sum,item,name);   // 1.239.0: the whole item moves by its heading
     sum._k='sum';f.append(sum);
-    const groups=new Map();for(const t of ts){const g=t.group||'';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(t)}
-    const cards=[];
-    for(const [g,gs] of groups){
-      if(!g){cards.push(...gs.map(boardCard));continue}
-      const box=el('div',undefined,'board-group');box._k='g:'+g;box._list=true;box.setAttribute('role','group');box.setAttribute('aria-label','Task group '+g);
-      box.append(el('small','Task group '+g+': one agent does these together','muted board-group-head'),...gs.map(boardCard));cards.push(box);
+    const groups=new Map(),cards=[];   // 1.239.0: each card where it stands in line, a task group at its first one
+    for(const t of ts){
+      const g=boardGroupOf(t);let box=groups.get(g);
+      if(!g){cards.push(boardCard(t));continue}
+      if(!box){box=el('div',undefined,'board-group');box._k='g:'+g;box._list=true;box.setAttribute('role','group');box.setAttribute('aria-label','Task group '+g);
+        box.append(el('small','Task group '+g+': one agent does these together','muted board-group-head'));groups.set(g,box);cards.push(box)}
+      box.append(boardCard(t));
     }
     const shown=boardFoldMore.has(fk(item))?cards:cards.slice(0,BOARD_FOLD_SHOWN);
     f.append(...shown);
@@ -628,9 +651,8 @@ async function boardOpen(id,{again:redo=false}={}){
     if(!await askYesNo({title:'Add it as one task?',text:'It goes on the board as one task, as you wrote it, without the leader breaking it down.',yes:'Add as one task'}))return;
     await api('board_task_set',{id,as_task:true});notice('On the board as one task.');await after()}));
   if(boardCanMove(t))acts.append(bButton('Move to review','sm primary',async()=>boardMoveToReview(id,after)));   // hub 1.134.0
-  if(out)acts.append(bButton('Restart with current settings',t.settings_newer?'sm primary':'sm',async()=>{   // hub 1.112.0
-    if(!await askYesNo({title:'Stop the work out now and send it again?',text:"The next agent gets a fresh prompt with the project's settings as they are now (Docker environment, internet allow list, tools). What this run did so far is not kept.",yes:'Stop and send again',danger:true}))return;
-    await api('board_task_set',{id,restart:true});notice("Restarted: it goes out again at the board's next look, with the current settings.");await after()}));
+  if(out)acts.append(bButton('Restart with current settings',t.settings_newer?'sm primary':'sm',async()=>{if(await boardRestart(id))await after()}));   // hub 1.112.0
+  if(typeof beOpen==='function'&&BE_OPEN.includes(t.status))acts.append(bButton('Edit','sm',()=>beOpen(t,after)));   // hub 1.239.0 (static/js/board-edit.js)
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.paused?'Resume':'Pause','sm',async()=>{   // hub 1.108.0
     await api('board_task_set',{id,paused:!t.paused});notice(t.paused?'Resumed: it goes out when its turn comes.':item?'Paused: its tasks wait in To do until you resume it. Work out now finishes.':'Paused: it waits in To do until you resume it. Work out now finishes.');await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.ask?'Run in the background':'Ask before it runs','sm',async()=>{   // hub 1.76.0

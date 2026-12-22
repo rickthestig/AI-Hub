@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from hubstore.db import connect
 from hubstore.teamwork import hub_mode
 from hubstore.atrest import atrest_get, atrest_put, register
+from hubstore.notify_retry import nr_again, nr_forget, nr_off, nr_seen
 from hubstore.webpush import vapid_new, wp_unb64
 
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
@@ -200,7 +201,9 @@ def _nt_fingerprint(r):
   return hashlib.sha256(install.encode()).hexdigest()[:16] if install else ''
  return ''
 def _nt_with_seen(views):
- """Hub 1.111.0: each desktop app destination with when its app last looked for alerts (seen: at and app, or None when it never has)."""
+ """Hub 1.111.0: each desktop app destination with when its app last looked for alerts (seen: at and app, or None when it never has). Hub
+ 1.238.0: every destination with what waits for it, its next try and why the hub paused it (notify_retry.nr_seen)."""
+ views=nr_seen(views)
  ids=[v['id'] for v in views if v['kind']=='desktop']
  if ids:
   from hubstore.notify_desktop import nd_seen
@@ -250,7 +253,7 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
    r=next((x for x in c.execute(f"SELECT id,kind,endpoint FROM {table} WHERE kind NOT IN ('push','desktop')").fetchall() if _nt_open(x)==endpoint),None)
   if r:   # the same phone, browser or webhook again: update it and turn it back on (a shared browser now alerts whoever subscribed it last)
    tid=r['id']
-   c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid))
+   c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid)); nr_again(c,tid)
    if user: c.execute('UPDATE notify_person_targets SET user=? WHERE id=?',(user,tid))
   else:
    most=NT_PERSON_MAX if user else NT_MAX
@@ -309,6 +312,7 @@ def notify_configure(enabled=None,contact=None,people=None):
   if enabled is not None: conf['enabled']=enabled
   if contact is not None: conf['contact']=contact
   if people is not None: conf['people']=people
+  if enabled is False: nr_off(c)   # 1.238.0
   c.execute("INSERT INTO meta(key,value) VALUES('notify',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(conf),))
  _nt_forget()
  return notify_settings()
@@ -324,7 +328,8 @@ def notify_webhook_add(kind,url,name='',events=None):
  url=_nt_hook_url(kind,url)
  return _nt_add(kind,_nt_name(name,NT_KIND_NAMES[kind]),url,{},_nt_events(events))
 def notify_target_set(id,name=None,events=None,enabled=None,quiet=None):
- """Admin (portal): rename an alert destination, choose its events, or pause it (enabled false) and turn it back on (which clears its failures).
+ """Admin (portal): rename an alert destination, choose its events, or pause it (enabled false) and turn it back on (which clears its failures
+ and, hub 1.238.0, sends at once what waits for it: also Try again on one that is on).
  quiet (hub 1.109.0, a phone or computer): HH:MM-HH:MM in that device's own time, when its alerts arrive silently; empty for none."""
  if enabled is not None and not isinstance(enabled,bool): raise ValueError('enabled must be true or false')
  if quiet is not None: quiet=_nt_quiet(quiet)
@@ -337,8 +342,8 @@ def notify_target_set(id,name=None,events=None,enabled=None,quiet=None):
   if quiet is not None:
    if quiet and r['kind'] not in NT_DEVICE_KINDS: raise ValueError('Quiet hours are for a phone or computer; a chat channel has its own')
    c.execute('UPDATE notify_targets SET quiet=? WHERE id=?',(quiet,id))
-  if enabled is True: c.execute("UPDATE notify_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,))
-  if enabled is False: c.execute('UPDATE notify_targets SET enabled=0 WHERE id=?',(id,))
+  if enabled is True: c.execute("UPDATE notify_targets SET enabled=1,failures=0,last_error='' WHERE id=?",(id,)); nr_again(c,id)   # 1.238.0: also Try again
+  if enabled is False: c.execute('UPDATE notify_targets SET enabled=0,failures=0 WHERE id=?',(id,)); nr_forget(c,id)   # the owner's own pause is no failure
   r=c.execute('SELECT * FROM notify_targets WHERE id=?',(id,)).fetchone()
  _nt_forget()
  return _nt_view(r)
@@ -346,6 +351,7 @@ def notify_target_remove(id):
  """Admin (portal): remove an alert destination. A phone or computer removed here can be added again from its own browser."""
  with connect() as c:
   if not c.execute('DELETE FROM notify_targets WHERE id=?',(id,)).rowcount: raise ValueError('No such alert destination')
+  nr_forget(c,id)
  _nt_forget()
  from hubstore.notify_desktop import nd_forget
  nd_forget(id)   # 1.111.0: a desktop app's kept alerts

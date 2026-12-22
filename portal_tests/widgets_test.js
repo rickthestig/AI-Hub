@@ -94,7 +94,7 @@ async function main(){
   const off=g("body.children.find(n=>n.tagName==='DIALOG').all().filter(n=>n.tagName==='BUTTON'&&n.attrs['aria-label']===undefined&&n._text==='Take off')[0]");
   await off.onclick({preventDefault(){}});await flush();await flush();
   same(ctx.saved&&ctx.saved.page,'projects','saved for Projects');
-  same(ctx.saved&&ctx.saved.layout,{order:['w_1','right-now','w_2','w_3'],size:{'agents-now':'small'},removed:['approvals','agents-now'],hidden:{}},'Agents now taken off, the rest kept');
+  same(ctx.saved&&ctx.saved.layout,{order:['w_1','right-now','w_2','w_3'],size:{'agents-now':'small'},removed:['approvals','agents-now'],hidden:{},place:{}},'Agents now taken off, the rest kept');
   same(g("AIHubWidgets.off('agents-now')"),true,'Agents now is off now');
   // A person's own page: the two panels written in the page join the section after Allow, read with the person's own calls.
   const me=fresh("body.classList.add('me-page');var allow=new Node('section');allow.id='me-allow-panel';var usage=new Node('section');usage.id='me-usage-panel';var mine=new Node('section');mine.id='me-approvals-panel';"

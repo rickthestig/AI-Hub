@@ -249,11 +249,13 @@ def _events(c,r,lo,since,now,made,trying=False):
   watch=p.get('watch') or ''
   q="SELECT rr.id,rr.routine,rr.how,rr.at,rr.outcome,rr.detail,t.name,h.status,h.finished,h.reply FROM routine_runs rr JOIN routines t ON t.id=rr.routine LEFT JOIN prompt_handoffs h ON h.id=rr.handoff WHERE "
   w,a=('rr.routine=?',(watch,)) if watch else ('rr.routine IN (SELECT routine FROM recipes WHERE project=?)',(pid,))
-  for x in c.execute(q+w+" AND ((rr.outcome='failed' AND rr.at>=?) OR (rr.outcome='sent' AND h.status='failed' AND h.finished>=?)) ORDER BY rr.id"+newest,(*a,lo,lo)).fetchall():
-   at=x['at'] if x['outcome']=='failed' else x['finished']
+  # 1.238.0: skipped twice or more in a row counts too: its last run never ended, so it does not run (hubstore/routines.py)
+  for x in c.execute(q+w+" AND ((rr.outcome='failed' AND rr.at>=?) OR (rr.outcome='skipped' AND rr.at>=? AND rr.detail LIKE ?) OR (rr.outcome='sent' AND h.status='failed' AND h.finished>=?)) ORDER BY rr.id"+newest,(*a,lo,lo,_er_routines.SKIPPED_LIKE,lo)).fetchall():
+   at=x['finished'] if x['outcome']=='sent' else x['at']; skipped=x['outcome']=='skipped'
    # a rule's own run, or the retry of one (hubstore/recipes.py tries a failed run again up to 75 minutes later)
    own=x['how']==HOW or (x['how']=='trigger' and c.execute('SELECT 1 FROM routine_runs WHERE routine=? AND how=? AND id<? AND at>=?',(x['routine'],HOW,x['id'],x['at']-3*3600)).fetchone())
-   add(f"routine:{x['id']}",at,f"The routine {_q(_clean(x['name'],100),100)} failed",own,task=x['name'],error=x['detail'] if x['outcome']=='failed' else x['reply'])
+   if skipped: own=(c.execute("SELECT how FROM routine_runs WHERE routine=? AND outcome='sent' AND id<? ORDER BY id DESC LIMIT 1",(x['routine'],x['id'])).fetchone() or [''])[0]==HOW   # the run it waits for is a rule's
+   add(f"routine:{x['id']}",at,f"The routine {_q(_clean(x['name'],100),100)} {'was skipped again and again' if skipped else 'failed'}",own,task=x['name'],error=x['reply'] if x['outcome']=='sent' else x['detail'])
  elif t=='quiet':
   days=p.get('days') or ER_DAYS[2]
   if days>25: made=_made(c,now,days+35)

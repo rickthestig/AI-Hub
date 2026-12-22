@@ -278,22 +278,22 @@ def bv_record(c,t,now=None,text=None):
  if old: c.execute('DELETE FROM board_verify WHERE task=? AND id<=?',(t['id'],old[0]))
  return bv_view(c,t['id'])
 
-def _row_view(r):
+def _row_view(c,r):
  try: found=json.loads(r['findings'])
  except (TypeError,ValueError): found=[]
  try: ev=json.loads(r['evidence'])
  except (TypeError,ValueError): ev={}
  counts={s:sum(1 for f in found if f.get('state')==s) for s in BV_STATES}
  return dict(verdict='stale' if r['stale'] else r['verdict'],checked_verdict=r['verdict'],at=r['created'],candidate=r['candidate'],findings=found,
-  counts=counts,evidence=ev,stale=bool(r['stale']),stale_why=r['stale_why'] or None,closed_by=r['closed_by'] or None,closed=r['closed'])
+  counts=counts,evidence=ev,stale=bool(r['stale']),stale_why=r['stale_why'] or None,closed_by=bv_closer(c,r['closed_by']) or None,closed=r['closed'])
 
 def bv_view(c,task_id):
  """The task's latest check (verdict verified, mismatch, unverified or stale), or None when its work was never checked."""
  r=c.execute('SELECT * FROM board_verify WHERE task=? ORDER BY id DESC LIMIT 1',(task_id,)).fetchone()
- return _row_view(r) if r else None
+ return _row_view(c,r) if r else None
 
 def bv_history(c,task_id,limit=BV_KEPT):
- return [_row_view(r) for r in c.execute('SELECT * FROM board_verify WHERE task=? ORDER BY id DESC LIMIT ?',(task_id,limit))]
+ return [_row_view(c,r) for r in c.execute('SELECT * FROM board_verify WHERE task=? ORDER BY id DESC LIMIT ?',(task_id,limit))]
 
 def bv_unresolved(c,task_id):
  v=bv_view(c,task_id)
@@ -339,13 +339,33 @@ def _bv_after(c,project_id,revision,old,new,holder):
  own=ev[5:] if ev.startswith('task-') else ev[7:].split('/',1)[0] if ev.startswith('worker-') else ''
  bv_invalidate(c,project_id,revision,changed,(own,) if own else ())
 
-def bv_caller_label():
- """Who is making this call, for a by-hand close: the key or person the audit record names, else 'you'."""
+def bv_caller_key():
+ """The key this call comes with: 'web' for the hub's own account, and where nobody is known, as in the hub's own work."""
  try:
   from hubstore.provenance import PV_CALLER
   call=PV_CALLER.get()
-  if call:
-   rec=call[0]
-   return getattr(rec,'key_label','') or getattr(rec,'key','') or 'you'
- except Exception: pass
- return 'you'
+  return (getattr(call[0],'key','') if call else '') or 'web'
+ except Exception: return 'web'
+def bv_name(c,key):
+ """1.239.0: the name of the person a key belongs to, else the key's label, or '' when it is gone. History showed the id of a co-owner's sign-in."""
+ from hubstore.holders import _person_of
+ r=c.execute('SELECT label FROM tokens WHERE id=?',(key,)).fetchone()
+ return _person_of(c,key)[1] or (r[0] if r else '')
+def bv_caller_label(c):
+ """Who is making this call, for a by-hand close or a place in line: a name, or 'you' for the hub's own account."""
+ try:
+  from hubstore.provenance import PV_CALLER
+  call=PV_CALLER.get(); label=getattr(call[0],'key_label','') if call else ''
+ except Exception: label=''
+ key=bv_caller_key()
+ return label or ('you' if key=='web' else bv_name(c,key) or key)
+BV_OWNER=re.compile(r'^(Marked done|Placed|Changed) by (?:you|web)\b'); BV_KEY=re.compile(r'\bby (ps_[0-9a-f]+)\b')
+def bv_said(c,text):
+ """A line of history for whoever reads it now (1.239.0): "by you" was written for the hub's own account, so a co-owner reads "by the hub account".
+ A sign-in's id that an older hub wrote down is named."""
+ if bv_caller_key().startswith('ps_'): text=BV_OWNER.sub(lambda m: m.group(1)+' by the hub account',text)
+ return BV_KEY.sub(lambda m: 'by '+(bv_name(c,m.group(1)) or 'someone else'),text) if 'by ps_' in text else text
+def bv_closer(c,by):
+ """closed_by, for whoever reads it now."""
+ if by in ('you','web'): return 'the hub account' if bv_caller_key().startswith('ps_') else 'you'
+ return bv_said(c,'by '+by)[3:] if by else by

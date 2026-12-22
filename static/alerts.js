@@ -106,6 +106,13 @@ function quietPick(t){
  if(t.quiet){const off=el('button','No quiet hours','ghost sm');off.type='button';off.onclick=run(async()=>{await api('notify_target_set',{id:t.id,quiet:''});note(t.name+' has no quiet hours.');await load()},'targets');box.append(' ',off)}
  return box;
 }
+// Hub 1.238.0: what the hub says of a place it cannot reach: alerts wait and go again by themselves, or it was paused and why.
+function waits(t){
+ const lost=t.dropped?t.dropped+' alert'+(t.dropped===1?' was':'s were')+' not delivered here and '+(t.dropped===1?'is':'are')+' gone.':'';
+ if(!t.enabled&&t.paused_why)return 'The hub paused it because '+t.paused_why+'.'+(t.waiting?' '+t.waiting+' alert'+(t.waiting===1?' waits.':'s wait.'):'')+(lost?' '+lost:'');
+ if(!t.waiting)return lost;
+ return (lost?lost+' ':'')+t.waiting+' alert'+(t.waiting===1?' waits':'s wait')+' for this place'+(t.failing_since?', which could not be reached since '+when(t.failing_since):'')+'.'+(t.next_try?' Next try '+when(t.next_try)+'.':'');
+}
 function row(t){
  const r=el('div',null,'token-row'),info=el('div',null,'row-info'),title=el('div',null,'row-title'),acts=el('div',null,'row-actions');
  title.append(el('strong',t.name),' ',el('span',KIND[t.kind]||t.kind,'pill pill-neutral'));
@@ -124,12 +131,13 @@ function row(t){
   const lab=el('label');lab.append(box,ev.label);if(ev.security)lab.append(' ',el('span','Security','pill pill-neutral'));ticks.append(lab);
  }
  info.append(title,last);
+ if(waits(t))info.append(el('small',waits(t),'al-bad'));
  if(state.presets&&state.presets.length)info.append(presetPick(t));
  info.append(ticks);
  if(t.kind==='push'||t.kind==='desktop')info.append(quietPick(t));
  const test=el('button','Test','ghost sm');test.type='button';test.setAttribute('aria-label','Send a test alert to '+t.name);
  test.onclick=run(async()=>{const [text,bad]=tested((await api('notify_test',{id:t.id})).results);note(text,bad);await load()},'targets');
- const pause=el('button',t.enabled?'Pause':'Turn on','ghost sm');pause.type='button';
+ const pause=el('button',t.enabled?'Pause':t.paused_why?'Try again':'Turn on','ghost sm');pause.type='button';
  pause.onclick=run(async()=>{await api('notify_target_set',{id:t.id,enabled:!t.enabled});note(t.enabled?t.name+' is paused.':t.name+' gets alerts again.');await load()},'targets');
  const rm=el('button','Remove','danger-ghost sm');rm.type='button';rm.setAttribute('aria-label','Remove '+t.name);
  rm.onclick=run(async()=>{
@@ -138,6 +146,11 @@ function row(t){
   await api('notify_target_remove',{id:t.id});
   if(t.kind==='desktop'&&isHere(t)&&typeof desk.unpair==='function')desk.unpair();note(t.name+' removed.');await load();
  },'targets');
+ if(t.enabled&&t.failing_since){   // 1.238.0: now, not at the next try
+  const again=el('button','Try again','ghost sm');again.type='button';again.setAttribute('aria-label','Try again to reach '+t.name);
+  again.onclick=run(async()=>{await api('notify_target_set',{id:t.id,enabled:true});note(t.waiting?'Trying '+t.name+' again: what waits goes in a few seconds.':'Trying '+t.name+' again with its next alert.');await load()},'targets');
+  acts.append(again);
+ }
  acts.append(test,pause,rm);r.append(info,acts);return r;
 }
 function show(s){

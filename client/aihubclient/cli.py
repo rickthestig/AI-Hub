@@ -352,12 +352,14 @@ def cmd_retry(hub, root, args):
 
 
 def cmd_status(hub, root, args):
-    left = {}; state = hub.folder_state(root); manifest = hub.scan(root, hub.project_rule(root, offline=True), left)
+    rules = hub.client_part('sync_rules'); left = {}; state = hub.folder_state(root); manifest = hub.scan(root, hub.project_rule(root, offline=True), left)
     state, stopped, _, changed, deleted = hub.folder_plan(root, state, manifest)
     print(json.dumps({'project': state['project'], 'local_revision': state['revision'], 'pending': (root / '.aihub' / 'pending.json').exists(),
                       'changed_files': changed, 'deleted_files': deleted,
                       'conflicts': {n: c['why'] for n, c in sorted((state.get('conflicts') or {}).items())},
-                      'left_out': left, 'ignored_here_still_on_hub': sorted(state['ignored'])}, indent=2))
+                      'left_out': left, 'ignored_here_still_on_hub': sorted(state['ignored']),
+                      **{k: v for k, v in (('left_out_by_gitignore', rules.left_out_by_gitignore(hub, root)),
+                                           ('on_hub_although_in_gitignore', rules.on_hub_anyway(hub, root, state['manifest']))) if v}}, indent=2))
     remote = hub.api_opt('get_project', {'history': False}, project_id=state['project'])
     print('Server revision:', remote['revision']); print('Latest checkpoint:', remote['checkpoint'].get('summary', 'None'))
     try: hub.check_restored(state, remote)

@@ -39,6 +39,7 @@ UC_TEXT_MAX=100               # a model name
 UC_EVENT_MAX=200              # an event id
 UC_BACK=40*UC_DAY             # how far back an entry's own time may be
 UC_EXPORT_MAX=50000           # rows in one export
+UC_RECENT_DAYS=90; UC_RECENT_ROWS=500   # 1.240.0: the last days, for widgets (hubstore/widgets.py)
 UC_GROUPS=('project','agent','model','key','person')   # person: multi-user hubs only
 UC_GROUP_WORDS=dict(project='project',agent='agent',model='model',key='computer or app',person='person')
 UC_DEFAULTS=dict(keep_days=400,tz_minutes=0,people_see_own='on')
@@ -306,15 +307,42 @@ def _person_filter(c,person,multi):
 def _people_choices(c,multi):
  if not multi: return []
  return [dict(id='owner',name='The hub owner')]+[dict(id=r['id'],name=r['name']) for r in c.execute('SELECT id,name FROM users ORDER BY name COLLATE NOCASE,id')]
-def usage_cost(month: str='',by: str='project',person: str=''):
+def _recent(c,days,where='',args=(),multi=False,only=''):
+ """The last days days, today included, in the hub's days (1.240.0, for widgets): a row for each project, agent and model with what it cost and
+ used, how many of its tokens have no price, and per_day as [day index, cost, tokens] for the days it did. Past UC_RECENT_ROWS rows the
+ cheapest are one row, Everything else. only: a project's id, for its rows alone (the rows then count within it)."""
+ if not isinstance(only,str): raise ValueError('project must be a project id, or empty for every project')
+ if only: where,args=where+' AND project=?',tuple(args)+(only,)
+ days=_whole('days',days,1,UC_RECENT_DAYS); tz=_uc_conf(c)['tz_minutes']*60
+ start=(int((time.time()+tz)//UC_DAY)-(days-1))*UC_DAY-tz; prices=_prices(c); cache={}; rows={}; unpriced=0
+ for r in _sums(c,start,start+days*UC_DAY,('project','agent','day'),where,args):
+  cost,un=_cost_of(r,prices,cache); t=r['input']+r['output']+r['cache_read']+r['cache_write']; unpriced+=un
+  acc=rows.setdefault((r['project'] or '',r['agent'] or '',r['model'] or ''),dict(cost=0.0,tokens=0,unpriced_tokens=0,days={}))
+  day=acc['days'].setdefault(min(max(r['day'],0),days-1),[0.0,0]); acc['cost']+=cost; acc['tokens']+=t; acc['unpriced_tokens']+=un; day[0]+=cost; day[1]+=t
+ project,agent,model=(_namer(c,g,multi) for g in ('project','agent','model'))
+ out=[dict(project=p,project_name=project(p),agent=agent(a),model=model(m),**v) for (p,a,m),v in rows.items()]
+ out.sort(key=lambda x:(-x['cost'],-x['tokens'],x['project_name'].casefold(),x['agent'],x['model']))
+ if len(out)>UC_RECENT_ROWS:
+  rest=dict(project=only,project_name='Everything else',agent='',model='',cost=0.0,tokens=0,unpriced_tokens=0,days={})
+  for x in out[UC_RECENT_ROWS-1:]:
+   for k in ('cost','tokens','unpriced_tokens'): rest[k]+=x[k]
+   for i,(a,b) in x['days'].items(): day=rest['days'].setdefault(i,[0.0,0]); day[0]+=a; day[1]+=b
+  out=out[:UC_RECENT_ROWS-1]+[rest]
+ for x in out: x['cost']=round(x['cost'],4); x['per_day']=[[i,round(a,4),b] for i,(a,b) in sorted(x.pop('days').items())]
+ return dict(days=[time.strftime('%Y-%m-%d',time.gmtime(start+tz+i*UC_DAY)) for i in range(days)],rows=out,unpriced_tokens=unpriced)
+def usage_cost(month: str='',by: str='project',person: str='',days: int=0,project: str=''):
  """Admin (portal): tokens and cost in one month (YYYY-MM, default this month, in the hub's months: usage_cost_settings tz_minutes), one row per
  project, agent, model, key (computer or app) or, on a multi-user hub, person (by). Each row: tokens of each kind, cost (reported, or priced
  from usage_prices), unpriced_tokens (a model with no price), reports, and cost and tokens per day. Also the month's totals and days, the months
  that have reports, the models without a price, every budget with this month's spending, and every storage quota with what it measures.
  On a multi-user hub, person (1.71.0) shows one person's usage alone (their id, or owner for the hub owner's own keys); people lists the
- choices. Budgets and quotas stay whole."""
+ choices. Budgets and quotas stay whole. days (1.240.0; 1 to 90): the last days in place of a month, and only {days, rows, unpriced_tokens}: a
+ row for each project, agent and model with its cost, tokens, unpriced_tokens and per_day ([day index, cost, tokens]). project, with days: that
+ project's rows alone."""
+ if project and days==0: raise ValueError('project goes with days')
  with connect() as c:
   multi=_multi(c); conf=_uc_conf(c)
+  if days!=0: where,args,_=_person_filter(c,person,multi); return _recent(c,days,where,args,multi,project)
   if by not in UC_GROUPS or (by=='person' and not multi): raise ValueError('by must be one of: '+', '.join(g for g in UC_GROUPS if multi or g!='person'))
   where,args,_pname=_person_filter(c,person,multi)
   label,start,end=_month(month,conf['tz_minutes'])
@@ -714,12 +742,15 @@ def usage_mine(device_id,month: str=''):
    budgets+=[dict(p,scope='people') for b in _budget_rows(c,cur,cs,ce,multi) if b['scope']=='people' for p in b['people'] if p['who']==user]
   return dict(month=label,totals=total,**by,budgets=[{k:b[k] for k in ('scope','metric','amount','warn_at','used','share','level') if k in b} for b in budgets],
    note='Costs are list prices; budgets never stop an agent.')
-def me_usage_of(user_id,month=''):
- """A person's own page (hub 1.54.0): their tokens and cost in a month by agent, project and model, their budget and their storage quota."""
+def me_usage_of(user_id,month='',days=0,project=''):
+ """A person's own page (hub 1.54.0): their tokens and cost in a month by agent, project and model, their budget and their storage quota. days
+ (1.240.0): their own last days instead, as usage_cost with days, and with project that project's alone."""
+ if project and days==0: raise ValueError('project goes with days')
  with connect() as c:
   conf=_uc_conf(c)
   if not _multi(c): return dict(shown=False,why='Usage is shown on the owner\'s portal on a one-person hub.')
   if conf['people_see_own']!='on': return dict(shown=False,why='The hub\'s owner does not show people their own usage.')
+  if days!=0: return dict(shown=True,**_recent(c,days,' AND user=?',(user_id,),True,project))
   label,start,end=_month(month,conf['tz_minutes'])
   total,by=_own(c,start,end,' AND user=?',(user_id,),_prices(c))
   cur,cs,ce=_month('',conf['tz_minutes']); budget=None

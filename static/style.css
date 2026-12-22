@@ -998,6 +998,53 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .widget-preview{padding:var(--s4);border-radius:var(--r-md)}
 .widget-preview h2{margin:0;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 @media (max-width:760px){.widget-builder-link{grid-template-columns:minmax(0,1fr)}}
+/* An arranged page, hub 1.236.0 (static/js/widget-grid.js, widgets-arrange.js): twelve columns and rows of 4 px; the script gives each slot its
+   columns and rows, so nothing overlaps whatever is in it. A widget with a height of its own scrolls inside; on a phone (is-one) that height is a limit. */
+.widgets-grid.is-free{grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:4px;row-gap:0;position:relative}
+.widgets-grid.is-free>.widget-slot{display:flow-root;position:relative;align-self:start;min-width:0;container-type:inline-size}
+.widgets-grid.is-free>.widget-slot>:not(.widget-frame){margin:0 0 var(--s5)!important;max-width:100%}
+.widgets-grid.is-free>.has-height{height:calc(var(--wh) + var(--s5))}
+.widgets-grid.is-free>.has-height>:not(.widget-frame){height:var(--wh);overflow:auto;overscroll-behavior:auto}
+.widgets-grid.is-free.is-one>.has-height{height:auto}
+.widgets-grid.is-free.is-one>.has-height>:not(.widget-frame){height:auto;max-height:var(--wh)}
+.widgets-grid.is-free>.widget-slot:focus-within{z-index:2}
+.widgets-bar{gap:var(--s2)}
+.widgets-grid.is-arranging>.widget-slot{min-height:calc(44px + var(--s5));user-select:none;-webkit-user-select:none}
+.widgets-grid.is-arranging+*+.widgets-bar,.widgets-grid.is-arranging~.widgets-bar{display:none}
+.widgets-grid.is-arranging>.widget-slot{scroll-margin-block:16px 11rem}   /* clear of the bar that stays at the foot of the screen */
+.widget-frame{position:absolute;inset:0 0 var(--s5);z-index:3;border:1px dashed var(--line-3,var(--line-2));border-radius:var(--r-md);cursor:grab}
+.widget-frame:hover,.widget-frame:focus-within,.is-held>.widget-frame{border-color:var(--accent);border-style:solid}
+.widget-grip,.widget-more{position:absolute;top:0;min-height:36px;margin:0;border:0;border-radius:0;background:var(--surface-2,var(--surface));color:var(--text);box-shadow:none}
+.widget-grip{left:0;right:44px;display:flex;align-items:center;gap:8px;padding:0 10px;text-align:left;font-weight:600;font-size:var(--fs-sm);cursor:grab;touch-action:none;border-start-start-radius:var(--r-md);border-bottom:1px solid var(--line)}
+.widget-more{right:0;width:44px;padding:0;font-size:1.1rem;border-start-end-radius:var(--r-md);border-bottom:1px solid var(--line)}
+.widget-grip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.widget-dots{color:var(--muted);flex:none}
+.widget-grip:hover,.widget-more:hover{background:var(--accent-soft)}
+.widget-grip:active{transform:none}
+.widget-handle{position:absolute;touch-action:none}
+.widget-handle.at-e{top:36px;bottom:14px;right:-7px;width:14px;cursor:ew-resize}
+.widget-handle.at-s{left:14px;right:22px;bottom:-7px;height:14px;cursor:ns-resize}
+.widget-handle.at-se{right:-6px;bottom:-6px;width:24px;height:24px;cursor:nwse-resize}
+.widget-handle.at-e::after,.widget-handle.at-s::after{content:"";position:absolute;border-radius:3px;background:var(--accent);opacity:.75}
+.widget-handle.at-e::after{left:5px;width:4px;height:28px;top:calc(50% - 14px)}
+.widget-handle.at-s::after{top:5px;height:4px;width:28px;left:calc(50% - 14px)}
+.widget-handle.at-se::after{content:"";position:absolute;right:6px;bottom:6px;width:12px;height:12px;border-right:4px solid var(--accent);border-bottom:4px solid var(--accent);border-end-end-radius:6px}
+.is-one .widget-handle.at-e,.is-one .widget-handle.at-se{display:none}
+.is-held{z-index:20;opacity:.94}
+.is-held>.widget-frame,.is-held>.widget-frame .widget-grip{cursor:grabbing}
+.is-held>:not(.widget-frame){box-shadow:var(--sh-3)}
+.has-held .widget-slot:not(.is-held) .widget-handle{visibility:hidden}
+.widget-landing{border:2px dashed var(--accent);border-radius:var(--r-md);background:var(--accent-soft);margin-bottom:var(--s5);min-width:0}
+.widgets-arrange-bar{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:25;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 0 var(--s4);padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-3)}
+.widgets-arrange-bar p:first-child{flex:1 1 16rem;margin:0;font-size:var(--fs-sm);min-width:0}
+@media (pointer:coarse){
+  .widget-grip,.widget-more{min-height:44px}
+  .widgets-arrange-keys{display:none}
+  .widget-handle.at-e{top:44px;right:-12px;width:24px}.widget-handle.at-e::after{left:10px}
+  .widget-handle.at-s{bottom:-12px;height:24px}.widget-handle.at-s::after{top:10px;width:44px;left:calc(50% - 22px)}
+  .widget-handle.at-se{right:-10px;bottom:-10px;width:40px;height:40px}.widget-handle.at-se::after{right:10px;bottom:10px}
+}
+@media (max-width:760px){.widgets-arrange-bar p:first-child{flex-basis:100%}.widgets-arrange-bar{bottom:max(8px,env(safe-area-inset-bottom))}}
 /* Widgets 1.97.0: charts (bars across, a donut, a line over days), the filter by a column's value, and Right now's parts in Customize.
    Series colours come from the palette: accent and info, then softer shades of each; Other is the line colour. */
 .widget-chart{min-width:0}
@@ -1027,6 +1074,33 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .widget-line-area{fill:var(--accent-soft);stroke:none}
 .widget-line-stroke{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .widget-where{font-style:italic}
+/* What opens when it is pressed, limits on a number and the ready-made widgets, hub 1.240.0 (static/js/widgets-open.js, widgets.js) */
+.widget-go,.widget-legend-go{display:inline;min-height:0;margin:0;padding:0;border:0;border-radius:var(--r-xs);background:none;box-shadow:none;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;text-decoration:none;cursor:pointer}
+.widget-go:hover,.widget-legend-go:hover .widget-legend-name{background:none;color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
+.widget-go:active:not(:disabled),.widget-legend-go:active:not(:disabled),button.widget-hbar:active:not(:disabled){transform:none}
+.widget-list .widget-go,.widget-table .widget-go{color:var(--accent-ink)}
+.widget-table .widget-go{font-weight:550}
+.widget-legend-go{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:24px}
+button.widget-hbar{width:100%;min-height:24px;margin:0;padding:0;border:0;border-radius:var(--r-xs);background:none;box-shadow:none;color:inherit;font-weight:400;text-align:left;white-space:normal}
+button.widget-hbar:hover{background:none}
+button.widget-hbar:hover .widget-hbar-label{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
+.widget-donut-part.is-live{cursor:pointer;pointer-events:stroke}
+.widget-hit{fill:var(--accent);fill-opacity:0;cursor:pointer;outline:none}
+.widget-hit:hover{fill-opacity:.14}
+.widget-bars-svg[role=group],.widget-line-svg[role=group]{cursor:pointer}
+.widget-hit:focus-visible{fill-opacity:.2;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.widget-limit{display:flex;align-items:baseline;gap:6px;margin:var(--s1) 0 0;font-size:var(--fs-sm);font-weight:550}
+.widget-limit.is-ok{color:var(--success)}.widget-limit.is-unknown{color:var(--muted)}.widget-limit.is-warn,.widget-number.is-warn strong{color:var(--warn)}.widget-limit.is-bad,.widget-number.is-bad strong{color:var(--danger)}
+.widget-limit-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2)}
+.widget-limit-row input,.widget-limit-row select{min-width:0;width:100%}
+.widget-field[hidden]{display:none}
+.widget-rows{overflow-x:auto;min-width:0}
+.widget-ready{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:var(--s2)}
+.widget-ready li{display:grid;min-width:0}
+.widget-ready-one{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;padding:10px 12px;text-align:left;white-space:normal;font-weight:400}
+.widget-ready-one small{overflow-wrap:anywhere}
+@media (pointer:coarse){.widget-list .widget-go,.widget-table .widget-go,.widget-data>p .widget-go{display:inline-block;padding-block:5px}.widget-legend-go,button.widget-hbar{min-height:36px}}
+@media (max-width:760px){.widget-limit-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.widget-limit-row>:first-child{grid-column:1/-1}}
 .widget-where-box{border:1px solid var(--line);border-radius:var(--r-sm);padding:var(--s3);display:flex;flex-direction:column;gap:var(--s2);margin:0;min-width:0}
 .widget-where-box[hidden]{display:none}
 .widget-where-box legend{font-size:var(--fs-sm);font-weight:600;padding:0 4px}
@@ -1849,3 +1923,56 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .planted-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;justify-content:space-between}
 .planted-item .row-info,.planted-item .row-title{min-width:0;overflow-wrap:anywhere}
 .card-top .planted-mark{margin-left:auto}
+/* The board by hand (hub 1.239.0): Edit in a task's pop-up (static/js/board-edit.js), and the ⠿ on a card that moves it and sets its priority
+   (static/js/board-arrange.js). The ghost and the landing line never take a press; the button is a finger wide on a touch screen. */
+.be-form{display:grid;gap:var(--s3);min-width:0}
+.be-form>*{margin:0;min-width:0}
+.be-form textarea{width:100%}
+.be-waits{max-height:14rem;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);padding:var(--s2);margin-top:var(--s2)}
+.be-wait{display:block;margin:0;padding:4px 0;overflow-wrap:anywhere}
+.be-wait[hidden]{display:none}
+.be-clash{border:1px solid var(--warn);border-radius:var(--r-sm);padding:var(--s3)}
+.be-clash h4{margin:var(--s3) 0 var(--s1)}
+.be-both{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--s2)}
+.be-both>div{min-width:0}
+.be-both pre{max-height:12rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 var(--s2)}
+.ba-has{position:relative}
+.ba-has>.board-card{padding-right:36px}
+.ba-grip{position:absolute;top:4px;right:4px;width:28px;height:28px;min-height:0;padding:0;display:grid;place-items:center;border:0;background:transparent;color:var(--muted);cursor:grab;touch-action:none;border-radius:var(--r-sm);line-height:1}
+.ba-grip:hover,.ba-grip:focus-visible,.ba-grip[aria-expanded=true]{background:var(--accent-soft);color:var(--text)}
+.ba-grip.ba-still{cursor:pointer;touch-action:auto}
+.board-selecting .ba-has>.ba-grip{top:0}
+.ba-fold-grip{position:static;flex:none;order:2}
+.board-fold>summary .board-fold-why{order:3}
+.ba-mark{display:inline-block;font-size:12px;line-height:1.35;color:var(--text-2);border:1px solid var(--line-2);border-radius:999px;padding:0 7px;margin-top:3px;max-width:100%;overflow-wrap:anywhere}
+.ba-mark-next{border-color:var(--accent-line);color:var(--accent-ink);font-weight:600}
+.ba-own{margin:0 0 var(--s2);padding:0 4px}
+.ba-menu{position:fixed;right:auto;z-index:60;min-width:min(240px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:80vh;overflow:auto}
+.ba-menu .hc-menu-item{padding:7px 12px;font-weight:400}
+.ba-menu [aria-checked]{padding-left:32px;position:relative}
+.ba-menu [aria-checked=true]::before{content:'✓';position:absolute;left:12px}
+.ba-menu .ba-off{opacity:.5;cursor:default}
+.ba-menu-head{font-size:var(--fs-sm);padding:6px 12px 2px}
+.ba-held{opacity:.45;outline:2px dashed var(--accent-line);outline-offset:2px}
+.ba-landing{height:4px;border-radius:2px;background:var(--accent);pointer-events:none;flex:none}
+.ba-ghost{position:fixed;left:0;top:0;z-index:70;display:grid;gap:2px;max-width:min(280px,80vw);padding:8px 10px;background:var(--surface);border:1px solid var(--accent-line);border-radius:var(--r-sm);box-shadow:var(--sh-2);pointer-events:none}
+.ba-ghost strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ba-ghost small{color:var(--text-2)}
+.ba-dragging,.ba-dragging *{user-select:none;-webkit-user-select:none;cursor:grabbing!important}
+.board-col.ba-can{outline:2px dashed var(--accent);outline-offset:-2px}
+.board-col.ba-cannot{opacity:.6}
+@media (pointer:coarse){.ba-grip{width:44px;height:44px;top:0;right:0}.ba-has>.board-card{padding-right:48px}.ba-menu .hc-menu-item{min-height:44px}}
+@media (max-width:600px){.ba-menu{max-width:none;right:12px}}
+.bv-all{flex:1 1 auto;text-align:left;font-size:var(--fs-sm);font-weight:400;min-height:0}
+@media (pointer:coarse){.bv-all{min-height:44px}}
+/* Find work on the board (static/js/board-filter.js): one row over the items and columns, the rest under More filters, and your named views */
+.bf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:var(--s3);min-width:0}
+.bf-bar[hidden],.bf-picks[hidden],.bf-views[hidden]{display:none}
+.bf-bar input[type=search]{flex:1 1 200px;width:auto;max-width:360px;min-width:0;margin:0}
+.bf-picks,.bf-views{display:flex;flex-wrap:wrap;gap:var(--s2);flex:1 1 100%;min-width:0}
+.bf-picks select{flex:0 1 180px;width:auto;min-width:120px;max-width:100%;margin:0}
+.bf-picks select.bf-set{border-color:var(--accent-line)}
+.bf-views .chip{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+#board-panel.bf-on .board-done{display:none}
+@media (max-width:600px){.bf-bar input[type=search]{flex-basis:100%;max-width:none}.bf-picks select{flex:1 1 40%}}
+@media (pointer:coarse){.bf-bar .chip,.bf-bar button{min-height:44px}}

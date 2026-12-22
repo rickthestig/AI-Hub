@@ -12,7 +12,7 @@ function uxAgo(ts,now){
 function uxBlocker(t,now){
   now=now||Date.now()/1000;
   if(!t||['done','cancelled'].includes(t.status))return null;
-  const p=t.pickup||{},who=p.taken_by||'',beat=p.heartbeat||null,fresh=beat&&now-beat<15*60;
+  const p=t.pickup||{},who=p.taken_by?p.computer||p.taken_by:'',beat=p.heartbeat||null,fresh=beat&&now-beat<15*60;
   const on=who?'on '+who:'';
   const reason=String(p.retry_reason||'');
   if(t.paused)return {kind:'paused',why:'It is paused'+(typeof t.paused==='string'?': '+t.paused:'')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',

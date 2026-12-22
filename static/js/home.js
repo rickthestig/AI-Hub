@@ -1,5 +1,18 @@
 /* Home reads the same permission-scoped data as Board, Projects and Approvals. */
-let homeBusy=false,homeGeneration=0,homeFocusListener;
+let homeBusy=false,homeGeneration=0,homeFocusListener,homeDraw=null,homeFree=null;
+/* 1.236.0: on a Home someone arranged (static/js/widgets-arrange.js) each panel marked data-part is a widget of its own: homeShow hands them to
+   the widget section and keeps the rest. When the layout changes from one to the other, Home is drawn again from what it last read. */
+function homeArranged(){const w=window.AIHubWidgets;return !!(w&&w.arranged&&w.arranged('projects'))}
+function homeShow(box,content){
+  if(homeArranged()){const map={};for(const n of [...content.querySelectorAll('[data-part]')]){map[n.dataset.part]=n;n.remove()}AIHubWidgets.panels('projects',map)}
+  box.replaceChildren(content);
+}
+function homeKnown(){   // the layout first, so an arranged Home is not drawn twice; a slow answer holds nothing up
+  const w=window.AIHubWidgets;if(!w||!w.arranged)return Promise.resolve();
+  if(homeFree===null){homeFree=false;w.watch(()=>{const f=homeArranged();if(f!==homeFree){homeFree=f;if(homeDraw&&currentView==='home')homeDraw()}})}
+  return Promise.race([Promise.resolve(w.ready).catch(()=>{}),new Promise(r=>setTimeout(r,1500))]);
+}
+function homeFocused(){const a=document.activeElement,box=$('home-overview');return !!(a&&(box.contains(a)||(a.closest&&a.closest('#home-view [data-part]'))))}
 function groupHome(board){
   const rows=[...Object.values(board.columns).flat(),...(board.repeating?.open||[]),...(board.items||[]).filter(t=>t.status==='needs_you')];
   const group=states=>{
@@ -61,10 +74,12 @@ async function homeRefresh(){
     let pending=sources.length;
     state.textContent='Updating Home...';
     const first=!box.childElementCount;
+    const known=homeKnown();
     const refresh=async source=>{
       const [key,op,,args={}]=source;
       try{data[key]=await api(op,args,portalDeadline());failed.delete(key)}
       catch{failed.add(key)}
+      await known;
       pending--;
       if(currentView!=='home'||document.hidden)return;
       if(first||!pending)paint();
@@ -74,7 +89,7 @@ async function homeRefresh(){
       const {board,inbox,insights,list,deploys,incidents}=data;
       const content=document.createDocumentFragment(),grid=el('div',undefined,'home-grid');
       const openBoard=()=>view('board'),openProjects=()=>$('projects-tab').click();
-      const main=el('div',undefined,'home-stack');
+      const main=el('div',undefined,'home-stack'),seen=$('home-view')||box;   // what was open before, in Home or in the widgets
       const sections=new Map();
       function decision(group,row){
         if(!sections.has(group))sections.set(group,[]);
@@ -109,8 +124,8 @@ async function homeRefresh(){
           b.append(el('span',label),el('strong',String(n),n?'home-'+kind:''));
           strip.append(b);
         }
-        content.append(strip);
-        const panel=homePanel('Work queue',openBoard,'Open board');
+        strip.dataset.part='home-totals';content.append(strip);
+        const panel=homePanel('Work queue',openBoard,'Open board');panel.dataset.part='home-queue';
 
         const running=new Set((insights?.runs||[]).map(r=>r.id));
         const rows=Object.values(groups).flatMap(g=>g.items)
@@ -129,7 +144,7 @@ async function homeRefresh(){
         }
         if(!rows.length&&!running.size)panel.append(el('p','No open tasks. Continue a project to get started.','muted'));
         if(insights?.runs?.length){
-          const live=homePanel('Running now',openBoard,'All tasks');
+          const live=homePanel('Running now',openBoard,'All tasks');live.dataset.part='home-running';
           for(const r of insights.runs){
             const bits=[r.phase,r.model,r.limit&&r.used+'/'+r.limit+' requests',r.retries&&r.retries+' retries',r.fixes&&r.fixes+' fixes',r.checkpoint_at&&'Draft saved '+ago(r.checkpoint_at)];
             const timer=pill('',r.limit&&r.used>=r.limit?'warn':'info');
@@ -143,7 +158,7 @@ async function homeRefresh(){
       }
       const side=el('div',undefined,'home-stack');
       if(insights?.checks?.length&&inbox){
-        const panel=homePanel('Integration checks',approvalsOpen,'Approvals');
+        const panel=homePanel('Integration checks',approvalsOpen,'Approvals');panel.dataset.part='home-checks';
         for(const check of insights.checks){
           const row=homeRow(check.project,'Revision '+check.revision+' / '+check.count+' staged / '+ago(check.checked),
             pill(check.stale?'Retest':'Worker passed',check.stale?'warn':'success'),approvalsOpen);
@@ -151,8 +166,8 @@ async function homeRefresh(){
         }
         if(panel.childElementCount>1)side.append(panel);
       }
-      const systems=el('details',undefined,'home-systems');
-      const previous=box.querySelector('.home-systems');
+      const systems=el('details',undefined,'home-systems');systems.dataset.part='home-systems';
+      const previous=seen.querySelector('.home-systems');
       systems.open=previous?previous.open:insights?.control?.running===false;
       systems.append(el('summary','Workers and orchestration'+(insights?.workers?' ('+insights.workers.length+')':'')));
       if(insights?.control){
@@ -172,7 +187,7 @@ async function homeRefresh(){
         systems.append(panel);
       }
       if(deploys?.projects?.length){   // 1.159.0: saved, pulled, tested and live, and the step that failed (hubstore/deploy_steps.py)
-        const panel=homePanel('Deploys',openProjects,'All projects');
+        const panel=homePanel('Deploys',openProjects,'All projects');panel.dataset.part='home-deploys';
         const word={done:'done',passed:'passed',skipped:'skipped',failed:'failed',running:'running',waiting:'waiting'};
         for(const p of deploys.projects){
           for(const h of p.homes){
@@ -188,13 +203,13 @@ async function homeRefresh(){
       }
       let attention=null;
       if(sections.size){
-        const decisions=homePanel('Needs your attention');
+        const decisions=homePanel('Needs your attention');decisions.dataset.part='home-attention';
         decisions.classList.add('home-attention');
         for(const [group,rows] of sections){
           const part=el('details',undefined,'home-decisions');
           const key=group.split(' ')[0];
           part.dataset.group=key;
-          const previous=box.querySelector('.home-decisions[data-group="'+key+'"]');
+          const previous=seen.querySelector('.home-decisions[data-group="'+key+'"]');
           part.open=previous?previous.open:true;
           part.append(el('summary',group+' ('+rows.length+')'),...rows.slice(0,4));
           if(rows.length>4){
@@ -212,7 +227,7 @@ async function homeRefresh(){
       if(attention){attention.classList.add('home-wide');grid.append(attention)}
       if(main.childElementCount)grid.append(main);
       if(list){
-        const panel=homePanel('Recent projects',openProjects,'All projects');
+        const panel=homePanel('Recent projects',openProjects,'All projects');panel.dataset.part='home-recent';
         for(const p of [...list].sort((a,b)=>b.updated-a.updated).slice(0,4)){
           const entry=el('div',undefined,'home-project');
           entry.append(homeRow(p.name,'Revision '+p.revision,timeEl(p.updated),()=>openProject(p.id)));
@@ -251,19 +266,21 @@ async function homeRefresh(){
       }
       content.append(grid);
       homeFocusListener?.abort();
-      if(box.contains(document.activeElement)){
+      if(homeFocused()){
         homeFocusListener=new AbortController();
         const active=document.activeElement;
         state.textContent='Updates paused while using Home controls.';
         active.addEventListener('blur',()=>queueMicrotask(()=>{
-          if(box.contains(active)&&currentView==='home')paint();
+          if((box.contains(active)||active.isConnected)&&currentView==='home')paint();
         }),{once:true,signal:homeFocusListener.signal});
         return;
       }
-      box.replaceChildren(content);
+      const any=grid.childElementCount;
+      homeShow(box,content);
       homeClock();
-      state.textContent=pending?'Updating Home...':failed.size?'Some sections could not load.':grid.childElementCount?'Updated '+(typeof fmtTime==='function'?fmtTime(new Date()):new Date().toLocaleTimeString()):'No workspace data available for this account.';
+      state.textContent=pending?'Updating Home...':failed.size?'Some sections could not load.':any?'Updated '+(typeof fmtTime==='function'?fmtTime(new Date()):new Date().toLocaleTimeString()):'No workspace data available for this account.';
     }
+    homeDraw=paint;
     if(!pending)paint();
     // Avoid moving existing rows on each response. Surface partial results on a slow refresh.
     const slow=first?null:setTimeout(()=>{if(pending)paint()},1500);
@@ -273,7 +290,7 @@ async function homeRefresh(){
 }
 function homeClock(){
   if(currentView!=='home'||document.hidden)return;
-  for(const el of document.querySelectorAll('#home-overview [data-started]')){
+  for(const el of document.querySelectorAll('#home-view [data-started]')){
     const s=Math.max(0,Math.floor((Date.now()-Number(el.dataset.started))/1000));
     el.textContent=Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';
   }

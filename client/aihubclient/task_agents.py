@@ -60,9 +60,17 @@ def run_agent(argv, cwd, minutes, env=None):
     if env is not None:
         extra['env'] = env
     try:
-        r = subprocess.run(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                           timeout=minutes * 60, **extra)
-        return r.returncode, r.stdout or '', r.stderr or ''
+        with subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                              errors='replace', **extra) as r:
+            tasks.claim_child(r.pid)   # aihub-1.92.0 (task_claims.py)
+            try:
+                out, err = r.communicate(timeout=minutes * 60)
+            except BaseException as e:   # as subprocess.run does
+                r.kill()
+                if sys.platform == 'win32' and isinstance(e, subprocess.TimeoutExpired):
+                    e.stdout, e.stderr = r.communicate()
+                raise
+        return r.returncode, out or '', err or ''
     except subprocess.TimeoutExpired as e:
         text = lambda v: v.decode('utf-8', 'replace') if isinstance(v, bytes) else (v or '')
         return f'stopped after {minutes:g} minutes', text(e.stdout), text(e.stderr)

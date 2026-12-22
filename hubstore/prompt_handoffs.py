@@ -439,11 +439,14 @@ def _may_read(c,r,device_id):
  return bool(own and own==r['from_pc']) or _addressed(c,r,device_id)
 def prompt_handoff_get(device_id,handoff_id):
  """The whole prompt handoff: prompt, status, progress and reply. Readable by the sender (and the other clients of its computer), by whoever took
- it, by keys it is still waiting for (and, from 1.97.1, the other clients of their computer), and by the portal."""
+ it, by keys it is still waiting for (and, from 1.97.1, the other clients of their computer), and by the portal. board (1.238.0, only when so):
+ the board handed it out and still follows it, so a client leaves it to the board when its run was cut off."""
  with connect() as c:
   r=_row(c,handoff_id)
   if not _may_read(c,r,device_id): raise ValueError('No such prompt handoff')
-  return _view(c,r)
+  out=_view(c,r)
+  if r['from_device']=='web' and c.execute('SELECT 1 FROM board_tasks WHERE handoff=? LIMIT 1',(r['id'],)).fetchone(): out['board']=True
+  return out
 def prompt_handoffs_sent(device_id,limit=10):
  """Device or connector: the prompt handoffs this key sent, newest first, with status and the start of each reply (prompt_handoff_get has it whole)."""
  with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]

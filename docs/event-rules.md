@@ -22,7 +22,7 @@ sends nothing.
 | An item, or a task on its own, finished on the board | Not the single tasks inside an item. |
 | A check before going live failed | The checks of a revision ended with at least one failed. Pressing Run again and failing again counts again. |
 | A save changed files that match | You name the patterns: `src/*`, `*.md`. A pattern without a `/` matches a file name in any folder. The hub's own saves (the start page, merged notes) do not count. |
-| A routine failed | One routine you pick, or any whose recipe is for this project. It counts when it could not be sent or its answer said it failed. |
+| A routine failed | One routine you pick, or any whose recipe is for this project. It counts when it could not be sent, when its answer said it failed, and (1.238.0) when it was skipped twice in a row because its last run never ended. |
 | Nothing was saved for some days | 1 to 365 days, once for each quiet time, however long it lasts. A save by a rule's own work does not start a new one. |
 
 A rule looks only at what happens after it was made, turned on, or given another *when*. The hub looks every 30 seconds; what happened while the hub was

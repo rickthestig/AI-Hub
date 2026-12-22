@@ -129,10 +129,11 @@ def me_alert_test(device_id: str,id: str):
  """Send a test alert to one of your alert destinations."""
  return store.notify_mine_test(device_id,id)
 # ---- a person's own usage (hub 1.54.0, hubstore/usage_cost.py; their page's Usage panel, static/js/me-usage.js) ----
-def me_usage(device_id: str,month: str=''):
+def me_usage(device_id: str,month: str='',days: int=0,project: str=''):
  """Your own tokens and cost in a month (YYYY-MM, default this month) by agent, project and model, your budget and your storage, when the
- hub's owner shows people their own usage."""
- return store.me_usage_of(store.sso_me(device_id)['user'],month)
+ hub's owner shows people their own usage. days (hub 1.240.0; 1 to 90): your last days instead, for a widget,
+ in one project alone when project (its id) is given."""
+ return store.me_usage_of(store.sso_me(device_id)['user'],month,days,project)
 # ---- a person's own chat accounts (hub 1.59.0, hubstore/chat_actions.py; their page's Chat accounts panel, static/js/me-chat.js) ----
 def me_chat_links(device_id: str):
  """Your own Slack and Teams accounts linked to you here, whether you may link one (the owner's choice) and what you may do from chat."""
@@ -207,10 +208,10 @@ def me_widgets_get(device_id: str):
  """Your own page's widgets: its layout (yours, your group's, everyone's or the built-in one), the built-in widgets, the widgets you may place
  (yours and the shared ones, each with whether you may read what it shows) and what you may build on here."""
  return store.me_widgets_get_of(device_id)
-def me_widget_save(device_id: str,spec: dict,id: str='',page: str=''):
+def me_widget_save(device_id: str,spec: dict,id: str='',page: str='',beside: str=''):
  """Build a widget (no id) or change one of yours: live data from what the hub's owners offer on people's pages, links or a note. page me puts
- a new one at the top of your page."""
- return store.me_widget_save_of(device_id,spec,id,page)
+ a new one at the top of your page, or (hub 1.240.0) with beside, a widget's id, right after that one."""
+ return store.me_widget_save_of(device_id,spec,id,page,beside)
 def me_widget_delete(device_id: str,id: str,undo: bool=False):
  """Delete one of your widgets. undo (hub 1.214.0): keep it for an hour and answer with `undo`, the value me_undo_restore takes."""
  return store.me_widget_delete_of(device_id,id,undo)

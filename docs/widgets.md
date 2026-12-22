@@ -1,8 +1,9 @@
 # Widgets
 
-Hub 1.92.0; charts, column filters and Right now's tiles 1.97.0. Code: hubstore/widgets.py (store), static/js/widgets.js (the page section, Customize and the builder), the wiring in
-hubweb/operations.py, hubweb/sso_ops.py, hubstore/admins.py and hubstore/access.py. Tests: hub_tests/widget_cases.py and
-portal_tests/widgets_test.js.
+Hub 1.92.0; charts, column filters and Right now's tiles 1.97.0; Arrange 1.236.0; what a press opens, ready-made
+widgets, limits, copies, and cost and tokens 1.240.0. Code: hubstore/widgets.py (store), static/js/widgets.js (the page section, Customize and the builder), static/js/widgets-arrange.js and widget-grid.js (Arrange and its sums), static/js/widgets-open.js (what a press opens), the wiring in
+hubweb/operations.py, hubweb/sso_ops.py, hubstore/admins.py and hubstore/access.py. Tests: hub_tests/widget_cases.py, widget_ready_cases.py and
+portal_tests/widgets_test.js, widgets_open_test.js, widgets_arrange_test.js, widget_grid_test.js, and the arrange pass of portal_tests/layout_check.py in a real browser.
 
 ## What people see
 
@@ -15,6 +16,7 @@ Projects and Status in the portal, and a person's own page on a hub for more tha
   always stays: to hide them all, take Right now off. A tile taken off makes no read, and the others share its row;
 - add a widget they built, or one an owner shared;
 - build a widget, or edit or delete one of theirs;
+- duplicate a widget (1.240.0): a copy of their own, or of a shared one they may read, beside the original and theirs to change;
 - reset the page to the layout they started with.
 
 Every change is saved at once and only for that person. Nothing a layout does changes what a panel shows or who may act on it.
@@ -28,7 +30,58 @@ Every change is saved at once and only for that person. Nothing a layout does ch
 A built-in panel someone took off is hidden, and on Projects and Status it stops refreshing until it is put back. A built-in panel a later version adds joins the end of
 every layout, so a panel someone took off never comes back by itself.
 
+## Arrange: drag and resize (1.236.0)
+
+**Arrange**, beside Customize, lets the person move and resize the widgets on the page itself. Done, or Escape, leaves it.
+
+| To | Mouse | Finger or pen | Keyboard, on the widget's bar |
+| --- | --- | --- | --- |
+| Move | drag it from anywhere on it | drag its bar; the page scrolls everywhere else | the arrow keys |
+| Resize | pull its right edge, lower edge or corner | the same | Shift with the arrow keys |
+| Give up a move | Escape | | |
+| Everything else | press the bar, or its three dots | tap them | Enter: Options |
+
+- **Options** has the width, the height, Move up, Move down, To the top, Take it off and, for one of yours, Edit it. All that dragging does works
+  from here too. Double-click the lower edge for a height that follows what is in the widget.
+- Each change is saved at once. **Undo** takes back one step at a time; **Put it all back** returns to the page as it was when Arrange was opened.
+- A page has twelve columns. A layout keeps each widget's first column (x), its width in columns (w, 3 to 12), its height in steps of 40 px (h, 0 for
+  as tall as what is in it) and the order. How far down a widget sits is worked out, never kept, so widgets never overlap and leave no holes.
+- In a small window or on a tablet the page shows halves: up to half a page wide is a half, wider is the whole row. A phone shows one column, in
+  order. Moving a widget there changes the order and leaves its place on a wide screen alone, unless it goes to the other half.
+- On an arranged Home its own panels are widgets as well: Totals, Needs your attention, Running now, Work queue, Integration checks, Deploys, Recent
+  projects and Workers and orchestration on the Classic one; Continue, Needs attention, In progress, Recent changes and Computers on the Simpler one.
+  Each look shows its own; the other's keep their places. A panel with nothing to show takes no room.
+- A page nobody arranged is drawn as before, and opening Arrange without changing anything saves nothing. Reset in Customize goes back to it.
+
+## Press a widget to get to what is behind it (1.240.0)
+
+- **A row** opens what it is about. In a list its name is the link, in a table its first cell.
+
+| Row | Opens |
+| --- | --- |
+| Saves, Projects, Project state, Deploy, Cost and tokens | the project |
+| Board | the task |
+| Waiting for a yes | that item in Settings, Approvals |
+| Agents | the project it works in, else its computer |
+| Computers | the computer on Connect devices |
+| Quick tasks | the task with its whole prompt and answer |
+| Audit trail | the whole entry, in a pop-up |
+| Memories, Skills, A file | the memory, the skill, the file |
+
+- **A number**, **a bar**, **a day of a line** and **a part of a donut** open the rows they count, in a pop-up that says what the rows have in
+  common ("Only where Outcome is "failed"") and has a button to the page they belong to. So do "+3 more" and the line under bars.
+- Many days make narrow bars, so a press anywhere on bars or a line opens the nearest day that has something. The pop-up says which day it is.
+- With the keys: bars and lines are one stop. The arrows, Home and End go through the days, Enter opens one.
+- A link is always to a place in this hub, made from the id the hub sent, never from a name or a text someone wrote. A row stays plain text when
+  the viewer may not open its place: a project that is not in their list, or a page their role does not have.
+- On a person's own page a row opens the project there, or goes to the part of the page it belongs to.
+- While the page is being arranged, and in the builder's preview, nothing opens.
+
 ## Building a widget
+
+**Build a widget** starts from a ready-made one (1.240.0) or from **Empty**. The ready-made ones are ordinary widgets: Needs me, Tasks that need
+me, Failed calls this week, Cost per day, Cost by project, Tokens by model, Quiet computers, My projects by last save, Saves per day, Board by
+status and Agents at work. Change anything before you save. Only those whose source the person may read are offered (hubstore/widgets.py WG_READY).
 
 A widget is one of:
 
@@ -52,7 +105,21 @@ A widget is one of:
 | A file | read_file (the first 80 lines) | project and path (needed) | | text |
 | Deploy | deploy_status | project (needed) | | text |
 | Board | board_list (portal only) | project | task, where, updated | list, number, table, chart |
-| Audit trail | audit_trail_list (portal only) | project, person, words | call, outcome, who, when | list, table, number, chart |
+| Audit trail | audit_trail_list (portal only) | project, person, words, days | call, outcome, who, when | list, table, number, chart |
+| Cost and tokens (1.240.0) | usage_cost, or me_usage on a person's page | project, days | project, agent, model, cost, tokens | number, bars, chart, table |
+
+**Cost and tokens** adds up either cost or tokens ("Adds up"), for the last 14 days or the widget's Days (90 at most), in the hub's own days (its time
+zone under Settings, Usage and alerts). Cost is at list prices, and tokens of a model without a price are said under it, for the
+rows the widget counts. The rights are those of
+the two reads: in the portal the roles that read Usage and cost, on a person's own page their own usage, and only while the owner shows people
+theirs. The hub answers `days` with one row for each project, agent and model, at most 500; the cheapest past that are one row, Everything else.
+A widget about one project sends `project` too, so those 500 rows are that project's own.
+
+**Limits on a number** (1.240.0): **Warn at** and **Bad at**, either or both, for a number at or above them or at or below them. The number then shows
+a color, a mark and a word: "Warning: at or above 10". Limits on a cost are in US dollars. Where the number and its limit would
+read the same though they differ, both show more figures ("$0.7996", "below $0.80"). A number of the Audit trail counts up to 500 entries, one of
+Quick tasks up to 200, the open ones first; past that it reads "500+". Its limit then speaks only when the rest cannot change it: "at or above"
+when it is reached already, "at or below" when the number is above it. Otherwise it says "Not known: only the newest 500 were counted".
 
 **Only rows where** (1.97.0): up to three conditions on the source's columns, each a column, how it matches (contains, is, is not, does not
 contain; case does not matter) and a value, such as Outcome is failed. A row stays when every condition holds. The builder offers the values
@@ -89,7 +156,7 @@ Owners (the hub's own account and co-owners) also get **For everyone** in Custom
 - **Building**: whether people and admins who are not owners build widgets. Widgets already built stay.
 - **What people may build on**: the sources offered on people's own pages.
 - **The layout people start with**: on Projects, Status or people's own page, for everyone or for a group, Right now's tiles included. Only
-  built-in and shared widgets go in it (`left_out` names the rest). Someone's own layout wins over a group's, a group's over everyone's, and that over the built-in one; a
+  built-in and shared widgets go in it (`left_out` names the rest). **Use the page as I arranged it** takes the owner's own arranged page, places included. Someone's own layout wins over a group's, a group's over everyone's, and that over the built-in one; a
   person in several groups gets the first group by name.
 - **Locked**: a built-in or shared widget that stays on everyone's page whatever their layout. Owners are never held by a lock.
 - **Sharing**: an owner shares one of their own widgets with everyone (they may add it to their pages); any owner stops sharing any of them.
@@ -100,9 +167,9 @@ Owners (the hub's own account and co-owners) also get **For everyone** in Custom
 | Operation | Who | What |
 | --- | --- | --- |
 | `widgets_get` | portal (every admin role) | pages, built-in panels, layouts, widgets, sources, and for owners on a multi-user hub `settings` |
-| `widget_save(spec, id, page)` | portal | build (no id) or change one of yours; `page` puts a new one at the top of that page |
+| `widget_save(spec, id, page, beside)` | portal | build (no id) or change one of yours; `page` puts a new one at the top of that page, and with `beside` (1.240.0, a widget's id) right after that one |
 | `widget_delete(id)` | portal | delete one of yours |
-| `widget_layout_set(page, layout)` / `widget_layout_reset(page)` | portal | your own layout `{order, size, removed, hidden}` of projects or status; hidden (1.97.0) is `{"right-now": [tiles taken off]}` |
+| `widget_layout_set(page, layout)` / `widget_layout_reset(page)` | portal | your own layout `{order, size, removed, hidden, place}` of projects or status; hidden (1.97.0) is `{"right-now": [tiles taken off]}`; place (1.236.0) is `{id: {x, w, h}}`, left out it stays as it is and `{}` clears it |
 | `widget_share(id, shared)` | owners, multi-user | share yours, or stop sharing any |
 | `widgets_hub_set(locked, members_build, member_sources, page, group, layout, clear)` | owners, multi-user | the settings above |
 | `me_widgets_get`, `me_widget_save`, `me_widget_delete`, `me_widget_layout_set`, `me_widget_layout_reset` | a person on their own page | the same for page `me` |
@@ -117,8 +184,9 @@ Tables: `widget_defs` (id, owner, spec, shared), `widget_layouts` (person and pa
 ## Not done
 
 - No widgets from outside the hub: a widget reads only what the hub already offers.
-- No drag and drop: Customize uses Up and Down buttons.
+- No tabs or several dashboards on one page, and no widgets on a project's own page.
 - Charts count rows; they do not plot a value over time other than per day, and there is no chart across two columns.
 - Conditions are all-of (and), not any-of (or).
+- A cost widget has no person, computer or month to choose: Usage and cost on Status has those.
 - Only Right now is made of tiles that come off one by one.
 - The owners' start layouts and locks are set in the portal's Customize, not under Settings, People.

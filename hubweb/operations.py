@@ -580,6 +580,7 @@ ADMIN.update(contracts_rehearse=store.contracts_rehearse)
 # 1.178.0: a fair queue for board work (hubstore/fair_queue.py, docs/fair-queue.md)
 ADMIN.update({f.__name__:f for f in (store.queue_view,store.queue_explain,store.queue_settings,store.queue_settings_set)})
 UNAUDITED+=('queue_view','queue_explain','queue_settings')
+ADMIN['board_task_place']=store.board_task_place   # 1.239.0: your own order for waiting tasks (hubstore/board_places.py)
 # 1.179.0: project decisions for agents and their context packets (hubstore/decision_memory.py, docs/project-decisions.md); the hub names the caller
 OPS.update({f.__name__:f for f in (store.decision_add,store.decision_withdraw,store.decisions_list,store.decision_packet)})
 # 1.180.0: setup packages, one configured project carried to another hub (hubstore/setup_package.py, docs/setup-packages.md)

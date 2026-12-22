@@ -54,6 +54,15 @@ def _hand(c,handoff):
  if not handoff or handoff=='api': return None
  return c.execute('SELECT status,claimed_by,claimed,created,progress,lease_ttl,lease_until,model,finished,to_device,routed_to FROM prompt_handoffs WHERE id=?',(handoff,)).fetchone()
 
+def _computer(c,h):
+ """1.239.0: the name of the computer (or app) that has this hand-off, or that it was sent to; '' when it may go anywhere."""
+ from hubstore.formats import _pc
+ from hubstore.prompt_handoffs import _target_label
+ to=h['claimed_by'] or h['routed_to'] or h['to_device'] or ''
+ if not to: return ''
+ r=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(to,)).fetchone()
+ name=_target_label(c,_pc(r['fingerprint']) if r and r['fingerprint'] else to)
+ return name[:-11] if name.endswith(' (computer)') else name
 def _blocking(c,t):
  try: deps=json.loads(t['depends'] or '[]')
  except ValueError: deps=[]
@@ -86,10 +95,10 @@ def pickup_view(c,t,now=None,s=None,paused='',failure=None):
  thresholds); paused: why it is paused ('' when it is not); failure: its last failed try ({at, who, text}) or None."""
  now=now or time.time()
  if t['status'] in ('done','cancelled','needs_you'): return None
- h=_hand(c,t['handoff']); out=dict(phase='',label='',since=None,sent=t['sent'] if t['handoff'] else None,taken_by='',taken=None,heartbeat=None,
+ h=_hand(c,t['handoff']); out=dict(phase='',label='',since=None,sent=t['sent'] if t['handoff'] else None,taken_by='',computer='',taken=None,heartbeat=None,
   progress=None,model='',provider='',blocking=[],retry_reason='',retry_at=None,alert='',lease='',quiet_for=None,quiet_allowed=None)
  if h:
-  out['model']=h['model'] or ''; out['provider']=_provider(h['model'])
+  out['model']=h['model'] or ''; out['provider']=_provider(h['model']); out['computer']=_computer(c,h)
  if t['status']=='todo':
   if t['needs_yes']: out['phase']='needs_yes'
   elif paused: out['phase']='paused'
@@ -243,8 +252,9 @@ def board_stamp(device_id='web',project_id: str=''):
   a=c.execute('SELECT count(*),max(updated) FROM board_tasks').fetchone()
   b=c.execute("SELECT count(*),max(COALESCE(h.claimed,0)),max(COALESCE(h.finished,0)),count(g.handoff) FROM board_tasks t "
    "JOIN prompt_handoffs h ON h.id=t.handoff LEFT JOIN board_progress g ON g.handoff=t.handoff WHERE t.status IN ('underway','review')").fetchone()
+  own=c.execute('SELECT count(*),max(seq) FROM board_places').fetchone()   # 1.239.0: a place given by hand
   pend=c.execute("SELECT count(*) FROM board_tasks t JOIN prompt_handoffs h ON h.id=t.handoff WHERE t.status IN ('underway','review') AND (h.status='pending' OR h.progress='running')").fetchone()[0]
- raw=repr((tuple(a),tuple(b),pend,int(time.time()//60)))   # the minute: ages and alerts move on (heartbeats alone do not redraw the board)
+ raw=repr((tuple(a),tuple(b),tuple(own),pend,int(time.time()//60)))   # the minute: ages and alerts move on (heartbeats alone do not redraw the board)
  return dict(stamp=hashlib.sha256(raw.encode()).hexdigest()[:16])
 
 def board_shown(device_id='web',cards: list | None=None):

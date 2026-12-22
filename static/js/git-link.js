@@ -94,7 +94,9 @@ function gitLinked(g,project,edit){
     out.push(c);
   }
   if(g.settled_files&&g.settled_files.length){const n=g.settled_files.length;out.push(el('p',`${n} file${n===1?'':'s'} you settled ${n===1?'waits':'wait'} for the next sync to carry over the version you kept. Your choice holds until then.`,'muted small-note'))}   // 1.85.1
-  if(g.skipped&&g.skipped.length)out.push(el('p','Left in Git (too large for the hub): '+g.skipped.slice(0,10).join(', ')+(g.skipped.length>10?` and ${g.skipped.length-10} more`:''),'muted small-note'));
+  const twins=g.skipped_names||[],large=(g.skipped||[]).filter(x=>!twins.includes(x)),some=l=>l.slice(0,10).join(', ')+(l.length>10?` and ${l.length-10} more`:'');
+  if(large.length)out.push(el('p','Left in Git (too large for the hub): '+some(large),'muted small-note'));
+  if(twins.length)out.push(el('p','Left in Git (the name differs from another file\'s only in capital letters, and Windows and macOS keep only one of them): '+some(twins)+'. Rename one of them in Git and it comes in.','muted small-note'));
   out.push(gitRules(g,project,edit),gitChecks(g,project,edit),gitStage(g,project,edit),gitSign(g,project,edit));   // 1.86.0
   if(g.requests&&g.requests.length){
     out.push(el('h4','Pull requests from the hub'));

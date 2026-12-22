@@ -2,7 +2,7 @@
    devices, Skills or Settings after the # as you move, and opens the same
    place again when the page loads: a reload, a sign-in that comes back (base.js stepUp and the sign-in after a session ends pass the whole
    address as next), or an address someone kept. #project/<id>/<tab>/<revision> (the tab and revision only when not the overview or the
-   latest), #connections/<tab>, #board/<tab>, #board/task/<id> (1.223.0: a board task's pop-up while it is open), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status; Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
+   latest), #connections/<tab>, #board/<tab>, #board/find/<filter> (1.239.0, static/js/board-filter.js), #board/task/<id> (1.223.0: a board task's pop-up while it is open), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status; Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
    1.72.0) is a removal alert's Allow link: allow-link.js opens it on Settings, Approvals and it stays in the address while its panel is open. Loaded before app.js, which calls
    routeStart once the page is set up. Every top-level name here starts with route.
    Back and Forward (1.231.0; Q-06 in docs/audits/qol-2026-12-21/usability.md): each page, project, board task, decision and Help gets a history
@@ -37,6 +37,7 @@ function routeViewHash(){   // the page itself, whatever is open over it
     return '#settings'+(tab!==SETTINGS_TABS[0][0]||part?'/'+encodeURIComponent(tab):'')+part;
   }
   const t=typeof viewTabSets==='object'?viewTabSets[v]:null;
+  if(v==='board'&&typeof bfHash==='function'&&bfHash()&&(!t||t.current===t.buttons[0].dataset.tab))return bfHash();   // 1.239.0
   if(t)return '#'+v+(t.current!==t.buttons[0].dataset.tab?'/'+encodeURIComponent(t.current):'');
   return v==='home'?'':'#'+v;
 }
@@ -178,6 +179,7 @@ async function routeGo(hash){
     return true;
   }
   if(kind==='board'&&one==='task'&&two&&typeof boardOpen==='function'){view('board');await boardOpen(two);return true}   // 1.223.0: a board task's pop-up
+  if(kind==='board'&&one==='find'&&typeof bfGo==='function'){bfGo(two);return true}   // 1.239.0: the board with a filter
   const open={home:()=>view('home'),projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
   if(!open)return false;
   const p=open();   // each view shows at once and fills in when the hub answers

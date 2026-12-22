@@ -1,5 +1,17 @@
 # Work in progress
 
+## DASH - Claude Duet, 2026-12-22, base 1034
+
+- Cause: Erek, Dec 22: "start with the Git ignore change then keep working on improvements, like draggable and resizable widgets like in service now".
+- Hub 1.235.0 and client aihub-1.91.0 ([note](pending/gitignore-without-git-2026-12-22.md), [release page](releases/1.235.0.md)): Folders without git follow their .gitignore. Paths: client/aihubclient/gitignore.py (new), sync_rules.py, projects.py, cli.py, client/SETUP.md, client/tests/, hub_tests/folder_sync_cases.py.
+- Hub 1.236.0 ([note](pending/arrange-widgets-2026-12-22.md), [release page](releases/1.236.0.md), [guide](widgets.md)): Arrange: drag and resize widgets with a mouse, a finger or the keys. Paths: hubstore/widgets.py, static/js/widget-grid.js and widgets-arrange.js (new), widgets.js, home.js, home-calm.js, static/style.css, static/index.html, static/me.html, portal_tests/, hub_tests/widget_cases.py.
+- Hub 1.237.0 ([note](pending/links-1.237.0-2026-12-22.md), [release page](releases/1.237.0.md)): A restored linked hub pauses the link and asks; replaced keys take their settings along; Git gets the approved revision only. Paths: hubstore/key_moves.py (new), key_hygiene.py, peer_hubs.py, git_link.py, skills.py, pgdb.py, static/js/peer-hubs.js, git-link.js, hub_tests/links_cases.py, portal_tests/peer_rewound_test.js.
+- Hub 1.238.0 and client aihub-1.92.0 ([note](pending/alerts-keep-going-2026-12-22.md), [release page](releases/1.238.0.md)): Alerts wait out an outage, routines recover from a power cut, one bad event no longer blocks a webhook. Paths: hubstore/notify_retry.py (new), notify.py, notify_send.py, routines.py, webhooks.py, cost_ledger.py, client/aihubclient/task_claims.py, tasks.py, static/alerts.js, static/js/status.js, me-alerts.js, hub_tests/notify_retry_cases.py, keeps_going_cases.py.
+- Hub 1.239.0 ([note](pending/board-by-hand-2026-12-22.md), [release page](releases/1.239.0.md)): The board by hand: edit, order, bulk actions, filter and views, search. Paths: hubstore/board_places.py (new), board.py, board_verify.py, search_all.py, static/js/board-arrange.js, board-edit.js, board-filter.js (new), board.js, board-views.js, hub_tests/board_arrange_cases.py, portal_tests/.
+- Hub 1.240.0 ([note](pending/widgets-open-ready-2026-12-22.md), [release page](releases/1.240.0.md)): Widgets that open what is behind them, ready-made widgets, limits, Duplicate, cost and tokens. Paths: static/js/widgets-open.js (new), widgets.js, hubstore/widgets.py, usage_cost.py, hubweb/sso_ops.py, hub_tests/widget_ready_cases.py, portal_tests/.
+- Checks: Arrange in a real Chromium on the deploy gate (mouse, touch, reload); 16,000 random folders against git itself; the client suite; the whole suite in the cloud copy and on the deploy gate; an independent review.
+- Blockers: none.
+
 ## SOLID - Claude Duet, 2026-12-22, base 991
 
 - Cause: Erek, Dec 22: "find more major improvements, features to add, fixes etc and start those after the fixes" (the fixes: 1.227.0).

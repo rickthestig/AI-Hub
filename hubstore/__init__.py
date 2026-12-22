@@ -83,6 +83,7 @@ Module map, in import order (each imports only modules above it, so there are no
   skill_subs skill subscriptions (by tag, by name, pinned versions) and sync for computers and apps
   project_state  living project state: state page, history archive, pending notes merge, stale memories; a brief_me source
   webpush, notify, notify_send, notify_events  phone and chat alerts: the owner's destinations, sending, and the words of each alert
+  notify_retry  alerts that could not be sent: kept, sent again after growing waits, folded into one, and when a destination is paused
   locks      file and section locks with their holders: the save check, sections that follow their text, lock_files, unlock_files,
              locks_list, lock_break; plugs into agent_status (a stopped session's locks end) and brief_me (docs/design-teamwork.md)
   scratch    the agent scratchpad (intents, notes, questions, answers, done) and check_interference: closes intents on save, warns a
@@ -105,6 +106,7 @@ Module map, in import order (each imports only modules above it, so there are no
   scim       SCIM 2.0 provisioning (hub 1.46.0): the identity provider's people and groups, and its tokens (hubweb/scim_web.py is the HTTP side)
   notify_people  a person's own alerts (hub 1.49.0): their phones, computers and chat channels on their own page, as far as the owner allows
   key_networks   the networks each key is used from (hub 1.49.0): a key used from a new network raises the networks alert and an audit entry
+  key_moves      what follows a computer when its key is replaced (hub 1.237.0): every table and setting that names a key, and which records keep the old one
   key_hygiene    key hygiene (hub 1.51.0): the longest life of a key with reminders, network limits per key, replacing a key with a grace
              period (or the computer replacing its own), and revoking every key and app of a person or of the hub account at once
   reviews        skill and memory review in the approvals inbox (hub 1.52.0): each waiting change with its diff, applied on a yes, and

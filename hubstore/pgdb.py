@@ -544,9 +544,6 @@ class Connection:
   if self._ddl: self._ddl = False; schema_changed()
 
  def _prepare(self, w, sql, values):
-  if w.hub_schema != _SCHEMA_GEN or len(w.hub_stmts) > 3000:
-   if w.hub_stmts: w.simple('DEALLOCATE ALL')
-   w.hub_stmts = {}; w.hub_schema = _SCHEMA_GEN
   ent = w.hub_stmts.get(sql)
   if ent is not None and ent is not _TYPED: return ent
   sig = None
@@ -579,6 +576,9 @@ class Connection:
   """Prepare (once per connection) and run statements in one round trip. Raises pgwire.PgError (with .step) or a sqlite3 error."""
   w = self._wire()
   try:
+   if w.hub_schema != _SCHEMA_GEN or len(w.hub_stmts) > 3000:   # 1.237.0: before the first is prepared, never between two of one round trip (the earlier ones were gone then)
+    if w.hub_stmts: w.simple('DEALLOCATE ALL')
+    w.hub_stmts = {}; w.hub_schema = _SCHEMA_GEN
    steps = []
    for sql, values in stmts:
     name, oids, cols = self._prepare(w, sql, values)
@@ -767,9 +767,9 @@ class Connection:
  def _pragma(self, cur, name, arg):
   rows, cols = [], [name]
   if name == 'table_info':
-   cols = ['cid', 'name', 'type', 'notnull', 'dflt_value', 'pk']
+   cols = ['cid', 'name', 'type', 'notnull', 'dflt_value', 'pk']   # pk counts from 1 as in SQLite, and indkey from 0 (1.237.0: the first key column read as no key)
    raw = self._query("""SELECT (row_number() OVER (ORDER BY a.attnum) - 1)::bigint, a.attname::text, format_type(a.atttypid, a.atttypmod),
-    a.attnotnull::int::bigint, pg_get_expr(d.adbin, d.adrelid), coalesce(array_position(i.indkey::int2[], a.attnum), 0)::bigint
+    a.attnotnull::int::bigint, pg_get_expr(d.adbin, d.adrelid), coalesce(array_position(i.indkey::int2[], a.attnum) + 1, 0)::bigint
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
     WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum""", (arg or '',))

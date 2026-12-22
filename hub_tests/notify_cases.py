@@ -176,7 +176,7 @@ class NotifyStoreTests(unittest.TestCase):
   store.notify_event('alerts','Hub alert','Disk space is low'); self.flush()
   ids={t['id']:t for t in store.notify_settings()['targets']}
   self.assertNotIn(phone,ids); self.assertEqual((ids[hook]['failures'],ids[hook]['last_error'],ids[hook]['enabled']),(1,'HTTP 404',True))   # a webhook 404 is a failure, not a removal
-  for _ in range(_ns.NT_FAIL_LIMIT-1): store.notify_event('alerts','Hub alert','again')
+  for n in range(1,_ns.NT_FAIL_LIMIT): store.notify_retry(time.time()+n*3600)   # 1.238.0: the same alert goes again after growing waits (notify_retry_cases.py)
   self.flush(); t=store.notify_settings()['targets'][0]; self.assertEqual((t['failures'],t['enabled']),(_ns.NT_FAIL_LIMIT,False))
   self.assertFalse(store.notify_wanted('alerts'))   # nothing on wants it now
   self.status=lambda url: 204; t=store.notify_target_set(hook,enabled=True); self.assertEqual((t['failures'],t['last_error'],t['enabled']),(0,'',True))

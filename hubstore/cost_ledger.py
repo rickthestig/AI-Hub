@@ -20,6 +20,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 
 SETTLE_QUIET=6*3600     # an ended attempt whose reports went quiet this long settles on what it has
+UNKNOWN_LOOK=2*86400   # an attempt that ended with no report is looked at this long: its task may still go on
 FIRST_LOOK=45*86400     # on the first look, attempts from this far back are taken
 SEQ_MAX=10**9
 LEDGER_STATES=('held','settled','unknown')
@@ -32,6 +33,7 @@ with connect() as c:
   last_report REAL,final INTEGER NOT NULL DEFAULT 0,updated REAL NOT NULL);
  CREATE INDEX IF NOT EXISTS cl_attempts_month ON cl_attempts(month,state);
  CREATE INDEX IF NOT EXISTS cl_attempts_handoff ON cl_attempts(handoff);
+ CREATE INDEX IF NOT EXISTS cl_attempts_state ON cl_attempts(state,ended);
  CREATE TABLE IF NOT EXISTS cl_reports(attempt INTEGER NOT NULL,key TEXT NOT NULL,event TEXT NOT NULL,seq INTEGER NOT NULL DEFAULT 0,
   model TEXT NOT NULL DEFAULT '',input INTEGER NOT NULL DEFAULT 0,output INTEGER NOT NULL DEFAULT 0,cache_read INTEGER NOT NULL DEFAULT 0,
   cache_write INTEGER NOT NULL DEFAULT 0,cost REAL,final INTEGER NOT NULL DEFAULT 0,at REAL NOT NULL,updated REAL NOT NULL,
@@ -66,7 +68,7 @@ def _take_new(c,now):
             (a['id'],a['task'],a['project'] or '',a['handoff'] or '',a['stage'] or '',a['label'] or '',a['at'],_month_of(a['at'],tz),_estimate(c,a['project'] or ''),'held',now))
   top=max(top,a['id']); n+=1
  if last is None and not n: top=c.execute('SELECT COALESCE(max(id),0) FROM board_attempts').fetchone()[0]
- c.execute("INSERT INTO cl_state(name,value) VALUES('last_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(top),))
+ if top!=last: c.execute("INSERT INTO cl_state(name,value) VALUES('last_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(top),))
  return n
 def _out(c,a):
  """Is the attempt's work still out? Its task still carries its hand-off and is underway or in review (for a hand-off the hub ran itself,
@@ -102,15 +104,17 @@ def _settle(c,a,now):
  elif n and (final or (newest and now-newest>=SETTLE_QUIET)): state='settled'
  elif not n: state='unknown' if not out else 'held'
  else: state='unknown'   # ended with reports still arriving: not settled yet, and not a held estimate any more
- c.execute('UPDATE cl_attempts SET state=?,ended=?,settled=?,cost=?,unpriced=?,reports=?,last_report=?,final=?,updated=? WHERE id=?',
-           (state,ended,now if state=='settled' else None,cost if n else None,unpriced,n,newest,int(final),now,a['id']))
+ new=dict(state=state,ended=ended,settled=now if state=='settled' else None,cost=cost if n else None,unpriced=unpriced,reports=n,last_report=newest,final=int(final))
+ if all(a[k]==v for k,v in new.items()): return   # 1.238.0: this ran every 15 seconds for every open attempt, and rewrote each one that had not changed
+ c.execute('UPDATE cl_attempts SET state=?,ended=?,settled=?,cost=?,unpriced=?,reports=?,last_report=?,final=?,updated=? WHERE id=?',(*new.values(),now,a['id']))
 def cl_sweep(now=None):
- """The background look (the board's thread): take new attempts, then move open ones on. Safe to run twice and after a restart."""
+ """The background look (the board's thread): take new attempts, then move open ones on. Safe to run twice and after a restart. Hub 1.238.0: an
+ unknown attempt nobody reported on is left alone UNKNOWN_LOOK after its work ended; a report that still comes moves it on by itself (_record)."""
  now=time.time() if now is None else now
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   n=_take_new(c,now)
-  for a in c.execute("SELECT * FROM cl_attempts WHERE state IN ('held','unknown')").fetchall(): _settle(c,dict(a),now)
+  for a in c.execute("SELECT * FROM cl_attempts WHERE state='held' OR (state='unknown' AND (reports>0 OR ended IS NULL OR ended>=?))",(now-UNKNOWN_LOOK,)).fetchall(): _settle(c,dict(a),now)
  return n
 
 # ---- reports ------------------------------------------------------------------------------------------------------------------------------

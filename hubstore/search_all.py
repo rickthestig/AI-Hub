@@ -1,5 +1,5 @@
 """Search across everything: one query over projects, current files, checkpoint notes, memories (project and hub-wide), skills and handoffs
-(projects handed between computers, and quick tasks with their replies). The portal's Projects search ("Everything") and Jump to use it.
+(projects handed between computers, and quick tasks with their replies), and since hub 1.239.0 the agent board's tasks and items. The portal's Projects search ("Everything") and Jump to use it.
 
 It reads what the other areas already keep and adds no table. Every word of the query must appear (case does not matter) in a hit, except in
 files, which use the full-text index (hubstore/search.py) and so match whole words. Each group is capped, newest or best first, and says how many
@@ -16,7 +16,7 @@ from hubstore.search import search_files
 from hubstore.skills import skill_search
 from hubstore.meaning import meaning_catch_up, meaning_hits, meaning_model, meaning_part
 
-SEARCH_KINDS=('projects','files','notes','memories','skills','handoffs')
+SEARCH_KINDS=('projects','files','notes','memories','skills','handoffs','board')
 HISTORY_KIND='old_files'   # older versions of files: searched only when asked (history=True, or named in kinds)
 ALL_KINDS=SEARCH_KINDS+(HISTORY_KIND,)
 SEARCH_SCAN=2000          # newest checkpoints, quick tasks and handoffs looked at per search
@@ -24,7 +24,7 @@ SEARCH_SNIPPET=220
 SEARCH_TOP=20             # default length of the ranked list (at most 100)
 HISTORY_VERSIONS=5000     # older file versions read per search, at most
 HISTORY_BYTES=64*1024*1024   # and at most this many bytes of them
-KIND_WEIGHT={'projects':1.15,'files':1.0,'memories':1.0,'skills':1.0,'notes':0.85,'handoffs':0.75,HISTORY_KIND:0.6}
+KIND_WEIGHT={'projects':1.15,'files':1.0,'memories':1.0,'skills':1.0,'notes':0.85,'handoffs':0.75,'board':0.95,HISTORY_KIND:0.6}
 RECENT_DAYS=30            # a hit this old gets half the recency bonus
 
 def _find_words(query):
@@ -99,6 +99,17 @@ def _find_handoffs(c,words,names,now):
   else: item.update(project=r['project'],name=names.get(r['project'],r['project']),revision=r['revision'],taken_by=who(r['claimed_by']))
   out.append((item,_rank('handoffs',words,r['prompt'] if kind=='prompt' else r['note'],text,created,now)))
  return len(out),out
+def _find_board(c,words,names,now,key='web'):
+ """1.239.0: board tasks and items by their title and detail, the newest SEARCH_SCAN of them: those the board shows this key (board._scope), one
+ whose title has every word first, then the newest."""
+ from hubstore.board import _scope as board_scope
+ where,args=board_scope(key,c,''); hits=[]
+ for r in c.execute(f'SELECT id,kind,title,detail,project,status,updated FROM board_tasks WHERE 1=1{where} ORDER BY updated DESC LIMIT ?',(*args,SEARCH_SCAN)):
+  if _find_all(r['title']+'\n'+r['detail'],words): hits.append(r)
+ hits.sort(key=lambda r:(not all(w in r['title'].casefold() for w in words),-r['updated']))
+ return len(hits),[(dict(id=r['id'],title=r['title'],item=r['kind']=='product',status=r['status'],project=r['project'],name=names.get(r['project'],r['project']),updated=r['updated'],
+  snippet=_find_snippet(r['detail'],words) if r['detail'] else ''),
+  _rank('board',words,r['title'],r['detail'],r['updated'],now)*(0.8 if r['status'] in ('done','cancelled') else 1)) for r in hits]
 def _find_old_files(c,words,names,now):
  """Older versions of files: each (project, path, version) kept in the newest SEARCH_SCAN checkpoints that is not that path's current version,
  named by the newest revision that still holds it (open that revision to see it). Text files up to SEARCH_FILE_BYTES only; stops after
@@ -193,9 +204,9 @@ def search_similar(query: str,kinds: list | None=None,limit: int=SIMILAR_LIMIT):
  with connect() as c: names=_find_names(c)
  return dict(query=query,on=True,hits=_similar(query,kinds,names,None,limit))
 def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=SEARCH_TOP,history: bool=False,similar: bool=True):
- """Admin (portal): search projects, current files, checkpoint notes, memories, skills and handoffs at once. Every word of the query must
+ """Admin (portal): search projects, current files, checkpoint notes, memories, skills, handoffs and board tasks at once. Every word of the query must
  appear in a hit (files match whole words through the full-text index). `kinds` limits it to some of: projects, files, notes, memories, skills,
- handoffs, old_files. Each group holds at most `limit` hits (1 to 25, default 6); `counts` says how many each group found (files and skills stop
+ handoffs, board, old_files. Each group holds at most `limit` hits (1 to 25, default 6); `counts` says how many each group found (files and skills stop
  counting at 50). `ranked` is one list of the best `top` hits (1 to 100, default 20) from every group, best first: each {kind, score, hit}.
  history=True also searches older versions of files (group old_files, with `history` saying how much was read and whether it stopped early).
  With the hub's search by meaning on, `similar` lists memories, skills and files about the query in other words that the words did not
@@ -217,6 +228,7 @@ def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=S
   if 'notes' in kinds: counts['notes'],found['notes']=_find_notes(c,words,names,now)
   if 'memories' in kinds: counts['memories'],found['memories']=_find_memories(c,words,names,now)
   if 'handoffs' in kinds: counts['handoffs'],found['handoffs']=_find_handoffs(c,words,names,now)
+  if 'board' in kinds: counts['board'],found['board']=_find_board(c,words,names,now)
   if HISTORY_KIND in kinds: counts[HISTORY_KIND],found[HISTORY_KIND],scanned=_find_old_files(c,words,names,now)
   updated=_find_updated(c) if 'files' in kinds else {}
  if 'files' in kinds:

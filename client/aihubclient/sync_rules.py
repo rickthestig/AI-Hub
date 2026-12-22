@@ -6,6 +6,9 @@ folder ignores, whether the hub went back to a backup, and how changes are put o
 - Ignored files: a path .aihubignore or git ignores here (or a link, or a file of a nested repository) is not tracked. sync and pull never
   overwrite this computer's own version of it and never delete it, and ignoring a file does not remove it from the hub: that takes
   `push --remove-ignored`. state.json keeps them under `ignored`: path -> the hub's hash the file here came from ('' when it never did).
+- .gitignore without git (aihub-1.91.0, gitignore.py): a folder that is no git repository follows its .gitignore files too, for the files the
+  hub does not have. As in git, one that is shared already (state.json's manifest) stays shared until someone takes it off the hub by name, and
+  one that only the hub has is fetched. A line `!name` in .aihubignore sends a file that .gitignore leaves out.
 - A restored hub: state.json keeps the fingerprint of the hub's file list at this folder's revision (`hub`), so a revision number the hub used
   again after a restore is noticed (check_restored). A folder an older client left has none, and is stopped only by clear evidence.
 - Unreadable files: one that this user cannot read (or in a folder that cannot be read) stays as it is here and is named. It is kept under
@@ -26,6 +29,7 @@ import subprocess
 import time
 import unicodedata
 from pathlib import Path
+from .gitignore import GitIgnore
 
 # ---- one rule for paths (hubstore/sync_names.py says the same on the hub) --------------------------------------------------------------------
 PRIVATE_FOLDERS=('.git','.aihub','.ssh','.aws')
@@ -86,7 +90,7 @@ def git_top(root):
  try: return Path(git_text(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,stderr=subprocess.DEVNULL)).strip()).resolve()
  except (subprocess.CalledProcessError,OSError): return None
 def git_ignored(root,names):
- """The names git ignores and does not track, when `root` is a repository of its own. A folder without git follows no .gitignore."""
+ """The names git ignores and does not track, when `root` is a repository of its own (by_gitignore: a folder without git)."""
  if not names or git_top(root)!=root: return set()
  def ask(some):
   try: r=subprocess.run(['git','check-ignore','-z','--stdin'],cwd=root,input='\0'.join(some).encode('utf-8','surrogateescape'),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
@@ -94,6 +98,40 @@ def git_ignored(root,names):
   if r.returncode in (0,1): return set(git_text(r.stdout).split('\0'))&set(some)
   return ask(some[:len(some)//2])|ask(some[len(some)//2:]) if len(some)>1 else set()   # git answers for none of them when one is in a submodule
  return ask(sorted(names))
+def shared(hub,root):
+ """What this folder last synchronized or has waiting for a choice: these stay ordinary files whatever .gitignore says."""
+ path=root/'.aihub'/'state.json'; state=readable(hub,path) if path.exists() else None; state=state if isinstance(state,dict) else {}
+ return {n for k in ('manifest','conflicts') if isinstance(state.get(k),dict) for n in state[k]},state.get('ignored') if isinstance(state.get('ignored'),dict) else {}
+def no_git_ignore(root,pats=None,read=None):
+ """fits(path, is it a folder?) for a folder without git: does its .gitignore leave this out? None when git looks after the folder. A folder is
+ never said to be left out while .aihubignore takes something back with !, because that may be in it."""
+ if git_top(root) is not None: return None
+ back=[p[1:] for p in (read_patterns(root/'.aihubignore') if pats is None else pats) if len(p)>1 and p[0]=='!']; git=GitIgnore(root,read)
+ return lambda name,folder=False: (not back and git.folder(name)) if folder else git.ignored(name) and not ignored_by(back,name)
+def by_gitignore(hub,root,names,disk):
+ """In a folder without git: the hub paths that its .gitignore leaves out and that are this computer's own, there or remembered under `ignored`."""
+ fits=no_git_ignore(root) if names else None
+ if fits is None: return set()
+ ours,own=shared(hub,root)
+ return {n for n in names if n not in ours and fits(n) and (n in own or disk.own(n) is not None)}
+def on_hub_anyway(hub,root,names):
+ """Of these paths, the ones that are on the hub although this folder's .gitignore leaves them out (folders without git): shared before the
+ rule counted, or before the line was there. Nothing takes them off the hub by itself."""
+ fits=no_git_ignore(root) if names else None
+ return sorted(n for n in names if fits(n)) if fits else []
+def left_out_by_gitignore(hub,root):
+ """In a folder without git, what is here and not sent because of .gitignore: ignored folders by name with a /, and single files."""
+ pats=read_patterns(root/'.aihubignore'); fits=no_git_ignore(root,pats); out=[]
+ if fits is None: return out
+ ours,_=shared(hub,root)
+ for folder,dirs,files in os.walk(root):
+  here=Path(folder).relative_to(root).as_posix(); here='' if here=='.' else here+'/'; keep=[]
+  for d in sorted(dirs):
+   if d.lower() in hub.SKIP or os.path.islink(os.path.join(folder,d)): continue
+   if fits(here+d,True) and not any(n.startswith(here+d+'/') for n in ours): out.append(here+d+'/')
+   else: keep.append(d)
+  dirs[:]=keep; out+=[here+f for f in sorted(files) if here+f not in ours and fits(here+f) and not ignored_by(pats,here+f)]
+ return sorted(out)
 def left_here(hub,root,names,local=None,disk=None):
  """Which of these hub paths this folder leaves alone: ignored by .aihubignore or git, or reached through a link. With `local`, the scan's
  result, also a file that is there but that the scan passed over (one of a nested repository, a generated .NET folder). One that cannot be read
@@ -105,7 +143,7 @@ def left_here(hub,root,names,local=None,disk=None):
    real=disk.own(n)
    if real and real not in local and not os.path.isdir(root/real): out.add(n)
  out|={n for n in names-out if disk.unreadable(n)}
- return out|git_ignored(root,names-out)
+ return out|git_ignored(root,names-out)|by_gitignore(hub,root,names-out,disk)
 
 # ---- the disk --------------------------------------------------------------------------------------------------------------------------------
 UNREAD='unreadable'   # Disk.hash of a file that cannot be read: no hash equals it, so it is never taken for absent, unchanged or the hub's
@@ -274,10 +312,14 @@ def keep_copies(hub,root,names):
   src=hub.local_path(root,name); to=dest/name; to.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(src,to)
   if hub.sha256_file(to)!=hub.sha256_file(src): raise RuntimeError('File changed while it was copied: '+name)
  return dest.relative_to(root).as_posix()
-def not_dropped(root,drop,staged_ignore):
- """The files among `drop` that the .aihubignore now arriving ignores: they left the hub because someone stopped sharing them, so they stay here."""
- pats=read_patterns(staged_ignore) if staged_ignore else []
- return {n for n in drop if ignored_by(pats,n)} if pats else set()
+def not_dropped(root,drop,take):
+ """The files among `drop` that the .aihubignore now arriving in `take` ignores, or in a folder without git the .gitignore: they left the hub
+ because someone stopped sharing them, so they stay here."""
+ if not drop: return set()
+ staged=take.get('.aihubignore') or root/'.aihubignore'; pats=read_patterns(staged)
+ def read(folder): return Path(take[folder+'.gitignore']).read_bytes() if folder+'.gitignore' in take else GitIgnore(root).from_disk(folder)
+ fits=no_git_ignore(root,pats,read) or (lambda name: False)
+ return {n for n in drop if ignored_by(pats,n) or fits(n)}
 
 # ---- the folder's record and a hub that went back ----------------------------------------------------------------------------------------------
 def folder_state(hub,root,whole=True):
@@ -358,6 +400,14 @@ def _never_had(hub,project,path):
 def keep_unmatched(hub,root,names):
  """Before sync or pull takes the hub's version of files whose version here the hub may never have had (check_restored)."""
  if names: print(f'Kept a copy of {", ".join(names[:8])}{f" and {len(names)-8} more" if len(names)>8 else ""} in {keep_copies(hub,root,names)}/: the hub has another version than this folder recorded')
+def gitignore_news(hub,root,state):
+ """What .gitignore keeps on this computer and was not said before (state['kept_here'], up to 500 names): a new file beside shared ones is easy to miss."""
+ told=state.get('kept_here'); told=told if isinstance(told,list) else []; names=left_out_by_gitignore(hub,root)
+ new=[n for n in names if n not in set(told)] if len(told)<500 else []   # past 500 only status tells them all
+ if new: state['kept_here']=names[:500]
+ return new
+def say_gitignore(names):
+ if names: print('Not sent, because .gitignore leaves it out: '+', '.join(names[:8])+(f' and {len(names)-8} more' if len(names)>8 else '')+'. To send one all the same, add a line with ! and its name to .aihubignore')
 def say_unread(names):
  names=sorted(names)
  if names: print('Cannot be read here, so left as it is and not compared with the hub: '+', '.join(names[:8])+(f' and {len(names)-8} more' if len(names)>8 else ''))
@@ -372,7 +422,8 @@ def ignored_step(disk_hash,there,known,remote):
 def ignored_on_hub(hub,root,remote,local,names):
  """push --remove-ignored: the hub's files that this folder ignores, or those of `names` (a folder ends in /); a name that is not one is refused."""
  held,_=split_paths(hub,remote['manifest']); found=left_here(hub,root,held,local)
- if not names: return sorted(found)
+ if not names: return sorted(found)   # not what .gitignore names in a folder without git: someone may share that on purpose, so it takes a name
+ found|=set(on_hub_anyway(hub,root,held))
  asked={n.replace('\\','/').removeprefix('./') for n in names}; out={p for p in found if p in asked or any(n.endswith('/') and p.startswith(n) for n in asked)}
  wrong=sorted(n for n in asked if not any(p==n or (n.endswith('/') and p.startswith(n)) for p in out))
  if wrong: raise RuntimeError('Not an ignored file on the hub: '+', '.join(wrong)+(' (ignored and on the hub: '+', '.join(sorted(found)[:20])+')' if found else ''))

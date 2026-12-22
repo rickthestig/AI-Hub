@@ -6,7 +6,7 @@ widgets on and choose what people build on. portal_tests/widgets_test.js runs th
 1.97.0: a data widget keeps only the rows where a column's value matches (up to three conditions), draws a chart (bars or a line by day, bars
 across or a donut by a column), and Right now's four tiles come off one by one (layout hidden), as long as one stays."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import json, shutil, subprocess, unittest, unittest.mock
+import json, re, shutil, subprocess, unittest, unittest.mock
 from pathlib import Path
 import store
 from hubstore import widgets as wg, admins as adm
@@ -25,7 +25,7 @@ class WidgetSingleTests(unittest.TestCase):
  def test_the_built_in_layout_and_what_a_one_person_hub_offers(self):
   w=store.widgets_get()
   self.assertEqual(w['mode'],'single'); self.assertEqual([p['id'] for p in w['pages']],['projects','status'])
-  self.assertEqual(w['layouts']['projects'],dict(order=['right-now','approvals','agents-now'],size={},removed=[],hidden={},came='built-in'))
+  self.assertEqual(w['layouts']['projects'],dict(order=['right-now','approvals','agents-now'],size={},removed=[],hidden={},place={},came='built-in'))
   self.assertEqual(w['layouts']['status']['order'],['checks'])
   self.assertEqual(w['may'],dict(build=True,hub=False,share=False)); self.assertNotIn('settings',w)
   self.assertEqual({s['id'] for s in w['sources']},set(wg.WG_SOURCES))   # the hub's own account reads everything
@@ -57,7 +57,7 @@ class WidgetSingleTests(unittest.TestCase):
   self.assertEqual(changed['widgets'][0]['spec']['title'],'Hub projects')
  def test_take_a_built_in_panel_off_resize_reorder_and_reset(self):
   got=store.widget_layout_set('projects',dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals']))
-  self.assertEqual(got['layouts']['projects'],dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals'],hidden={},came='yours'))
+  self.assertEqual(got['layouts']['projects'],dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals'],hidden={},place={},came='yours'))
   # a built-in panel neither placed nor taken off joins the end, so nothing goes missing by accident
   got=store.widget_layout_set('projects',dict(order=['agents-now']))
   self.assertEqual(got['layouts']['projects']['order'],['agents-now','right-now','approvals'])
@@ -66,6 +66,29 @@ class WidgetSingleTests(unittest.TestCase):
    self.assertIn(why,str(e.exception))
   with self.assertRaises(ValueError): store.widget_layout_set('me',dict(order=[]))   # a person's own page is not arranged from the portal
   got=store.widget_layout_reset('projects'); self.assertEqual(got['layouts']['projects']['came'],'built-in')
+ def test_an_arranged_page_keeps_every_place_and_homes_own_panels_join_it(self):
+  home=[p['id'] for p in store.widgets_get()['home']['projects']]
+  place={'right-now':dict(x=0,w=8,h=0),'approvals':dict(x=8,w=4,h=6),'home-queue':dict(x=0,w=12,h=0)}
+  got=store.widget_layout_set('projects',dict(order=['right-now','approvals','home-queue','agents-now'],place=place,removed=['home-totals']))['layouts']['projects']
+  self.assertEqual(got['place'],place); self.assertEqual(got['size'],{'right-now':'wide','approvals':'small','home-queue':'wide'})   # what an older hub reads
+  self.assertEqual(got['order'],[i for i in home if i not in ('home-totals','home-queue')]+['right-now','approvals','home-queue','agents-now']); self.assertEqual(got['removed'],['home-totals'])
+  # a new widget goes on top, one that is deleted takes its place along, and Undo brings both back
+  new=store.widget_save(DATA,page='projects'); wid=new['id']; self.assertEqual(new['layouts']['projects']['place'],place)
+  lay=new['layouts']['projects']; self.assertEqual(lay['order'][0],wid)
+  store.widget_layout_set('projects',dict(order=lay['order'],removed=lay['removed'],place=dict(place,**{wid:dict(x=3,w=5,h=9)})))
+  gone=store.widget_delete(wid,undo=True); self.assertEqual(gone['layouts']['projects']['place'],place)
+  store.undo_restore(gone['undo']); self.assertEqual(store.widgets_get()['layouts']['projects']['place'][wid],dict(x=3,w=5,h=9))
+  for bad in (dict(x=10,w=4,h=0),dict(x=0,w=2,h=0),dict(x=0,w=12,h=1),dict(x=0,w=12,h=31),dict(x=-1,w=6,h=0),dict(x=0,w=6.5,h=0),dict(x=0,w=True,h=0),dict(x=0,w=6,h=0,y=4),'wide'):
+   with self.assertRaises(ValueError,msg=bad) as e: store.widget_layout_set('projects',dict(order=['approvals'],place={'approvals':bad}))
+   self.assertIn('A place is x',str(e.exception))
+  with self.assertRaises(ValueError): store.widget_layout_set('projects',dict(order=[],place={'nope':dict(x=0,w=6,h=0)}))
+  # without places the page is as it always was: Home's own panels are not widgets then
+  got=store.widget_layout_set('projects',dict(order=['approvals','right-now']))['layouts']['projects']; self.assertEqual(got['place'],{k:place[k] for k in ('approvals','right-now')})   # a tab from before 1.236.0 sends none: they stay
+  got=store.widget_layout_set('projects',dict(order=['home-queue','approvals'],place={}))['layouts']['projects']
+  self.assertEqual((got['order'],got['place']),(['approvals','right-now','agents-now'],{}))
+  # and a damaged or newer layout in the database never breaks the page
+  with store.connect() as c: c.execute("UPDATE widget_layouts SET layout=? WHERE page='projects'",(json.dumps(dict(order=['approvals'],place={'approvals':{'x':99},'right-now':dict(x=0,w=6,h=0),'later':{}})),))
+  self.assertEqual(store.widgets_get()['layouts']['projects']['place'],{})
  def test_a_filter_by_a_column_and_a_chart_are_checked(self):
   AUD=dict(kind='data',title='Failed calls',source='audit',display='table')
   kept=store.widget_save(dict(AUD,where=[{'column':'outcome','value':'  Fail '}]))['widgets'][0]['spec']
@@ -272,8 +295,18 @@ class WidgetPageTests(unittest.TestCase):
   for op in ('me_widgets_get','me_widget_layout_set','me_widget_layout_reset'): self.assertIn(op,PERSON_READS); self.assertIn(op,READ_OPS)
   for role in ('auditor','people','security'):
    self.assertFalse(adm.admin_may(role,'widget_share')); self.assertFalse(adm.admin_may(role,'widgets_hub_set'))
- def test_the_page_script_works_in_node(self):
+ def test_arranging_is_on_both_pages_and_every_part_of_home_is_known(self):   # 1.236.0
+  for page in ('static/index.html','static/me.html'):
+   src=read(page); at=[src.index('static/js/'+n) for n in ('widget-grid.js','widgets-arrange.js','widgets.js')]; self.assertEqual(at,sorted(at),page)
+  used=set(re.findall(r"dataset\.part='([a-z-]+)'",read('static/js/home.js')+read('static/js/home-calm.js')))
+  self.assertEqual(used,{i for i,*_ in wg.WG_HOME['projects']})
+  css=read('static/style.css')
+  for part in ('.widgets-grid.is-free{','.widget-handle.at-se{','.widget-grip{','touch-action:none','.widgets-arrange-bar{'): self.assertIn(part,css)
+  for name in ('widget-grid','widgets-arrange'):
+   for bad in ('innerHTML','outerHTML','insertAdjacentHTML','document.write','eval(','new Function'): self.assertNotIn(bad,read(f'static/js/{name}.js'))
+ def test_the_page_scripts_work_in_node(self):
   node=shutil.which('node')
   if not node: self.skipTest('node is not installed')
-  r=subprocess.run([node,str(ROOT/'portal_tests'/'widgets_test.js'),str(ROOT/'static'/'js'/'widgets.js')],capture_output=True,text=True,timeout=60)
-  self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  for test,script in (('widgets_test.js','widgets.js'),('widget_grid_test.js','widget-grid.js'),('widgets_arrange_test.js','widgets-arrange.js')):
+   r=subprocess.run([node,str(ROOT/'portal_tests'/test),str(ROOT/'static'/'js'/script)],capture_output=True,text=True,timeout=60)
+   self.assertEqual(r.returncode,0,test+'\n'+r.stdout+r.stderr)

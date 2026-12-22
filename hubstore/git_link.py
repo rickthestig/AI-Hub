@@ -313,6 +313,18 @@ def _gl_map_set(c,project_id,gitpath,blob,h,mode):
 def _gl_hub_files(c,project_id,rev,s,folder):
  """{git path: hub hash} of the files of that revision that cross."""
  return {_gl_git(folder,p):h for p,h in _manifest(c,project_id,rev).items() if _gl_scope(p,s)}
+def _gl_twins(new,have):
+ """Of the paths `new` (from Git, not in the hub yet), the ones the hub cannot hold beside the others: they differ from another path only in
+ capital letters, or a file has the name of a folder that way (hubstore/revisions.py _check_manifest). Windows and macOS keep only one of them.
+ A path the hub already has (`have`) stays, and its new twin is left out; of two new ones neither comes in, since nobody said which is meant."""
+ groups={}; out=set(); have={p.casefold() for p in have}; have_dirs={p[:i] for p in have for i,ch in enumerate(p) if ch=='/'}
+ for p in new: groups.setdefault(p.casefold(),[]).append(p)
+ for low,paths in groups.items():
+  above=[low[:i] for i,ch in enumerate(low) if ch=='/']
+  if len(paths)>1 or low in have or low in have_dirs or any(a in have for a in above): out|=set(paths)
+  for a in above:
+   if a in groups: out|=set(paths)|set(groups[a])
+ return out
 def _gl_tree(remote,head,s,folder):
  tree=remote.tree(head)
  if any(len(b or '')!=40 for b,_ in tree.values()): raise GitError('This repository uses SHA-256 object names, which the Git link does not support','refused')
@@ -408,18 +420,19 @@ def _gl_push(row,s,remote,upto=None):
  with connect() as c: latest=project(c,pid)['revision']
  newest=latest
  if upto is not None: latest=min(latest,upto)
- if latest-done>SQUASH_OVER: return _gl_reconcile(row,s,remote,sha,squash=True)
+ if latest-done>SQUASH_OVER: return _gl_reconcile(row,s,remote,sha,squash=True,upto=upto)   # 1.237.0: a save made meanwhile is not approved
  if latest>done+1 and latest==newest:   # 1.88.0: a README refresh wrote this version's commit message: the held revisions go as one commit with it
   try:
    from hubstore.readme_refresh import message_waits
    with connect() as c: waits=message_waits(c,pid,done)
   except Exception: waits=False
   if waits: return _gl_reconcile(row,s,remote,sha,squash=True,upto=upto)
+ left={x.casefold() for x in json.loads(row['skipped'] or '[]')}
  for rev in range(done+1,latest+1):
   if made>=PUSH_PER_TICK: break
   with connect() as c:
    try: before,after=_manifest(c,pid,rev-1),_manifest(c,pid,rev)
-   except ValueError: return made+_gl_reconcile(row,s,remote,sha,squash=True)   # a pruned revision: send the whole state at once
+   except ValueError: return made+_gl_reconcile(row,s,remote,sha,squash=True,upto=upto)   # a pruned revision: send the whole state at once
    m=_gl_map(c,pid); changes={}; modes={}
    for p in set(before)|set(after):
     if before.get(p)==after.get(p) or not _gl_scope(p,s): continue
@@ -429,6 +442,8 @@ def _gl_push(row,s,remote,upto=None):
     elif not have or have[1]!=after[p]: changes[gp]=after[p]; modes[gp]=have[2] if have else '100644'
    if not changes:
     _gl_record(c,pid,[rev],sha); c.execute('UPDATE git_links SET synced_rev=? WHERE project=?',(rev,pid)); done=rev; continue
+   if left and any(gp.casefold() in left for gp in changes):   # 1.237.0: Git holds a file the hub left there under that name: compare first, so it is not overwritten
+    return made+_gl_reconcile(_gl_row(c,pid),s,remote,sha,squash=True,upto=upto)
    msg,author=_gl_message(c,row,s,[rev])
   data={gp:(_gl_bytes(h) if h else None) for gp,h in changes.items()}
   new,parent=_gl_commit(remote,data,sha,data,msg,author,author,{gp:modes[gp] for gp in changes if gp in m},)
@@ -599,9 +614,11 @@ def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
  G=_gl_tree(remote,head,s,folder) if head else {}
  with connect() as c:
   rev=project(c,pid)['revision']; H=_gl_hub_files(c,pid,rev,s,folder); M=_gl_map(c,pid)
-  if send and upto is not None and rev>upto and _gl_own_after(c,pid,upto): send=False   # saved after the approved revision: that waits
+  if send and upto is not None and rev>upto and _gl_own_after(c,pid,upto):   # saved after the approved revision: that waits
+   try: rev,H=upto,_gl_hub_files(c,pid,upto,s,folder)   # 1.237.0: the approved revision goes, compared and sent as it was approved
+   except ValueError: send=False   # that revision's files are gone (pruned)
   keep={r['path']:r['keep'] for r in c.execute('SELECT path,keep FROM git_conflicts WHERE project=?',(pid,))}
- imports={}; pushes={}; merged={}; agreed={}; clashes=[]; skipped=[]
+ imports={}; pushes={}; merged={}; agreed={}; clashes=[]; skipped=[]; twin_paths=[]
  for gp in sorted(set(G)|set(H)|set(M)):
   g,h,m=G.get(gp),H.get(gp),M.get(gp)
   g_moved=(g[0] if g else None)!=(m[0] if m else None); h_moved=h!=((m[1] or None) if m else None)
@@ -640,6 +657,11 @@ def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
    f"{row['repo']}@{row['branch']} and the hub both changed {', '.join(gp for gp,_ in clashes[:5])}{' and more' if len(clashes)>5 else ''}. "
    'Open the project\'s Settings tab, Git link, and keep the hub\'s or Git\'s version.')
   return 0
+ # 1.237.0: names the hub cannot hold side by side stay in Git, named on the link, and the rest goes on. They are looked at again whenever Git changes.
+ if any(g is not None and gp not in H for gp,g in imports.items()):
+  with connect() as c: have=set(_manifest(c,pid,rev))
+  twins=_gl_twins([_gl_hub(folder,gp) for gp,g in imports.items() if g is not None and gp not in H],have-{_gl_hub(folder,gp) for gp,g in imports.items() if g is None})
+  for hp in twins: gp=_gl_git(folder,hp); del imports[gp]; twin_paths.append(gp)
  # 1. Git's side into the hub: one revision.
  files={}; deleted=[]
  for gp,g in imports.items():
@@ -667,7 +689,7 @@ def _gl_reconcile(row,s,remote,head,squash=False,send=True,upto=None):
   # would find the same file added or changed on both sides at the next look and pause the link again, with the owner's choice lost.
   c.execute("DELETE FROM git_conflicts WHERE project=? AND keep<>'hub'",(pid,))
   c.executemany('DELETE FROM git_conflicts WHERE project=? AND path=?',[(pid,gp) for gp,k in keep.items() if k=='hub' and gp not in pushes])
-  skip=sorted(set(json.loads(row['skipped'] or '[]'))-set(imports)|set(skipped))
+  skip=sorted({x for x in json.loads(row['skipped'] or '[]') if x in G}-set(imports)|set(skipped)|set(twin_paths))
   c.execute("UPDATE git_links SET synced_sha=?,reconcile=1,skipped=?,why=CASE WHEN why='conflict' THEN '' ELSE why END WHERE project=?",(head,json.dumps(skip[:200]),pid))
   staged=_gl_stage_row(c,pid)
  # 2. The hub's side into Git: one commit (in branch mode, staged first and merged once its checks pass).
@@ -1260,6 +1282,8 @@ def _gl_view(c,row,full=False):
  if full:
   out['settings']=s; out['mode']='multi' if _multi_user(c) else 'single'
   out['skipped']=json.loads(row['skipped'] or '[]')
+  hub={_gl_hub(row['folder'],gp):gp for gp in out['skipped']}   # 1.237.0: which of them stay out because of their names (the rest are too large)
+  out['skipped_names']=sorted(hub[hp] for hp in _gl_twins(list(hub),_manifest(c,row['project'],latest))) if hub and p else []
   out['conflict_files']=[dict(path=r['path'],why=r['why'],keep=r['keep'] or None) for r in c.execute("SELECT * FROM git_conflicts WHERE project=? AND keep='' ORDER BY path",(row['project'],))]
   out['settled_files']=[dict(path=r['path'],keep=r['keep']) for r in c.execute("SELECT path,keep FROM git_conflicts WHERE project=? AND keep<>'' ORDER BY path LIMIT 200",(row['project'],))]
   out['requests']=[_gl_proposal_view(c,r) for r in c.execute('SELECT * FROM git_proposals WHERE project=? ORDER BY created DESC LIMIT 30',(row['project'],))]

@@ -8,6 +8,7 @@ every slot. With the fair queue on (the default):
   already has running.
 - Some board slots are kept for interactive work (reserve, default 1 of the board's parallel slots), and maintenance holds at most a share of
   them (default half), so a large maintenance backlog cannot starve an interactive task.
+- A place you give a task by hand on the board goes before all of this (hub 1.239.0, hubstore/board_places.py).
 - A task that has waited longer than the aging time (default 24 hours) goes first whatever its priority, project or kind, so an old
   low-priority job eventually runs.
 
@@ -124,7 +125,8 @@ def _hosts(c,t):
  return list(out.values())
 def _waiting(c,now):
  rows=c.execute("SELECT * FROM board_tasks WHERE kind='task' AND ((status='todo' AND needs_yes=0) OR (status='review' AND handoff='')) ORDER BY priority,created").fetchall()
- return _order(c,rows,now) if _conf(c)['on'] else rows
+ for h in _board.ORDER_HOOKS: rows=_board._hooked_order(h,c,rows,now)   # 1.239.0: with the places you gave (hubstore/board_places.py), as the board tries them
+ return rows
 def queue_explain(task_id: str):
  """Admin: why one board task waits: its place in the queue and kind (interactive or maintenance), how long it waited and whether aging
  lets it go first, the resource that limits it, an estimated wait at the board's pace, and how one more eligible computer changes it."""
@@ -151,7 +153,8 @@ def queue_explain(task_id: str):
   else:
    what_if='Another computer does not change this wait'
   aged=conf['aging_hours'] and now-t['created']>=conf['aging_hours']*3600
- return dict(id=t['id'],title=t['title'],waiting=True,project=t['project'],kind=_kind(t,maint),position=pos,of=len(ids),
+  placed=bool(c.execute('SELECT 1 FROM board_places WHERE task=?',(t['id'],)).fetchone())
+ return dict(id=t['id'],title=t['title'],waiting=True,project=t['project'],kind=_kind(t,maint),position=pos,of=len(ids),placed=placed,
              waited_minutes=round((now-t['created'])/60),aged=bool(aged),limiting=limiting,note=t['note'] or '',
              estimated_minutes=round(est/60),average_task_minutes=round(avg/60),slots=slots,busy=busy,hosts=hosts,eligible_free=len(free),what_if=what_if)
 def queue_view():
@@ -159,8 +162,8 @@ def queue_view():
  runs now per project and kind; and the queue's settings."""
  now=time.time()
  with connect() as c:
-  order=_waiting(c,now); per,kinds,maint=_running(c); conf=_conf(c); names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects')}
-  items=[dict(id=t['id'],title=t['title'],project=names.get(t['project'],t['project'] or ''),kind=_kind(t,maint),priority=t['priority'],
+  order=_waiting(c,now); per,kinds,maint=_running(c); conf=_conf(c); names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects')}; placed={r[0] for r in c.execute('SELECT task FROM board_places')}
+  items=[dict(id=t['id'],title=t['title'],project=names.get(t['project'],t['project'] or ''),kind=_kind(t,maint),priority=t['priority'],placed=t['id'] in placed,
               waited_minutes=round((now-t['created'])/60),aged=bool(conf['aging_hours'] and now-t['created']>=conf['aging_hours']*3600),
               limiting=_resource(t['note'],t['status']),note=_cut(t['note'] or '',160)) for t in order[:50]]
   s=_board._settings(c)
