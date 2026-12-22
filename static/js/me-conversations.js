@@ -17,7 +17,7 @@ async function show(){
     const sub=[where,r.folder,'active '+when(r.at),r.title?'"'+r.title+'"':'',!r.resumes?(r.why==='off'?'starts new: always new on this computer':'starts new: too old to carry on'):r.fresh?'Start fresh asked: waits for the computer to check in':''].filter(Boolean).join(' · ');
     const actions=[];
     if(r.resumes&&!r.fresh)actions.push(button('Start fresh','',async()=>{
-      if(!confirm(`Start fresh on ${where}? The next ${r.agent} session there on ${name} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`))return;
+      if(!await askYesNo({title:`Start fresh on ${where}?`,text:`The next ${r.agent} session there on ${name} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`,yes:'Start fresh'}))return;
       await api('me_conversation_fresh',{computer:r.computer||r.device,project_id:r.project,agent:r.agent});
       notice('Asked '+where+' to start fresh. It takes effect when the computer next checks in.');await show();
     }));

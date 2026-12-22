@@ -444,6 +444,9 @@ def _sync(pid):
  got=peer.rpc('get_project',dict(project_id=remote,history=True,history_limit=HISTORY_READ))
  R=got.get('revision'); Rm=got.get('manifest') or {}
  if not isinstance(R,int) or not isinstance(Rm,dict): raise PeerError('The other hub\'s answer was not a project','other')
+ shown=_cut(str(got.get('name') or ''),100)   # 1.218.0: the other hub renamed its project: this hub's link shows the new name from the next look on
+ if shown and shown!=row['remote_name']:
+  with connect() as c: c.execute('UPDATE peer_links SET remote_name=? WHERE project=?',(shown,pid))
  receive=s['direction']!='send'; send=s['direction']!='receive' and bool(row['can_send']); skipped=_skipped(row)
  imports={}; pushes={}; merged={}; agreed={}; clashes=[]
  for path in sorted(set(Rm)|set(Lm)|set(B)):

@@ -6,3 +6,4 @@ backups/
 *.sqlite3*
 __pycache__/
 .venv
+deploy/demo/data/

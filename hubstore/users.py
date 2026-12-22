@@ -21,6 +21,7 @@ allow a call. Work goes only between one person's own keys (hubstore/inbox.py), 
 waits for the owner's approval unless people_deploys is rule (hubstore/tasks.py)."""
 import json, secrets, time
 from hubstore.db import connect
+from hubstore import hosted_limits
 from hubstore.holders import _key_label
 from hubstore.lookups import _key_person, project
 from hubstore.memory import MEMORY_OPS
@@ -205,6 +206,7 @@ def person_add(name: str,role: str='member',note: str=''):
   c.execute('BEGIN IMMEDIATE')
   if c.execute('SELECT 1 FROM users WHERE name=? COLLATE NOCASE',(name,)).fetchone(): raise ValueError(f'{name} is already on this hub')
   if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=MAX_PEOPLE: raise ValueError(f'A hub holds up to {MAX_PEOPLE} people')
+  hosted_limits.check(c,'people')   # hub 1.135.0: a hosted team's plan (off on every other hub)
   id='u_'+secrets.token_hex(6)
   c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(id,name,role,time.time(),' '.join(note.split())[:NOTE_MAX]))
   out=_view(c,_row(c,id))

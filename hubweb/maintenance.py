@@ -49,6 +49,8 @@ def _maintenance(stop):
   except Exception: pass
   try: store.plugins_update_tick()   # 1.100.0: newer releases of plugins with a GitHub source, as often as the owner set (hubstore/plugins.py)
   except Exception: pass
+  try: store.market_tick()   # 1.138.0: newer versions of what was installed from other hubs' marketplaces, as often as the owner set (hubstore/marketplace.py)
+  except Exception: pass
 ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
 def _routines(stop):
  """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""
@@ -56,6 +58,10 @@ def _routines(stop):
   try: store.routines_tick()
   except Exception: pass  # a busy database: the routine is still due at the next look
   try: store.plugins_tick()   # 1.100.0: plugins' board jobs that are due (hubstore/plugins.py)
+  except Exception: pass
+  try: store.start_page_tick()   # 1.123.0: start pages of projects quiet since their newest work (hubstore/start_page.py)
+  except Exception: pass
+  try: store.impact_tick()   # 1.124.0: flag the projects a quiet project's new saves affect (hubstore/impact.py)
   except Exception: pass
 AUDIT_TICK=5          # seconds between sends of new audit trail entries to the owner's syslog server or webhook (hubstore/audit_trail.py)
 AUDIT_PRUNE=3600      # seconds between removals of entries older than the kept days
@@ -67,6 +73,10 @@ def _audit(stop):
   try: audit_web.flush_left_out()
   except Exception: pass
   try: store.audit_trail_flush()   # 1.83.0: problems found inside other transactions (the board, prompt handoffs, approvals)
+  except Exception: pass
+  try: store.detections_tick()   # 1.126.0: detection rules read the new entries and open cases (hubstore/detections.py)
+  except Exception: pass
+  try: store.flight_recorder_tick()   # 1.127.0: the agent flight recorder reads the new entries, board events and agent states (hubstore/flight_recorder.py)
   except Exception: pass
   try: store.audit_trail_forward_tick()
   except Exception: pass   # an unreachable destination is recorded on its state; a busy database is tried again at the next tick
@@ -87,6 +97,8 @@ def _integrations(stop):
    try: store.chat_digest_tick()
    except Exception: pass
    try: store.memory_check_tick()   # 1.80.0: the weekly memory check at its day and time (hubstore/memory_check.py)
+   except Exception: pass
+   try: store.weekly_digest_tick()   # 1.114.0: the weekly digest of agent work (hubstore/weekly_digest.py)
    except Exception: pass
 GIT_TICK=5            # seconds between looks for Git links that are due (each link polls its branch at its own interval; a save wakes it at once)
 def _git(stop):
@@ -116,6 +128,20 @@ def _board(stop):
   except Exception: pass   # a task's fault is recorded on the task; a busy database is tried again at the next tick
   try: store.readme_refresh_tick()   # 1.84.0: README refreshes after a version rise go on the board, and their ends let the Git link push
   except Exception: pass
+  for sweep in ('pv_sweep','eval_sweep','rg_sweep','mt_sweep','mf_sweep','rl_sweep','cl_sweep','ac_sweep','bs_sweep','mq_sweep','rp_sweep','fx_sweep','rs_sweep','mp_sweep'):   # 1.165.0: previews, evaluations and release stages move on while the board is idle too; 1.167.0: scheduled tests; 1.168.0: their repairs; 1.172.0: the live demonstration; 1.173.0: the cost ledger; 1.175.0: automation control's stop conditions and held deploys; 1.176.0: searches for a breaking revision
+   try: getattr(store,sweep)()
+   except Exception: pass
+MEANING_TICK=30        # seconds between rounds of search by meaning's vectors while it is on (a round that left work waiting comes back sooner)
+def _meaning(stop):
+ """Background thread (1.132.0): keeps the vectors of search by meaning (hubstore/meaning.py) up to date with memories, skills and current
+ project files. Its own thread, because the first round on a big hub works out many vectors in plain Python. Does nothing while it is off."""
+ wait=MEANING_TICK
+ while not stop.wait(wait):
+  wait=MEANING_TICK
+  try:
+   done=store.meaning_index_step()
+   if done and done.get('more'): wait=2
+  except Exception: pass   # a busy database or a model that stopped loading: the status says so; the next round tries again
 LIVE_TICK=10           # seconds between looks at the checks before going live (a save, a computer's answer or Run again wakes it at once)
 def _live_checks(stop):
  """Background thread (1.95.0): the checks before a save goes live (hubstore/live_checks.py) run on new revisions, wait for the computers that run

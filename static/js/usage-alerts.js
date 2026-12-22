@@ -8,7 +8,7 @@ const USAGE_ALERTS_METERS={'':'Any limit',five_hour:'The 5-hour limit',seven_day
 const USAGE_ALERTS_PERIODS={day:'A day',week:'A week (from Monday)',month:'A month'};
 const USAGE_ALERTS_FIELDS={left:'usage-alert-left',amount:'usage-alert-amount-fields',quiet:'usage-alert-quiet',busy:'usage-alert-busy'};
 let usageAlertsBusy=false,usageAlertsLast=null;
-function usageAlertsWhen(t){return t?new Date(t*1000).toLocaleString():''}
+function usageAlertsWhen(t){return t?fmtDateTime(t):''}   // hub 1.217.0: static/js/display.js
 function usageAlertsPanel(){
   let box=$('usage-alerts');
   if(box)return box;
@@ -44,7 +44,7 @@ function usageAlertsRow(r,may){
   if(may){
     const remove=el('button','Remove','sm');remove.type='button';
     remove.onclick=busyHandler(remove,async()=>{
-      if(!confirm(`Remove the usage alert "${r.name}"`+(r.owner?` (${r.owner.name}'s own)?`:'?')))return;
+      if(!await askYesNo({title:`Remove the usage alert "${r.name}"`+(r.owner?` (${r.owner.name}'s own)?`:'?'),yes:'Remove alert',danger:true}))return;
       await api('usage_alert_remove',{id:r.id});notice('Usage alert removed.');await usageAlertsRefresh();
     });
     acts.append(remove);
@@ -81,7 +81,7 @@ function usageAlertsForm(){
     usageCostField('Agent (empty: any)',usageCostInput('usage-alert-agent','text',{maxlength:'64',placeholder:'any agent'})),
     usageCostField('Which limit',usageCostSelect('usage-alert-meter','Which limit',Object.entries(USAGE_ALERTS_METERS))));
   const amount=el('div',undefined,'field-pair');amount.id='usage-alert-amount-fields';amount.hidden=true;
-  amount.append(usageCostField('Measured in',usageCostSelect('usage-alert-metric','Measured in',[['cost','Dollars'],['tokens','Tokens']])),
+  amount.append(usageCostField('Measured in',usageCostSelect('usage-alert-metric','Measured in',[['cost','US dollars'],['tokens','Tokens']])),
     usageCostField('Amount',usageCostInput('usage-alert-amount','number',{min:'0',step:'any'})),
     usageCostField('In',usageCostSelect('usage-alert-period','In',Object.entries(USAGE_ALERTS_PERIODS))));
   const quiet=el('div',undefined,'field-pair');quiet.id='usage-alert-quiet';quiet.hidden=true;

@@ -35,7 +35,11 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'board_done':'An item on the agent board is done (Board)',   # hub 1.109.0: apart from board, so a phone can buzz only for what needs you
  'usage':'A usage alert crossed its line: usage left low, tokens or cost over an amount, a computer gone quiet or a busy day (Status, Usage alerts)',   # hub 1.71.0 (hubstore/usage_alerts.py)
  'memories':'Weekly memory check: memories that may be stale, unused or doubled up, to keep, edit or delete (Settings, Skills and memories)',   # hub 1.80.0 (hubstore/memory_check.py)
- 'dependencies':'Dependency checks: a new known security issue (or, where a project asks for it, a newer version) in a project\'s dependencies (its Settings tab, Dependencies)'}   # hub 1.90.0 (hubstore/deps.py)
+ 'dependencies':'Dependency checks: a new known security issue (or, where a project asks for it, a newer version) in a project\'s dependencies (its Settings tab, Dependencies)',   # hub 1.90.0 (hubstore/deps.py)
+ 'weekly':'Weekly digest: what every agent did across your projects this week, what looks stuck and what needs you (Status, Weekly digest)',   # hub 1.114.0 (hubstore/weekly_digest.py)
+ 'lessons':'A lesson from board reviews waits for you to keep or drop (Board, Lessons; only where you tick it)',   # hub 1.119.0 (hubstore/lessons.py)
+ 'impact':'Impact map: a change in one project may affect another project that uses it (the flagged project\'s Overview, Impact map)',   # hub 1.124.0 (hubstore/impact.py)
+ 'detections':'A detection rule opened a case: many files deleted, a key used from another computer or a new network, and the like (Settings, Security, Detections)'}   # hub 1.126.0 (hubstore/detections.py)
 NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
 # Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
 NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
@@ -44,15 +48,16 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
  'budgets':'Your monthly budget, or one of your keys\' budgets, is close to or past its limit','storage':'Your storage is close to or past its quota',   # hub 1.54.0
  'usage':'One of your usage alerts crossed its line, or one about your usage (your own page, Your usage)',   # hub 1.71.0
  'memories':'Your weekly memory check: memories of your projects that may be stale, unused or doubled up (your own page, Memories to check)',   # hub 1.80.0
- 'dependencies':'Dependency checks: a new known security issue (or a newer version) in a project you maintain'}   # hub 1.90.0
+ 'dependencies':'Dependency checks: a new known security issue (or a newer version) in a project you maintain',   # hub 1.90.0
+ 'impact':'Impact map: a change in a project you are in may affect another project you are in'}   # hub 1.124.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
-NT_OPT_IN=('lock_refused','lock_broken','secrets','digest')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
+NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
 # Hub 1.109.0: ready-made choices of events for a destination, so a phone can be set to buzz only for what needs you. The portal shows them
 # as a list above each destination's boxes; a destination whose events match none of them shows Custom. Opt-in events are never in one.
 NT_PRESET_EVENTS={'needs_me':('asking','approvals','removal_asked','board','admins'),
- 'problems':('asking','approvals','removal_asked','board','admins','deploys','alerts','git','peers','handoffs','keys','networks','updates'),
- 'security':('admins','keys','networks','mode','people')}
+ 'problems':('asking','approvals','removal_asked','board','admins','deploys','alerts','git','peers','handoffs','keys','networks','updates','detections'),
+ 'security':('admins','keys','networks','mode','people','detections')}   # 1.126.0: detections (hubstore/detections.py adds it once to destinations that had keys or networks)
 NT_PRESET_NAMES={'needs_me':'Only what needs me','problems':'What needs me and problems','everything':'Everything','security':'Security only'}
 def _nt_presets(person=False):
  """The presets for the owner's destinations or (person) a person's own: [{id, name, events}], each limited to the events there are."""

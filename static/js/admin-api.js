@@ -6,7 +6,7 @@
    calls adminApiBuild and adminApiLoad. Every top-level name here starts with adminApi. Key names are the owner's text. */
 let adminApiSeq=0;
 function adminApiBase(){return new URL('admin-api/v1',document.baseURI).href}
-function adminApiWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function adminApiWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 function adminApiMay(op){return typeof portalMay!=='function'||portalMay(op)}
 function adminApiBuild(){
   if($('settings-admin-api')||!$('settings-pane-security'))return null;
@@ -41,7 +41,7 @@ function adminApiRender(s,shown){
     if(adminApiMay('admin_api_set')){const ch=el('button','Change','sm');ch.type='button';ch.onclick=()=>{const f=adminApiForm(s,k);row.after(f);ch.disabled=true};acts.append(ch)}
     if(adminApiMay('admin_api_revoke')){
       const rm=el('button','Revoke','sm danger-ghost');rm.type='button';
-      rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Revoke the admin API key ${k.label}? Scripts and scrapers using it are turned away at once; what they did stays in the audit trail.`))return;await api('admin_api_revoke',{id:k.id});notice('Admin API key revoked.');await adminApiLoad()});
+      rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Revoke the admin API key ${k.label}?`,text:'Scripts and scrapers using it are turned away at once; what they did stays in the audit trail.',yes:'Revoke key',danger:true}))return;await api('admin_api_revoke',{id:k.id});notice('Admin API key revoked.');await adminApiLoad()});
       acts.append(rm);
     }
     row.append(icon('device','row-ico'),info,acts);list.append(row);

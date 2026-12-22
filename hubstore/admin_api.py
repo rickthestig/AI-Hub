@@ -52,7 +52,7 @@ API_OPS=frozenset({'admin_api_list','admin_api_create','admin_api_set','admin_ap
 API_NEVER=HUB_ACCOUNT_ONLY|OWNERS_ONLY|API_OPS|frozenset({'admin_role_set','project_delete','keys_revoke_all','checkpoint','patch_files','read_file',
  'get_project','restore_revision','hub_mode_set'})
 assert not any(ops&API_NEVER for ops in API_SCOPE_OPS.values())
-API_AUTH_OPS=('project_members','project_member_set')   # the hub names the caller as the portal ('web'), as server._rpc_args does
+API_AUTH_OPS=('project_members','project_member_set','create_project')   # the hub names the caller as the portal ('web'), as server._rpc_args does
 API_SERVER_ARGS={op:('auth',) for op in API_AUTH_OPS}   # arguments only the hub sets for these operations, refused from a caller
 with connect() as c:
  c.execute('''CREATE TABLE IF NOT EXISTS admin_api_keys(id TEXT PRIMARY KEY,label TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,scopes TEXT NOT NULL,

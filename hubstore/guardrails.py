@@ -37,13 +37,13 @@ HUB_DEFAULTS=dict(actions=list(ACTIONS),per_minute=0,per_hour=0)
 PEOPLE_DEFAULTS=dict(actions=list(ACTIONS),per_minute=300,per_hour=6000)
 RATE_MAX=1_000_000; REASON_MAX=200
 DEPLOY_OPS=frozenset({'task_create','home_claim','home_release'})
-HANDOFF_OPS=frozenset({'handoff_create','prompt_handoff_create','prompt_handoff_withdraw','board_add'})   # board_add: the board hands it to agents (1.61.0)
+HANDOFF_OPS=frozenset({'handoff_conversation_put','handoff_create','prompt_handoff_create','prompt_handoff_withdraw','board_add','impact_flag_board'})   # board_add: the board hands it to agents (1.61.0)
 TAKE_OPS=frozenset({'handoff_claim','prompt_handoff_claim','prompt_handoff_reply'})   # taking/answering work: refused while the hub is stopped read-only
 SELF_REVOCATION_OPS=frozenset({'me_key_revoke','me_keys_revoke_all','me_chat_link_remove','me_alert_remove'})   # /me self-service security actions: never blocked as 'save'
 # Not counted against a key's rates: the AI Hub client's own check-ins and reports, and file transfers (a first sync moves many files).
 UNCOUNTED=frozenset({'device_register','device_enroll','agent_status_report','agent_status','usage_report','tasks_claim','tasks_report','handoffs_pending',
  'alerts_pending','prompt_handoffs_poll','offsite_pending','offsite_received','skill_sync','client_files','client_latest','hub_status','blobs_missing',
- 'blob_parts','blob_signature','blob_finish','app_key_refreshed','guardrails_mine','usage_tokens_report','report_usage','usage_left_report','agent_models_report','usage_limit_hit'})
+ 'blob_parts','blob_signature','blob_finish','app_key_refreshed','guardrails_mine','usage_tokens_report','report_usage','usage_left_report','agent_models_report','usage_limit_hit','prompt_handoff_live'})
 VERBS=dict(save='save changes',deploy='run deploys or other work on home computers',handoff='hand work to other computers or apps',
  publish='publish skills or hub-wide memories')
 WHERE="Settings, Security, Agent guardrails"

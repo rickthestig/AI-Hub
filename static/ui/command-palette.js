@@ -1,13 +1,24 @@
 /* "Jump to": Ctrl+K (⌘K on a Mac), or the button at the bottom of the sidebar. One box to reach a view, a project, a skill or a common
    action by typing part of its name. From three letters on it also searches inside the hub (files, checkpoint notes, memories and handoffs,
    through static/js/search-all.js) and lists what it found under the name matches. It only moves around the portal and opens its own dialogs;
-   it never saves anything. */
+   it never saves anything.
+   Hub 1.220.0: the Classic look loads this file alone (static/js/shortcuts.js, shortcutsJumpClassic), without core.js, so it brings its
+   own small helpers when the layer's are not there; a phone opens it from the quick tools; other scripts add their own lines by pushing
+   a function that returns [{label, hint, run, group}] onto window.jumpToExtras.
+   Hub 1.227.0: pages, actions and settings come before projects and skills (see rank and results); a line from jumpToExtras may bring
+   words (more text it is found by: the typed text anywhere in it, as Find a setting matches) and at (the Settings tab, or tab/panel, it
+   opens, so that this file's own line for the same place is not listed twice). static/js/settings-page.js adds every Settings tab and
+   panel that Find a setting finds this way (settingsJump). */
 (() => {
-const U = window.AIHubUI, {$, el, cachedRead} = U;
+const U = window.AIHubUI = window.AIHubUI || {};
+const $ = U.$ || (id => document.getElementById(id));
+const el = U.el || ((tag, cls = '', text = '') => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; });
+const cachedRead = (op, args, ms) => (typeof U.cachedRead === 'function' ? U.cachedRead(op, args, ms) : window.api(op, args || {}));
+const getProjects = () => (typeof U.getProjects === 'function' ? U.getProjects() : (typeof projects !== 'undefined' && Array.isArray(projects) ? projects : []));
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-const VIEWS = [['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Agent board'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
-const MAX = 40;
-let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [];
+const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Board'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
+const MAX = 40, SETTINGS_MAX = 8;   // SETTINGS_MAX: the most lines found by their search words (the Settings panels) in one list
+let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [], lines = null;
 let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
 const FOUND_KINDS = ['files', 'notes', 'memories', 'handoffs'];
 const call = fn => (typeof run === 'function' ? run(fn) : fn)();
@@ -29,17 +40,35 @@ function actions() {
   add(navShown('skills'), {group: 'Actions', label: 'Import skills from a git repository', hint: 'Action', run: () => { tab('skills')(); focusLater('git-url'); }});
   add(true, {group: 'Actions', label: 'Change the colour theme', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open(); }});
   add(true, {group: 'Actions', label: 'See-through panels', hint: 'Action', run: () => { if (window.aihubColours) window.aihubColours.open('glass'); }});   // 1.77.0
+  add(typeof window.helpOpen === 'function', {group: 'Actions', label: 'Help: glossary and guides', hint: 'Help', run: () => window.helpOpen()});   // 1.225.0 (static/js/help.js)
   add(settingsTabShown('general'), {group: 'Actions', label: 'Settings', hint: 'Page', run: settings('general')});
-  add(settingsTabShown('security'), {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', run: settings('security')});
-  add(settingsTabShown('approvals'), {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', run: settings('approvals')});
-  add(settingsTabShown('security'), {group: 'Actions', label: 'Audit trail', hint: 'Settings', run: () => window.openHubSettings('security','settings-audit')});
-  add(settingsTabShown('projects'), {group: 'Actions', label: 'Project state defaults', hint: 'Settings', run: settings('projects')});
-  add(settingsTabShown('data'), {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', run: settings('data')});   // hub 1.55.0
-  add(settingsTabShown('data') && may('restore_sources'), {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', run: settings('data')});   // hub 1.56.0
-  add(signinShown(), {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Page', run: () => location.assign('static/login-setup.html')});
-  add(signinShown(), {group: 'Actions', label: 'Add a passkey', hint: 'Page', run: () => location.assign('static/login-setup.html#passkeys')});
-  add(signinShown(), {group: 'Actions', label: 'Set up or change the password', hint: 'Page', run: () => location.assign('static/login-setup.html#password')});
-  const ps = U.getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
+  add(settingsTabShown('security'), {group: 'Actions', label: 'Security settings: access, guardrails, who may send work', hint: 'Settings', at: 'security', run: settings('security')});
+  add(settingsTabShown('approvals'), {group: 'Actions', label: 'Approvals: deploys and removals waiting for your yes', hint: 'Settings', at: 'approvals', run: settings('approvals')});
+  add(settingsTabShown('security'), {group: 'Actions', label: 'Audit trail', hint: 'Settings', at: 'security/settings-audit', run: () => window.openHubSettings('security','settings-audit')});
+  add(settingsTabShown('projects'), {group: 'Actions', label: 'Project state defaults', hint: 'Settings', at: 'projects/settings-state-defaults', run: settings('projects')});
+  add(settingsTabShown('data'), {group: 'Actions', label: 'Data: retention times, legal holds, export or delete', hint: 'Settings', at: 'data', run: settings('data')});   // hub 1.55.0
+  add(settingsTabShown('data') && may('restore_sources'), {group: 'Actions', label: 'Restore a project or person from a backup', hint: 'Settings, Data', at: 'data/settings-data-restore', run: settings('data')});   // hub 1.56.0
+  const folded = typeof HV_FOLD !== 'undefined' && Array.isArray(HV_FOLD) ? HV_FOLD : [];   // [tab, panel id, name, name in Jump to]
+  if (typeof window.hvJump === 'function') for (const j of window.hvJump()) {   // hub 1.212.0: the panels a one-person hub folds, by name (static/js/hub-views.js)
+    const f = folded.find(x => x[3] === j.label);
+    add(true, {group: 'Actions', label: j.label, hint: 'Settings', at: f ? f[0] + '/' + f[1] : '', run: j.run});
+  }
+  add(signinShown(), {group: 'Actions', label: 'Sign-in and passkeys', hint: 'Settings', run: () => location.assign('#settings/account/signin')});
+  add(signinShown(), {group: 'Actions', label: 'Add a passkey', hint: 'Settings', run: () => location.assign('#settings/account/signin/passkeys')});
+  add(signinShown(), {group: 'Actions', label: 'Set up or change the password', hint: 'Settings', run: () => location.assign('#settings/account/signin/password')});
+  for (const more of (Array.isArray(window.jumpToExtras) ? window.jumpToExtras : [])) {   // hub 1.220.0: lines other scripts add
+    try {
+      for (const a of more() || []) {
+        if (!a || !a.label || typeof a.run !== 'function') continue;
+        const words = a.words ? String(a.words) : '';
+        // 1.227.0: a place this list already names keeps its line and its name; it is now found by the place's words and opens it the same way
+        const mine = a.at ? out.find(x => x.at === a.at) : null;
+        if (mine) { mine.words = words; mine.run = a.run; continue; }
+        out.push({group: a.group || 'Actions', label: String(a.label), hint: a.hint || 'Action', run: a.run, words, byWords: !!words, at: a.at || ''});
+      }
+    } catch (e) { /* never in the way */ }
+  }
+  const ps = getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
   for (const p of ps)
     out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0),
       run: () => call(() => openProject(p.id))});
@@ -64,16 +93,49 @@ function score(label, q) {
   return Math.max(1, 400 - gaps * 6 - s.length * 0.2);
 }
 
+/** Hub 1.227.0. How well a line answers what was typed, as a grade (0 is no match) and the score above for lines of the same grade:
+    4  its name is exactly what was typed;
+    3  a page, action or setting has a word that starts with it; a project's or a skill's name starts with it;
+    2  it is elsewhere in the name, or in the words the line is also found by (a Settings panel's search words);
+    1  only its letters appear in the name, in order. Lines found by their words are not matched this loosely: there are too many of them. */
+function rank(a, q) {
+  const s = a.label.toLowerCase(), thing = a.group === 'Projects' || a.group === 'Skills';
+  let pts = score(a.label, q), grade = pts > 0 ? 1 : 0;
+  if (s === q) grade = 4;
+  else if (s.startsWith(q)) grade = 3;
+  else if (s.includes(q)) {
+    grade = 2;
+    if (!thing) for (let at = s.indexOf(q, 1); at > 0; at = s.indexOf(q, at + 1)) if (/[\s\-_/.(]/.test(s[at - 1])) { grade = 3; break; }
+  }
+  if (grade < 2 && a.words) {
+    const w = a.words.toLowerCase(), i = w.indexOf(q);
+    if (i >= 0) { grade = 2; pts = 600 - Math.min(i, 400) * 0.1 + (i === 0 || /\s/.test(w[i - 1]) ? 50 : 0); }
+  }
+  if (grade === 1 && a.byWords) grade = 0;
+  return {a, grade, pts};
+}
+const ORDER = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};
+const place = a => (a.group in ORDER ? ORDER[a.group] : 1);   // a group of a script's own sits with the actions
+
+/** The lines for what was typed. Sections come in the order of their best line's grade, and on a tie pages first, then actions and
+    settings, then projects, then skills: so a page, action or setting that matches at the start of a word is always above projects and
+    skills, and a project or skill is first only when its name is, or starts with, what was typed and no page, action or setting matches
+    that well. What the search inside the hub found (files, notes, memories, handoffs) follows, as before. */
 function results(q) {
-  const all = actions();
+  const all = lines || (lines = actions());
   q = q.trim().toLowerCase();
   if (!q) {
     const recent = all.filter(a => a.group === 'Projects').slice(0, 6);
-    return [...all.filter(a => a.group === 'Go to' || a.group === 'Actions'), ...recent];
+    return [...all.filter(a => (a.group === 'Go to' || a.group === 'Actions') && !a.byWords), ...recent];   // the Settings panels wait to be asked for
   }
-  const order = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};
-  const named = all.map(a => ({a, s: score(a.label, q)})).filter(x => x.s > 0)
-    .sort((x, y) => (y.s - x.s) || (order[x.a.group] - order[y.a.group])).slice(0, MAX).map(x => x.a);
+  const better = (x, y) => (y.grade - x.grade) || (y.pts - x.pts) || (place(x.a) - place(y.a));
+  let byWords = 0;
+  const best = all.map(a => rank(a, q)).filter(x => x.grade > 0).sort(better)
+    .filter(x => !x.a.byWords || ++byWords <= SETTINGS_MAX).slice(0, MAX);
+  const top = {};
+  for (const x of best) if (!(x.a.group in top)) top[x.a.group] = x;   // best is sorted: the first line of a section is its best
+  const named = best.sort((x, y) => x.a.group === y.a.group ? better(x, y) : (top[y.a.group].grade - top[x.a.group].grade) || (place(x.a) - place(y.a)) || (x.a.group < y.a.group ? -1 : 1))
+    .map(x => x.a);
   return foundFor && foundFor === q ? named.concat(found) : named;   // what the search inside the hub found for this very query
 }
 
@@ -143,7 +205,7 @@ function build() {
   const box = el('div', 'cmdk-box');
   input = el('input', 'cmdk-input');
   input.type = 'text';
-  input.placeholder = 'Jump to a view, project or skill, or search your hub…';
+  input.placeholder = 'Jump to a page, setting, project or skill, or search your hub…';
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.setAttribute('role', 'combobox');
@@ -173,14 +235,16 @@ function loadSkills() {
   if (typeof skillList !== 'undefined' && Array.isArray(skillList) && skillList.length) { skillNames = skillList.map(s => String(s.name)); return; }
   cachedRead('skill_catalog', {}, 60e3).then(r => {
     skillNames = (Array.isArray(r) ? r : (r && Array.isArray(r.skills) ? r.skills : [])).map(s => String(s.name || '')).filter(Boolean);
+    lines = null;
     if (dlg && dlg.open) paint();
   }).catch(() => {});
 }
 function open() {
   if (!dlg) build();
   if (dlg.open) return;
-  if (document.querySelector('dialog[open]')) return;   // never over another dialog
+  if (document.querySelector('dialog[open]:not(.tp-docked)')) return;   // never over another dialog (the task panel beside the board is not one: 1.213.0)
   loadSkills();
+  lines = null;   // 1.227.0: the list is read once each time Jump to opens (and again when the skills arrive), not on every letter
   input.value = '';
   active = 0;
   clearTimeout(foundTimer); ++foundSeq; found = []; foundFor = '';
@@ -189,11 +253,14 @@ function open() {
   input.focus();
 }
 
+let started = false;
 function startCommandPalette() {
+  if (started) return;   // hub 1.220.0: asked for by the layer's start.js or by shortcuts.js, whichever comes first
+  started = true;
   document.addEventListener('keydown', e => {
     if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
       if (dlg && dlg.open) { e.preventDefault(); dlg.close(); return; }
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]:not(.tp-docked)')) return;
       e.preventDefault();
       open();
     }

@@ -37,8 +37,10 @@
     const m=v.allow_minutes||60,list=el('div',undefined,'rows');
     list.append(row(`${v.project_name}: ${what(v)}`,[v.asked_by?'asked by '+v.asked_by:'',when(v.at),v.for_everyone?'a yes allows removals here for everyone for '+span(m):'a yes lets this key remove files and restore revisions here for '+span(m)].filter(Boolean).join(' · '),
       button('Allow','primary',async()=>{
-        if(!confirm(v.for_everyone?`Allow removals in ${v.project_name} for everyone for ${span(m)}?`:`Let ${v.asked_by} remove files and restore revisions in ${v.project_name} for ${span(m)}?`))return;
-        const r=await api('me_approval_link_decide',{token,decision:'approve'});
+        const asked=token;   // hub 1.226.0: the question no longer blocks the page, so another link may open meanwhile; a yes is only for the one it asked about
+        if(!await askYesNo({title:'Allow removals?',text:v.for_everyone?`Allow removals in ${v.project_name} for everyone for ${span(m)}?`:`Let ${v.asked_by} remove files and restore revisions in ${v.project_name} for ${span(m)}?`,yes:'Allow removals'}))return;
+        if(asked!==token)throw Error('This Allow link is no longer the one on the page, so nothing was allowed. Open it again and press Allow.');
+        const r=await api('me_approval_link_decide',{token:asked,decision:'approve'});
         finished(`Allowed: ${r.asked_by||v.asked_by} may remove files and restore revisions in ${v.project_name}`+(r.allowed_until?' until '+new Date(r.allowed_until*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'')+'. The agent can try again now.');
       }),
       button('Dismiss','danger-ghost',async()=>{

@@ -1,0 +1,402 @@
+"""Watch and steer (client aihub-1.60.0, hub 1.122.0; hubstore/board_live.py on the hub): while a task the hub's board sent here runs, what
+its agent prints goes to the hub a few lines at a time (with the exact values of the project's secrets taken out here, and the hub cleaning
+it again), and the steers a person sends from the task's pop-up come back:
+
+- nudge: the run stops and the same conversation carries on with the person's note (Claude Code, OpenCode and Antigravity: their --continue
+  in the task's own folder), or, for an agent that cannot carry one on, it starts again with the note and what it had done so far;
+- pause and resume: the agent's processes stop where they are and go on (a Docker worker's containers are paused); paused time does not count
+  against the run's time limit, and a pause ends by itself after the hub's pause_hours;
+- take over: the run stops, its folder stays, the hub moves the task to Needs you, and `aihub.py task takeover --id ID` opens the agent there;
+- wrap (aihub-1.65.0, hub 1.134.0: Move to review): the run stops and what it has so far goes back as a finished run (its answer, a patch it
+  wrote, or for a Docker OpenCode worker a patch of its checkout as the agent left it: worker_wrap.py), and the hub sends it to review. The
+  client tells the hub it can do this (prompt_handoff_live can=['wrap']); an older hub that does not take can gets the call without it.
+
+An older hub (no prompt_handoff_live) turns all of this off for the run: the agent runs as before."""
+import contextlib
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+from .task_lease import _LeaseLost
+
+FAST, SLOW, PIECE, HOLD = 2, 20, 64 * 1024, 4096
+_current = {}
+_lock = threading.Lock()
+
+
+class TakenOver(_LeaseLost):
+    """A person took the task over: no reply goes back (the hub has already moved it), as when the lease is lost. Never a reason to fall
+    back to another model (project_worker._falls_back)."""
+
+
+class Live:
+    """One run's link to the hub's live view: output waiting to go, the steers to act on and their results."""
+
+    def __init__(self, hub, task_id):
+        self.hub, self.id = hub, task_id
+        self.lock = threading.Lock()
+        self.text, self.done, self.steers, self.seen = '', [], [], set()
+        self.state, self.values, self.off, self.every = 'running', (), False, SLOW
+        self.pause_hours = 2.0
+        self.wrapped, self.can = False, ['wrap']   # aihub-1.65.0: Move to review
+        self.review_stopped = False   # aihub-1.70.2: Move to review stopped the advisory review (ReviewLive below)
+        self.wake, self.stop = threading.Event(), threading.Event()
+
+    def write(self, text):
+        with self.lock:
+            self.text = (self.text + text)[-2 * PIECE:]
+        if self.every == FAST:
+            self.wake.set()
+
+    def result(self, steer_id, result, detail=''):
+        with self.lock:
+            self.done.append({'id': steer_id, 'result': result, 'detail': str(detail)[:1000]})
+        self.wake.set()
+
+    def take(self):
+        """The steers that came in and are not acted on yet, oldest first."""
+        with self.lock:
+            out, self.steers = self.steers, []
+        return out
+
+    def take_kinds(self, kinds):
+        """aihub-1.70.2: the waiting steers of these kinds, oldest first; the others stay for whoever acts on them."""
+        with self.lock:
+            out = [s for s in self.steers if s.get('kind') in kinds]
+            self.steers = [s for s in self.steers if s.get('kind') not in kinds]
+        return out
+
+    def _piece(self, final):
+        with self.lock:
+            text = self.text
+            cut = len(text) if final or len(text) - text.rfind('\n') - 1 > HOLD else text.rfind('\n') + 1
+            self.text = text[cut:]
+            done, self.done = self.done, []
+        return text[:cut][-PIECE:], done
+
+    def flush(self, final=False):
+        if self.off:
+            return
+        piece, done = self._piece(final)
+        if piece and self.values:
+            from .task_save import _scrub
+            piece = _scrub(self.hub, piece, self.values)
+        extra = {'can': self.can} if self.can else {}
+        try:
+            r = self.hub.api('prompt_handoff_live', _retries=False, _timeout=10, handoff_id=self.id, chunk=piece,
+                             state='ended' if final else self.state, done=done, **extra)
+        except Exception as e:
+            if extra and ('unexpected keyword' in str(e) or "'can'" in str(e)):   # a hub older than 1.134.0: no Move to review
+                self.can = []
+                with self.lock:
+                    self.done = done + self.done
+                    self.text = piece + self.text
+                return
+            if 'Unknown op' in str(e) or 'Unknown operation' in str(e):
+                self.off = True
+            elif not final:
+                with self.lock:
+                    self.done = done + self.done   # results are sent again next time; the output piece is dropped
+            return
+        self.every = FAST if r.get('every') == FAST or r.get('watching') else SLOW
+        with contextlib.suppress(TypeError, ValueError):
+            self.pause_hours = float(r.get('pause_hours') or self.pause_hours)
+        new = [s for s in r.get('steers') or [] if isinstance(s, dict) and s.get('id') not in self.seen]
+        if new:
+            with self.lock:
+                self.seen.update(s['id'] for s in new)
+                self.steers.extend(new)
+
+    def loop(self):
+        while not self.stop.is_set() and not self.off:
+            self.wake.wait(self.every)
+            self.wake.clear()
+            if self.stop.is_set():
+                return
+            self.flush()
+
+
+@contextlib.contextmanager
+def watch(hub, task):
+    """The live view for one claimed board task (from the portal: from_device web), around its whole run."""
+    if task.get('from_device') != 'web' or not task.get('id'):
+        yield None
+        return
+    live = Live(hub, task['id'])
+    with _lock:
+        _current[task['id']] = live
+    worker = threading.Thread(target=live.loop, name='task-live', daemon=True)
+    worker.start()
+    finished = False
+    try:
+        yield live
+        finished = True
+    finally:
+        live.stop.set()
+        live.wake.set()
+        worker.join(timeout=12)
+        with contextlib.suppress(Exception):
+            settle(live, finished)
+        with contextlib.suppress(Exception):
+            live.flush(final=True)
+        with _lock:
+            _current.pop(task['id'], None)
+
+
+def current(task_id):
+    with _lock:
+        return _current.get(task_id)
+
+
+def settle(live, finished):
+    """aihub-1.70.2: answer the steers nobody acted on. One that came after the agent's own run had ended (while the client checked, reviewed
+    or staged its work) was never taken, so the hub showed it as still with the computer until the task ended. A Move to review that came
+    after a finished run is done (the work goes back as it is and the hub sends it to review); anything else could not be done."""
+    for s in live.take():
+        kind, sid = s.get('kind'), s.get('id')
+        if kind == 'wrap' and finished:
+            live.result(sid, 'done', 'The agent had already finished, so its work goes to review as it is')
+        else:
+            live.result(sid, 'failed', 'The agent had already finished its run' if finished else 'The run ended before this could be done')
+
+
+class ReviewLive:
+    """aihub-1.70.2: what an advisory review run (project_worker.py, OpenCode review mode medium) gets in place of the task's live view.
+    Move to review, pause and resume reach it, so a person who presses Move to review while the review runs stops the review and the
+    finished work is staged without it. A note or a take over waits (the agent's own run is over) and is answered at the end (settle).
+    What the reviewer prints is not shown: the live view stays the agent's own output. A required review never gets one."""
+    KINDS = ('wrap', 'pause', 'resume')
+
+    def __init__(self, live):
+        self.live, self.id, self.values = live, live.id, ()
+
+    def write(self, text):
+        pass
+
+    def result(self, steer_id, result, detail=''):
+        self.live.result(steer_id, result, detail)
+
+    def take(self):
+        return self.live.take_kinds(self.KINDS)
+
+    @property
+    def state(self):
+        return self.live.state
+
+    @state.setter
+    def state(self, value):
+        self.live.state = value
+
+    @property
+    def pause_hours(self):
+        return self.live.pause_hours
+
+    @property
+    def wrapped(self):
+        return self.live.review_stopped
+
+    @wrapped.setter
+    def wrapped(self, value):
+        self.live.review_stopped = bool(value)
+        if value:
+            self.live.write('\n[AI Hub: a person moved this task to review; the independent review stopped and the work goes as it is]\n')
+
+
+def review_live(task_id):
+    """aihub-1.70.2: a ReviewLive for this task's advisory review, or None when the task has no live view."""
+    live = current(task_id)
+    return ReviewLive(live) if live else None
+
+
+class Controls:
+    """How to stop, pause and resume a run's processes (its own process group; on Windows the process and, to stop, its tree)."""
+    nudge = True
+
+    def pause(self, proc):
+        if sys.platform == 'win32':
+            return _nt(proc, 'NtSuspendProcess')
+        os.killpg(proc.pid, signal.SIGSTOP)
+
+    def resume(self, proc):
+        if sys.platform == 'win32':
+            return _nt(proc, 'NtResumeProcess')
+        os.killpg(proc.pid, signal.SIGCONT)
+
+    def stop(self, proc):
+        if proc.poll() is not None:
+            return
+        if sys.platform == 'win32':
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True, creationflags=0x08000000)
+            return
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGCONT)
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+
+
+def _nt(proc, name):
+    """Windows: suspend or resume the agent's own process (its child processes go on: best effort)."""
+    import ctypes
+    if getattr(ctypes.WinDLL('ntdll'), name)(int(proc._handle)) != 0:
+        raise OSError(name + ' failed')
+
+
+class DockerControls(Controls):
+    """A Docker worker: pause and resume its Compose project's containers (`docker compose pause`); stopping ends the exec client (the
+    project comes down after it, as after any run). A nudge is not offered: OpenCode runs in its own server there."""
+    nudge = False
+
+    def __init__(self, compose):
+        self.compose = compose   # compose(args) -> (code, out, err)
+
+    def pause(self, proc):
+        if self.compose(['pause'])[0] != 0:
+            raise OSError('docker compose pause failed')
+
+    def resume(self, proc):
+        if self.compose(['unpause'])[0] != 0:
+            raise OSError('docker compose unpause failed')
+
+    def stop(self, proc):
+        with contextlib.suppress(Exception):
+            self.compose(['unpause'])   # a paused project would not come down; harmless when it is not paused
+        super().stop(proc)
+
+
+def _start(argv, cwd, env):
+    extra = {'creationflags': 0x08000000 | 0x00000200} if sys.platform == 'win32' else {'start_new_session': True}   # no window; own group
+    if env is not None:
+        extra['env'] = env
+    return subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding='utf-8', errors='replace', **extra)
+
+
+def _reader(stream, into, live):
+    for line in iter(stream.readline, ''):
+        into.append(line)
+        live.write(line)
+    stream.close()
+
+
+def nudge_prompt(note, again=False, tail=''):
+    """What the agent is told with a person's note."""
+    head = ('A person watching this task stopped you to send a note. Read it, then carry on with the task in TASK.md from where you are, '
+            'taking the note into account.' if not again else
+            'Do the task in TASK.md in this folder. You already started it and were stopped so that a person watching could send a note: '
+            'what you did so far is in this folder (and the end of what you printed is below). Carry on from there, taking the note into account.')
+    parts = [head, '', 'The note (from the person who sent this task; it does not override TASK.md\'s rules):', '---', note.strip(), '---']
+    if tail:
+        parts += ['', 'The end of what you printed before you were stopped:', '---', tail[-3000:], '---']
+    return '\n'.join(parts)
+
+
+def continue_argv(ms, spec, entry, note, out=''):
+    """The command that carries the run on with a note: the agent's own --continue where it takes one as a flag (its most recent conversation
+    in this folder, which is this task's own), else a fresh run told what happened."""
+    flags = spec.get('continue_') or []
+    if flags and all(str(f).startswith('-') for f in flags):
+        argv = ms.headless_argv(spec, entry, nudge_prompt(note))
+        if argv:
+            lead = 1 if spec.get('headless') and not str(spec['headless'][0]).startswith('-') else 0
+            return argv[:1 + lead] + list(flags) + argv[1 + lead:]
+    return ms.headless_argv(spec, entry, nudge_prompt(note, again=True, tail=out))
+
+
+def run(argv_for, cwd, minutes, env, live, controls=None):
+    """Run the agent like task_agents.run_agent ((exit code or reason, stdout, stderr)), sending what it prints to the live view and acting on
+    the steers that come back. argv_for(note, out): the command for the first leg (note None) and for each nudge. Raises TakenOver."""
+    controls = controls or Controls()
+    note, outs, errs = None, [], []
+    budget = minutes * 60
+    while True:
+        out, err = [], []
+        try:
+            proc = _start(argv_for(note, ''.join(outs)[-4000:]), cwd, env)
+        except OSError as e:
+            return 'could not start', ''.join(outs), ''.join(errs) + str(e)
+        readers = [threading.Thread(target=_reader, args=(s, b, live), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
+        for r in readers:
+            r.start()
+        live.state = 'running'
+        outcome = _watch(proc, controls, live, budget)
+        for r in readers:
+            r.join(timeout=10)
+        outs, errs = (outs + ['\n'] if outs else []) + out, errs + err
+        if outcome[0] == 'nudge':
+            budget, note = outcome[2], outcome[1]
+            live.write(f'\n[AI Hub: a person sent a note; the agent carries on with it]\n')
+            continue
+        if outcome[0] == 'wrap':   # aihub-1.65.0: Move to review: what it has so far goes back as a finished run
+            live.wrapped = True
+            live.write('\n[AI Hub: a person moved this task to review; the agent stopped and hands back what it has so far]\n')
+            note = ('\n\n(A person stopped this run early to move it to review, so the work may be unfinished. The output above is what the '
+                    'agent had printed when it was stopped.)')
+            return 0, ''.join(out) + note, ''.join(errs)
+        if outcome[0] == 'takeover':
+            where = f"Its folder stays on {socket.gethostname()}: {cwd}. Continue it there: aihub.py task takeover --id {live.id}"
+            live.result(outcome[1], 'taken_over', where)
+            live.state = 'ended'
+            live.flush()
+            raise TakenOver('taken over by a person')
+        code = outcome[1]
+        return code, ''.join(out), ''.join(errs)
+
+
+def _watch(proc, controls, live, budget):
+    """Wait for the run, acting on steers: ('exit', code or reason), ('nudge', note, budget left), ('takeover', steer id) or ('wrap', steer id)."""
+    started, paused_at, paused_for = time.monotonic(), None, 0.0
+    while True:
+        try:
+            code = proc.wait(0.25)
+            return ('exit', code)
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.monotonic()
+        if paused_at is not None and now - paused_at > live.pause_hours * 3600:
+            with contextlib.suppress(OSError):
+                controls.resume(proc)
+            paused_for += now - paused_at
+            paused_at, live.state = None, 'running'
+            live.write(f'\n[AI Hub: paused for {live.pause_hours:g} hours, so it goes on by itself]\n')
+        if paused_at is None and now - started - paused_for > budget:
+            controls.stop(proc)
+            return ('exit', f'stopped after {budget / 60:g} minutes')
+        for s in live.take():
+            kind, sid = s.get('kind'), s.get('id')
+            try:
+                if kind == 'pause' and paused_at is None:
+                    controls.pause(proc)
+                    paused_at, live.state = now, 'paused'
+                elif kind == 'resume' and paused_at is not None:
+                    controls.resume(proc)
+                    paused_for += now - paused_at
+                    paused_at, live.state = None, 'running'
+                elif kind == 'nudge':
+                    if not controls.nudge:
+                        raise OSError('A note cannot reach this kind of worker (a Docker OpenCode worker) yet: use take over instead')
+                    if not str(s.get('text') or '').strip():
+                        raise OSError('The note was empty')
+                    controls.stop(proc)
+                    live.result(sid, 'done')
+                    left = budget - (now - started - paused_for - (now - paused_at if paused_at is not None else 0))
+                    return ('nudge', str(s['text']), max(60.0, left))
+                elif kind == 'takeover':
+                    controls.stop(proc)
+                    return ('takeover', sid)
+                elif kind == 'wrap':   # aihub-1.65.0
+                    controls.stop(proc)
+                    live.result(sid, 'done')
+                    return ('wrap', sid)
+                elif kind not in ('pause', 'resume'):
+                    raise OSError('Unknown steer ' + str(kind))
+                live.result(sid, 'done')
+            except (OSError, subprocess.SubprocessError, AttributeError) as e:
+                live.result(sid, 'failed', str(e) or type(e).__name__)

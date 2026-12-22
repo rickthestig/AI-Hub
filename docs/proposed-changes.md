@@ -46,3 +46,5 @@ The project's Settings tab has a panel, Changes wait for review. It is off by de
   that proposed it was revoked, it cannot land: decline it.
 - A no drops the change and its edits. Both outcomes go in the approvals history and the audit trail, and the approvals alert goes out once
   for each new change.
+
+Hub 1.168.0: a change that is the patch of a [repair](repair-proposals.md) lands only while the repair is verified on the latest revision; its line in Approvals names the repair and its state.

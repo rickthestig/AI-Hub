@@ -52,6 +52,7 @@ UB_MAX=200; SQ_MAX=200
 UB_AMOUNT_MAX=dict(cost=10_000_000.0,tokens=10**15)
 SQ_BYTES_MAX=2**50
 UC_CHECK_EVERY=60             # seconds between budget checks a report may start (the maintenance tick checks every few minutes anyway)
+UC_ENTRY_HOOKS=[]             # 1.173.0: called inside the report's transaction for each entry, with (c, key, entry, row, now): the cost ledger (hubstore/cost_ledger.py) keeps entries that name a hand-off
 UC_REPORTED=[]                # 1.71.0: called after each token report (hubstore/usage_alerts.py checks its rules); each must never raise
 # Anthropic's list prices in dollars per million tokens: input, output, cache read, cache write (5-minute). A newer hub adds the models it knows
 # without touching a price the owner changed or a model the owner removed (meta usage_prices_seeded keeps the names it already offered).
@@ -190,7 +191,7 @@ def _may_use_project(c,key,pid):
  return theirs is None or pid in theirs
 def _entry(c,key,e,now,checked,max_back=UC_BACK,back_days=40):
  if not isinstance(e,dict): raise ValueError('Each entry must be an object')
- unknown=set(e)-{'input','output','cache_read','cache_write','model','cost','project_id','agent','session','event','at'}
+ unknown=set(e)-{'input','output','cache_read','cache_write','model','cost','project_id','agent','session','event','at','handoff','attempt','seq','final'}   # 1.173.0: the last four are the cost ledger's
  if unknown: raise ValueError('Unknown field in an entry: '+sorted(unknown)[0])
  row=dict(input=_tokens('input',e.get('input')),output=_tokens('output',e.get('output')),cache_read=_tokens('cache_read',e.get('cache_read')),cache_write=_tokens('cache_write',e.get('cache_write')))
  model=e.get('model') or ''
@@ -214,7 +215,8 @@ def _entry(c,key,e,now,checked,max_back=UC_BACK,back_days=40):
 def usage_tokens_report(device_id,entries,backfill: bool=False):
  """Device: report tokens this key's agents used. entries: up to 200 of {input, output, cache_read, cache_write (whole numbers of tokens),
  model, cost (dollars, when the agent knows it; otherwise the hub prices it), project_id, agent, session, event, at (seconds since 1970, at most
- 40 days back; default now)}. With backfill=True, `at` may reach back up to keep_days (for retroactive transcript backfill). The same event from
+ 40 days back; default now), and for the cost ledger (1.173.0) handoff (the board hand-off the tokens were for), seq (higher for a correction)
+ and final (true on the last report of that hand-off)}. With backfill=True, `at` may reach back up to keep_days (for retroactive transcript backfill). The same event from
  the same key replaces its earlier numbers, so resending is safe. Returns {saved}."""
  if not device_id or device_id=='web': raise ValueError('Usage is reported by a client or app key')
  if not isinstance(backfill,bool): raise ValueError('backfill must be true or false')
@@ -227,6 +229,7 @@ def usage_tokens_report(device_id,entries,backfill: bool=False):
   user,_name=_person_of(c,device_id); label=_key_label(c,device_id); checked=set()
   for e in entries:
    r=_entry(c,device_id,e,now,checked,max_back,back_days)
+   for hook in UC_ENTRY_HOOKS: hook(c,device_id,e,r,now)   # 1.173.0: a report that names a hand-off also goes to the cost ledger
    if not any(r[k] for k in ('input','output','cache_read','cache_write')) and not r['cost']: continue   # nothing used (a synthetic message)
    c.execute('''INSERT INTO usage_tokens(at,key,label,user,agent,session,project,model,input,output,cache_read,cache_write,cost,event) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(key,event) DO UPDATE SET at=excluded.at,label=excluded.label,user=excluded.user,agent=excluded.agent,session=excluded.session,project=excluded.project,
@@ -239,9 +242,10 @@ def usage_tokens_report(device_id,entries,backfill: bool=False):
   try: hook()
   except Exception: pass   # an alert must never fail the report that started it
  return {'saved':saved}
-def usage_report_one(device_id,input_tokens=0,output_tokens=0,model='',cache_read_tokens=0,cache_write_tokens=0,cost_usd=None,project_id='',agent='',session='',event_id=''):
+def usage_report_one(device_id,input_tokens=0,output_tokens=0,model='',cache_read_tokens=0,cache_write_tokens=0,cost_usd=None,project_id='',agent='',session='',event_id='',handoff='',seq=0,final=False):
  """One report (the report_usage MCP tool)."""
  e=dict(input=input_tokens,output=output_tokens,cache_read=cache_read_tokens,cache_write=cache_write_tokens,model=model,project_id=project_id,agent=agent,session=session,event=event_id)
+ if handoff: e.update(handoff=handoff,seq=seq,final=final)   # 1.173.0: the cost ledger
  if cost_usd is not None: e['cost']=cost_usd
  return usage_tokens_report(device_id,[e])
 

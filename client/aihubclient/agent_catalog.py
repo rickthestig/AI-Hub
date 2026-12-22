@@ -1,0 +1,63 @@
+"""Which agents and models this computer has, for the board's leader and worker lists (hub 1.64.0).
+
+Moved out of aihub.py in client aihub-1.57.0, unchanged. Each function takes `hub`, the running aihub program, and reads its settings and
+helpers through it, so tests can patch them on aihub; aihub.py keeps both names.
+"""
+import contextlib
+import hashlib
+import json
+import sys
+import time
+from pathlib import Path
+
+
+def agent_catalog(hub):
+ """The agents installed here, each with its name, the models it offers here and whether it can run a task with nobody there, for the board's
+ leader and worker lists (hub 1.64.0): {"claude": {"name": "Claude Code", "models": ["opus", ...], "unattended": true}, ...}. Names and model ids
+ only, never paths, keys or settings. Kept within the hub's limits (40 agents, 400 models each, 2000 in all). Best effort: {} without
+ modelswitch.py."""
+ here=str(Path(hub.__file__).resolve().parent)
+ try:
+  sys.path.insert(0,here)
+  import modelswitch
+  conf=modelswitch.load_config(); out={}; total=0
+  for k,spec,_ in modelswitch.detect(conf):
+   if not isinstance(k,str) or not hub.AGENT_KEY.fullmatch(k) or len(out)>=40: continue
+   models=[]
+   with contextlib.suppress(Exception):
+    for m in modelswitch.list_models(spec) or []:
+     m=str(m).strip()
+     if m and len(m)<=120 and m.isprintable() and m not in models and len(models)<400 and total+len(models)<2000: models.append(m)
+   total+=len(models)
+   unattended=False
+   with contextlib.suppress(Exception): unattended=bool(modelswitch.headless_argv(spec,{'agent':k,'model':''},''))
+   name=''.join(ch for ch in str(spec.get('name') or k) if ch.isprintable())[:60].strip()
+   out[k]={'name':name,'models':models,'unattended':unattended}
+  return out
+ except Exception: return {}
+ finally:
+  with contextlib.suppress(ValueError): sys.path.remove(here)
+def report_agent_models(hub,force=False):
+ """Tell the hub which agents and models this computer has (agent_models_report, hub 1.64.0). Looks again at most once an hour (listing OpenCode's
+ models runs `opencode models`), and sends when the list changed or a day has passed; force (enrollment) sends now. Quiet for a day on a hub
+ older than 1.64.0. Never raises: the receiver goes on either way. Returns what was sent, or None."""
+ try:
+  path=hub.CONFIG.with_name('agent-models.json'); now=time.time()
+  try: st=hub.load(path) if path.exists() else {}
+  except (ValueError,OSError): st={}
+  if not isinstance(st,dict): st={}
+  if not force and (now<st.get('quiet_until',0) or now-st.get('looked',0)<3600): return None
+  cat=hub.agent_catalog(); digest=hashlib.sha256(json.dumps(cat,sort_keys=True).encode()).hexdigest()
+  st['looked']=now; sent=None
+  if force or digest!=st.get('digest') or now-st.get('sent',0)>86400:
+   try:
+    hub.api('agent_models_report',_retries=False,_timeout=30,agents=cat)
+    st.update(digest=digest,sent=now); st.pop('quiet_until',None); sent=cat
+   except RuntimeError as e:
+    if 'Unknown operation' in str(e): st['quiet_until']=now+86400
+    else: st['looked']=0; hub.log('Could not report the agents on this computer: '+str(e)[:200])
+  hub.save(path,st)
+  return sent
+ except Exception as e:
+  with contextlib.suppress(Exception): hub.log('Could not report the agents on this computer: '+str(e)[:200])
+  return None

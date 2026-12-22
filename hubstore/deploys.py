@@ -74,10 +74,31 @@ def _home(c,project_id,device,rev):
   log=c.execute('SELECT * FROM task_logs WHERE task=?',(task_id,)).fetchone()
   if log:
    out['last_attempt' if shown else 'task']=dict(id=log['task'],kind=log['kind'],name=log['name'],status=log['status'],revision=log['revision'],finished=log['finished'],log_size=log['size'])
-   if state=='failed' or not live: out.update(_lines(log['log']))
+   if state=='failed' or not live:
+    out.update(_lines(log['log']))
+    rec=_recovery(log['log'])   # 1.154.0: what putting the earlier version back came to (client aihub-1.80.0)
+    if rec: out['recovery']=rec
  if failed and state!='failed': out['note']='The last attempt failed; a newer one is queued or running.'
  out['state']=state
+ try:   # 1.159.0: saved, pulled, tested and live, and the step that failed (hubstore/deploy_steps.py)
+  from hubstore.deploy_steps import pipeline
+  tid=head.get('failed_task') if state=='failed' else head.get('live_task') if live else None
+  row=c.execute('SELECT log,revision FROM task_logs WHERE task=?',(tid,)).fetchone() if tid else None
+  out.update(pipeline(rev,out,row[0] if row else '',row[1] if row else None))
+ except Exception: pass   # the steps are extra; deploy_status answers as before without them
  return out
+RECOVERY_RE=re.compile(r'^Recovery: (confirmed|failed|unknown|none) - (.*)$',re.M)
+RECOVERY_NEXT=dict(confirmed='The earlier version runs again and is healthy. Fix the revision and save again to deploy it.',
+ none='Nothing ran before, and the new services were stopped. Fix the revision and save again.',
+ failed='Putting the earlier version back did not work: the service may be down or still on the failed version. Check it on that computer '
+  '(docker compose ps and logs) and restart it by hand, then save a fix.',
+ unknown='Whether the earlier version runs again could not be confirmed. Check it on that computer (docker compose ps) before anything else.')
+def _recovery(log):
+ """{state, detail, next} from a Docker deploy's log: the last "Recovery: ..." line its client wrote (aihub-1.80.0), or None."""
+ found=RECOVERY_RE.findall(log or '')
+ if not found: return None
+ state,detail=found[-1]
+ return dict(state=state,detail=detail.strip()[:500],next=RECOVERY_NEXT[state])
 HELD_NOTES=[]   # function(c,held task) returning facts about why it waits (hubstore/git_link.py: `checks`, the CI gate; live_checks.py: `live_checks`)
 STATUS_EXTRAS=[]   # function(c,project_id,revision) returning facts to add to deploy_status's answer (1.95.0, hubstore/live_checks.py)
 MESSAGES=dict(
@@ -112,6 +133,11 @@ def deploy_status(project_id: str,revision: int | None=None):
  waiting=[r for r in rows if r['state']=='approval']
  if state=='approval' and all((r.get('checks') or r.get('live_checks')) and all((r.get(k) or {}).get('ci_only',True) for k in ('checks','live_checks')) for r in waiting):
   message=MESSAGES['live_checks' if any(r.get('live_checks') for r in waiting) else 'checks']   # held only by a gate that lets it go on its own
+ if state=='approval' and waiting and all(r.get('parts') for r in waiting) and 'parts' in MESSAGES: message=MESSAGES['parts']   # 1.154.0: a save in parts
+ bad=[r['recovery'] for r in rows if r.get('recovery') and r['recovery']['state'] in ('failed','unknown')]
+ if state=='failed' and bad: message+=' Recovery '+bad[0]['state']+': '+bad[0]['next']   # 1.154.0: never shown as recovered until confirmed
+ where=[r['failed_step'] for r in rows if r.get('failed_step')]
+ if state=='failed' and where: message+=' Failed at '+where[0]+'.'   # 1.159.0: the step that failed (hubstore/deploy_steps.py)
  return dict(project=project_id,revision=rev,latest=p['revision'],state=state,message=message,homes=rows,**extra)
 def deploy_log(task_id: str,offset: int | None=None,limit: int=20000,find: str=''):
  """The whole output of a device task (a deploy, a sync, a run action), with secrets stripped: deploy_status names the task. By default the last

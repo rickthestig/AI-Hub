@@ -1,0 +1,258 @@
+/* Board and task detail, rebuilt (hub 1.195.0; UI-02 and the first part of UI-06 in docs/orchestration-roadmap.md, "Major UI redesign and
+   simplification"). Loaded after board.js; every top-level name here starts with bv, and it changes board.js only by wrapping boardPanel,
+   boardCard, boardRefresh and boardOpen (the way static/js/route.js wraps view), so the board's own data, statuses, review rules and the
+   Card detail choice stay as they were.
+   - Board or List over the same cards: a readable list by default where the board is narrow (a phone), columns where it is wide; the choice
+     is kept in this browser.
+   - A three-line card: the title, the project and who has it, and one status in words with how long ("Waiting for a worker · 8 min",
+     "Ready for your review"). Badges only for what needs attention. Card detail Detailed shows every line as before.
+   - The task pop-up starts with What happened, What is blocking it and What you can do; Check again (a read) and Previous and Next through
+     the cards in the order they show; the history folds; on a wide screen it sits at the side, with the board left in view. If the full
+     detail cannot be read, the pop-up still opens with what the board already knows and a Retry.
+   - Select: tick cards, then Set task group, Pause or Resume them; a preview says which change and which are left out and why, and the
+     ones that fail stay ticked. No bulk approvals, deploys or removals.
+   Nothing here uses innerHTML. */
+const BV_VIEW_KEY='aihub.board.view',bvSelected=new Set();
+let bvSelecting=false,bvNames=null,bvNamesBusy=false;
+function bvMode(){
+  let v='';if(typeof prefGet==='function')v=prefGet(BV_VIEW_KEY,'');else try{v=localStorage.getItem(BV_VIEW_KEY)||''}catch(e){}   // 1.205.0: per account
+  if(v==='board'||v==='list')return v;
+  return (typeof innerWidth==='number'&&innerWidth<720)?'list':'board';   // no choice yet: a list on a phone
+}
+function bvMins(at){
+  if(!at)return '';
+  const m=Math.max(0,Math.round((Date.now()/1000-at)/60));
+  return m<1?'just now':m<60?m+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d';
+}
+function bvProject(t){
+  if(!t.project)return '';
+  if(t.project_name)return t.project_name;
+  const p=(typeof bProjects==='function'?bProjects():[]).find(x=>x[0]===t.project);
+  if(p)return p[1];
+  return bvNames&&bvNames.get(t.project)||'';
+}
+function bvWho(t){
+  if(t.status==='review')return t.reviewer_label||'A reviewer';
+  if(t.kind==='product'&&t.reviewer_label)return t.reviewer_label;
+  return t.assignee_label||t.pickup?.taken_by||'';
+}
+/* One status in words, with how long, and how it should look: warn when it waits on you or something went wrong. */
+function bvStatus(t){
+  const p=t.pickup||{},since=bvMins(p.since||t.updated);
+  const open=t.depends&&typeof boardTasks!=='undefined'?t.depends.filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)}).length:0;
+  if(t.status==='done')return {text:'Finished'+(t.updated?' · '+bvMins(t.updated)+' ago':''),kind:'success'};
+  if(t.status==='cancelled')return {text:'Cancelled',kind:'neutral'};
+  if(t.paused)return {text:'Paused · resume it to go on',kind:'neutral'};
+  if(t.needs_yes)return {text:'Waits for your yes',kind:'warn'};
+  if(t.tools?.state==='needs_ok')return {text:'Needs your OK on tools',kind:'warn'};
+  if(t.status==='needs_you'){
+    if(t.result||t.review)return {text:'Ready for your review',kind:'warn'};
+    return {text:t.note?'Needs you: '+t.note:'Needs your answer',kind:'warn'};
+  }
+  if(t.kind==='product'){
+    const n=Object.values(t.parts||{}).reduce((a,b)=>a+b,0),done=(t.parts||{}).done||0;
+    if(t.stage==='breakdown'||!n)return {text:'Being broken into tasks'+(since?' · '+since:''),kind:'info'};
+    if(t.stage==='review')return {text:'Its tasks are being reviewed together',kind:'info'};
+    return {text:done+' of '+n+' tasks done',kind:'info'};
+  }
+  if(t.status==='review')return {text:(t.stage==='batch'?'Waiting to be reviewed with its item':'Being reviewed')+(since?' · '+since:''),kind:'info'};
+  if(t.status==='underway'){
+    if(p.alert==='unclaimed')return {text:'Waiting for a worker · '+since,kind:'warn'};
+    if(p.alert==='stalled')return {text:'The agent has gone quiet · last check-in '+(bvMins(p.heartbeat)||since)+' ago',kind:'warn'};
+    if(p.lease==='lost')return {text:'The agent lost its hold on it · '+since,kind:'warn'};
+    if(p.alert==='quiet')return {text:'Running, no output for '+bvMins(p.progress||p.since)+' (maybe a long build)',kind:'info'};
+    return {text:'Running'+(p.taken_by?' on '+p.taken_by:'')+(since?' · '+since:''),kind:'info'};
+  }
+  if(open)return {text:'Waiting for '+open+' prerequisite'+(open===1?'':'s'),kind:'neutral'};
+  if(p.blocking?.length)return {text:'Waiting for '+p.blocking.map(b=>b.title||b.id).join(', '),kind:'neutral'};
+  if(p.retry_at&&p.retry_at>Date.now()/1000)return {text:'Trying again at '+new Date(p.retry_at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),kind:'warn'};
+  if(p.alert==='unclaimed')return {text:'Waiting for a worker · '+since,kind:'warn'};
+  return {text:'Queued'+(since?' · '+since:''),kind:'neutral'};
+}
+const BV_MARK={success:'✓',warn:'!',danger:'×',info:'•',neutral:'–'};
+// UI-06: a status is an icon and words, never colour alone (the icon is hidden from screen readers, which read the words).
+function bvChip(text,kind){
+  const n=el('span',undefined,'status-chip status-'+(kind||'neutral')),m=el('span',BV_MARK[kind]||'–','status-mark');m.setAttribute('aria-hidden','true');
+  n.append(m,el('span',text,'status-text'));
+  return n;
+}
+/* ---- the card: title, project and who has it, one status; the rest only with Card detail Detailed or when it needs attention ---- */
+function bvCard(node,t){
+  const b=node.classList&&node.classList.contains('board-card')?node:node.querySelector&&node.querySelector('.board-card');
+  if(!b||b.dataset.bv)return node;
+  b.dataset.bv='1';
+  for(const c of [...b.children])if(!c.classList||!c.classList.contains('board-title')){
+    c.classList&&c.classList.add('board-extra');
+    if(c.classList&&(c.classList.contains('board-pickup-alert')||c.classList.contains('board-note-settings')||c.classList.contains('board-verified-mismatch')))c.classList.add('board-exception');
+  }
+  const who=[bvProject(t),bvWho(t)].filter(Boolean).join(' · ');
+  const s=bvStatus(t),line=el('span',undefined,'board-status-line');line.append(bvChip(s.text,s.kind));
+  const title=b.querySelector('.board-title'),after=title?title.nextSibling:null;
+  if(who)b.insertBefore(el('small',who,'board-who muted'),after);
+  b.insertBefore(line,after);
+  b.setAttribute('aria-label',[t.title,who,s.text].filter(Boolean).join('. '));
+  // A tick box beside the card (not inside it: a button cannot hold a control), shown while selecting.
+  let w=b.parentNode&&b.parentNode.classList&&b.parentNode.classList.contains('board-card-wrap')?b.parentNode:null;
+  if(!w){
+    w=el('div',undefined,'board-card-wrap');w.setAttribute('role','listitem');w.dataset.id=t.id;b.removeAttribute('role');
+    w.append(b);node=w;
+  }
+  const label=el('label',undefined,'board-select'),box=el('input');box.type='checkbox';box.checked=bvSelected.has(t.id);
+  box.setAttribute('aria-label','Select '+t.title);
+  box.onchange=()=>{box.checked?bvSelected.add(t.id):bvSelected.delete(t.id);bvBulkBar()};
+  label.append(box,el('span','Select','board-select-word'));
+  w.prepend(label);
+  return node;
+}
+/* ---- the panel: Board or List, and Select ---- */
+function bvSetMode(box,mode,save){
+  box.classList.toggle('board-as-list',mode==='list');
+  box.dataset.view=mode;
+  for(const b of box.querySelectorAll('.bv-switch button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+  if(save){if(typeof prefSet==='function')prefSet(BV_VIEW_KEY,mode);else try{localStorage.setItem(BV_VIEW_KEY,mode)}catch(e){}}
+}
+function bvPanel(box){
+  if(!box||box.dataset.bv)return box;
+  box.dataset.bv='1';
+  const acts=box.querySelector('.panel-heading .actions');
+  const sw=el('div',undefined,'bv-switch');sw.setAttribute('role','group');sw.setAttribute('aria-label','Show the tasks as');
+  for(const [mode,label] of [['board','Board'],['list','List']]){
+    const b=el('button',label,'chip');b.type='button';b.dataset.mode=mode;b.onclick=()=>bvSetMode(box,mode,true);sw.append(b);
+  }
+  const sel=el('button','Select','chip bv-select');sel.type='button';sel.setAttribute('aria-pressed','false');
+  sel.onclick=()=>{bvSelecting=!bvSelecting;if(!bvSelecting)bvSelected.clear();box.classList.toggle('board-selecting',bvSelecting);sel.setAttribute('aria-pressed',String(bvSelecting));
+    for(const c of box.querySelectorAll('.board-select input'))c.checked=bvSelected.has(c.closest('[data-id]')?.dataset.id);bvBulkBar()};
+  if(acts)acts.prepend(sw,sel);
+  const bar=el('div',undefined,'bv-bulk');bar.id='bv-bulk';bar.hidden=true;bar.setAttribute('role','region');bar.setAttribute('aria-label','Selected tasks');
+  const cols=box.querySelector('.board-cols');if(cols)box.insertBefore(bar,cols);else box.append(bar);
+  bvSetMode(box,bvMode(),false);
+  return box;
+}
+// What a bulk action would do: which of the ticked tasks change, and which are left out and why. Exported for the node test.
+function bvBulkPlan(kind,tasks){
+  const change=[],skip=[];
+  for(const t of tasks){
+    let why='';
+    if(['done','cancelled'].includes(t.status))why='finished';
+    else if(kind==='group'&&(t.kind!=='task'||t.status!=='todo'||t.handoff))why='only a waiting task joins a task group';
+    else if(kind==='pause'&&t.paused)why='already paused';
+    else if(kind==='resume'&&!t.paused)why='not paused';
+    if(why)skip.push([t,why]);else change.push(t);
+  }
+  return {change,skip};
+}
+function bvBulkBar(){
+  const bar=$('bv-bulk');if(!bar)return;
+  const tasks=[...bvSelected].map(id=>boardTasks.get(id)).filter(Boolean);
+  for(const id of [...bvSelected])if(!boardTasks.has(id))bvSelected.delete(id);   // gone from this view
+  bar.hidden=!bvSelecting;
+  if(bar.hidden)return;
+  const count=el('strong',tasks.length?tasks.length+' selected':'Tick the cards to act on');
+  const act=(label,kind,ask)=>bButton(label,'sm',async()=>{
+    const plan=bvBulkPlan(kind,tasks);
+    if(!plan.change.length)throw Error('None of the selected tasks can be changed this way: '+[...new Set(plan.skip.map(s=>s[1]))].join('; ')+'.');
+    let group='';
+    if(kind==='group'){group=await askText({title:'Set task group',label:'Task group name for '+plan.change.length+' task'+(plan.change.length===1?'':'s'),hint:'Leave it empty to take them out of their group.',maxlength:60,yes:'Next'});if(group===null)return;group=group.trim().slice(0,60)}
+    const left=plan.skip.length?'\n\nLeft out: '+plan.skip.map(([t,why])=>t.title+' ('+why+')').join('; '):'';
+    if(!await askYesNo({text:ask(plan.change.length,group)+left,yes:label}))return;
+    const failed=[];
+    for(const t of plan.change){
+      try{await api('board_task_set',kind==='group'?{id:t.id,group}:{id:t.id,paused:kind==='pause'});bvSelected.delete(t.id)}
+      catch(e){failed.push(t.title+': '+e.message)}
+    }
+    notice(failed.length?`${plan.change.length-failed.length} changed; ${failed.length} did not and stay ticked: ${failed.join('; ')}`:`${plan.change.length} changed.`,!!failed.length);
+    await boardRefresh();
+  });
+  const n=k=>k+' task'+(k===1?'':'s');
+  bar.replaceChildren(count,
+    act('Set task group','group',(k,g)=>g?`Put ${n(k)} in task group ${g}? One agent then does them together.`:`Take ${n(k)} out of their task group?`),
+    act('Pause','pause',k=>`Pause ${n(k)}? Work out now finishes; the rest waits until you resume.`),
+    act('Resume','resume',k=>`Resume ${n(k)}?`),
+    bButton('Clear','sm ghost',()=>{bvSelected.clear();for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
+}
+async function bvLoadNames(){
+  if(bvNames||bvNamesBusy||(typeof bProjects==='function'&&bProjects().length))return;
+  if(typeof portalMay==='function'&&typeof portalWho==='function'&&!portalMay('list_projects',await portalWho()))return;
+  bvNamesBusy=true;
+  try{bvNames=new Map((await api('list_projects')).map(p=>[p.id,p.name]))}catch(e){}finally{bvNamesBusy=false}
+}
+/* ---- the task pop-up ---- */
+function bvOrder(){return [...document.querySelectorAll('#board-panel .board-list [data-id], #board-panel .board-item-list [data-id]')].map(n=>n.dataset.id).filter((id,i,a)=>id&&a.indexOf(id)===i)}
+function bvSummary(t,acts){
+  const s=bvStatus(t),p=t.pickup||{},box=el('section',undefined,'bv-summary');box.setAttribute('aria-label','Summary');
+  const part=(h,...nodes)=>{const d=el('div',undefined,'bv-part');d.append(el('h3',h),...nodes);box.append(d)};
+  const happened=el('p');happened.append(bvChip(s.text,s.kind));
+  if(t.updated)happened.append(' ',el('span','Last change '+bvMins(t.updated)+' ago','muted small-note'));
+  part('What happened',happened);
+  const blocks=[];
+  if(t.needs_yes)blocks.push('It waits for your yes before it runs.');
+  if(t.tools?.state==='needs_ok')blocks.push('It needs your OK on the tools it asked for.');
+  if(t.paused)blocks.push('It is paused.');
+  const open=(t.depends||[]).filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)});
+  if(open.length)blocks.push('It waits for '+open.length+' prerequisite'+(open.length===1?'':'s')+' to finish.');
+  if(p.blocking?.length)blocks.push('It waits for '+p.blocking.map(b=>b.title||b.id).join(', ')+'.');
+  if(p.alert==='unclaimed')blocks.push('No worker has taken it yet. Check that a computer with its agent is online and listening.');
+  if(p.alert==='stalled')blocks.push('The agent has not checked in for a while.');
+  if(p.lease==='lost')blocks.push('The agent lost its hold on the task; the board hands it out again.');
+  if(t.status==='needs_you'&&t.note)blocks.push(t.note);
+  if(p.retry_reason)blocks.push('The last try ended: '+p.retry_reason+'.');
+  part('What is blocking it',blocks.length?el('ul',undefined,'bv-list'):el('p','Nothing is blocking it.','muted'));
+  if(blocks.length)box.lastChild.lastChild.append(...blocks.map(x=>el('li',x)));
+  if(p.heartbeat||p.progress){   // a quiet agent may still be alive: say both apart
+    box.lastChild.append(el('p',[p.heartbeat&&'Last check-in '+bvMins(p.heartbeat)+' ago',p.progress?'last output '+bvMins(p.progress)+' ago':'no output yet'].filter(Boolean).join(' · '),'muted small-note'));
+  }
+  if(typeof uxBlockerBlock==='function'){const ux=uxBlockerBlock(t);if(ux)part('Next step',ux)}   // 1.206.0 (UX-19): the same explanation as Home (static/js/blockers.js)
+  const names=[...acts.querySelectorAll('button')].map(b=>b.textContent).filter(x=>x&&!['Close','Previous','Next','Check again'].includes(x));
+  part('What you can do',el('p',names.length?'Use '+names.slice(0,4).join(', ')+(names.length>4?' and more':'')+' below, or reply to the agent.':'Nothing to do now. Close this or check again later.','muted'));
+  return box;
+}
+function bvEnhance(id){
+  const d=$('board-task-dialog'),body=$('board-task-body'),acts=$('board-task-actions');
+  if(!d||!body||!acts)return;
+  const t=boardTasks.get(id)||{id,status:''};
+  body.prepend(bvSummary(t,acts));
+  // The history folds: it is there when wanted and does not push the actions down.
+  for(const h of [...body.querySelectorAll('h3')]){
+    if(h.textContent!=='History')continue;
+    const list=h.nextElementSibling;if(!list||!list.classList.contains('board-events'))continue;
+    const f=el('details',undefined,'bv-history');f.append(el('summary','History ('+list.children.length+')'));
+    h.replaceWith(f);f.append(list);
+  }
+  const order=bvOrder(),i=order.indexOf(id),close=[...acts.children].find(b=>b.textContent==='Close')||null;
+  if(!['done','cancelled'].includes(t.status))acts.insertBefore(bButton('Check again','sm ghost',()=>boardOpen(id)),acts.firstChild);
+  if(i>=0&&order.length>1){
+    const prev=bButton('Previous','sm ghost',()=>boardOpen(order[i-1])),next=bButton('Next','sm ghost',()=>boardOpen(order[i+1]));
+    prev.disabled=i===0;next.disabled=i===order.length-1;
+    prev.setAttribute('aria-label','Previous task');next.setAttribute('aria-label','Next task');
+    acts.insertBefore(prev,close);acts.insertBefore(next,close);
+  }
+  d.classList.add('bv-inspector');
+}
+// The full detail could not be read: open with what the board already holds, and a Retry.
+function bvFallback(id,err){
+  const d=boardDialog(),t=(typeof boardTasks!=='undefined'&&boardTasks.get(id))||{id,title:'Task',status:''};
+  $('board-task-title').textContent=t.title||'Task';
+  const meta=$('board-task-meta');meta.replaceChildren();
+  const s=bvStatus(t);meta.append(bvChip(s.text,s.kind));
+  const body=$('board-task-body');body.replaceChildren();
+  if(t.note)body.append(el('p',t.note,'note'));
+  const msg=el('div',undefined,'bv-partial');msg.setAttribute('role','alert');
+  msg.append(el('p','The rest of this task could not load'+(err&&err.message?': '+err.message:'.')+' What is shown is from the board.'),bButton('Retry','sm',()=>boardOpen(id)));
+  body.append(msg);
+  const acts=$('board-task-actions');acts.replaceChildren();
+  const close=el('button','Close','sm');close.type='button';close.onclick=()=>shut(d);acts.append(close);
+  d.classList.add('bv-inspector');
+  (typeof boardShow==='function'?boardShow:openDialog)(d);   // 1.213.0: beside the board where a task opens there
+}
+{
+  const wrap=(name,fn)=>{const f=window[name];if(typeof f==='function')window[name]=fn(f)};
+  wrap('boardPanel',f=>function(...a){return bvPanel(f.apply(this,a))});
+  wrap('boardCard',f=>function(t,...a){const n=f.call(this,t,...a);try{return bvCard(n,t)}catch(e){return n}});
+  wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvBulkBar()}catch(e){}return r});   // project names show from the next refresh
+  wrap('boardOpen',f=>async function(id,...a){
+    let r;
+    try{r=await f.call(this,id,...a)}catch(e){bvFallback(id,e);return}
+    try{bvEnhance(id)}catch(e){}
+    return r;
+  });
+}

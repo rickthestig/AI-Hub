@@ -13,7 +13,7 @@ from hubstore.save_hooks import Refused, answer_details, kept_clash
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.revisions import _check_manifest, _commit, _conflict, _duplicate, _merge_base, _merge_info, _merge_refused, _merged
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES
-from hubstore.textpatch import PatchError, apply_diff, replace, unified_lines
+from hubstore.textpatch import PatchError, apply_diff, deletes_file, replace, unified_lines
 
 MAX_EDITS=500; MAX_PREVIEW=60000
 MAX_GROWTH=MAX_CHECKPOINT   # characters all the replacements of one save may add together: "all": true over a short `old` cannot fill the hub's memory
@@ -76,7 +76,12 @@ def _apply(c,manifest,edits,base=None,others=frozenset()):
     if kind=='replace':
      before=len(texts[path]); texts[path],n=replace(texts[path],edit['old'],edit['new'],edit.get('all',False),limit=before+room[0]); what=f'{n} replacement(s)'
      room[0]-=max(0,len(texts[path])-before)
-    else: texts[path],n=apply_diff(texts[path],edit['diff']); what=f'{n} hunk(s)'
+    else:
+     texts[path],n=apply_diff(texts[path],edit['diff']); what=f'{n} hunk(s)'
+     if deletes_file(edit['diff']):   # 1.154.0: a diff to /dev/null removes the file; only a real deletion counts as removed
+      if texts[path]: raise PatchError('the diff removes the file (+++ /dev/null) but leaves lines in it: send {"delete": true} or a diff of every line')
+      if theirs: clash(i,path,'changed by others since your base; deleting it would drop their change'); continue
+      manifest.pop(path,None); texts.pop(path,None); done[path]='deleted'; continue
    except PatchError as e:
     if not theirs: raise
     clash(i,path,f'changed by others since your base, and this edit no longer fits their version: {e}'); continue

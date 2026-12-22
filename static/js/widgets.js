@@ -42,7 +42,27 @@ function h(tag,text,cls){const n=document.createElement(tag);if(text!==undefined
 function btn(text,cls,fn){const b=h('button',text,'sm'+(cls?' '+cls:''));b.type='button';if(fn)b.onclick=async e=>{e.preventDefault();b.disabled=true;try{await fn()}catch(x){say(x.message,true)}finally{b.disabled=false}};return b}
 function say(text,bad){if(typeof notice==='function')notice(text,bad);else if(bad)console.warn('[widgets]',text)}
 function call(op,args){return api(op,args||{})}
+/* 1.214.0: 'Deleted "title".' with Undo for ten seconds (hubstore/undo.py). The portal shows it with its shared message helper
+   (static/js/undo.js). A person's own page has no such helper, so the message is built here, in its message area. */
+function deleted(title,got){
+  const text='Deleted "'+title+'".',token=got&&typeof got.undo==='string'?got.undo:'';
+  const back=async()=>{take(await call(OP.get))};
+  if(!token){say(text);return}
+  if(!ME&&typeof undoOffer==='function'){undoOffer(text,got,back);return}
+  const host=$('me-notice')||$('notice');if(!host){say(text);return}
+  const t=h('div',undefined,'toast has-action');t.setAttribute('role','status');
+  const undo=h('button','Undo','toast-action');undo.type='button';
+  let timer=0;const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>t.remove(),10000)};
+  undo.onclick=async()=>{
+    clearTimeout(timer);t.remove();
+    try{await call(ME?'me_undo_restore':'undo_restore',{id:token});await back();say('Brought back "'+title+'".')}catch(x){say(x.message,true)}
+  };
+  t.addEventListener('focusin',()=>clearTimeout(timer));t.addEventListener('focusout',arm);
+  t.onmouseenter=()=>clearTimeout(timer);t.onmouseleave=arm;
+  t.append(h('span',text,'toast-text'),undo);host.append(t);arm();
+}
 function ago(t){
+  if(typeof fmtWhen==='function')return fmtWhen(t,{never:'never'});   // hub 1.217.0: static/js/display.js formats, with the person's choices
   if(!t)return 'never';const s=Math.max(0,Date.now()/1000-t);
   if(s<60)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago';
 }
@@ -649,9 +669,9 @@ async function openBuilder(page,w){
   show();
   actions.prepend(btn('Preview','ghost',show));
   if(w&&w.mine){
-    actions.prepend(btn('Delete','danger',async()=>{
-      if(!confirm('Delete '+w.spec.title+'? It leaves every page it is on'+(w.shared?', including everyone\'s':'')+'.'))return;
-      take(await call(OP.del,{id:w.id}));say('Deleted '+w.spec.title);openCustomize(page);
+    actions.prepend(btn('Delete','danger',async()=>{   // 1.214.0: your own widget goes at once, with Undo; a shared one still asks, since it leaves everyone's pages
+      if(w.shared&&!await askYesNo({title:'Delete '+w.spec.title+'?',text:'It leaves every page it is on, including everyone\'s. You can undo this for a few seconds.',yes:'Delete widget',danger:true}))return;
+      const got=take(await call(OP.del,{id:w.id,undo:true}));deleted(w.spec.title,got);openCustomize(page);
     }));
     if(state.may.share)actions.prepend(btn(w.shared?'Stop sharing':'Share with everyone','ghost',async()=>{
       take(await call('widget_share',{id:w.id,shared:!w.shared}));say(w.shared?'No longer shared':'Shared: everyone may add it to their pages');openCustomize(page);

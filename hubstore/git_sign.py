@@ -41,12 +41,13 @@ class Signer:
    r,s=decode_dss_signature(k.sign(data,ec.ECDSA(_EC_HASH[curve]())))
    return self.kind.encode('ascii'),_mpint(r)+_mpint(s)
   raise ValueError('signing key: use an Ed25519, ECDSA or RSA key')
- def sign(self,message):
-  """The armored SSH signature of message (bytes), namespace git, as ssh-keygen -Y sign makes it."""
+ def sign(self,message,namespace=NAMESPACE):
+  """The armored SSH signature of message (bytes), namespace git unless another is named (hub 1.128.0: signed provenance signs with
+  aihub-provenance, hubstore/provenance.py), as ssh-keygen -Y sign makes it."""
   digest=hashlib.sha512(message).digest()
-  signed=b'SSHSIG'+_string(NAMESPACE)+_string(b'')+_string(HASH_ALG)+_string(digest)
+  signed=b'SSHSIG'+_string(namespace)+_string(b'')+_string(HASH_ALG)+_string(digest)
   alg,sig=self._raw(signed)
-  blob=b'SSHSIG'+struct.pack('>I',1)+_string(self.blob)+_string(NAMESPACE)+_string(b'')+_string(HASH_ALG)+_string(_string(alg)+_string(sig))
+  blob=b'SSHSIG'+struct.pack('>I',1)+_string(self.blob)+_string(namespace)+_string(b'')+_string(HASH_ALG)+_string(_string(alg)+_string(sig))
   text=base64.b64encode(blob).decode('ascii')
   return '\n'.join([ARMOR_BEGIN]+[text[i:i+70] for i in range(0,len(text),70)]+[ARMOR_END])+'\n'
 

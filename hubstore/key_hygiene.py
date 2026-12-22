@@ -251,6 +251,10 @@ def _retire_in(c,old,new):
  if new and c.execute('SELECT 1 FROM tokens WHERE id=?',(new,)).fetchone():
   for table,col,where in MOVED:
    if col in _cols(c,table): c.execute(f'UPDATE "{table}" SET "{col}"=? WHERE "{col}"=? AND {where}',(new,old))
+  from hubstore.agent_keys import _agent_keys_move
+  _agent_keys_move(c,old,new)   # 1.115.0: the computer's agents keep their own keys, now under the new key
+  from hubstore.provenance import _pv_signers_move
+  _pv_signers_move(c,old,new)   # 1.128.0: and its registered signing keys (hubstore/provenance.py)
  tokens_revoke_in(c,old)
  return dict(old=old,label=r['label'])
 def _replace(id,mode,by):

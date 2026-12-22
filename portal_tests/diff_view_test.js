@@ -64,12 +64,12 @@ assert.strictEqual(goneRow.kids[1].textContent, 'Remove'); goneRow.kids[1].oncli
 async function restoreOneCases() {
   const run = async (gone, yes, answer) => {
     const log = [], current = { id: 'p1', revision: 2 }, diffState = { a: 2, b: 1, restore: 1 };
-    const fn = new Function('api', 'openProject', 'showDiff', 'notice', 'confirm', 'diffState', 'current', 'return async ' + grab('restoreOneFile'))(
+    const fn = new Function('api', 'openProject', 'showDiff', 'notice', 'askYesNo', 'diffState', 'current', 'return async ' + grab('restoreOneFile'))(
       async (op, args) => { log.push(['api', op, args]); return answer; },
       async (id, rev) => { log.push(['open', id, rev]); current.revision = 3; },
       async (a, b, r) => log.push(['show', a, b, r]),
       text => log.push(['notice', text]),
-      text => { log.push(['confirm']); return yes; }, diffState, current);
+      async q => { log.push(['confirm', q.title, q.yes, q.danger]); return yes; }, diffState, current);   // hub 1.226.0: the portal's own question
     await fn(gone ? 'new.txt' : 'src/app.py', 1, gone);
     return log;
   };
@@ -77,7 +77,7 @@ async function restoreOneCases() {
   assert.deepStrictEqual(restored, [
     ['api', 'restore_revision', { project_id: 'p1', revision: 1, base_revision: 2, paths: ['src/app.py'] }],
     ['open', 'p1', 1], ['show', 3, 1, 1], ['notice', 'Restored src/app.py from revision 1 as new revision 3.']]);
-  assert.deepStrictEqual(await run(true, false), [['confirm']], 'a removal waits for the confirm');
+  assert.deepStrictEqual(await run(true, false), [['confirm', 'Remove new.txt?', 'Remove file', true]], 'a removal waits for the confirm');
   const removed = await run(true, true, { revision: 3 });
   assert.deepStrictEqual(removed.map(x => x[0]), ['confirm', 'api', 'open', 'show', 'notice']); assert.strictEqual(removed[4][1], 'Removed new.txt as new revision 3.');
 }

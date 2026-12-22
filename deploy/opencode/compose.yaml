@@ -22,10 +22,17 @@ services:
       REQUEST_LIMIT: "${REQUEST_LIMIT:-64}"
       VIBE_BASE_URL: "${VIBE_BASE_URL:-https://vibe.invalid/v1}"
       DEEPRELAY_BASE_URL: "${DEEPRELAY_BASE_URL:-https://api.deeprelay.ai/v1}"
+      # Hub 1.216.0: a provider from the hub's list (client aihub-1.89.0 sets these for such a model only; empty otherwise, and then the
+      # gateway routes the models it always knew). The address, whether it may be on the owner's own network, and the endpoint's model id.
+      PROVIDER_BASE_URL: "${AIHUB_WORKER_PROVIDER_URL:-}"
+      PROVIDER_ALLOW_LOCAL: "${AIHUB_WORKER_PROVIDER_LOCAL:-}"
+      UPSTREAM_MODEL: "${AIHUB_WORKER_UPSTREAM:-}"
       WORKER_MODEL: "${WORKER_MODEL:?}"
       LIFETIME: "${LIFETIME:?}"
       # Hub 1.110.0: the project's internet allow list (empty: no proxy, the worker stays offline).
       EGRESS_HOSTS: "${EGRESS_HOSTS:-}"
+      # Hub 1.137.0: how long a tunnel may sit quiet (seconds). Codex and Claude Code keep a model's answer open longer than OpenCode does.
+      EGRESS_IDLE: "${EGRESS_IDLE:-60}"
     secrets: [session_password, provider_key]
     volumes:
       - ./gateway.py:/opt/gateway.py:ro
@@ -42,6 +49,10 @@ services:
       HOME: /tmp/home
       WORKER_MODEL: "${WORKER_MODEL:?}"
       LIFETIME: "${LIFETIME:?}"
+      # Hub 1.216.0: for a model of a provider from the hub's list, the endpoint's model id and the model's limits (empty otherwise).
+      UPSTREAM_MODEL: "${AIHUB_WORKER_UPSTREAM:-}"
+      MODEL_CONTEXT: "${AIHUB_WORKER_CONTEXT:-}"
+      MODEL_OUTPUT: "${AIHUB_WORKER_OUTPUT:-}"
       # Hub 1.110.0: the gateway's allow-list proxy, only when the project allows sites (WORKER_PROXY is empty otherwise).
       HTTPS_PROXY: "${WORKER_PROXY:-}"
       https_proxy: "${WORKER_PROXY:-}"
@@ -58,6 +69,20 @@ services:
       - ${OUTPUT_DIR:?}:/task/out
       # Hub 1.110.0: a read-only copy of the hub's skill store, kept by the receiver (client aihub-1.55.0).
       - ${SKILLS_DIR:-./no-skills}:/task/skills:ro
+      # Hub 1.130.0: an empty folder on disk for this attempt's package downloads (uv, pip, npm), made and removed by the receiver
+      # (client aihub-1.63.0). An older receiver sets neither, so the read-only placeholder is mounted and start.mjs uses /tmp.
+      - ${CACHE_DIR:-./no-cache}:/task/cache:${CACHE_MODE:-ro}
+      # Hub 1.131.0: the OpenCode config the hub gives this board work (Settings, Infrastructure, OpenCode for board workers) and the key
+      # files it reads as {file:/run/aihub-keys/NAME}, both written by the receiver into this attempt's private folder and removed with it
+      # (client aihub-1.64.0). An older receiver sets neither, so the empty placeholders are mounted. start.mjs is mounted from here so a
+      # new one needs no image rebuild.
+      - ${OPENCODE_USER_DIR:-./no-user-config}:/task/user-config:ro
+      - ${KEYS_DIR:-./no-keys}:/run/aihub-keys:ro
+      # Hub 1.137.0: Codex's or Claude Code's sign-in for this attempt (the account's plan, docs/plan-signins.md), written by the receiver
+      # into the attempt's private folder and removed with it (client aihub-1.67.0). Writable: Codex renews its auth.json here, and the
+      # receiver sends the renewed one back to the hub. An OpenCode attempt and an older receiver mount the empty placeholder.
+      - ${PLAN_HOME_DIR:-./no-plan-home}:/task/plan-home:${PLAN_HOME_MODE:-ro}
+      - ./start.mjs:/opt/worker/start.mjs:ro
     healthcheck:
       test: ["CMD","node","-e","fetch('http://127.0.0.1:4096/api/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
       interval: 3s

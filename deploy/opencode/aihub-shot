@@ -1,0 +1,11 @@
+#!/bin/sh
+# aihub-shot <url or file> <picture.png>: a 1280x800 picture of a page with headless Chromium, for the board's UI review (hub 1.121.0).
+# The worker container's root is read-only and /tmp is its only writable place, so Chromium keeps its profile there.
+set -eu
+if [ "$#" -ne 2 ]; then echo "usage: aihub-shot <url or file> <picture.png>" >&2; exit 2; fi
+page=$1; out=$2
+case "$page" in http://*|https://*|file://*) ;; *) page="file://$(readlink -f -- "$page")" ;; esac
+mkdir -p /tmp/aihub-shot
+exec chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --hide-scrollbars --no-first-run \
+  --user-data-dir=/tmp/aihub-shot/profile --window-size=1280,800 --virtual-time-budget=5000 \
+  --screenshot="$(readlink -f -- "$(dirname -- "$out")")/$(basename -- "$out")" "$page"

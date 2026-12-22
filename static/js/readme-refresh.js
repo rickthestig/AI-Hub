@@ -51,7 +51,7 @@ function readmeRefreshView(g,project,edit){
     act.append(now,full);
     if(g.holds_push){
       const go=el('button','Send without waiting','sm');go.type='button';go.id='readme-release';
-      go.onclick=busyHandler(go,async()=>{if(!confirm('Let the push to Git go without waiting for the README? The board task goes on; what it saves goes to Git with the next push.'))return;await api('readme_refresh_release',{project_id:project});await renderReadmeRefresh();if(typeof renderGitLink==='function')await renderGitLink();notice('The push no longer waits for the README.')});
+      go.onclick=busyHandler(go,async()=>{if(!await askYesNo({title:'Let the push to Git go without waiting for the README?',text:'The board task goes on; what it saves goes to Git with the next push.',yes:'Send without waiting'}))return;await api('readme_refresh_release',{project_id:project});await renderReadmeRefresh();if(typeof renderGitLink==='function')await renderGitLink();notice('The push no longer waits for the README.')});
       act.append(go);
     }
     out.push(act);

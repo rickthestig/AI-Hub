@@ -42,7 +42,7 @@ class SettingsPageTests(unittest.TestCase):
   js=read('static/js/settings-page.js')
   self.assertIn("settingsPanel('infrastructure','settings-environments'",js)
   self.assertIn("settingsTabs.show('infrastructure',portalMay('environment_defaults'))",js)
-  for part in ("[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['infrastructure','Infrastructure'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
+  for part in ("[['general','General'],['account','Your account'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['infrastructure','Infrastructure'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']]","api('teamwork_settings')","api('teamwork_settings_set',","viewTabs('connections'","viewTabs('skills'",
                "['computers','Computers'],['add','Add a computer'],['apps','Apps'],['tasks','Tasks']","['library','Library'],['add','Add skills']]",
                "access.id='security-access'","list.id='audit-list'","form.id='defaults-form'","api('project_state_defaults_get')","api('project_state_defaults',",
                'function revealIn(','function openHubSettings(',"$('settings-tab')"):

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from . import worker_timings
 
 IMAGES = {
     'base': 'buildpack-deps:bookworm-scm',
@@ -38,6 +39,7 @@ def docker_cli():
 
 
 def docker(cli, *args, timeout=20):
+    worker_timings.counted()   # aihub-1.71.0: Docker commands per worker attempt (worker_timings.py)
     try:
         result = subprocess.run([cli, *args], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, errors='replace', timeout=timeout, **NO_WINDOW)
@@ -51,6 +53,31 @@ def docker(cli, *args, timeout=20):
             raise RuntimeError('Docker CLI found. Start the Linux engine or check the active Docker context.')
         raise RuntimeError('Docker '+args[0]+' failed: '+result.stderr.strip()[-400:])
     return result.stdout.strip()
+
+
+def inspect_images(cli, refs, timeout=20):
+    """aihub-1.71.0: the JSON of several images in one `docker image inspect`. Images not on this computer are left out: docker exits 1
+    for them but still prints the ones it found. RuntimeError when the engine itself cannot answer."""
+    import json
+    worker_timings.counted()
+    try:
+        result = subprocess.run([cli, 'image', 'inspect', *refs], stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, errors='replace', timeout=timeout, **NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError('Docker could not complete image: '+str(error)) from error
+    message = result.stderr.lower()
+    if result.returncode and ('permission denied' in message or 'access is denied' in message):
+        raise RuntimeError('Docker engine access denied for this worker account.')
+    try:
+        found = json.loads(result.stdout or '[]')
+    except ValueError:
+        found = None
+    if not isinstance(found, list):
+        found = []
+    found = [image for image in found if isinstance(image, dict)]
+    if result.returncode and not found and 'no such' not in message:
+        raise RuntimeError('Docker image failed: '+result.stderr.strip()[-400:])
+    return found
 
 
 def check():
@@ -210,7 +237,10 @@ def checkout(hub, project, root, maximum, revision=None):
         data = hub.api('get_project', project_id=project, history=False)
     else:
         data = hub.api('get_project', project_id=project, history=False, revision=revision)
-    revision, files = data['revision'], data['manifest']
+    # aihub-1.66.1: get_project's `revision` is always the project's latest, and an older revision comes back as selected_revision. Taking
+    # `revision` checked an older manifest against the latest revision's sizes, so a review started after another task had landed failed with
+    # "Project snapshot verification failed" on the files that task changed (Jobsite, Dec 15), and the finished work went round again.
+    revision, files = data.get('selected_revision', data['revision']), data['manifest']
     if not files:
         return revision, files
     sizes = hub.api('file_sizes', project_id=project, revision=revision)['sizes']
@@ -231,7 +261,7 @@ def checkout(hub, project, root, maximum, revision=None):
             if not hit:
                 hub.fetch_file(project, name, digest, revision, dest, caps)
             if dest.stat().st_size != sizes[name] or hub.sha256_file(dest) != digest:
-                raise RuntimeError('Project snapshot verification failed: '+name)
+                raise RuntimeError(f'Project snapshot verification failed: {name} (revision {revision})')
             if not hit:
                 remember(cache, digest, dest)
     return revision, files
@@ -283,7 +313,7 @@ def workspace(hub, task, folder, minutes, project_network=None, revision=None):
             docker(cli, 'network', 'connect', project_network, cid)
         docker(cli, 'exec', cid, 'test', '-w', '/workspace')
         yield dict(name=name, folder=source.name, revision=revision, cli=cli,
-                   deadline=time.monotonic()+seconds, profile=policy['profile'])
+                   deadline=time.monotonic()+seconds, profile=policy['profile'], files=dict(files))   # files: aihub-1.65.0 (worker_wrap.py)
     finally:
         try:
             if container:

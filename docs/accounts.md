@@ -9,7 +9,7 @@ you can rename, limit or revoke one without touching the others.
 
 ## Where to find it
 
-- **The portal**: Settings, General, **Your account**. The account's name (the hub's own account only), every key on it with computers and
+- **The portal**: Settings, **Your account** (on General before 1.115.0). The account's name (the hub's own account only), every key on it with computers and
   connected apps apart, a Rename button on each, and the sync switch. Revoking and limiting keys stays on Connections and Settings, Security.
 - **A person's own page**: **Your account**, with the same list and Rename, a small Look section (theme, colours, see-through panels) and the
   sync switch.
@@ -57,3 +57,17 @@ or a counter the hub does not know. `*_prefs_set(changes, base)` takes `{name: v
 
 Tables `account_profiles` (name and sync switch), `account_prefs` (the choices) and `account_settings` (the rules), all new. They hold no
 secret. A person's export includes their account and synced choices; deleting a person's data deletes both.
+
+## Sign-in and setup at creation (hub 1.115.0)
+
+- **Sign-in and passkeys** is a part of Settings, **Your account**: passkeys, the password and authenticator app, portal sign-in, your own
+  sign-in provider and new apps. [`static/js/signin-settings.js`](../static/js/signin-settings.js) copies the sections of
+  `static/login-setup.html` into Settings and runs the same script on them, so the two never drift. The old page stays for older links and
+  for the sign-in provider's return. Addresses: `#settings/account/signin` and `#settings/account/signin/<passkeys|password|portal|sso|apps>`.
+- **First-run setup sets up the whole account.** The first way in closes setup to everyone else, as before. The browser that made it gets a
+  one-time continuation token (kept only as its SHA-256) for 30 minutes, with which it may add more passkeys (up to 10 here) and the password
+  with its authenticator app, or the other way round. Each of those steps still needs the setup code. **Finish and sign in**, or the time
+  running out, ends it. `recover.py --reset-factors` and starting from a backup clear it.
+- Settings, Your account says when the hub's own account has a passkey but no password, or the other way round, with a link to add it.
+- People on a hub for more than one person sign in with team sign-in (Settings, People, Team sign-in and groups); they have no passkeys or
+  passwords of their own on the hub.

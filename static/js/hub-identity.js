@@ -72,7 +72,7 @@
   };
   const show=s=>{
     current=s;
-    document.title=s.name;
+    document.title=s.name;if(typeof polishTitle==='function')polishTitle(s.name);   // 1.210.1: the title also says where you are (static/js/polish.js)
     if(nameEl)nameEl.textContent=s.name;
     brand(s.branding,s.name);
     if(!nav)return;

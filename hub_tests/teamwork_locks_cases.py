@@ -197,6 +197,7 @@ class LockLifeTests(LockBase):
 class LockSettingsTests(unittest.TestCase):
  def tearDown(self): reset()
  def test_lock_settings_follow_the_mode_and_check_their_values(self):
+  store.teamwork_settings_set({'locks':None,'lock_minutes':None,'lock_max':None,'release_on_stop':None}); self.addCleanup(store.teamwork_settings_set,{'locks':None,'lock_minutes':None,'lock_max':None,'release_on_stop':None})   # 1.159.0: from the defaults, and back to them
   t=store.teamwork_settings()
   self.assertEqual({k:t['settings'][k] for k in LOCK_KEYS},{'locks':'warn','lock_minutes':15,'lock_max':120,'release_on_stop':'on'})
   self.assertEqual(t['choices']['locks'],['off','warn','enforce']); self.assertEqual(t['choices']['lock_minutes'],[5,10,15,30,60,120])

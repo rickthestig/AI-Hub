@@ -326,7 +326,7 @@ def ink(st,scheme):
 
 DARK={'bg':'#0e1014','bg-side':'#121519','surface':'#171b21','surface-2':'#1d222a','surface-3':'#252b35','sunken':'#0b0d10','line':'#262c35','line-2':'#363e4a','line-3':'#4a5361'}
 LIGHT={'bg':'#f5f6f8','bg-side':'#eceff3','surface':'#ffffff','surface-2':'#f4f6f9','surface-3':'#e9edf2','sunken':'#f2f4f7','line':'#dfe3e9','line-2':'#cdd3dc','line-3':'#b3bbc7'}
-DT={'text':'#e9eef4','muted':'#98a4b4','faint':'#7c8796'}; LT={'text':'#14181e','muted':'#555f6c','faint':'#6b7480'}
+DT={'text':'#e9eef4','muted':'#98a4b4','faint':'#909baa'}; LT={'text':'#14181e','muted':'#555f6c','faint':'#5f6874'}
 TD={'bg':.10,'bg-side':.12,'surface':.08,'surface-2':.08,'surface-3':.08,'sunken':.06,'line':.12,'line-2':.12,'line-3':.10}
 TL={'bg':.07,'bg-side':.10,'surface':.025,'surface-2':.05,'surface-3':.07,'sunken':.05,'line':.10,'line-2':.10,'line-3':.08}
 out=['/* Colour themes and textures (static/palettes.css). Linked in the <head> of the portal pages and of the sign-in pages, where',

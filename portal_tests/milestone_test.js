@@ -1,0 +1,40 @@
+// node portal_tests/milestone_test.js
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync(__dirname+'/../static/js/board.js','utf8'),ctx={};
+vm.runInNewContext(src.slice(src.indexOf('function rfMilestone'),src.indexOf('async function recipeFlowOpen')),ctx);
+const work=(id,after=[],state='runs')=>({id,after,state,kind:'task',when:'success'});
+const tasks=[work('build'),work('test',['build']),work('lint',['build'])];
+const gate=ctx.rfMilestone([...tasks,{id:'fix',when:'failure'}],'Verify release');
+assert.deepEqual([...gate.after],['build','test','lint']);
+assert.equal(gate.kind,'approval');
+assert.throws(()=>ctx.rfMilestone([],'Empty'));
+const run=[...tasks,{...gate,state:'approval'},work('ship',[gate.id])];
+let f=ctx.rfForecast(run,5,'0.5');
+assert.equal(f.parallel,15);assert.equal(f.serial,20);assert.equal(f.cost,2);assert.equal(f.gates,1);
+f=ctx.rfForecast(run,0,'');assert.equal(f.parallel,null);assert.equal(f.cost,null);
+const failed=[work('a',[],'failed'),work('b',['a'],'blocked'),work('c',['a'],'recovery'),work('d',[],'skipped')];
+f=ctx.rfForecast(failed,4,'0');assert.equal(f.parallel,8);assert.equal(f.cost,0);assert.equal(f.count,2);
+console.log('Milestones, parallel branches, recovery and unknown estimates passed');
+
+const mixed=[work('small'),{...work('large'),size:'big'},work('merge',['small','large'])];
+const history={small:{minutes:3,dollars:0},big:{minutes:10,dollars:2}};
+const auto=ctx.rfForecast(mixed,0,'',history);
+assert.equal(auto.parallel,13);assert.equal(auto.serial,16);assert.equal(auto.cost,2);
+assert.equal(auto.plan[2].start,10);
+const partial=ctx.rfForecast(mixed,0,'',{small:history.small});
+assert.equal(partial.parallel,null);assert.equal(partial.cost,null);
+assert.equal(ctx.rfForecast(mixed,2,'',history).parallel,4);
+assert.equal(ctx.rfForecast(mixed,0,'0.50',history).cost,1.5);
+console.log('Mixed historic sizes, missing samples and independent overrides passed');
+
+const release={...work('release',['build']),kind:'deploy',paths:['src/*'],title:'Release'};
+const original=[work('build'),release];
+const draft=ctx.rfGateDraft(original,release,20);
+assert.equal(original.length,2);assert.deepEqual(release.after,['build']);
+assert.deepEqual([...draft[1].after],['build','review-1']);
+assert.deepEqual([...draft[2].paths],['src/*']);
+assert.deepEqual([...draft[2].after],['build']);
+assert.equal(ctx.rfGateCandidates(draft).length,0);
+assert.equal(ctx.rfGateCandidates([{...release,when:'failure'}]).length,0);
+assert.throws(()=>ctx.rfGateDraft(original,release,2));
+console.log('Approval draft preserves dependencies, project paths, step limits and original flow');

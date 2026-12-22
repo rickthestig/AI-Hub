@@ -14,6 +14,7 @@ from hubstore.formats import _brief, _cut
 from hubstore.lookups import _label
 from hubstore.search import search_files
 from hubstore.skills import skill_search
+from hubstore.meaning import meaning_catch_up, meaning_hits, meaning_model, meaning_part
 
 SEARCH_KINDS=('projects','files','notes','memories','skills','handoffs')
 HISTORY_KIND='old_files'   # older versions of files: searched only when asked (history=True, or named in kinds)
@@ -136,21 +137,80 @@ def _find_old_files(c,words,names,now):
   out.append((dict(project=project,name=names.get(project,project),path=path,revision=revision,created=created,snippet=_find_snippet(text,words)),
    _rank(HISTORY_KIND,words,path,text,created,now)))
  return len(out),out,dict(revisions=revisions,versions=len(wanted),bytes=used,partial=partial)
-def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=SEARCH_TOP,history: bool=False):
+# 1.132.0 put hits found by meaning into each group; since 1.169.0 they are a list of their own, `similar` (the portal shows them as "Similar
+# results" under the word results), so the word results are exactly what the words find. _similar is shared with search_similar.
+SIMILAR_KINDS=('memories','skills','files')
+SIMILAR_LIMIT=12
+def _similar(query,kinds,names,seen=None,limit=SIMILAR_LIMIT):
+ """Hits found by meaning (hubstore/meaning.py), best first across kinds: [{kind, similarity, hit}]. `seen` holds the keys of hits the words
+ already found ((scope, name) of memories with '*' for hub-wide, skill names, (project, path) of files), which are left out. [] when off."""
+ seen=seen or set(); out=[]
+ if 'memories' in kinds:
+  meaning_catch_up('memory')
+  hits=[h for h in meaning_hits('memory',query,None,limit*2) if ('memory',h[0],h[1]) not in seen]
+  if hits:
+   with connect() as c:
+    for scope,name,_,sim in hits:
+     r=(c.execute('SELECT name,body,updated FROM hub_memories WHERE name=?',(name,)) if scope=='*' else
+      c.execute('SELECT name,body,updated FROM memories WHERE project=? AND name=?',(scope,name))).fetchone()
+     if r: out.append(dict(kind='memories',similarity=sim,hit=dict(name=r['name'],hub_wide=scope=='*',project_id='' if scope=='*' else scope,
+      project_name='Hub-wide' if scope=='*' else names.get(scope,scope),updated=r['updated'],snippet=_cut(' '.join(r['body'].split()),SEARCH_SNIPPET),similarity=sim)))
+ if 'skills' in kinds:
+  meaning_catch_up('skill')
+  hits=[h for h in meaning_hits('skill',query,None,limit*2) if ('skill','',h[1]) not in seen]
+  if hits:
+   with connect() as c:
+    for _,name,_,sim in hits:
+     r=c.execute('SELECT s.name,s.description,s.latest,s.updated,t.tags FROM skills s LEFT JOIN skill_tags t ON t.name=s.name WHERE s.name=?',(name,)).fetchone()
+     if r: out.append(dict(kind='skills',similarity=sim,hit=dict(name=r['name'],description=_cut(r['description'],200),version=r['latest'],
+      tags=json.loads(r['tags']) if r['tags'] else [],updated=r['updated'],similarity=sim)))
+ if 'files' in kinds:
+  hits=[h for h in meaning_hits('file',query,None,limit*2) if ('file',h[0],h[1]) not in seen]
+  if hits:
+   with connect() as c: heads={r['project']:r['revision'] for r in c.execute('SELECT project,revision FROM search_heads')}
+   for project_id,path,part,sim in hits:
+    out.append(dict(kind='files',similarity=sim,hit=dict(project=project_id,path=path,revision=heads.get(project_id),name=names.get(project_id,project_id),
+     snippet=_cut(' '.join(meaning_part(project_id,path,part).split()),SEARCH_SNIPPET),part=part,similarity=sim)))
+ out.sort(key=lambda x:-x['similarity'])
+ return out[:limit]
+def _similar_seen(found):
+ seen=set()
+ for h,_ in found.get('memories',[]): seen.add(('memory','*' if h.get('hub_wide') else h.get('project_id'),h['name']))
+ for h,_ in found.get('skills',[]): seen.add(('skill','',h['name']))
+ for h,_ in found.get('files',[]): seen.add(('file',h['project'],h['path']))
+ return seen
+def search_similar(query: str,kinds: list | None=None,limit: int=SIMILAR_LIMIT):
+ """Admin (portal): what search by meaning finds for a query, for the "Similar results" under a search or filter box: memories, skills and
+ project files about the same thing in other words, best first, each {kind, similarity, hit} (hits shaped as in search_everything's groups).
+ `kinds` limits it to some of: memories, skills, files. Returns {query, on, hits}; on is false (and hits empty) while search by meaning is off
+ or has no model that loads. The caller leaves out what its word results already show."""
+ if not isinstance(query,str) or not query.strip(): raise ValueError('Type something to search for')
+ if kinds is None: kinds=list(SIMILAR_KINDS)
+ if not isinstance(kinds,list) or not kinds or any(k not in SIMILAR_KINDS for k in kinds): raise ValueError('kinds must be a list of: '+', '.join(SIMILAR_KINDS))
+ if isinstance(limit,bool) or not isinstance(limit,int): raise ValueError('limit must be a whole number')
+ limit=max(1,min(limit,25)); query=' '.join(query.split())[:2000]
+ if meaning_model() is None: return dict(query=query,on=False,hits=[])
+ with connect() as c: names=_find_names(c)
+ return dict(query=query,on=True,hits=_similar(query,kinds,names,None,limit))
+def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=SEARCH_TOP,history: bool=False,similar: bool=True):
  """Admin (portal): search projects, current files, checkpoint notes, memories, skills and handoffs at once. Every word of the query must
  appear in a hit (files match whole words through the full-text index). `kinds` limits it to some of: projects, files, notes, memories, skills,
  handoffs, old_files. Each group holds at most `limit` hits (1 to 25, default 6); `counts` says how many each group found (files and skills stop
  counting at 50). `ranked` is one list of the best `top` hits (1 to 100, default 20) from every group, best first: each {kind, score, hit}.
  history=True also searches older versions of files (group old_files, with `history` saying how much was read and whether it stopped early).
- Returns {query, ranked, groups: {kind: [hit]}, counts: {kind: n}} (and history)."""
+ With the hub's search by meaning on, `similar` lists memories, skills and files about the query in other words that the words did not
+ find (at most 12, best first, each {kind, similarity, hit}); the groups, counts and ranked list hold word hits only. similar=False skips it.
+ Returns {query, ranked, groups: {kind: [hit]}, counts: {kind: n}, similar, similar_on} (and history)."""
  words=_find_words(query)
  limit=max(1,min(int(limit),25))
  if isinstance(top,bool) or not isinstance(top,int): raise ValueError('top must be a whole number')
  top=max(1,min(top,100))
  if not isinstance(history,bool): raise ValueError('history must be true or false')
+ if not isinstance(similar,bool): raise ValueError('similar must be true or false')
  if kinds is None: kinds=list(SEARCH_KINDS)+([HISTORY_KIND] if history else [])
  if not isinstance(kinds,list) or not kinds or any(k not in ALL_KINDS for k in kinds): raise ValueError('kinds must be a list of: '+', '.join(ALL_KINDS))
  found={}; counts={}; scanned=None; now=time.time()
+ meaning=similar and meaning_model() is not None   # search by meaning: the hits the words miss, as `similar` (hubstore/meaning.py, 1.169.0)
  with connect() as c:
   names=_find_names(c)
   if 'projects' in kinds: counts['projects'],found['projects']=_find_projects(c,words,now)
@@ -168,6 +228,7 @@ def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=S
   plain=' '.join(w for w in query.split() if not w.casefold().startswith('tag:'))[:400]
   try: rows=skill_search(' '.join(query.split()[:16])[:400],50) if plain else []   # tag: words narrow it; tags alone would list the newest skills
   except ValueError: rows=[]   # an unknown tag: no skills, and the other groups still answer
+  rows=[r for r in rows if r.get('match')!='meaning']   # skill_search adds meaning hits after its word hits: those go to `similar`
   counts['skills']=len(rows)
   found['skills']=[(dict(name=r['name'],description=_cut(r['description'],200),version=r['version'],tags=r['tags'],uses=r['uses']),
    _rank('skills',words,r['name'],r['description'],r.get('updated'),now,extra=0.25*math.log1p(r['uses'] or 0)/math.log(101))) for r in rows]
@@ -175,5 +236,8 @@ def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=S
  pool.sort(key=lambda x:(-x[0],x[1],x[2]))   # best first; a tie keeps the group order and each group's own order
  out=dict(query=' '.join(query.split()),ranked=[dict(kind=k,score=score,hit=hit) for score,_,_,k,hit in pool[:top]],
   groups={k:[h for h,_ in found[k][:limit]] for k in ALL_KINDS if k in found},counts={k:counts[k] for k in ALL_KINDS if k in counts})
+ out['similar_on']=meaning
+ sim_kinds=[k for k in SIMILAR_KINDS if k in kinds]
+ out['similar']=_similar(query,sim_kinds,names,_similar_seen(found)) if meaning and sim_kinds else []
  if scanned is not None: out['history']=scanned
  return out

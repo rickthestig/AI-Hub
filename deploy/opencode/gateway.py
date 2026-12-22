@@ -2,7 +2,17 @@
 
 Hub 1.110.0: when the project allows internet sites for its Docker workers, the receiver passes them in EGRESS_HOSTS and this container also
 runs an allow-list proxy on port 3128 (the only way out of the task network): HTTPS tunnels (CONNECT) to exactly those host names on port
-443, never to a private, loopback or link-local address, and nothing else. It logs one fixed line per attempt with the host name only."""
+443, never to a private, loopback or link-local address, and nothing else. It logs one fixed line per attempt with the host name only.
+
+Hub 1.137.0: a Codex or Claude Code attempt (WORKER_MODEL codex/... or claude/..., docs/plan-signins.md) signs in with the account's own
+plan inside the worker, so this container holds no provider key for it: it runs only the allow-list proxy (the receiver adds the engine's
+own sites) and answers 404 on port 8080. EGRESS_IDLE sets how long a tunnel may sit quiet.
+
+Hub 1.216.0: a provider from the hub's list (Settings, Infrastructure, Model providers for Docker workers; client aihub-1.89.0). The
+receiver passes its base address in PROVIDER_BASE_URL and the endpoint's own model id in UPSTREAM_MODEL, and this container forwards the
+worker's chat requests to that address with the provider's key file, exactly as it does for the models in MODELS. The address is https
+and must resolve to public addresses only, unless PROVIDER_ALLOW_LOCAL is 1 (a model server on the owner's own network, which may also
+be plain http). With PROVIDER_BASE_URL empty nothing here changes."""
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +33,7 @@ MODELS = {
     "vibe/glm-5.3": "zai-glm-5-3",
 }
 SLOTS = BoundedSemaphore(4)
+PLAN_ENGINES = ('codex', 'claude')     # hub 1.137.0: these sign in inside the worker; no provider key here
 
 
 def start_bridge(key):
@@ -62,6 +73,20 @@ def endpoint(model, base):
     return url
 
 
+UPSTREAM = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}')
+PROVIDER = re.compile(r'[a-z][a-z0-9-]{0,23}')
+
+
+def listed_endpoint(base, allow_local=False):
+    """Hub 1.216.0: the address of a provider from the hub's list: https (or http with allow_local), a host, no user name, password, query
+    or fragment. Its path is the API's root; /chat/completions is added to it."""
+    url = urlsplit(base)
+    if (not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment
+            or url.scheme not in (('https', 'http') if allow_local else ('https',)) or any(ch.isspace() for ch in base)):
+        raise ValueError("Use the provider's HTTPS base address")
+    return url
+
+
 class Gateway(BaseHTTPRequestHandler):
     timeout = 30
 
@@ -96,9 +121,13 @@ class Gateway(BaseHTTPRequestHandler):
             # Keep the provider prefix in OpenCode only. Use the verified API model ID.
             payload["model"] = self.server.upstream_model
             target = self.server.target
+            if getattr(self.server, 'public_only', False) and not public_address(target.hostname):   # hub 1.216.0: a listed provider
+                print('HUB_GATEWAY private', flush=True)     # why, for a person reading the log
+                print('HUB_GATEWAY transport', flush=True)   # what the receiver reads: the provider could not be reached
+                return self.send_error(502, "The provider's address is not a public one")
             connection = http.client.HTTPConnection if target.scheme == 'http' else http.client.HTTPSConnection
             upstream = connection(target.hostname, target.port, timeout=150)
-            upstream.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+            upstream.request("POST", getattr(self.server, 'path', "/v1/chat/completions"), json.dumps(payload).encode(),
                              {"Content-Type":"application/json", "Authorization":"Bearer "+self.server.key})
             response = upstream.getresponse()
             print('HUB_GATEWAY upstream',int(response.status),flush=True)
@@ -168,6 +197,15 @@ def public_address(host, resolve=socket.getaddrinfo):
     return str(addresses[0])
 
 
+def egress_idle(value):
+    """Seconds a tunnel may sit quiet, from EGRESS_IDLE (hub 1.137.0): 60 by default, 15 to 900."""
+    try:
+        idle = int(value or 60)
+    except ValueError:
+        return 60
+    return min(900, max(15, idle))
+
+
 def pipe(a, b, idle=300):
     """Copy bytes both ways until either side closes or nothing moves for idle seconds."""
     with selectors.DefaultSelector() as sel:
@@ -218,9 +256,10 @@ class Egress(BaseHTTPRequestHandler):
             self.send_response(200, 'Connection established')
             self.end_headers()
             self.wfile.flush()
-            self.connection.settimeout(60)
-            upstream.settimeout(60)
-            pipe(self.connection, upstream)
+            idle = getattr(self.server, 'idle', 60)
+            self.connection.settimeout(idle)
+            upstream.settimeout(idle)
+            pipe(self.connection, upstream, idle)
         except OSError:
             if upstream is None:
                 _say('unreachable', host)
@@ -232,7 +271,7 @@ class Egress(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def start_egress(value):
+def start_egress(value, idle=60):
     """Start the allow-list proxy when EGRESS_HOSTS names any site; returns the server or None."""
     allowed = egress_hosts(value)
     if not allowed:
@@ -240,6 +279,7 @@ def start_egress(value):
     server = ThreadingHTTPServer(("0.0.0.0", EGRESS_PORT), Egress)
     server.daemon_threads = True
     server.allowed = allowed
+    server.idle = egress_idle(idle)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print('HUB_EGRESS ready', len(allowed), flush=True)
     return server
@@ -259,13 +299,75 @@ def configure(server, model, base, password, key, limit=64):
     server.key = key
 
 
-if __name__ == "__main__":
+def configure_listed(server, model, upstream, base, password, key, limit=64, allow_local=False):
+    """Hub 1.216.0: as configure(), for a provider from the hub's list: `model` is the id OpenCode uses (provider/name), `upstream` the
+    model id the endpoint itself uses, `base` its address. The worker still calls /<provider>/v1/chat/completions here."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Invalid request budget")
+    provider, sep, name = (model or '').partition('/')
+    if not sep or not name or not PROVIDER.fullmatch(provider) or plan_engine(model) or model in MODELS:
+        raise ValueError("Invalid worker model")
+    if not isinstance(upstream, str) or not UPSTREAM.fullmatch(upstream):
+        raise ValueError("Invalid provider model")
+    if len(password) < 32 or not key or any(c.isspace() for c in key):
+        raise ValueError("Invalid worker credentials")
+    server.budget = BoundedSemaphore(limit)
+    server.target = listed_endpoint(base, allow_local)
+    server.path = server.target.path.rstrip('/') + '/chat/completions'
+    server.public_only = not allow_local
+    server.route = "/" + provider + "/v1/chat/completions"
+    server.model = upstream
+    server.upstream_model = upstream
+    server.authorization = ("Bearer " + password).encode()
+    server.key = key
+
+
+class Refuse(BaseHTTPRequestHandler):
+    """Port 8080 for a Codex or Claude Code attempt: nothing to proxy, every request gets 404."""
+    timeout = 30
+
+    def log_message(self, *args):
+        pass
+
+    def _no(self):
+        self.send_error(404)
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _no
+
+
+def plan_engine(model):
+    """The engine of a Codex or Claude Code model id (hub 1.137.0), else None."""
+    engine, sep, name = (model or '').partition('/')
+    return engine if sep and name and engine in PLAN_ENGINES else None
+
+
+def serve_plan(model, lifetime):
+    """Hub 1.137.0: egress only. The worker must have an allow list (at least the engine's own sites)."""
+    egress = start_egress(os.environ.get("EGRESS_HOSTS", ""), os.environ.get("EGRESS_IDLE", "60"))
+    if egress is None:
+        raise ValueError("A Codex or Claude Code attempt needs EGRESS_HOSTS")
+    print('HUB_GATEWAY plan', plan_engine(model), flush=True)
+    with ThreadingHTTPServer(("0.0.0.0", 8080), Refuse) as server:
+        timer = Timer(lifetime, server.shutdown)
+        timer.daemon = True
+        timer.start()
+        server.serve_forever()
+
+
+if __name__ == "__main__" and plan_engine(os.environ.get("WORKER_MODEL")):
+    serve_plan(os.environ["WORKER_MODEL"], int(os.environ["LIFETIME"]))
+elif __name__ == "__main__":
     model = os.environ["WORKER_MODEL"]
-    base = os.environ[model.split("/")[0].upper()+"_BASE_URL"]
+    listed = os.environ.get("PROVIDER_BASE_URL", "")   # hub 1.216.0: set only for a provider from the hub's list
+    base = listed or os.environ[model.split("/")[0].upper()+"_BASE_URL"]
     with ThreadingHTTPServer(("0.0.0.0", 8080), Gateway) as server:
-        configure(server, model, base, Path("/run/secrets/session_password").read_text().strip(),
-                  Path("/run/secrets/provider_key").read_text().strip(), int(os.environ.get("REQUEST_LIMIT", "64")))
-        start_egress(os.environ.get("EGRESS_HOSTS", ""))   # hub 1.110.0
+        password, key = Path("/run/secrets/session_password").read_text().strip(), Path("/run/secrets/provider_key").read_text().strip()
+        if listed:
+            configure_listed(server, model, os.environ.get("UPSTREAM_MODEL", ""), listed, password, key,
+                             int(os.environ.get("REQUEST_LIMIT", "64")), os.environ.get("PROVIDER_ALLOW_LOCAL", "") == "1")
+        else:
+            configure(server, model, base, password, key, int(os.environ.get("REQUEST_LIMIT", "64")))
+        start_egress(os.environ.get("EGRESS_HOSTS", ""), os.environ.get("EGRESS_IDLE", "60"))   # hub 1.110.0
         if base == 'embedded':
             start_bridge(server.key)
             server.key = 'local-only'

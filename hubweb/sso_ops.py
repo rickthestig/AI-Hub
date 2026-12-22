@@ -172,6 +172,15 @@ def me_approval_link_decide(device_id: str,token: str,decision: str):
  """Fresh sign-in: allow (decision approve) or dismiss (decline) the removal an alert's Allow link names, as in your approvals list. The
  link works once."""
  return store.approval_link_decide_mine(device_id,token,decision)
+# ---- a person's own agents' flight record (hub 1.127.0, hubstore/flight_recorder.py; their page's Your agents' record, static/js/me-flight.js) ----
+def me_flight(device_id: str,before_id: int | None=None,limit: int=50):
+ """What your own agents did on the hub (their calls, saves, board work and reported states), newest first. Page back with before_id."""
+ return store.flight_mine(store.sso_me(device_id)['user'],before_id,limit)
+# ---- a person's own signed saves (hub 1.128.0, hubstore/provenance.py; their page's Your signed saves, static/js/me-provenance.js) ----------------
+def me_provenance(device_id: str,before: float | None=None,limit: int=50):
+ """Your own saves' signed provenance records (any of your keys), newest first: the project and revision, the agent and computer, and whether
+ the hub signed it and the agent's computer co-signed it. Page back with before (the oldest time shown)."""
+ return store.provenance_mine(store.sso_me(device_id)['user'],before,limit)
 # ---- a person's own weekly memory check (hub 1.80.0, hubstore/memory_check.py; their page's Memories to check, static/js/me-memories.js) ----
 def me_memory_check(device_id: str):
  """Your own weekly memory check, when the hub's owner gives people theirs: when it runs, whether you get it, the memories you may change that
@@ -192,9 +201,12 @@ def me_widget_save(device_id: str,spec: dict,id: str='',page: str=''):
  """Build a widget (no id) or change one of yours: live data from what the hub's owners offer on people's pages, links or a note. page me puts
  a new one at the top of your page."""
  return store.me_widget_save_of(device_id,spec,id,page)
-def me_widget_delete(device_id: str,id: str):
- """Delete one of your widgets."""
- return store.me_widget_delete_of(device_id,id)
+def me_widget_delete(device_id: str,id: str,undo: bool=False):
+ """Delete one of your widgets. undo (hub 1.214.0): keep it for an hour and answer with `undo`, the value me_undo_restore takes."""
+ return store.me_widget_delete_of(device_id,id,undo)
+def me_undo_restore(device_id: str,id: str):
+ """Bring back a widget you just deleted on your page, where it was (hub 1.214.0, hubstore/undo.py). id is the undo value the delete answered with."""
+ return store.me_undo_restore_of(device_id,id)
 def me_widget_layout_set(device_id: str,page: str,layout: dict):
  """Arrange your own page (page me): which widgets show, in which order and how wide. A locked widget stays on."""
  return store.me_widget_layout_set_of(device_id,page,layout)
@@ -226,8 +238,8 @@ PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_ap
                                me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
                                me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
                                me_memory_check,me_memory_check_set,me_memory_keep,
-                               me_widgets_get,me_widget_save,me_widget_delete,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick,
-                               me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear)}
+                               me_widgets_get,me_widget_save,me_widget_delete,me_undo_restore,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick,
+                               me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear,me_flight,me_provenance)}
 PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_alert_desktop_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
 PERSON_READS={'me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
- 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set'}   # access.READ_OPS: a read-only rule never stops these
+ 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance'}   # access.READ_OPS: a read-only rule never stops these

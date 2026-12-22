@@ -1,6 +1,7 @@
 """Client keys: create, revoke, authenticate, list, policy."""
 import hashlib, secrets, sqlite3, time
 from hubstore.db import connect
+from hubstore import hosted_limits
 from hubstore.formats import _info, _pc
 from hubstore.guardrails import key_turned_away as _guardrail_away
 from hubstore.key_life import _hygiene_view, _life_refusal
@@ -41,6 +42,7 @@ def tokens_create(label,user=''):
  token='aih_'+secrets.token_urlsafe(40); id=secrets.token_hex(8)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  hosted_limits.check(c,'keys')   # hub 1.135.0: a hosted team's plan (off on every other hub)
   c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(id,label,_hash_token(token),time.time())); _new_key(c,id)   # the owner's starting permissions (Access settings)
   _key_for_person(c,id,user)
  from hubstore.notify_events import alert_key_new   # here, not at the top: notify_events comes later (store.py MODULES)
@@ -56,36 +58,47 @@ def tokens_revoke_in(c,id):
  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM token_users WHERE token=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running','held')",(id,))
  c.execute('DELETE FROM key_rotations WHERE old=? OR new=?',(id,id))   # 1.51.0: key hygiene's rows for this key (hubstore/key_life.py)
  for table in ('key_net_limits','key_use','key_life'): c.execute(f'DELETE FROM {table} WHERE key=?',(id,))
+ from hubstore.agent_keys import _agent_keys_drop
+ _agent_keys_drop(c,id)   # 1.115.0: its agents' own keys go with it
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
+ """(device_id, None, None) or (None, http_status, message): token_auth_full without the agent."""
+ return token_auth_full(token,fingerprint)[:3]
+def token_auth_full(token,fingerprint=''):
  """Authenticate a device token and check it against the device fingerprint. Returns (device_id, None, None) or (None, http_status, message).
  An unbound token binds to the first fingerprint presented (trust on first use). A bound token needs that exact fingerprint on every request;
  this is a client-asserted identifier, not hardware attestation: anyone with both the token and fingerprint can impersonate the device. Tokens issued before fingerprints existed work unbound unless AI_REQUIRE_FINGERPRINT=1 or the owner requires signatures (Access settings)."""
- if fingerprint and not HASH_RE.fullmatch(fingerprint): return None,400,'Invalid device fingerprint'
+ if fingerprint and not HASH_RE.fullmatch(fingerprint): return None,400,'Invalid device fingerprint',''
  now=time.time()
  with connect() as c:
-  r=c.execute('SELECT id,fingerprint,last_seen,created FROM tokens WHERE hash=? AND (expires IS NULL OR expires>?)',(_hash_token(token),now)).fetchone()
-  if not r: return None,401,'Authentication required'
-  if _paused(_policy(c),r,now): return None,401,'This key is paused because it was not used for a while: wake it in the portal (Connections)'
+  h=_hash_token(token); agent=''
+  r=c.execute('SELECT id,fingerprint,last_seen,created FROM tokens WHERE hash=? AND (expires IS NULL OR expires>?)',(h,now)).fetchone()
+  if not r:   # 1.115.0: an agent's own key acts as its computer's key, under every rule of that key (hubstore/agent_keys.py)
+   from hubstore.agent_keys import _agent_key_auth   # agent_keys loads after tokens (store.py MODULES)
+   found=_agent_key_auth(c,h,now)
+   if not found: return None,401,'Authentication required',''
+   r,agent,_kid=found
+   if not r['fingerprint']: return None,403,"Agent keys need their computer's key bound first: run aihub.py enroll",''
+  if _paused(_policy(c),r,now): return None,401,'This key is paused because it was not used for a while: wake it in the portal (Connections)',''
   late=_life_refusal(c,r,now)   # 1.51.0: past the longest life the owner set (Settings, Security, Key hygiene)
-  if late: return None,401,late
+  if late: return None,401,late,''
   away=_key_turned_away(c,r['id'])   # another person's key: only on a multi-user hub, and only while they are enabled (hubstore/users.py)
-  if away: return None,403,away
+  if away: return None,403,away,''
   stopped=_guardrail_away(c,r['id'])   # 1.42.0: the stop switch's pause, or this key paused by the owner (hubstore/guardrails.py)
-  if stopped: return None,403,stopped
+  if stopped: return None,403,stopped,''
   if r['id'].startswith('oc_'): pass  # OAuth connector (Claude Duet and similar): a cloud service with no computer to fingerprint; the Guard limits it to /mcp
   elif r['fingerprint']:
-   if not secrets.compare_digest(fingerprint,r['fingerprint']): return None,403,'Device fingerprint mismatch: this key belongs to another computer'
+   if not secrets.compare_digest(fingerprint,r['fingerprint']): return None,403,'Device fingerprint mismatch: this key belongs to another computer',''
   elif fingerprint:
    c.execute('BEGIN IMMEDIATE')
    if c.execute('UPDATE tokens SET fingerprint=? WHERE id=? AND fingerprint IS NULL',(fingerprint,r['id'])).rowcount!=1:
     cur=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(r['id'],)).fetchone()
-    if not cur or cur[0]!=fingerprint: return None,403,'Device fingerprint mismatch: this key belongs to another computer'
-  elif _signature_required(c): return None,403,'Device fingerprint required: update the AI Hub client'
+    if not cur or cur[0]!=fingerprint: return None,403,'Device fingerprint mismatch: this key belongs to another computer',''
+  elif _signature_required(c): return None,403,'Device fingerprint required: update the AI Hub client',''
   if r['last_seen'] is None or now-r['last_seen']>60:
    try: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,r['id']))
    except sqlite3.OperationalError: pass  # liveness is advisory; never fail a request over it
-  return r['id'],None,None
+  return r['id'],None,None,agent
 def token_valid(token): return token_auth(token)[0] is not None
 def device_unbind(id):
  """Admin: forget a device's fingerprint so the key can be bound to a replacement computer."""

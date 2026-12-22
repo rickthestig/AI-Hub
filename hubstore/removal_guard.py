@@ -61,7 +61,8 @@ def removal_gate(project_id,auth,what,dry_run=False):
 def removal_what_checkpoint(deleted):
  return _rg_files(deleted) if deleted else ''
 def removal_what_patch(edits):
- paths=[e.get('path') for e in edits or () if isinstance(e,dict) and e.get('delete') is True]
+ from hubstore.textpatch import deletes_file   # 1.154.0: a diff to /dev/null removes the file too
+ paths=[e.get('path') for e in edits or () if isinstance(e,dict) and (e.get('delete') is True or deletes_file(e.get('diff')))]
  return _rg_files(paths) if paths else ''
 def removal_guard_set(project_id: str,on: bool=True):
  """Admin: make removals in this project (deleting files, restoring a revision) need the owner's yes, or stop needing it. Turning it off also

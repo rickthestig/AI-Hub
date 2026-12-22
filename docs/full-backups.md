@@ -103,7 +103,7 @@ carries it. The label says "carried" or "enter again".
 
 ## Restoring
 
-- One project or one person: Settings, Data, Restore ([restore-one-file](pending/restore-one-file-1.68.0.md) for one file).
+- One project or one person: Settings, Data, Restore ([restore-one-file](history.md) for one file).
 - The whole hub onto a new install: choose **Start from a saved backup** in its first-run setup, or run
   `python -m hubstore.start_from stage FILE` there and restart (hub 1.106.0, [start-from-backup.md](start-from-backup.md)). It reads this
   label, runs the full restore test, opens stored and carried secrets with the recovery key, and never replaces a hub already in use.

@@ -5,13 +5,13 @@
   --bg:#0e1014;--bg-side:#121519;--surface:#171b21;--surface-2:#1d222a;--surface-3:#252b35;--sunken:#0b0d10;
   --line:#262c35;--line-2:#363e4a;--line-3:#4a5361;
   /* text */
-  --text:#e9eef4;--text-2:#c3ccd7;--muted:#98a4b4;--faint:#7c8796;
+  --text:#e9eef4;--text-2:#c3ccd7;--muted:#98a4b4;--faint:#909baa;
   /* brand */
   --accent:#a7e8c3;--accent-strong:#c4f5d8;--on-accent:#0f2a1c;--accent-ink:#a7e8c3;
   --accent-soft:rgb(167 232 195/.12);--accent-line:rgb(167 232 195/.32);
   /* semantic */
   --success:#86e0ad;--warn:#f1c66e;--danger:#ff9b9b;--info:#93c2f7;--neutral:#a9b3c1;
-  --danger-strong:#e5484d;
+  --danger-strong:#cf3438;
   /* spacing (4px base) */
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;
   /* radii */
@@ -36,7 +36,7 @@
   color-scheme:light;
   --bg:#f5f6f8;--bg-side:#eceff3;--surface:#ffffff;--surface-2:#f4f6f9;--surface-3:#e9edf2;--sunken:#f2f4f7;
   --line:#dfe3e9;--line-2:#cdd3dc;--line-3:#b3bbc7;
-  --text:#14181e;--text-2:#323a45;--muted:#555f6c;--faint:#6b7480;
+  --text:#14181e;--text-2:#323a45;--muted:#555f6c;--faint:#5f6874;
   --accent:#1e7a4c;--accent-strong:#166640;--on-accent:#ffffff;--accent-ink:#17683f;
   --accent-soft:rgb(30 122 76/.09);--accent-line:rgb(30 122 76/.3);
   --success:#17723f;--warn:#8a5600;--danger:#b4231b;--info:#1d5fae;--neutral:#5a6472;--danger-strong:#c62a2f;
@@ -49,7 +49,7 @@
   color-scheme:light;
   --bg:#f5f6f8;--bg-side:#eceff3;--surface:#ffffff;--surface-2:#f4f6f9;--surface-3:#e9edf2;--sunken:#f2f4f7;
   --line:#dfe3e9;--line-2:#cdd3dc;--line-3:#b3bbc7;
-  --text:#14181e;--text-2:#323a45;--muted:#555f6c;--faint:#6b7480;
+  --text:#14181e;--text-2:#323a45;--muted:#555f6c;--faint:#5f6874;
   --accent:#1e7a4c;--accent-strong:#166640;--on-accent:#ffffff;--accent-ink:#17683f;
   --accent-soft:rgb(30 122 76/.09);--accent-line:rgb(30 122 76/.3);
   --success:#17723f;--warn:#8a5600;--danger:#b4231b;--info:#1d5fae;--neutral:#5a6472;--danger-strong:#c62a2f;
@@ -159,12 +159,25 @@ input,textarea,select{display:block;width:100%;padding:10px 12px;background:var(
 input::placeholder,textarea::placeholder{color:var(--faint)}
 input:hover,textarea:hover,select:hover{border-color:var(--line-3)}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+/* 1.210.1: the soft glow above cannot be seen around a tick box, a radio button, a slider or a file picker; give those the page's focus ring */
+input:is([type=checkbox],[type=radio],[type=range],[type=file],[type=color]):focus-visible{outline:2px solid var(--accent);outline-offset:2px;box-shadow:none}
+/* 1.210.1: a file picker inside a button-like label stays in the tab order (it used to be hidden, so Upload files could not be reached by
+   keyboard); the label shows the focus ring while its picker has focus */
+.pick-file,.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;opacity:0}
+label.button{position:relative}
+label.button:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+/* 1.210.1: phones and tablets zoom the whole page when a field with text under 16px takes focus; on touch screens fields use 16px */
+@media (pointer:coarse){input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select{font-size:16px!important}}
 input[type=checkbox]{display:inline-block;width:16px;height:16px;accent-color:var(--accent);vertical-align:-3px;margin:0 8px 0 0}
 textarea{min-height:92px;resize:vertical}
 select{margin-top:7px;min-height:44px}
 label{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--text-2);margin:var(--s3) 0 var(--s4)}
 label input,label textarea{margin-top:7px}
 .field-pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+.fallback-chain{display:grid;gap:var(--s2);margin-bottom:var(--s3);min-width:0}
+.fallback-chain select{max-width:100%}
+.fallback-also{display:flex;flex-direction:column;gap:4px;margin:var(--s2) 0 0 var(--s3)}
+.fallback-also label.inline{gap:6px;min-width:0;overflow-wrap:anywhere}
 .toolbar{margin-bottom:var(--s5);max-width:760px}
 .toolbar label{margin:0 0 var(--s2)}
 .search-row{display:flex;gap:var(--s2);align-items:center}
@@ -209,7 +222,8 @@ label input,label textarea{margin-top:7px}
 .card .card-ico{width:36px;height:36px;padding:8px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);stroke-width:1.7;transition:transform var(--d3) var(--ease-spring)}
 .card:hover .card-ico{transform:scale(1.08) rotate(-4deg)}
 .card small{display:block;color:var(--muted);font-size:12.5px}
-.card small.latest{color:var(--text-2);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;margin-bottom:var(--s3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card small.latest{color:var(--text-2);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;margin-bottom:var(--s3);display:block;overflow:hidden}
+.card small.latest>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .card-foot{margin-top:auto;padding-top:var(--s2);border-top:1px dashed var(--line);color:var(--faint)!important}
 .card.is-archived{background:transparent;border-style:dashed}
 .card.is-archived h2{color:var(--text-2)}
@@ -317,6 +331,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .rows{display:flex;flex-direction:column}
 .computer-head{display:flex;align-items:baseline;gap:var(--s3);border-top:1px solid var(--line);padding:14px 0 2px}
 .computer-head+.token-row{border-top:0}
+/* hub 1.227.0: a computer's id has the Copy button beside it (static/js/connections.js connComputerHead); the heading wraps on a phone */
+.computer-head{flex-wrap:wrap;row-gap:2px}
+.computer-head>strong{min-width:0;overflow-wrap:anywhere}
+.computer-id{display:inline-flex;align-items:baseline;white-space:nowrap}
 .token-row{display:flex;align-items:flex-start;gap:var(--s3);border-top:1px solid var(--line);padding:14px 0;margin:0;font-weight:400}
 .rows>.token-row:first-child{border-top:0}
 #tokens{margin-top:var(--s4)}
@@ -344,6 +362,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .hit-title{font-size:14px;color:var(--text-2)}
 .hit-title strong{color:var(--text)}
 .file.hit small{color:var(--muted)}
+/* Similar results (search by meaning, static/js/search-all.js, hub 1.169.0): under the word results of a search or filter box */
+.similar-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin:var(--s4) 0 2px;padding-top:var(--s3);border-top:1px solid var(--line)}
+.similar-head h3{margin:0;font-size:14px}
+.similar-head .results-note{margin:0}
+.similar-results{margin-top:var(--s5)}
+.similar-results .similar-head{margin-top:0;margin-bottom:var(--s3)}
 
 /* ==== Stats ==== */
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:var(--s3);margin:var(--s4) 0}
@@ -383,11 +407,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .toast.error{border-color:color-mix(in srgb,var(--danger) 45%,var(--line-2))}
 .toast.error .toast-ico{background:none;color:var(--danger);padding:0;stroke-width:2}
 .toast-text{flex:1;min-width:0;overflow-wrap:anywhere;padding-top:1px}
-.toast-close{min-height:0;padding:3px;border:0;background:transparent;color:var(--muted);border-radius:6px}
+.toast-close{position:relative;min-height:0;padding:3px;border:0;background:transparent;color:var(--muted);border-radius:6px}
+.toast-close::after{content:"";position:absolute;inset:-10px}
 .toast-close:hover{background:var(--surface-3);color:var(--text)}
+/* 1.211.0: a message with one button of its own, such as "Deleted. Undo" (notice(text,false,{action}) in static/js/base.js) */
+.toast-action{flex:none;min-height:0;padding:4px 10px;font-size:13px;font-weight:600;border-radius:8px;border:1px solid var(--line-2);background:var(--surface-3);color:var(--text)}
+.toast-action:hover{border-color:var(--accent)}
 
 /* ==== Dialogs ==== */
 dialog{background:var(--surface);color:var(--text);border:1px solid var(--line-2);border-radius:var(--r-lg);width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:var(--s6);box-shadow:var(--sh-3)}
+@supports (height:100dvh){dialog{max-height:calc(100dvh - 48px)}}
 dialog[open]{display:flex;flex-direction:column}
 dialog::backdrop{background:rgb(4 6 9/.62)}
 dialog[open]::backdrop{animation:fade .22s var(--ease-out)}
@@ -472,7 +501,8 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
   .project-heading h2{font-size:26px}
   .ph-side{align-items:flex-start;max-width:none;padding-top:0}
   .project-actions{justify-content:flex-start}
-  .subnav-wrap{top:var(--topbar,0px);margin:0 -16px var(--s4);padding:0 8px}
+  .subnav-wrap{position:static;margin:0 -16px var(--s4);padding:0 8px}
+  main{min-height:calc(100vh - var(--topbar,0px));min-height:calc(100dvh - var(--topbar,0px))}
   .subnav [role=tab]{padding:12px 10px 11px;font-size:13.5px}
   .empty{flex-direction:column;align-items:flex-start;padding:var(--s5)}
   .empty.compact{flex-direction:row;align-items:center}
@@ -484,6 +514,25 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
   .row-ico{display:none}
   .row-actions{width:100%}
   .stats-lg .stat strong{font-size:22px}
+}
+
+/* 1.210.1: a short window (a small laptop, a zoomed page) cut the sidebar's foot off; let the sidebar scroll, and let the tab bars scroll away */
+@media (max-height:620px) and (min-width:761px){aside{overflow-y:auto;overscroll-behavior:contain}}
+@media (max-height:480px){.subnav-wrap{position:static}}
+/* 1.210.1: Work Log tables made with class "data" had no style at all */
+table.data{width:100%;border-collapse:collapse;font-size:13px;margin-top:var(--s3)}
+table.data th{background:var(--surface-2);font-size:var(--fs-xs);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:650}
+table.data th,table.data td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+/* 1.210.1: printing a page: no sidebar, toasts or sticky bars, dark text on white, scroll boxes printed whole. The :root selector is
+   repeated so it outranks a colour theme's own rule in static/palettes.css (:root with two attributes). */
+@media print{
+  :root:root:root:root{color-scheme:light;--bg:#fff;--bg-side:#fff;--surface:#fff;--surface-2:#fff;--surface-3:#f2f2f2;--sunken:#fff;--line:#bbb;--line-2:#999;--line-3:#777;--text:#000;--text-2:#111;--muted:#333;--faint:#444;--accent-ink:#0b4d2c;--success:#0b4d2c;--warn:#5c3900;--danger:#8a1410;--info:#123f78;--neutral:#333}
+  aside,.toasts,.skip-link,#page-header .actions{display:none!important}
+  body,main{background:#fff!important;color:#000}
+  main{margin:0!important;padding:0!important;max-width:none!important;min-height:0!important}
+  .subnav-wrap,.file-pane,.tasks th{position:static!important}
+  .panel,.card,.banner{box-shadow:none!important;break-inside:avoid}
+  .pre,pre,.table-wrap,.dialog-body{max-height:none!important;overflow:visible!important}
 }
 
 /* ==== Reduced motion: no entrance, spring or shimmer animation ==== */
@@ -538,6 +587,7 @@ mark.hl{background:var(--accent-soft);color:var(--text);border-radius:3px;paddin
 .computers-title{margin:var(--s6) 0 var(--s2)}
 .update-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
 label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
+#plugins-hub-body>label.inline{display:flex;margin:0 0 var(--s2)}   /* Settings, Plugins: the three switches ran together on one line with no gap (seen in a browser, Dec 22) */
 .small-note{font-size:var(--fs-sm);margin:var(--s2) 0 var(--s3)}
 
 /* Long lists show their first rows; this button shows the rest (helpers.js fold). */
@@ -583,7 +633,7 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
   .toolbar{max-width:960px}
   #search-results{max-width:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));align-items:start}
   #search-results:empty{display:none}
-  #search-results>.results-note,#search-results>.empty{grid-column:1/-1}
+  #search-results>.results-note,#search-results>.empty,#search-results>.similar-head{grid-column:1/-1}
   .grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 }
 @media (min-width:2300px){
@@ -700,6 +750,10 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .removal-ask time{color:var(--muted)}
 /* Memory tidy-up queue (static/js/memory-tidy.js): one row per memory to check, with why and Keep, Edit, Delete. */
 .tidy-list{display:grid;gap:var(--s2)}
+/* 1.114.0: the weekly digest on the Status page (static/js/weekly-digest.js) */
+#weekly-digest,#weekly-digest-log{overflow-wrap:anywhere}  /* a task title, project or key name with no break points must not widen the page */
+.weekly-digest-view{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3)}
+.weekly-digest-part h4{margin:0 0 var(--s2)}
 .tidy-item{display:grid;gap:4px;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-2);min-width:0}
 .tidy-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .tidy-name{font-weight:600;overflow-wrap:anywhere;min-width:0}
@@ -768,6 +822,27 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 #settings-pane-data label small{display:block;margin-top:4px;font-weight:400}
 .data-rules-row{align-items:flex-end}
 .data-rules-row label{margin:0;flex:1 1 220px;min-width:0}
+/* Setup and routing (hub 1.142.0 to 1.149.0, static/js/setup-discovery.js): Settings, General. Nothing in it may widen the page on a phone: a long
+   project, computer, route or model name wraps, and a select or input never grows past the panel (layout check, 390 px). */
+#settings-setup-discovery,#setup-discovery-body,#setup-discovery-rules{min-width:0;max-width:100%}
+#settings-setup-discovery .row-info,#settings-setup-discovery p,#settings-setup-discovery small,#settings-setup-discovery strong,#settings-setup-discovery label,#settings-setup-discovery span{min-width:0;overflow-wrap:anywhere}
+#settings-setup-discovery select,#settings-setup-discovery input:not([type=checkbox]):not([type=radio]){max-width:100%;min-width:0}
+#settings-setup-discovery .row-actions{min-width:0}
+@media (max-width:760px){#settings-setup-discovery .token-row{flex-wrap:wrap}#settings-setup-discovery .row-actions{max-width:100%;justify-content:flex-start}}
+/* Profiles (hub 1.151.0, static/js/profiles.js): Settings, General. The same guard: long hostnames, setting names and values wrap, and nothing
+   grows past the panel on a phone. */
+#settings-profiles,#profiles-body,#profiles-result{min-width:0;max-width:100%}
+#settings-profiles .row-info,#settings-profiles p,#settings-profiles small,#settings-profiles strong,#settings-profiles label,#settings-profiles span,#settings-profiles code{min-width:0;overflow-wrap:anywhere}
+#settings-profiles select,#settings-profiles textarea,#settings-profiles input:not([type=checkbox]):not([type=radio]){max-width:100%;min-width:0}
+#settings-profiles textarea{width:100%;box-sizing:border-box}
+#settings-profiles .row-actions{min-width:0}
+@media (max-width:760px){#settings-profiles .token-row{flex-wrap:wrap}#settings-profiles .row-actions{max-width:100%;justify-content:flex-start}}
+/* Deploy targets (hub 1.153.0, static/js/deploy-targets.js): Settings, Tasks and board, and the board's Add box. Long stack, service and
+   computer names wrap so nothing widens the page on a phone. */
+#settings-deploy-targets,#deploy-targets-body{min-width:0;max-width:100%}
+#settings-deploy-targets .row-info,#settings-deploy-targets p,#settings-deploy-targets small,#settings-deploy-targets strong,#settings-deploy-targets span,#board-add-deploy-to{min-width:0;overflow-wrap:anywhere;max-width:100%}
+#settings-deploy-targets .pre-wrap{white-space:pre-wrap}
+@media (max-width:760px){#settings-deploy-targets .token-row{flex-wrap:wrap}#settings-deploy-targets .row-actions{max-width:100%;justify-content:flex-start}}
 .data-rules-row select{max-width:100%}
 /* Restore one project or person from a backup (hub 1.56.0, static/js/restores.js): Settings, Data */
 .restore-plan{border:1px solid var(--line-2);border-radius:var(--r-xs);padding:10px 12px;margin:var(--s3) 0 0}
@@ -790,6 +865,8 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-card small{font-size:12px;overflow-wrap:anywhere}
 .board-card time,.board-card .muted{color:var(--muted)}
 .board-note{color:var(--text-2)}
+.board-pickup{display:block}
+.board-pickup-alert{color:var(--warn)}   /* hub 1.141.0: nobody took it, or its agent went quiet */
 /* hub 1.73.0: items the leader is breaking into tasks, or whose tasks are on the board, sit apart above the columns */
 .board-items{background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);margin-top:var(--s3);min-width:0}
 .board-item-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:var(--s2)}
@@ -805,6 +882,10 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-group{display:flex;flex-direction:column;gap:var(--s2);border-left:3px solid var(--line-3);padding-left:6px}
 .board-group-head{font-size:12px}
 .board-card-paused{opacity:.65;border-style:dashed}
+/* hub 1.134.0: Move to review beside an Underway task's card */
+.board-card-wrap{display:flex;flex-direction:column;gap:4px}
+.board-card-act{align-self:flex-end}
+.board-skip-projects{margin-top:var(--s3)}
 .board-group-edit{align-items:flex-end;flex-wrap:wrap}
 /* hub 1.89.0: each column scrolls on its own; finished work on a Completed row under them; runs of repeating jobs folded in one group */
 .board-col .board-list,.board-scroll{max-height:min(62vh,560px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
@@ -837,6 +918,19 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-events{margin:0;padding-left:1.2em;font-size:var(--fs-sm);overflow-wrap:anywhere}
 .board-events li{margin:2px 0}
 .board-failure{margin:4px 0 0;max-height:18em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm)}   /* hub 1.106.1 */
+/* hub 1.121.0: screenshots in the board's UI review, before and after side by side */
+.board-shots{display:grid;gap:12px}
+.board-live-out{margin:4px 0 8px;max-height:24em;min-height:6em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm)}   /* hub 1.122.0: watch and steer */
+.board-live-controls textarea{width:100%}
+.board-shot-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
+.board-shot-page{grid-column:1/-1;font-weight:600;font-size:var(--fs-sm)}
+.board-shot{margin:0;min-width:0}
+.board-shot figcaption{font-size:var(--fs-sm);color:var(--muted);margin-top:2px}
+.board-shot-open{display:block;width:100%;padding:0;border:1px solid var(--line-2);border-radius:6px;background:none;cursor:zoom-in;overflow:hidden;min-height:44px}
+.board-shot-open img{display:block;width:100%;height:auto}
+.board-shot-overlay{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding:16px;background:rgba(0,0,0,.8);overflow:auto}
+.board-shot-big{max-width:100%;height:auto;margin:0 auto;cursor:zoom-out}
+@media (max-width:560px){.board-shot-row{grid-template-columns:1fr}}
 .board-fix{margin-top:var(--s4)}
 .board-result{border-top:1px solid var(--line);padding:10px 0}
 .board-result summary{cursor:pointer;overflow-wrap:anywhere}
@@ -1030,3 +1124,680 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .md-body th,.md-body td{border:1px solid var(--line);padding:6px 10px;vertical-align:top}
 .md-body th{background:var(--surface-2);color:var(--text);font-weight:600}
 .md-body .md-front{font-size:12px;color:var(--muted);max-height:180px}
+/* Code editor (hub 1.133.0, static/js/file-editor.js): a transparent textarea over the highlighted text, line numbers beside it */
+dialog.ed-dialog{width:min(1180px,calc(100vw - 32px));height:calc(100vh - 48px)}
+.ed-head{padding-bottom:var(--s2)}
+.ed-meta{font-size:var(--fs-sm)}
+.ed-body{display:flex;flex-direction:column;gap:var(--s2);padding-top:0}
+.ed-notes:empty{display:none}
+.ed-note{margin:0;padding:8px 12px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface-2);font-size:13px;color:var(--text-2);overflow-wrap:anywhere}
+.ed-note+.ed-note{margin-top:6px}
+.ed-note.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.ed-note.bad{border-color:color-mix(in srgb,var(--danger) 50%,var(--line));color:var(--text)}
+.ed-note.info{border-color:color-mix(in srgb,var(--info) 35%,var(--line))}
+.ed-code{display:grid;grid-template-columns:auto minmax(0,1fr);flex:1;min-height:260px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--sunken);overflow:hidden;font:13px/1.6 var(--mono)}
+.ed-gutter{overflow:hidden;background:var(--diff-gutter);border-right:1px solid var(--line);color:var(--faint);user-select:none;-webkit-user-select:none}
+.ed-gutter-in{padding:10px 10px 10px 12px;text-align:right;white-space:pre;font:inherit;will-change:transform}
+.ed-area{position:relative;overflow:hidden;min-width:0}
+.ed-hl,.ed-ta{margin:0;padding:10px 14px;font:inherit;letter-spacing:normal;word-spacing:normal;tab-size:4;-moz-tab-size:4;white-space:pre;overflow-wrap:normal;word-break:normal;border:0;border-radius:0;box-sizing:border-box}
+.ed-hl{position:absolute;top:0;left:0;min-width:100%;max-height:none;overflow:visible;background:none;color:var(--text);pointer-events:none;will-change:transform}
+.ed-ta{position:absolute;inset:0;width:100%;height:100%;display:block;resize:none;background:transparent;color:transparent;caret-color:var(--text);overflow:auto;-webkit-text-fill-color:transparent}
+.ed-ta.plain,.ed-area.typing .ed-ta{color:var(--text);-webkit-text-fill-color:currentColor}
+.ed-area.typing .ed-hl{visibility:hidden}
+.ed-ta:focus{border:0;box-shadow:inset 0 0 0 2px var(--accent-soft)}
+.ed-ta::selection{background:color-mix(in srgb,var(--accent) 32%,transparent);-webkit-text-fill-color:transparent}
+.ed-ta.plain::selection{-webkit-text-fill-color:currentColor}
+.ed-ta[readonly]{caret-color:transparent}
+.ed-help{margin:0}
+.ed-review{display:flex;flex-direction:column;gap:var(--s2)}
+.ed-review .ed-diff{max-height:none;margin:0}
+.ed-label{margin:0;font-weight:600;font-size:13px}
+.ed-reasons{margin:0;padding-left:1.2em;font-size:13px;color:var(--text-2)}
+.ed-reasons li{overflow-wrap:anywhere}
+.ed-actions{align-items:center}
+.ed-pos{margin-right:auto;font-variant-numeric:tabular-nums}
+@media (max-width:640px){
+  dialog.ed-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;border:0}
+  dialog.ed-dialog>.actions{border-radius:0}
+  .ed-body{padding:var(--s2) var(--s3)}
+  .ed-code{font-size:16px}   /* 16px keeps phones from zooming in when the text gets focus */
+  .ed-gutter-in{padding:10px 6px 10px 8px}
+  .ed-pos{display:none}
+}
+/* hub 1.154.0: claims checked against what was saved (board card and task pop-up) */
+.board-verified{display:block;font-size:.78rem}
+.board-verified-mismatch{color:var(--danger);font-weight:600}
+.board-verified-verified{color:var(--success)}
+.board-verified-stale{color:var(--neutral)}
+.board-claims{list-style:none;padding-left:0;margin:.3rem 0}
+.board-claim{padding:.2rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.board-claim-mismatch strong{color:var(--danger)}
+.board-claim-verified strong{color:var(--success)}
+/* hub 1.155.0: the Work Log */
+.wl-events{list-style:none;padding-left:0;margin:.3rem 0}
+.wl-event{padding:.2rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.wl-event time{color:var(--muted);font-size:.78rem}
+.wl-kinds{display:flex;flex-wrap:wrap;gap:.2rem .8rem;font-size:.82rem}
+.wl-attempt{border:1px solid var(--line);border-radius:6px;padding:.3rem .5rem;margin:.3rem 0}
+.wl-attempt summary{cursor:pointer;overflow-wrap:anywhere}
+.wl-saved{margin:.3rem 0}
+.wl-output{max-height:16rem;overflow:auto;white-space:pre-wrap;font-size:.78rem}   /* hub 1.167.0: a scheduled test's output */
+.gr-svg{width:100%;max-height:36rem;font-size:11px}   /* hub 1.170.0: the project graph */
+.gr-svg .gr-head{fill:var(--muted);font-weight:600}
+.gr-svg .gr-edge{stroke:var(--line);stroke-width:1}
+.gr-svg .gr-node circle{fill:var(--accent,currentColor)}
+.gr-svg .gr-node text{fill:currentColor}
+.gr-svg .gr-node{cursor:pointer}
+.gr-svg .gr-node:focus{outline:2px solid var(--accent,currentColor)}
+.wl-perf{width:100%;border-collapse:collapse;font-size:.82rem;margin:.3rem 0}
+.wl-perf th,.wl-perf td{text-align:left;padding:.2rem .4rem;border-bottom:1px solid var(--line)}
+/* hub 1.157.0: recipe flows */
+.rf-lanes{display:flex;gap:.6rem;overflow-x:auto;padding:.3rem 0}
+.rf-lane{min-width:230px;flex:0 0 auto;display:flex;flex-direction:column;gap:.4rem}
+.rf-step{border:1px solid var(--line);border-radius:6px;padding:.4rem;display:flex;flex-direction:column;gap:.3rem}
+.rf-step.rf-approval{border-style:dashed}
+.rf-step.rf-deploy{border-width:2px}
+.rf-head{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap}
+.rf-step textarea{font:inherit;width:100%}
+
+/* Personal board density. Alerts, verification and ownership stay visible. */
+.board-density{display:flex;align-items:center;gap:8px;font-size:.875rem;white-space:nowrap}
+.board-density select{width:auto;max-width:100%}
+.board-phase,#board-panel[data-density="standard"] .board-technical,
+#board-panel[data-density="compact"] :is(.board-technical,.board-card time){display:none}
+#board-panel[data-density="standard"] .board-phase{display:block}
+#board-panel[data-density="compact"] .board-card{padding:7px 10px}
+.home-grid .home-attention{border-inline-start:4px solid var(--warn)}
+.home-systems,.home-retry{min-width:0;border:1px solid var(--line-2);border-radius:14px;background:var(--surface)}
+.home-systems>summary{cursor:pointer;padding:14px 16px;font-weight:600;overflow-wrap:anywhere}
+.home-systems[open]>.panel{margin:0 8px 8px}
+.home-retry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;flex-wrap:wrap}
+
+.home-decisions>summary,.home-more>summary{cursor:pointer;padding:10px 0;color:var(--text-2);font-weight:600;font-size:.875rem}
+.home-decisions+.home-decisions{border-top:1px solid var(--line-2)}
+.home-project{display:flex;align-items:center;gap:8px;min-width:0}
+.home-project>.home-row{flex:1;min-width:0}
+.home-project>.sm{flex:none}
+@media(max-width:480px){.home-project{flex-wrap:wrap;gap:0;padding-bottom:8px}.home-project>.home-row{flex-basis:100%}}
+
+/* Optional navigation presets leave the active route visible. */
+.nav-list .nav-secondary:not(.active){display:none}
+.nav-list .nav-extra{flex:none;text-align:left;justify-content:flex-start;white-space:nowrap}
+.nav-preferences{width:min(420px,92vw)}
+.nav-preferences fieldset{display:grid;gap:10px;margin:16px 0;padding:14px;border:1px solid var(--line-2);border-radius:12px}
+.nav-preferences fieldset label{display:flex;align-items:center;gap:10px}
+.nav-preferences input[type=checkbox]{width:auto;margin:0}
+.project-shortcuts{margin:0 0 14px;flex-wrap:wrap}
+#project-release-status,#project-environment,#board-work-panel{scroll-margin-top:calc(var(--topbar,0px) + 18px)}
+
+.project-goal{border-top:1px solid var(--line-2);padding-block:10px;overflow-wrap:anywhere}
+.project-goal>summary,#board-add-dialog details>summary{cursor:pointer;font-weight:600;padding-block:6px}
+.project-goal[open]>summary{margin-bottom:6px}
+
+/* Work Log tool finder */
+.wl-tools{border:1px solid var(--line-2);background:var(--surface-2);border-radius:var(--r-lg);padding:12px 16px;margin:12px 0}
+.wl-tools summary,.wl-bar summary{cursor:pointer;font-weight:600;padding:6px 0}
+.wl-tools>input{width:100%;margin:8px 0}
+.wl-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;margin-top:10px;align-items:start}
+.wl-group{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.wl-choices{display:grid;gap:4px;padding:4px 0}
+.wl-choices button{white-space:normal;text-align:left;justify-content:flex-start;min-height:36px}
+.wl-choices button[aria-current]{background:var(--surface-3);color:var(--accent-ink)}
+.wl-choices button.wl-locked{color:var(--muted);cursor:pointer}
+.wl-reports{overflow:auto}
+@media(max-width:600px){.wl-choices button,.wl-tools summary{min-height:44px}.wl-tools{padding:8px}.wl-groups{grid-template-columns:1fr}}
+
+.wl-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:start;margin:12px 0}
+.wl-bar .wl-more{margin:0;min-width:0;max-width:100%}
+.wl-bar .wl-more[open]{flex-basis:100%}
+.wl-bar .wl-more .actions{justify-content:flex-start}
+.wl-bar .actions input{max-width:22rem}
+.wl-group{margin:0}
+.wl-groups{padding-bottom:0}
+@media(max-width:600px){.wl-bar summary,.wl-bar>button{min-height:44px}.wl-bar .wl-more{padding:0 8px}}
+
+@media(min-width:360px) and (max-width:600px){
+  .wl-search{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .wl-search label{min-width:0}
+  .wl-search :is(input,select){max-width:100%;min-width:0}
+}
+
+/* Home, hub 1.194.1 (Erek, Dec 21: "UI is messed up on the homepage, widgets need to move to be more readable"). Home measures its own
+   width, since a phone in desktop mode leaves it about 700 px beside the sidebar: Needs your attention runs across it, the other panels take
+   two columns only from 900 px of Home, with nothing on the left the right column's panels share the width, and a project or deploy name
+   keeps room for whole words (dates and details wrap instead). */
+#home-overview{container-type:inline-size}
+.home-grid>.home-wide{grid-column:1/-1}
+.home-stack.home-flow{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+@container (max-width:900px){.home-grid{grid-template-columns:minmax(0,1fr)}}
+.home-grid .home-row>span:first-child{flex:1 1 auto;min-width:min(9rem,55%)}   /* still wraps anywhere, so a long unbroken name cannot widen Home */
+.home-grid .home-row time{flex:0 1 auto;text-align:right}
+.home-grid .home-row small{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+
+/* Board and task detail, hub 1.195.0 (UI-02 and UI-06 in docs/orchestration-roadmap.md; static/js/board-views.js). A status is a mark and
+   words (never colour alone); a card is its title, its project and who has it, and one status, unless Card detail is Detailed or a line
+   needs attention; List shows the same cards as one readable column; the task pop-up docks at the side on a wide screen. */
+.status-chip{display:inline-flex;align-items:baseline;gap:6px;font-size:12.5px;line-height:1.35;color:var(--text-2);min-width:0;max-width:100%}
+.status-chip .status-text{overflow-wrap:anywhere;min-width:0}
+.status-mark{display:inline-grid;place-items:center;width:1.15em;height:1.15em;border-radius:50%;font-size:11px;font-weight:700;flex:none;border:1px solid currentColor}
+.status-warn .status-mark{color:var(--warn)}.status-success .status-mark{color:var(--success)}.status-danger .status-mark{color:var(--danger)}
+.status-info .status-mark{color:var(--info)}.status-neutral .status-mark{color:var(--neutral)}
+.status-warn .status-text{color:var(--text)}
+.board-card .board-who{color:var(--muted)}
+.board-status-line{display:block;min-width:0}
+#board-panel:is([data-density="standard"],[data-density="compact"]) .board-card .board-extra:not(.board-exception){display:none}
+#board-panel[data-density="compact"] .board-card .board-who{display:none}
+.board-card .board-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#board-panel[data-density="detailed"] .board-card .board-title{display:block}
+.bv-switch{display:inline-flex;gap:4px;flex-wrap:wrap}
+.board-select{display:none;align-items:center;gap:6px;font-size:var(--fs-sm);margin:0;min-height:32px;cursor:pointer}
+.board-select input{width:18px;height:18px;margin:0}
+.board-selecting .board-select{display:inline-flex}
+.board-selecting .board-card-wrap{border-left:2px solid var(--accent-line);padding-left:6px}
+.bv-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:var(--s3) 0;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface-2)}
+.bv-bulk strong{flex:1 1 12rem;min-width:0;font-size:var(--fs-sm)}
+/* List: the same columns, one after another, each card a full-width row */
+#board-panel.board-as-list .board-cols{grid-template-columns:minmax(0,1fr)}
+#board-panel.board-as-list .board-col{background:transparent;border:0;padding:0}
+#board-panel.board-as-list .board-col .board-list{max-height:none;overflow:visible}
+#board-panel.board-as-list .board-col-quiet{display:none}
+#board-panel.board-as-list .board-col-head{position:sticky;top:var(--topbar,0);background:var(--bg);z-index:1;padding:6px 4px}
+#board-panel.board-as-list .board-card{padding:10px 12px}
+/* The task pop-up: summary first, history folded, and docked at the side where the board still has room beside it */
+.bv-summary{display:grid;gap:var(--s3);margin:0 0 var(--s4);padding:0 0 var(--s4);border-bottom:1px solid var(--line)}
+.bv-part h3{font-size:var(--fs-sm);margin:0 0 4px;color:var(--muted);font-weight:600}
+.bv-part p,.bv-list{margin:0}
+.bv-list{padding-left:1.2em}
+.bv-history summary{cursor:pointer;font-weight:600;margin:var(--s3) 0}
+.bv-partial{border:1px solid var(--line-2);border-radius:var(--r-sm);padding:var(--s3);background:var(--surface-2)}
+@media (min-width:1280px){
+  #board-task-dialog.bv-inspector[open]{margin:0 0 0 auto;width:min(640px,44vw);height:100dvh;max-height:100dvh;border-radius:0;border-width:0 0 0 1px}
+  #board-task-dialog.bv-inspector::backdrop{background:rgb(4 6 9/.28)}
+  #board-task-dialog.bv-inspector .dialog-body{flex:1 1 auto;overflow:auto}
+}
+@media (pointer:coarse){.board-card,.bv-switch .chip,.bv-select,.board-select{min-height:44px}}
+
+/* Simpler Home, hub 1.196.0 (UI-01, UI-07, UX-HOME; static/js/home-calm.js): Continue and Needs attention across the page, In progress and
+   Recent changes side by side when Home is wide, one line about the computers; on a narrow Home what needs you comes first. One New menu
+   replaces the two header buttons while it is on. */
+.hc-root>.hc-continue,.hc-root>.hc-attention,.hc-root>.hc-system{grid-column:1/-1}
+.hc-attention{border-inline-start:4px solid var(--warn)}
+.hc-attention:has(.hc-caught){border-inline-start-color:var(--line-2)}
+@container (max-width:700px){.hc-root>.hc-attention{order:-1}}
+.hc-continue-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0}
+.hc-continue-info{display:grid;gap:4px;min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
+.hc-first p{margin:0 0 var(--s3)}
+.hc-system{padding:12px 16px}
+.hc-system>summary{cursor:pointer;color:var(--text-2);font-size:.9rem;overflow-wrap:anywhere}
+.hc-failed{border:0;padding:8px 0;border-top:1px solid var(--line);border-radius:0}
+.hc-updates{position:sticky;top:calc(var(--topbar,0px) + 8px);z-index:2;justify-self:center;border-radius:var(--r-pill)}
+.hc-new{position:relative}
+.hc-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:grid;min-width:min(300px,calc(100vw - 32px));padding:6px;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--sh-3)}
+.hc-menu[hidden]{display:none}
+.hc-menu-item{display:grid;gap:2px;justify-items:start;text-align:left;width:100%;padding:10px 12px;background:transparent;border:0;border-radius:var(--r-sm);white-space:normal}
+.hc-menu-item:hover,.hc-menu-item:focus-visible{background:var(--accent-soft)}
+.hc-menu-item small{font-weight:400}
+body[data-home=simple][data-view=home] :is(#home-task,#new-project){display:none}
+body:not([data-view=home]) #home-new-wrap{display:none}
+
+/* Try an example, hub 1.197.0 (static/js/start-example.js): the practice project and Home's welcome card */
+.example-body{display:grid;gap:6px}
+.example-step{margin:var(--s3) 0 0;font-size:var(--fs-md,1rem)}
+.example-task{font-size:1rem;margin:0}
+.example-files{margin:0;padding-left:1.2em;font-family:var(--mono,ui-monospace,monospace);font-size:var(--fs-sm)}
+.example-line,.example-diff{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.example-bad{border-inline-start:3px solid var(--warn);padding-inline-start:8px}
+.example-diff .del{color:var(--diff-del-ink,var(--danger))}.example-diff .add{color:var(--diff-add-ink,var(--success))}
+.example-result{margin:0;padding:8px 10px;border-radius:var(--r-sm);border:1px solid var(--line-2)}
+.example-result.ok{border-color:var(--success)}.example-result.bad{border-color:var(--warn)}
+.home-welcome{margin:0 0 16px;border-inline-start:4px solid var(--accent-line)}
+.home-welcome h2{margin:0 0 6px}
+.home-welcome .actions{margin:var(--s3) 0 var(--s2)}
+.starter-retry{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+
+/* Project tools, hub 1.198.0 (UX-PROJECT, UX-PERSONAL; static/js/project-tools.js): Tools on the project page, pins beside each tool.
+   On a phone the New and Tools menus open as a sheet at the bottom, inside the window. */
+.pt-row{display:flex;align-items:center;gap:6px}
+.pt-row .hc-menu-item{flex:1 1 auto;min-width:0}
+.pt-pin{flex:none;font-size:var(--fs-sm);padding:6px}
+.pt-reset{justify-self:start;margin:4px 12px;font-size:var(--fs-sm)}
+@media (max-width:600px){.hc-menu{position:fixed;left:12px;right:12px;top:auto;bottom:12px;min-width:0;max-height:70vh;overflow:auto}}
+
+/* Settings by what you want to do, hub 1.199.0 (UX-SETTINGS; static/js/settings-intents.js) */
+.si-suggested{display:grid;gap:6px;margin:0 0 10px;padding:0 0 10px;border-bottom:1px solid var(--line)}
+.si-head{font-weight:600}
+.si-item{display:grid;gap:3px;justify-items:start;text-align:left;width:100%;padding:10px 12px;white-space:normal;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm)}
+.si-item:hover,.si-item:focus-visible{border-color:var(--accent-line)}
+.si-why{font-size:var(--fs-sm);color:var(--text-2);font-weight:400}
+
+/* One review page, hub 1.201.0 (UI-05, UX-REVIEW; static/js/review-surface.js): the summary, the outcomes each on its own, a footer that
+   stays in view */
+.rv-steps{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none}
+.rv-top textarea{width:100%;min-height:4.5em}
+.rv-more>summary{cursor:pointer;font-weight:600;margin:var(--s2) 0}
+.decision-dialog .rv-footer{position:sticky;bottom:0;background:var(--surface);padding:var(--s3) var(--s6);border-top:1px solid var(--line);margin:0}
+.rv-stale{margin:0 var(--s6)}
+/* 1.203.0 (UX-12): the Create form's Still checking, Not created and Cannot confirm (static/js/projects.js) */
+.create-state{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-md,8px);background:var(--surface-2)}
+.create-state>span{flex:1 1 16rem}
+.create-checking{border-left:3px solid var(--warn,#b7791f)}
+.create-not,.create-older{border-left:3px solid var(--muted,#888)}
+/* 1.204.0 (UX-13): the review page's private note */
+.rv-note-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s2)}
+.rv-note-row .rv-keep{margin:0}
+/* 1.205.0 (UX-15): Waiting to confirm (static/js/pending-outcomes.js) */
+.pending-outcomes{margin:var(--s3) var(--s4);padding:var(--s3);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r-md);background:var(--surface-2)}
+.pending-outcomes h3{margin:0 0 var(--s2);font-size:1rem}
+.po-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s1,4px) 0}
+.po-text{flex:1 1 18rem}.po-text strong{margin-right:.35em}
+.po-mark{display:inline-grid;place-items:center;width:1.4em;height:1.4em;border-radius:50%;border:1px solid var(--line);font-weight:700}
+.po-done .po-mark,.po-gone .po-mark{color:var(--success)}.po-not .po-mark{color:var(--danger)}.po-unknown .po-mark{color:var(--warn)}
+.po-acts{display:flex;gap:var(--s2)}
+/* 1.206.0 (UX-17, UX-18, UX-19): Home's catch-up and what runs next (static/js/catch-up.js); why a task is stuck (static/js/blockers.js) */
+.home-catchup{display:grid;gap:var(--s2);margin-bottom:var(--s3)}
+.cu-panel{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2) var(--s3);background:var(--surface)}
+.cu-panel>summary{cursor:pointer;font-weight:600}
+.cu-conflict{color:var(--warn)}
+.ux-blocker p{margin:.2em 0}
+/* 1.207.0 (UX-20): checks before and after, changes, Request changes (static/js/review-surface.js) */
+.rv-pairs,.rv-changes,.rv-request{margin:var(--s3) 0}
+.rv-pair-table{width:100%;border-collapse:collapse}.rv-pair-table th,.rv-pair-table td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.rv-split{width:100%;border-collapse:collapse;font-family:var(--mono,monospace);font-size:.85em;table-layout:fixed}
+.rv-split td{padding:0 6px;white-space:pre-wrap;word-break:break-word;border-right:1px solid var(--line)}
+.rv-split td.add,.rv-unified .add{background:color-mix(in srgb,var(--success) 18%,transparent)}
+.rv-split td.del,.rv-unified .del{background:color-mix(in srgb,var(--danger) 18%,transparent)}
+.rv-split td.hunk,.rv-unified .hunk{color:var(--muted)}
+.rv-file>summary{cursor:pointer;font-family:var(--mono,monospace)}
+.rv-request textarea{width:100%}
+@media (max-width:600px){.rv-pair-table{font-size:.9em}}
+/* 1.209.0 (UX-23): offline conflicts field by field (static/js/offline-reconcile.js) */
+.od-conflict{list-style:none;margin:var(--s2) 0;padding:var(--s2);border:1px solid var(--line);border-radius:var(--r-md)}
+.od-table tr.od-conflict td:last-child{color:var(--warn);font-weight:600}
+.od-table tr.od-same td{color:var(--muted)}
+/* 1.210.0 (UI-03, UI-04 pilots): the shorter menu (static/js/nav-simple.js) and Settings by area (static/js/settings-groups.js) */
+body[data-nav=simple] #connections-tab,body[data-nav=simple] #skills-tab,body[data-nav=simple] #memories-tab,body[data-nav=simple] #status-tab{display:none}
+.nv-switch{margin-top:var(--s2);font-size:12.5px}
+.nv-more-menu{display:grid;gap:2px;margin:2px 0 6px;padding:6px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.nv-more-menu button{justify-content:flex-start;text-align:left}
+@media (max-width:760px){body.nv-typing aside .nav-list{display:none}.nv-more-menu{position:absolute;z-index:30;min-width:12rem}}
+/* 1.210.2: on a phone the menu is one strip. "Try the shorter menu" wrapped to three lines there, the strip grew to fit it and every entry
+   stretched with it, so the current page showed as a circle; the 36px gap under the name was meant for the sidebar only. */
+@media (max-width:760px){.nav-list{align-items:center}.brand+.nav-list{margin-top:8px}.nav-list .nv-switch{flex:none;white-space:nowrap;margin-top:0}}
+#settings-view[data-layout=areas] #settings-tabs{display:none}
+.sg-areas{display:grid;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));gap:var(--s3);margin:var(--s3) 0}
+.sg-area{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3);background:var(--surface)}
+.sg-area h3{margin:0 0 4px;font-size:1rem}
+.sg-trail{display:flex;align-items:center;gap:var(--s2);margin:var(--s2) 0}
+/* ---- In-portal questions (hub 1.211.0) ---- */
+/* static/js/ask.js: askYesNo, askText, askChoice, askForm, askTyped and tell() in place of the browser's own boxes. One column: the title, a
+   body that scrolls when it is long, and the buttons, which stay in view. */
+dialog.ask-dialog{width:min(480px,calc(100vw - 32px));padding:0}
+.ask-form{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;padding:var(--s6);margin:0}
+.ask-form>h2{margin:0 0 var(--s3)}
+.ask-body{min-height:0;flex:1 1 auto;overflow:auto;overflow-wrap:anywhere;padding:4px;margin:-4px}   /* room for the focus ring of a field at the edge */
+.ask-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ask-text p{margin:0 0 var(--s3);white-space:pre-line;color:var(--text-2)}
+.ask-form>.ask-body:first-child .ask-text p{color:var(--text)}   /* a question with no title: its words are the heading */
+.ask-lines{margin:0 0 var(--s3);padding-left:var(--s5);display:grid;gap:6px}
+.ask-expect-line{margin:0 0 var(--s2);font-size:var(--fs-sm);color:var(--text-2)}
+.ask-expect{color:var(--text);user-select:all}
+.ask-field{margin:0 0 var(--s3)}
+.ask-field .ask-label{margin:0}
+.ask-field .ask-label select{margin-top:7px}
+.ask-hint{margin:6px 0 0;font-size:var(--fs-sm)}
+.ask-error{margin:6px 0 0;font-size:var(--fs-sm);font-weight:500;color:var(--danger)}
+.ask-none{margin-top:var(--s2)}
+.ask-choices{border:0;margin:0;padding:0;min-width:0;display:grid;gap:var(--s2)}
+.ask-choices legend{padding:0;margin:0 0 var(--s2);font-size:var(--fs-sm);font-weight:500;color:var(--text-2)}
+.ask-option{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface-2);color:var(--text);font-weight:400;cursor:pointer}
+.ask-option:hover{border-color:var(--line-3)}
+.ask-option:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.ask-option input{display:inline-block;flex:none;width:16px;height:16px;padding:0;margin:3px 0 0;accent-color:var(--accent)}
+.ask-option-text{display:grid;gap:2px;min-width:0}
+.ask-check{display:flex;align-items:flex-start;gap:var(--s2);margin:0;font-weight:400;color:var(--text)}
+.ask-check input{flex:none;margin:3px 0 0}
+.ask-form>.actions{margin-top:var(--s4)}
+.ask-form>.actions button{white-space:normal;max-width:100%}
+.ask-yes:disabled{cursor:not-allowed}
+@media (max-width:560px){
+  .ask-form{padding:var(--s4)}
+  .ask-form>.actions button{flex:1 1 auto}
+}
+/* ---- One-person and team views (hub 1.212.0) ---- */
+/* static/js/hub-views.js. On a one-person hub the panels only an organisation needs sit under "For teams and audits" at the foot of their
+   Settings tab; closed, they are .hv-off. On a multi-user hub Connect devices gets Mine and Everyone (.hv-scope) above the computers. */
+.hv-off{display:none!important}
+#settings-view .pane>.panel.hv-fold{margin:var(--s5) 0 0}
+#settings-view .pane>.panel.hv-fold[hidden]{display:none}
+.panel.hv-fold .settings-heading{gap:var(--s2);min-width:0}
+.hv-fold .hv-title{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.hv-fold .hv-count{flex:none;white-space:nowrap}
+.panel.hv-fold>.hv-about{margin:0 0 var(--s4)}
+.panel.hv-fold>.hv-needs{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s1)}
+.panel.hv-fold>.hv-needs[hidden],.panel.hv-fold>.hv-inside[hidden]{display:none}
+.hv-fold .hv-more{margin:var(--s3) 0 0}
+.hv-scope{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:var(--s3) 0}
+.hv-scope .hv-scope-note{flex:1 1 12rem;min-width:0}
+/* ---- Tablet layout and the task panel (hub 1.213.0) ---- */
+/* 1. Between a phone and a desktop (761 to 1100 px) the sidebar is a rail of icons, so the page gets the width: 676 px of content at 800
+   where the 212 px sidebar left 524. Every entry keeps its words for a screen reader (they are clipped, not removed) and static/js/rail.js
+   shows them beside the entry on hover and on keyboard focus. The Settings menu and the shorter menu's More open beside the rail (fixed,
+   so the rail never clips them, also when a short window makes it scroll). "Keep the menu open" (#rail-pin) sets html[data-sidebar=full]
+   and the full sidebar stays; static/js/theme-boot.js sets it again before the page is drawn. Icons with no element of their own are
+   masks in the text colour (img-src allows data:). */
+:root{--ri-search:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E");--ri-review:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='m8.5 12.2 2.4 2.4 4.6-5'/%3E%3C/svg%3E");--ri-dots:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5' cy='12' r='1.2'/%3E%3Ccircle cx='12' cy='12' r='1.2'/%3E%3Ccircle cx='19' cy='12' r='1.2'/%3E%3C/svg%3E");--ri-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");--ri-list:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01'/%3E%3C/svg%3E");--ri-fold:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16M4 12h8M4 18h16M16 9.5l3.5 2.5-3.5 2.5'/%3E%3C/svg%3E");--ri-side:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='4.5' width='17' height='15' rx='2.2'/%3E%3Cpath d='M9.5 4.5v15'/%3E%3C/svg%3E");}
+.rail-tip{position:fixed;z-index:70;max-width:260px;padding:5px 9px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface-3);color:var(--text);box-shadow:var(--sh-2);font-size:var(--fs-xs);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.rail-tip[hidden]{display:none}
+#rail-pin{display:none}
+#rail-pin::before{content:"";flex:none;width:16px;height:16px;background:currentColor;-webkit-mask:var(--ri-side) center/contain no-repeat;mask:var(--ri-side) center/contain no-repeat}
+@media (min-width:761px) and (max-width:1100px){
+  #rail-pin{display:flex;width:100%;justify-content:flex-start;gap:10px;margin:0;color:var(--muted)}
+  :root:not([data-sidebar=full]) aside#sidebar{width:60px;padding:20px 8px 14px}
+  :root:not([data-sidebar=full]) main{margin-left:60px}
+  :root:not([data-sidebar=full]) .brand{justify-content:center;gap:0;padding:0}
+  :root:not([data-sidebar=full]) #hub-name{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  :root:not([data-sidebar=full]) .mark.own{max-width:44px}
+  :root:not([data-sidebar=full]) .mark.own img{max-width:44px;max-height:32px;height:auto}
+  :root:not([data-sidebar=full]) .brand+.nav-list{margin-top:24px}
+  :root:not([data-sidebar=full]) .nav{justify-content:center;gap:0;padding:10px 0}
+  :root:not([data-sidebar=full]) .nav>span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  :root:not([data-sidebar=full]) .nav .ext{display:none}
+  :root:not([data-sidebar=full]) :is(#review-tab,#more-tab)::before,:root:not([data-sidebar=full]) .nav-list .nav-extra::before,:root:not([data-sidebar=full]) .cmdk-open::before,:root:not([data-sidebar=full]) .nv-switch::before{content:"";flex:none;width:18px;height:18px;background:currentColor;-webkit-mask:var(--ri-dots) center/contain no-repeat;mask:var(--ri-dots) center/contain no-repeat}
+  :root:not([data-sidebar=full]) #review-tab::before{-webkit-mask-image:var(--ri-review);mask-image:var(--ri-review)}
+  :root:not([data-sidebar=full]) .nav-list .nav-extra::before{-webkit-mask-image:var(--ri-chevron);mask-image:var(--ri-chevron)}
+  :root:not([data-sidebar=full]) .nav-list .nav-extra[aria-expanded=true]::before{transform:rotate(180deg)}
+  :root:not([data-sidebar=full]) .nav-list #nav-customize::before{-webkit-mask-image:var(--ri-list);mask-image:var(--ri-list)}
+  :root:not([data-sidebar=full]) .cmdk-open::before{-webkit-mask-image:var(--ri-search);mask-image:var(--ri-search)}
+  :root:not([data-sidebar=full]) .nv-switch::before{-webkit-mask-image:var(--ri-fold);mask-image:var(--ri-fold)}
+  :root:not([data-sidebar=full]) .nav-list .nav-extra,:root:not([data-sidebar=full]) .nv-switch{display:flex;width:100%;min-height:36px;justify-content:center;gap:0;margin:0;padding:0;font-size:0;color:var(--muted)}
+  :root:not([data-sidebar=full]) .aside-bottom{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px;padding:0}
+  :root:not([data-sidebar=full]) .aside-bottom .settings{flex:none}
+  :root:not([data-sidebar=full]) .cmdk-open{justify-content:center;gap:0;margin:0;padding:0}
+  :root:not([data-sidebar=full]) .cmdk-open>*,:root:not([data-sidebar=full]) #settings-toggle>span,:root:not([data-sidebar=full]) #rail-pin>span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  :root:not([data-sidebar=full]) #settings-toggle,:root:not([data-sidebar=full]) #rail-pin{justify-content:center;gap:0;padding:0;min-height:34px}
+  :root:not([data-sidebar=full]) #settings-menu{position:fixed;left:68px;right:auto;bottom:12px;width:min(280px,calc(100vw - 84px));max-height:calc(100vh - 24px)}
+  :root:not([data-sidebar=full]) .nv-more-menu{position:fixed;left:68px;top:96px;z-index:30;min-width:12rem;margin:0;box-shadow:var(--sh-3)}
+  /* a project's heading stacks as on a phone while the page is still narrow */
+  .project-heading{flex-direction:column;gap:var(--s2)}
+  .ph-side{align-items:flex-start;max-width:none;padding-top:0}
+  .project-actions{justify-content:flex-start}
+}
+@media (forced-colors:active){#rail-pin::before,:is(#review-tab,#more-tab)::before,.nav-list .nav-extra::before,.cmdk-open::before,.nv-switch::before{forced-color-adjust:none;background:ButtonText}}
+/* a short window lets the sidebar scroll (1.210.1), and with see-through panels it would then clip what opens beside the rail */
+@media (max-height:620px) and (min-width:761px) and (max-width:1100px){:root:not([data-sidebar=full]) aside#sidebar{-webkit-backdrop-filter:none;backdrop-filter:none}}
+/* Board columns: four in a row where four fit (796 px), else two and two, else one; never three and one left over. The last term is
+   huge and positive below 796 px and negative from there up, so min() picks half the row below it (less the gap and a pixel to spare, so
+   rounding never drops it to one) and max() falls back to 190 px above. */
+.board-cols{grid-template-columns:repeat(auto-fit,minmax(max(190px,min(calc(50% - 7px),calc((796px - 100%)*999))),1fr))}
+/* 2. The task beside the board (static/js/task-panel.js): from 1280 px, with the Board showing, it is a panel and not a pop-up. The
+   page gives it the room (no column stays under it), messages show beside it, and the card it belongs to is marked. */
+:root{--tp-w:min(560px,36vw)}
+.tp-x{display:none}
+#board-task-dialog.tp-docked[open]{position:fixed;inset:0 0 0 auto;z-index:40;margin:0;width:var(--tp-w);height:100vh;height:100dvh;max-height:100dvh;border-radius:0;border-width:0 0 0 1px;box-shadow:var(--sh-2)}
+#board-task-dialog.tp-docked .dialog-head{position:relative;padding-right:calc(var(--s6) + 36px)}
+#board-task-dialog.tp-docked .tp-x{display:inline-flex;position:absolute;top:var(--s3);right:var(--s3);width:32px;min-height:32px;padding:0}
+#board-task-dialog.tp-docked .dialog-body{flex:1 1 auto;overflow:auto}
+#board-task-dialog.tp-docked>.actions{border-radius:0}
+body.tp-open main{margin-right:var(--tp-w)}
+body.tp-open .toasts{right:calc(var(--tp-w) + 20px)}
+.board-card.board-card-open{border-color:var(--accent-line);box-shadow:inset 3px 0 0 var(--accent)}
+/* 3. The task's footer: Previous and Next on the left, a few common buttons, More, the one main button, Close. */
+.tp-footer .tp-nav-end{margin-right:auto}
+.tp-more{position:relative;display:inline-flex}
+.tp-more-button::after{content:"";width:6px;height:6px;margin-left:2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.tp-more-button[aria-expanded=true]{background:var(--surface-3);border-color:var(--line-3)}
+.tp-more-menu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;display:grid;gap:2px;min-width:220px;max-width:min(320px,calc(100vw - 32px));max-height:min(50vh,360px);overflow-y:auto;padding:6px;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--sh-3)}
+.tp-more-menu.tp-more-left{right:auto;left:0}
+.tp-more-menu[hidden]{display:none}
+.tp-more-menu>.tp-item{justify-content:flex-start;width:100%;min-height:36px;padding:8px 12px;background:transparent;border-color:transparent;box-shadow:none;text-align:left;white-space:normal;font-size:var(--fs-sm)}
+.tp-more-menu>.tp-item:hover,.tp-more-menu>.tp-item:focus-visible{background:var(--accent-soft)}
+.tp-more-menu>.tp-item:is(.danger,.danger-ghost){color:var(--danger)}
+@media (max-width:600px){.tp-more-menu,.tp-more-menu.tp-more-left{position:fixed;left:12px;right:12px;top:auto;bottom:12px;min-width:0;max-width:none;max-height:70vh}}
+/* ---- Memory housekeeping (hub 1.215.0) ---- */
+.memory-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s3);margin:0 0 var(--s3)}
+.memory-tools .memory-sort{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0;min-width:0}
+.memory-tools .memory-sort select{width:auto;min-width:9rem;max-width:100%;margin:0}
+.memory-files{display:flex;flex-wrap:wrap;gap:var(--s2);position:relative;min-width:0}
+.memory-pick-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 0 var(--s4);min-height:36px}
+.memory-pick-count{font-size:var(--fs-sm)}
+.memory-pick-move{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s2);max-width:100%;min-width:0}
+.memory-pick-move select{width:auto;min-width:8rem;max-width:min(16rem,100%);margin:0;min-height:36px;padding-top:6px;padding-bottom:6px}
+.memory-pick{position:relative;display:flex;min-width:0}
+.memory-pick>.card{flex:1 1 auto;min-width:0}
+.memory-pick>.memory-pick-box{position:absolute;top:var(--s3);right:var(--s3);z-index:1;width:18px;height:18px;margin:0;cursor:pointer}
+.memory-pick .card-top{padding-right:28px}
+.memory-pick.picked>.card{border-color:var(--accent)}
+.memory-more{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);margin:var(--s4) 0}
+.memory-import-part{margin:0 0 var(--s4)}
+.memory-import-part h3{margin:0 0 var(--s2);font-size:1rem}
+.memory-import-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--line-2);min-width:0}
+.memory-import-row>strong{overflow-wrap:anywhere;min-width:0}
+.memory-import-row>.columns,.memory-import-row>p,.memory-import-row>small{flex:1 0 100%;margin:0;min-width:0}
+.memory-import-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm);color:var(--muted)}
+.memory-import .memory-comparison{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0}
+@media (max-width:560px){.memory-files>button{flex:1 1 auto}.memory-pick-move select{max-width:100%}}
+/* ---- Model providers for Docker workers (hub 1.216.0) ---- */
+#settings-worker-providers .row-info,#settings-worker-providers .row-info small,#settings-worker-providers .row-info strong,#settings-worker-providers p,#settings-worker-providers label{min-width:0;overflow-wrap:anywhere}   /* an address or a model id has no break points */
+#settings-worker-providers #worker-providers-add{margin-top:var(--s3)}
+#worker-provider-editor{margin-top:var(--s4);padding:var(--s3) var(--s4);border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface-2)}
+#worker-provider-editor h4{margin:var(--s2) 0;font-size:var(--fs-sm);font-weight:600;color:var(--text)}
+#worker-provider-editor label.inline{display:flex;align-items:flex-start;gap:6px;margin:var(--s2) 0 var(--s3);white-space:normal}
+#worker-provider-editor label.inline input{flex:none;margin-top:2px}
+.wp-models{display:grid;gap:var(--s3)}
+.wp-model{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:0 var(--s3);align-items:end;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-sm)}
+.wp-model label{margin:var(--s2) 0}
+.wp-model input{min-width:0}
+.wp-model button{justify-self:start;margin:var(--s2) 0}
+.wp-models+button{margin-top:var(--s3)}
+#env-provider-note{color:var(--text);border-left:2px solid var(--accent);padding-left:var(--s3)}
+@media (max-width:760px){#settings-worker-providers .row-actions{max-width:100%;justify-content:flex-start}}
+/* ---- Dates, times and money (hub 1.217.0) ---- */
+/* The display choices panel (static/js/display-settings.js), on Settings, General and on a person's own page. Hub 1.227.0: three rows of
+   two choices (.display-row), each control as wide as its column, so the rows line up; a row folds to one column where two columns of
+   17rem do not fit (a phone). The tick box stands under the time zone in the same column (.display-stack). */
+.display-grid{display:grid;gap:0;max-width:50rem}
+.display-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:0 var(--s4);align-items:start;min-width:0}
+.display-choice,.display-stack{min-width:0}
+.display-choice>label{margin-bottom:0}
+.display-choice .display-example{margin:6px 0 var(--s3);overflow-wrap:anywhere}
+.display-tick>label{display:flex;align-items:flex-start;margin-top:0}
+.display-tick>label>input{flex:none;margin-top:2px}
+.display-zone-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:0 var(--s4);align-items:end}
+.display-zone-pick[hidden],.display-rate[hidden]{display:none}
+.display-field{min-width:0}
+.display-field>label,.display-rate>label{margin-bottom:0}
+.display-zone-pick>p{grid-column:1/-1;margin:6px 0 0}
+.display-field input,.display-rate input{margin-top:7px}
+.display-example time[tabindex]{border-bottom:1px dotted var(--line-3);cursor:help}
+.display-example time[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
+/* ---- Rename a project (hub 1.218.0) ---- */
+.pr-dialog form{min-height:0;overflow:auto}
+.pr-dialog label{margin-bottom:var(--s2)}
+.pr-dialog [aria-invalid=true]{border-color:var(--danger)}
+.pr-msg{margin:0 0 var(--s3);font-size:var(--fs-sm);color:var(--danger)}
+.pr-hint{margin:0 0 var(--s3)}
+.pr-keeps code,.pr-problem{overflow-wrap:anywhere}
+.pr-problem{margin:var(--s3) 0 0;padding:var(--s2) var(--s3);font-size:var(--fs-sm);color:var(--text);border:1px solid color-mix(in srgb,var(--danger) 45%,var(--line-2));border-radius:var(--r-md);background:var(--surface-2)}
+/* ---- Drop or paste to upload (hub 1.219.0) ---- */
+.du-host{position:relative}
+.du-zone{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2);padding:var(--s5);text-align:center;border-radius:inherit;outline:3px dashed var(--accent);outline-offset:-8px;background:color-mix(in srgb,var(--surface) 90%,transparent);color:var(--text);pointer-events:none}
+.du-zone strong{font-size:var(--fs-lg);overflow-wrap:anywhere}
+.du-zone.du-no{outline-color:var(--line-3)}
+.du-hint{margin:0 0 var(--s3)}
+dialog.du-dialog{width:min(760px,calc(100vw - 32px))}
+.du-dialog form{display:flex;flex-direction:column;min-height:0;overflow:auto}
+.du-dialog [aria-invalid=true]{border-color:var(--danger)}
+.du-msg{margin:0 0 var(--s3);font-size:var(--fs-sm);color:var(--danger)}
+.du-says{margin:var(--s2) 0;font-weight:500;overflow-wrap:anywhere}
+.du-note{margin:0 0 var(--s2);padding:var(--s2) var(--s3);font-size:var(--fs-sm);border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface-2);overflow-wrap:anywhere}
+.du-list{flex:1 1 auto;list-style:none;margin:var(--s2) 0;padding:0;min-height:3.5rem;overflow:auto;border:1px solid var(--line);border-radius:var(--r-md)}
+.du-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s3);align-items:baseline;padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+.du-row:last-child{border-bottom:0}
+.du-row label{display:block;margin:0;min-width:0;font-weight:400;color:var(--text);overflow-wrap:anywhere}
+.du-size{font-size:var(--fs-sm);color:var(--muted);white-space:nowrap}
+.du-state{grid-column:1/-1;font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
+.du-replaces{box-shadow:inset 3px 0 0 var(--warn)}
+.du-refused,.du-failed{box-shadow:inset 3px 0 0 var(--danger)}
+.du-refused .du-path{color:var(--muted)}
+.du-bar{display:block;width:100%;margin:var(--s2) 0;accent-color:var(--accent)}
+.du-status{margin:var(--s2) 0 0;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.du-status:empty{display:none}
+/* ---- Keyboard shortcuts and the quick tools (hub 1.220.0) ---- */
+/* static/js/shortcuts.js. The quick tools sit in the empty space above the page's heading (the row is pulled up into the page's top
+   padding, so nothing moves down); on a phone they are fixed in the top bar beside the hub's name, above the one-line menu strip. */
+.hub-tools{position:relative;display:flex;justify-content:flex-end;align-items:center;gap:4px;height:32px;margin:-36px 0 4px;pointer-events:none}
+.hub-tools>*{pointer-events:auto}
+.hub-tools:empty{display:none}
+.hub-tool{position:relative;flex:none;width:32px;min-height:32px;padding:0;color:var(--muted)}
+.hub-tool:hover,.hub-tool[aria-expanded=true]{color:var(--text)}
+.hub-tool .ico{width:18px;height:18px}
+.hub-tool-phone{display:none}
+@media (max-width:760px){
+  .hub-tools{position:fixed;top:6px;right:10px;z-index:25;height:auto;margin:0}
+  .hub-tool{width:36px;min-height:36px}
+  .hub-tool-phone{display:inline-flex}
+  body.has-hub-tools aside .brand{max-width:calc(100% - 172px)}
+}
+@media print{.hub-tools{display:none!important}}
+dialog.shortcuts-dialog{width:min(760px,calc(100vw - 32px))}
+/* The tables' screen-reader headings are position:absolute. Without a positioned box around them they hang off the pop-up itself, far down
+   its list, and gave the pop-up a second scroll bar beside the list's own (seen in a browser, Dec 22). */
+.shortcuts-dialog .dialog-body{position:relative}
+.shortcuts-group+.shortcuts-group{margin-top:var(--s5)}
+.shortcuts-group h3{font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--s2)}
+.shortcuts-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+.shortcuts-table th,.shortcuts-table td{text-align:left;vertical-align:top;padding:7px 0;border-top:1px solid var(--line);font-weight:400;color:var(--text-2)}
+.shortcuts-table tbody th{width:13.5em;padding-right:var(--s3);white-space:nowrap}
+.shortcuts-keys>span:first-child{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.shortcuts-join,.shortcuts-plus{color:var(--muted);font-size:var(--fs-xs)}
+.shortcuts-single{margin-top:var(--s5)}
+@media (max-width:560px){.shortcuts-table tbody th,.shortcuts-table td{display:block;width:auto;white-space:normal}.shortcuts-table td{border-top:0;padding-top:0}}
+/* Jump to in the Classic look: the same rules static/ui/extras.css gives it in the Animated look, for a page that does not load that file. */
+html.jump-classic .cmdk-open{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;margin:0 0 8px;padding:8px 10px;min-height:36px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--muted);font-weight:500}
+html.jump-classic .cmdk-open:hover{color:var(--text);border-color:var(--line-3);background:var(--surface-2)}
+html.jump-classic .cmdk-open kbd{font-size:10.5px}
+html.jump-classic dialog.cmdk{width:min(620px,calc(100vw - 32px));padding:0;margin-top:12vh;max-height:min(560px,76vh);overflow:hidden}
+html.jump-classic dialog.cmdk[open]{display:flex}
+html.jump-classic .cmdk-box{display:flex;flex-direction:column;min-height:0;width:100%}
+html.jump-classic .cmdk-input{flex:none;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:16px 18px;font-size:16px;height:auto}
+html.jump-classic .cmdk-input:focus{box-shadow:none;border-color:var(--line)}
+html.jump-classic .cmdk-list{list-style:none;margin:0;padding:6px;overflow-y:auto;min-height:0;flex:1}
+html.jump-classic .cmdk-group{padding:10px 10px 4px;font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+html.jump-classic .cmdk-item{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:var(--r-sm);cursor:pointer;color:var(--text-2);min-width:0}
+html.jump-classic .cmdk-item[aria-selected=true]{background:var(--accent-soft);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent-line)}
+html.jump-classic .cmdk-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+html.jump-classic .cmdk-hint{flex:none;font-size:var(--fs-xs);color:var(--faint)}
+html.jump-classic .cmdk-item[aria-selected=true] .cmdk-hint{color:var(--accent-ink)}
+html.jump-classic .cmdk-none{padding:18px 10px;color:var(--muted);font-size:var(--fs-sm)}
+html.jump-classic .cmdk-foot{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0;padding:8px 14px;border-top:1px solid var(--line);background:var(--surface-2);font-size:var(--fs-xs);color:var(--faint)}
+html.jump-classic .cmdk-foot kbd{padding:2px 5px}
+@media (max-width:760px){html.jump-classic dialog.cmdk{margin-top:16px}html.jump-classic .cmdk-foot{display:none}}
+/* ---- The offline banner (hub 1.221.0) ---- */
+/* static/js/offline-banner.js: one line at the top of the page while the hub cannot be reached; it stays in view while the page scrolls. */
+.offline-banner{position:sticky;top:calc(var(--topbar,0px) + 8px);z-index:15;align-items:center;flex-wrap:wrap;box-shadow:var(--sh-1)}
+.offline-banner .ico{margin-top:0;flex:none}
+.offline-banner .offline-text{flex:1 1 12rem;min-width:0}
+.offline-banner button{flex:none}
+@media print{.offline-banner{display:none!important}}
+/* ---- The count in the tab and recent messages (hub 1.222.0) ---- */
+/* static/js/recent-messages.js: the bell in the quick tools, its dot, and the list that opens under it. */
+.hub-tool.has-dot::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg)}
+.hub-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:40;width:min(24rem,calc(100vw - 32px));max-height:min(28rem,70vh);overflow:auto;padding:var(--s3);background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--sh-3);text-align:left}
+.hub-pop:focus{outline:none}
+.hub-pop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hub-pop-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);margin-bottom:var(--s2)}
+.hub-pop-head h2{font-size:var(--fs-md)}
+.hub-pop>.small-note{margin:var(--s2) 0 0}
+.recent-list{list-style:none;margin:0;padding:0}
+.recent-item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px var(--s2);padding:8px 0;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--text-2)}
+.recent-time{color:var(--muted);font-size:var(--fs-xs);white-space:nowrap;padding-top:2px}
+.recent-text{overflow-wrap:anywhere;grid-column:2}
+.recent-kind{grid-column:2;color:var(--danger);font-size:var(--fs-xs);letter-spacing:.04em;text-transform:uppercase}
+.recent-times{grid-column:2;font-size:var(--fs-xs)}
+.recent-none{padding:8px 0;border-top:1px solid var(--line);font-size:var(--fs-sm)}
+@media (max-width:760px){.hub-pop{width:min(24rem,calc(100vw - 20px))}}
+/* ---- Copy buttons and the link to this page (hub 1.223.0) ---- */
+/* static/js/copy.js: a small Copy after an id or an address, and in the corner of a block of commands. static/js/view-link.js: the pop-up. */
+.copy-btn{min-height:24px;padding:2px 8px;margin-left:6px;font-size:var(--fs-xs);color:var(--muted);border-color:var(--line);vertical-align:baseline;white-space:nowrap}
+.copy-btn:hover{color:var(--text)}
+.copy-btn.is-copied{color:var(--accent-ink);border-color:var(--accent-line)}
+[data-copy]:empty+.copy-btn{display:none}
+.copy-block{position:relative}
+.copy-block>pre{padding-right:5.5rem}
+.copy-block>.copy-btn{position:absolute;top:6px;right:6px;margin:0;background:var(--surface-2)}
+@media (pointer:coarse){.copy-btn{min-height:32px;padding:4px 10px}}
+@media print{.copy-btn{display:none!important}}
+dialog.view-link-dialog{width:min(480px,calc(100vw - 32px))}
+.view-link-row{display:flex;gap:var(--s2);align-items:center;margin:var(--s2) 0 var(--s3)}
+.view-link-row input{flex:1;min-width:0;font:12.5px/1.5 var(--mono)}
+.view-link-row .copy-btn{margin:0;min-height:36px;padding:8px 14px;font-size:var(--fs-sm);color:var(--text);flex:none}
+.view-link-qr{margin:0 0 var(--s3);display:grid;justify-items:center;gap:var(--s2);text-align:center}
+.view-link-qr svg{width:min(220px,60vw);height:auto;border-radius:var(--r-sm)}
+.view-link-qr figcaption{margin:0}
+#view-link-task{margin:var(--s2) 0 0}
+/* ---- What's new after an update (hub 1.224.0) ---- */
+/* static/js/whats-new.js: a card above the page's heading, and the notes in a pop-up. */
+.whats-new{margin:0 0 var(--s5);border-color:var(--accent-line)}
+.whats-new .panel-heading{align-items:flex-start}
+.whats-new h2{font-size:var(--fs-md)}
+.whats-new-list{margin:var(--s3) 0;padding-left:1.2em;color:var(--text-2);font-size:var(--fs-sm);display:grid;gap:6px}
+.whats-new-note+.whats-new-note{margin-top:var(--s5);padding-top:var(--s5);border-top:1px solid var(--line)}
+.whats-new-note>h3{margin-bottom:var(--s2)}
+@media print{.whats-new{display:none!important}}
+/* ---- Glossary, word help and Help (hub 1.225.0) ---- */
+/* static/js/glossary.js: a word of the hub's own gets a quiet dotted underline; the tip sits above it. No size or spacing changes, so nothing moves. */
+.gloss-term{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--muted);cursor:help;border-radius:2px}
+.gloss-term:hover,.gloss-term:focus-visible{text-decoration-color:currentColor}
+.gloss-term:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gloss-term.gloss-passive{cursor:inherit}
+#sidebar .nav .gloss-term{text-decoration:none}
+#sidebar .nav:hover .gloss-term,#sidebar .nav:focus-visible .gloss-term{text-decoration:underline dotted;text-decoration-thickness:1px;text-decoration-color:currentColor}
+.gloss-tip{display:none;position:fixed;inset:auto;left:8px;top:8px;z-index:120;margin:0;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));padding:10px 12px;overflow:visible;
+  background:var(--surface-2);color:var(--text);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--sh-2);font-size:var(--fs-sm);font-weight:400;line-height:1.45;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.gloss-tip.is-shown{display:block;animation:gloss-in var(--d1) var(--ease-out)}
+.gloss-tip.is-quiet{pointer-events:none}   /* on a tab or menu entry: a label only, clicks go to what is under it (fix after revision 974) */
+.gloss-tip-term{display:block;font-weight:600;margin-bottom:2px}
+.gloss-tip-text{display:block;color:var(--text-2)}
+.gloss-tip-more{display:inline-block;margin-top:6px;padding:2px 0;color:var(--accent-ink);font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.gloss-tip-more[hidden]{display:none}
+.gloss-tip-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+@keyframes gloss-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.gloss-tip.is-shown{animation:none}}
+html[data-motion=off] .gloss-tip.is-shown{animation:none}
+@media (pointer:coarse){.gloss-tip-more{padding:8px 0}}
+@media print{.gloss-term{text-decoration:none}.gloss-tip{display:none!important}}
+/* static/js/help.js: the Help pop-up (Glossary, Guides, one guide) */
+.help-dialog .dialog-head p{margin:4px 0 0}
+.help-tabs{display:flex;flex-wrap:wrap;gap:var(--s2);padding:var(--s3) var(--s6);border-bottom:1px solid var(--line)}
+.help-body{min-height:min(45vh,420px)}
+.help-pane>label{margin-top:0;max-width:420px}
+.help-letters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 var(--s2)}
+.help-letters .chip{min-width:34px;padding:4px 8px;justify-content:center}
+.help-letter{margin:var(--s5) 0 var(--s2);font-size:var(--fs-md);color:var(--muted);scroll-margin-top:var(--s3)}
+.help-term{padding:var(--s3) var(--s4);margin:0 0 var(--s2);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-2);scroll-margin-top:var(--s3);max-width:860px}
+.help-term.is-target{border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-line)}
+.help-term:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.help-term h4{margin:0 0 4px;font-size:var(--fs-base)}
+.help-term p{margin:0 0 6px;overflow-wrap:anywhere}
+.help-term .help-short{color:var(--text)}
+.help-term .help-long{color:var(--text-2);font-size:var(--fs-sm);line-height:1.55}
+.help-term-acts{margin-top:var(--s2);flex-wrap:wrap}
+.help-guide-group{margin:0 0 var(--s4)}
+.help-guide-group h3,.help-guide-group summary{font-size:var(--fs-base);font-weight:600;margin:0 0 var(--s2)}
+.help-guide-group summary{cursor:pointer}
+.help-guide-group ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:2px var(--s4)}
+.help-guide-group li{padding:5px 0;min-width:0;overflow-wrap:anywhere}
+.help-reader-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 0 var(--s3)}
+.help-reader-bar strong{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;font-size:var(--fs-md)}
+.help-toc{margin:0 0 var(--s4);padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-2);max-width:860px}
+.help-toc summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm)}
+.help-toc ul{list-style:none;margin:var(--s2) 0 0;padding:0}
+.help-toc li{padding:3px 0;overflow-wrap:anywhere}
+.help-toc li.help-toc-3{padding-left:var(--s4)}
+.help-doc .md-h{scroll-margin-top:var(--s3)}
+.help-doc .md-h:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.help-doc button.help-anchor{display:inline;border:0;background:none;min-height:0;padding:0 4px;font:inherit;font-weight:400;color:var(--muted);opacity:.55;cursor:pointer}
+.help-doc .md-h:hover button.help-anchor,.help-doc button.help-anchor:focus-visible,.help-doc button.help-anchor:hover{opacity:1;color:var(--accent-ink);background:none}
+@media (pointer:coarse){.help-doc button.help-anchor{opacity:1;padding:0 10px}}
+@media (max-width:600px){.help-tabs{padding-left:var(--s4);padding-right:var(--s4)}.help-term{padding:var(--s3)}}
+#settings-help-words label.inline{gap:8px;margin:var(--s2) 0}

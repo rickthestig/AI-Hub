@@ -11,7 +11,9 @@ What can be sent, by category (a webhook picks the categories it wants, and opti
              hub's or a person's none, so a webhook limited to some projects gets only theirs; a person's own alerts are never sent here)
 - memories:  memory.check (1.80.0: the weekly memory check ran, hubstore/memory_check.py; the owner's check only, counts only, never a
              memory's name or text, and no project, so a webhook limited to some projects does not get it)
-Every event but approval.waiting, usage.alert and memory.check comes from the audit trail (hubstore/audit_trail.py): webhooks_tick reads the entries added since its last
+- weekly:    digest.weekly (1.114.0: the weekly digest was made, hubstore/weekly_digest.py; counts only, no project, no title of a task)
+- detections: detection.opened (1.126.0: a detection rule opened a case, or an acknowledged one matched again, hubstore/detections.py)
+Every event but approval.waiting, usage.alert, memory.check, digest.weekly and detection.opened comes from the audit trail (hubstore/audit_trail.py): webhooks_tick reads the entries added since its last
 look, so nothing here sits in the path of a request, and an event is only sent for something the trail recorded. approval.waiting comes from
 the approvals inbox (hubstore/approvals.py), looked at every WH_WAITING_EVERY seconds while a webhook wants approvals.
 
@@ -45,10 +47,12 @@ WH_EVENTS={'saves':'A project got a new revision: a save, a merged save or a res
  'locks':'A lock was taken, released, broken or refused',
  'signins':'A sign-in to the portal, a person\'s page, an app or a computer, allowed or refused, and chat requests with a bad signature',
  'usage':'A usage alert crossed its line: usage left low, tokens or cost over an amount, a computer gone quiet or a busy day (Status, Usage alerts)',   # 1.71.0
- 'memories':'The weekly memory check ran: how many memories may be stale, unused or doubled up (counts only, never a memory\'s name or text)'}   # 1.80.0
+ 'memories':'The weekly memory check ran: how many memories may be stale, unused or doubled up (counts only, never a memory\'s name or text)',   # 1.80.0
+ 'weekly':'The weekly digest was made: saves, board work, hand-offs, what needs you and what looks stuck (counts only, never a title or text)',   # 1.114.0
+ 'detections':'A detection rule opened a case, or an acknowledged case matched again (rule, severity, count and project; never a key, a person or an address)'}   # 1.126.0
 WH_TYPES={'project.saved':'saves','project.restored':'saves','handoff.sent':'handoffs','handoff.updated':'handoffs','task.sent':'handoffs',
  'task.answered':'handoffs','approval.waiting':'approvals','approval.decided':'approvals','lock.taken':'locks','lock.released':'locks',
- 'lock.broken':'locks','lock.refused':'locks','signin.allowed':'signins','signin.refused':'signins','usage.alert':'usage','memory.check':'memories','webhook.test':''}
+ 'lock.broken':'locks','lock.refused':'locks','signin.allowed':'signins','signin.refused':'signins','usage.alert':'usage','memory.check':'memories','digest.weekly':'weekly','detection.opened':'detections','webhook.test':''}
 # Audit trail operations and the event each becomes (outcome ok). Refusals are events only where named below (lock.refused, signin.refused).
 WH_OPS={'checkpoint':'project.saved','patch_files':'project.saved','restore_revision':'project.restored',
  'handoff_create':'handoff.sent','handoff_send':'handoff.sent','handoff_report':'handoff.updated',

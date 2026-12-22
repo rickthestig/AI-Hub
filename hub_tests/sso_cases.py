@@ -320,11 +320,11 @@ class SSOSignInTests(SSOBase):
   with self.assertRaisesRegex(ValueError,'has not signed in'): store.sso_identity_remove(bob['id'],self.prov['id'])
   with self.assertRaisesRegex(ValueError,'Not an email'): store.sso_invite(bob['id'],self.prov['id'],'bob')
  def test_the_owner_keeps_their_own_sign_in(self):
-  self.session('carol-'+self.t,['hub-maint'])
+  token=self.session('carol-'+self.t,['hub-maint'])
   self.assertEqual(self.http.post('/api/rpc',json=dict(op='people_list',args={}),headers=self.web).status_code,200)
   page=self.http.get('/oauth/portal').text; self.assertIn('data-req=',page)   # the owner's own sign-in is still offered, with the team links beside it
   self.assertNotIn('Sign in with',self.http.get('/oauth/portal?stepup=1').text)   # the owner's step-up is only ever the owner's
-  with store.connect() as c: self.assertEqual(c.execute('SELECT COUNT(*) FROM portal_sessions').fetchone()[0],0)   # a person's session is never an owner's
+  with store.connect() as c: self.assertIsNone(c.execute('SELECT 1 FROM portal_sessions WHERE hash=?',(portal._h(token),)).fetchone())   # a person's session is never an owner's (other tests share the table)
   self.assertNotIn('owner',store.sso_providers()['roles'])
 
 class SSOPersonTests(SSOBase):

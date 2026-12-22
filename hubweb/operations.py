@@ -10,17 +10,21 @@ from hubweb.device_signin import OPS as SIGNIN_OPS
 from hubweb.login_creds import OPS as LOGIN_OPS
 from hubweb.portal_login import OPS as PORTAL_OPS
 from hubweb.portal_look import OPS as LOOK_OPS
+from hubweb.help_docs import OPS as HELP_OPS
 
 OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_project,store.read_file,store.checkpoint,store.memory_search,store.memory_save,store.memory_delete,store.file_sizes,store.search_files,store.search_context,store.blobs_missing,store.devices_list,store.homes_list,store.task_create,store.tasks_list,store.skill_search,store.skill_get,store.skill_read_file,store.skill_catalog,store.skill_tags_list,
  store.diff_revisions,store.restore_revision,store.project_stats,store.project_rule,store.handoffs_list,store.computers_list,store.blob_parts,
  store.patch_files,store.deploy_status,store.deploy_log,store.memory_find,store.brief_me,
- store.project_state,store.project_state_configure,store.project_notes_merge,store.memory_stale,
+ store.project_state,store.project_state_configure,store.project_notes_merge,store.memory_stale,store.start_page,store.start_page_write,   # start_page: 1.123.0 (hubstore/start_page.py)
+ store.graph_view,store.graph_trace,store.graph_compare,   # 1.170.0: the project knowledge graph (hubstore/graph.py); the hub names the caller
+ store.impact_map,store.impact_check,store.impact_use_set,store.impact_use_remove,store.impact_flag_set,store.impact_flag_board,   # 1.124.0: the impact map (hubstore/impact.py); the hub names the caller (server._rpc_args)
  store.file_history,store.file_versions,store.changes_since,store.teamwork_settings,   # per-file versions and partial sync (hubstore/file_versions.py), teamwork settings
  store.lock_files,store.unlock_files,store.locks_list,   # file and section locks (hubstore/locks.py): the hub names the holder's key (server._rpc_args)
  store.scratchpad_post,store.scratchpad_read,store.check_interference,   # the agent scratchpad and the interference check (hubstore/scratch.py), the same way
  store.project_members,store.project_member_set,store.lock_break)}   # project members and breaking a lock: the portal, and maintainers' keys on a multi-user hub (hubstore/users.py)
 OPS['client_files']=client_files; OPS['client_latest']=client_latest
 if hasattr(store,'project_activity_summary'): OPS['project_activity_summary']=store.project_activity_summary
+OPS['project_rename']=store.project_rename   # hub 1.218.0: a project's name and description; the portal's owners, and on a multi-user hub the project's maintainers (hubstore/projects.py). Not an MCP tool
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
 DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_status_report,store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent,store.alerts_pending,
  store.prompt_handoff_create,store.prompt_handoffs_poll,store.prompt_handoff_claim,store.prompt_handoff_report,store.prompt_handoff_reply,store.prompt_handoff_get,store.prompt_handoffs_sent,store.prompt_handoff_withdraw,
@@ -49,6 +53,7 @@ def prompt_handoff_read(id):
 ADMIN.update(prompt_handoff_send=prompt_handoff_send,prompt_handoff_read=prompt_handoff_read)
 ADMIN.update(LOGIN_OPS); ADMIN.update(PORTAL_OPS)  # connector sign-in setup (password + TOTP, passkeys): the portal only
 ADMIN.update(LOOK_OPS)  # portal look: animated or classic (hubweb/portal_look.py)
+ADMIN.update(HELP_OPS); UNAUDITED+=tuple(HELP_OPS)   # 1.225.0: the hub's own guides read in the portal's Help, an allow-list of docs/ (hubweb/help_docs.py)
 ADMIN.update(hub_identity=store.hub_identity,hub_identity_set=store.hub_identity_set); UNAUDITED+=('hub_identity',)   # the hub's name and sidebar links (hubstore/identity.py)
 ADMIN.update(hub_branding_set=store.hub_branding_set)   # 1.50.0: the owner's own logo and tab icon (hubstore/identity.py); hub_identity reads them
 ADMIN.update(SIGNIN_OPS)  # device sign-in: look up, approve (fresh sign-in, portal_login.STEPUP) or deny a computer that asked for its own key
@@ -69,6 +74,13 @@ UNAUDITED+=('notify_settings',)
 # Routines and saved prompts (hubstore/routines.py): the owner's alone, like the rest of the portal.
 ADMIN.update({f.__name__:f for f in (store.routines_list,store.routine_save,store.routine_delete,store.routine_run,store.routine_runs)})
 UNAUDITED+=('routines_list','routine_runs')
+# 1.150.0: automation recipes on routines (hubstore/recipes.py): preview and the runs read only; Send for review and Undo change approvals.
+ADMIN.update({f.__name__:f for f in (store.recipe_choices,store.recipe_preview,store.recipe_runs,store.recipe_propose,store.recipe_undo)})
+UNAUDITED+=('recipe_choices','recipe_preview','recipe_runs')
+# 1.151.0: portable profiles (hubstore/profiles.py, docs/profiles.md, static/js/profiles.js; Settings, General, Profiles). Owners only: export,
+# starters and checking read; loading and rolling back need a fresh sign-in (portal_login.STEPUP) and are recorded in the audit trail.
+ADMIN.update({f.__name__:f for f in (store.profile_export,store.profile_starters,store.profile_check,store.profile_apply,store.profile_versions,store.profile_rollback)})
+UNAUDITED+=('profile_export','profile_starters','profile_check','profile_versions')
 # People on a multi-user hub (hubstore/users.py): the owner adds people and switches the mode; project members are also in OPS for maintainers'
 # keys, and in ADMIN so the portal's changes are audit-logged. hub_mode_set writes its own audit line (with the mode and how many keys it turned off).
 ADMIN.update({f.__name__:f for f in (store.people_list,store.person_add,store.person_set,store.hub_mode_set,store.project_member_set)})
@@ -95,6 +107,9 @@ ADMIN['prompt_handoffs_list']=prompt_handoffs_list
 # Search across everything (hubstore/search_all.py): the portal's Projects search ("Everything") and Jump to. A read, so not audit-logged.
 ADMIN['search_everything']=store.search_everything
 UNAUDITED+=('search_everything',)
+# 1.169.0: the "Similar results" under the Projects search and the Skills and Memories filters (search by meaning, hubstore/meaning.py).
+ADMIN['search_similar']=store.search_similar
+UNAUDITED+=('search_similar',)
 # Usage by day (hubstore/usage_days.py): the Status page's panel. usage_days is a read, so not audit-logged; usage_settings changes the flags.
 ADMIN.update(usage_days=store.usage_days,usage_settings=store.usage_settings)
 UNAUDITED+=('usage_days',)
@@ -217,6 +232,23 @@ ADMIN.update(board_folder_allow=store.board_folder_allow,board_folder_remove=sto
 DEVICE.update(board_task_access=store.board_task_access)
 # 1.64.0: what agents and models each computer has (hubstore/agent_catalog.py): the client reports them; the board picks its leader and workers from them.
 DEVICE.update(agent_models_report=store.agent_models_report)
+# 1.121.0: screenshots in the board's UI review (hubstore/board_shots.py): a worker's client sends the before and after pictures of the pages
+# its claimed work changed, a reviewer's client fetches the ones for the review it claimed, and the task pop-up reads one at a time.
+DEVICE.update(board_shot_put=store.board_shot_put,board_shots_for_review=store.board_shots_for_review)
+ADMIN.update(board_shot_read=store.board_shot_read)
+UNAUDITED+=('board_shot_put','board_shots_for_review','board_shot_read')
+# 1.122.0: watch and steer running board work (hubstore/board_live.py, static/js/board_live.js): a worker's client sends what its agent prints
+# (cleaned of secrets), the task pop-up shows it live, and the owner nudges, pauses, resumes or takes over the work. Watching and the client's
+# reports are not written to the older portal log (they come every few seconds); every steer is.
+DEVICE.update(prompt_handoff_live=store.prompt_handoff_live)
+ADMIN.update(board_live_get=store.board_live_get,board_steer=store.board_steer)
+UNAUDITED+=('prompt_handoff_live','board_live_get')
+ADMIN.update(board_stamp=store.board_stamp,board_pickup_timings=store.board_pickup_timings)   # 1.141.0: redraw the board when it changes; step timings
+UNAUDITED+=('board_stamp','board_pickup_timings')
+# 1.134.0: Move to review and skip review (hubstore/board_fast.py): board_task_set to_review and skip_review cover a task or an item; these two set
+# and read skip review for a whole project. A project that requires review (the review- checks preset) still gets it.
+ADMIN.update(board_skip_project_set=store.board_skip_project_set,board_skip_projects=store.board_skip_projects)
+UNAUDITED+=('board_skip_projects',)
 # 1.65.0: admin API keys (hubstore/admin_api.py; the scripts' side and the metrics endpoint are hubweb/admin_api_web.py): Settings, Security, Admin API.
 # Owners make and change keys (a fresh sign-in); on a multi-user hub security admins may revoke and auditors read the list. Reading the list is not
 # written to the older portal log; every change is, and the audit trail never keeps a key's secret (audit_web.SECRET_WORDS: token).
@@ -234,6 +266,12 @@ UNAUDITED+=('tracker_links_list',)
 DEVICE.update(conversations_report=store.conversations_report)
 ADMIN.update(conversations_list=store.conversations_list,conversation_fresh=store.conversation_fresh)
 UNAUDITED+=('conversations_list',)
+# Conversation carrying (hubstore/conversation_carry.py, docs/conversation-carry.md; client aihub-1.86.0): a handoff may take the sending computer's
+# conversation along, sealed for the receiving computer, when the project allows it (off by default). The computer's own key publishes its
+# public key, sends and fetches (server.py COMPUTER_ONLY); owners turn a project on or off and withdraw one waiting; auditors read the list.
+DEVICE.update({f.__name__:f for f in (store.conversation_key_set,store.handoff_conversation_keys,store.handoff_conversation_put,store.handoff_conversation_get)})
+ADMIN.update(conversation_carry_get=store.conversation_carry_get,conversation_carry_set=store.conversation_carry_set,conversation_carry_withdraw=store.conversation_carry_withdraw)
+UNAUDITED+=('conversation_carry_get',)
 # 1.71.0: usage alerts (hubstore/usage_alerts.py): Status, Usage alerts. Rules on usage left, tokens or cost over a day, week or month, a computer
 # gone quiet and a busy day, each alerting once per crossing ('usage' alert and webhook category). Owners make and change them; auditors read
 # them on a multi-user hub (hubstore/admins.py). People make their own, about their own usage, on their own page (hubweb/sso_ops.py).
@@ -252,6 +290,12 @@ UNAUDITED+=('approval_link',)
 ADMIN.update(memory_check_settings=store.memory_check_settings,memory_check_settings_set=store.memory_check_settings_set,
  memory_check_now=store.memory_check_now,memory_check_log=store.memory_check_log)
 UNAUDITED+=('memory_check_settings','memory_check_log')
+# 1.114.0: the weekly digest of agent work (hubstore/weekly_digest.py): Status, Weekly digest. Owner only (in no admin role): it reads every
+# project's saves, board, hand-offs and approvals. Sending it now and changing its settings are audited; reading it is not.
+ADMIN.update(weekly_digest_settings=store.weekly_digest_settings,weekly_digest_settings_set=store.weekly_digest_settings_set,
+ weekly_digest_preview=store.weekly_digest_preview,weekly_digest_now=store.weekly_digest_now,weekly_digest_log=store.weekly_digest_log,
+ weekly_digest_get=store.weekly_digest_get)
+UNAUDITED+=('weekly_digest_settings','weekly_digest_preview','weekly_digest_log','weekly_digest_get')
 # 1.84.0: README refresh on version rises (hubstore/readme_refresh.py, docs/readme-refresh.md): a project's Settings tab, README refresh. When a
 # save raises the version, an available agent on the board refreshes the README and the Git link holds its push until it is saved. Owners change
 # it, refresh now, let the push go without waiting, and answer a refresh that asks for a rebuild. Reading is not written to the older portal log.
@@ -271,6 +315,13 @@ DEVICE.update(project_deps_get=store.project_deps_get)
 ADMIN.update({f.__name__:f for f in (store.widgets_get,store.widget_save,store.widget_delete,store.widget_layout_set,store.widget_layout_reset,
  store.widget_share,store.widgets_hub_set)})
 UNAUDITED+=('widgets_get','widget_layout_set','widget_layout_reset')
+# 1.214.0: Undo for deletes (hubstore/undo.py, static/js/undo.js): what the portal's delete of a memory, routine, widget or lesson kept comes
+# back with undo_restore. Any admin role may call it (admins._EVERY) and the store decides: a widget only for the person who deleted it,
+# the rest only for owners. It changes things, so it is written to the audit log like the delete it takes back.
+ADMIN['undo_restore']=store.undo_restore
+# 1.215.0: memory housekeeping (hubstore/memory_keep.py, static/js/memory-keep.js): rename, move, one action on several memories and
+# import with a preview. Owners' (deny by default for the narrower admin roles), run as the portal and written to the audit log.
+ADMIN.update({f.__name__:f for f in (store.memory_rename,store.memory_move,store.memory_batch,store.memory_import)})
 # 1.93.0: changes that wait for review (hubstore/proposals.py, docs/proposed-changes.md): a project's Settings tab, Changes wait for review.
 # Owners (and security admins) turn it on and say which keys, computers, agents, people and groups must propose; any key that may save proposes
 # (propose_change), reads its own proposals and withdraws one; approving is the approvals inbox's (approval_approve, kind change), and review_diff
@@ -316,7 +367,40 @@ DEVICE.update(project_secrets_get=store.project_secrets_get,secret_names_for=sto
 ADMIN.update({f.__name__:f for f in (store.plugins_list,store.plugin_check,store.plugin_install,store.plugin_turn_on,store.plugin_turn_off,store.plugin_remove,
  store.plugin_settings_set,store.plugin_update_check,store.plugin_update_apply,store.plugins_hub_set,store.plugin_job_run_now,store.plugin_agent_task)})
 UNAUDITED+=('plugins_list',)
+# 1.113.0: data collector plugins (hubstore/plugin_data.py): owners make or remove a plugin's read key and look at what it would read (Preview);
+# security admins may remove a key. The key itself reads only over GET /remote/plugin-data (hubweb/plugin_data_web.py), never here.
+ADMIN.update({f.__name__:f for f in (store.plugin_data_key_new,store.plugin_data_key_remove,store.plugin_data_preview)})
+UNAUDITED+=('plugin_data_preview',)
 DEVICE.update(plugin_computer_get=store.plugin_computer_get)
+# 1.116.0: read-only share links (hubstore/share_links.py, docs/share-links.md, static/js/share-links.js): project Settings, Share links and
+# Settings, Security, Share links. Owners turn them on, make, change and copy links (making and changing one asks for a fresh sign-in,
+# portal_login.STEPUP); owners and security admins turn them off or remove one; auditors and security admins read the list and the views.
+# The page itself opens only with the link's token over GET /remote/share/<token> (hubweb/share_web.py), never here.
+ADMIN.update({f.__name__:f for f in (store.share_links_get,store.share_links_hub_set,store.share_link_create,store.share_link_set,store.share_link_off,
+ store.share_link_remove,store.share_link_copy,store.share_link_visits,store.share_link_preview)})
+UNAUDITED+=('share_links_get','share_link_visits','share_link_preview')
+# 1.118.0: compliance evidence (hubstore/compliance.py, docs/compliance-evidence.md, static/js/compliance.js): Settings, Security, Compliance evidence.
+# Owners, security admins and auditors make a report of what the hub's own settings and records show for SOC 2 and NIST SP 800-53 (FedRAMP
+# High), and read the ones kept. Making one changes no setting and is in the audit log; reading them is not.
+ADMIN.update({f.__name__:f for f in (store.compliance_report,store.compliance_reports_list,store.compliance_report_get)})
+UNAUDITED+=('compliance_reports_list','compliance_report_get')
+# 1.119.0: the lessons loop (hubstore/lessons.py, docs/lessons.md, static/js/lessons.js): Board, Lessons. What board reviews keep asking agents to
+# fix is offered back as a memory or a skill change; owners keep (as suggested or edited) or drop each one, and auditors and security admins
+# read them. Changing its settings (auto keeps offers by themselves) asks for a fresh sign-in. Approvals (kind lesson) can keep one as suggested.
+ADMIN.update({f.__name__:f for f in (store.board_lessons,store.board_lessons_set,store.board_lesson_accept,store.board_lesson_decline)})
+UNAUDITED+=('board_lessons',)
+# 1.124.0: the impact map's hub-wide settings (hubstore/impact.py, docs/impact-map.md): owners; auditors and security admins may read them.
+ADMIN['impact_settings']=store.impact_settings
+# 1.126.0: detection rules (hubstore/detections.py, docs/detections.md, static/js/detections.js): Settings, Security, Detections. Rules read the
+# audit trail and open a case when an agent does something risky; owners, security admins and auditors read cases, owners and security admins
+# acknowledge, close (with a note), mute and change the rules. Portal only: no agent key reads or closes a case. Reading them is not audited.
+ADMIN.update({f.__name__:f for f in (store.detection_settings,store.detection_settings_set,store.detection_cases,store.detection_case_get,
+ store.detection_case_set,store.detection_mute_remove,store.detection_test)})
+UNAUDITED+=('detection_settings','detection_cases','detection_case_get')
+# 1.127.0: the agent flight recorder (hubstore/flight_recorder.py, docs/flight-recorder.md, static/js/flight-recorder.js): Settings, Security, Flight
+# recorder. Portal only; owners, security admins and auditors read and export, owners change its settings. An export is a change in the audit trail.
+ADMIN.update({f.__name__:f for f in (store.flight_settings,store.flight_settings_set,store.flight_list,store.flight_verify,store.flight_export,store.flight_case)})
+UNAUDITED+=('flight_settings','flight_list','flight_case')
 # 1.107.0: accounts (hubstore/accounts.py, docs/accounts.md, static/js/account.js, static/js/prefs-sync.js): every hub is user-based. Settings,
 # General, Your account: your account's keys (computers and apps, renamed here), and whether your look and view choices follow you between devices
 # (each browser copies them with account_prefs_set and picks up the others' with account_prefs_get). Every admin role does this for its own
@@ -327,3 +411,228 @@ ADMIN.update({f.__name__:f for f in (store.account_get,store.account_set,store.a
  store.account_prefs_clear,store.accounts_settings_set)})
 UNAUDITED+=('account_get','account_prefs_get','account_prefs_set')
 DEVICE.update(account_mine=store.account_mine)
+# 1.115.0: each agent's own key (hubstore/agent_keys.py). The computer's own key issues them (server.py refuses agent_key_issue and
+# agent_keys_mine to an agent key); the portal lists them and revokes or allows one again (Connections, Agent keys). Owners only for now:
+# a narrower admin role lists them (auditor, security) but does not change them.
+DEVICE.update(agent_key_issue=store.agent_key_issue,agent_keys_mine=store.agent_keys_mine)
+ADMIN.update({f.__name__:f for f in (store.agent_keys_list,store.agent_key_revoke,store.agent_key_allow)})
+UNAUDITED+=('agent_keys_list',)
+# 1.128.0: signed provenance (hubstore/provenance.py, docs/provenance.md, static/js/provenance.js): every save's signed record of who made it.
+# Any key that may read a project reads and checks its records (also MCP tools); the computer's own key registers the keys it signs its requests
+# with (server.py refuses it to an agent key). Settings, Security, Signed provenance: owners rotate the hub's key and set require_signed, owners and
+# security admins retire a computer's signing key, auditors read.
+OPS.update({f.__name__:f for f in (store.provenance,store.provenance_verify,store.provenance_export)})
+DEVICE.update(signing_key_set=store.signing_key_set)
+ADMIN.update({f.__name__:f for f in (store.provenance_settings,store.provenance_settings_set,store.provenance_key_rotate,store.provenance_signer_retire)})
+UNAUDITED+=('provenance_settings',)
+# 1.129.0: policy as code (hubstore/policy_code.py, docs/policy-as-code.md, static/js/policy-code.js): the hub's rules as one JSON file.
+# Settings, Security, Policy as code: every admin role that reads settings exports, checks a file (with its dry run over recent activity) and
+# lists the loaded versions; owners load any section and security admins the sections their role sets (policy_apply, fresh sign-in,
+# portal_login.STEPUP). Loading is recorded in the audit trail (the version and the sections it changed; never the file's text).
+ADMIN.update({f.__name__:f for f in (store.policy_export,store.policy_check,store.policy_apply,store.policy_versions,store.policy_version_get)})
+UNAUDITED+=('policy_export','policy_check','policy_versions','policy_version_get')
+# 1.131.0: the OpenCode config board workers use, and its key files (hubstore/opencode_setup.py, docs/opencode-config.md,
+# static/js/opencode-config.js; Settings, Infrastructure, OpenCode for board workers). Owners only (no narrower admin role lists them):
+# config versions typed, from a file or built by the AI setup on the free DeepSeek model; key files sealed, never shown again (adding and
+# removing one needs a fresh sign-in, portal_login.STEPUP). The computer holding board work fetches its config and keys (DEVICE; refused to
+# agent keys, server.COMPUTER_ONLY). No MCP tool: the hub's tools stay out of worker containers.
+ADMIN.update({f.__name__:f for f in (store.opencode_config_get,store.opencode_config_check,store.opencode_config_save,store.opencode_config_use,store.opencode_config_read,
+ store.opencode_key_put,store.opencode_key_use,store.opencode_key_remove,store.opencode_setup_start,store.opencode_setup_get,store.opencode_config_test)})
+DEVICE.update(opencode_worker_config=store.opencode_worker_config,opencode_key_fetch=store.opencode_key_fetch)
+UNAUDITED+=('opencode_config_get','opencode_config_check','opencode_config_read','opencode_setup_get','opencode_worker_config','opencode_config_test')
+# 1.137.0: Codex and Claude Code in the OpenCode worker container, signed in with the account's own plan (hubstore/plan_signins.py,
+# docs/plan-signins.md): the computer holding board work fetches the sign-in (a key file of the account) and sends a renewed Codex sign-in
+# back. DEVICE only, refused to agent keys (server.COMPUTER_ONLY). Each fetch is recorded with the key file's uses; a renewal is a new version.
+DEVICE.update(plan_signin_fetch=store.plan_signin_fetch,plan_signin_return=store.plan_signin_return)
+UNAUDITED+=('plan_signin_fetch',)
+# 1.140.0: a Codex sign-in of the worker's own, made on one of the account's Docker worker computers with a device code (hubstore/plan_signins.py,
+# docs/plan-signins.md, static/js/opencode-config.js). Owners start it (a fresh sign-in: it ends with a new version of CODEX_AUTH_JSON), see
+# the link and one-time code and may stop it; the computer reports the code and the sign-in it wrote (DEVICE, refused to agent keys).
+ADMIN.update({f.__name__:f for f in (store.plan_signin_login_start,store.plan_signin_login_get,store.plan_signin_login_cancel)})
+DEVICE.update(plan_signin_login_report=store.plan_signin_login_report)
+UNAUDITED+=('plan_signin_login_get',)
+# 1.132.0: search by meaning (hubstore/meaning.py, docs/meaning-search.md, static/js/meaning.js; Settings, Skills and memories, Search by
+# meaning). Every admin role that reads sees the status and may try a query; owners turn it on, take the model (a download from
+# huggingface.co, or files put in the model folder) and clear the vectors. The searches themselves are the ones agents already call.
+ADMIN.update({f.__name__:f for f in (store.meaning_status,store.meaning_try,store.meaning_settings_set,store.meaning_model_get,store.meaning_reindex)})
+UNAUDITED+=('meaning_status','meaning_try')
+# 1.133.0: the portal's code editor (hubstore/file_edit.py, docs/file-editor.md, static/js/file-editor.js). file_edit_access tells the editor
+# whether the caller may save here (read-only otherwise) and whether a save lands or waits for review; the editor then uses patch_files,
+# check_interference, lock_files, unlock_files and propose_change, which every key already has. The hub names the caller (server._rpc_args).
+OPS['file_edit_access']=store.file_edit_access
+# 1.136.0: Docker workers keep themselves up to date (hubstore/worker_deploy.py, docs/worker-updates.md, client/aihubclient/worker_stack.py).
+# A computer's own key fetches the stack files this hub carries (refused to agent keys, server.COMPUTER_ONLY); owners see each worker's
+# client and stack and turn the automatic updates off or on in Settings, Infrastructure, Docker worker updates (static/js/opencode-config.js).
+DEVICE.update(worker_stack_files=store.worker_stack_files)
+ADMIN.update({f.__name__:f for f in (store.worker_updates_get,store.worker_updates_set)})
+UNAUDITED+=('worker_updates_get',)
+# 1.138.0: the skill and plugin marketplace (hubstore/marketplace.py, docs/marketplace.md, static/js/marketplace.js; Settings, Plugins,
+# Marketplace). Off by default. Owners publish (choose what to list, make feed keys, hide reviews), add other hubs' marketplaces, install,
+# update and review; security admins may turn publishing and browsing off and remove a feed key; auditors and security admins read it.
+# Other hubs read the feed and send reviews only with a feed key over /remote/market/... (hubweb/market_web.py), never here.
+ADMIN.update({f.__name__:f for f in (store.market_get,store.market_hub_set,store.market_list_add,store.market_list_remove,store.market_review_hide,
+ store.market_key_new,store.market_key_remove,store.market_source_add,store.market_source_remove,store.market_source_trust,store.market_browse,
+ store.market_preview,store.market_install,store.market_check,store.market_update_apply,store.market_update_skip,store.market_review_send)})
+UNAUDITED+=('market_get','market_browse','market_preview')
+# 1.142.0: setup discovery and the routing preview (hubstore/setup_discovery.py, docs/setup-discovery.md, static/js/setup-discovery.js;
+# Settings, General, Setup). Read-only: it reads the hub's records and asks the board who it would pick; it sends nothing and changes nothing.
+ADMIN.update(setup_discovery=store.setup_discovery)
+UNAUDITED+=('setup_discovery',)
+# 1.144.0: computers look for AI on themselves when an owner allows it (hubstore/setup_found.py, client/aihubclient/local_ai.py,
+# docs/setup-discovery.md). The computer's report is its own key's; turning looking on, Rescan and Forget are owners' (audited).
+DEVICE.update(setup_found_report=store.setup_found_report)
+ADMIN.update({f.__name__:f for f in (store.setup_look_set,store.setup_rescan,store.setup_found_forget)})
+# 1.145.0: an owner asks one computer to test one model it found (hubstore/setup_found.py); the computer runs it at its next check-in (audited)
+ADMIN.update(setup_test_request=store.setup_test_request)
+# 1.147.0: models in a computer's own Ollama behind the owner's confirmation, and limits per computer (hubstore/setup_models.py; audited)
+ADMIN.update({f.__name__:f for f in (store.setup_model_job,store.setup_limits_set)})
+# 1.149.0: roles and routing without code (hubstore/route_rules.py): the rules the board keeps when it hands out work (set: audited) and a
+# dry run of where one kind of work would go (read-only, sends nothing)
+ADMIN.update({f.__name__:f for f in (store.setup_route_rules,store.setup_route_rules_set,store.setup_route_dry_run)})
+UNAUDITED+=('setup_route_rules','setup_route_dry_run')
+# 1.153.0: deploy targets (hubstore/deploy_targets.py, client/aihubclient/docker_deploy.py, docs/deploy-targets.md, static/js/deploy-targets.js):
+# a computer that allows Docker deploys reports its stacks with its own key; picking a target, Rescan and Forget are owners' (audited)
+DEVICE.update(deploy_found_report=store.deploy_found_report)
+ADMIN.update({f.__name__:f for f in (store.deploy_targets_list,store.deploy_target_set,store.deploy_target_unset,store.deploy_rescan,store.deploy_found_forget)})
+UNAUDITED+=('deploy_targets_list',)
+# 1.154.0: Work Log P0, verify what happened (docs/verified-outcomes.md): the saves in parts a project's deploys waited for
+ADMIN.update(release_parts_list=store.release_parts_list)
+UNAUDITED+=('release_parts_list',)
+# 1.155.0: Work Log P1 (docs/work-log.md): one task's timeline, search, saved filters, exports, the daily list and performance; the portal's
+# acknowledgement of the board cards it drew (display latency)
+ADMIN.update({f.__name__:f for f in (store.work_log_task,store.work_log_search,store.work_log_export,store.work_log_filter_save,store.work_log_filters,
+ store.work_log_filter_remove,store.work_log_daily,store.work_log_performance,store.board_shown,store.project_context_tidy,store.board_lesson_groups,
+ store.board_preflight,store.project_health)})
+UNAUDITED+=('work_log_task','work_log_search','work_log_export','work_log_filters','work_log_daily','work_log_performance','board_shown',
+ 'project_context_tidy','board_lesson_groups','board_preflight','project_health')
+DEVICE.update(work_log_task=store.work_log_task,work_log_search=store.work_log_search)
+# 1.156.0: Work Log P2: capacity across computers, and replay, retry, compare and regression tests from a board task (docs/work-log.md)
+ADMIN.update({f.__name__:f for f in (store.board_capacity_view,store.board_replay_plan,store.board_replay_start,store.board_replays,store.board_replay_regression)})
+UNAUDITED+=('board_capacity_view','board_replay_plan','board_replays')
+# 1.157.0: Work Log P2: recipe flows, impact links and the portfolio, and the hub assistant (docs/recipes.md, docs/impact-map.md, docs/work-log.md)
+ADMIN.update({f.__name__:f for f in (store.recipe_flow_get,store.recipe_flow_set,store.recipe_flow_preview,store.recipe_flow_run,store.recipe_flow_runs,
+ store.recipe_flow_approve,store.impact_item_set,store.impact_item_remove,store.impact_items,store.impact_trace,store.impact_portfolio,store.hub_assistant_ask)})
+UNAUDITED+=('recipe_flow_get','recipe_flow_preview','recipe_flow_runs','impact_items','impact_trace','impact_portfolio','hub_assistant_ask')
+DEVICE.update(hub_assistant_ask=store.hub_assistant_ask)
+# 1.158.0: Work Log P3: project templates (docs/project-templates.md): the project's Settings tab, Template. Owners keep, apply and roll back
+# templates (apply and rollback need a fresh sign-in, portal_login.STEPUP); reading the list, a preview, an export and the history is not
+# written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.project_templates,store.project_template_export,store.project_template_save,store.project_template_remove,
+ store.project_template_preview,store.project_template_apply,store.project_template_history,store.project_template_rollback)})
+UNAUDITED+=('project_templates','project_template_export','project_template_preview','project_template_history')
+# 1.159.0: where each project's latest deploy stands, step by step, for Home (hubstore/deploy_steps.py, docs/test-gate.md)
+ADMIN.update(deploy_pipelines=store.deploy_pipelines)
+UNAUDITED+=('deploy_pipelines',)
+# 1.160.0: what a board task's detail asks for, read the way the board reads it (hubstore/board_capacity.py, docs/capacity.md)
+ADMIN.update(board_needs_preview=store.board_needs_preview)
+UNAUDITED+=('board_needs_preview',)
+# 1.162.0: the unattended recovery drill, in a data folder of its own (hubstore/recovery_drill.py, docs/recovery-drill.md); audited
+ADMIN.update(recovery_drill_run=store.recovery_drill_run)
+# 1.163.0: acceptance criteria for board work (hubstore/acceptance.py, docs/acceptance.md); setting and marking are audited
+ADMIN.update(board_acceptance_set=store.board_acceptance_set,board_acceptance_get=store.board_acceptance_get,board_acceptance_mark=store.board_acceptance_mark)
+UNAUDITED+=('board_acceptance_get',)
+# 1.163.0: private, expiring Docker previews of a board task's candidate (hubstore/previews.py); starting and stopping are audited
+ADMIN.update(board_preview_start=store.board_preview_start,board_preview_stop=store.board_preview_stop,board_preview_get=store.board_preview_get,board_previews=store.board_previews)
+UNAUDITED+=('board_preview_get','board_previews')
+# 1.164.0: model and workflow evaluations from redacted replays (hubstore/evals.py, docs/evaluations.md); saving, running, stopping and adopting are audited
+ADMIN.update({f.__name__:f for f in (store.board_eval_set_save,store.board_eval_set_get,store.board_eval_sets,store.board_eval_run,store.board_eval_compare,store.board_eval_stop,store.board_eval_adopt)})
+UNAUDITED+=('board_eval_set_get','board_eval_sets','board_eval_compare')
+# 1.165.0: release safeguards (hubstore/release_guard.py, docs/release-safeguards.md); setting rules, resuming and sending anyway are audited
+ADMIN.update({f.__name__:f for f in (store.release_rules_get,store.release_rules_set,store.release_status,store.release_resume,store.release_send_anyway)})
+UNAUDITED+=('release_rules_get','release_status')
+# 1.166.0: portable installation checks (hubstore/install_check.py, docs/install-checks.md); starting a rehearsal is audited
+ADMIN.update({f.__name__:f for f in (store.install_check_plan,store.install_rehearsal_start,store.install_rehearsal_get,store.install_rehearsals)})
+UNAUDITED+=('install_check_plan','install_rehearsal_get','install_rehearsals')
+# 1.167.0: scheduled tests on a pinned revision (hubstore/maint_tests.py, docs/scheduled-tests.md); approving, turning on or off and Run now are audited
+ADMIN.update({f.__name__:f for f in (store.maint_tests_inventory,store.maint_tests_preview,store.maint_tests_set,store.maint_tests_state,store.maint_tests_run_now,store.maint_tests_get,store.maint_tests_runs)})
+UNAUDITED+=('maint_tests_inventory','maint_tests_preview','maint_tests_get','maint_tests_runs')
+# 1.168.0: repair proposals verified before approval (hubstore/maint_fix.py, docs/repair-proposals.md); every change is audited
+ADMIN.update({f.__name__:f for f in (store.maint_fix_set,store.maint_fix_get,store.maint_fix_view,store.maint_fix_attach,store.maint_fix_ask_board,store.maint_fix_verify,store.maint_fix_close)})
+UNAUDITED+=('maint_fix_get','maint_fix_view')
+# 1.172.0: the live demonstration on the always-on host (hubstore/run_live.py, docs/run-live.md); start and clean up are audited
+ADMIN.update({f.__name__:f for f in (store.run_live_start,store.run_live_get,store.run_live_list,store.run_live_cleanup)})
+UNAUDITED+=('run_live_get','run_live_list')
+# 1.173.0: the cost ledger, estimates and holds reconciled with reported usage per attempt (hubstore/cost_ledger.py, docs/cost-ledger.md)
+ADMIN.update({f.__name__:f for f in (store.cost_ledger,store.cost_ledger_attempt)})
+UNAUDITED+=('cost_ledger','cost_ledger_attempt')
+# 1.174.0: the decision inbox, one review page per incident (hubstore/decision_inbox.py, docs/decision-inbox.md); deciding stays approval_approve/decline
+ADMIN.update({f.__name__:f for f in (store.decision_inbox,store.decision_page,store.decision_defer,store.decision_reopen,store.decision_looked,store.decision_note)})
+UNAUDITED+=('decision_inbox','decision_page','decision_looked')
+# 1.175.0: automation control per project, what may happen by itself, when, within which spending, and when it stops (hubstore/automation_control.py, docs/automation-control.md)
+ADMIN.update({f.__name__:f for f in (store.control_get,store.control_set,store.control_dry_run,store.control_pause,store.control_resume)})
+UNAUDITED+=('control_get','control_dry_run')
+# 1.176.0: find the revision that broke a scheduled test (hubstore/regress_bisect.py, docs/bisect.md); start and cancel are audited
+ADMIN.update({f.__name__:f for f in (store.bisect_estimate,store.bisect_start,store.bisect_get,store.bisect_list,store.bisect_cancel)})
+UNAUDITED+=('bisect_estimate','bisect_get','bisect_list')
+# 1.177.0: contract rehearsal before approval (hubstore/contracts.py, docs/contracts.md); the check is a read for keys and the portal, a rehearsal is audited
+OPS.update(contracts_check=store.contracts_check)
+ADMIN.update(contracts_rehearse=store.contracts_rehearse)
+# 1.178.0: a fair queue for board work (hubstore/fair_queue.py, docs/fair-queue.md)
+ADMIN.update({f.__name__:f for f in (store.queue_view,store.queue_explain,store.queue_settings,store.queue_settings_set)})
+UNAUDITED+=('queue_view','queue_explain','queue_settings')
+# 1.179.0: project decisions for agents and their context packets (hubstore/decision_memory.py, docs/project-decisions.md); the hub names the caller
+OPS.update({f.__name__:f for f in (store.decision_add,store.decision_withdraw,store.decisions_list,store.decision_packet)})
+# 1.180.0: setup packages, one configured project carried to another hub (hubstore/setup_package.py, docs/setup-packages.md)
+ADMIN.update({f.__name__:f for f in (store.setup_package_export,store.setup_package_preview,store.setup_package_import,store.setup_package_imports,store.setup_package_undo)})
+UNAUDITED+=('setup_package_preview','setup_package_imports')
+# 1.181.0: routing shadow runs, a proposed routing policy replayed on recorded hand-outs before adopting it (hubstore/route_shadow.py, docs/routing-shadow.md)
+ADMIN.update({f.__name__:f for f in (store.route_shadow_run,store.route_shadow_get,store.route_shadow_list,store.route_shadow_adopt)})
+UNAUDITED+=('route_shadow_get','route_shadow_list')
+# 1.182.0: support bundles, a redacted incident bundle for bug reports that the hub never sends (hubstore/support_bundle.py, docs/support-bundles.md)
+ADMIN.update({f.__name__:f for f in (store.support_bundle_preview,store.support_bundle_export,store.support_bundles)})
+UNAUDITED+=('support_bundles',)
+# 1.183.0: the merge queue, queued changes tested together in their intended order on temporary revisions (hubstore/merge_queue.py, docs/merge-queue.md)
+ADMIN.update({f.__name__:f for f in (store.merge_queue_set,store.merge_queue_add,store.merge_queue_remove,store.merge_queue_order,store.merge_queue_view,store.merge_queue_test)})
+UNAUDITED+=('merge_queue_view','merge_queue_test')
+# 1.184.0: reproducible workspaces, a failed attempt's inputs reopened on another computer (hubstore/repro.py, docs/repro.md)
+ADMIN.update({f.__name__:f for f in (store.repro_plan,store.repro_start,store.repro_get,store.repro_list)})
+UNAUDITED+=('repro_plan','repro_get','repro_list')
+# 1.185.0: human and agent handoff, a person takes a board task over and hands it back with a correction (hubstore/takeover.py, docs/takeover.md)
+ADMIN.update({f.__name__:f for f in (store.takeover_begin,store.takeover_claim,store.takeover_heartbeat,store.takeover_edit,store.takeover_return,store.takeover_cancel,store.takeover_get)})
+UNAUDITED+=('takeover_get','takeover_heartbeat')
+# 1.186.0: data environments for tests, private fixture instances with their own volumes (hubstore/fixtures.py, docs/fixtures.md)
+ADMIN.update({f.__name__:f for f in (store.fixtures_list,store.fixture_instance_create,store.fixture_instance_write,store.fixture_instance_reset,store.fixture_test,store.fixture_instances)})
+UNAUDITED+=('fixtures_list','fixture_instances')
+# 1.187.0: coordinated releases, one versioned plan across projects, rehearsed in order (hubstore/release_set.py, docs/release-sets.md)
+ADMIN.update({f.__name__:f for f in (store.release_set_plan,store.release_set_get,store.release_sets,store.release_set_rehearse,store.release_set_decide)})
+UNAUDITED+=('release_set_get','release_sets')
+# 1.188.0: the service recovery workspace, failures and alerts correlated into incidents; remediation only on approval (hubstore/incidents.py, docs/incidents.md)
+ADMIN.update({f.__name__:f for f in (store.incident_alert,store.incident_scan,store.incident_get,store.incidents_list,store.incident_remediation_propose,store.incident_remediation_approve,store.incident_close)})
+UNAUDITED+=('incident_get','incidents_list')
+# 1.189.0: desired and actual environments, drift findings, exceptions and an owner-approved reconciliation (hubstore/drift.py, docs/drift.md)
+ADMIN.update({f.__name__:f for f in (store.drift_baseline_set,store.drift_check,store.drift_get,store.drift_exception_add,store.drift_exception_remove,store.drift_plan,store.drift_plan_decide)})
+UNAUDITED+=('drift_get',)
+# 1.190.0: recovery objectives by project and an isolated rehearsal of losing the hub's host (hubstore/continuity.py, docs/continuity.md)
+ADMIN.update({f.__name__:f for f in (store.continuity_set,store.continuity_clear,store.continuity_status,store.continuity_rehearse)})
+UNAUDITED+=('continuity_status',)
+# 1.191.0: shared local inference across consenting GPU hosts, placement and moves, no cloud fallback (hubstore/model_pool.py, docs/model-pool.md)
+ADMIN.update({f.__name__:f for f in (store.model_pool_settings,store.model_pool_settings_set,store.model_pool_host_set,store.model_pool_request,store.model_pool_done,store.model_pool_cancel,store.model_pool_tick,store.model_pool_view)})
+UNAUDITED+=('model_pool_view','model_pool_settings')
+# 1.192.0: delegation between independent hubs, a time-limited job on approved files with one result to a contract (hubstore/peer_jobs.py, docs/peer-jobs.md)
+ADMIN.update({f.__name__:f for f in (store.peer_job_create,store.peer_job_revoke,store.peer_job_review,store.peer_jobs_list,store.peer_job_accept,store.peer_job_submit,store.peer_jobs_inbound)})
+DEVICE.update({f.__name__:f for f in (store.peer_job_fetch,store.peer_job_result)})   # the job's own key only (checked inside)
+UNAUDITED+=('peer_jobs_list','peer_jobs_inbound')
+# 1.193.0: plugin development and compatibility: checks before install, a local test hub, update review (hubstore/extension_lab.py, docs/extension-lab.md)
+ADMIN.update({f.__name__:f for f in (store.ext_check,store.ext_lab_run,store.ext_runs_list,store.ext_update_review,store.ext_settings,store.ext_settings_set)})
+UNAUDITED+=('ext_check','ext_runs_list','ext_update_review','ext_settings')
+# 1.194.0: disconnected review and planning: opted-in desktops, offline packs, draft sync with conflicts and access checks (hubstore/offline.py, docs/offline.md)
+ADMIN.update({f.__name__:f for f in (store.offline_device_add,store.offline_device_set,store.offline_devices,store.offline_pack,store.offline_sync,store.offline_resolve,store.offline_plan_start)})
+UNAUDITED+=('offline_devices','offline_pack')
+# 1.206.0: what runs next, one time-ordered preview with zones, computers, estimates and conflicts (hubstore/upcoming.py, UX-18)
+ADMIN.update(upcoming_runs=store.upcoming_runs)
+# 1.207.0: Request changes on a waiting proposed change, a message to its author apart from deciding (hubstore/decision_inbox.py, UX-20)
+ADMIN.update(decision_request_changes=store.decision_request_changes)
+# 1.208.0: why a setting has its value: effective value, sources, who may change it, affected work, reset result (hubstore/setting_effective.py, UX-21)
+ADMIN.update(setting_effective=store.setting_effective)
+UNAUDITED+=('setting_effective',)
+UNAUDITED+=('upcoming_runs',)
+# 1.216.0: the provider list for Docker workers (hubstore/worker_providers.py, docs/worker-providers.md, static/js/worker-providers.js;
+# Settings, Infrastructure, Model providers for Docker workers). Owners only (no narrower admin role lists them). A provider names a key
+# file, never a key. A worker's computer reads which listed models it may be asked to run (DEVICE; names only, no address, no key).
+from hubstore import worker_providers as _worker_providers
+ADMIN.update({f.__name__:f for f in (_worker_providers.worker_providers_get,_worker_providers.worker_provider_save,_worker_providers.worker_provider_remove)})
+DEVICE.update(worker_provider_models=_worker_providers.worker_provider_models)
+UNAUDITED+=('worker_providers_get','worker_provider_models')
+# 1.224.0: What's new after an update: the hub's own release notes since a version, for the portal's card (hubstore/release_notes.py)
+ADMIN.update(release_notes=store.release_notes)
+UNAUDITED+=('release_notes',)

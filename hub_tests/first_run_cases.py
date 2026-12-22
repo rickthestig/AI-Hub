@@ -55,6 +55,41 @@ class FirstRunSetup(unittest.TestCase):
   cd=json.dumps(dict(type='webauthn.create',challenge=o['challenge'],origin=lc.ORIGIN)).encode()
   r=self.step('passkey_add',code=CODE,label='Laptop',credential_id=b64u(secrets.token_bytes(16)),client_data_json=b64u(cd),public_key=b64u(spki))
   self.assertEqual(r.status_code,200,r.text); self.assertTrue(r.json()['done']); self.assertTrue(lc.methods()['passkey']); self.assertTrue(portal.required())
+ def passkey(self,label='Laptop',**extra):
+  o=self.step('passkey_options',code=CODE,**extra).json(); key=ec.generate_private_key(ec.SECP256R1())
+  spki=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+  cd=json.dumps(dict(type='webauthn.create',challenge=o['challenge'],origin=lc.ORIGIN)).encode()
+  return self.step('passkey_add',code=CODE,label=label,credential_id=b64u(secrets.token_bytes(16)),client_data_json=b64u(cd),public_key=b64u(spki),**extra)
+ def test_the_account_is_set_up_whole_before_setup_closes(self):   # 1.115.0
+  first=self.passkey(); self.assertEqual(first.status_code,200,first.text); out=first.json()
+  more=out['more']; self.assertEqual(out['have'],dict(passkeys=1,password=False)); self.assertFalse(first_run.is_open())
+  self.assertEqual(self.step('check',code=CODE).status_code,403)   # closed to everyone else, as before
+  self.assertEqual(self.step('check',code=CODE,more='x'*43).status_code,403)   # a made-up token is nothing
+  self.assertEqual(self.step('check',code='WRONG-CODE-0000-0000',more=more).status_code,403)   # the code is still needed
+  self.assertEqual(self.step('backup_begin',code=CODE,more=more,size=10).status_code,403)   # only ways in, nothing else
+  self.assertEqual(self.step('look',code=CODE,more=more,look='classic').status_code,403)
+  ok=self.step('check',code=CODE,more=more); self.assertEqual(ok.status_code,200); self.assertTrue(ok.json()['more'])
+  self.assertIn(lc.passkey_allowed()[0],self.step('passkey_options',code=CODE,more=more).json()['exclude'])
+  second=self.passkey('Phone',more=more); self.assertEqual(second.status_code,200,second.text)
+  self.assertEqual(second.json()['more'],more); self.assertEqual(second.json()['have']['passkeys'],2)
+  t=self.step('password',code=CODE,more=more,password='correct horse battery'); self.assertEqual(t.status_code,200,t.text)
+  r=self.step('totp',code=CODE,more=more,totp=lc._totp_code(t.json()['secret'],int(time.time()//30))); self.assertEqual(r.status_code,200,r.text)
+  self.assertEqual(r.json()['have'],dict(passkeys=2,password=True)); self.assertEqual(lc.methods(),dict(password=True,passkey=True))
+  self.assertEqual(self.step('password',code=CODE,more=more,password='another long password').status_code,400)   # never replaced from setup
+  self.assertIsNone(lc._get('setup_more').get('token'))   # only its SHA-256 is kept
+  done=self.step('finish',code=CODE,more=more); self.assertEqual(done.status_code,200,done.text); self.assertTrue(done.json()['finished'])
+  self.assertNotIn('more',done.json()); self.assertIsNone(lc._get('setup_more'))
+  self.assertEqual(self.step('passkey_options',code=CODE,more=more).status_code,403)   # finished: Settings from now on
+ def test_the_time_to_add_more_runs_out(self):
+  more=self.finish_with_password()['more']
+  row=lc._get('setup_more'); row['until']=time.time()-1; lc._put('setup_more',row)
+  self.assertEqual(self.step('passkey_options',code=CODE,more=more).status_code,403)
+  self.assertEqual(self.step('finish',code=CODE).status_code,403)
+ def test_the_account_page_says_which_way_in_is_missing(self):
+  from hubstore import accounts
+  self.assertEqual(accounts._acc_sign_in()['missing'],[])   # none at all: a proxy login guards it, nothing to say
+  self.finish_with_password(); s=accounts._acc_sign_in()
+  self.assertEqual((s['passkeys'],s['password'],s['missing']),(0,True,['passkey']))
  def test_wrong_codes_lock_out_that_address_only(self):
   for _ in range(5): self.assertEqual(self.step('check',ip='6.6.6.6',code='WRONG').status_code,403)
   self.assertEqual(self.step('check',ip='6.6.6.6',code=CODE).status_code,429)   # even the right code, while locked

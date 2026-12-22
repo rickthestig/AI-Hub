@@ -5,7 +5,7 @@
    people.js calls groupsRender, groupsProjectRender and groupsOffboard. Every top-level name here starts with groups. Names are people's own
    text, shown only as text. */
 let groupsSeq=0;
-function groupsWhen(t){return t?new Date(t*1000).toLocaleDateString():''}
+function groupsWhen(t){return t?fmtDate(t):''}   // hub 1.217.0: static/js/display.js
 function groupsSelect(opts,value,label){
   const s=document.createElement('select');if(label)s.setAttribute('aria-label',label);
   for(const [val,text] of opts){const o=el('option',text);o.value=val;s.append(o)}
@@ -35,8 +35,8 @@ function groupsRow(g,people,projects,pane){
     if(g.members.length){
       const out=groupsSelect([['','Take out…'],...g.members.map(m=>[m.user,m.name])],'','Take a person out of '+g.name);
       out.onchange=run(async()=>{if(!out.value)return;const m=g.members.find(x=>x.user===out.value);
-        if(!confirm(`Take ${m.name} out of ${g.name}? They lose what the group gave them in its projects; their own memberships stay.`)){out.value='';return}
-        await api('group_member_set',{id:g.id,user:out.value,member:false});notice(m.name+' is out of '+g.name+'.');await groupsRender(pane);peopleRefreshWork()});
+        if(!await askYesNo({title:`Take ${m.name} out of ${g.name}?`,text:'They lose what the group gave them in its projects; their own memberships stay.',yes:'Take them out',danger:true})){out.value='';return}
+        await api('group_member_set',{id:g.id,user:m.user,member:false});notice(m.name+' is out of '+g.name+'.');await groupsRender(pane);peopleRefreshWork()});
       acts.append(out);
     }
   }
@@ -50,15 +50,15 @@ function groupsRow(g,people,projects,pane){
   }
   for(const p of g.projects){
     const b=el('button','Off '+p.name,'sm danger-ghost');b.type='button';b.title='Take '+g.name+' off '+p.name;
-    b.onclick=busyHandler(b,async()=>{if(!confirm(`Take ${g.name} off ${p.name}? Its members lose what the group gave them there.`))return;
+    b.onclick=busyHandler(b,async()=>{if(!await askYesNo({title:`Take ${g.name} off ${p.name}?`,text:'Its members lose what the group gave them there.',yes:'Take it off',danger:true}))return;
       await api('group_project_set',{id:g.id,project_id:p.project,role:''});notice('Taken off.');await groupsRender(pane);peopleRefreshWork()});
     acts.append(b);
   }
   if(!g.provisioned){
     const ren=el('button','Rename','sm');ren.type='button';
-    ren.onclick=busyHandler(ren,async()=>{const n=prompt('New name for '+g.name,g.name);if(!n||n.trim()===g.name)return;await api('group_set',{id:g.id,name:n.trim()});notice('Renamed.');await groupsRender(pane)});
+    ren.onclick=busyHandler(ren,async()=>{const n=await askText({title:'Rename the group',label:'New name for '+g.name,value:g.name,required:true,yes:'Rename'});if(!n||n.trim()===g.name)return;await api('group_set',{id:g.id,name:n.trim()});notice('Renamed.');await groupsRender(pane)});
     const rm=el('button','Remove group','sm danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove the group ${g.name}? Its members lose what it gave them (their own memberships stay). A sign-in rule naming it stops adding people.`))return;
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove the group ${g.name}?`,text:'Its members lose what it gave them (their own memberships stay). A sign-in rule naming it stops adding people.',yes:'Remove group',danger:true}))return;
       const r=await api('group_remove',{id:g.id});notice(`${g.name} removed${r.lost?': '+r.lost+(r.lost===1?' person':' people')+' lost access':''}.`);await groupsRender(pane);peopleRefreshWork()});
     acts.append(ren,rm);
   }
@@ -107,7 +107,7 @@ function groupsProjectRender(r,project){
     const role=groupsSelect(peopleRolesShort,g.role,'Role of '+g.name+' in this project');
     role.onchange=run(async()=>{await api('group_project_set',{id:g.id,project_id:project,role:role.value});notice(`${g.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
     const rm=el('button','Remove','sm danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Take ${g.name} off this project? Its members lose what the group gave them here.`))return;await api('group_project_set',{id:g.id,project_id:project,role:''});notice('Taken off.');await peopleMembersRender();peopleRefreshWork()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Take ${g.name} off this project?`,text:'Its members lose what the group gave them here.',yes:'Take it off',danger:true}))return;await api('group_project_set',{id:g.id,project_id:project,role:''});notice('Taken off.');await peopleMembersRender();peopleRefreshWork()});
     const acts=el('span',undefined,'row-actions');acts.append(role,rm);
     row.append(icon('user','row-ico'),info,acts);kids.push(row);
   }
@@ -134,12 +134,12 @@ function groupsPlanText(name,pv){
   if(p.handoffs||p.quick_tasks)lines.push(`Withdraw ${p.handoffs+p.quick_tasks} waiting handoff${p.handoffs+p.quick_tasks===1?'':'s'} and quick task${p.handoffs+p.quick_tasks===1?'':'s'}`);
   if(p.admin_role)lines.push('Take away their hub admin role');
   if(!lines.length)lines.push('Disable them (they hold no keys or sessions now)');
-  return `Offboard ${name}?\n\n- Disable them\n- `+lines.join('\n- ')+'\n\nKept: their projects, saves, memories and memberships.'+(pv.warnings.length?'\n\n'+pv.warnings.join('\n'):'');
+  return '- Disable them\n- '+lines.join('\n- ')+'\n\nKept: their projects, saves, memories and memberships.'+(pv.warnings.length?'\n\n'+pv.warnings.join('\n'):'');
 }
 async function groupsOffboard(u,pane){
   const pv=await api('person_offboard',{id:u.id});
   if(pv.blocked){notice(pv.warnings.join(' ')||`${u.name} cannot be offboarded now.`,true);return}
-  if(!confirm(groupsPlanText(u.name,pv)))return;
+  if(!await askYesNo({title:`Offboard ${u.name}?`,text:groupsPlanText(u.name,pv),yes:'Offboard',danger:true}))return;   // hub 1.226.0: the heading asks, the plan is the text
   const r=await api('person_offboard',{id:u.id,confirm:true});
   if(typeof peopleForget==='function')peopleForget();
   notice(`${u.name} is offboarded: ${r.revoked} key${r.revoked===1?'':'s'} revoked${r.cancelled?', '+r.cancelled+' waiting task'+(r.cancelled===1?'':'s')+' withdrawn':''}. Their work is kept.`);

@@ -42,7 +42,7 @@ const safeLink=h=>typeof h==='string'&&/^(\.\.\/(#[\w\/-]*)?|[\w-]+\.html(#[\w-]
 async function call(c){
  let r=await api(c.op,c.args||{});
  if(c.op==='hub_mode_set'&&r&&r.changed===false&&r.confirm){   // going back to one person turns other people's keys off: ask first
-  if(!confirm(r.confirm.replace(/: switch again with confirm=true$/,'.')+' Switch anyway?'))throw Error('Nothing changed.');
+  if(!await askYesNo({title:'Make this a one-person hub?',text:r.confirm.replace(/: switch again with confirm=true$/,'.')+' Switch anyway?',yes:'Switch anyway',danger:true}))throw Error('Nothing changed.');
   r=await api(c.op,Object.assign({},c.args,{confirm:true}));
  }
  return r;
@@ -50,7 +50,7 @@ async function call(c){
 async function mark(step,m){await api('setup_guide_mark',{step,mark:m})}
 async function choose(step,ch){
  if(ch.current){await mark(step.id,'kept');note('Kept: '+step.title+'.');return load()}
- if(ch.confirm&&!confirm(ch.confirm))return;
+ if(ch.confirm&&!await askYesNo({title:step.title,text:ch.confirm,yes:'Change it'}))return;
  for(const c of ch.apply)await call(c);
  await mark(step.id,'changed');note('Changed: '+step.title+' is now "'+ch.label+'".');
  await load();

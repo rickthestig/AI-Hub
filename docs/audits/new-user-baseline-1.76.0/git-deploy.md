@@ -127,7 +127,7 @@ Two distributions matter and are named per finding:
   - `deploy/HOME_DEVICE.md:1-3` "# eg-server home device ... Project `ai-workspace-hub-6e1994` is linked to `Home agent · eg-server`"; `:48` `/home/eg/.config/ai-hub-home/config.json`; `:55,:66` SWAG steps; `:58,:65,:71` `https://phpwizard.cc/ai/...`.
   - `deploy/aihub-compose.service:8-12`: `/home/eg/server/ai-hub`, `mountpoint -q /mnt/files`, `docker network inspect server_default`, `/home/eg/server/.ai-hub-deploy.lock`.
   - `compose.yaml` (root): `user: "1000:1000"`, `PUBLIC_ORIGIN: https://phpwizard.cc`, `/mnt/files/.ai-hub:/data`, external network `server_default`.
-  - `docs/pending/eg-server-rev317-deploy.md`, `eg-server-rev320-static-cache.md`.
+  - `docs/history.md`, `eg-server-rev320-static-cache.md`.
 - **What a new user gets**: anyone who receives the raw source (a pull of the hub's own project, or the repository if it is published as is) gets a README whose Deployment section describes one machine, and a deploy script that cannot run anywhere else. The sentence "pushing to this project deploys automatically" is true only for the author's project `ai-workspace-hub-6e1994` with its home agent; a stranger's hub has no home device and nothing deploys.
 - **Evidence**: grep output in the run log; `deploy/test_home_deploy.py` passes on the copy (21 tests with the mirror tests) because it mocks every command.
 - **Control today**: code constants.

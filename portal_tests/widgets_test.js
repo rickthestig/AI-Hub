@@ -39,7 +39,7 @@ function setTimeout(fn){fn()}
 function clearTimeout(){}
 function addEventListener(t,f){listeners[t]=f}
 function MutationObserver(fn){this.observe=()=>{}}
-function confirm(){return true}
+async function askYesNo(){return true}
 async function api(op,args){calls.push(op+' '+JSON.stringify(args||{}));if(op in answers){const a=answers[op];if(a instanceof Error)throw a;return typeof a==='function'?a(args):a}throw Error('Unknown operation')}
 function notice(t,bad){notices.push((bad?'! ':'')+t)}
 function texts(n){return n.all().filter(x=>x._text).map(x=>x._text)}

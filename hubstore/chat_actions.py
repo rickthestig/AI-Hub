@@ -173,7 +173,7 @@ def chat_settings_set(slack_on: bool | None=None,slack_secret: str | None=None,t
   if digest_hour is not None: d['hour']=_int(digest_hour,'digest_hour',0,23); changed=True
   if digest_minute is not None: d['minute']=_int(digest_minute,'digest_minute',0,59); changed=True
   if digest_tz is not None:
-   if not isinstance(digest_tz,str) or not TZ_RE.fullmatch(digest_tz): raise ValueError('digest_tz: a time zone name such as America/Chicago, or UTC')
+   if not isinstance(digest_tz,str) or not TZ_RE.fullmatch(digest_tz): raise ValueError('digest_tz: a time zone name such as Europe/Berlin or America/New_York, or UTC')
    d['tz']=digest_tz; changed=True
   if digest_utc_offset is not None: d['utc_offset']=_int(digest_utc_offset,'digest_utc_offset',-840,840); changed=True
   if changed: d['last']=time.time()   # a new time starts tomorrow (or later today), never at once

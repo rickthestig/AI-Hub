@@ -200,7 +200,7 @@ def save(hub, project_id, patch, base=None, summary='', event_id='', device='', 
     RuntimeError when it is refused (nothing is saved then)."""
     patch = Path(patch)
     try:
-        text = patch.read_text(encoding='utf-8')
+        text = patch.read_bytes().decode('utf-8')   # bytes, so CRLF and lone CR line endings reach the hub as they are
     except UnicodeDecodeError:
         raise PatchError(f'{patch.name} is not UTF-8 text') from None
     except OSError as e:

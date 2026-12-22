@@ -14,6 +14,8 @@ Module map, in import order (each imports only modules above it, so there are no
   search     full-text index of current files, search operations
   blobs      content-addressed file storage and garbage collection
   parts      files stored in numbered parts
+  hosted_limits  a hosted team's plan limits (hub 1.135.0, docs/hosted-hub.md): off unless AI_HOSTED_LIMITS is set; imports only save_hooks,
+             which imports nothing, and registers its save check when projects imports it
   projects   list, create and read projects and files
   redact     strip secrets from task output and logs before they are stored
   deploys    full task logs and deploy status (did a saved revision go live on its home device)
@@ -30,7 +32,11 @@ Module map, in import order (each imports only modules above it, so there are no
   file_versions  per-file versions: which revisions changed each file, its backfill, file_history, file_versions, changes_since
   review_rules  skill and memory review (hub 1.52.0): the rules that make a skill version or a hub-wide memory change wait for a yes, and
              the queue it waits in (content_reviews); before memory and skills, which check it
+  undo       undo for deletes (hub 1.214.0): what the portal's delete of a memory, routine, widget or lesson keeps for an hour (undo_bin)
+             and how undo_restore puts it back as it was; before memory, routines, widgets and lessons, which register with it
   memory     project and hub-wide memories
+  memory_keep  memory housekeeping for the portal (hub 1.215.0): rename, move between hub-wide and a project, one action on several
+             memories (delete with one undo, mark still true, move), and import with a preview that replaces nothing unseen
   users      other people on a multi-user hub: people and roles, which person each key belongs to, project members, the hub mode switch,
              the member check access.authorize adds, and the require-a-lock save check (docs/design-teamwork.md, subtask 4)
   access     protected projects, restricted keys, authorize() (with the member check from users)
@@ -48,11 +54,15 @@ Module map, in import order (each imports only modules above it, so there are no
   modes      per-computer handoff and launch modes
   key_life   how long a key may live (hub 1.51.0): replacement times, a key's last use and the hygiene view the keys lists show; tokens asks it
   tokens     client keys
+  agent_keys each agent's own key under its computer's key (hub 1.115.0): issued by the computer, revoked and allowed again in the portal;
+             tokens.token_auth signs one in as its computer's key and names the agent
   activity   usage reports, admin audit log, retention
   audit_trail  the audit trail: every change and refused call with the person, key, agent and address, chained so tampering shows;
              filters, export, retention and forwarding to syslog or a webhook (hubweb/audit_web.py decides what is recorded)
   computers  computers, enrollment, home devices
   agent_status  what each agent is doing now (working, asking, stopped), what it last did (results) and the owner's reply to it
+  conversation_carry  a handoff that takes the sending computer's agent conversation along, sealed for the receiving computer (off
+             by default; docs/conversation-carry.md)
   handoffs   continue a project on another computer
   prompt_handoffs  hand a task (a prompt alone) to a computer or a connector and get its reply back
   task_routing  route tasks sent to "auto": who listens, their tags, agents, usage left and load, and the owner's rules
@@ -75,6 +85,8 @@ Module map, in import order (each imports only modules above it, so there are no
   memory_tidy  the memory tidy-up queue: stale, never found, and possible duplicates or contradictions, for the Memories view (keep, edit, delete)
   memory_check  the weekly memory check (hub 1.80.0): the tidy-up queue once a week at the owner's day and time, a short summary to the
              'memories' alerts and webhooks, and on a multi-user hub each person's own check of the memories they may change; it only proposes
+  weekly_digest  the weekly digest of agent work (hub 1.114.0): once a week, what every agent did across the projects (saves, board, hand-offs,
+             approvals), what looks stuck and what needs the owner; a short summary to the 'weekly' alerts and webhooks, the whole on Status
   approvals  one approvals inbox (hub 1.43.0): deploys and removals waiting for the owner's yes, and computers asking to sign in, in one list;
              the rules that make them wait in one place (the deploy and removal settings above, and per-person rules on a multi-user hub)
   sso        team sign-in (hub 1.44.0): OIDC providers, who signed in through which, groups to roles, people's browser sessions (hubweb/sso_web.py)
@@ -126,6 +138,113 @@ Module map, in import order (each imports only modules above it, so there are no
                  them, set the layout people start with and lock some (docs/widgets.md)
   accounts       accounts (hub 1.107.0): every hub is user-based; the hub's own account and each person hold many keys (computers and apps),
                  rename them, and their look and view choices sync between their devices; owners set people's sync and key limit (docs/accounts.md)
+  share_links    read-only share links (hub 1.116.0): a view-only page of one project for someone with no hub access; off by default,
+                 each link ends or can be turned off, private files and files the secret checks flag are never shown (docs/share-links.md)
+  compliance     compliance evidence (hub 1.118.0): a report of what the hub's own settings and records show for SOC 2 and NIST SP
+                 800-53 (FedRAMP High), kept with a digest; evidence, not an audit opinion (docs/compliance-evidence.md)
+  lessons        the lessons loop (hub 1.119.0): what board reviews keep asking agents to fix is offered back as a memory or a change
+                 to a skill; a person keeps, edits or drops each one (nothing by itself unless the auto setting says so) (docs/lessons.md)
+  board_shots    screenshots in the board's UI review (hub 1.121.0): workers' before and after pictures of the pages they changed, kept
+                 with the task, sent to the reviewer and shown in the task pop-up (docs/agent-board.md)
+  board_live     watch and steer (hub 1.122.0): a worker's client sends what its agent prints, cleaned of secrets; the task pop-up shows it
+                 live, and the owner nudges, pauses, resumes or takes over the work (docs/agent-board.md)
+  board_fast     Move to review and skip review (hub 1.134.0): send under-way work to review now with what it has so far, and let a
+                 task, item or project skip the leader's review when its checks pass (a project that requires review keeps it) (docs/agent-board.md)
+  board_pickup   who has the work (hub 1.141.0): each open card's pickup phase (blocked, dispatched, claimed, running, finalizing, batch
+                 review, reviewing), heartbeat and progress, alerts on untaken or quiet work, a board task's answer waking the board at once,
+                 and how long each step took (docs/agent-board.md)
+  start_page     the self-updating start page (hub 1.123.0): the hub keeps a "Where the work stands" part of each project's state page,
+                 worked out fresh for readers and written into the file after new work; people's text and hand edits are kept (docs/start-pages.md)
+  impact         the impact map (hub 1.124.0): when a package, a shared file, an outside library or a declared API changes in one project,
+                 the other projects that use it are flagged to check, shown only to who may read both (docs/impact-map.md)
+  demo           the try-it demo hub (hub 1.125.0, AI_DEMO=1; not in store.py, server.py imports it before the database opens): its own
+                 folder only, sample projects, a visitor's list of calls, no connections out, a reset every night (docs/demo-hub.md)
+  detections     detection rules (hub 1.126.0): rules read the audit trail and open a case when an agent does something risky (many
+                 deletes, a key from another computer or a new network, refused bursts); cases are acknowledged, closed with a note, muted,
+                 alerted and kept as evidence (docs/detections.md)
+  flight_recorder  the agent flight recorder (hub 1.127.0): an encrypted, hash-chained record of what each agent did (calls, saves,
+                 board work, Agents now, results), read in the background; legal holds stop pruning; evidence exports
+                 (docs/flight-recorder.md)
+  provenance     signed provenance (hub 1.128.0): a signed, chained record of who made each save (key, agent, computer, person,
+                 reported model) and what it changed; computers' request signatures checked (docs/provenance.md)
+  policy_code    policy as code (hub 1.129.0): the hub's rules exported and loaded as one versioned JSON file, with a dry run over recent
+                 activity, admin-only and audited (docs/policy-as-code.md)
+  opencode_setup the OpenCode config board workers use (hub 1.131.0): typed, from a file or built by an AI setup on the free DeepSeek
+                 model, in versions; key files in versions, sealed, fetched only by the computer holding the board work
+                 (docs/opencode-config.md)
+  meaning        search by meaning (hub 1.132.0): a small local model (model2vec format, read in plain Python) finds memories, skills and
+                 project files about a query in other words; off until the owner takes a model; word search stays (docs/meaning-search.md)
+  file_edit      the portal's code editor (hub 1.133.0): whether the caller may change a project's files from the portal and whether a
+                 save would land or wait for review; the editor saves through patch_files, locks and propose_change (docs/file-editor.md)
+  worker_deploy  Docker workers keep themselves up to date (hub 1.136.0): the hub hands out deploy/opencode and queues the client update
+                 for an idle worker computer with an older client; the client syncs its stack folder and rebuilds the worker image only
+                 when its files changed (docs/worker-updates.md)
+  plan_signins   Codex and Claude Code in the OpenCode worker container (hub 1.137.0), signed in with the account's ChatGPT or Claude plan
+                 from its key files; one board task at a time holds a Codex sign-in, and a renewed one comes back as the next version
+                 (docs/plan-signins.md)
+  marketplace    the skill and plugin marketplace (hub 1.138.0): a hub lists skills and plugins in a feed signed with its provenance
+                 key; other hubs add it with a feed key, pin its key, install, update and review; off by default (docs/marketplace.md)
+  setup_discovery  setup discovery and the routing preview (hub 1.142.0): read-only, what the hub can use for AI work (computers,
+                 agents, models, leaders, hardware) and where each kind of work would go now, with sample setups; sends nothing
+                 (docs/setup-discovery.md)
+  setup_found    what computers found when they looked for AI on themselves (hub 1.144.0, client aihub-1.72.0): GPUs, Docker GPU access and
+                 model services on their own loopback address; off until an owner turns it on; finding a service turns nothing on
+  setup_models   models in a computer's own Ollama (hub 1.147.0, client aihub-1.75.0): Details, Download and Remove, each after the
+                 owner's press (Download and Remove confirmed), and limits per computer (pause, quiet hours, idle unload, largest download)
+  route_rules    roles and routing without code (hub 1.149.0): hub and project rules the board keeps when it hands out work (where data
+                 may go, allowed computers, preferred routes per role, daily caps on requests, tokens, minutes and spend) and a dry run
+  recipes        automation recipes (hub 1.150.0): routines with a job the hub knows (project status, summaries, README and release
+                 notes proposals, failed-check summaries, board duplicates and triage), run on a schedule, after a save or when checks
+                 fail; proposals land only on a person's yes (docs/recipes.md)
+  profiles       portable profiles (hub 1.151.0): board, routing and local AI settings as one file without secrets or device ids,
+                 computers by hostname and remapped on import, starter profiles, preview, all-or-nothing load and rollback (docs/profiles.md)
+  deploy_targets Docker stacks computers report as deploy targets (hub 1.153.0, client aihub-1.78.0): only from a computer whose own
+                 agent.json allows Docker deploys; an owner picks a new stack or one to join for a project, in Settings or the board's Add
+                 box; the computer checks the project's compose file before each deploy (docs/deploy-targets.md)
+  board_verify   verified outcomes (hub 1.154.0): a finished answer's claims (files, tests, a revision, a deploy) checked against what its
+                 run saved, staged, checked and deployed; a mismatch goes to review; stale after later edits (docs/verified-outcomes.md)
+  release_parts  saves in parts (hub 1.154.0): a deploy waits for the final "part N of M" and the files it expects (docs/verified-outcomes.md)
+  maint_tests    scheduled tests on a pinned revision (hub 1.167.0, client aihub-1.84.0): a project's computer check run on a schedule on
+                 one of up to three Docker hosts, each occurrence recorded once before it is sent, missed and infrastructure failures kept
+                 apart from test failures, never touching the checks before going live (docs/scheduled-tests.md)
+  maint_fix      repair proposals verified before approval (hub 1.168.0, client aihub-1.85.0): a scheduled test's failure reproduced, a
+                 patch (a proposed change from the board or any key) laid over the revision on the testing computer only, the failing check
+                 and the suite run on it, and a yes in Approvals that lands it only while verified on the latest revision (docs/repair-proposals.md)
+  graph          the project knowledge graph (hub 1.170.0): packages, tests, services, checks, releases and linked items of one revision,
+                 every edge with its file and revision or hub record; a trace from changed files, a comparison of two revisions; projects the
+                 caller may not read are left out entirely (docs/project-graph.md)
+  run_live       the live demonstration on the always-on host (hub 1.172.0, client aihub-1.87.0): a disposable project with a regression,
+                 an approved scheduled test that catches it, a verified repair, a dropped reply and restarts survived, one decision left for
+                 the owner in Approvals; Clean up deletes what it made (docs/run-live.md)
+  cost_ledger    the cost ledger (hub 1.173.0): each board attempt's estimate, hold and reported cost reconciled once; duplicate, late and
+                 corrected reports, unknown cost kept visible across restarts and months (docs/cost-ledger.md)
+  decision_inbox the decision inbox (hub 1.174.0): one review page per incident from Approvals, with evidence, risk, cost, owner and next
+                 safe action; defer keeps its place and a newer revision voids an earlier look (docs/decision-inbox.md)
+  automation_control  automation control per project (hub 1.175.0): hand-outs, merges and deploys by themselves or not, a time window,
+                 spend caps and stop conditions; dry run, pause and resume with checks (docs/automation-control.md)
+  regress_bisect find the revision that broke a scheduled test (hub 1.176.0): an estimate first, halving on saved revisions, both ends and
+                 the answer run twice, a range with why for flaky, untestable or pruned revisions (docs/bisect.md)
+  contracts      contract rehearsal before approval (hub 1.177.0): a provider's contracts/provides.json against its consumers' contracts/uses
+                 files, the failing consumer and test named, unverified ones marked, rehearsals in disposable containers (docs/contracts.md)
+  fair_queue     a fair queue for board work (hub 1.178.0): projects in turns, interactive before maintenance, reserved slots, aging,
+                 and why one task waits with what another computer would change (docs/fair-queue.md)
+  decision_memory  project decisions for agents (hub 1.179.0): instructions with evidence, revision, owner and expiry, replaced ones kept
+  incidents        the service recovery workspace (hub 1.188.0): failures and alerts grouped into incidents, evidence and suspicions apart, remediation on approval
+  drift            desired and actual environments (hub 1.189.0): project baselines and computer versions compared, exceptions, owner-approved reconciliation
+  continuity       recovery objectives by project (hub 1.190.0): RTO and RPO per project, isolated rehearsal of losing the host, who would miss
+  model_pool       shared local inference (hub 1.191.0): consenting GPU hosts, placement that reuses loaded models, moves when a host goes, no cloud fallback
+  peer_jobs        delegation between hubs (hub 1.192.0): a time-limited job on approved files, one result to a contract, review and publication at the source
+  extension_lab    plugin development and compatibility (hub 1.193.0): checks before install, a local test hub with evidence, update review
+  offline          disconnected review and planning (hub 1.194.0): opted-in desktops keep summaries, queue drafts, sync once with conflicts and access checks
+  release_set      coordinated releases (hub 1.187.0): one versioned plan across projects, providers first, rehearsed in order, irreversible steps decided
+  fixtures         data environments for tests (hub 1.186.0, client aihub-1.88.0): fixture instances with their own dataset and volumes, reset, expiry
+  takeover         human and agent handoff (hub 1.185.0): a board task taken over with one writer's lease, corrected and handed back
+  repro            reproducible workspaces (hub 1.184.0): a failed attempt's revision, image digest, lockfiles, test and fixtures reopened elsewhere
+  merge_queue      the merge queue (hub 1.183.0): queued changes tested alone and together in order on temporary revisions, incompatible pairs held
+  support_bundle   support bundles (hub 1.182.0): a redacted incident bundle (versions, flight recorder, deploy gate, Work Log), previewed, never sent
+  route_shadow     routing shadow runs (hub 1.181.0): a proposed routing policy replayed on recorded hand-outs, changes, violations, costs, quality
+  setup_package    setup packages (hub 1.180.0): one project's files, template, decisions and policy carried to another hub, preview, import, undo
+                 in history, a small packet per task with sources and token savings, access checked on every read (docs/project-decisions.md)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

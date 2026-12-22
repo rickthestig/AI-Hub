@@ -39,7 +39,7 @@ function peerShares(g,project,edit){
     }
     if(edit){
       const x=el('button','Stop sharing','danger-ghost sm');x.type='button';
-      x.onclick=busyHandler(x,async()=>{if(!confirm(`Stop sharing with ${s.name}? Its key is revoked, so nothing crosses any more. The copy on that hub stays there.`))return;await api('peer_share_remove',{id:s.id});await renderPeerHubs();notice('Stopped sharing.')});
+      x.onclick=busyHandler(x,async()=>{if(!await askYesNo({title:`Stop sharing with ${s.name}?`,text:'Its key is revoked, so nothing crosses any more. The copy on that hub stays there.',yes:'Stop sharing',danger:true}))return;await api('peer_share_remove',{id:s.id});await renderPeerHubs();notice('Stopped sharing.')});
       acts.append(x);
     }
     row.append(info,acts);rows.append(row);
@@ -100,8 +100,8 @@ function peerLinked(g,project,edit){
     const ul=el('ul');for(const x of g.conflicts)ul.append(el('li',`${x.path}: ${x.why}`+(x.keep?` (keeping ${x.keep==='mine'?'this hub\'s':'the other hub\'s'})`:'')));c.append(ul);
     if(edit){
       const mine=el('button','Keep this hub\'s','sm'),theirs=el('button','Keep the other hub\'s','sm');mine.type=theirs.type='button';mine.id='peer-keep-mine';theirs.id='peer-keep-theirs';
-      mine.onclick=busyHandler(mine,async()=>{if(!confirm(`Send this hub's version of these files to ${g.name}, replacing what it has? Its version stays in its history.`))return;await api('peer_link_resolve',{project_id:project,keep:'mine'});await renderPeerHubs();notice('Settled: this hub\'s version goes to the other hub.')});
-      theirs.onclick=busyHandler(theirs,async()=>{if(!confirm(`Bring ${g.name}'s version of these files in as a new revision? This hub's version stays in its history.`))return;await api('peer_link_resolve',{project_id:project,keep:'theirs'});await renderPeerHubs();notice('Settled: the other hub\'s version comes in.')});
+      mine.onclick=busyHandler(mine,async()=>{if(!await askYesNo({title:`Send this hub's version to ${g.name}?`,text:`This hub's version of these files goes to ${g.name}, replacing what it has. Its version stays in its history.`,yes:'Send this version'}))return;await api('peer_link_resolve',{project_id:project,keep:'mine'});await renderPeerHubs();notice('Settled: this hub\'s version goes to the other hub.')});
+      theirs.onclick=busyHandler(theirs,async()=>{if(!await askYesNo({title:`Bring in ${g.name}'s version?`,text:`${g.name}'s version of these files comes in as a new revision. This hub's version stays in its history.`,yes:'Bring it in'}))return;await api('peer_link_resolve',{project_id:project,keep:'theirs'});await renderPeerHubs();notice('Settled: the other hub\'s version comes in.')});
       const a=el('div',undefined,'actions start');a.append(mine,theirs);c.append(a);
     }
     out.push(c);
@@ -113,7 +113,7 @@ function peerLinked(g,project,edit){
   const pause=el('button',g.state==='paused'?'Start again':'Pause','sm');pause.type='button';pause.id='peer-pause';
   pause.onclick=busyHandler(pause,async()=>{await api('peer_link_pause',{project_id:project,paused:g.state!=='paused'});await renderPeerHubs();notice(g.state==='paused'?'Started again.':'Paused. Nothing crosses until you start it again.')});
   const drop=el('button','Unlink','danger-ghost sm');drop.type='button';drop.id='peer-unlink';
-  drop.onclick=busyHandler(drop,async()=>{if(!confirm(`Unlink this project from ${g.name}? Both hubs keep their copy as it is, and nothing crosses any more.`))return;await api('peer_link_remove',{project_id:project});await renderPeerHubs();notice('Unlinked.')});
+  drop.onclick=busyHandler(drop,async()=>{if(!await askYesNo({title:`Unlink this project from ${g.name}?`,text:'Both hubs keep their copy as it is, and nothing crosses any more.',yes:'Unlink project',danger:true}))return;await api('peer_link_remove',{project_id:project});await renderPeerHubs();notice('Unlinked.')});
   acts.append(sync,pause,drop);out.push(acts);
   const d=el('details');d.id='peer-link-settings';d.append(el('summary','Settings and a new code'),...peerLinkForm(g,project,g));out.push(d);
   return out;

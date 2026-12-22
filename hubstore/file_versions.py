@@ -107,6 +107,10 @@ def file_history(project_id: str,path: str,limit: int=50):
     meta=dict(summary=r[0],model=r[1],device=r[2]) if r else {}; pruned=True
    versions.append(dict(revision=rev,op=op,hash=h,size=size,created=created,summary=str(meta.get('summary',''))[:300],by=_who(c,meta,key),
     session=session or str(meta.get('session','')),model=str(meta.get('model','')),device=str(meta.get('device','')),**({'pruned':True} if pruned else {})))
+  from hubstore.provenance import pv_brief_for   # 1.128.0: whether each version's save is signed (hubstore/provenance.py)
+  signed=pv_brief_for(c,project_id,[v['revision'] for v in versions])
+  for v in versions:
+   if v['revision'] in signed: v['provenance']=signed[v['revision']]
   return dict(project=project_id,path=path,revision=p['revision'],complete=_complete(c,project_id,p['revision']),versions=versions)
 
 def file_versions(project_id: str,paths: list[str] | None=None,revision: int | None=None):

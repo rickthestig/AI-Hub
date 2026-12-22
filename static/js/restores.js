@@ -8,7 +8,7 @@ let restoresSources=null,restoresCopy=null,restoresPick=null;
 function restoresOwner(){   // static/js/admins.js (hub 1.45.0): the hub account and co-owners are owners
   return typeof adminsWho==='undefined'||!adminsWho||adminsWho.hub_account||!adminsWho.role||adminsWho.role==='owner';
 }
-function restoresWhen(t){return t?new Date(t*1000).toLocaleString():'an unknown time'}
+function restoresWhen(t){return t?fmtDateTime(t):'an unknown time'}   // hub 1.217.0: static/js/display.js
 function restoresSize(n){return n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?Math.round(n/1024)+' KiB':n+' bytes'}
 function restoresPlural(n,one,many){return n.toLocaleString()+' '+(n===1?one:many)}
 function restoresBuild(){
@@ -165,7 +165,7 @@ async function restoresGo(){
   const ask=p.kind==='person'?`Restore ${v.name}'s account and access from ${from}?`+(v.live?'':' They come back switched off.'):
     v.live?`Restore ${v.name} from ${from}? It is saved as a new revision on top of its history, so you can undo it from its History tab.`:
     `Bring back the deleted project ${v.name} from ${from}?`;
-  if(!confirm(ask))return;
+  if(!await askYesNo({title:p.kind==='person'?'Restore this account?':v.live?'Restore this project?':'Bring back this project?',text:ask,yes:p.kind==='person'?'Restore account':v.live?'Restore project':'Bring it back',danger:!!v.live}))return;
   const r=await api(p.kind==='person'?'person_restore':'project_restore',{...p.args,confirm:true});
   if(r.state==='unchanged')notice('Nothing changed: it already matches the copy.');
   else if(p.kind==='person')notice(`Restored ${r.name}'s access`+(r.live?'.':'. They are switched off until you switch them on in Settings, People.'));

@@ -51,9 +51,21 @@ class ProjectStateTests(unittest.TestCase):
   self.assertLess(archive.index(ps.HISTORY_MARK),archive.index('# Feature C')); self.assertLess(archive.index('# Feature C'),archive.index('# Feature B'))   # new entries go right after the mark
   self.assertEqual(len(text(p,'AI_CONTEXT.md').split(ps.RECENT_OPEN)[1].split(ps.RECENT_CLOSE)[0].strip().splitlines()),2)
   self.assertEqual(store.project_state(p)['notes'],[{'path':'docs/pending/notes.bin','title':'notes.bin','bytes':len('ignored: not .md')}] if False else [])   # a .bin is not a note
+ def test_merge_keeps_notes_with_open_actions(self):
+  p=self.project()   # 1.161.0 (December 20 review, item 4): an open action is never archived blind
+  save(p,{'docs/pending/done.md':'# Done thing\n\n- shipped\n','docs/pending/open.md':'# Open thing\n\n- [ ] try it on a real computer\n',
+          'docs/pending/next.md':'# Next thing\n\nNext: copy the gate script on eg-server\n','docs/pending/settled.md':'# Settled\n\nBlockers: none\n'},'notes')
+  r=store.project_notes_merge(p)
+  self.assertEqual(sorted(r['merged']),['docs/pending/done.md','docs/pending/settled.md']); self.assertEqual(r['kept'],['docs/pending/next.md','docs/pending/open.md'])
+  m=store.get_project(p,history=False)['manifest']; self.assertIn('docs/pending/open.md',m); self.assertIn('docs/pending/next.md',m)
+  self.assertEqual(store.project_notes_merge(p),{'merged':[],'revision':None,'kept':['docs/pending/next.md','docs/pending/open.md']})
+  tidy=store.project_context_tidy(p); self.assertEqual(sorted(a['path'] for a in tidy['open_actions']),r['kept'])   # the preview and the merge agree
+  self.assertEqual(sorted(store.project_notes_merge(p,include_open=True)['merged']),r['kept'])
+  self.assertIn('try it on a real computer',text(p,'docs/history.md'))
+  with self.assertRaises(ValueError): store.project_notes_merge(p,include_open='yes')
  def test_brief_me_reads_living_state(self):
   from hubstore import briefing
-  self.assertEqual([x['name'] for x in briefing.SOURCES][:3],['state','living','memories'])
+  self.assertEqual([x['name'] for x in briefing.SOURCES][:5],['state','start','impact','living','memories'])   # start: the start page (1.123.0); impact: the impact map (1.124.0)
   p=self.project(); save(p,{'docs/pending/a.md':'# Billing export\n\n- the export now writes CSV\n'},'note A')
   store.project_notes_merge(p); save(p,{'docs/pending/b.md':'# Login fix\n\n- sessions last a week\n'},'note B')
   b=store.brief_me(p,'csv export billing',sources=['living'])

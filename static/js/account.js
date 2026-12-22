@@ -1,4 +1,4 @@
-/* Your account (hub 1.107.0; hubstore/accounts.py, docs/accounts.md): the "Your account" panel on Settings, General. Shows whose account this
+/* Your account (hub 1.107.0; hubstore/accounts.py, docs/accounts.md): the "Your account" panel on Settings, Your account (on General before 1.115.0). Shows whose account this
    portal is (the hub's own account, or the admin's own on a hub for more than one person), every key on it, computers and connected apps
    apart, each with a Rename, and whether the look and view choices follow you to your other devices (static/js/prefs-sync.js does the
    syncing). The owner of a hub for more than one person also sets the rules for people here: whether their choices may sync and how many keys
@@ -6,8 +6,8 @@
 let accountSeq=0;
 function accountMay(op){return typeof portalMay!=='function'||portalMay(op)}
 function accountBuild(){
-  if($('settings-account')||!$('settings-pane-general'))return null;
-  const p=settingsPanel('general','settings-account','Your account','One account for all your computers and apps: each keeps its own key, and your theme, colours and views can follow you from one device to the next.');
+  if($('settings-account')||!$('settings-pane-account'))return null;
+  const p=settingsPanel('account','settings-account','Your account','One account for all your computers and apps: each keeps its own key, and your theme, colours and views can follow you from one device to the next.');
   const body=el('div');body.id='account-body';p.append(body);
   return p;
 }
@@ -19,7 +19,7 @@ async function accountLoad(){
   if(seq!==accountSeq)return;
   p.hidden=!a;if(a)accountRender(a);
 }
-function accountWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function accountWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 async function accountDo(op,args,said){
   const a=await api(op,args);
   if(said)notice(said);
@@ -51,6 +51,14 @@ function accountRender(a){
   const who=el('p','','small-note');who.append(el('span','Account: ','muted'),el('strong',a.name||(a.kind==='owner'?'This hub\'s account':'You')));
   if(a.kind==='owner')who.append(el('span',' (the hub\'s own account: every key that does not belong to a person)','muted'));
   kids.push(who);
+  // 1.115.0: an account set up with one way in is told what is missing, with a link to add it (first-run setup offers both; Settings later).
+  const miss=a.sign_in&&a.sign_in.missing||[];
+  if(miss.length){
+    const n=el('p','','banner banner-info small-note'),go=el('a',miss[0]==='passkey'?'Add a passkey':'Add a password and authenticator');
+    go.href='#settings/account/signin/'+(miss[0]==='passkey'?'passkeys':'password');
+    n.append('Finish setting up your account: it has '+(miss[0]==='passkey'?'a password but no passkey':'a passkey but no password')+'. A second way in keeps a lost phone or key from locking you out. ',go);
+    kids.push(n);
+  }
   if(a.kind==='owner'&&mayEdit){
     const input=document.createElement('input');input.value=a.name||'';input.maxLength=80;input.placeholder='A name for this account';input.id='account-name';
     const save=el('button','Save name','sm');save.type='button';

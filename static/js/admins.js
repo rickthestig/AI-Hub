@@ -7,8 +7,9 @@
 var adminsWho=null,adminsSeq=0;
 const adminsRoles=[['owner','Co-owner'],['security','Security admin'],['people','People admin'],['auditor','Auditor']];
 // What a narrower admin sees: Settings tabs and sidebar sections. Their projects come through their own key, as any person's do.
-const adminsTabs={security:['general','security','approvals','people','data','usage','integrations','plugins'],people:['general','people','integrations'],auditor:['general','security','approvals','people','data','usage','integrations','plugins']};   // data: hub 1.55.0 (security admins place holds and export; auditors read); integrations: hub 1.59.0 (every admin links their own chat account; security admins and auditors read the settings); usage: hub 1.74.0 (the usage alerts, budgets and flags they read on Status before); plugins: hub 1.100.0 (security admins turn plugins off, auditors read)
-const adminsNav={security:['projects-tab','status-tab','settings-tab'],people:['projects-tab','settings-tab'],auditor:['projects-tab','status-tab','settings-tab']};
+const adminsTabs={security:['general','account','security','approvals','people','data','usage','integrations','plugins'],people:['general','account','people','integrations'],auditor:['general','account','security','approvals','people','data','usage','integrations','plugins']};   // data: hub 1.55.0 (security admins place holds and export; auditors read); integrations: hub 1.59.0 (every admin links their own chat account; security admins and auditors read the settings); usage: hub 1.74.0 (the usage alerts, budgets and flags they read on Status before); plugins: hub 1.100.0 (security admins turn plugins off, auditors read)
+// demo (hub 1.125.0): a visitor to the try-it demo hub sees the work, not the hub's settings or connections
+const adminsNav={demo:['projects-tab','board-tab','skills-tab','memories-tab','status-tab'],security:['projects-tab','status-tab','settings-tab'],people:['projects-tab','settings-tab'],auditor:['projects-tab','status-tab','settings-tab']};
 
 async function adminsStart(fresh){
   const w=await (typeof portalWho==='function'?portalWho(fresh):api('portal_whoami').catch(()=>null));   // a hub before 1.45.0: nothing to do
@@ -29,7 +30,7 @@ function adminsApply(){
     for(const [k] of SETTINGS_TABS)if(!tabs.includes(k))settingsTabs.show(k,false);
   }
 }
-function adminsWhen(t){return t?new Date(t*1000).toLocaleString():''}
+function adminsWhen(t){return t?fmtDateTime(t):''}   // hub 1.217.0: static/js/display.js
 async function adminsSignOut(){
   const r=await fetch('oauth/portal/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   const d=await r.json().catch(()=>({}));location.assign(d.redirect||'oauth/portal');
@@ -43,8 +44,13 @@ function adminsBar(){
   if(w.break_glass){
     const b=el('div',undefined,'banner banner-warn admins-row'),t=el('span');
     t.append(el('strong','Break-glass account. '),'You are the hub\'s own account for up to an hour. Add a new passkey or password now, then sign in with it.');
-    const go=el('a','Sign-in and passkeys','button sm');go.href='static/login-setup.html';
+    const go=el('a','Sign-in and passkeys','button sm');go.href='#settings/account/signin';
     b.append(t,go);rows.push(b);
+  }else if(w.demo){   /* 1.125.0: the try-it demo hub (hubstore/demo.py): no sign-in, a notice that it is shared and resets every night */
+    const b=el('div',undefined,'banner banner-warn admins-row'),t=el('span');b.setAttribute('role','note');
+    const at=w.next_reset?new Date(w.next_reset*1000).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'}):'';
+    t.append(el('strong','Demo hub. '),(w.notice||'Anyone can see and change what is here, and it goes back to its starting state every night. Do not put anything private in it.')+(at?' Next reset: '+at+'.':''));
+    b.append(t);rows.push(b);
   }else if(!w.hub_account){
     const b=el('div',undefined,'banner banner-info admins-row'),t=el('span');
     t.append('Signed in as ',el('strong',w.name),' · '+w.label+(w.role==='owner'?'':' (some sections are hidden: they belong to an owner)'));
@@ -59,7 +65,7 @@ function adminsBar(){
     if(typeof openHubSettings==='function'){const look=el('button','Audit trail','sm ghost');look.type='button';look.onclick=()=>openHubSettings('security');acts.append(look)}
     if(adminsIsOwner()&&!w.break_glass){
       const ack=el('button','Acknowledge','sm');ack.type='button';
-      ack.onclick=busyHandler(ack,async()=>{if(!confirm('Acknowledge the break-glass use? Do this after checking the audit trail. Then seal a new code (Settings, People, Break-glass).'))return;
+      ack.onclick=busyHandler(ack,async()=>{if(!await askYesNo({title:'Acknowledge the break-glass use?',text:'Do this after checking the audit trail. Then seal a new code (Settings, People, Break-glass).',yes:'Acknowledge'}))return;
         await api('break_glass_ack');notice('Acknowledged. Seal a new break-glass code next.');await adminsStart(true);adminsRenderAgain()});
       acts.append(ack);
     }
@@ -80,7 +86,7 @@ async function adminsSetRole(user,role,name){
   try{await api('admin_role_set',{user,role})}
   catch(e){
     if(!/confirm true/.test(e.message))throw e;
-    if(!confirm(e.message.replace(/ Send confirm true to go ahead\.?$/,'')+'. Go ahead?'))return false;
+    if(!await askYesNo({title:`Change ${name}'s admin role?`,text:e.message.replace(/ Send confirm true to go ahead\.?$/,'').replace(/[.\s]*$/,'.'),yes:'Change role',danger:true}))return false;
     await api('admin_role_set',{user,role,confirm:true});
   }
   notice(role?`${name} is now a ${(adminsRoles.find(r=>r[0]===role)||[0,role])[1].toLowerCase()}. Every alert destination was told.`:`${name} is no longer a hub admin. Every alert destination was told.`);
@@ -133,9 +139,9 @@ async function adminsRender(pane){
       const pair=el('div',undefined,'field-pair');
       const l1=el('label','Person');l1.append(who);const l2=el('label','Admin role');l2.append(role);pair.append(l1,l2);
       f.append(pair,go);
-      f.onsubmit=busyHandler(go,async()=>{const u=choices.find(x=>x.id===who.value);if(!u)return;
-        if(role.value==='owner'&&!confirm(`Make ${u.name} a co-owner? They can do almost everything you can here, including changing admins.`))return;
-        await adminsSetRole(u.id,role.value,u.name);await adminsRender(pane)});
+      f.onsubmit=busyHandler(go,async()=>{const u=choices.find(x=>x.id===who.value),to=role.value;if(!u)return;
+        if(to==='owner'&&!await askYesNo({title:`Make ${u.name} a co-owner?`,text:'They can do almost everything you can here, including changing admins.',yes:'Make co-owner'}))return;
+        await adminsSetRole(u.id,to,u.name);await adminsRender(pane)});
       kids.push(f,el('p','They need a way to sign in with team sign-in (Team sign-in, above). A role given here is never changed by the sign-in group rules.','muted small-note'));
     }else kids.push(el('p','Add the person under People first, and give them a way to sign in with team sign-in.','muted small-note'));
   }else kids.push(el('p','Only an owner changes admins.','muted small-note'));
@@ -155,21 +161,21 @@ function adminsGlass(g,bg,owner,pane){
     const acts=el('div',undefined,'actions start');
     if(bg.state==='used'){
       const ack=el('button','Acknowledge','primary');ack.type='button';
-      ack.onclick=busyHandler(ack,async()=>{if(!confirm('Acknowledge the break-glass use? Do this after checking the audit trail.'))return;await api('break_glass_ack');notice('Acknowledged. Seal a new code next.');await adminsStart(true);await adminsRender(pane)});
+      ack.onclick=busyHandler(ack,async()=>{if(!await askYesNo({title:'Acknowledge the break-glass use?',text:'Do this after checking the audit trail.',yes:'Acknowledge'}))return;await api('break_glass_ack');notice('Acknowledged. Seal a new code next.');await adminsStart(true);await adminsRender(pane)});
       acts.append(ack);
     }else{
       const split=el('label',undefined,'inline'),box=document.createElement('input');box.type='checkbox';box.id='admins-glass-split';split.append(box,' In two parts');
       const seal=el('button',bg.state==='sealed'?'Seal a new code':'Seal a code','primary');seal.type='button';
       seal.onclick=busyHandler(seal,async()=>{
-        const again=bg.state==='sealed';
-        if(again&&!confirm('Seal a new code? The code sealed now stops working.'))return;
-        const r=await api('break_glass_seal',{split:box.checked,confirm:again});
+        const again=bg.state==='sealed',parts=box.checked;
+        if(again&&!await askYesNo({title:'Seal a new code?',text:'The code sealed now stops working.',yes:'Seal new code',danger:true}))return;
+        const r=await api('break_glass_seal',{split:parts,confirm:again});
         adminsShowCode(shown,r);notice('Break-glass code sealed. Store it now: it is shown only this once.');
       });
       acts.append(split,seal);
       if(bg.state==='sealed'){
         const off=el('button','Void the code','danger-ghost');off.type='button';
-        off.onclick=busyHandler(off,async()=>{if(!confirm('Void the break-glass code? Until you seal a new one there is no way in if every owner is locked out.'))return;await api('break_glass_unseal');notice('Break-glass code voided.');await adminsRender(pane)});
+        off.onclick=busyHandler(off,async()=>{if(!await askYesNo({title:'Void the break-glass code?',text:'Until you seal a new one there is no way in if every owner is locked out.',yes:'Void the code',danger:true}))return;await api('break_glass_unseal');notice('Break-glass code voided.');await adminsRender(pane)});
         acts.append(off);
       }
     }

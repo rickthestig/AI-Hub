@@ -9,7 +9,7 @@
    Result filter has "Refused or failed", a Reason filter narrows them, and a line above the list counts the last seven days' problems by
    reason, with a button for each that filters to it. */
 const AUDIT_TRAIL_WORDS={checkpoint:'Saved files',patch_files:'Changed files',restore_revision:'Restored a revision',create_project:'Made a project',
-  project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',skill_publish:'Published a skill',
+  project_archive:'Archived a project',project_delete:'Deleted a project',memory_save:'Saved a memory',memory_delete:'Deleted a memory',undo_restore:'Brought back a deleted item',memory_rename:'Renamed a memory',memory_move:'Moved a memory',memory_batch:'Changed several memories',memory_import:'Imported memories',skill_publish:'Published a skill',
   handoff_create:'Handed work to a computer',handoff_prompt:'Sent a quick task',handoff_to_device:'Handed work to a computer',lock_files:'Locked files',unlock_files:'Unlocked files',
   lock_break:'Broke a lock',scratchpad_post:'Posted to the scratchpad',tokens_create:'Made a key',tokens_revoke:'Removed a key',key_policy:'Changed a key',
   key_check:'Key turned away',request_refused:'Request turned away',refused_calls_left_out:'More refused calls, counted',sign_in:'Signed in to the portal',

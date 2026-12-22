@@ -1,0 +1,421 @@
+"""The Work Log (hub 1.155.0; Work Log P1, "make the Work Log useful"; docs/work-log.md).
+
+A project member answers what changed, who verified it, what is running and what needs attention from one task:
+
+- Timeline (work_log_task): every step of one board task or item in order: dispatch, pickup, provider switches and take-overs, each attempt
+  (agent, model, host, how long, the revisions it saved with what each changed, its live output's tail, its screenshots), the checks of its
+  claims (hubstore/board_verify.py), review and fixes, approvals, deployment and recovery. Each result links to its exact revision.
+- Outcome (wl_outcome): waiting, partial, failed, closed by hand, unverified or verified, kept apart from the deployment (none, waiting, live,
+  failed, rolled back): a task can pass review and later roll back, and both are kept, with any findings still unresolved.
+- Search and reports (work_log_search, work_log_export): by date, project, file, agent, provider, model, outcome, failure reason or words; saved
+  filters (work_log_filter_*); Markdown, JSON or CSV. work_log_daily: approvals waiting, stalled work, repeated failures, unchecked or
+  mismatched finished work and the actions they suggest; the weekly digest carries it as its "Today" part.
+- Performance (work_log_performance): first-pass success, corrections, interventions, retries, fallbacks, deployments, wait and run time, tokens
+  and cost by task type, model, agent or computer, with sample counts, and estimated costs told apart from costs a tool reported.
+
+Every view keeps project permissions: a key sees only the tasks of projects it may read (the board's own scope), and text is redacted.
+New tables only; plain SQL (SQLite and PostgreSQL)."""
+import csv, io, json, re, secrets, statistics, time
+from hubstore.db import connect
+from hubstore.formats import _cut
+from hubstore.lookups import _label
+from hubstore.redact import redact
+
+WL_DAYS_MAX=365; WL_SCAN=3000; WL_PAGE_MAX=200; WL_FILTERS_MAX=50; WL_TAIL=1500
+WL_OUTCOMES=('waiting','partial','failed','closed_by_hand','unverified','verified')
+WL_DEPLOYS=('none','waiting','live','failed','rolled_back')
+WL_BY=('model','agent','computer','type','provider')
+
+with connect() as c:
+ c.executescript('''
+ CREATE TABLE IF NOT EXISTS board_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,handoff TEXT NOT NULL DEFAULT '',stage TEXT NOT NULL DEFAULT '',
+  entry TEXT NOT NULL DEFAULT '',label TEXT NOT NULL DEFAULT '',at REAL NOT NULL);
+ CREATE INDEX IF NOT EXISTS board_attempts_task ON board_attempts(task,id);
+ CREATE INDEX IF NOT EXISTS board_attempts_handoff ON board_attempts(handoff);
+ CREATE TABLE IF NOT EXISTS work_log_filters(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,filters TEXT NOT NULL,created REAL NOT NULL);
+ ''')
+
+def wl_attempt(c,task_id,handoff,stage,entry,label,now=None):
+ """The board sent a piece of work (hubstore/board.py _hand_out): remember it, so the timeline keeps every attempt, not only the last."""
+ c.execute('INSERT INTO board_attempts(task,handoff,stage,entry,label,at) VALUES(?,?,?,?,?,?)',(task_id,handoff or '',stage or '',entry or '',_cut(label or '',120),now or time.time()))
+
+# ---- one task's timeline ------------------------------------------------------------------------------------------------------------------
+KINDS=(('close',r'^(?:Marked done|Cancelled|Done\b|Every task is done)'),('rollback',r'roll(?:ed)? ?back|Recovery'),('deploy',r'[Dd]eploy'),
+ ('check',r'^Checked its|claims|checks? (?:passed|failed)|integration'),('approval',r'[Aa]pprov|landed in revision|staged change'),
+ ('finish',r'finished it|handed back'),('fix',r'FIX|[Ss]ent back|same fix'),('review',r'review'),
+ ('provider',r'out of usage|took over|offered to another|fallback|[Ff]ailed over|low on usage'),
+ ('failure',r'^Failure cause|could not|failed|[Ee]xpired|error|refused'),('pickup',r'took it|not checked in|printed nothing|nobody has taken|[Nn]obody at'),
+ ('dispatch',r'^(?:Handed to|Sent |Offered|Asked |Made by|Added )'))
+KIND_RE=[(k,re.compile(rx)) for k,rx in KINDS]
+def wl_kind(text):
+ for k,rx in KIND_RE:
+  if rx.search(text or ''): return k
+ return 'note'
+
+def _handoff_rows(c,t):
+ """Every hand-off of this task's work, oldest first: from board_attempts, plus the current one and those the timings and checks name."""
+ ids=[r['handoff'] for r in c.execute('SELECT handoff FROM board_attempts WHERE task=? ORDER BY id',(t['id'],)) if r['handoff'] and r['handoff']!='api']
+ for q in ('SELECT DISTINCT handoff FROM board_timings WHERE task=?','SELECT DISTINCT handoff FROM board_verify WHERE task=?'):
+  try: ids+=[r[0] for r in c.execute(q,(t['id'],)) if r[0]]
+  except Exception: pass
+ if t['handoff'] and t['handoff']!='api': ids.append(t['handoff'])
+ ids=list(dict.fromkeys(ids))
+ if not ids: return []
+ rows={r['id']:r for r in c.execute(f"SELECT * FROM prompt_handoffs WHERE id IN ({','.join('?'*len(ids))})",ids)}
+ return [rows[i] for i in ids if i in rows]
+
+def _tagged_saves(c,project_id,h):
+ if not project_id: return []
+ tags=('task-'+h['id'],); pre='worker-'+h['id']+'/'
+ out=[]
+ for r in c.execute('SELECT revision,metadata FROM checkpoints WHERE project=? AND created>=? ORDER BY revision LIMIT 200',(project_id,(h['created'] or 0)-5)):
+  try: ev=str(json.loads(r['metadata']).get('event_id') or '')
+  except (TypeError,ValueError): ev=''
+  if ev in tags or ev.startswith(pre): out.append(r['revision'])
+ if h['lease_saved'] and h['lease_saved'] not in out: out.append(h['lease_saved'])
+ if h['worker_proposal']:
+  p=c.execute('SELECT revision FROM change_proposals WHERE id=?',(h['worker_proposal'],)).fetchone()
+  if p and p['revision'] and p['revision'] not in out: out.append(p['revision'])
+ return sorted(set(out))
+
+def _rev_change(c,project_id,rev):
+ try:
+  a=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,rev-1)).fetchone()
+  b=c.execute('SELECT manifest,metadata,created FROM checkpoints WHERE project=? AND revision=?',(project_id,rev)).fetchone()
+  if not b: return dict(revision=rev,kept=False)
+  old=json.loads(a[0]) if a else {}; new=json.loads(b['manifest']); meta=json.loads(b['metadata'] or '{}')
+ except (TypeError,ValueError): return dict(revision=rev,kept=False)
+ added=sorted(set(new)-set(old)); removed=sorted(set(old)-set(new)); changed=sorted(p for p in set(old)&set(new) if old[p]!=new[p])
+ return dict(revision=rev,kept=True,at=b['created'],summary=_cut(redact(str(meta.get('summary') or '')),200),added=added[:30],removed=removed[:30],changed=changed[:30],
+  counts=[len(added),len(removed),len(changed)])
+
+def _deploy_of(c,project_id,revs):
+ """Where the newest revision this task saved went: each home's state (live, failed, waiting ...) and recovery, or [] with no home."""
+ if not project_id or not revs: return []
+ from hubstore.deploys import _home
+ out=[]
+ for (d,) in c.execute('SELECT device FROM homes WHERE project=? ORDER BY device',(project_id,)).fetchall():
+  try: h=_home(c,project_id,d,max(revs))
+  except Exception: continue
+  out.append(dict(home=h.get('label') or d,state=h['state'],revision=max(revs),live_revision=h.get('live_revision'),recovery=h.get('recovery'),
+   task=(h.get('task') or {}).get('id')))
+ return out
+
+def _attempt_view(c,t,h,a,now):
+ dur=(h['finished']-h['claimed']) if h['finished'] and h['claimed'] else (now-h['claimed'] if h['claimed'] and h['status']=='claimed' else None)
+ revs=_tagged_saves(c,t['project'],h)
+ live=c.execute('SELECT text FROM board_live WHERE handoff=?',(h['id'],)).fetchone()
+ try: shots=c.execute('SELECT count(*) FROM board_shots WHERE task=? AND handoff=?',(t['id'],h['id'])).fetchone()[0]
+ except Exception: shots=0
+ from hubstore.board_pickup import _provider
+ return dict(handoff=h['id'],stage=(a or {}).get('stage') or '',agent=(a or {}).get('label') or _label(c,h['to_device'] or ''),model=h['model'] or '',
+  provider=_provider(h['model']),host=_label(c,h['claimed_by'] or h['to_device'] or ''),sent=h['created'],taken=h['claimed'],finished=h['finished'],
+  seconds=round(dur,1) if dur is not None else None,status=h['status'],reply=_cut(redact(h['reply'] or h['detail'] or ''),600),
+  revisions=[_rev_change(c,t['project'],r) for r in revs[:10]],output_tail=_cut(redact((live['text'] or '')[-WL_TAIL:]),WL_TAIL) if live else '',
+  shots=shots)
+
+def wl_outcome(c,t,deploys=None):
+ """{state, label, verification, deployment, reviewed, unresolved}: the work's outcome kept apart from where it is deployed."""
+ from hubstore.board_verify import bv_view
+ try: v=bv_view(c,t['id'])
+ except Exception: v=None
+ ev=[r[0] for r in c.execute('SELECT text FROM board_events WHERE task=? ORDER BY id',(t['id'],))]
+ reviewed=any(re.search(r'reviewed (?:it|the whole item|its \d+ finished)[^:]*: (?:PASS|accepted)',e) for e in ev)
+ early=c.execute('SELECT 1 FROM board_early WHERE task=?',(t['id'],)).fetchone() if t['kind']=='task' else None
+ unresolved=[f for f in (v or {}).get('findings',[]) if f.get('state')=='mismatch'] if v and not v.get('stale') else []
+ st=t['status']
+ if st in ('todo','underway','review'): state='waiting'
+ elif st=='needs_you': state='failed' if t['tries'] or t['attempts'] or any(wl_kind(e)=='failure' for e in ev[-5:]) else 'waiting'
+ elif st=='cancelled': state='failed'
+ elif v and v.get('closed_by') and any(e.startswith('Marked done') for e in ev): state='closed_by_hand'
+ elif early or (t['kind']=='product' and c.execute("SELECT 1 FROM board_tasks WHERE product=? AND status='cancelled'",(t['id'],)).fetchone()): state='partial'
+ elif v and v['checked_verdict']=='verified' and not v.get('stale'): state='verified'
+ else: state='unverified'
+ deploys=deploys if deploys is not None else []
+ dstates={d['state'] for d in deploys}
+ rolled=any((d.get('recovery') or {}).get('state') in ('confirmed','none') for d in deploys) or any(wl_kind(e)=='rollback' for e in ev)
+ dep='none' if not deploys else 'live' if dstates=={'live'} else 'rolled_back' if 'failed' in dstates and rolled else 'failed' if 'failed' in dstates else 'waiting'
+ labels=dict(waiting='Not finished yet',partial='Partly done',failed='Failed or stopped',closed_by_hand='Closed by hand',unverified='Done, not verified',verified='Done and verified')
+ return dict(state=state,label=labels[state],verification=(v or {}).get('verdict'),deployment=dep,reviewed=reviewed,unresolved=[dict(claim=f['claim'],evidence=f['evidence']) for f in unresolved[:10]],
+  closed_by=(v or {}).get('closed_by'))
+
+def work_log_task(device_id='web',id: str=''):
+ """The whole history of one board task or item, in order: dispatch, pickup, provider switches, each attempt (agent, model, host, how long,
+ the revisions it saved and what each changed, its output's tail, screenshots), the checks of its claims, review and fixes, approvals,
+ deployment and recovery, with its outcome apart from its deployment. Each event says its kind; results name their exact revision. Only for
+ a key that may read the task's project."""
+ from hubstore import board
+ view=board.board_task_get(device_id,id)   # the board's own access check (a key sees the projects it may read)
+ now=time.time()
+ with connect() as c:
+  t=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
+  attempts_meta={r['handoff']:dict(r) for r in c.execute('SELECT * FROM board_attempts WHERE task=? ORDER BY id',(id,))}
+  attempts=[_attempt_view(c,t,h,attempts_meta.get(h['id']),now) for h in _handoff_rows(c,t)]
+  revs=sorted({r['revision'] for a in attempts for r in a['revisions']})
+  deploys=_deploy_of(c,t['project'],revs)
+  outcome=wl_outcome(c,t,deploys)
+  events=[dict(at=e['at'],kind=wl_kind(e['text']),text=redact(e['text'])) for e in c.execute('SELECT at,text FROM board_events WHERE task=? ORDER BY id',(id,))]
+  for a in attempts:
+   who=' · '.join(x for x in (a['agent'],a['model'],a['host'] and 'on '+a['host']) if x)
+   if a['taken']: events.append(dict(at=a['taken'],kind='pickup',text=f"Taken: {who}",handoff=a['handoff']))
+   if a['finished']: events.append(dict(at=a['finished'],kind='attempt',text=f"Attempt {a['status']}"+(f" after {round(a['seconds']/60,1)} min" if a['seconds'] else '')+f": {who}",handoff=a['handoff']))
+   for r in a['revisions']:
+    if r.get('kept'): events.append(dict(at=r['at'],kind='save',text=f"Saved revision {r['revision']}: {r['counts'][0]} added, {r['counts'][1]} removed, {r['counts'][2]} changed",revision=r['revision'],handoff=a['handoff']))
+  from hubstore.board_verify import bv_history
+  checks=bv_history(c,id)
+  for v in checks: events.append(dict(at=v['at'],kind='check',text=f"Claims checked: {v['checked_verdict']}"+(f" (stale: {v['stale_why']})" if v['stale'] else ''),candidate=v['candidate']))
+  for d in deploys:
+   events.append(dict(at=now,kind='deploy',text=f"Revision {d['revision']} on {d['home']}: {d['state']}"+(f"; recovery {d['recovery']['state']}" if d.get('recovery') else ''),revision=d['revision']))
+  if t['status'] in ('done','cancelled') and not any(e['kind']=='close' for e in events):
+   events.append(dict(at=t['finished'] or t['updated'],kind='close',text=('Cancelled' if t['status']=='cancelled' else 'Done')+': '+outcome['label'].lower()))
+  events.sort(key=lambda e:(e['at'] or 0))
+  kids=[dict(id=k['id'],title=k['title'],status=k['status'],outcome=wl_outcome(c,k)['state']) for k in c.execute('SELECT * FROM board_tasks WHERE product=? ORDER BY created',(id,))] if t['kind']=='product' else []
+  try:
+   from hubstore.acceptance import ac_status
+   acceptance=ac_status(c,t)   # 1.163.0: what done means, against the candidate
+  except Exception: acceptance=None
+ return dict(id=id,title=view['title'],project=view['project'],kind=view['kind'],status=view['status'],outcome=outcome,attempts=attempts,revisions=revs,
+  deploys=deploys,checks=checks[:5],events=events,tasks=kids,kinds=sorted({e['kind'] for e in events}),acceptance=acceptance)
+
+# ---- search, filters, export --------------------------------------------------------------------------------------------------------------
+FILTER_KEYS=('since','until','project_id','file','agent','provider','model','outcome','failure','text','kind')
+def _clean_filters(f):
+ out={}
+ for k,v in (f or {}).items():
+  if k not in FILTER_KEYS or v in (None,''): continue
+  if k in ('since','until'):
+   if isinstance(v,bool) or not isinstance(v,(int,float)): raise ValueError(f'{k} is a time in seconds since 1970')
+  elif not isinstance(v,str) or len(v)>200: raise ValueError(f'{k} is text of up to 200 characters')
+  if k=='outcome' and v not in WL_OUTCOMES: raise ValueError('outcome is one of: '+', '.join(WL_OUTCOMES))
+  if k=='kind' and v not in ('task','product'): raise ValueError('kind is task or product')
+  out[k]=v
+ return out
+
+def _rows(device_id,c,f):
+ from hubstore import board
+ where,args=board._scope(device_id,c,f.get('project_id',''))
+ since=f.get('since') or time.time()-90*86400; until=f.get('until') or time.time()+60
+ kind=f.get('kind')
+ return c.execute(f"SELECT * FROM board_tasks WHERE COALESCE(finished,updated)>=? AND created<=?{' AND kind=?' if kind else ''}{where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",
+  (since,until,*([kind] if kind else []),*args,WL_SCAN)).fetchall()
+
+def _summary(c,t,attempts=None):
+ hs=_handoff_rows(c,t)
+ from hubstore.board_pickup import _provider
+ models=sorted({h['model'] for h in hs if h['model']}); hosts=sorted({_label(c,h['claimed_by']) for h in hs if h['claimed_by']})
+ agents=sorted({r['label'] for r in c.execute('SELECT label FROM board_attempts WHERE task=?',(t['id'],)) if r['label']})
+ fail=c.execute('SELECT text FROM board_failures WHERE task=?',(t['id'],)).fetchone()
+ failure=fail[0] if fail else next((e[0] for e in c.execute('SELECT text FROM board_events WHERE task=? ORDER BY id DESC LIMIT 20',(t['id'],)) if wl_kind(e[0])=='failure'),'')
+ from hubstore.board_verify import bv_view
+ try: v=bv_view(c,t['id'])
+ except Exception: v=None
+ out=wl_outcome(c,t)
+ try: cause=(c.execute('SELECT cause FROM board_failure_causes WHERE task=? ORDER BY id DESC LIMIT 1',(t['id'],)).fetchone() or [None])[0]   # 1.155.0
+ except Exception: cause=None
+ return dict(id=t['id'],title=t['title'],project=t['project'],kind=t['kind'],status=t['status'],created=t['created'],finished=t['finished'],cause=cause,
+  outcome=out['state'],verification=out['verification'],reviewed=out['reviewed'],models=models,providers=sorted({_provider(m) for m in models if _provider(m)}),
+  agents=agents,hosts=hosts,failure=_cut(redact(failure or ''),300),files=(v or {}).get('evidence',{}).get('touched',[])[:50] if v else [],
+  tries=t['tries'],fixes=t['attempts'])
+
+def _match(s,t,f):
+ low=lambda x:(x or '').lower()
+ if f.get('outcome') and s['outcome']!=f['outcome']: return False
+ if f.get('model') and not any(low(f['model']) in low(m) for m in s['models']): return False
+ if f.get('provider') and low(f['provider']) not in [low(p) for p in s['providers']]: return False
+ if f.get('agent') and not any(low(f['agent']) in low(a) for a in s['agents']+s['hosts']): return False
+ if f.get('file') and not any(low(f['file']) in low(p) for p in s['files']): return False
+ if f.get('failure') and low(f['failure']) not in low(s['failure']) and low(f['failure'])!=low(s.get('cause')): return False
+ if f.get('text') and low(f['text']) not in low(' '.join((t['title'],t['detail'] or '',t['result'] or ''))): return False
+ return True
+
+def work_log_search(device_id='web',filters: dict | None=None,offset: int=0,limit: int=50):
+ """Find board work by date (since, until: seconds), project_id, file (a path or part of one it changed), agent (or computer), provider,
+ model, outcome (waiting, partial, failed, closed_by_hand, unverified, verified), failure (words of its failure), text (words of its title,
+ detail or answer) and kind (task or product). Newest first; each with its outcome, models, agents, files and failure. A key sees only the
+ projects it may read."""
+ f=_clean_filters(filters or {})
+ if isinstance(offset,bool) or not isinstance(offset,int) or offset<0: raise ValueError('offset is 0 or more')
+ if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=WL_PAGE_MAX: raise ValueError(f'limit is 1 to {WL_PAGE_MAX}')
+ out=[]; total=0
+ with connect() as c:
+  for t in _rows(device_id,c,f):
+   s=_summary(c,t)
+   if not _match(s,t,f): continue
+   total+=1
+   if total>offset and len(out)<limit: out.append(s)
+ return dict(filters=f,total=total,offset=offset,items=out)
+
+def _owner(device_id): return device_id or 'web'
+def work_log_filter_save(device_id='web',name: str='',filters: dict | None=None):
+ """Save a search's filters under a name (yours alone: the key or the portal that saved it). Saving a name again replaces it."""
+ if not isinstance(name,str) or not name.strip() or len(name)>80: raise ValueError('name is 1 to 80 characters')
+ f=_clean_filters(filters or {})
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute('SELECT id FROM work_log_filters WHERE owner=? AND name=?',(_owner(device_id),name.strip())).fetchone()
+  if old: c.execute('UPDATE work_log_filters SET filters=? WHERE id=?',(json.dumps(f,sort_keys=True),old['id'])); id=old['id']
+  else:
+   if c.execute('SELECT count(*) FROM work_log_filters WHERE owner=?',(_owner(device_id),)).fetchone()[0]>=WL_FILTERS_MAX: raise ValueError(f'At most {WL_FILTERS_MAX} saved filters: remove one first')
+   id='wf_'+secrets.token_hex(6)
+   c.execute('INSERT INTO work_log_filters(id,owner,name,filters,created) VALUES(?,?,?,?,?)',(id,_owner(device_id),name.strip(),json.dumps(f,sort_keys=True),time.time()))
+ return dict(id=id,name=name.strip(),filters=f)
+def work_log_filters(device_id='web'):
+ """Your saved Work Log filters."""
+ with connect() as c:
+  return [dict(id=r['id'],name=r['name'],filters=json.loads(r['filters']),created=r['created']) for r in c.execute('SELECT * FROM work_log_filters WHERE owner=? ORDER BY name',(_owner(device_id),))]
+def work_log_filter_remove(device_id='web',id: str=''):
+ """Remove one of your saved filters."""
+ with connect() as c:
+  if not c.execute('DELETE FROM work_log_filters WHERE id=? AND owner=?',(id,_owner(device_id))).rowcount: raise ValueError('No such saved filter of yours')
+ return dict(removed=id)
+
+EXPORT_COLS=('id','title','project','kind','status','outcome','verification','reviewed','models','agents','hosts','tries','fixes','cause','failure','created','finished')
+def _cell(v):
+ if isinstance(v,list): v=', '.join(map(str,v))
+ v='' if v is None else str(v)
+ return "'"+v if v[:1] in ('=','+','-','@') else v   # a spreadsheet never runs a cell as a formula
+def work_log_export(device_id='web',format: str='md',filters: dict | None=None,limit: int=WL_PAGE_MAX):
+ """The search's results as Markdown (md), JSON or CSV text, with the same filters and permissions as work_log_search."""
+ if format not in ('md','json','csv'): raise ValueError('format is md, json or csv')
+ got=work_log_search(device_id,filters,0,limit)
+ rows=got['items']
+ if format=='json': text=json.dumps(dict(filters=got['filters'],total=got['total'],items=rows),indent=1,default=str)
+ elif format=='csv':
+  buf=io.StringIO(); w=csv.writer(buf); w.writerow(EXPORT_COLS)
+  for r in rows: w.writerow([_cell(r.get(k)) for k in EXPORT_COLS])
+  text=buf.getvalue()
+ else:
+  esc=lambda v:_cell(v).replace('|','/').replace('\n',' ')
+  lines=['# Work Log','',f"{got['total']} matching ({len(rows)} shown). Filters: "+(', '.join(f'{k}={v}' for k,v in got['filters'].items()) or 'none'),'',
+   '| Task | Project | Outcome | Verified | Models | Failure |','|---|---|---|---|---|---|']
+  lines+=[f"| {esc(r['title'])} | {esc(r['project'])} | {esc(r['outcome'])} | {esc(r['verification'] or '')} | {esc(r['models'])} | {esc(_cut(r['failure'],80))} |" for r in rows]
+  text='\n'.join(lines)+'\n'
+ return dict(format=format,total=got['total'],rows=len(rows),text=text)
+
+# ---- the daily list -------------------------------------------------------------------------------------------------------------------------
+def wl_daily(c,since,now,scope=('',[])):
+ where,args=scope
+ approvals=c.execute(f"SELECT count(*) FROM tasks WHERE status='held'{where}",args).fetchone()[0]   # the same project scope as the board's
+ try: approvals+=c.execute(f"SELECT count(*) FROM change_proposals WHERE state='open'{where}",args).fetchone()[0]
+ except Exception: pass
+ stalled=[dict(id=r['id'],kind=r['kind'],title=r['title'])
+  for r in c.execute(f'SELECT a.task AS id,a.kind,t.title FROM board_pickup_alerts a JOIN board_tasks t ON t.id=a.task WHERE a.at>=?{where.replace("project","t.project")}',(since,*args))]
+ rows=c.execute(f"SELECT * FROM board_tasks WHERE updated>=?{where}",(since,*args)).fetchall()
+ failing=[dict(id=t['id'],title=t['title'],why=_cut(t['note'] or '',160)) for t in rows if t['status']=='needs_you']
+ texts={}
+ for r in c.execute(f'SELECT f.text,f.task FROM board_failures f JOIN board_tasks t ON t.id=f.task WHERE f.at>=?{where.replace("project","t.project")}',(since,*args)):
+  key=' '.join(re.sub(r'[\d\W]+',' ',(r['text'] or '').lower()).split())[:80]
+  texts.setdefault(key,[]).append(r['task'])
+ repeated=[dict(reason=k,tasks=v) for k,v in texts.items() if k and len(v)>=2]
+ from hubstore.board_verify import bv_view
+ unchecked=[]
+ for t in rows:
+  if t['status']!='done' or t['kind']!='task': continue
+  v=bv_view(c,t['id'])
+  if v and v['checked_verdict']=='mismatch': unchecked.append(dict(id=t['id'],title=t['title'],verdict='mismatch'))
+ actions=[]
+ if approvals: actions.append(f'Decide the {approvals} waiting in Settings, Approvals')
+ if failing: actions.append(f'Look at the {len(failing)} board task'+('s' if len(failing)>1 else '')+' that need you')
+ if repeated: actions.append('The same failure came back on several tasks: '+repeated[0]['reason'][:80]+'; fix its cause once')
+ if stalled: actions.append(f'{len(stalled)} piece'+('s' if len(stalled)>1 else '')+' of work went quiet or was not picked up: check the computers')
+ if unchecked: actions.append(f'{len(unchecked)} finished task'+('s' if len(unchecked)>1 else '')+' closed with claims that did not match what was saved')
+ return dict(since=since,approvals=approvals,stalled=stalled[:20],needs_you=failing[:20],repeated_failures=repeated[:10],mismatched=unchecked[:20],actions=actions)
+
+def work_log_daily(device_id='web',hours: int=24):
+ """The day's list: what waits for approval, work that went quiet or was not picked up, tasks that need you, failures that came back on
+ several tasks, finished work whose claims did not match, and the actions they suggest. hours: 1 to 168 (default 24)."""
+ if isinstance(hours,bool) or not isinstance(hours,int) or not 1<=hours<=168: raise ValueError('hours is 1 to 168')
+ from hubstore import board
+ now=time.time()
+ with connect() as c: return wl_daily(c,now-hours*3600,now,board._scope(device_id,c,''))
+
+# ---- performance ----------------------------------------------------------------------------------------------------------------------------
+def _median(xs): return round(statistics.median(xs),1) if xs else None
+def work_log_performance(device_id='web',days: int=30,by: str='model'):
+ """How board work went over the last `days` (1 to 365), grouped by model, provider, agent, computer or type (size and job): tasks (the sample
+ count), first-pass success (done without a fix or a retry), corrections (fix rounds), interventions (times it needed you), retries,
+ fallbacks (another agent took over), deployments, median wait (sent to taken) and run time (taken to answered), and tokens and cost where
+ usage was reported, with cost_kind estimated (from prices) or reported (a tool's own figure). Groups with few samples say so (low_sample)."""
+ if isinstance(days,bool) or not isinstance(days,int) or not 1<=days<=WL_DAYS_MAX: raise ValueError(f'days is 1 to {WL_DAYS_MAX}')
+ if by not in WL_BY: raise ValueError('by is one of: '+', '.join(WL_BY))
+ from hubstore import board
+ from hubstore.board_pickup import _provider
+ since=time.time()-days*86400; groups={}
+ with connect() as c:
+  where,args=board._scope(device_id,c,'')
+  for t in c.execute(f"SELECT * FROM board_tasks WHERE kind='task' AND created>=?{where} ORDER BY created LIMIT ?",(since,*args,WL_SCAN)).fetchall():
+   hs=_handoff_rows(c,t); meta={r['handoff']:dict(r) for r in c.execute('SELECT * FROM board_attempts WHERE task=?',(t['id'],))}
+   work=[h for h in hs if (meta.get(h['id']) or {}).get('stage','work') in ('','work','fix')] or hs
+   first=work[0] if work else None
+   if by=='model': key=(first['model'] if first else '') or '(not recorded)'
+   elif by=='provider': key=_provider(first['model'] if first else '') or '(not recorded)'
+   elif by=='agent': key=((meta.get(first['id']) or {}).get('label') if first else '') or '(not recorded)'
+   elif by=='computer': key=_label(c,first['claimed_by']) if first and first['claimed_by'] else '(not recorded)'
+   else: key=t['size']+(' '+t['created_by'] if t['created_by'] not in ('web','controller','') else '')
+   g=groups.setdefault(key,dict(key=key,tasks=0,done=0,first_pass=0,corrections=0,interventions=0,retries=0,fallbacks=0,deployments=0,wait=[],run=[],tokens=0,cost=0.0,cost_kinds=set()))
+   ev=[r[0] for r in c.execute('SELECT text FROM board_events WHERE task=?',(t['id'],))]
+   g['tasks']+=1
+   fixes=sum(1 for e in ev if 'FIX' in e); fails=sum(1 for e in ev if wl_kind(e)=='failure')
+   if t['status']=='done':
+    g['done']+=1
+    if not fixes and not fails: g['first_pass']+=1
+   g['corrections']+=fixes; g['retries']+=fails
+   g['interventions']+=sum(1 for e in ev if e.startswith('Needs you'))
+   g['fallbacks']+=sum(1 for e in ev if 'took over' in e or 'out of usage' in e)
+   g['deployments']+=sum(1 for e in ev if 'Deployment' in e or 'deploy' in e.lower() and 'approv' in e.lower())
+   for h in work:
+    if h['claimed'] and h['created']: g['wait'].append(h['claimed']-h['created'])
+    if h['finished'] and h['claimed']: g['run'].append(h['finished']-h['claimed'])
+   try:
+    for u in c.execute('SELECT * FROM usage_tokens WHERE session IN ('+','.join('?'*len(hs))+')',[h['id'] for h in hs]) if hs else []:
+     u=dict(u); g['tokens']+=sum(int(u.get(k) or 0) for k in ('input','output'))
+     if u.get('cost') is not None: g['cost']+=float(u['cost']); g['cost_kinds'].add('reported')
+   except Exception: pass   # usage reports keep no board session on this hub
+ out=[]
+ for g in groups.values():
+  n=g['tasks']
+  out.append(dict(key=g['key'],tasks=n,done=g['done'],first_pass_rate=round(g['first_pass']/g['done'],3) if g['done'] else None,corrections=g['corrections'],
+   interventions=g['interventions'],retries=g['retries'],fallbacks=g['fallbacks'],deployments=g['deployments'],wait_median_s=_median(g['wait']),
+   run_median_s=_median(g['run']),tokens=g['tokens'] or None,cost=round(g['cost'],4) if g['cost'] else None,cost_kind='reported' if g['cost_kinds'] else None,
+   low_sample=n<5))
+ out.sort(key=lambda x:-x['tasks'])
+ return dict(days=days,by=by,groups=out,note='Groups with fewer than 5 tasks are marked low_sample: compare them with care. Costs are only those a tool reported for a board run; the Usage page estimates the rest from prices.')
+
+# ---- readable history (Work Log P1) ---------------------------------------------------------------------------------------------------------
+# Seven worker saves at r773-790 were titled only "worker_<hand-off> edits". History now shows the board task's title and what changed, keeps
+# the worker's id in the details, and marks the hub's automated start page saves so the portal folds them (every revision stays reachable).
+WL_GENERIC=re.compile(r'^(?:worker_([0-9a-f]{6,40}) edits|Changes from a task run that could not save them itself.*)$')
+def wl_title(task_title,added=(),removed=(),changed=(),most=200):
+ """A readable one-line title for a worker's save: the task's title, then what changed."""
+ bits=[]
+ for verb,paths in (('changed',changed),('added',added),('removed',removed)):
+  paths=list(paths)
+  if paths: bits.append(verb+' '+', '.join(p.rsplit('/',1)[-1] for p in paths[:3])+(f' and {len(paths)-3} more' if len(paths)>3 else ''))
+ return _cut(' '.join((task_title or 'Board task').split())+(': '+'; '.join(bits) if bits else ''),most)
+
+def _task_of_handoff(c,handoff):
+ for q in ('SELECT task FROM board_attempts WHERE handoff=? ORDER BY id DESC LIMIT 1','SELECT id FROM board_tasks WHERE handoff=? LIMIT 1',
+           'SELECT task FROM board_timings WHERE handoff=? LIMIT 1','SELECT task FROM board_verify WHERE handoff=? LIMIT 1'):
+  try: r=c.execute(q,(handoff,)).fetchone()
+  except Exception: r=None
+  if r and r[0]:
+   t=c.execute('SELECT id,title FROM board_tasks WHERE id=?',(r[0],)).fetchone()
+   if t: return t
+ return None
+
+def wl_readable_history(c,project_id,history):
+ """For get_project's history list: `readable` (title, worker, task) on a worker save with a generic title, and automated='start_page' on the
+ hub's own start page saves."""
+ for h in history:
+  m=h.get('metadata') or {}; summary=str(m.get('summary') or '')
+  if str(m.get('event_id') or '').startswith('start-page-') or (m.get('device')=='AI Hub' and summary.startswith('Start page:')):
+   h['automated']='start_page'; continue
+  g=WL_GENERIC.match(summary.strip())
+  ev=str(m.get('event_id') or '')
+  hid=(g.group(1) if g and g.group(1) else ev[5:] if ev.startswith('task-') else ev[7:].split('/',1)[0] if ev.startswith('worker-') else '')
+  if not g or not hid or h.get('pruned'): continue
+  t=_task_of_handoff(c,hid)
+  ch=_rev_change(c,project_id,h['revision'])
+  if not t and not ch.get('kept'): continue
+  h['readable']=dict(title=wl_title(t['title'] if t else '',ch.get('added',()),ch.get('removed',()),ch.get('changed',())),worker=summary.strip()[:120],
+   handoff=hid,task=t['id'] if t else None)

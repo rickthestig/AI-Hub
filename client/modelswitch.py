@@ -13,13 +13,16 @@ back the work up to the AI Hub and carry on in another agent/model installed on 
   modelswitch.py send [--to COMPUTER]  hand this project to another of your computers (hostname or pc-… id reaches every client
                                        enrolled there; a client name or id reaches just that one; see `aihub.py computers`)
   modelswitch.py pickup                on that computer: fetch the project and open an agent on it
+  modelswitch.py carry accept on      let handoffs from your other computers bring their agent conversation here (off by default;
+                                       send it with `send --with-conversation`; docs/conversation-carry.md)
   modelswitch.py inbox                 list handoffs waiting for this computer
   modelswitch.py status                show the saved choice and what would run next
   modelswitch.py usage [--agent NAME] [--report]   what this computer's own usage stats say about each agent (meters, limits hit,
                                        switches); --report tells the AI Hub about the agents that are out, so its board waits for them
 
 Python 3.10+, standard library only. Lives next to aihub.py and reuses its connection.
-Nothing here reads or uploads keys. The transcript excerpt stays in .aihub/ (never uploaded).
+Nothing here reads or uploads keys. The transcript excerpt stays in .aihub/ (never uploaded). A whole conversation leaves this computer
+only with a handoff you send with --with-conversation, cleaned of secrets and sealed for the other computer (aihubclient/conversation_carry.py).
 """
 import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, subprocess, sys, time
 from pathlib import Path
@@ -236,7 +239,7 @@ def quote(text, limit):
 
 LAST_SESSION = '--last--'  # a session value meaning "this agent's most recent conversation in the folder" (its `continue_` flags)
 CONVERSATIONS = 'conversations.json'  # in a project's .aihub folder: this computer's latest conversation per agent (never uploaded)
-SESSION_ID = re.compile(r'[\w.:-]{1,128}')  # a conversation id an agent's resume flags may be given
+SESSION_ID = re.compile(r'[A-Za-z0-9][\w.:-]{0,127}')  # a conversation id an agent's resume flags may be given; never a leading dash
 SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')  # safe project / handoff identifier for local filenames
 
 
@@ -290,124 +293,51 @@ def client_part(name):
     return aihub.client_part(name)
 
 
-# ---- Moved to aihubclient/ (client aihub-1.17.0): each name below loads its module and passes this program,
-# so commands, hooks, the receiver and tests still find it here.
-# aihubclient/switch_launch.py
-def start_desktop(*args, **kwargs): return client_part('switch_launch').start_desktop(HERE, *args, **kwargs)
-def build_argv(*args, **kwargs): return client_part('switch_launch').build_argv(HERE, *args, **kwargs)
-def to_clipboard(*args, **kwargs): return client_part('switch_launch').to_clipboard(HERE, *args, **kwargs)
-def notify(*args, **kwargs): return client_part('switch_launch').notify(HERE, *args, **kwargs)
-def terminal_command(*args, **kwargs): return client_part('switch_launch').terminal_command(HERE, *args, **kwargs)
-def spawn_window(*args, **kwargs): return client_part('switch_launch').spawn_window(HERE, *args, **kwargs)
-def start_in_window(*args, **kwargs): return client_part('switch_launch').start_in_window(HERE, *args, **kwargs)
-def start_agent(*args, **kwargs): return client_part('switch_launch').start_agent(HERE, *args, **kwargs)
-def launch(*args, **kwargs): return client_part('switch_launch').launch(HERE, *args, **kwargs)
-def spawn_detached(*args, **kwargs): return client_part('switch_launch').spawn_detached(HERE, *args, **kwargs)
-def via_cmd(*args, **kwargs): return client_part('switch_launch').via_cmd(HERE, *args, **kwargs)
-def cmd_safe(*args, **kwargs): return client_part('switch_launch').cmd_safe(HERE, *args, **kwargs)
-def prompt_file_for(*args, **kwargs): return client_part('switch_launch').prompt_file_for(HERE, *args, **kwargs)
-def pointer(*args, **kwargs): return client_part('switch_launch').pointer(HERE, *args, **kwargs)
-def cmd_argv(*args, **kwargs): return client_part('switch_launch').cmd_argv(HERE, *args, **kwargs)
-# aihubclient/switch_back.py
-def pick_next(*args, **kwargs): return client_part('switch_back').pick_next(HERE, *args, **kwargs)
-def transcript_tail(*args, **kwargs): return client_part('switch_back').transcript_tail(HERE, *args, **kwargs)
-def last_prompt(*args, **kwargs): return client_part('switch_back').last_prompt(HERE, *args, **kwargs)
-def mark_context(*args, **kwargs): return client_part('switch_back').mark_context(HERE, *args, **kwargs)
-def write_note(*args, **kwargs): return client_part('switch_back').write_note(HERE, *args, **kwargs)
-def backup(*args, **kwargs): return client_part('switch_back').backup(HERE, *args, **kwargs)
-def continuation_prompt(*args, **kwargs): return client_part('switch_back').continuation_prompt(HERE, *args, **kwargs)
-def out_of_usage(*args, **kwargs): return client_part('switch_back').out_of_usage(HERE, *args, **kwargs)
-def usage_line(*args, **kwargs): return client_part('switch_back').usage_line(HERE, *args, **kwargs)
-def plan_back(*args, **kwargs): return client_part('switch_back').plan_back(HERE, *args, **kwargs)
-def switch(*args, **kwargs): return client_part('switch_back').switch(HERE, *args, **kwargs)
-def parse_reset(*args, **kwargs): return client_part('switch_back').parse_reset(HERE, *args, **kwargs)
-def cmd_back_wait(*args, **kwargs): return client_part('switch_back').cmd_back_wait(HERE, *args, **kwargs)
-def back_session(*args, **kwargs): return client_part('switch_back').back_session(HERE, *args, **kwargs)
-def cmd_back(*args, **kwargs): return client_part('switch_back').cmd_back(HERE, *args, **kwargs)
-def cmd_hook(*args, **kwargs): return client_part('switch_back').cmd_hook(HERE, *args, **kwargs)
-def cmd_now(*args, **kwargs): return client_part('switch_back').cmd_now(HERE, *args, **kwargs)
-def cmd_run(*args, **kwargs): return client_part('switch_back').cmd_run(HERE, *args, **kwargs)
-# aihubclient/switch_handoffs.py
-def remember(*args, **kwargs): return client_part('switch_handoffs').remember(HERE, *args, **kwargs)
-def known_folder(*args, **kwargs): return client_part('switch_handoffs').known_folder(HERE, *args, **kwargs)
-def remember_conversation(*args, **kwargs): return client_part('switch_handoffs').remember_conversation(HERE, *args, **kwargs)
-def handoff_conversation(*args, **kwargs): return client_part('switch_handoffs').handoff_conversation(HERE, *args, **kwargs)
-def cmd_send(*args, **kwargs): return client_part('switch_handoffs').cmd_send(HERE, *args, **kwargs)
-def send_overflow(*args, **kwargs): return client_part('switch_handoffs').send_overflow(HERE, *args, **kwargs)
-def resolve_model(*args, **kwargs): return client_part('switch_handoffs').resolve_model(HERE, *args, **kwargs)
-def cmd_overflow(*args, **kwargs): return client_part('switch_handoffs').cmd_overflow(HERE, *args, **kwargs)
-def cmd_handoff_model(*args, **kwargs): return client_part('switch_handoffs').cmd_handoff_model(HERE, *args, **kwargs)
-def headless_argv(*args, **kwargs): return client_part('switch_handoffs').headless_argv(HERE, *args, **kwargs)
-def run_headless(*args, **kwargs): return client_part('switch_handoffs').run_headless(HERE, *args, **kwargs)
-def headless_pickup(*args, **kwargs): return client_part('switch_handoffs').headless_pickup(HERE, *args, **kwargs)
-def cmd_sent(*args, **kwargs): return client_part('switch_handoffs').cmd_sent(HERE, *args, **kwargs)
-def tasks_waiting_note(*args, **kwargs): return client_part('switch_handoffs').tasks_waiting_note(HERE, *args, **kwargs)
-def cmd_inbox(*args, **kwargs): return client_part('switch_handoffs').cmd_inbox(HERE, *args, **kwargs)
-def cmd_pickup(*args, **kwargs): return client_part('switch_handoffs').cmd_pickup(HERE, *args, **kwargs)
-# aihubclient/switch_usage.py
-def _lines(*args, **kwargs): return client_part('switch_usage')._lines(HERE, *args, **kwargs)
-def list_models(*args, **kwargs): return client_part('switch_usage').list_models(HERE, *args, **kwargs)
-def codex_models(*args, **kwargs): return client_part('switch_usage').codex_models(HERE, *args, **kwargs)
-def ollama_models(*args, **kwargs): return client_part('switch_usage').ollama_models(HERE, *args, **kwargs)
-def cmd_detect(*args, **kwargs): return client_part('switch_usage').cmd_detect(HERE, *args, **kwargs)
-def ask_chain(*args, **kwargs): return client_part('switch_usage').ask_chain(HERE, *args, **kwargs)
-def cmd_choose(*args, **kwargs): return client_part('switch_usage').cmd_choose(HERE, *args, **kwargs)
-def usage_metrics(*args, **kwargs): return client_part('switch_usage').usage_metrics(HERE, *args, **kwargs)
-def report_usage_left(*args, **kwargs): return client_part('switch_usage').report_usage_left(HERE, *args, **kwargs)
-def cmd_statusline(*args, **kwargs): return client_part('switch_usage').cmd_statusline(HERE, *args, **kwargs)
-def low_instruction(*args, **kwargs): return client_part('switch_usage').low_instruction(HERE, *args, **kwargs)
-def cmd_guard(*args, **kwargs): return client_part('switch_usage').cmd_guard(HERE, *args, **kwargs)
-def settle_low_flags(*args, **kwargs): return client_part('switch_usage').settle_low_flags(HERE, *args, **kwargs)
-def cmd_install(*args, **kwargs): return client_part('switch_usage').cmd_install(HERE, *args, **kwargs)
-def cmd_status(*args, **kwargs): return client_part('switch_usage').cmd_status(HERE, *args, **kwargs)
-# aihubclient/usage_here.py (client aihub-1.34.0, hub 1.81.0)
+# ---- The handoff commands live in aihubclient/ (client aihub-1.17.0 onward). Each name in FORWARDED is made below by _forward: it loads its
+# module and passes this program, so aihub.py, the receiver and tests still find every name here, and tests can patch it here.
+FORWARDED = {
+    'switch_launch': ('start_desktop build_argv to_clipboard notify terminal_command spawn_window start_in_window start_agent launch '
+        'spawn_detached via_cmd cmd_safe prompt_file_for pointer cmd_argv'),
+    'switch_back': ('pick_next transcript_tail last_prompt mark_context write_note backup continuation_prompt out_of_usage usage_line '
+        'plan_back switch cmd_hook cmd_now cmd_run'),
+    'switch_return': 'parse_reset cmd_back_wait back_session cmd_back',
+    'switch_handoffs': ('remember known_folder remember_conversation handoff_conversation cmd_send send_overflow resolve_model cmd_overflow '
+        'cmd_handoff_model headless_argv run_headless headless_pickup cmd_sent tasks_waiting_note cmd_inbox cmd_pickup'),
+    'switch_usage': ('_lines list_models codex_models ollama_models cmd_detect ask_chain cmd_choose usage_metrics report_usage_left '
+        'cmd_statusline low_instruction cmd_guard settle_low_flags cmd_install cmd_status'),
+    'usage_here': 'cmd_usage',
+    'conversation_carry': 'cmd_carry',
+}
+
+
+def _forward(module, name):
+    """A function named `name` that runs aihubclient/<module>.py's own `name` with this program as its first argument."""
+    def call(*args, **kwargs): return getattr(client_part(module), name)(HERE, *args, **kwargs)
+    call.__name__ = call.__qualname__ = name; call.__doc__ = f'aihubclient/{module}.py: {name}(hub, ...)'
+    return call
+
+
+for _module, _names in FORWARDED.items():
+    for _name in _names.split(): globals()[_name] = _forward(_module, _name)
+del _module, _names, _name
+# aihubclient/usage_here.py under other names (client aihub-1.34.0, hub 1.81.0)
 def usage_stats(*args, **kwargs): return client_part('usage_here').stats(HERE, *args, **kwargs)
 def report_limit(*args, **kwargs): return client_part('usage_here').report(HERE, *args, **kwargs)
-def cmd_usage(*args, **kwargs): return client_part('usage_here').cmd_usage(HERE, *args, **kwargs)
+
+
+COMMANDS = {'detect': 'cmd_detect', 'choose': 'cmd_choose', 'install': 'cmd_install', 'hook': 'cmd_hook', 'now': 'cmd_now', 'run': 'cmd_run',
+            'status': 'cmd_status', 'back': 'cmd_back', 'back-wait': 'cmd_back_wait', 'send': 'cmd_send', 'sent': 'cmd_sent', 'overflow': 'cmd_overflow',
+            'handoff-model': 'cmd_handoff_model', 'pickup': 'cmd_pickup', 'inbox': 'cmd_inbox', 'statusline': 'cmd_statusline', 'guard': 'cmd_guard',
+            'usage': 'cmd_usage', 'carry': 'cmd_carry'}
+
+
+def build_parser():
+    """The command line (aihubclient/switch_parser.py, client aihub-1.57.0)."""
+    return client_part('switch_parser').build_parser(__doc__)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest='cmd', required=True)
-    d = sub.add_parser('detect'); d.add_argument('--models', action='store_true'); d.add_argument('--json', action='store_true')
-    c = sub.add_parser('choose'); c.add_argument('--set', metavar='AGENT[:MODEL],...')
-    c.add_argument('--mode', choices=['auto', 'desktop', 'terminal'],
-                   help='auto (default): desktop app where one is registered, else the CLI in a terminal; desktop or terminal: only that')
-    i = sub.add_parser('install'); i.add_argument('agent'); i.add_argument('--uninstall', action='store_true')
-    h = sub.add_parser('hook'); h.add_argument('agent'); h.add_argument('--dry-run', action='store_true')
-    n = sub.add_parser('now'); n.add_argument('--from', dest='from_agent', default=''); n.add_argument('--dir')
-    n.add_argument('--reason', default='manual switch'); n.add_argument('--ask', action='store_true')
-    n.add_argument('--new-window', action='store_true'); n.add_argument('--dry-run', action='store_true')
-    n.add_argument('--back-in', type=float, metavar='HOURS', help='offer to switch back to --from after this many hours')
-    n.add_argument('--session', default='', help="--from's conversation id, so switching back reopens that same conversation")
-    n.add_argument('--transcript', default='', help="--from's transcript file (tells whether it continued by itself after the reset)")
-    b = sub.add_parser('back'); b.add_argument('--dir'); b.add_argument('--yes', action='store_true')
-    b.add_argument('--new-window', action='store_true', help='for a stand-in agent handing the task back: do the switch back in a terminal window')
-    bw = sub.add_parser('back-wait'); bw.add_argument('--key', required=True)
-    sub.add_parser('sent')
-    se = sub.add_parser('send'); se.add_argument('--to', default='', metavar='DEVICE'); se.add_argument('--note', default='')
-    se.add_argument('--agent', default=''); se.add_argument('--dir'); se.add_argument('--from', dest='from_agent', default='')
-    pk = sub.add_parser('pickup'); pk.add_argument('--id'); pk.add_argument('--dir'); pk.add_argument('--agent')
-    pk.add_argument('--no-launch', action='store_true')
-    pk.add_argument('--new-conversation', action='store_true', help='start a new conversation instead of carrying on the last one this computer had on the project')
-    pk.add_argument('--background', action='store_true', help='use the known/default project folder without prompting')
-    pk.add_argument('--headless', action='store_true', help='run the task unattended with the agent\'s non-interactive mode, save the result and report it')
-    ov = sub.add_parser('overflow', help='where tasks go when every model on this computer is out of usage')
-    ov.add_argument('--to', metavar='COMPUTER'); ov.add_argument('--agent', default='opencode'); ov.add_argument('--off', action='store_true')
-    hm = sub.add_parser('handoff-model', help='preferred models of an agent for handoffs arriving here, e.g. handoff-model opencode "mistral large 4" "deepseek 4.1 flash"')
-    hm.add_argument('agent'); hm.add_argument('models', nargs='*')
-    sub.add_parser('inbox')
-    r = sub.add_parser('run'); r.add_argument('agent'); r.add_argument('args', nargs=argparse.REMAINDER)
-    la = sub.add_parser('launch'); la.add_argument('--dir', required=True); la.add_argument('--from', dest='from_agent', default='')
-    la.add_argument('--entry', default=''); la.add_argument('--session', default='')
-    sub.add_parser('statusline')
-    g = sub.add_parser('guard'); g.add_argument('agent', nargs='?', default='claude'); g.add_argument('--event', default='')
-    sub.add_parser('status')
-    us = sub.add_parser('usage', help="this computer's own usage stats per agent; --report tells the AI Hub about the agents that are out")
-    us.add_argument('--agent', default='', help='only this agent (claude, codex, opencode, ...)')
-    us.add_argument('--report', action='store_true', help='tell the AI Hub (usage_limit_hit) about each agent these stats show as out of usage')
-    us.add_argument('--json', action='store_true')
-    args = p.parse_args(argv)
+    args = build_parser().parse_args(argv)
     if args.cmd == 'launch':
         try:
             code = launch(args.dir, args.from_agent, args.entry, args.session)
@@ -417,9 +347,7 @@ def main(argv=None):
                 input('Press Enter to close. ')
             code = 1
         sys.exit(code or 0)
-    code = {'detect': cmd_detect, 'choose': cmd_choose, 'install': cmd_install, 'hook': cmd_hook, 'now': cmd_now,
-     'run': cmd_run, 'status': cmd_status, 'back': cmd_back, 'back-wait': cmd_back_wait, 'send': cmd_send, 'sent': cmd_sent, 'overflow': cmd_overflow, 'handoff-model': cmd_handoff_model,
-     'pickup': cmd_pickup, 'inbox': cmd_inbox, 'statusline': cmd_statusline, 'guard': cmd_guard, 'usage': cmd_usage}[args.cmd](args)
+    code = globals()[COMMANDS[args.cmd]](args)
     if args.cmd == 'usage' and code:
         sys.exit(code)
 

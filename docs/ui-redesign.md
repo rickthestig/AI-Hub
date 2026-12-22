@@ -1,0 +1,314 @@
+# UI redesign and usability: what is built
+
+The plan is in [Hub plans](orchestration-roadmap.md#major-ui-redesign-and-simplification) (UI-01 to UI-07), with the
+[usability items](orchestration-roadmap.md#usability-and-quality-of-life) and the [first vertical slice](orchestration-roadmap.md#first-vertical-slice).
+This page says what each release built, where it lives and what is still untried. Built by Claude Duet from Erek's ask of Dec 21, 2026:
+"Let's also work on the new UI and UX improvements in the roadmap".
+
+Every change keeps the old routes, saved layouts and server checks; nothing here grants access or changes a policy.
+
+## Board and task detail (UI-02, first part of UI-06), hub 1.195.0
+
+static/js/board-views.js wraps board.js (boardPanel, boardCard, boardRefresh, boardOpen) the way route.js wraps view; the board's data,
+statuses, review rules and Card detail choice are unchanged. Test: portal_tests/board_views_test.js.
+
+- **Board or List.** The same cards as columns or as one readable list. With no choice made, a window under 720 px starts on List; the choice is
+  kept in this browser (`aihub.board.view`). List hides an empty Needs you column and keeps each column's heading in view.
+- **Three-line card.** Title (two lines at most), project and who has it, and one status in words with how long: Waiting for a worker · 8
+  min, Running on eg-server · 3 min, Ready for your review, Waiting for 1 prerequisite, Paused, Being broken into tasks. A status is a mark
+  and words, never colour alone. With Card detail Standard or Compact the other lines fold away, except an alert, settings that changed
+  under a run and claims that do not match; Detailed shows every line as before.
+- **Hit areas.** The card is one button; the tick box for Select and Move to review sit beside it, in its wrapper, never inside it.
+- **Task pop-up.** It starts with What happened, What is blocking it (prerequisites, waiting for yes or tools, no worker yet, a quiet agent,
+  a lost hold, the last try's reason) and What you can do. Last check-in and last output show apart, so a quiet agent is not taken for a dead
+  one. Check again re-reads the task (a read). Previous and Next move through the cards in the order they show. History folds. From 1280 px
+  the pop-up docks at the right with the board beside it.
+- **Partial failure.** When the task's full detail cannot be read, the pop-up opens anyway with the title, status and note the board holds,
+  the reason and a Retry; Close works.
+- **Select.** Tick cards, then Set task group, Pause or Resume. A preview names how many change and which are left out and why (only a
+  waiting task joins a task group; finished ones are left out). Each change is its own request; those that fail stay ticked and are named.
+  There are no bulk approvals, deploys or removals.
+
+Untried: a real phone and a wide desktop on the live hub; a screen reader on the new status words.
+
+## A calmer Home (UI-01, UI-07, UX-HOME), hub 1.196.0
+
+static/js/home-calm.js, a pilot you turn on and off with the chip on Home (Try the simpler Home, Classic Home), kept in this browser
+(`aihub.home.layout`). While it is on, static/js/home.js hands its refresh to it; Classic Home is unchanged. Test: portal_tests/home_calm_test.js.
+
+- **Five parts in reading order.** Continue (the newest task that needs you, is in review or is running, else your latest project, with
+  Resume), Needs attention (decisions from the decision inbox or approvals, tasks that need you, work no worker took or whose agent went quiet,
+  failed deploys, checks to run again: three rows and View all), In progress (five running or in review, with the board's status words),
+  Recent changes (finished tasks, deploys that went live and saves, newest three) and one line about the computers (how many report, whether
+  the board hands out work, failing deploys) with their rows folded under it. Widgets stay below Home as before.
+- **Each source on its own.** Tasks, decisions, computers, projects and deployments are read separately; one that fails says "We couldn't load
+  deployments. Your other work is available." in its own part with a Retry that reads only that source. "You're caught up." shows only after
+  the decisions, tasks and deployments were read; an unknown stays unknown ("Computers: not known").
+- **Calm updates.** While you read lower down (scrolled more than 120 px), new urgent rows wait behind "N new updates"; while a Home control
+  has focus Home does not redraw; the system line keeps its open or closed state.
+- **Narrow Home.** One column below 900 px of Home; below 700 px Needs attention moves above Continue.
+- **First use.** With no projects and no tasks: "Start with an example or bring in your work." with New project (and Try an example from
+  1.197.0).
+- **One New menu (UI-07).** On Home the header's New task and New project become one New menu (New task when you may add tasks, New
+  project, Try an example), with arrow keys and Escape. Board keeps its Add.
+- **Empty states.** "No computer can take a task yet." with Show what's missing when no computer reports and nothing runs; "Nothing
+  running right now." otherwise.
+
+Untried: a real phone and desktop, a person reading Home while it updates.
+
+## Try an example (first vertical slice, UX-ONBOARD, START-01 to START-06 in part), hub 1.197.0
+
+static/js/start-example.js and the create form in static/js/projects.js. Test: portal_tests/start_example_test.js.
+
+- **The practice project.** Try an example (Home's welcome card, Simpler Home's first-use part, the New menu) opens a pop-up labelled Practice
+  project. It shows the task "The Getting started link points to a page that doesn't exist.", the three sample files and the broken line;
+  See proposed fix shows the one-line diff and explains a revision; Check the change runs a check over the sample files only (every Markdown
+  link must point at a file in the sample) and says so; Accept in example changes the sample in this page, with Undo; the finish says "You
+  reviewed a change and checked the result. Nothing was published." and that accepting and deploying are separate. Start my project opens the
+  ordinary New project form with an empty name; Finish and Close throw the sample away; Try again starts over; a reload starts over.
+- **No requests.** The example calls nothing on the hub: no project, task, agent, provider, connector or deploy; the test fails on any
+  request. Only the choice to skip the welcome card is kept (`aihub.example.skip`).
+- **The welcome card (START-01, START-03).** On Classic Home, "What would you like to do?" with Try an example, Start a project, Open existing
+  work (Connect devices, where it is shown) and Skip for now. It shows only after the hub answered that this account has no projects and no
+  board work; a failed read never counts as a new hub. Skipped stays skipped; real work replaces it. Simpler Home shows its own first-use part.
+- **Starter files and Project configuration (START-05).** The New project form's Template is now Starter files ("Creates README.md and
+  AI_CONTEXT.md as the first saved version"); the project Settings panel Template is now Project configuration ("A configuration template,
+  not starter files").
+- **A project made without its starter files (START-06, part).** The project opens with "Project created. The starter files were not
+  saved: ..." and Retry starter files. The retry reads the project first and saves on revision 0 only, so it never makes a second project and
+  never writes over a later save.
+- **A lost answer on Create.** When the answer to Create is lost (a network error or time-out), the form checks the project list for a
+  project of that name made since you pressed Create before saying anything: found, it opens it; not found, it says nothing was saved and
+  that you can try again. This is a check by name and time, not a receipt from the hub: a server-side receipt bound to the calling key
+  is not built.
+
+Not built: the moderated sessions and measurements of START-08; a server receipt for creation.
+
+## Project tools (UX-PROJECT, UX-PERSONAL, the project tools menu of UI-03), hub 1.198.0
+
+static/js/project-tools.js adds Tools to the project page's shortcuts. Test: portal_tests/project_tools_test.js.
+
+- **Two actions.** Tools, then Tests, Changes (the merge queue), Graph, Automation, Find the breaking revision, Release safeguards,
+  Decisions or Fixtures. Each runs the same code as in the Work Log, with this project already chosen.
+- **Context kept.** The tool opens in its own pop-up headed with the project and its revision ("Jobsite · revision 7 (latest)"). Back to
+  project closes it; the project tab, filters and scroll are as they were. Viewing an older revision, the pop-up first says the tool reads
+  the project as it is now.
+- **No crossed answers.** Each opening has its own output; an answer that comes back after another tool or project took over is dropped.
+- **Pins (UX-PERSONAL).** Pin a tool and it shows as its own button among the shortcuts, on this device (`aihub.project.pins`); Restore
+  default unpins all. A tool shows only when your key may read its data, so a revoked tool leaves the menu and the pins.
+- **Phones.** The New and Tools menus open as a sheet at the bottom of the window.
+
+Not built yet from UI-03: the four-destination navigation with Review and the reduced project tabs (the existing navigation presets stay).
+
+## Settings by what you want to do (UX-SETTINGS, the settings index of UI-04), hub 1.199.0
+
+static/js/settings-intents.js. Test: portal_tests/settings_intents_test.js.
+
+- **Plain requests.** Settings' Find a setting box also matches what people ask for: Stop spending, Limit what the board may spend, Keep working
+  overnight, Do not send code outside, Why is my task stuck?, Make this computer a worker, Fix the wrong agent name, Where did my change go?,
+  Undo an update, Hide widgets, Move my hub, with their usual words (budget, laptop off, private, rollback, migrate...). Three at most show
+  first under Suggested.
+- **Where and what.** Each suggestion says where it leads (Settings › Usage and alerts › Spending limits) and one sentence on what it does and
+  how it differs from what people mix it up with: a budget warns and never stops an agent, a routing limit stops new work, a hold keeps money
+  aside; where an agent runs and whether its container reaches the internet are two controls; rolling the hub back, pinning a client and
+  restoring a project revision are three undos.
+- **An index only.** It opens existing tabs and panels (or the Board, Connect devices, Home), keeps no settings of its own, and leaves out a
+  tab you cannot see. Enter opens the first suggestion.
+
+Not built yet from UI-04: the seven-group settings layout, the scope selector with inherited values and reset preview.
+
+## Automation windows and Work Log parts (UX-SAFETY, UX-STATE), hub 1.200.0
+
+hubstore/automation_control.py and static/js/board.js (wlControl, wlRetry). Tests: hub_tests/window_safety_cases.py,
+portal_tests/window_state_test.js. See also docs/automation-control.md.
+
+- **Exact end or end of day.** Until the end of the day is its own choice (saved as 24:00); an exact 23:59 round-trips unchanged. Before,
+  the portal turned 23:59 into midnight.
+- **Local time or a fixed offset.** The window either follows a time zone's local time through clock changes (the browser's own is
+  offered, America/Chicago here) or keeps a fixed offset from UTC; the choice is shown as such. A zone name the hub's computer cannot read is
+  refused with that reason.
+- **The next three windows** show in the dry run (in the window's zone, and in your own time when they differ), including overnight windows.
+- **Save asks first.** Save policy runs the dry run and asks with what each step may do and the next windows; Cancel sends nothing.
+- **Work Log parts (UX-STATE).** Saved filters, Today's summary and How work went each say when they could not load, with a Retry that reads
+  only that part; the search and what you typed stay.
+
+## One review page (UI-05, UX-REVIEW), hub 1.201.0
+
+static/js/review-surface.js over the decision page in static/js/approvals.js (approvalsDecisionOpen, which now remembers the page it drew as
+approvalsDecisionLast). Test: portal_tests/review_surface_test.js.
+
+- **The decision first.** What changed (the files, or the summary), Why it matters (an out-of-date reason, the named risks, projects a
+  contract change breaks), What passed (the failure reproduced, the fix, the whole suite), What remains unknown (a suite not run, checks not
+  done, costs not reported, no checks attached) and What this button does. The full evidence, cost, who decides and history follow under
+  one folded section, open by default.
+- **Separate outcomes.** Proposed, Checked, Accepted, Deployed and Observed healthy each show yes, no or not shown here. Accepting a change
+  never marks it deployed.
+- **A named yes.** Approve change or Approve deployment, in the footer with Decline, Defer a day and Close. When the page says the evidence is
+  out of date (a newer revision arrived, or a repair was verified on an older one) the yes is off and the reason shows above the footer.
+- **Your note.** A note box on the page, kept in this tab only (sessionStorage `aihub.review.note.<key>`), never sent. It survives a redraw,
+  a fresh sign-in and someone else deciding first, when it says it is still there to copy.
+- **After a decision.** Next decision opens the next one waiting for you (or says you are caught up); Back to list opens Approvals.
+
+Not built yet from UI-05: split and unified diffs with next changed file and hidden unchanged regions, the paired base and candidate checks
+with environment and check age, Request changes, and showing reversibility before approval. A lost response still goes through the page's
+existing reconcile.
+
+## Keyboard and focus (UX-ACCESS), hub 1.202.0
+
+static/js/access-keys.js. Test: portal_tests/access_keys_test.js.
+
+- **Escape clears the query first.** In any search box (type=search, or an input marked data-query) that has text, Escape clears it and
+  redraws what it filters, and the pop-up around it stays open; the next Escape closes it. Boxes with their own Escape handling (the board's
+  query, the file explorer's filter, Settings' Find a setting) keep it; the pop-up still stays open for that first Escape.
+- **Focus comes back.** Opening a pop-up remembers what had focus; closing it returns focus there, or, when the page redrew that control
+  meanwhile, to the control with the same id or the same label in the same place. A page that moves focus on purpose when a pop-up closes
+  keeps that.
+- **Not by colour alone.** Status chips from 1.195.0 carry a mark and words; nothing new here is shown by colour only.
+
+Not built yet: UX-GRAPH (start the graph at the selected change, one hop, list kept in step), UX-OFFLINE (sync status and a side-by-side
+conflict preview in the desktop shell), and the checks at 320 px and 200% zoom for every tool group beyond the layout check's own widths.
+
+## Create a project exactly once (UX-12, completes START-06), hub 1.203.0
+
+hubstore/projects.py (create_project request_id, check_only; table create_receipts), hubstore/access.py (a replay is not a new project),
+server.py and hubstore/admin_api.py (the hub names the caller), static/js/projects.js. Tests: hub_tests/create_receipt_cases.py,
+portal_tests/create_once_test.js.
+
+- **A receipt per intent.** The portal makes one request id per deliberate Create and keeps it while the form is unchanged; editing the
+  name, description, environment or starter makes a new one, and so does a second deliberate Create with the same name. The Hub writes the
+  receipt in the same transaction as the project, bound to the authenticated caller (the key, or `web` for the portal) and to the
+  normalized input. The same request again returns the same project with `replayed: true`; the same id with other input is refused; another
+  caller's id reads as unknown and tells nothing. Receipts last 7 days. A replay checks the caller can still read the project and does not
+  run the new-project setup again.
+- **Three results in the form.** Created opens the confirmed project. Not created (the Hub said no, or has nothing for this request) keeps
+  the form; Send again repeats the same request. Still checking keeps the form with Check status, a `check_only` read that never creates.
+  An older Hub without receipts says it cannot confirm and offers Projects; the 1.197.0 name-and-time match is gone.
+- **Starter files on the confirmed project.** The project is read first: revision 0 gets the files; files already there (a lost answer)
+  count as saved; any other saved version is left alone and said so. A lost answer while saving them is not repeated blind: Retry starter
+  files reads first too.
+- **For agents.** `create_project(name, description, environment, request_id, check_only)`: send the same request_id on a retry.
+
+## Review notes and focus that hold up (UX-13, UX-14), hub 1.204.0
+
+static/js/review-surface.js (notes) and static/js/access-keys.js (focus). Tests: portal_tests/review_surface_test.js,
+portal_tests/access_keys_test.js.
+
+- **A note per account, hub and decision (UX-13).** Kept in the tab under a key that names the hub's address, the signed-in account and
+  the decision, with the latest revision when it was written; a newer revision is pointed out. Another account in the same tab sees
+  nothing, and 1.201.0's notes (which had no account in the key) are removed unread. When storage is refused the note lives for this visit,
+  the page says so, and leaving asks first. Discard note clears it. Labelled Private note: it is never sent; a request to the author is a
+  separate step (UX-20).
+- **Focus by identity (UX-14).** The opener is remembered with its row (data-id, data-pid, data-key or data-task) and its place among
+  same-label controls there. On close, focus goes to that control, then the same row's control after a reorder, then the same id, then the
+  same place by label; when the row is gone, to the next row still shown or the list's heading, with the notice "The item you opened is no
+  longer in this list." Controls under a hidden ancestor are skipped. The first Escape clears a search, a second quick one closes the
+  pop-up.
+
+## Interrupted actions and honest preferences (UX-15, UX-16), hub 1.205.0
+
+static/js/pending-outcomes.js and static/js/prefs.js (used by board-views.js, home-calm.js, project-tools.js and start-example.js). Tests:
+portal_tests/pending_outcomes_test.js, portal_tests/prefs_test.js.
+
+- **Waiting to confirm (UX-15).** The portal's `api` is wrapped for a set of writes: approval_approve, approval_decline, deploy_approve,
+  deploy_reject, device_code_approve, board_task_set, board_add, task_create and handoff_send. When one's answer is lost, it is listed under
+  the page header (localStorage per hub address and account, so every tab shows it and a result found in one tab shows in the others) and
+  the error says to check before doing it again. Check status uses a read only: approvals_inbox, deploys_held, device_codes_waiting or
+  board_task_get, and says Done, No longer waiting (decided, by this or someone else), Not done, or Outcome unknown. Actions with no read
+  stay Outcome unknown with where to look. Nothing is ever repeated automatically, so no second task or deploy starts by itself. Entries
+  last a day; Dismiss clears one everywhere. Creating a project uses its own receipt (1.203.0).
+- **Preferences that say how long they last (UX-16).** prefGet and prefSet keep a choice per signed-in account in this browser; a choice
+  saved before 1.205.0 moves under the first account that reads it. When storage is refused the choice works for this visit and the page
+  says so once; the Tools menu's Restore default says where pins are kept. A tool you may no longer use leaves the menu and the pins (as
+  in 1.198.0).
+
+## Catch up, what runs next, why a task is stuck (UX-17, UX-18, UX-19), hub 1.206.0
+
+static/js/catch-up.js, static/js/blockers.js, hubstore/upcoming.py (upcoming_runs, an owner's read). Tests:
+portal_tests/catch_up_test.js, hub_tests/upcoming_cases.py.
+
+- **Since you last looked (UX-17).** A folded section at the top of Home in both layouts, from board_completed, board_list, approvals_inbox,
+  incidents_list and cost_ledger: tasks finished, new blockers (each with uxBlocker's why and next step), decisions made, incidents opened
+  (one line per incident, however many failures it groups) and spending (reported apart from estimated). The point starts a day before your
+  first visit and moves only on Mark reviewed (kept per account with prefs.js); Undo restores the previous one. Opening Home, a second tab or
+  a part that failed to load never moves it, and Mark reviewed stays off until every part has loaded.
+- **What runs next (UX-18).** upcoming_runs(hours) lists routines (next_run), scheduled tests (maint_tests_get's next run, computers, zone,
+  last run's length as an estimate) and automation windows (window_next) in time order. A clock change in the schedule's zone before a run is
+  said; two runs on one computer whose times overlap (the estimate, or 15 minutes) are named on both and in conflicts. Home shows the next
+  ten in your time, with the schedule's zone when it differs. It writes nothing.
+- **Why a task is stuck (UX-19).** uxBlocker(task) gives one explanation for the Board pop-up's new Next step section and Home's catch-up:
+  why, the age of that evidence, who can resolve it, one safe next step, and whether it can go on if this device goes offline. A healthy
+  running task, a computer that stopped answering, a usage hold, a waiting approval and a missing folder each get a different next step; a
+  computer with no recent sign makes the offline answer Unknown.
+
+## Review a repair in context (UX-20, the rest of UI-05), hub 1.207.0
+
+static/js/review-surface.js; hubstore/decision_inbox.py decision_request_changes and cr_feedback; hubstore/proposals.py (proposals_mine
+feedback). Tests: portal_tests/review_surface_test.js, hub_tests/request_changes_cases.py.
+
+- **Checks before and after.** From the decision's repair evidence: the failing run on the base beside the candidate's run of the same check,
+  then the whole suite (not run on the base). Each says its revision; the image digest says whether the environment was the same. Missing
+  evidence is shown as Missing (neutral), never as a failure; a candidate run on an older revision than the base is marked not comparable.
+- **Changes.** Per file: path, status and +/- counts, Unified or Split (phones default to Unified), Next changed file, generated files
+  (lock files, minified or build output) folded with a sentence, binary or empty diffs described, and a note when only the start is shown.
+- **Request changes.** In the footer of an open decision that holds a proposed change. The composer is separate from the private note and
+  names the recipient first. decision_request_changes(key, item, message) stores the message (cr_feedback), adds "Changes requested" to the
+  decision's history, and leaves the change waiting; proposals_mine lists it as feedback for the key that proposed it. Owners and security
+  admins may send it.
+- **What can be undone.** Beside What this button does: restoring the previous revision for a change, deploying an earlier one for a deploy
+  (data the running app changed is not undone).
+
+## Why a setting wins (UX-21), hub 1.208.0
+
+hubstore/setting_effective.py (setting_effective, an owner's read), static/js/setting-why.js, static/js/project-tools.js (Tools entry),
+static/js/settings-intents.js (locked entries). Tests: hub_tests/setting_effective_cases.py, portal_tests/setting_why_test.js,
+portal_tests/settings_intents_test.js.
+
+- **The value from the evaluator that runs work.** Budget uses route_rules.effective over the hub's and the project's routing rules (the
+  lower cap holds; a project cannot loosen the hub, and conflicts say so); network uses environments.project_egress; automation uses
+  automation_control.control_dry_run (the hub stop switch, a project pause, the policy, the window, spending caps and stop conditions).
+- **The pop-up.** What holds now; Where it comes from (each source, its value, and whether it decides); settings that do not take effect;
+  who can change it, and for someone who may not, who to ask and where; the work it affects (for internet: waiting work gets the new list,
+  running work keeps the one it started with); Preview reset (changes nothing) and, for owners, Reset to default for internet and
+  automation, which re-reads the setting first and stops if it changed.
+- **Stale saves stopped.** setting_effective returns a version that changes when any source changes. When the Automation form (control_get)
+  or a project's Internet panel opens, the version is noted; control_set and project_egress_set re-read it first and refuse with the reason
+  when it moved, leaving the form as typed. Your own saves, pauses and resumes move the noted version along.
+- **Locked, not hidden.** A Settings plain request whose tab you may not open shows as locked with who changes it and the place to name.
+
+## The graph around a change, offline edits field by field (UX-22, UX-23, UX-GRAPH, UX-OFFLINE), hub 1.209.0
+
+static/js/graph-focus.js (grFocus, grFocusBar, gfOpen; used by wlGraph in board.js and the review page), static/js/offline-reconcile.js
+(odConflict, odStatusLine; used by wlOffline), hubstore/offline.py (field rows, od_conflict_base, offline_resolve fields). Tests:
+portal_tests/graph_focus_test.js, portal_tests/offline_reconcile_test.js, hub_tests/offline_fields_cases.py.
+
+- **Graph around a change (UX-22).** wlGraph takes focus (files, or folders ending in /), hops (1 by default, 2, or 0 for everything)
+  and kinds. grFocus keeps the nodes within that many steps of the focus and the edges between them, and both the drawing and the "Every
+  edge" list use that one result. It only removes from what graph_view returned, so projects a person may not read stay out as before. The
+  review page's Changes give each file See in the graph; its pop-up's Back to the review closes it and focus returns to that button.
+- **Offline field by field (UX-23).** An offline task edit carries base_fields, the values it was made from (stored with a conflict in
+  od_conflict_base). offline_devices lists each conflict's fields with the saved value, your draft and the hub's value now, and a kind:
+  yours_only, same or conflict. offline_resolve(id, 'mine', fields) puts in only those fields and leaves the hub's other changes; a field you
+  did not change is refused before anything is settled. Copy my draft copies your values. Drafts are still sent once however often the
+  desktop reconnects, and approvals are never replayed.
+- **Offline status (UX-OFFLINE).** The Offline panel says how many drafts wait and when the desktop last reached the hub.
+
+Not built yet: the desktop shell's own status line outside the Work Log (the desktop app shows the portal, which now has it).
+
+## A shorter menu and Settings by area, as pilots (UI-03, UI-04), hub 1.210.0
+
+static/js/nav-simple.js and static/js/settings-groups.js. Test: portal_tests/nav_settings_pilots_test.js.
+
+As the roadmap asks (UX-20 and UX-21 first, then navigation; keep old routes until each role has a verified replacement), both are opt-in
+and remove nothing.
+
+- **Shorter menu (UI-03).** Try the shorter menu shows Home, Projects, Board, a new Review (opens Approvals, where the decisions wait) and a
+  new More, and folds Connect devices, Skills, Memories and Status into More (with the Work Log). More lists only pages shown to you, in
+  their usual order, opens with the keyboard (arrows, Escape returns focus to More) and offers Back to the full menu. On phones the menu row
+  hides while a field has the keyboard. The choice is kept per account (aihub.nav.layout via prefs.js).
+- **Settings by area (UI-04).** Show settings by area hides the tab row and lists seven areas with the pages each holds (every tab belongs
+  to exactly one; pages you may not open are left out). A page opens the same tab through openHubSettings, under Settings › area › page,
+  with Back to areas, which restores the search you had typed. Tabs, routes and links are unchanged (aihub.settings.layout).
+
+Not built yet from UI-03 and UI-04: the reduced project tabs (Overview, Files, Activity, Settings), a searchable project picker, grouping
+Jump's results under Open, Find and Actions, the scope selector with inherited values in each settings editor, and the START-08 study
+comparing the layouts with people. These need the pilots tried first.

@@ -8,7 +8,7 @@ const locksEnded={released:'released',expired:'expired',broken:'broken',lost:'lo
 const locksModes={off:'Locks are off: agents cannot take them and saves are not checked.',warn:'A save that touches someone else\'s lock goes through, and its answer says whose lock it touched.',enforce:'A save that touches someone else\'s lock is refused. Your own saves from this portal only get a warning.'};
 function locksWhere(l){return l.kind==='section'?`lines ${l.start_line} to ${l.end_line}`+(l.heading?` (${l.heading})`:''):l.folder?'every file in the folder':'whole file'}
 function locksWho(l){return[l.holder.label,l.holder.agent,l.holder.session?'session '+l.holder.session:''].filter(Boolean).join(' · ')}
-function locksUntil(l){return new Date(l.expires*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+function locksUntil(l){return fmtTime(l.expires)}   // hub 1.217.0: static/js/display.js
 function locksPanel(){
   let p=$('project-locks-panel');if(p)return p;
   const home=$('pane-settings');if(!home)return null;
@@ -39,7 +39,7 @@ function locksRow(l){
   if(active){
     const b=el('button','Break','sm danger');b.type='button';
     b.onclick=busyHandler(b,async()=>{
-      const reason=prompt(`Break the lock on ${l.path} (${locksWhere(l)}) held by ${locksWho(l)}? Its holder is told on their next call.\n\nReason (optional):`,'');
+      const reason=await askText({title:'Break this lock?',text:`The lock on ${l.path} (${locksWhere(l)}) is held by ${locksWho(l)}. Its holder is told on their next call.`,label:'Reason (optional)',yes:'Break the lock',danger:true});
       if(reason===null)return;
       await api('lock_break',{project_id:l.project,lock_id:l.id,reason});
       notice('Lock broken.');await locksRender();

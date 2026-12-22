@@ -130,7 +130,19 @@ def account_get(_actor=None):
  with connect() as c:
   out=_acc_view(c,account)
  out['may_rules']=out['mode']=='multi' and (not _actor or _actor.get('role')=='owner')
+ if account==OWNER: out['sign_in']=_acc_sign_in()
  return out
+def _acc_sign_in():
+ """1.115.0: which ways in the hub's own account has (counts and switches only, never a secret), so Settings, Your account can say what is
+ still missing. The tables are made by hubweb/login_creds.py; a hub that never made them has none."""
+ try:
+  with connect() as c:
+   passkeys=c.execute('SELECT COUNT(*) FROM login_passkeys').fetchone()[0]
+   rows={r['kind']:r['data'] for r in c.execute("SELECT kind,data FROM login_secrets WHERE kind IN ('password','totp')")}
+ except Exception: return dict(passkeys=0,password=False,missing=[])
+ password=bool(rows.get('password') and json.loads(rows.get('totp') or '{}').get('active'))
+ missing=([] if passkeys else ['passkey'])+([] if password else ['password'])
+ return dict(passkeys=passkeys,password=password,missing=missing if len(missing)<2 else [])   # none at all: a proxy login guards this hub, nothing to nudge
 def _acc_set(account,name,sync):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); prof=_acc_profile(c,account)

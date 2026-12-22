@@ -1,0 +1,43 @@
+# The hosted hub for teams' control plane (hub 1.135.0, docs/hosted-hub.md): the sign-up site, the operator page and API, and each team's folder.
+# Run from this folder:  sh init.sh  then  docker compose up -d --build
+# It listens only on this machine (127.0.0.1:8792) and joins no proxy network. Sign-up stays closed, billing is the test provider (charges
+# nothing), and no mail is sent: making it reachable from outside, opening sign-up, a real payment provider and a mail provider are the owner's
+# decisions (docs/hosted-hub.md, Going public).
+# Each team's hub is its own container, started from the compose file written in teams/<team id>/ (the plan provisioner does not start it:
+# run  docker build -t ai-hub:hosted ../..  once, then  docker compose -f teams/<team id>/compose.yaml up -d  per team).
+name: ai-hub-hosted
+services:
+  hosted:
+    build: ../..
+    restart: unless-stopped
+    user: "1000:1000"
+    command: ["python", "-m", "hosted", "serve"]
+    environment:
+      AI_HOSTED: "1"
+      AI_HOSTED_DATA: /hosted
+      AI_HOSTED_TEAMS: /hosted/teams
+      AI_HOSTED_BIND: 0.0.0.0              # the container's own network only: the port below is published on this machine's 127.0.0.1
+      AI_HOSTED_CONTAINER: "1"             # lets it listen there; going public (AI_HOSTED_PUBLIC) stays the owner's decision
+      AI_HOSTED_PORT: "8792"
+      AI_HOSTED_ORIGIN: http://127.0.0.1:8792
+      AI_HOSTED_PROVISIONER: plan          # writes each team's folder and compose file; never runs Docker from inside this container
+      AI_HOSTED_BILLING: test              # test or none: nothing is charged
+    volumes:
+      - ./data:/hosted
+    ports:
+      - "127.0.0.1:8792:8792"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8792/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

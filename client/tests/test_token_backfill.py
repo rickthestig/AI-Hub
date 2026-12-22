@@ -172,7 +172,8 @@ class BackfillCoreTests(BackfillBase):
 
     def test_multi_chunk_full_read_handles_large_transcripts_to_eof(self):
         p1 = self.make_project('proj1', 'p1')
-        t = self.now - 10 * 86400
+        # Local noon ten days ago, so t, t + 60 and t + 86400 never straddle a midnight (the deploy check once ran at 23:59)
+        t = time.mktime(time.localtime(self.now - 10 * 86400)[:3] + (12, 0, 0, 0, 0, -1))
         # Claude transcript where streaming message m2 is split across small read chunks
         cfile = self.claude_dir / 'projects' / '-proj1' / 'big-claude.jsonl'
         self.write(cfile, [

@@ -19,6 +19,7 @@ and bringing back a person raises the 'people' alert. Only on a multi-user hub: 
 settings are kept. New tables only."""
 import hashlib, json, re, secrets, time
 from hubstore.db import connect
+from hubstore import hosted_limits
 from hubstore.groups import _gname, _scim_group_delete, _scim_group_new, _scim_members
 from hubstore.notify_events import alert_people
 from hubstore.offboard import _last_owner, offboard_alert, offboard_in
@@ -312,6 +313,7 @@ def scim_user_create(base,body,by):
    user=linked['user']; name=_row(c,user)['name']; state='linked'; record.append(('scim_user_linked',name,dict(id=user)))
   else:
    if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=MAX_PEOPLE: raise ScimError(409,f'A hub holds up to {MAX_PEOPLE} people')
+   if hosted_limits.refusal(c,'people'): raise ScimError(409,hosted_limits.refusal(c,'people'))   # hub 1.135.0: a hosted team's plan
    user='u_'+secrets.token_hex(6); name=_unique_name(c,_display(p))
    c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(user,name,conf['default_role'],now,f'Provisioned by {by}'[:300]))
    record.append(('scim_user_created',name,dict(id=user,role=conf['default_role'])))

@@ -7,6 +7,7 @@ New table only, so a rollback to the previous release is safe (the old hub ignor
 import hashlib, json, secrets, time
 import store
 from hubstore.computers import _info_ok
+from hubstore import hosted_limits
 from hubstore.formats import _pc
 from hubstore.settings import HASH_RE
 from hubstore.tokens import _hash_token
@@ -99,6 +100,7 @@ def device_code_approve(user_code: str, name: str='', mode: str='write', user: s
  now=time.time()
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_waiting(c,user_code)
+  hosted_limits.check(c,'keys')   # hub 1.135.0: a hosted team's plan (off on every other hub)
   label=' '.join(str(name or '').split())[:100] or r['name']
   if user: store._key_for_person(c,'req:'+r['device_hash'],user)   # held until the key exists (_issue moves it to the key)
   c.execute("UPDATE device_requests SET state='approved',label=?,mode=?,approved=?,expires=MAX(expires,?) WHERE device_hash=?",(label,mode,now,now+PICKUP_SECONDS,r['device_hash']))

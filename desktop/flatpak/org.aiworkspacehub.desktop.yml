@@ -1,8 +1,11 @@
 # The AI Hub desktop app as a Flatpak (hub 1.111.0; docs/desktop-apps.md). It repackages the app's Linux build (the .deb the Desktop apps
 # workflow makes on Ubuntu 22.04) on the GNOME runtime, which brings the WebKitGTK the app's window needs, so one bundle runs on Arch,
-# Debian, Fedora and the rest. The tray icon needs the app indicator library, built here from Flathub's shared modules
-# (https://github.com/flathub/shared-modules, cloned next to this file as shared-modules/ by the workflow); without it the app still
-# runs, with no tray icon. To build it yourself, put the .deb next to this file as aihub-desktop.deb and see docs/desktop-apps.md.
+# Debian, Fedora and the rest. The tray icon needs the app indicator library. Its modules below follow Flathub's shared module
+# (https://github.com/flathub/shared-modules, libayatana-appindicator), which the workflow checks out at one fixed commit next to
+# this file as shared-modules/ for intltool and two patches. They are written out here so that every CMake module installs into
+# /app/lib (1.113.1: with the apt flatpak-builder, ayatana-ido went to /app/lib64 and libayatana-indicator could not find it).
+# Without the library the app still runs, with no tray icon. To build it yourself, put the .deb next to this file as
+# aihub-desktop.deb and see docs/desktop-apps.md.
 id: org.aiworkspacehub.desktop
 runtime: org.gnome.Platform
 runtime-version: '47'
@@ -18,7 +21,81 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=xdg-download
 modules:
-  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+  - name: libayatana-appindicator
+    buildsystem: cmake-ninja
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    config-opts:
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DENABLE_BINDINGS_MONO=NO
+      - -DENABLE_BINDINGS_VALA=NO
+      - -DENABLE_GTKDOC=NO
+    modules:
+      - shared-modules/intltool/intltool-0.51.json
+      - name: libdbusmenu
+        buildsystem: autotools
+        build-options:
+          cflags: -Wno-error
+        cleanup:
+          - '*.la'
+          - /include
+          - /lib/pkgconfig
+          - /libexec
+          - /share/doc
+          - /share/gtk-doc
+        config-opts:
+          - --with-gtk=3
+          - --disable-dumper
+          - --disable-static
+          - --disable-tests
+          - --disable-gtk-doc
+          - --enable-introspection=no
+          - --disable-vala
+        sources:
+          - type: archive
+            url: https://launchpad.net/libdbusmenu/16.04/16.04.0/+download/libdbusmenu-16.04.0.tar.gz
+            mirror-urls:
+              - https://ftp.fr.openbsd.org/pub/OpenBSD/distfiles/libdbusmenu-16.04.0.tar.gz
+            sha256: b9cc4a2acd74509435892823607d966d424bd9ad5d0b00938f27240a1bfa878a
+          - type: patch
+            paths:
+              - shared-modules/libayatana-appindicator/0001-Fix-HAVE_VALGRIND-AM_CONDITIONAL.patch
+      - name: ayatana-ido
+        buildsystem: cmake-ninja
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+        config-opts:
+          - -DCMAKE_INSTALL_LIBDIR=lib
+          - -DENABLE_INTROSPECTION=OFF
+        sources:
+          - type: git
+            url: https://github.com/AyatanaIndicators/ayatana-ido.git
+            tag: 0.10.4
+            commit: f968079b09e2310fefc3fc307359025f1c74b3eb
+          - type: patch
+            paths:
+              - shared-modules/libayatana-appindicator/0001-Make-introspection-configurable.patch
+      - name: libayatana-indicator
+        buildsystem: cmake-ninja
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+          - /libexec
+          - /share
+        config-opts:
+          - -DCMAKE_INSTALL_LIBDIR=lib
+        sources:
+          - type: git
+            url: https://github.com/AyatanaIndicators/libayatana-indicator.git
+            tag: 0.9.5
+            commit: 0db7877be8c61953b50540183d5932ab159181f1
+    sources:
+      - type: git
+        url: https://github.com/AyatanaIndicators/libayatana-appindicator.git
+        tag: 0.6.1
+        commit: 836356daa20c833cbc051c77c6b4f97c94de5e61
   - name: aihub-desktop
     buildsystem: simple
     sources:

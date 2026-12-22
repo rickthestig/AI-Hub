@@ -68,8 +68,9 @@ function encryptionRender(s){
     const onBox=document.createElement('input');onBox.type='checkbox';onBox.checked=s.on;onBox.disabled=!s.on&&!s.recovery_key.saved;
     const onL=el('label');onL.append(onBox,' Encrypt stored secrets');
     onBox.onchange=run(async()=>{
-      if(!onBox.checked&&!confirm('Turn encryption off? Every stored secret is written back as plain text, and new backups are plain.')){onBox.checked=true;return}
-      await encryptionSave({on:onBox.checked},onBox.checked?'Encryption is on.':'Encryption is off.');
+      const on=onBox.checked;   // hub 1.226.0: read before the question, which no longer blocks the page
+      if(!on&&!await askYesNo({title:'Turn encryption off?',text:'Every stored secret is written back as plain text, and new backups are plain.',yes:'Turn it off',danger:true})){onBox.checked=true;return}
+      await encryptionSave({on},on?'Encryption is on.':'Encryption is off.');
     });
     const bk=document.createElement('input');bk.type='checkbox';bk.checked=s.backups;bk.disabled=!s.on;
     const bkL=el('label');bkL.append(bk,' Encrypt new backups with the recovery key');

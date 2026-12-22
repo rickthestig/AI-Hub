@@ -131,7 +131,8 @@ def _client_data(raw,kind,challenge):
 def passkey_options():
  """Admin: a fresh challenge for registering a passkey in the portal's browser."""
  challenge=b64u(secrets.token_bytes(32)); _put('reg_challenge',dict(c=challenge,exp=time.time()+300))
- return dict(challenge=challenge,rp_id=RP_ID,rp_name=store.hub_name(),user_id=b64u(b'ai-hub-operator'))
+ # exclude (1.115.0): the passkeys already registered, so a device that holds one says so instead of quietly replacing it
+ return dict(challenge=challenge,rp_id=RP_ID,rp_name=store.hub_name(),user_id=b64u(b'ai-hub-operator'),exclude=passkey_allowed())
 def passkey_add(label: str,credential_id: str,client_data_json: str,public_key: str='',attestation_object: str=''):
  """Admin: store a passkey the browser just created. The key is read from `attestation_object` (every provider returns it); `public_key` (SPKI from getPublicKey(), which some password managers lack) is only a cross-check."""
  if not isinstance(label,str) or not label.strip() or len(label)>80: raise ValueError('Passkey name required')

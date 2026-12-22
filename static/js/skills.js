@@ -33,22 +33,32 @@ function renderSkills(animate){
   const sort=$('skill-sort').value;
   shown.sort(sort==='newest'?(a,b)=>(b.updated||0)-(a.updated||0):sort==='uses'?(a,b)=>(b.uses||0)-(a.uses||0)||(b.last_used||0)-(a.last_used||0)||a.name.localeCompare(b.name):(a,b)=>a.name.localeCompare(b.name));
   $('skill-count').textContent=shown.length===skillList.length?skillList.length+' skills':shown.length+' of '+skillList.length;
-  const cards=[];
-  for(const s of shown){
-    const card=el('button',undefined,'card');card.type='button';
-    const top=el('div',undefined,'card-top');top.append(icon('skill','card-ico'),el('span','v'+s.version,'badge'));
-    const meta=el('small',undefined,'card-foot');meta.append(s.author+' · ',timeEl(s.updated),' · '+skillKb(s.bytes));
-    if(s.uses)meta.append(` · opened ${s.uses} time${s.uses===1?'':'s'}`);
-    if(s.installed)meta.append(` · synced to ${s.installed}`);
-    card.append(top,el('h2',s.name),el('p',s.description.length>220?s.description.slice(0,220)+'…':s.description));
-    if(s.tags&&s.tags.length)card.append(el('small',s.tags.map(tagLabel).join(' · '),'card-tags muted'));
-    card.append(meta);
-    card.onclick=run(()=>showSkill(s.name));
-    cards.push(card);
-  }
+  const cards=shown.map(s=>skillCard(s));
   list.append(...cards);
   if(animate)reveal(cards);
   if(!shown.length)list.append(skillList.length?emptyState('ill-search','No skills match that filter.','Try a shorter word or clear the filter.'):emptyState('ill-skills','No skills yet.','Import some above from a git repository, a folder or a pasted SKILL.md.'));
+  // 1.169.0: similar skills (search by meaning) under the list, leaving out the ones the filter already shows (static/js/search-all.js)
+  let box=$('skill-similar');
+  if(!box){box=el('div',undefined,'similar-results');box.id='skill-similar';box.setAttribute('aria-live','polite');list.after(box)}
+  const names=new Set(shown.map(s=>s.name));
+  searchSimilarInto(box,q.text,['skills'],r=>!names.has(r.hit.name),r=>{
+    const s=skillList.find(x=>x.name===r.hit.name);
+    return s&&q.tags.every(t=>(s.tags||[]).includes(t))?skillCard(s,r.similarity):null;
+  },'Similar skills');
+}
+/** One skill's card in the library; similarity (0 to 1) marks a card found by meaning. */
+function skillCard(s,similarity){
+  const card=el('button',undefined,'card');card.type='button';
+  const top=el('div',undefined,'card-top');top.append(icon('skill','card-ico'),el('span','v'+s.version,'badge'));
+  if(similarity)top.append(el('span',searchSimilarWords(similarity),'badge info'));
+  const meta=el('small',undefined,'card-foot');meta.append(s.author+' · ',timeEl(s.updated),' · '+skillKb(s.bytes));
+  if(s.uses)meta.append(` · opened ${s.uses} time${s.uses===1?'':'s'}`);
+  if(s.installed)meta.append(` · synced to ${s.installed}`);
+  card.append(top,el('h2',s.name),el('p',s.description.length>220?s.description.slice(0,220)+'…':s.description));
+  if(s.tags&&s.tags.length)card.append(el('small',s.tags.map(tagLabel).join(' · '),'card-tags muted'));
+  card.append(meta);
+  card.onclick=run(()=>showSkill(s.name));
+  return card;
 }
 async function skills(){view('skills');if(!skillList.length)$('skill-list').replaceChildren(...skelCards(4));[skillList,skillTagList]=await Promise.all([api('skill_catalog'),api('skill_tags_list')]);renderSkillTags();renderSkills(true);await renderSkillSubs()}
 {
@@ -149,7 +159,7 @@ async function showSkill(name){
 $('skills-tab').onclick=run(skills);
 $('skill-filter').oninput=()=>renderSkills(false);
 $('close-skill').onclick=()=>shut($('skill-dialog'));
-$('delete-skill').onclick=run(async()=>{if(!openSkill||!confirm('Delete skill '+openSkill.name+' and all its versions? Agents on every site lose it.'))return;await api('skill_delete',{name:openSkill.name});shut($('skill-dialog'));notice('Deleted '+openSkill.name+'.');await skills()});
+$('delete-skill').onclick=run(async()=>{const s=openSkill;if(!s||!await askYesNo({title:'Delete skill '+s.name+' and all its versions?',text:'Agents on every site lose it.',yes:'Delete skill',danger:true}))return;await api('skill_delete',{name:s.name});shut($('skill-dialog'));notice('Deleted '+s.name+'.');await skills()});
 let gitScan=null;
 function gitArgs(extra={}){return{url:$('git-url').value.trim(),ref:$('git-ref').value.trim(),subpath:$('git-path').value.trim(),...extra}}
 function renderGit(res,scan){

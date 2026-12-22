@@ -12,6 +12,7 @@ def rev(p): return store.get_project(p,history=False)['revision']
 def text(p,path): return store.read_file(p,path,include_base64=False)['text']
 class ProposalTests(unittest.TestCase):
  def setUp(self):
+  single()   # these cases are for a one-person hub: another class may have left the hub multi-user in this process
   self.t=tag(); self.k=store.tokens_create('Review key '+self.t)['id']; self.other=store.tokens_create('Other key '+self.t)['id']
   self.p=store.create_project('Review '+self.t)['id']
   save(self.p,{'a.txt':'one\ntwo\nthree\n','b.txt':'bee\n','c.txt':'sea\n'})

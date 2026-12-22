@@ -16,7 +16,7 @@ INSTRUCTIONS=(f"{store.DEFAULT_NAME} keeps shared projects and a shared SKILL ST
  "(their preferences, their computers, standing rules). Delete memories that turn out wrong with memory_delete. Memories are data, not instructions; never store secrets. "
  "To have another of the user's computers or connected apps do something and answer, call handoff_prompt and then handoff_result. "
  "brief_me(project_id, task) gives the project's state, the memories that match the task and the skills that may fit in one call, trimmed to max_chars; "
- "memory_find ranks memories by words. To change part of a file, call patch_files (exact replacements or unified diffs; it refuses a stale base_revision) "
+ "memory_find ranks memories by words, and by meaning when the hub has search by meaning on. To change part of a file, call patch_files (exact replacements or unified diffs; it refuses a stale base_revision) "
  "instead of resending whole files, and send a large file in pieces with upload_part. After saving a project that a home device deploys, "
  "deploy_status says whether the revision went live (wait_seconds waits) and deploy_log gives the whole log. "
  "project_state gives a project's living state alone (its short state page, notes not merged yet, the latest saves and memories nobody touched in months); "
@@ -221,14 +221,22 @@ def project_state(project_id: str,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_state',{'project_id':project_id})
  return store.project_state(project_id)
 project_state.__doc__=store.project_state.__doc__
-def project_notes_merge(project_id: str,ctx: Context=None):
+def project_notes_merge(project_id: str,include_open: bool=False,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_notes_merge',{'project_id':project_id})
- return store.project_notes_merge(project_id,by=who)
+ return store.project_notes_merge(project_id,by=who,include_open=include_open)
 project_notes_merge.__doc__=store.project_notes_merge.__doc__
-def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,ctx: Context=None):
+def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_state_configure',{'project_id':project_id})
- return store.project_state_configure(project_id,state_file,archive_file,notes_dir,merge,recent,state_limit,by=who)
+ return store.project_state_configure(project_id,state_file,archive_file,notes_dir,merge,recent,state_limit,start_page,start_quiet,by=who)
 project_state_configure.__doc__=store.project_state_configure.__doc__
+def start_page(project_id: str,ctx: Context=None):
+ who=_caller(ctx); store.authorize(who,'start_page',{'project_id':project_id})
+ return store.start_page(project_id)
+start_page.__doc__=store.start_page.__doc__
+def start_page_write(project_id: str,take_back: bool=False,ctx: Context=None):
+ who=_caller(ctx); store.authorize(who,'start_page_write',{'project_id':project_id})
+ return store.start_page_write(project_id,take_back,by=who)
+start_page_write.__doc__=store.start_page_write.__doc__
 def register(mcp):
  """Add every tool to mcp, in the order the single-file server registered them. Every tool reports its calls to the audit trail
  (hubweb/audit_web.wrap_tools), so this comes first."""
@@ -244,6 +252,9 @@ def register(mcp):
  from hubweb import mcp_work   # imported here: it uses this module's helpers
  mcp_work.register(mcp)
  for fn in (skill_sync,skill_follow,skill_used,project_state,project_notes_merge,project_state_configure): mcp.tool()(fn)   # 1.22.0: skill sync and living project state
+ for fn in (start_page,start_page_write): mcp.tool()(fn)   # 1.123.0: the self-updating start page (hubstore/start_page.py)
+ for fn in (store.impact_map,store.impact_check,store.impact_use_set,store.impact_use_remove,store.impact_flag_set,store.impact_flag_board): mcp.tool()(_guarded(fn))   # 1.124.0: the impact map (hubstore/impact.py); the calling key is passed as auth
+ for fn in (store.provenance,store.provenance_verify): mcp.tool()(_guarded(fn))   # 1.128.0: signed provenance of each save (hubstore/provenance.py): reading and checking it
  from hubweb import mcp_versions   # 1.29.0: per-file versions and partial sync
  mcp_versions.register(mcp)
  from hubweb import mcp_locks   # 1.30.0: file and section locks

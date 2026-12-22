@@ -164,7 +164,13 @@ class PromptHandoffStoreTests(unittest.TestCase):
   self.assertIn(web['id'],self._waiting(self.b))
  def test_the_portal_list_says_why_a_task_waits(self):
   """hub 1.53.0: each waiting task in the portal's list carries a hint once it has waited long enough to look stuck."""
-  def hint(h): return {x['id']:x for x in store.prompt_handoffs_list(500)}[h].get('hint','')
+  def hint(h):
+   rows={x['id']:x for x in store.prompt_handoffs_list(500)}
+   if h in rows: return rows[h].get('hint','')
+   # 1.113.0: the list holds the newest 200, and other tests in the shared database can push a task aged here past them; read its hint
+   # the way the list makes it
+   from hubstore import prompt_handoffs as ph
+   with store.connect() as c: return ph._hint(c,ph._view(c,c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(h,)).fetchone(),full=False),time.time()) or ''
   def age(h,seconds):
    with store.connect() as c: c.execute('UPDATE prompt_handoffs SET created=created-? WHERE id=?',(seconds,h))
   fp='34'*32; _bind(self.b,fp,'',client_version='aihub-1.14.2')
@@ -194,11 +200,13 @@ class PromptHandoffServerTests(unittest.TestCase):
  def ok(self,r): self.assertEqual(r.status_code,200,r.text); return r.json()
  def test_round_trip_over_rpc_acts_as_the_calling_key(self):
   a,la,ha=self.device(); b,lb,hb=self.device(); c,lc,hc=self.device()
+  # 1.159.0: hand-offs to any computer that other tests left open show to every key; only what this test made counts
+  before={x['id'] for x in self.ok(self.rpc(hb,'prompt_handoffs_poll',since=0))['waiting']}
   made=self.ok(self.rpc(ha,'prompt_handoff_create',prompt='Summarise the weather',to=lb,device_id=c))  # a forged device_id is ignored
   self.assertEqual((made['from_device'],made['to_device']),(a,b))
   since=made['created']-1
-  [w]=self.ok(self.rpc(hb,'prompt_handoffs_poll',since=0))['waiting']; self.assertEqual(w['id'],made['id'])
-  self.assertEqual(self.ok(self.rpc(hc,'prompt_handoffs_poll'))['waiting'],[])
+  [w]=[x for x in self.ok(self.rpc(hb,'prompt_handoffs_poll',since=0))['waiting'] if x['id'] not in before]; self.assertEqual(w['id'],made['id'])
+  self.assertEqual([x for x in self.ok(self.rpc(hc,'prompt_handoffs_poll'))['waiting'] if x['id'] not in before],[])
   self.ok(self.rpc(hb,'prompt_handoff_report',handoff_id=made['id'],state='shown'))
   self.assertEqual(self.ok(self.rpc(hb,'prompt_handoff_claim',handoff_id=made['id']))['status'],'claimed')
   self.assertEqual(self.ok(self.rpc(hb,'prompt_handoff_reply',handoff_id=made['id'],reply='Sunny'))['status'],'answered')

@@ -144,7 +144,7 @@ function offsiteRow(t,cfg){
   edit.onclick=()=>{row.classList.add('offsite-editing');row.replaceChildren(offsiteForm(t,()=>{row.classList.remove('offsite-editing');offsiteRefresh(true)}))};
   const del=el('button','Remove','sm');del.type='button';
   del.onclick=busyHandler(del,async()=>{
-    if(!confirm(`Stop copying to ${t.label}? Copies already there stay there.`))return;
+    if(!await askYesNo({title:`Stop copying to ${t.label}?`,text:'Copies already there stay there.',yes:'Stop copying',danger:true}))return;
     const fresh=await api('offsite_get'),left=fresh.targets.filter(x=>x.id!==t.id);
     await offsiteSave(left.length||!fresh.enabled?{targets:left.map(offsiteKeep)}:{targets:[],enabled:false},left.length?'Removed the place.':'Removed the place. Copies are off until you add one.');
   });
@@ -165,7 +165,7 @@ function offsiteHead(cfg){
   now.onclick=busyHandler(now,async()=>{const r=await api('offsite_copy_now');notice(r.running?'A copy is already running.':'Copying now. The result shows here.');offsiteFast=Date.now();await offsiteRefresh(true)});
   const toggle=el('button',cfg.enabled?'Turn off':'Turn on','sm');toggle.type='button';toggle.hidden=!cfg.targets.length;
   toggle.onclick=busyHandler(toggle,async()=>{
-    if(cfg.enabled&&!confirm('Turn off-disk copies off? Copies already made stay where they are.'))return;
+    if(cfg.enabled&&!await askYesNo({title:'Turn off-disk copies off?',text:'Copies already made stay where they are.',yes:'Turn copies off'}))return;
     await offsiteSave({enabled:!cfg.enabled},cfg.enabled?'Off-disk copies are off.':`Off-disk copies are on: every ${cfg.hours} h.`+(cfg.key_saved?'':' Write the recovery key down too.'));
   });
   line.append(now,toggle,what);

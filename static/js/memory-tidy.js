@@ -54,9 +54,8 @@ function memoryTidyRow(i,q){
   const edit=el('button','Edit','sm');edit.type='button';edit.title='Open the memory to change its text';
   edit.onclick=run(async()=>{let m=memoryTidyFind(i);if(!m){await memories();m=memoryTidyFind(i)}if(!m)throw Error('That memory is no longer there.');showMemory(m)});
   const del=el('button','Delete','sm danger');del.type='button';
-  del.onclick=busyHandler(del,async()=>{
-    if(!confirm(`Delete memory "${i.name}"${i.hub_wide?'? Agents on every project lose it.':'?'}`))return;
-    await api('memory_delete',memoryArgs(i));notice('Deleted '+i.name+'.');await memories();
+  del.onclick=busyHandler(del,async()=>{   // 1.214.0: at once, with Undo (memoryDeleted in static/js/memories.js)
+    const got=await api('memory_delete',{...memoryArgs(i),undo:true});memoryDeleted(i,got);await memories();
   });
   acts.append(keep,edit,del);
   row.append(acts);
@@ -114,7 +113,7 @@ async function memoryCheckLoad(){
   const field=(text,control)=>{const l=el('label',text);l.append(control);return l};
   const on=tick('memory-check-on','Run the check every week',c.on);
   const day=document.createElement('select');day.id='memory-check-day';
-  MEMORY_CHECK_DAYS.forEach((d,i)=>{const o=el('option',d);o.value=String(i);day.append(o)});day.value=String(c.weekday);
+  (typeof weekOrder==='function'?weekOrder():[0,1,2,3,4,5,6]).forEach(i=>{const o=el('option',MEMORY_CHECK_DAYS[i]);o.value=String(i);day.append(o)});   // 1.217.0: the list starts on the person's first day of the weekday.value=String(c.weekday);
   const time=document.createElement('input');time.type='time';time.id='memory-check-time';time.value=String(c.hour).padStart(2,'0')+':'+String(c.minute).padStart(2,'0');
   const zone=document.createElement('input');zone.type='text';zone.id='memory-check-tz';zone.maxLength=64;zone.autocomplete='off';zone.spellcheck=false;
   zone.value=c.tz&&c.tz!=='UTC'?c.tz:((Intl.DateTimeFormat().resolvedOptions().timeZone)||'UTC');

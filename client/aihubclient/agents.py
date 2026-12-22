@@ -121,6 +121,21 @@ def tag_task_save(hub,message,task_id):
  import hashlib, secrets
  n=hashlib.sha256(own.encode()).hexdigest()[:16] if own else secrets.token_hex(8)
  return dict(message,params=dict(params,arguments=dict(args,event_id=f'worker-{task_id}/{n}')))
+def mcp_wants_signature(hub,message):
+ """hub 1.128.0: whether an MCP message is a tools/call of a save tool (checkpoint, patch_files, restore_revision), which the bridge signs."""
+ return (isinstance(message,dict) and message.get('method')=='tools/call' and isinstance(message.get('params'),dict)
+         and message['params'].get('name') in ('checkpoint','patch_files','restore_revision'))
+def relay_answer(hub,raw,ctype):
+ """Print the hub's answer to the agent, one JSON-RPC message a line: each data event of a text/event-stream answer, or the JSON body.
+ (Part of mcp_bridge until client aihub-1.57.0.)"""
+ if not ('text/event-stream' in ctype or raw.lstrip().startswith((b'event:',b'data:',b':'))):
+  print(json.dumps(json.loads(raw)),flush=True); return
+ data_lines=[]
+ for sse_line in raw.decode('utf-8',errors='replace').splitlines()+['']:
+  if sse_line.startswith('data:'): data_lines.append(sse_line[5:].lstrip(' ')); continue
+  if sse_line.strip() or not data_lines: continue
+  payload='\n'.join(data_lines); data_lines=[]
+  if payload.strip(): print(json.dumps(json.loads(payload)),flush=True)
 def mcp_bridge(hub):
  protocol='2025-11-25'
  task=bridge_task_id(hub)
@@ -132,25 +147,41 @@ def mcp_bridge(hub):
    if message.get('method')=='initialize': protocol=message.get('params',{}).get('protocolVersion',protocol)
    message=tag_task_save(hub,message,task)
    cfg=hub.load(hub.CONFIG)  # re-read each request: a re-paired key or new URL applies without restarting the bridge
-   req=urllib.request.Request(cfg['url'].rstrip('/')+'/mcp',data=json.dumps(message).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocol,**hub.auth_headers(cfg)})
+   body=json.dumps(message).encode(); signed={}
+   if mcp_wants_signature(hub,message):   # hub 1.128.0: a save tool's call is signed by this agent's own key (aihubclient/signing.py)
+    try: signed=hub.client_part('signing').signature_header(hub,body)
+    except Exception: signed={}
+   req=urllib.request.Request(cfg['url'].rstrip('/')+'/mcp',data=body,headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocol,**hub.auth_headers(cfg),**signed})
    with urllib.request.urlopen(req,timeout=300) as r:
     raw=r.read()
-    if raw:
-     ctype=(r.headers.get('Content-Type','') if getattr(r,'headers',None) else '').lower()
-     if 'text/event-stream' in ctype or raw.lstrip().startswith((b'event:',b'data:',b':')):
-      data_lines=[]
-      for sse_line in raw.decode('utf-8',errors='replace').splitlines()+['']:
-       if sse_line.startswith('data:'): data_lines.append(sse_line[5:].lstrip(' '))
-       elif not sse_line.strip() and data_lines:
-        payload='\n'.join(data_lines); data_lines=[]
-        if payload.strip(): print(json.dumps(json.loads(payload)),flush=True)
-     else:
-      response=json.loads(raw)
-      print(json.dumps(response),flush=True)
+    if raw: relay_answer(hub,raw,(r.headers.get('Content-Type','') if getattr(r,'headers',None) else '').lower())
   except Exception as e:
    print('AI Workspace MCP: '+str(e),file=sys.stderr)
    if isinstance(message,dict) and 'id' in message:
     print(json.dumps({'jsonrpc':'2.0','id':message['id'],'error':{'code':-32603,'message':str(e)}}),flush=True)
+def own_codex_notify(hub,notify):
+ """aihub-1.57.0: whether Codex's notify is this client's own hook from an earlier install (another aihub.py path or Python), which an
+ install may replace; anything else is someone else's command and is left alone."""
+ return (isinstance(notify,list) and len(notify)>=4 and all(isinstance(x,str) for x in notify) and notify[-2:]==['hook','codex']
+         and Path(notify[-3]).name=='aihub.py')
+def codex_notify_set(hub,raw,command):
+ """config.toml with its top-level notify set to command: an earlier one of ours is taken out, the new line goes first (before any table)."""
+ import re, tomllib
+ line=re.compile(r'^notify[ \t]*=[ \t]*\[[^\]]*\][ \t]*(?:#[^\n]*)?\n?',re.M)
+ head=raw.split('\n[',1)[0] if not raw.startswith('[') else ''
+ found=line.search(head)
+ rest=raw[:found.start()]+raw[found.end():] if found else raw
+ text='notify = '+json.dumps(command)+'\n'+rest
+ if tomllib.loads(text).get('notify')!=command: raise RuntimeError('Could not update the notify line in '+str(Path.home()/'.codex'/'config.toml')+'; set it by hand to '+json.dumps(command))
+ return text
+def codex_mcp_add(hub,argv):
+ """aihub-1.57.0: add the ai-workspace MCP server to Codex, replacing one an earlier install added (so `--agent codex` takes effect)."""
+ add=['codex','mcp','add','ai-workspace','--',*argv]
+ r=subprocess.run(add,capture_output=True,text=True)
+ if r.returncode==0: return
+ subprocess.run(['codex','mcp','remove','ai-workspace'],capture_output=True,text=True)
+ r=subprocess.run(add,capture_output=True,text=True)
+ if r.returncode: raise RuntimeError('codex mcp add failed: '+(r.stderr or r.stdout).strip())
 def install(hub,which):
  import shutil, shlex
  script=str(Path(hub.__file__).resolve()); python=sys.executable
@@ -168,32 +199,32 @@ def install(hub,which):
    if not any(command==h.get('command') for entry in entries for h in entry.get('hooks',[])):
     entries.append({'hooks':[{'type':'command','command':command,'timeout':timeout}]})
   hub.save(path,cfg)
-  r=subprocess.run(['claude','mcp','add','--transport','stdio','--scope','user','ai-workspace','--',python,script,'mcp'],capture_output=True,text=True)
+  r=subprocess.run(['claude','mcp','add','--transport','stdio','--scope','user','ai-workspace','--',python,script,'mcp','--agent','claude'],capture_output=True,text=True)   # aihub-1.56.0: --agent: Claude's own hub key
   if r.returncode and 'already exists' not in (r.stdout+r.stderr): raise RuntimeError('claude mcp add failed: '+(r.stderr or r.stdout).strip())  # re-running install is safe
  elif which=='codex':
   path=Path.home()/'.codex'/'config.toml'; raw=path.read_text() if path.exists() else ''
   import tomllib
   cfg=tomllib.loads(raw)
   command=[python,script,'hook','codex']
-  if cfg.get('notify') and cfg['notify']!=command: raise RuntimeError('Existing Codex notify command found; preserve it and chain the AI Workspace hook manually. No changes made.')
+  if cfg.get('notify') and cfg['notify']!=command and not own_codex_notify(hub,cfg['notify']): raise RuntimeError('Existing Codex notify command found; preserve it and chain the AI Workspace hook manually. No changes made.')
   backup(path)
-  if not cfg.get('notify'):
-   path.parent.mkdir(parents=True,exist_ok=True); path.write_text('notify = '+json.dumps(command)+'\n'+raw,encoding='utf-8')
-  subprocess.run(['codex','mcp','add','ai-workspace','--',python,script,'mcp'],check=True)
+  if cfg.get('notify')!=command:
+   path.parent.mkdir(parents=True,exist_ok=True); path.write_text(codex_notify_set(hub,raw,command),encoding='utf-8')
+  codex_mcp_add(hub,[python,script,'mcp','--agent','codex'])
  elif which=='opencode':
   path=Path.home()/'.config'/'opencode'/'opencode.json'
   if path.with_suffix('.jsonc').exists() and not path.exists():
    # JSONC may hold comments; never create a second config or rewrite it. The plugin below does not need the MCP entry.
-   print('Found opencode.jsonc: not editing it. To add the MCP tools, add under "mcp": "ai-workspace": {"type":"local","command":'+json.dumps([python,script,'mcp'])+',"enabled":true}')
+   print('Found opencode.jsonc: not editing it. To add the MCP tools, add under "mcp": "ai-workspace": {"type":"local","command":'+json.dumps([python,script,'mcp','--agent','opencode'])+',"enabled":true}')
   else:
    cfg=hub.load(path) if path.exists() else {}; backup(path)
-   cfg.setdefault('mcp',{})['ai-workspace']={'type':'local','command':[python,script,'mcp'],'enabled':True}; hub.save(path,cfg)
+   cfg.setdefault('mcp',{})['ai-workspace']={'type':'local','command':[python,script,'mcp','--agent','opencode'],'enabled':True}; hub.save(path,cfg)
   plugin=Path.home()/'.config'/'opencode'/'plugins'/'ai-workspace.js'; backup(plugin)
   with urllib.request.urlopen(urllib.request.Request(hub.load(hub.CONFIG)['url'].rstrip('/')+'/remote/client-plugin',headers=hub.auth_headers(hub.load(hub.CONFIG))),timeout=30) as r: source=r.read().decode()
   source=source.replace("process.env.AIHUB_CLIENT",json.dumps(script)).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(python))
   plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
  elif which=='agy':
-  r=subprocess.run(['agy','mcp','add','ai-workspace','--',python,script,'mcp'],capture_output=True,text=True)
+  r=subprocess.run(['agy','mcp','add','ai-workspace','--',python,script,'mcp','--agent','agy'],capture_output=True,text=True)
   if r.returncode: raise RuntimeError('agy mcp add failed: '+(r.stderr or r.stdout).strip())
  print('Installed integration for',which,'— restart the app. Only enrolled projects will sync.')
  try: hub.enroll(which)  # record on the hub that this agent runs on this computer through this client

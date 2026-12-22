@@ -16,6 +16,7 @@ from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('home_deploy',Path(__file__).with_name('home-deploy.py'))
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 sealer_real=m.seal_backup
+m_step=m.step
 
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
@@ -32,6 +33,7 @@ class DeploymentTests(unittest.TestCase):
         self.d.record.write_text(json.dumps(self.old))
         (self.d.source/'.aihub/state.json').write_text(json.dumps(self.old))
         sealer=patch.object(m,'seal_backup',side_effect=lambda plain,**k: plain); sealer.start(); self.addCleanup(sealer.stop)   # never a real docker exec
+        quiet=patch.object(m,'step',lambda *a,**k: None); quiet.start(); self.addCleanup(quiet.stop)   # 1.160.0: no step lines in the gate's own log
 
     def test_a_deploy_backup_is_encrypted_by_the_hub_and_checked_or_kept_plain(self):
         real=sealer_real
@@ -264,6 +266,94 @@ class PortalCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'cannot run on this computer'): self.run_check(AIHUB_PORTAL_CHECK_PYTHON=sys.executable,AIHUB_PORTAL_CHECK='required')
 
 if __name__=='__main__': unittest.main()
+
+class GateTests(unittest.TestCase):
+    """Hub 1.159.0 (docs/test-gate.md): named test containers with a budget of their own, step lines, and documentation-only saves."""
+    def setUp(self):
+        DeploymentTests.setUp(self)
+        loud=patch.object(m,'step',m_step); loud.start(); self.addCleanup(loud.stop)   # these tests read the step lines (through print)
+    def live_with_image(self):
+        rec=dict(self.old,image_id='sha256:running',backup='b',rollback_image='r'); self.d.record.write_text(json.dumps(rec)); return rec
+
+    def docs_candidate(self, pages):
+        snap=self.root/'snapshot'; state=self.d.snapshot(snap)
+        for name,text in pages.items():
+            (snap/name).parent.mkdir(parents=True,exist_ok=True); (snap/name).write_text(text)
+            state['manifest'][name]=hashlib.sha256(text.encode()).hexdigest()
+        state['revision']=2
+        return snap,state
+
+    def test_documentation_only_goes_live_without_a_rebuild(self):
+        self.live_with_image()
+        snap,state=self.docs_candidate({'docs/a.md':'See [b](b.md#top), [site](https://x.test) and [start](../AI_CONTEXT.md).','docs/b.md':'b','AI_CONTEXT.md':'start'})
+        changed=self.d.docs_only(snap,state)
+        self.assertEqual(changed,['AI_CONTEXT.md','docs/a.md','docs/b.md'])
+        with patch('builtins.print') as said: self.d.docs_live(snap,state,changed)
+        rec=json.loads(self.d.record.read_text())
+        self.assertEqual((rec['revision'],rec['image_id'],rec['docs_only']),(2,'sha256:running',changed))
+        self.assertEqual((self.d.live/'docs/a.md').read_text()[:7],'See [b]')
+        lines=[c[0][0] for c in said.call_args_list]
+        self.assertIn('AIHUB-STEP live done revision 2, documentation only',lines)
+
+    def test_any_other_file_or_a_broken_link_runs_the_full_gate(self):
+        self.live_with_image()
+        for pages in ({'docs/a.md':'x','server.py':'changed'},{'docs/plugin-example/README.md':'x'},{'docs/a.txt':'x'},{'notes.md':'x'},
+                      {'docs/a.md':'[gone](missing.md)'},{'docs/a.md':'[out](../../etc/passwd)'}):
+            snap,state=self.docs_candidate(pages)
+            with patch('builtins.print'): self.assertIsNone(self.d.docs_only(snap,state),pages)
+            shutil.rmtree(snap)
+        snap,state=self.docs_candidate({'docs/a.md':'x'})
+        with patch.dict(os.environ,{'AIHUB_DOCS_FAST':'0'}): self.assertIsNone(self.d.docs_only(snap,state))
+        self.d.record.write_text(json.dumps(self.old))   # a live record from before image ids: full gate
+        self.assertIsNone(self.d.docs_only(snap,state))
+
+    def test_deploy_takes_the_documentation_path_and_never_builds(self):
+        self.live_with_image()
+        (self.d.source/'docs').mkdir(); (self.d.source/'docs/a.md').write_text('new page')
+        state=dict(self.old,revision=2,manifest={**self.old['manifest'],'docs/a.md':hashlib.sha256(b'new page').hexdigest()})
+        (self.d.source/'.aihub/state.json').write_text(json.dumps(state))
+        with patch.object(self.d,'build') as build, patch.object(self.d,'promote') as promote, patch('builtins.print'):
+            self.d.deploy()
+        build.assert_not_called(); promote.assert_not_called()
+        self.assertEqual(json.loads(self.d.record.read_text())['revision'],2)
+
+    def test_a_test_run_out_of_time_is_removed_by_its_name_and_says_where_it_was(self):
+        removed=[]
+        class Proc:
+            def __init__(self,args,**k):
+                self.args=args; self.stdout=iter(['[tests] 10/2109 done after 30 s; worker 0: hub_tests.x.T.test_slow\n','noise\n'])
+            def wait(self,timeout=None):
+                if timeout is not None: raise m.subprocess.TimeoutExpired(self.args,timeout)
+                return -9
+            def kill(self): pass
+        def run(args,**k):
+            removed.append(args); return None
+        with patch.object(m.subprocess,'Popen',Proc) as _, patch.object(m.subprocess,'run',side_effect=run), patch('builtins.print') as said, \
+             patch.dict(os.environ,{'AIHUB_GATE_TEST_SECONDS':'300'}):
+            with self.assertRaisesRegex(RuntimeError,r'300 s budget and container aihub-gate-r7-[0-9a-f]{8} was removed.*test_slow'):
+                self.d.run_tests(self.root,7,'discover','-s','.','-p','test_hub.py')
+        self.assertEqual(removed[0][:3],['docker','rm','--force']); self.assertTrue(removed[0][3].startswith('aihub-gate-r7-'))
+        self.assertIn('AIHUB-STEP tests failed out of time after 300 s',[c[0][0] for c in said.call_args_list])
+
+    def test_the_container_carries_the_label_and_the_suite_budget(self):
+        seen=[]
+        class Proc:
+            def __init__(self,args,**k): seen.append(args); self.stdout=iter(['OK\n'])
+            def wait(self,timeout=None): return 0
+            def kill(self): pass
+        with patch.object(m.subprocess,'Popen',Proc), patch('builtins.print'), patch.dict(os.environ,{'AIHUB_GATE_TEST_SECONDS':'900'}):
+            self.d.run_tests(self.root,7,'discover')
+        args=seen[0]
+        self.assertIn('io.aihub.gate=1',args); self.assertIn('AIHUB_TEST_BUDGET=840',args); self.assertEqual(args[args.index('--name')+1][:14],'aihub-gate-r7-')
+
+    def test_leftover_gate_containers_are_cleared_and_only_those(self):
+        calls=[]
+        def command(*args,**k):
+            calls.append(args); return 'c1 c2' if args[:2]==('docker','ps') else None
+        with patch.object(m,'command',side_effect=command), patch('builtins.print'): self.d.clear_gate_containers()
+        self.assertEqual(calls[0],('docker','ps','-aq','--filter','label=io.aihub.gate=1'))
+        self.assertEqual(calls[1:],[('docker','rm','--force','c1'),('docker','rm','--force','c2')])
+
 
 class EncryptDeployBackupsTests(unittest.TestCase):
     """deploy/encrypt_deploy_backups.py (hub 1.102.0): seals the plain deploy backups once, through home-deploy.py's seal_backup."""

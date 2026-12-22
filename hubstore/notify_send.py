@@ -24,9 +24,10 @@ NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1
 # Hub 1.109.0: where a tapped push alert opens on the portal (static/js/route.js addresses). An alert may name its own (open=, such as a
 # project); otherwise its event's page here; otherwise the portal's home.
 NT_ROUTES={'board':'#board','board_done':'#board','approvals':'#approvals','removal_asked':'#approvals','alerts':'#status',
- 'usage':'#status','budgets':'#status','storage':'#status','memories':'#settings/skills','updates':'#settings/updates','keys':'#connections','networks':'#connections'}
+ 'usage':'#status','budgets':'#status','storage':'#status','memories':'#settings/skills','weekly':'#status','updates':'#settings/updates','keys':'#connections','networks':'#connections',
+ 'lessons':'#board','impact':'#projects','detections':'#settings/security'}
 NT_OPEN_RE=re.compile(r"#[A-Za-z0-9_./%-]{1,160}")   # also checked again in static/sw.js
-NT_URGENT=('asking','approvals','removal_asked','board','admins','networks')   # hub 1.109.0: what needs you, sent as urgent (wakes a sleeping phone)
+NT_URGENT=('asking','approvals','removal_asked','board','admins','networks','detections')   # hub 1.109.0: what needs you, sent as urgent (wakes a sleeping phone)
 def notify_origin(url):
  """The hub's public https address: the contact push services may use when the owner set none (server.py sets it at start)."""
  _NT_ORIGIN[0]=url if isinstance(url,str) and url.startswith('https://') else ''

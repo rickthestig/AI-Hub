@@ -9,7 +9,7 @@ const scratchStates={open:['open','warn'],closed:['closed','neutral'],expired:['
 const scratchClosed={save:'closed when its author saved',done:'closed by its author',expired:'ran out of time','agent stopped':'closed when its agent stopped',owner:'closed by the owner',answered:'answered'};
 function scratchWho(e){return[e.author.label,e.author.agent,e.author.session?'session '+e.author.session:''].filter(Boolean).join(' · ')}
 function scratchWhere(i){return i.start_line?`${i.path} lines ${i.start_line} to ${i.end_line}`+(i.heading?` (${i.heading})`:''):i.path}
-function scratchTime(ts){return new Date(ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+function scratchTime(ts){return fmtTime(ts)}   // hub 1.217.0: static/js/display.js
 function scratchPanel(){
   let p=$('project-scratch-panel');if(p)return p;
   const home=$('pane-settings');if(!home)return null;
@@ -39,7 +39,7 @@ function scratchRow(e,project){
   if(e.state==='open'&&(e.kind==='intent'||e.kind==='question')){
     const b=el('button','Close','sm');b.type='button';
     b.onclick=busyHandler(b,async()=>{
-      const reason=prompt(`Close this ${kind.toLowerCase()} by ${scratchWho(e)}? Its author is told on their next call.\n\nReason (optional):`,'');
+      const reason=await askText({title:`Close this ${kind.toLowerCase()} by ${scratchWho(e)}?`,text:'Its author is told on their next call.',label:'Reason (optional)',yes:'Close it'});
       if(reason===null)return;
       await api('scratchpad_close',{project_id:project,entry_id:e.id,reason});
       notice(kind+' closed.');await scratchRender();

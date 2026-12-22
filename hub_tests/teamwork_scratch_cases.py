@@ -227,6 +227,7 @@ class InterferenceTests(ScratchBase):
   never=self.check(self.a,base,edits=[{'path':'a.txt','old':'one','new':'1'}])
   self.assertEqual(never['verdict'],'conflict'); self.assertIn('does not merge saves',never['merge']['reason'])
  def test_others_locks_and_intents_conflict(self):
+  store.teamwork_settings_set({'locks':'warn'}); self.addCleanup(store.teamwork_settings_set,{'locks':None})   # 1.159.0: the mode this test reads, and back to the default
   base=rev(self.p)
   store.lock_files(self.p,[{'path':'plan.md','heading':'Plan','note':'big rewrite'}],session='b1',auth=self.b)
   i=self.intent(self.b,'a.txt',text='renaming helpers',session='b2')

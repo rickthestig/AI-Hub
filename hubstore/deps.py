@@ -97,7 +97,7 @@ def _dp_clean(given,old):
  if 'tz' in given:
   from hubstore.routines import TZ_RE
   tz=given['tz'] or ''
-  if not isinstance(tz,str) or (tz and not TZ_RE.fullmatch(tz)): raise ValueError('tz is a time zone name such as America/Chicago')
+  if not isinstance(tz,str) or (tz and not TZ_RE.fullmatch(tz)): raise ValueError('tz is a time zone name such as Europe/Berlin or America/New_York')
   s['tz']=tz
  if 'utc_offset' in given:
   o=given['utc_offset']

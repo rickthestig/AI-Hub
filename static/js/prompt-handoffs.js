@@ -9,7 +9,7 @@ function promptPanel(){
   if(box)return box;
   box=el('article',undefined,'panel');box.id='prompt-handoffs';box.hidden=true;   // shown once the hub answers (an older hub has no prompt handoffs)
   box.append(el('h2','Hand a task to a computer or app'),
-    el('p','A prompt alone, no project needed. A computer asks the person there first (client aihub-1.15 or newer); an app such as Claude Duet sees it when it checks its AI Hub handoffs. The answer comes back to this list.','muted small-note'));
+    el('p','A prompt alone, no project needed. A computer asks the person there first (client aihub-1.15 or newer); a connected app sees it when it checks its AI Hub handoffs. The answer comes back to this list.','muted small-note'));
   const form=document.createElement('form');form.id='prompt-form';
   const pair=el('div',undefined,'field-pair');
   const to=document.createElement('select');to.id='prompt-to';
@@ -92,7 +92,7 @@ function promptRow(h){
   row.append(icon('handoff','row-ico'),info);
   if(h.status==='pending'||h.status==='claimed'){
     const c=el('button','Withdraw','sm');c.type='button';
-    c.onclick=busyHandler(c,async()=>{if(!confirm('Withdraw this task?'))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await promptRefresh()});
+    c.onclick=busyHandler(c,async()=>{if(!await askYesNo({title:'Withdraw this task?',yes:'Withdraw task'}))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await promptRefresh()});
     const a=el('span',undefined,'row-actions');a.append(c);row.append(a);
   }
   return row;

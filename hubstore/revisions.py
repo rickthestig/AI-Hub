@@ -105,14 +105,24 @@ def _duplicate(c,project_id,event_id):
   for r in c.execute('SELECT revision,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 100',(project_id,)):
    if json.loads(r['metadata']).get('event_id')==event_id: return {'revision':r['revision'],'duplicate':True}
  return None
+HOUSEKEEPING=('start-page-','notes-merge-')   # event_id starts of the hub's own follow-up revisions (hubstore/start_page.py, project_state.py)
+def _only_hub_since(c,project_id,base_revision,latest):
+ """1.123.0: are all revisions after base_revision (up to 5) the hub's own start page or notes merge follow-ups? Then a save made on base_revision
+ merges onto them by itself: they only touch the state page and archive, and must never make an agent's next save stale."""
+ if not 0<=base_revision<latest or latest-base_revision>5: return False
+ for r in c.execute('SELECT metadata FROM checkpoints WHERE project=? AND revision>? AND revision<=?',(project_id,base_revision,latest)).fetchall():
+  m=json.loads(r['metadata'])
+  if m.get('device')!='AI Hub' or not str(m.get('event_id','')).startswith(HOUSEKEEPING): return False
+ return True
 def _merge_base(c,p,base_revision,merge,advice):
  """(base manifest, current manifest, paths others changed since the base). The base is the latest revision, unless merge=true lets a save made
  on an older revision merge onto it (the hub's merge_saves setting allows it, and the base was not pruned). Otherwise refused as before."""
  project_id=p['id']; current=_manifest(c,project_id,p['revision'])
  if p['revision']==base_revision: return current,current,set()
- if not merge: raise ValueError(f"Conflict: server revision is {p['revision']}; {advice}")
+ hub_only=isinstance(base_revision,int) and _only_hub_since(c,project_id,base_revision,p['revision'])
+ if not merge and not hub_only: raise ValueError(f"Conflict: server revision is {p['revision']}; {advice}")
  if base_revision<0 or base_revision>p['revision']: raise ValueError(f"base_revision {base_revision} is not a revision of this project (latest is {p['revision']})")
- if _teamwork(c)['merge_saves']=='never': raise ValueError(f"Conflict: server revision is {p['revision']}, and this hub does not merge saves made on an older revision (Settings, Teamwork); {advice}")
+ if not hub_only and _teamwork(c)['merge_saves']=='never': raise ValueError(f"Conflict: server revision is {p['revision']}, and this hub does not merge saves made on an older revision (Settings, Teamwork); {advice}")
  try: base=_manifest(c,project_id,base_revision)
  except ValueError as e: raise ValueError(f"Conflict: server revision is {p['revision']}, and your base revision cannot be merged ({e}); {advice}") from None
  return base,current,{path for path in set(base)|set(current) if base.get(path)!=current.get(path)}
@@ -329,7 +339,7 @@ def project_archive(project_id: str,archived: bool=True):
 PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
 # Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
 # rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
-_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status')
+_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','provenance_records')   # provenance_records: 1.128.0 (hubstore/provenance.py)
 def _del_maybe(c,sql,args):
  try: c.execute(sql,args)
  except sqlite3.OperationalError: pass
@@ -341,6 +351,7 @@ def _project_delete_in(c,project_id):
  for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
  for table in _PROJECT_MAYBE: _del_maybe(c,f'DELETE FROM {table} WHERE project=?',(project_id,))
  _del_maybe(c,'DELETE FROM memory_marks WHERE scope=?',(project_id,))
+ _del_maybe(c,'DELETE FROM undo_bin WHERE project=?',(project_id,))   # 1.214.0: what a delete kept for Undo (hubstore/undo.py)
  _del_maybe(c,"DELETE FROM usage_budget_alerts WHERE budget IN (SELECT id FROM usage_budgets WHERE scope='project' AND target=?)",(project_id,))
  _del_maybe(c,"DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))
  _del_maybe(c,"DELETE FROM storage_alerts WHERE target=? OR quota IN (SELECT id FROM storage_quotas WHERE scope='project' AND target=?)",(project_id,project_id))

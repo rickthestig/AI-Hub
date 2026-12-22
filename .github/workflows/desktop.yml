@@ -48,12 +48,14 @@ jobs:
           build=true; attach=false; tag=""
           if [ "$EVENT" = workflow_run ]; then
             sha="$RUN_SHA"
-            version=$(gh api "repos/$GH_REPO/contents/server.py?ref=$sha" --jq .content | base64 -d | sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}")
-            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # read the whole file first: with pipefail, a sed that stops early breaks base64's pipe and fails the step
+            src=$(gh api "repos/$GH_REPO/contents/server.py?ref=$sha" --jq .content | base64 -d)
+            version=$(sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}" <<<"$src")
+            if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then
               echo "::error::server.py has no VERSION='X.Y.Z' line at $sha"; exit 1
             fi
             if assets=$(gh release view "$version" --json assets --jq '.assets[].name' 2>/dev/null); then
-              if printf '%s\n' "$assets" | grep -q '^AI-Hub-'; then
+              if grep -q '^AI-Hub-' <<<"$assets"; then
                 build=false; why="the release $version already has the apps"
               else
                 tag="$version"; attach=true; why="the release $version was just published"
@@ -196,7 +198,10 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           version=$(sed -n "/^VERSION='/{s/^VERSION='\([^']*\)'.*/\1/p;q}" server.py)
           cp "linux/AI-Hub-$version-linux-x64.deb" desktop/flatpak/aihub-desktop.deb
-          git clone --depth 1 https://github.com/flathub/shared-modules desktop/flatpak/shared-modules
+          # Flathub's shared modules at one fixed commit (intltool and two patches for the tray library; see the manifest)
+          git init -q desktop/flatpak/shared-modules
+          git -C desktop/flatpak/shared-modules fetch -q --depth 1 https://github.com/flathub/shared-modules 34add58f536223b780a3c9f077980cdaa51fc81f
+          git -C desktop/flatpak/shared-modules checkout -q FETCH_HEAD
           mkdir -p dist
           cd desktop/flatpak
           flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo build org.aiworkspacehub.desktop.yml

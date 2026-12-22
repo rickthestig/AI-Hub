@@ -126,7 +126,9 @@ async function showFileHistory(box,file){
   list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=true};
   for(const v of h.versions){
     const row=el('div',undefined,'token-row');const text=el('div');
-    text.append(el('p',fileHistoryLine(v)));if(v.summary)text.append(el('p',v.summary,'muted small-note'));
+    const line=el('p',fileHistoryLine(v));
+    if(v.provenance&&typeof provenancePill==='function'){const mark=provenancePill(v.provenance);if(mark)line.append(' ',mark)}   // hub 1.128.0: whether this save is signed (static/js/provenance.js)
+    text.append(line);if(v.summary)text.append(el('p',v.summary,'muted small-note'));
     row.append(text);
     if(v.op!=='delete'&&!v.pruned){
       const view=el('button','View','sm');view.type='button';

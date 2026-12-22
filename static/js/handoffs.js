@@ -17,16 +17,27 @@ function handoffRow(h,showProject){
     info.append(el('small',[report.label,report.state,report.detail].filter(Boolean).join(' · '),'muted'));
   }
   if(h.note)info.append(el('small',h.note,'note'));
+  const conv=h.conversation;   // a conversation that came with it, sealed for the receiving computer (docs/conversation-carry.md)
+  if(conv){
+    const kib=Math.max(1,Math.round((conv.size||0)/1024));
+    const said={waiting:'waiting to be fetched',fetched:'fetched',expired:'expired, deleted',superseded:'deleted (handoff replaced)',cancelled:'deleted (handoff cancelled)',withdrawn:'withdrawn, deleted'}[conv.state]||conv.state;
+    info.append(el('small',`with the ${conv.agent} conversation (${kib} KiB, sealed for ${(conv.recipients||[]).join(', ')||'the receiving computer'}): ${said}`,'muted'));
+  }
   row.append(icon('handoff','row-ico'),info);
   if(h.status==='pending'){
     const c=el('button','Cancel','sm');c.type='button';
     c.onclick=busyHandler(c,async()=>{
-      if(!confirm('Cancel this pending handoff?'))return;
+      if(!await askYesNo({title:'Cancel this pending handoff?',yes:'Cancel handoff',no:'Keep it',danger:true}))return;
       await api('handoff_cancel',{handoff_id:h.id});
       if(!$('status-view').hidden)await statusPage();
       else await refreshHandoffs();
     });
     const a=el('span',undefined,'row-actions');a.append(c);
+    if(conv&&conv.state==='waiting'&&(typeof portalMay!=='function'||portalMay('conversation_carry_withdraw'))){
+      const w=el('button','Withdraw conversation','sm');w.type='button';
+      w.onclick=busyHandler(w,async()=>{await api('conversation_carry_withdraw',{handoff_id:h.id});notice('The conversation is deleted from the hub; the handoff still waits.');if(!$('status-view').hidden)await statusPage();else await refreshHandoffs()});
+      a.append(w);
+    }
     row.append(a);
   }
   return row;
@@ -71,6 +82,12 @@ async function renderHandoffForm(){
     const deployRow=el('label','Saves reach home computers ');
     deployRow.append(choiceSelect([['','Hub setting ('+hubDeploy+')'],...DEPLOY_CHOICES],settings.deploy_rules[project]||'',async mode=>{await api('deploy_rule_set',{project_id:project,mode});await renderHandoffForm()}));
     box.append(deployRow);
+    // Off by default: a handoff of this project may take the sending computer's conversation along, sealed for the receiving computer.
+    if(typeof portalMay!=='function'||portalMay('conversation_carry_set',w)){
+      const carry=await api('conversation_carry_get',{project_id:project}).catch(()=>null);
+      if(carry&&current&&current.id===project)toggle("Handoffs may carry the sending computer's agent conversation (transcripts can hold secrets; cleaned and sealed, docs/conversation-carry.md)",
+        !!(carry.projects[0]&&carry.projects[0].allowed),allowed=>api('conversation_carry_set',{project_id:project,allowed}));
+    }
     for(const pc of computers)for(const c of pc.clients){
       toggle('Grant access to '+c.label,access.grants.some(g=>g.device===c.id),granted=>api('access_grant',{project_id:project,device_id:c.id,granted}));
     }
@@ -100,7 +117,7 @@ async function renderDetailExtras(){
   renderHistory();
   renderProjectActions();
   resetPrune();
-  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null,typeof renderRemovalGuard==='function'?renderRemovalGuard():null,typeof renderChangeReview==='function'?renderChangeReview():null,typeof renderGitLink==='function'?renderGitLink():null,typeof renderPeerHubs==='function'?renderPeerHubs():null,typeof renderReadmeRefresh==='function'?renderReadmeRefresh():null,typeof renderDeps==='function'?renderDeps():null,typeof renderLiveChecks==='function'?renderLiveChecks():null,typeof renderProjectSecrets==='function'?renderProjectSecrets():null,typeof renderSecretChecksProject==='function'?renderSecretChecksProject():null,typeof renderBoardWork==='function'?renderBoardWork():null]);   // 1.89.0: renderBoardWork (static/js/board.js)
+  await Promise.all([renderStats(),renderHandoffForm(),typeof renderProjectState==='function'?renderProjectState():null,typeof renderRemovalGuard==='function'?renderRemovalGuard():null,typeof renderChangeReview==='function'?renderChangeReview():null,typeof renderGitLink==='function'?renderGitLink():null,typeof renderPeerHubs==='function'?renderPeerHubs():null,typeof renderShareLinks==='function'?renderShareLinks():null,typeof renderReadmeRefresh==='function'?renderReadmeRefresh():null,typeof renderDeps==='function'?renderDeps():null,typeof renderLiveChecks==='function'?renderLiveChecks():null,typeof renderProjectTemplates==='function'?renderProjectTemplates():null,typeof renderProjectSecrets==='function'?renderProjectSecrets():null,typeof renderSecretChecksProject==='function'?renderSecretChecksProject():null,typeof renderBoardWork==='function'?renderBoardWork():null,typeof renderImpact==='function'?renderImpact():null]);   // 1.89.0: renderBoardWork (static/js/board.js); 1.124.0: renderImpact (static/js/impact.js)
 }
 // Project state panel (static/js/state.js), loaded from here so the portal pages need no change (skipped when bundled).
 if(!window.__AIHUB_BUNDLED){const s=document.createElement('script');s.src=new URL('state.js',document.currentScript.src).href;s.async=false;document.head.append(s)}

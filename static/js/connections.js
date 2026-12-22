@@ -20,7 +20,7 @@ function connRedraw(){   // after connections() rebuilt the rows: the open pop-u
 function olderVersion(mine,latest){const n=v=>(String(v).match(/\d+/g)||[]).slice(0,3).map(Number);const a=n(mine),b=n(latest);for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)<(b[i]||0)}return false}
 $('update-all').onclick=busyHandler($('update-all'),async()=>{
   const kit=$('update-kit').checked;
-  if(!confirm('Ask every enrolled computer to install the client this hub carries'+(kit?' and update the Agent Kit':'')+'?'))return;
+  if(!await askYesNo({title:'Update all computers?',text:'Ask every enrolled computer to install the client this hub carries'+(kit?' and update the Agent Kit':'')+'?',yes:'Update computers'}))return;
   const r=await api('update_request',{include_kit:kit});
   const kept=r.pinned?` ${r.pinned} pinned client${r.pinned===1?' keeps its':'s keep their'} version${kit?' (the Agent Kit still updates)':''}.`:'';
   notice((r.queued?`Update requested on ${r.queued} client${r.queued===1?'':'s'}. Progress shows under Status → Recent device tasks.`:r.pinned?'Nothing to update.':'No enrolled computers were seen in the last 30 days.')+kept);
@@ -28,11 +28,15 @@ $('update-all').onclick=busyHandler($('update-all'),async()=>{
 function policyButton(t,withExpiry=true){   // withExpiry=false for approved apps: their access expiry is managed by the hub
   const policy=el('button','Key permissions','sm');
   policy.onclick=run(async()=>{
-    const mode=prompt('Enter read-only, write, or publish (write, publish skills and change hub-wide memories)',t.read_only?'read-only':t.can_publish?'publish':'write');
-    if(mode===null)return;
+    // hub 1.211.0: a list to pick from and a date box in one pop-up (static/js/ask.js), where the browser asked for a typed keyword and a typed date
+    const f=await askForm({title:'Key permissions for '+(t.label||t.name||'this key'),yes:'Save permissions',fields:[
+      {name:'mode',label:'What it may do',type:'choice',value:t.read_only?'read-only':t.can_publish?'publish':'write',required:true,options:[
+        {value:'read-only',label:'Read only',hint:'It reads and changes nothing.'},{value:'write',label:'Write',hint:'It reads and saves.'},
+        {value:'publish',label:'Publish',hint:'It writes, publishes skills and changes hub-wide memories.'}]},
+      ...(withExpiry?[{name:'date',label:'Expiry date (UTC)',type:'date',value:t.expires?new Date(t.expires*1000).toISOString().slice(0,10):'',none:'No expiry',hint:'Leave the date empty for no expiry.'}]:[])]});
+    if(f===null)return;
+    const mode=f.mode,date=withExpiry?f.date:'';
     if(!['read-only','write','publish'].includes(mode))throw Error('Unknown permission');
-    const date=withExpiry?prompt('Expiry in UTC (YYYY-MM-DD), or blank for no expiry',t.expires?new Date(t.expires*1000).toISOString().slice(0,10):''):'';
-    if(date===null)return;
     const expires=date?Date.parse(date+'T00:00:00Z')/1000:null;
     if(date&&(!Number.isFinite(expires)||new Date(expires*1000).toISOString().slice(0,10)!==date))throw Error('Invalid date');
     await api('key_policy',{id:t.id,read_only:mode==='read-only',can_publish:mode==='publish',expires});
@@ -40,17 +44,29 @@ function policyButton(t,withExpiry=true){   // withExpiry=false for approved app
   });
   return policy;
 }
+/* A computer's heading in the list: its name, its id with the portal's Copy button beside it (hub 1.227.0; static/js/copy.js, which loads
+   later and is reached when the list is drawn), and how many clients it has. The button is made with the heading, so every redraw of the
+   list has it at once; its name for a screen reader says whose id it copies. */
+function connComputerHead(pc,count){
+  const head=el('div',undefined,'computer-head'),id=el('span',undefined,'computer-id');
+  id.append(el('small',pc.id,'muted'));
+  if(typeof copyButton==='function')id.append(copyButton(()=>pc.id,'computer id of '+pc.name));
+  head.append(el('strong',pc.name),' ',id,' ',el('small',countNoun(count,'client'),'muted'));
+  return head;
+}
 async function connections(){
   view('connections');
   if(!$('tokens').children.length||$('tokens').querySelector('.skel'))$('tokens').replaceChildren(...skelRows(2));
-  const [all,computers,latest,convs]=await Promise.all([api('tokens_list'),api('computers_list'),api('client_latest').catch(()=>({client:''})),api('conversations_list').catch(()=>[])]);
+  const [allKeys,computers,latest,convs]=await Promise.all([api('tokens_list'),api('computers_list'),api('client_latest').catch(()=>({client:''})),api('conversations_list').catch(()=>[])]);
+  // hub 1.212.0: on a multi-user hub, Mine or Everyone (static/js/hub-views.js); a one-person hub lists every key as before
+  const all=typeof hvComputers==='function'?hvComputers(allKeys,typeof portalWho==='function'?await portalWho():null):allKeys;
   latestClient=latest.client||'';
   $('tokens').replaceChildren();connDetails.clear();
   // Clients are listed under their computer: keys that presented the same signature belong to one computer.
   const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[],shown=new Set();   // approved apps have their own panel; shown: computers with a head
   for(const pc of computers){
     const members=pc.clients.map(c=>byId[c.id]).filter(Boolean);
-    if(pc.id&&members.length){const head=el('div',undefined,'computer-head');head.append(el('strong',pc.name),' ',el('small',`${pc.id} · ${members.length} client${members.length===1?'':'s'}`,'muted'));members[0].groupHead=head;
+    if(pc.id&&members.length){const head=connComputerHead(pc,members.length);members[0].groupHead=head;
       const cv=conversationsNext(convs.filter(r=>r.computer===pc.id),pc.name,'conv-'+pc.id);shown.add(pc.id);
       if(cv){   // which conversation comes back next on this computer: a button on its heading opens the list
         const key='conv-'+pc.id,n=cv.lastChild.children.length;connDetails.set(key,{title:pc.name+': comes back next',node:cv});
@@ -65,10 +81,11 @@ async function connections(){
     if(t.groupHead)$('tokens').append(t.groupHead);
     const row=el('div',undefined,'token-row');
     const b=el('button','Revoke','danger-ghost sm');b.type='button';
-    b.onclick=run(async()=>{if(!confirm('Revoke access for '+t.label+'?'))return;await api('tokens_revoke',{id:t.id});await connections()});
+    b.onclick=run(async()=>{if(!await askYesNo({title:'Revoke access for '+t.label+'?',yes:'Revoke access',danger:true}))return;await api('tokens_revoke',{id:t.id});await connections()});
     const info=el('span',undefined,'row-info');
     const head=el('span',undefined,'row-title');head.append(el('strong',t.label),' ',pill(t.enrolled?'enrolled':t.bound?'needs enrollment':'not bound',t.enrolled?'success':t.bound?'warn':'neutral'));
-    if(t.person){const who=pill(t.person+'\'s','neutral');who.title=t.person+'\'s key (Settings, People)';head.append(' ',who)}   // another person's key (hub 1.32.0)
+    const whose=typeof hvWhose==='function'?hvWhose(t):t.person?[t.person+'\'s',t.person+'\'s key (Settings, People)']:null;   // another person's key (hub 1.32.0); under Everyone, whose every key is (1.212.0)
+    if(whose){const who=pill(whose[0],'neutral');who.title=whose[1];head.append(' ',who)}
     if(t.info.client_pin){const u=pill('pinned','neutral');u.title='This computer stays on '+t.info.client_pin+(latestClient?' (the hub carries '+latestClient+')':'')+'. On that computer: aihub.py update --unpin';head.append(' ',u)}
     else if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
@@ -78,7 +95,7 @@ async function connections(){
     const detail=el('div',undefined,'computer-detail');
     detail.append(el('p',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted small-note'));
     const actions=el('span',undefined,'row-actions'),more=el('div',undefined,'actions start computer-settings');
-    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!confirm('Unbind '+t.label+'? The next computer to use its key becomes its device.'))return;await api('device_unbind',{id:t.id});await connections()});more.append(u)}
+    if(t.bound){const u=el('button','Unbind','sm');u.type='button';u.title='Let this key pair with a replacement computer';u.onclick=run(async()=>{if(!await askYesNo({title:'Unbind '+t.label+'?',text:'The next computer to use its key becomes its device.',yes:'Unbind computer'}))return;await api('device_unbind',{id:t.id});await connections()});more.append(u)}
     more.append(policyButton(t));
     const restrict=el('button',t.restricted?'Allow all projects':'Limit to granted projects','sm');
     restrict.onclick=run(async()=>{await api('device_restrict',{id:t.id,restricted:!t.restricted});await connections()});
@@ -109,7 +126,7 @@ async function connections(){
     $('tokens').append(row);
   }
   connRedraw();
-  if(!list.length)$('tokens').append(emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
+  if(!list.length)$('tokens').append(typeof hvComputersEmpty==='function'&&hvComputersEmpty()||emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
   await Promise.all([connectors(),signinWaiting(),$('security-access')?null:accessSettings()]);   // with the Settings page, Security loads them
 }
 /* Which conversation each agent carries on next on a computer, per project, and Start fresh (hub 1.70.0, hubstore/conversations.py). The hub
@@ -128,7 +145,7 @@ function conversationsNext(rows,name,key){
     else{
       const b=el('button','Start fresh','sm');b.type='button';b.title='The next '+r.agent+' session on this computer for this project starts a new conversation';
       b.onclick=run(async()=>{
-        if(!confirm(`Start fresh on ${name}? The next ${r.agent} session there on ${r.project_name||r.project} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`))return;
+        if(!await askYesNo({title:`Start fresh on ${name}?`,text:`The next ${r.agent} session there on ${r.project_name||r.project} starts a new conversation. The old one stays in ${r.agent}; it just isn't picked up next.`,yes:'Start fresh'}))return;
         const q=await api('conversation_fresh',{computer:r.computer||r.device,project_id:r.project,agent:r.agent});
         notice(`Asked ${q.name||name} to start fresh. It takes effect when the computer next checks in.`);await connections();
       });
@@ -154,13 +171,13 @@ async function connectors(){
     if(a.restricted)head.append(' ',pill('limited projects','neutral'));
     info.append(head,el('small',[a.host?'via '+a.host:'','approved '+ago(a.approved),a.last_seen?'last used '+ago(a.last_seen):'never used','stays signed in until '+new Date(a.renews_until*1000).toLocaleDateString()+' if unused'].filter(Boolean).join(' · '),'muted'));
     const actions=el('span',undefined,'row-actions'),revoke=el('button','Disconnect','danger-ghost sm');revoke.type='button';
-    revoke.onclick=run(async()=>{if(!confirm('Disconnect '+a.name+'? It must be approved again to reconnect.'))return;await api('tokens_revoke',{id:a.id});await connections()});
+    revoke.onclick=run(async()=>{if(!await askYesNo({title:'Disconnect '+a.name+'?',text:'It must be approved again to reconnect.',yes:'Disconnect app',danger:true}))return;await api('tokens_revoke',{id:a.id});await connections()});
     const restrict=el('button',a.restricted?'Allow all projects':'Limit to granted projects','sm');restrict.type='button';
     restrict.onclick=run(async()=>{await api('device_restrict',{id:a.id,restricted:!a.restricted});await connections()});
     if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,actions,connections,true);   // last use, connect again by, Networks (1.51.0)
     actions.append(policyButton(a,false),restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
   }
-  if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in Claude Duet and approve it.',true));
+  if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in your AI app, as a connector (MCP server), and approve it.',true));
   fold(box,{keep:2,noun:'apps'});
 }
 $('window-open').onclick=run(async()=>{const p=await api('connector_window_open');$('window-state').textContent=windowText(p);notice('New apps may register for the next 10 minutes.')});
@@ -221,7 +238,7 @@ function heldDeploys(held){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),actions=el('span',undefined,'row-actions');
     info.append(el('strong',`${d.project_name} → ${d.target_label}`),el('small',[`revision ${d.revision}`,d.summary.slice(0,140),d.saved_by?'saved by '+d.saved_by:'',d.kind==='run'?'runs '+d.name:'',ago(d.created)].filter(Boolean).join(' · '),'muted'));
     const ok=el('button','Approve','sm'),no=el('button','Decline','danger-ghost sm');ok.type=no.type='button';
-    ok.onclick=run(async()=>{if(!confirm(`Let ${d.target_label} ${d.kind==='run'?'run '+d.name+' on':'pull'} revision ${d.revision} of ${d.project_name}? Its own after-pull steps run there.`))return;await api('deploy_approve',{id:d.id,revision:d.revision});await accessSettings()});
+    ok.onclick=run(async()=>{if(!await askYesNo({title:'Approve this deploy?',text:`Let ${d.target_label} ${d.kind==='run'?'run '+d.name+' on':'pull'} revision ${d.revision} of ${d.project_name}? Its own after-pull steps run there.`,yes:'Approve deploy'}))return;await api('deploy_approve',{id:d.id,revision:d.revision});await accessSettings()});
     no.onclick=run(async()=>{await api('deploy_reject',{id:d.id});await accessSettings()});
     actions.append(ok,no);row.append(info,actions);list.append(row);
   }

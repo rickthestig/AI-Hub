@@ -108,7 +108,7 @@ def tasks_claim(device_id,limit=5):
                WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)""",(now,device_id,now-CLAIM_TTL))
   c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?",(device_id,now-CLAIM_TTL))
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)   # 1.55.0: retention and legal holds (hubstore/holds.py)
-  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
+  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
   for r in rows: c.execute("UPDATE tasks SET status='running',claimed=? WHERE id=?",(now,r['id'])); r['status']='running'
  return rows
 def tasks_report(device_id,task_id,status,result=''):

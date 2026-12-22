@@ -50,7 +50,7 @@ function updatesFacts(s){
   box.replaceChildren(...parts);
 }
 async function updatesDecide(id,yes,what){
-  if(yes&&!confirm(`Install ${what} on this hub? The updater installs it at its next pass, keeps the changes made on the hub's computer and rolls back by itself if the new version is not healthy.`))return;
+  if(yes&&!await askYesNo({title:`Install ${what} on this hub?`,text:"The updater installs it at its next pass, keeps the changes made on the hub's computer and rolls back by itself if the new version is not healthy.",yes:'Install update'}))return;
   await api(yes?'approval_approve':'approval_decline',{id:'update:'+id});
   notice(yes?'Approved. It installs at the updater\'s next pass.':'Declined. Later checks do not offer it again; Offer it again brings it back.');
   await updatesLoad();

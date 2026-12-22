@@ -154,7 +154,7 @@ async function testCommandPalette() {
   setVis('signin-link', false);
   setVis('new-project', true);
 
-  let builtList = null;
+  let builtList = null, builtInput = null, builtDialog = null;
   function makeNode(tag, cls, text) {
     const n = {
       tagName: tag.toUpperCase(), className: cls || '', textContent: text || '', children: [], open: false, value: '',
@@ -177,6 +177,8 @@ async function testCommandPalette() {
       focus() {}, scrollIntoView() {},
     };
     if (cls === 'cmdk-list') builtList = n;
+    if (cls === 'cmdk-input') builtInput = n;
+    if (cls === 'cmdk') builtDialog = n;
     return n;
   }
 
@@ -212,6 +214,30 @@ async function testCommandPalette() {
   for (const allowed of ['Projects', 'Settings', 'Change the colour theme', 'Shared Project']) {
     ok(labels.includes(allowed), 'command-palette keeps "' + allowed + '" for people admin');
   }
+  // Hub 1.227.0: typing ranks the lines another way; what is hidden stays hidden whatever is typed, and a line another script adds for
+  // a Settings place (jumpToExtras, static/js/settings-page.js) is listed once, found by its words.
+  const typed = q => { builtInput.value = q; builtInput.oninput(); return builtList.children.filter(c => c.className === 'cmdk-item').map(li => li.children[0].textContent); };
+  for (const q of ['s', 'se', 'security', 'approv', 'data', 'state', 'pass', 'restore', 'audit', 'skill', 'mem', 'connect']) {
+    const got = typed(q);
+    for (const forbidden of ['Connect devices', 'Skills', 'Memories', 'Status', 'Sign-in and passkeys', 'Add a passkey',
+      'Set up or change the password', 'Approvals: deploys and removals waiting for your yes', 'Audit trail',
+      'Security settings: access, guardrails, who may send work', 'Project state defaults',
+      'Data: retention times, legal holds, export or delete', 'Restore a project or person from a backup',
+      'Approve a computer\'s code', 'Add a memory', 'Import skills from a git repository']) {
+      ok(!got.includes(forbidden), 'command-palette hides "' + forbidden + '" for people admin when "' + q + '" is typed');
+    }
+  }
+  same(typed('set')[0], 'Settings', 'command-palette puts the Settings page first for "set"');
+  same(typed('shared')[0], 'Shared Project', 'command-palette still finds a project by its name');
+  ctx.window.jumpToExtras = [() => [
+    { label: 'General settings', hint: 'Settings', words: 'General', at: 'general', run() {} },
+    { label: 'Hub name and logo', hint: 'Settings, General', words: 'Hub name and logo identity branding', at: 'general/settings-identity', run() {} },
+  ]];
+  builtDialog.close();
+  ctx.window.AIHubUI.openCommandPalette();   // the list is read each time Jump to opens
+  same(typed('branding'), ['Hub name and logo'], 'command-palette finds an added line by its words');
+  same(typed('general')[0], 'General settings', 'command-palette lists an added Settings tab');
+  same(typed('').filter(l => l === 'Hub name and logo').length, 0, 'command-palette keeps lines found by their words out of the list until something is typed');
 }
 
 async function testDynamicScriptAsyncFalse() {

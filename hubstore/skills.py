@@ -114,7 +114,9 @@ def skill_search(query: str='',limit: int=20,tag: str='',offset: int=0,sort: str
  Each skill carries purpose tags: web, design, animation, graphics, mobile, security, agents, data, science, research, writing, testing, code, devops, hub,
  planning, hardware (or other). `tag` keeps only skills with that tag (several, comma separated, must all match); `tag:security` inside `query` works the same.
  Results come in pages of `limit` (at most 100): pass offset=previous offset+limit for the next page; a page shorter than `limit` is the last.
- `sort`: newest, uses (most used first: fetched, read or reported used by agents) or name; empty means best match, then newest. Each row has `uses`."""
+ `sort`: newest, uses (most used first: fetched, read or reported used by agents) or name; empty means best match, then newest. Each row has `uses`.
+ With the best-match order and the hub's search by meaning on, skills about the same thing in other words follow the word matches, each with
+ match "meaning" and its similarity (0 to 1)."""
  if sort not in SORTS: raise ValueError('sort must be one of: newest, uses, name (or empty for best match)')
  if not isinstance(offset,int) or isinstance(offset,bool) or offset<0: raise ValueError('offset must be a whole number, 0 or more')
  words=[]; wanted=[t for t in str(tag or '').split(',') if t.strip()]
@@ -122,19 +124,33 @@ def skill_search(query: str='',limit: int=20,tag: str='',offset: int=0,sort: str
   if w.casefold().startswith('tag:'): wanted+=[t for t in w[4:].split(',') if t]
   else: words.append(w.casefold())
  wanted={skill_tag_id(t) for t in wanted}; limit=max(1,min(int(limit),100)); hits=[]
+ by_meaning=False
+ if words and not sort:   # 1.132.0: search by meaning, when the hub has it on
+  from hubstore.meaning import meaning_catch_up, meaning_model
+  by_meaning=meaning_model() is not None
+  if by_meaning: meaning_catch_up('skill')
  with connect() as c:
-  usage=_usage(c)
+  usage=_usage(c); missed={}
   for r in c.execute('SELECT s.name,s.description,s.latest,s.updated,v.author,v.files,t.tags FROM skills s JOIN skill_versions v ON v.name=s.name AND v.version=s.latest LEFT JOIN skill_tags t ON t.name=s.name ORDER BY s.updated DESC'):
    tags=_tags(r)
    if not wanted<=set(tags): continue
    head=(r['name']+' '+r['description']).casefold(); files=json.loads(r['files']); body=files.get('SKILL.md','').casefold()
-   if not all(w in head or w in body for w in words): continue
-   score=sum((2 if w in r['name'].casefold() else 0)+(1 if w in head else 0) for w in words)
    used=usage.get(r['name'],(0,None,0))
-   hits.append((score,r['updated'],dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],files=len(files),tags=tags,uses=used[0],last_used=used[1])))
+   row=lambda: dict(name=r['name'],description=r['description'],version=r['latest'],author=_label(c,r['author']),updated=r['updated'],files=len(files),tags=tags,uses=used[0],last_used=used[1])
+   if not all(w in head or w in body for w in words):
+    if by_meaning: missed[r['name']]=row()
+    continue
+   score=sum((2 if w in r['name'].casefold() else 0)+(1 if w in head else 0) for w in words)
+   hits.append((score,r['updated'],row()))
+  extra=_meaning_skills(' '.join(words),missed) if missed else []
  order={'newest':lambda h:-h[1],'uses':lambda h:(-h[2]['uses'],-h[0],-h[1]),'name':lambda h:h[2]['name'].casefold()}.get(sort,lambda h:(-h[0],-h[1]))
  hits.sort(key=order)
- return [h[2] for h in hits[offset:offset+limit]]
+ return ([h[2] for h in hits]+extra)[offset:offset+limit]
+def _meaning_skills(query,missed):
+ """1.132.0: skills about the query in other words (hubstore/meaning.py), after the word matches, each with match "meaning" and its
+ similarity; none when search by meaning is off. Only for the best-match order."""
+ from hubstore.meaning import meaning_hits
+ return [dict(missed[k],match='meaning',similarity=v) for _,k,_,v in meaning_hits('skill',query,None,20) if k in missed]
 def skill_catalog():
  """Every skill, newest version first by name, with its purpose tags, how often agents used it (uses, last_used) and how many computers or apps
  hold it through a sync (installed), without loading file contents. Feeds the web Skills tab."""

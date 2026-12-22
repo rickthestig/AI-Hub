@@ -125,8 +125,10 @@ npx tauri dev                      # run it
 npx tauri build                    # installers in src-tauri/target/release/bundle/
 ```
 
-The Flatpak repackages the .deb on the GNOME runtime (`desktop/flatpak/`): put the .deb there as `aihub-desktop.deb`, clone
-https://github.com/flathub/shared-modules into `desktop/flatpak/shared-modules`, then
+The Flatpak repackages the .deb on the GNOME runtime (`desktop/flatpak/`): put the .deb there as `aihub-desktop.deb`, fetch
+https://github.com/flathub/shared-modules at commit `34add58f536223b780a3c9f077980cdaa51fc81f` into `desktop/flatpak/shared-modules`
+(the workflow does `git init`, `git fetch --depth 1 <url> <commit>` and `git checkout FETCH_HEAD`; the manifest uses its intltool module
+and two patches from it), then
 `flatpak-builder --user --install-deps-from=flathub --install build org.aiworkspacehub.desktop.yml`.
 
 The app's identifier is `org.aiworkspacehub.desktop`. Publishing on Flathub, the Mac App Store or the Microsoft Store would each need an

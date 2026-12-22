@@ -146,14 +146,14 @@ async function showOne(id){
 }
 $('cl-land').onclick=run(async()=>{
  const id=current();if(!id)return;
- if(!confirm('Land the result as a new revision? It is saved under the name of the agent that made the clash, and the project\'s deploy rules apply.'))return;
+ if(!await askYesNo({title:'Land the result as a new revision?',text:'It is saved under the name of the agent that made the clash, and the project\'s deploy rules apply.',yes:'Land it'}))return;
  const d=await decide(id,true),said=d.revision?`Landed as revision ${d.revision}.`:'Landed: the project already had it, so nothing changed.';stepupBanner(false);
  if(ME){flash=said;location.hash='';return}   // a maintainer reads only clashes that still wait
  note(said);await showOne(id);
 });
 $('cl-drop').onclick=run(async()=>{
  const id=current();if(!id)return;
- if(!confirm('Drop this clash? The incoming change is not saved, and the agent sees it was dropped.'))return;
+ if(!await askYesNo({title:'Drop this clash?',text:'The incoming change is not saved, and the agent sees it was dropped.',yes:'Drop clash',danger:true}))return;
  await decide(id,false);flash='Dropped.';location.hash='';
 });
 $('cl-all').onclick=e=>{e.preventDefault();location.hash=''};

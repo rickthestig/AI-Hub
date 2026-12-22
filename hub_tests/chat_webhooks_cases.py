@@ -352,7 +352,10 @@ class ChatTeamsTests(ChatBase):
   code=store.chat_link_code('teams'); self.assertEqual(code['type_in'],{'teams':'@Hub Bot link '+code['code']}); self.assertIn('everyone in the channel',code['note'])
   self.assertIn('Linked',self.teams('link '+code['code']).json()['text'])
   [l]=store.chat_links_list()['links']; self.assertEqual((l['app'],l['workspace'],l['chat_name']),('teams','tenant-1','Sam Lee'))
-  p,i,_=self.deploy(); t=self.teams('waiting').json()['text']
+  p,i,_=self.deploy()
+  real=ca.approvals_inbox   # other tests' items (removals, lessons) may still wait in the shared database: chat sees only this project's
+  q=unittest.mock.patch.object(ca,'approvals_inbox',lambda: (lambda x: dict(x,waiting=[w for w in x['waiting'] if w['project']==p]))(real())); q.start(); self.addCleanup(q.stop)
+  t=self.teams('waiting').json()['text']
   self.assertIn(f"{i['id']} {i['revision']}",t); self.assertIn('@Hub Bot approve <id> [revision]',t)
   self.assertTrue(self.teams(f"approve {i['id']} {i['revision']}").json()['text'].startswith('Approved'))
   self.assertEqual(self.trail('chat_approve','ok')[0]['via'],'teams')

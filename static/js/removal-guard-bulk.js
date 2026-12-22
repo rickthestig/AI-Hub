@@ -102,7 +102,7 @@ async function removalBulkApply(turnOn){
   const ids=d.projects.filter(x=>removalBulkPicked.has(x.project_id)).map(x=>x.project_id);if(!ids.length)return;
   if(!turnOn){
     const asks=d.projects.filter(x=>removalBulkPicked.has(x.project_id)&&x.on).reduce((s,x)=>s+x.asks,0);
-    if(!confirm(`Stop asking before removals in ${ids.length===1?'this project':'these '+ids.length+' projects'}? Agents and computers can then delete files and restore revisions there without your yes.`+(asks?` The ${asks} ask${asks===1?'':'s'} waiting there will be forgotten.`:'')))return;
+    if(!await askYesNo({title:`Stop asking before removals in ${ids.length===1?'this project':'these '+ids.length+' projects'}?`,text:'Agents and computers can then delete files and restore revisions there without your yes.'+(asks?` The ${asks} ask${asks===1?'':'s'} waiting there will be forgotten.`:''),yes:'Stop asking',danger:true}))return;
   }
   const r=await api('removal_guard_set_many',{project_ids:ids,on:turnOn});
   const n=r.changed.length;

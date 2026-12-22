@@ -1,0 +1,3 @@
+# Concurrent assignment reservations - 2026-12-20 (Codex)
+
+Optional monthly USD holds cover concurrent board sends and active assignments. Each scope uses a fixed owner estimate. Next reconcile delayed usage against individual attempts. Nine routing unit tests and local SQLite simulations covered exact fits, overlap, duplicate prevention, release, expiry, retries and rollover. Node checks covered held balances and pause reasons. Linux integration and layout checks run at deploy. No provider calls or budget changes. Reports lack a guaranteed task identifier, so holds can overlap early charges or release before late ones.

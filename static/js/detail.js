@@ -33,6 +33,7 @@ function showPane(name,focus){
 function setCount(id,n,hot){const c=$(id);c.textContent=n?String(n):'';c.classList.toggle('hot',!!hot)}
 function lockDetail(on){for(const n of document.querySelectorAll('#detail-view .ph-side,#detail-view .pane'))n.inert=on}
 function detailSkeleton(){
+  $('project-shortcuts')?.remove();
   lockDetail(true);
   $('project-name').replaceChildren(skel('w40 xl'));$('project-description').replaceChildren(skel('w60'));
   $('project-id').textContent='';$('project-meta').textContent='';
@@ -53,7 +54,7 @@ async function openProject(id,revision){
   }
   $('detail-view').setAttribute('aria-busy','true');
   let data;
-  try{data=await api('get_project',{project_id:id,history_limit:200,...(revision===undefined?{}:{revision})})}
+  try{data=await api('get_project',{project_id:id,history_limit:200,include_context:true,...(revision===undefined?{}:{revision})})}
   catch(err){if(!same&&seq===openSeq){lockDetail(false);view(prevView==='detail'?'projects':prevView)}throw err}
   finally{if(seq===openSeq)$('detail-view').removeAttribute('aria-busy')}
   if(seq!==openSeq)return;
@@ -110,6 +111,7 @@ function projectOverviewTools(id,revision){
   }
   if(!revision||!portalMay('deploy_status'))return;
   const panel=el('details');
+  panel.id='project-release-status';
   const title=el('summary','Deployment · revision '+revision);
   const content=el('div');
   const button=el('button','Refresh','sm');
@@ -156,6 +158,24 @@ function projectEnvironment(project){
   const form=el('form');
   const preset=developmentSelect('project-check',[['','Receiver policy'],['python','Python · unittest discover'],['node','Node · node --test'],['go','Go · go test ./...']]);
   const repair=el('input');repair.type='checkbox';
+  const strict=el('input');strict.type='checkbox';
+  const required=el('label');
+  required.append(strict,' Require passing checks and reviewer approval before staging (OpenCode workers, Hub client 1.62+)');
+  const plan=project.environment_plan, suggestion=el('div',undefined,'small-note');
+  if(plan&&project.selected_revision===project.revision){
+    const evidence=[...plan.tools,...plan.manifests,plan.compose?'Compose manifest':''].filter(Boolean);
+    if(evidence.length)suggestion.append(el('p',evidence.join(' · '),'muted'));
+    if(plan.profile){
+      const apply=el('button','Use suggested '+plan.profile+' runtime'+(plan.check?' and tests':''),'ghost sm');
+      apply.type='button';
+      apply.onclick=()=>{
+        select.value=plan.profile;
+        preset.value=plan.check;
+        notice('Review the selection and save to apply it.');
+      };
+      suggestion.append(apply,el('p',plan.check?'Test files detected. Offline checks need dependencies in the build image.':'No matching built-in tests detected. Choose a check or keep the receiver policy.','muted'));
+    }else suggestion.append(el('p','No clear runtime detected. Select one manually or ask the controller.','muted'));
+  }
   const checks=el('label','Offline checks on staged edits (Hub client 1.51+)');
   checks.append(preset);
   const retry=el('label');retry.append(repair,' Allow one repair attempt after a failed check');
@@ -166,6 +186,7 @@ function projectEnvironment(project){
     ask.disabled=!value.can_choose;
     help.hidden=ask.hidden||value.can_choose;
     help.textContent=value.enabled&&value.controller?'Save the automatic runtime first to let the controller choose.':'Enable Docker and controller profile selection in Infrastructure first.';
+    strict.checked=!!value.require_review;
     preset.value=value.check_preset||'';repair.checked=!!value.check_repair;
     select.value=value.source==='default'?'auto':value.choice;
     const profile=developmentProfiles.find(([key])=>key===value.profile)?.[1];
@@ -175,13 +196,13 @@ function projectEnvironment(project){
     detail.textContent=source[value.source]+' · '+state;
   }
   form.onsubmit=busyHandler(save,async()=>{
-    const value=await api('project_environment_set',{project_id:project.id,profile:select.value,check_preset:preset.value,check_repair:repair.checked});
+    const value=await api('project_environment_set',{project_id:project.id,profile:select.value,check_preset:preset.value,check_repair:repair.checked,require_review:strict.checked});
     project.environment=value;
     paint(value);
-    notice('Environment saved for future tasks.');
+    notice('Environment saved. Board tasks not started yet get it, and so do tasks you restart; tasks running now show Restart on the board.');
   });
-  form.append(label,checks,retry,save);
-  const ask=el('button','Ask controller to choose a profile','ghost sm');
+  form.append(suggestion,label,checks,retry,required,save);
+  const ask=el('button','Ask controller to choose a profile','sm');
   const help=el('p',undefined,'muted small-note');
   ask.type='button';
   ask.onclick=busyHandler(ask,async()=>{
@@ -225,7 +246,7 @@ function projectEgress(project){   // hub 1.110.0: the internet allow list for D
     const value=await api('project_egress_set',{project_id:project.id,enabled:on.checked,presets:Object.keys(boxes).filter(k=>boxes[k].checked),
       hosts:hosts.value.split(/[\s,]+/).map(h=>h.trim()).filter(Boolean)});
     project.environment=value;paint(value.egress);
-    notice('Internet access saved for tasks handed out from now on.');
+    notice('Internet access saved. Board tasks not started yet get it, and so do tasks you restart; tasks running now show Restart on the board.');
   });
   form.append(onLabel,set,hostsLabel,save);
   panel.append(title,detail,form);
@@ -233,11 +254,41 @@ function projectEgress(project){   // hub 1.110.0: the internet allow list for D
   if(env)env.after(panel);else $('pane-settings').prepend(panel);
   paint(egress);
 }
+function projectShortcuts(project){
+  $('project-shortcuts')?.remove();
+  const bar=el('div',undefined,'actions project-shortcuts');
+  bar.id='project-shortcuts';bar.setAttribute('role','group');bar.setAttribute('aria-label','Project shortcuts');
+  const latest=project.selected_revision===project.revision;
+  function action(label,fn){
+    const b=el('button',label,'ghost sm');b.type='button';
+    b.onclick=busyHandler(b,fn);bar.append(b);return b;
+  }
+  function jump(pane,id){
+    const section=$(id);
+    if(!section||section.hidden){notice('No details available for this project yet.');return}
+    showPane(pane);
+    if(section.tagName==='DETAILS')section.open=true;
+    const target=section.querySelector('summary')||section;
+    if(target===section)target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    section.scrollIntoView({block:'start'});
+  }
+  if(latest&&!project.archived&&portalMay('board_task_add')&&typeof homeContinueProject==='function')
+    action('New task',()=>homeContinueProject(project.id)).className='primary sm';
+  if(latest&&portalMay('board_list')){
+    const tasks=action('Tasks',()=>jump('overview','board-work-panel'));
+    tasks.id='project-tasks-jump';tasks.hidden=true;
+  }
+  if($('project-release-status'))action('Deployment',()=>jump('overview','project-release-status'));
+  if(latest&&$('project-environment'))action('Environment',()=>jump('settings','project-environment'));
+  if(bar.childElementCount)$('historical-banner').before(bar);
+}
 function renderDetail(){
   const id=current.id;
   projectOverviewTools(id,current.selected_revision);
   projectEnvironment(current);
   projectEgress(current);
+  projectShortcuts(current);
   $('project-name').textContent=current.name;$('project-description').textContent=current.description;$('project-id').textContent=current.id;
   $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
   $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);
@@ -259,7 +310,7 @@ function renderDetail(){
     $('files').append(b);
   }
   if(!names.length)$('files').append(emptyState('ill-projects','No files yet.','Upload here or sync from an enrolled device.',true));
-  $('files-note').textContent=names.length?`${names.length} file(s) in revision ${current.selected_revision}`:'';
+  $('files-note').textContent=names.length?`${countNoun(names.length,'file')} in revision ${current.selected_revision}`:'';
   resetFilePane(names.length>0);loadFileSizes();
   if(typeof explorerProjectRender==='function')explorerProjectRender();   // List or Explorer (static/js/file-explorer.js, hub 1.103.0)
   setCount('count-files',names.length);setCount('count-history',current.history_total);

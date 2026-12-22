@@ -38,6 +38,8 @@ from hubstore.save_hooks import APPROVED, Refused, register_check
 from hubstore.secret_checks import secret_gate
 
 CR_ACTIONS=('save','propose'); CR_RANK={'save':1,'propose':2}
+DECIDE_GUARDS=[]   # 1.168.0: fn(c,row) raising ValueError keeps a yes from landing a change (hubstore/maint_fix.py: a repair not verified)
+ITEM_EXTRAS=[]     # 1.168.0: fn(c,row) -> dict of extra fields on the inbox item (a repair's verification)
 CR_DEFAULTS=dict(owner='propose',people='propose',rules=[])   # what turning it on means, until the owner picks
 CR_RULES_MAX=50
 PROPOSALS_OPEN=500; PROPOSALS_PER_KEY=50; PROPOSALS_KEPT=200
@@ -182,7 +184,7 @@ def _candidate(c,project_id,base,auth,handoff,edits):
              remove=[k for k in done if k not in texts and k not in manifest])
 
 
-def propose_change(project_id: str,base_revision: int,title: str,edits: list[dict],body: str='',session: str='',auth: str='',worker_handoff: str='',integration_preview: bool=False,checked_candidate: str=''):
+def propose_change(project_id: str,base_revision: int,title: str,edits: list[dict],body: str='',session: str='',auth: str='',worker_handoff: str='',integration_preview: bool=False,checked_candidate: str='',reviewed_candidate: str=''):
  """Propose a change to a project for review instead of saving it: it lands as a new revision only after the owner (or a maintainer of the
  project, on a hub where maintainers decide) approves it in Approvals. Use it when a save is refused with "makes changes from here wait for
  review", or whenever a change should be looked at first. edits: the same as patch_files ({"old","new"}, {"diff"}, {"content"} or {"delete": true},
@@ -215,6 +217,14 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
   changed=[path for path in done if manifest.get(path)!=current.get(path) or (path in texts and _stored_text(c,current.get(path))!=texts[path])]
   if not changed: raise ValueError('These edits change nothing')
   removes=sum(1 for path in changed if path not in manifest and path not in texts)
+  if worker_handoff and isinstance(worker_handoff,str):   # 1.155.0: a worker's "worker_<id> edits" gets the board task's title and what changed
+   from hubstore.work_log import WL_GENERIC, wl_title
+   if WL_GENERIC.match(title.strip()):
+    task=c.execute('SELECT title FROM board_tasks WHERE handoff=? AND project=?',(worker_handoff,project_id)).fetchone()
+    if task:
+     body=_cut(f'Worker run: {title.strip()} (hand-off {worker_handoff})\n\n'+body,BODY_MAX)
+     title=wl_title(task[0],[p for p in changed if p not in current],[p for p in changed if p not in manifest and p not in texts],
+      [p for p in changed if p in current and (p in manifest or p in texts)],TITLE_MAX)
   if integration_preview:
    return _candidate(c,project_id,base_revision,auth,worker_handoff,edits)
   who=_key_label(c,auth)
@@ -227,6 +237,10 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
    if tested['check']!=checked_candidate:
     raise ValueError('Staged changes moved during testing. Retest this candidate.')
   if worker_handoff:
+   from hubstore.environments import describe
+   policy=describe(c,project_id)
+   if policy.get('require_review') and (not policy['active'] or not checked_candidate or reviewed_candidate!=checked_candidate):
+    raise ValueError('This project requires passing integration and independent approval for this candidate')
    # Bind one immutable proposal to the current worker inside the insert transaction.
    if not isinstance(worker_handoff,str) or c.execute(
        "UPDATE prompt_handoffs SET worker_proposal=? WHERE id=? AND project=? AND claimed_by=? "
@@ -267,6 +281,10 @@ def proposals_mine(project_id: str='',session: str='',auth: str=''):
    out['review']=dict(on=bool(_cr_row(c,project_id)),action=action,why=why)
   q='SELECT * FROM change_proposals WHERE key=?'+(' AND project=?' if project_id else '')+' ORDER BY created DESC LIMIT 100'
   out['proposals']=[_cr_brief(r) for r in c.execute(q,(auth or '',project_id) if project_id else (auth or '',))]
+  from hubstore.decision_inbox import cr_feedback_for   # 1.207.0: what a reviewer asked you to change (Request changes)
+  for x in out['proposals']:
+   fb=cr_feedback_for(c,x['id'][7:])
+   if fb: x['feedback']=fb
  return out
 def proposal_withdraw(id: str,auth: str=''):
  """Take back one of your key's proposed changes that still waits (its id from propose_change or proposals_mine)."""
@@ -285,7 +303,22 @@ def _cr_item(c,r):
  latest=p['revision'] if p else 0
  return dict(id='change:'+r['id'],kind='change',project=r['project'],project_name=p['name'] if p else r['project'],what=what,asked_by=r['who'] or 'Unknown',
              at=r['created'],title=r['title'],summary=_cut(' '.join(r['body'].split()),200),files=r['files'],removes=r['removes'],base_revision=r['base_rev'],
-             latest=latest,stale=latest!=r['base_rev'],decide=['approve','decline'],_key=r['key'])
+             latest=latest,stale=latest!=r['base_rev'],decide=['approve','decline'],_key=r['key'],acceptance=_cr_acceptance(c,r['id']),**_cr_extras(c,r))
+def _cr_extras(c,r):
+ out={}
+ for fn in ITEM_EXTRAS:
+  try: out.update(fn(c,r) or {})
+  except Exception: pass
+ return out
+def _cr_acceptance(c,pid):
+ """1.163.0: for a board worker's change, where its task's acceptance criteria stand ('' when it has none)."""
+ try:
+  h=c.execute('SELECT id FROM prompt_handoffs WHERE worker_proposal=?',(pid,)).fetchone()
+  t=c.execute('SELECT id FROM board_tasks WHERE handoff=?',(h[0],)).fetchone() if h else None
+  if not t: return ''
+  from hubstore.acceptance import ac_summary
+  return ac_summary(c,t[0])
+ except Exception: return ''
 def _cr_all(c): return [_cr_item(c,r) for r in c.execute("SELECT * FROM change_proposals WHERE state='open' ORDER BY created")]
 def _cr_items():
  with connect() as c: return [{k:v for k,v in i.items() if k!='_key'} for i in _cr_all(c)]
@@ -325,6 +358,7 @@ def _cr_decide(ref,decision,by,actor):
   if decision!='approved':
    c.execute("UPDATE change_proposals SET state='declined',edits='[]',decided_by=?,updated=? WHERE id=?",(_cut(by,120),now,ref)); _cr_tidy(c)
    return dict(item,key=r['key'],done=dict(state='declined'))
+  for guard in DECIDE_GUARDS: guard(c,r)   # 1.168.0: e.g. a repair that is not verified on the latest revision
   if not c.execute('SELECT 1 FROM tokens WHERE id=?',(r['key'],)).fetchone():
    raise ValueError('The key that proposed this change was revoked, so it cannot land under its name: decline it')
   c.execute("UPDATE change_proposals SET state='landing',updated=? WHERE id=?",(now,ref))   # nobody else lands it twice meanwhile

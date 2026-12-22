@@ -5,7 +5,7 @@
 const $=id=>document.getElementById(id);
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function notice(text,bad){const n=el('div',text,'toast'+(bad?' error':''));$('me-notice').append(n);setTimeout(()=>n.remove(),bad?9000:5000)}
-function when(t){return t?new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'never'}
+function when(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js, with this person's display choices
 async function api(op,args={}){
   const r=await fetch('api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
   const data=await r.json().catch(()=>({}));
@@ -63,11 +63,34 @@ async function openProject(p){
   const hist=el('div',undefined,'rows');
   for(const h of info.history||[])hist.append(row('Revision '+h.revision,[when(h.created),h.metadata&&h.metadata.summary||''].filter(Boolean).join(' · ')));
   const close=button('Close','ghost',()=>{box.hidden=true;box.replaceChildren()});
-  box.replaceChildren(head,el('h4','Files'),names.length?files:el('p','No files yet.','muted small-note'),view,el('h4','Latest saves'),hist,close);box.hidden=false;
+  box.replaceChildren(head,...renameTools(info,head),el('h4','Files'),names.length?files:el('p','No files yet.','muted small-note'),view,el('h4','Latest saves'),hist,close);box.hidden=false;
   box.scrollIntoView({block:'start'});
 }
+/* hub 1.218.0: a maintainer of the project changes its name and description here (project_rename; the hub checks the role). info: get_project's
+   answer, which has the whole description (the list cuts it). Only what changed is sent; the project's id stays. */
+function renameTools(info,head){
+  if(!me.projects.some(x=>x.project===info.id&&x.effective==='maintainer'))return [];
+  const form=el('form',undefined,'me-rename'),name=el('input'),desc=el('textarea'),ln=el('label','Name'),ld=el('label','Description');
+  const open=el('button','Edit name and description','sm ghost'),save=el('button','Save','sm primary'),cancel=el('button','Cancel','sm ghost'),acts=el('div',undefined,'actions start');
+  open.type=cancel.type='button';name.maxLength=120;name.required=true;desc.maxLength=10000;desc.rows=3;form.hidden=true;
+  ln.append(name);ld.append(desc);acts.append(cancel,save);form.append(ln,ld,acts);
+  open.onclick=()=>{name.value=info.name;desc.value=info.description||'';form.hidden=false;open.hidden=true;name.focus()};
+  cancel.onclick=()=>{form.hidden=true;open.hidden=false;open.focus()};
+  form.onsubmit=act(save,async()=>{
+    const args={},n=name.value.trim();
+    if(!n)throw Error('Give the project a name.');
+    if(n!==info.name)args.name=n;
+    if(desc.value!==(info.description||''))args.description=desc.value;
+    if(Object.keys(args).length){
+      const p=await api('project_rename',{project_id:info.id,...args});
+      info.name=p.name;info.description=p.description;head.textContent=p.name;notice('Saved.');await projects();
+    }
+    form.hidden=true;open.hidden=false;open.focus();
+  });
+  return [open,form];
+}
 function keyBits(k){   // hub 1.51.0: where it was last used from, when to replace it (the owner's longest life) and its networks
-  const day=t=>new Date(t*1000).toLocaleDateString();
+  const day=t=>fmtDate(t);
   return [k.kind==='app'?'app':'computer',k.read_only?'read only':'',`last used ${when(k.last_used||k.last_seen)}`+(k.last_address?' from '+k.last_address:''),
     k.replace_state==='stopped'?'stopped: older than the hub allows':k.replace_by?(k.kind==='app'?'connect again by ':'replace by ')+day(k.replace_by):'',
     (k.networks||[]).length?'only from '+k.networks.join(', '):'',k.replaced?'being replaced':''].filter(Boolean).join(' · ');
@@ -75,14 +98,14 @@ function keyBits(k){   // hub 1.51.0: where it was last used from, when to repla
 async function keys(){
   const r=await api('me_keys'),box=$('me-keys');
   const rows=r.keys.map(k=>row(k.label,keyBits(k),...(k.kind==='app'||k.replaced?[]:[button('Replace key','',async()=>{
-      if(!confirm(`Make a new key for ${k.label}? It keeps the same name and settings. Put it on that computer (aihub.py setup --paste); the old key stops ten minutes after the new one is first used, or in 7 days.`))return;
+      if(!await askYesNo({title:`Make a new key for ${k.label}?`,text:'It keeps the same name and settings. Put it on that computer (aihub.py setup --paste); the old key stops ten minutes after the new one is first used, or in 7 days.',yes:'Make new key'}))return;
       const n=await api('me_key_rotate',{id:k.id,mode:'now'});$('me-new-key-value').textContent=n.token;$('me-new-key').hidden=false;notice('Key replaced. Copy the new key now.');await keys()})]),
-    button('Revoke','danger-ghost',async()=>{if(!confirm(`Revoke ${k.label}? It stops working at once.`))return;await api('me_key_revoke',{id:k.id});notice('Revoked.');await keys()})));
+    button('Revoke','danger-ghost',async()=>{if(!await askYesNo({title:`Revoke ${k.label}?`,text:'It stops working at once.',yes:k.kind==='app'?'Revoke app':'Revoke key',danger:true}))return;await api('me_key_revoke',{id:k.id});notice('Revoked.');await keys()})));
   const all=el('div',undefined,'actions start');   // with two or more: every one at once
   if(rows.length>1)rows.push(all);
   all.append(button('Revoke all my computers and apps','danger-ghost',async()=>{
     const p=await api('me_keys_revoke_all',{confirm:false});
-    if(!confirm(`Revoke all ${p.count} of your keys and apps at once (a lost laptop, a leaked key)?${p.warnings.length?'\n\n'+p.warnings.join('\n'):''}\n\nThey stop at once; you stay signed in here.`))return;
+    if(!await askYesNo({title:'Revoke all your keys and apps?',text:`Revoke all ${p.count} of your keys and apps at once (a lost laptop, a leaked key)?${p.warnings.length?'\n\n'+p.warnings.join('\n'):''}\n\nThey stop at once; you stay signed in here.`,yes:'Revoke all',danger:true}))return;
     const d=await api('me_keys_revoke_all',{confirm:true});notice(`Revoked ${d.revoked}.`);await keys()}));
   box.replaceChildren(...(rows.length?rows:[el('p','None yet.','muted small-note')]));
 }
@@ -117,7 +140,7 @@ $('me-mcp-copy').onclick=act(null,async()=>{await navigator.clipboard.writeText(
 $('me-app-window').onclick=act($('me-app-window'),async()=>{const r=await api('me_app_window_open');appLeft(r.window_left);notice('A new app may connect for the next ten minutes. Add the connector in your app now.')});
 $('me-code-form').onsubmit=act($('me-code-form').querySelector('button'),async()=>{
   const code=$('me-code').value.trim(),c=await api('me_device_lookup',{user_code:code});
-  if(!confirm(`Approve ${c.name||'this computer'} as yours?`))return;
+  if(!await askYesNo({title:`Approve ${c.name||'this computer'} as yours?`,yes:'Approve computer'}))return;
   await api('me_device_approve',{user_code:code,name:$('me-code-name').value.trim(),mode:$('me-code-mode').value});
   $('me-code').value='';$('me-code-name').value='';notice('Approved: the computer gets its key in a moment.');setTimeout(()=>keys().catch(()=>{}),8000);
 });

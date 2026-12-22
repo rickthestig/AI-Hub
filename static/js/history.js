@@ -9,12 +9,14 @@ function previousKept(rows,h){
   const shownAll=current.history.length>=current.history_total+current.pruned_total;
   return shownAll?0:h.revision-1;
 }
+let historyShowAuto=false;   // hub 1.155.0: the hub's own start page saves are folded until asked for
 function renderHistory(){
   const box=$('history');
   box.replaceChildren();
-  const rows=historyRows();
+  const all=historyRows(),auto=all.filter(h=>h.automated&&h.revision!==current.revision&&h.revision!==current.selected_revision);
+  const rows=historyShowAuto?all:all.filter(h=>!auto.includes(h));
   const note=$('history-note');
-  note.textContent=`${current.history_total} revision(s) kept`+(current.pruned_total?`, ${current.pruned_total} pruned`:'')+(current.history.length<current.history_total+current.pruned_total?` · showing the newest ${current.history.length}`:'');
+  note.textContent=`${countNoun(current.history_total,'revision')} kept`+(current.pruned_total?`, ${current.pruned_total} pruned`:'')+(current.history.length<current.history_total+current.pruned_total?` · showing the newest ${current.history.length}`:'');
   for(const h of rows){
     const m=h.metadata||{};
     const n=el('div',undefined,'history-item'+(h.pruned?' pruned':'')+(h.revision===current.selected_revision?' selected':''));
@@ -31,13 +33,22 @@ function renderHistory(){
     if(h.revision===current.selected_revision&&h.revision!==current.revision)head.append(pill('viewing','warn'));
     if(h.pruned)head.append(pill('pruned'));
     if(m.restored_from)head.append(pill((m.restored_files?`restored ${m.restored_files} file${m.restored_files===1?'':'s'} from `:'restored from ')+m.restored_from,'info'));
+    if(h.provenance&&typeof provenancePill==='function'){const mark=provenancePill(h.provenance);if(mark)head.append(mark)}   // hub 1.128.0: signed provenance (static/js/provenance.js)
     if(!h.pruned){
       const c=el('button','Changes','sm ghost changes');c.type='button';
       c.title='What changed compared with the previous kept revision';
-      c.onclick=busyHandler(c,()=>showDiff(previousKept(rows,h),h.revision));
+      c.onclick=busyHandler(c,()=>showDiff(previousKept(all,h),h.revision));
       head.append(c);
+      if(h.provenance&&typeof provenanceShow==='function'){
+        const pv=el('button','Provenance','sm ghost');pv.type='button';pv.title='Who made this save, as the hub verified and signed it';
+        pv.onclick=busyHandler(pv,()=>provenanceShow(current.id,h.revision,pv));
+        head.append(pv);
+      }
     }
-    n.append(head,el('p',m.summary||''));
+    if(h.readable){   // hub 1.155.0: a worker's save named by its board task and what changed; the worker's own title stays in the details
+      n.append(head,el('p',h.readable.title));
+      const w=el('small',h.readable.worker+(h.readable.handoff?' · hand-off '+h.readable.handoff:''),'muted');n.append(w,el('br'));
+    }else n.append(head,el('p',m.summary||''));
     const meta=el('small');meta.append(timeEl(h.created,'both'));
     const bits=[m.model?'Agent '+m.model:(h.pruned?'':'Agent unspecified'),m.device&&'Device '+m.device];
     if(m.auth&&!h.pruned)bits.push('Key: '+m.auth);
@@ -47,6 +58,10 @@ function renderHistory(){
     box.append(n);
   }
   fold(box,{keep:3,noun:'revisions',pin:r=>r.classList.contains('selected')});
+  if(auto.length){
+    const t=el('button',historyShowAuto?`Hide the ${auto.length} automated start page update${auto.length===1?'':'s'}`:`Show ${auto.length} automated start page update${auto.length===1?'':'s'}`,'link-button');
+    t.type='button';t.onclick=()=>{historyShowAuto=!historyShowAuto;renderHistory()};box.append(t);
+  }
 }
 /* ---- Diff dialog ----
    Unified or side by side (hub 1.35.0: the choice is remembered; narrow windows always get unified), and the restore preview: restoring a revision
@@ -96,7 +111,11 @@ function diffRestoreRow(btn,kind,path,from){
 }
 async function restoreOneFile(path,from,gone){
   if(!diffState||diffState.restore!==from)return;
-  if(gone&&!confirm(`Remove ${path}? Revision ${from} did not have it. It stays in the history, so it can be brought back.`))return;
+  if(gone){   // hub 1.226.0: the portal's own question does not block the page, so afterwards check that this preview is still the one showing
+    const id=current.id;
+    if(!await askYesNo({title:`Remove ${path}?`,text:`Revision ${from} did not have it. It stays in the history, so it can be brought back.`,yes:'Remove file',danger:true}))return;
+    if(!diffState||diffState.restore!==from||current.id!==id)throw Error('The preview changed while the question was open, so nothing was removed.');
+  }
   const r=await api('restore_revision',{project_id:current.id,revision:from,base_revision:diffState.a,paths:[path]});
   await openProject(current.id,from);   // stay on the revision being restored from: the latest moved on by one
   await showDiff(current.revision,from,from);

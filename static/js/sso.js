@@ -43,7 +43,7 @@ function ssoForm(s,pane){
   const groups=ssoInput('sso-groups-claim');groups.value='groups';
   const domains=ssoInput('sso-domains','example.com (empty: any)');
   const role=peopleSelect('sso-default-role',ssoDefaultRoles,'');
-  const rules=document.createElement('textarea');rules.id='sso-rules';rules.rows=4;rules.placeholder='hub-admins = maintainer\nlab-users = member\nresearch = member @ project-id\nit-security = admin security\ndesign = group g_0123456789ab';
+  const rules=document.createElement('textarea');rules.id='sso-rules';rules.rows=4;rules.placeholder='hub-admins = maintainer\nstaff = member\nresearch = member @ project-id\nit-security = admin security\ndesign = group g_0123456789ab';
   const create=ssoCheck('sso-create','Create a person on their first sign-in (off: only people you invite)',true);
   const sync=ssoCheck('sso-sync','Set roles and rule-made memberships again at every sign-in',true);
   const on=ssoCheck('sso-enabled','Show the button and allow sign-ins',true);
@@ -91,7 +91,7 @@ function ssoProviderRow(p,pane){
   const off=el('button',p.enabled?'Turn off':'Turn on','sm');off.type='button';
   off.onclick=busyHandler(off,async()=>{const keep=['name','issuer','client_id','auth','scopes','groups_claim','email_domains','default_role','rules','sync','create_people'];await api('sso_provider_set',{...Object.fromEntries(keep.map(k=>[k,p[k]])),id:p.id,enabled:!p.enabled});notice(p.enabled?`${p.name} is off: its button is gone and sign-ins are refused.`:`${p.name} is on.`);await ssoRender(pane)});
   const rm=el('button','Remove','sm danger-ghost');rm.type='button';
-  rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove ${p.name}? People who signed in through it stay on the hub with their keys and projects, but cannot sign in through it, and their sessions from it end now.`))return;await api('sso_provider_remove',{id:p.id});notice('Removed.');await ssoRender(pane)});
+  rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove ${p.name}?`,text:'People who signed in through it stay on the hub with their keys and projects, but cannot sign in through it, and their sessions from it end now.',yes:'Remove provider',danger:true}))return;await api('sso_provider_remove',{id:p.id});notice('Removed.');await ssoRender(pane)});
   actions.append(check,edit,off,rm);row.append(icon('user','row-ico'),info,actions);
   return row;
 }
@@ -122,7 +122,7 @@ async function ssoRender(pane){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info');
     info.append(el('strong',i.name),el('small',[byId[i.provider]||i.provider,i.email||'no verified email',i.last?'last '+ago(i.last):''].filter(Boolean).join(' · '),'muted'));
     const un=el('button','Unlink','sm danger-ghost');un.type='button';
-    un.onclick=busyHandler(un,async()=>{if(!confirm(`Unlink ${i.name} from ${byId[i.provider]||i.provider}? Their next sign-in there is a new person (or refused), and their sessions from it end now. Their keys stay.`))return;await api('sso_identity_remove',{user:i.user,provider:i.provider});notice('Unlinked.');await ssoRender(pane)});
+    un.onclick=busyHandler(un,async()=>{if(!await askYesNo({title:`Unlink ${i.name} from ${byId[i.provider]||i.provider}?`,text:'Their next sign-in there is a new person (or refused), and their sessions from it end now. Their keys stay.',yes:'Unlink person',danger:true}))return;await api('sso_identity_remove',{user:i.user,provider:i.provider});notice('Unlinked.');await ssoRender(pane)});
     const a=el('span',undefined,'row-actions');a.append(un);row.append(icon('user','row-ico'),info,a);return row;
   }):[el('p','Nobody yet.','muted small-note')]));
   $('sso-invites').replaceChildren(...s.invites.map(i=>{

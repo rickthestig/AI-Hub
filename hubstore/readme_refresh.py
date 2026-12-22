@@ -62,7 +62,7 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS readme_runs_project ON readme_runs(project,state);
  ''')
  _have=[r[1] for r in c.execute('PRAGMA table_info(readme_runs)')]
- for _col,_kind in (('commit_msg',"TEXT NOT NULL DEFAULT ''"),('full','INTEGER NOT NULL DEFAULT 0')):   # 1.88.0
+ for _col,_kind in (('commit_msg',"TEXT NOT NULL DEFAULT ''"),('full','INTEGER NOT NULL DEFAULT 0'),('saved_rev','INTEGER NOT NULL DEFAULT 0')):   # 1.88.0; saved_rev 1.154.0
   if _col not in _have: c.execute(f'ALTER TABLE readme_runs ADD COLUMN {_col} {_kind}')
 
 # ---- settings ------------------------------------------------------------------------------------------------------------------------
@@ -385,6 +385,21 @@ def _clear_full_next(c,project_id):
   c.execute('UPDATE readme_refresh SET settings=? WHERE project=?',(json.dumps(saved,sort_keys=True),project_id))
 def _end(c,r,state,now,why=''):
  c.execute('UPDATE readme_runs SET state=?,why=CASE WHEN ?<>\'\' THEN ? ELSE why END,updated=?,finished=? WHERE id=?',(state,why,_cut(why,300),now,now,r['id']))
+def _covered(c,project_id,r,now):
+ """Hub 1.154.0 (Work Log P0, "keep README refreshes in order"): a finished run covers the revisions it was given (to_rev), not the revision
+ the project had reached when it finished. The documentation save itself is kept apart (saved_rev), so a run queued behind it still covers
+ what came after its own start, exactly once."""
+ row=_row(c,project_id); latest=project(c,project_id)['revision']
+ had=(row['refreshed_rev'] or 0) if row else 0
+ if (r['to_rev'] or 0)>=had: covered,version=r['to_rev'] or had,r['to_version'] or (row['seen_version'] if row else '')
+ else: covered,version=had,row['refreshed_version']   # an older run finishing late never moves the mark back
+ c.execute('UPDATE readme_refresh SET refreshed_rev=?,refreshed_version=? WHERE project=?',(covered,version,project_id))
+ c.execute('UPDATE readme_runs SET saved_rev=? WHERE id=?',(latest,r['id']))
+def _bad_range(r):
+ """Why run r must not go out (its range is reversed: revisions after to_rev were already covered), or ''."""
+ if r['from_rev'] and r['to_rev'] and r['to_rev']<r['from_rev']:
+  return f"Revisions up to {r['to_rev']} were already covered (the README was last brought up to date through revision {r['from_rev']})"
+ return ''
 def _step(project_id,now):
  """One look at one project: open a run when the version rose, put pending runs on the board, and follow the runs out."""
  alerts=[]; add=[]; released=False
@@ -418,8 +433,7 @@ def _step(project_id,now):
      else: add.append(('rewrite',r['id'],t['result']))
     else:
      _end(c,r,'done',now,why if kind=='rewrite' else ''); released=True
-     latest=project(c,project_id)['revision']
-     c.execute('UPDATE readme_refresh SET refreshed_rev=?,refreshed_version=? WHERE project=?',(latest,r['to_version'] or row['seen_version'],project_id))
+     _covered(c,project_id,r,now)
    elif t['status']=='todo' and not r['alerted'] and now-r['updated']>=WAIT_ALERT and s['hold_push']:
     c.execute('UPDATE readme_runs SET alerted=1 WHERE id=?',(r['id'],))
     alerts.append((f'README refresh of {_cut(name,60)} waits for an agent','No agent on the board has taken it yet, so the push to Git waits too. '
@@ -431,6 +445,8 @@ def _step(project_id,now):
     c.execute("UPDATE readme_runs SET state='pending',from_rev=?,from_version=?,updated=? WHERE id=?",
      (row['refreshed_rev'] or nxt[0]['from_rev'],row['refreshed_version'] or nxt[0]['from_version'],now,nxt[0]['id']))
   for r in _runs(c,project_id,('pending',)):
+   bad=_bad_range(r)
+   if bad: _end(c,r,'skipped',now,bad); released=True; continue   # 1.154.0: a reversed range is never sent
    full=bool(r['full'])
    if not full and s['full_next']:   # the owner ticked the box for the next refresh: this one is a full README run
     full=True; c.execute('UPDATE readme_runs SET full=1 WHERE id=?',(r['id'],))
@@ -480,7 +496,7 @@ STATE_WORDS=dict(waiting='waits for the run before it',pending='going on the boa
 def _run_view(c,r):
  d=dict(id=r['id'],from_version=r['from_version'] or None,to_version=r['to_version'] or None,from_revision=r['from_rev'],to_revision=r['to_rev'],
   state=r['state'],words=STATE_WORDS.get(r['state'],r['state']),why=r['why'] or None,created=r['created'],finished=r['finished'],by=r['by'],
-  full=bool(r['full']),commit_subject=(r['commit_msg'].split('\n',1)[0] if r['commit_msg'] else None))
+  full=bool(r['full']),commit_subject=(r['commit_msg'].split('\n',1)[0] if r['commit_msg'] else None),saved_revision=r['saved_rev'] or None)
  for f,k in (('task','task'),('rewrite_task','rewrite_task')):
   t=_board_task(c,r[f])
   d[k]=dict(id=r[f],status=t['status']) if t else None
@@ -546,8 +562,7 @@ def readme_refresh_rewrite(project_id: str,run_id: str,rebuild: bool=True):
   if not r or r['state']!='asking': raise ValueError('That refresh is not waiting for an answer')
   if rebuild: _clear_full_next(c,project_id)
   if not rebuild:
-   _end(c,r,'done',now,r['why']); latest=project(c,project_id)['revision']
-   c.execute('UPDATE readme_refresh SET refreshed_rev=?,refreshed_version=? WHERE project=?',(latest,r['to_version'] or '',project_id))
+   _end(c,r,'done',now,r['why']); _covered(c,project_id,r,now)
   else:
    t=_board_task(c,r['task']); s=_settings(_row(c,project_id))
    detail=_rewrite_detail(c,r,s,_name(c,project_id),t['result'] if t else '')
@@ -555,3 +570,41 @@ def readme_refresh_rewrite(project_id: str,run_id: str,rebuild: bool=True):
  tid=_board_add(f"Full README run for {r['to_version']}" if r['to_version'] else 'Full README run',detail,project_id,'big')
  with connect() as c: c.execute("UPDATE readme_runs SET state='rewriting',rewrite_task=?,updated=? WHERE id=?",(tid,now,run_id))
  return readme_refresh_get(project_id)
+
+# ---- 1.154.0: what a README run may change, checked before its review (Work Log P0) ---------------------------------------------------------
+PICTURE=re.compile(r'\.(?:png|jpe?g|gif|webp|svg)$',re.I)
+def _rr_requirements(c,t,ev):
+ """For hubstore/board_verify.py: a README refresh (or full run) changes only the README files and the release notes (a full run its
+ pictures too), writes a commit subject of at most SUBJECT_MAX characters, and writes the release notes it was asked for."""
+ if t['created_by']!='readme-refresh': return []
+ r=c.execute('SELECT * FROM readme_runs WHERE task=? OR rewrite_task=? ORDER BY created DESC LIMIT 1',(t['id'],t['id'])).fetchone()
+ if not r: return []
+ s=_settings(_row(c,t['project'])); notes=_notes_path(s,r); full=t['id']==r['rewrite_task'] or bool(r['full'])
+ allowed=set(s['readmes'])|({notes} if notes else set())
+ out=[]
+ stray=[p for p in ev.get('touched',[]) if p not in allowed and not (full and PICTURE.search(p)) and not p.endswith('/README.md')]
+ if stray:
+  out.append(dict(claim='changes only the README files'+(' and the release notes' if notes else ''),kind='paths',state='mismatch',
+   evidence='It also changed '+', '.join(stray[:5])+(f' and {len(stray)-5} more' if len(stray)>5 else ''),said=''))
+ found=COMMIT_BLOCK.findall(t['result'] or '')
+ if found and s.get('commit_message',True):
+  first=next((l.strip().strip('#*`"\' ') for l in found[-1].replace('\r','').split('\n') if l.strip() and not l.strip().startswith('```')),'')
+  if len(first)>SUBJECT_MAX:
+   out.append(dict(claim='a commit subject of at most %d characters'%SUBJECT_MAX,kind='commit',state='mismatch',
+    evidence=f'Its subject line is {len(first)} characters (the hub would cut it)',said=_cut(first,120)))
+ if notes:
+  after=ev.get('full_after') if ev.get('full_after') is not None else ev.get('after',{})
+  h=after.get(notes) if after else None
+  if not h and notes not in ev.get('touched',[]):
+   out.append(dict(claim=f'release notes in {notes}',kind='notes',state='mismatch' if ev.get('touched') else 'unverified',
+    evidence=f'{notes} is not in what it saved' if ev.get('touched') else 'No save from this run was found',said=''))
+  elif h:
+   try: text=_blob_text(h) if h else None
+   except (ValueError,OSError): text=None
+   if text is not None and not text.strip():
+    out.append(dict(claim=f'release notes in {notes}',kind='notes',state='mismatch',evidence=f'{notes} is empty',said=''))
+ return out
+try:
+ from hubstore.board_verify import BV_REQUIREMENTS
+ BV_REQUIREMENTS.append(_rr_requirements)
+except Exception: pass   # a hub without board_verify

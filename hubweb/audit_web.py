@@ -36,7 +36,7 @@ from hubweb.operations import UNAUDITED
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
 CHECKINS=frozenset({'device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
  'offsite_pending','skill_sync','client_files','client_latest','hub_status','blobs_missing','blob_parts','blob_signature','app_key_refreshed',
- 'usage_tokens_report','report_usage'})
+ 'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report'})
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',
  'skill_follow','skill_unfollow','skill_used','offsite_received','offsite_held','key_rotate_own'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
@@ -62,7 +62,7 @@ def kind_of(op,args=None):
 
 class Call:
  """One request as the audit trail sees it. The Guard makes it; handlers add what happened; nothing here is read from the caller's body."""
- __slots__=('address','key','status','handled','op','target','project','kind','outcome','detail','key_label','throttle')
+ __slots__=('address','key','status','handled','op','target','project','kind','outcome','detail','key_label','throttle','agent','sig','body')
  def __init__(self,scope):
   headers=dict(scope.get('headers') or [])
   real=headers.get(b'x-real-ip',b'').decode('ascii','replace').strip()
@@ -72,7 +72,8 @@ class Call:
   resolved=store.key_request_ip(peer,real,forwarded)
   self.address=(resolved or peer or '')[:80]
   self.key=''; self.status=0; self.handled=False
-  self.op=''; self.target=''; self.project=''; self.kind='change'; self.outcome=''; self.detail={}; self.key_label=''; self.throttle=False
+  self.op=''; self.target=''; self.project=''; self.kind='change'; self.outcome=''; self.detail={}; self.key_label=''; self.throttle=False; self.agent=''   # 1.115.0: the agent an agent key names (server.py)
+  self.sig=''; self.body=None   # 1.128.0: a signed request's X-AIHub-Signature and the SHA-256 of its body as received (server.py, hubstore/provenance.py)
 def of(scope): return scope.get('aihub_call') if isinstance(scope,dict) else None
 def note(request,op,target='',kind=None,key=None,**detail):
  """A handler says what this request did (a sign-in page, a download). The Guard records it when the answer goes out, as refused for a 401,
@@ -134,9 +135,9 @@ def summary(op,args,result=None):
   pv=_plain(v)
   if pv is not None and pv!='': detail[k]=pv
  if isinstance(result,dict):
-  for k in ('revision','id','version','duplicate','merged','state','status','held','changed','decision','asked_by','revoked','cancelled','lost'):   # decision, asked_by: the approvals inbox (1.43.0); revoked, cancelled, lost: offboarding and groups (1.46.0)
+  for k in ('revision','id','version','duplicate','merged','state','status','held','changed','decision','asked_by','revoked','cancelled','lost','restored','undo','was'):   # decision, asked_by: the approvals inbox (1.43.0); revoked, cancelled, lost: offboarding and groups (1.46.0)
    v=_plain(result.get(k))
-   if v is None or v=='' or (isinstance(v,str) and len(v)>80): continue
+   if v is None or v=='' or (isinstance(v,str) and len(v)>(120 if k=='was' else 80)): continue   # was: a renamed project's old name, whole (1.218.0)
    detail[('result_'+k) if k in detail else k]=v
  elif isinstance(result,list): detail['results']=len(result)
  target=next((str(args[k]) for k in ('project_id','id','name','device_id','to','path','handoff_id','task_id','user','kind') if isinstance(args.get(k),(str,int)) and not isinstance(args.get(k),bool) and str(args.get(k))),'')
@@ -229,6 +230,9 @@ def done(call,op,args,result=None,error=None,via='rpc'):
   outcome,reason=('ok','') if error is None else store.audit_trail_reason(error)
   if kind=='checkin' and outcome=='ok': return
   target,project,session,agent,detail=summary(op,args,result)
+  if call.agent:   # 1.115.0: the agent's own key says which agent this is; what the call said is kept beside it when it differs
+   if agent and agent!=call.agent: detail['agent_said']=agent[:60]
+   agent=call.agent
   if kind=='read' and outcome=='ok':
    if call.key=='web' or not call.key or not _reads_on() or _repeat(call.key,op,target): return
   if outcome=='failed' and kind in ('read','checkin'):   # 1.83.0: a key's failed read or check-in, once per READ_REPEAT seconds
@@ -301,7 +305,9 @@ def audited(fn,name):
    call=_scope_call(ctx); args=prepare(bound(a,kw)) if call else {}
    try:
     if call and call.key not in ('','web'): await anyio.to_thread.run_sync(store.count_call,call.key,name)   # 1.42.0: the key's rates (hubstore/guardrails.py)
-    out=await fn(*a,**kw)
+    mark=store.PV_CALLER.set((call,'mcp') if call else None)   # 1.128.0: who a save's provenance record names (hubstore/provenance.py)
+    try: out=await fn(*a,**kw)
+    finally: store.PV_CALLER.reset(mark)
    except Exception as e:
     if call: await anyio.to_thread.run_sync(done,call,name,args,None,e,'mcp')
     raise
@@ -313,7 +319,9 @@ def audited(fn,name):
    call=_scope_call(ctx); args=prepare(bound(a,kw)) if call else {}
    try:
     if call and call.key not in ('','web'): store.count_call(call.key,name)   # 1.42.0: the key's rates (hubstore/guardrails.py)
-    out=fn(*a,**kw)
+    mark=store.PV_CALLER.set((call,'mcp') if call else None)   # 1.128.0: who a save's provenance record names (hubstore/provenance.py)
+    try: out=fn(*a,**kw)
+    finally: store.PV_CALLER.reset(mark)
    except Exception as e:
     if call: done(call,name,args,None,e,'mcp')
     raise

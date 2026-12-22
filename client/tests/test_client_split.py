@@ -15,8 +15,9 @@ sys.path.insert(0, str(CLIENT))
 import aihub
 import modelswitch
 
-PARTS = {'aihub': ('projects', 'delta', 'agents', 'token_usage', 'kit', 'receiver', 'conversations'),
-         'modelswitch': ('switch_launch', 'switch_back', 'switch_handoffs', 'switch_usage')}
+PARTS = {'aihub': ('projects', 'delta', 'agents', 'token_usage', 'kit', 'receiver', 'conversations',
+                   'agent_catalog', 'signin', 'transfer', 'agent_keys', 'receiver_desktop', 'receiver_handoffs'),   # the last six: client aihub-1.57.0
+         'modelswitch': ('switch_launch', 'switch_back', 'switch_handoffs', 'switch_usage', 'switch_return')}   # switch_return: client aihub-1.57.0
 
 
 def hub_file(text):

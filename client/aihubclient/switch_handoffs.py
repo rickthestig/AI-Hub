@@ -103,6 +103,12 @@ def cmd_send(ms, args):
     h = ms.hub('handoff_create', project_id=project, to=args.to, note=args.note, agent=args.agent)
     print(f"Handoff saved: {h['project_name']} at revision {h['revision']}, for {h['to_label']}.")
     if h.get('warning'): print(h['warning'])
+    carry = getattr(args, 'with_conversation', False) or (ms.load_config().get('carry_conversations') == 'always' and not getattr(args, 'without_conversation', False))
+    if carry:   # the conversation goes along only when the project allows it and that computer accepts it (docs/conversation-carry.md)
+        try:
+            print(ms.client_part('conversation_carry').send(ms, root, project, h['id'], args.from_agent or ''))
+        except Exception as e:
+            print(f'The handoff went without the conversation: {e}')
     print('On that computer run:  python modelswitch.py pickup')
 
 
@@ -271,6 +277,9 @@ def cmd_sent(ms, args):
         print('This client has not sent any handoffs.')
     for h in rows:
         print(f"{h['project_name']} → {h['to_label']} ({h['status']})" + (f"  sent {stamp(h['created'])}" if h.get('created') else ''))
+        conv = h.get('conversation') or {}
+        if conv:
+            print(f"  with the {conv.get('agent')} conversation ({max(1, int(conv.get('size') or 0) >> 10)} KiB, sealed): {conv.get('state')}")
         for report in h.get('reports') or []:
             print('  ' + ' '.join(filter(None, (stamp(report['at']) if report.get('at') else '', report['label'], report['state'], report['detail']))))
         if h['status'] == 'pending' and not h.get('reports'):
@@ -369,12 +378,20 @@ def cmd_pickup(ms, args):
         f"- From: {h['from_label']}", f"- Sent: {time.strftime('%Y-%m-%d %H:%M', time.localtime(h['created']))}",
         f"- Project: {h['project_name']} ({project}), handed off at revision {h['revision']}; this folder is now at revision {revision}",
         f'- Folder here: {root}', '', '## Note from the sender', '', ms.quote(h['note'] or '(none)', 4000), '']), encoding='utf-8')
+    carried = ''
+    if h.get('conversation') and not getattr(args, 'headless', False) and not getattr(args, 'new_conversation', False):
+        try:  # the sending computer's conversation came along: open it and make it the one this pickup carries on (docs/conversation-carry.md)
+            carried, said = ms.client_part('conversation_carry').receive(ms, root, h)
+        except Exception as e:
+            said = f'The conversation that came with this handoff could not be opened, so a new one starts: {e}'
+        if said:
+            print(said)
     if args.no_launch:
         print(f'Fetched revision {revision}. Notes: {note}')
         return
     if getattr(args, 'headless', False):
         return ms.headless_pickup(conf, reg, root, h, project, revision, note, args)
-    wanted = [args.agent, h.get('agent')] + [e['agent'] for e in conf['chain']]
+    wanted = [args.agent, carried or h.get('agent')] + [e['agent'] for e in conf['chain']]
     available = {k for k, _, _ in ms.detect(conf)}
     agent = next((a for a in wanted if a and a in available), None)
     entry = {'agent': agent, 'model': ''} if agent else None
@@ -396,9 +413,13 @@ def cmd_pickup(ms, args):
         intro += (' You are carrying on your own earlier conversation on this computer, but the project has changed since: it is now at'
                   f' revision {revision}, so check the real files rather than what you remember of them.')
     info = {'intro': intro, 'root': str(root), 'backup': f'project {project}, revision {revision}.'}
+    if carried and entry['agent'] == carried and not session:
+        print('The carried conversation is not reopened here: ' + ('a desktop app opens a new conversation' if desktop else 'this computer starts a new one'))
+    elif carried and entry['agent'] != carried:
+        print(f'The carried conversation is {carried}\'s, but {ms.entry_label(entry, reg)} opens here; run pickup --agent {carried} to use it.')
     print(f"\nOpening {ms.entry_label(entry, reg)}{' in the same conversation as last time' if session else ''}...\n")
     # read by the receiver to tell the sender what was opened and how
-    ms.LAST_OPENED = f"{ms.entry_label(entry, reg)} ({'desktop app' if desktop else 'terminal'}{', same conversation' if session else ''})"
+    ms.LAST_OPENED = f"{ms.entry_label(entry, reg)} ({'desktop app' if desktop else 'terminal'}{(', carried conversation' if carried == entry['agent'] else ', same conversation') if session else ''})"
     if not desktop:  # the next pickup here carries on in this conversation (its id is filled in by the agent's hooks, where installed)
         ms.remember_conversation(root, entry['agent'], '' if session == ms.LAST_SESSION else session, where)
     code = ms.start_agent(spec, entry, ms.continuation_prompt(info, note, True), where, session=session, background=getattr(args, 'background', False))

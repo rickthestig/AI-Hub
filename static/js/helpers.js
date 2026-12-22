@@ -7,6 +7,9 @@ function fmtBytes(n){
   while(n>=1024&&i<units.length-1){n/=1024;i++}
   return (i===0?String(n):n.toFixed(n>=100?0:1))+' '+units[i];
 }
+/* "1 file", "3 files" (hub 1.210.1). Its own name on purpose: widgets.js, clashes.js and ui/core.js each keep a plural() of their own that
+   the other portal scripts cannot see. */
+function countNoun(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
 function dur(s){
   if(s<3600)return Math.floor(s/60)+' min';
   if(s<86400)return Math.floor(s/3600)+' h';

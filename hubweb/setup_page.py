@@ -1,7 +1,9 @@
 """The first-run setup page and its script (hubweb/setup_web.py serves them under /oauth/setup). It reuses the sign-in page's stylesheet.
 No inline script or style, so it works under the sign-in pages' strict CSP. Like the sign-in page, it follows the portal's look in this browser.
 1.106.0: after the setup code, a new hub may start from a saved backup instead (hubstore/start_from.py, docs/start-from-backup.md).
-The file goes up in 8 MiB parts (a part sent again after a dropped connection is fine), then the hub opens it, tests it, and restarts into it."""
+The file goes up in 8 MiB parts (a part sent again after a dropped connection is fine), then the hub opens it, tests it, and restarts into it.
+1.115.0: the account is set up whole here. After the first way in works, "Finish setting up your account" (s-more) offers the others (another
+passkey, the password and authenticator app) with the continuation token first_run gave this browser, then Finish and sign in."""
 import html
 import store   # the hub's name (hubstore/identity.py)
 from hubweb.oauth_page import LOOK_HEAD, LOOK_LAYER
@@ -24,7 +26,7 @@ OPEN='''<p>First, create the sign-in that protects this hub. Nothing else opens 
 <section id="s-look" hidden><p>Choose how the portal looks. You can switch later with <b>Look</b> at the bottom of the portal's sidebar.</p>
 <button id="look-animated" type="button">Animations and graphs</button><p><small>A live map of your computers, health graphs and short explainer videos.</small></p>
 <button id="look-classic" class="alt" type="button">Classic</button><p><small>The plain portal from before the animations.</small></p></section>
-<section id="s-pick" hidden><p>Choose how you will sign in. You can add the other way later in the portal: <b>Settings</b>, then <b>Sign-in and passkeys</b>.</p>
+<section id="s-pick" hidden><p>Create your account's sign-in. Start with one way in; next you can add the others, so a lost phone or key does not lock you out.</p>
 <label for="key-name">Passkey name</label><input id="key-name" maxlength="80" value="My passkey"><button id="key-add" type="button">Create a passkey</button>
 <hr><p>Or use a password and an authenticator app</p>
 <label for="pw1">Password (12 or more characters)</label><input id="pw1" type="password" autocomplete="new-password" maxlength="256">
@@ -32,19 +34,31 @@ OPEN='''<p>First, create the sign-in that protects this hub. Nothing else opens 
 <section id="s-totp" hidden><p>Add this account to your authenticator app, then type the code it shows.</p><p>Secret: <b id="totp-secret"></b></p>
 <p><a id="totp-link" href="#">Open it in an authenticator app on this device</a></p>
 <label for="totp-code">Code from the app</label><input id="totp-code" inputmode="numeric" maxlength="7" autocomplete="one-time-code"><button id="totp-go" type="button">Confirm</button></section>
+<section id="s-more" hidden><h2>Finish setting up your account</h2><p id="more-head">Your first way in works. Add the others now, so a lost phone or security key does not lock you out of this hub.</p>
+<ul id="more-have"></ul><p><small>Only this browser can add them, for <span id="more-min">30</span> minutes. Later, use <b>Settings</b>, <b>Your account</b>, <b>Sign-in and passkeys</b>.</small></p>
+<div id="more-key"><label for="more-key-name">Name for another passkey (a phone, a security key)</label><input id="more-key-name" maxlength="80" value="Backup passkey"><button id="more-key-add" type="button">Add a passkey</button></div>
+<div id="more-pw"><hr><p>A password and an authenticator app</p>
+<label for="more-pw1">Password (12 or more characters)</label><input id="more-pw1" type="password" autocomplete="new-password" maxlength="256">
+<label for="more-pw2">Password again</label><input id="more-pw2" type="password" autocomplete="new-password" maxlength="256"><button id="more-pw-go" class="alt" type="button">Add a password</button></div>
+<hr><button id="more-done" type="button">Finish and sign in</button></section>
 <div id="msg" role="status" aria-live="polite"></div>'''
 CLOSED='<p>Sign in with your passkey, or your password and authenticator code.</p><p><a href="portal">Sign in</a></p>'
 JS='''(()=>{
-const $=id=>document.getElementById(id),msg=$('msg');let code='';
+const $=id=>document.getElementById(id),msg=$('msg');let code='',more='';
 const say=(t,bad)=>{msg.textContent=t;msg.className=bad?'err':''};
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));
-async function post(step,body){const r=await fetch('setup/'+step,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,code})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error_description||'Setup failed');return d}
-const show=id=>['s-code','s-start','s-backup','s-backup-ok','s-wait','s-look','s-pick','s-totp'].forEach(s=>$(s).hidden=s!==id);
+async function post(step,body){const r=await fetch('setup/'+step,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,code,...(more?{more}:{})})});const d=await r.json().catch(()=>({}));
+ if(!r.ok&&r.status===403&&more){more='';setTimeout(()=>location.assign('portal'),3000);throw Error('This setup time has ended. Sign in, then add the rest in Settings, Your account.')}
+ if(!r.ok)throw Error(d.error_description||'Setup failed');return d}
+const show=id=>['s-code','s-start','s-backup','s-backup-ok','s-wait','s-look','s-pick','s-totp','s-more'].forEach(s=>$(s).hidden=s!==id);
 const busy=on=>document.querySelectorAll('button').forEach(b=>b.disabled=on);
 const run=f=>async()=>{busy(true);say('');try{await f()}catch(x){say(x.name==='NotAllowedError'?'Passkey creation was cancelled.':x.message,true)}busy(false)};
-const done=d=>{if(!d.done)return;say('Your sign-in is ready. Now sign in with it once...');setTimeout(()=>location.assign(d.redirect),1500)};
+const go=d=>{say('Your account is set up. Now sign in with it once...');setTimeout(()=>location.assign(d.redirect),1500)};
 const li=t=>{const e=document.createElement('li');e.textContent=t;return e};
+const moreShow=h=>{$('more-have').replaceChildren(li(h.passkeys?`${h.passkeys} passkey${h.passkeys===1?'':'s'}`:'No passkey yet'),li(h.password?'A password with an authenticator app':'No password yet'));
+ $('more-pw').hidden=!!h.password;$('more-key-name').value=h.passkeys?'Backup passkey':'My passkey';show('s-more');$('more-done').focus()};
+const done=d=>{if(!d.done)return;if(d.more){more=d.more;$('more-min').textContent=d.minutes||30;say('Saved.');moreShow(d.have||{});return}go(d)};
 const summary=o=>{const u=$('bk-summary'),n=v=>v==null?'?':v;u.replaceChildren(li(`${n(o.projects)} projects, ${n(o.revisions)} revisions, ${n(o.files_checked)} stored files checked`),
  li(`${n(o.people)} people, ${n(o.keys)} computer and app keys, ${n(o.skills)} skills, ${n(o.memories)} memories`),
  li(o.made?`Made ${new Date(o.made*1000).toLocaleString()}${o.hub?' by hub '+o.hub:''}`:'Made before hub 1.104.0 (no label)'),
@@ -75,14 +89,21 @@ $('bk-use').onclick=run(async()=>{const reset=$('bk-reset').checked;await post('
   const a=r.ok&&d.start_from&&d.start_from.applied;if(a&&!d.start_from.ready){after(d.start_from);return}}
  $('wait-text').textContent='The hub has not come back yet. If it was started by hand, start it again, then reload this page.'});
 ['animated','classic'].forEach(look=>$('look-'+look).onclick=run(async()=>{await post('look',{look});show('s-pick')}));
-$('key-add').onclick=run(async()=>{
- const o=await post('passkey_options',{});
- const c=await navigator.credentials.create({publicKey:{challenge:unb64u(o.challenge),rp:{id:o.rp_id,name:o.rp_name},user:{id:unb64u(o.user_id),name:'operator',displayName:o.rp_name+' operator'},
-  pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{residentKey:'preferred',userVerification:'required'},attestation:'none',timeout:120000}});
+async function passkey(name){
+ const o=await post('passkey_options',{});let c;
+ try{c=await navigator.credentials.create({publicKey:{challenge:unb64u(o.challenge),rp:{id:o.rp_id,name:o.rp_name},user:{id:unb64u(o.user_id),name:'operator',displayName:o.rp_name+' operator'},
+  pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{residentKey:'preferred',userVerification:'required'},attestation:'none',timeout:120000,
+  excludeCredentials:(o.exclude||[]).map(id=>({type:'public-key',id:unb64u(id)}))}})}
+ catch(x){if(x&&x.name==='InvalidStateError')throw Error('This device already holds a passkey for this hub: use another device or a security key.');throw x}
  const r=c.response;let pk='';try{const k=r.getPublicKey&&r.getPublicKey();if(k)pk=b64u(k)}catch(e){}
- done(await post('passkey_add',{label:$('key-name').value.trim()||'Passkey',credential_id:b64u(c.rawId),client_data_json:b64u(r.clientDataJSON),attestation_object:b64u(r.attestationObject),public_key:pk}))});
-$('pw-go').onclick=run(async()=>{if($('pw1').value!==$('pw2').value)throw Error('The two passwords are different');
- const t=await post('password',{password:$('pw1').value});$('pw1').value='';$('pw2').value='';$('totp-secret').textContent=t.secret;$('totp-link').href=t.uri;show('s-totp')});
+ done(await post('passkey_add',{label:name||'Passkey',credential_id:b64u(c.rawId),client_data_json:b64u(r.clientDataJSON),attestation_object:b64u(r.attestationObject),public_key:pk}))}
+async function password(a,b){if($(a).value!==$(b).value)throw Error('The two passwords are different');
+ const t=await post('password',{password:$(a).value});$(a).value='';$(b).value='';$('totp-secret').textContent=t.secret;$('totp-link').href=t.uri;show('s-totp');$('totp-code').focus()}
+$('key-add').onclick=run(()=>passkey($('key-name').value.trim()));
+$('pw-go').onclick=run(()=>password('pw1','pw2'));
+$('more-key-add').onclick=run(()=>passkey($('more-key-name').value.trim()));
+$('more-pw-go').onclick=run(()=>password('more-pw1','more-pw2'));
+$('more-done').onclick=run(async()=>go(await post('finish',{})));
 $('totp-go').onclick=run(async()=>done(await post('totp',{totp:$('totp-code').value.trim()})));
 })();'''
 def page(open_):

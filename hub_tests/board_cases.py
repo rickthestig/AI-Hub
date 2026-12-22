@@ -10,12 +10,12 @@ from hubstore import prompt_handoffs as _ph
 from hubstore import task_routing
 from hubweb import operations
 from hub_tests.teamwork_users_cases import single
-__all__=['BoardTests','BoardRoundFiveTests','BoardOrderAndReviewTests','BoardBackgroundTests','BoardItemTests','BoardControllerTests','BoardLeaderTests','BoardAgentCatalogTests','BoardRulesTests','AgentResultsTests','HandoffModelTests','BoardMcpTests','BoardSkillsEgressTests']
+__all__=['BoardTests','BoardRoundFiveTests','BoardOrderAndReviewTests','BoardBackgroundTests','BoardItemTests','BoardControllerTests','BoardLeaderTests','BoardAgentCatalogTests','BoardRulesTests','AgentResultsTests','HandoffModelTests','BoardMcpTests','BoardSkillsEgressTests','BoardSettingsMidRunTests','BoardFailoverTests']
 
 def _clear():
  """Every test shares one database: the board starts empty, with its default settings."""
  with store.connect() as c:
-  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports','board_repeating','board_paused','board_groups'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
+  for t in ('board_tasks','board_events','board_agents','usage_levels','board_ranks','board_uptime','agent_models','board_ask','board_replies','usage_reports','board_repeating','board_paused','board_groups','board_settings_changes','board_takeovers'): c.execute(f'DELETE FROM {t}')   # 1.81.0: an agent out of usage counts for its kind
   c.execute("DELETE FROM meta WHERE key IN ('board','board_key','board_key_fallback','agents_stop')")
  _board._UPTIME_LAST[0]=0
 def _listen(*keys):
@@ -47,7 +47,7 @@ class BoardRoundFiveTests(_Base):
   self.e1=store.board_agent_set(self.w1,'worker','codex')['id']; self.e2=store.board_agent_set(self.w2,'worker','codex')['id']
   self.es=store.board_agent_set(self.s,'strong','claude','opus')['id']; store.board_settings_set(review=review)
  def test_out_of_usage_on_one_computer_counts_on_every_computer_for_one_person(self):
-  self.codex_roster()
+  self.codex_roster(); store.board_settings_set(failover=False)   # 1.117.0: else the supervisor takes over (BoardFailoverTests)
   got=store.usage_limit_hit(self.w1,'codex',resets_at=time.time()+3600)
   self.assertTrue(got['saved']); self.assertIn('codex counts as out of usage on every computer and app on this hub until ',got['counts'])
   t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
@@ -107,6 +107,39 @@ class BoardRoundFiveTests(_Base):
   with self.assertRaisesRegex(ValueError,'No such project'): store.prompt_handoff_create('web','hello',self.w1,project='nope-'+self.t)
 
 class BoardTests(_Base):
+ def test_worker_fallback_settings(self):
+  # hub 1.120.0, reworked in 1.139.0: one fallback chain by provider (Settings, Infrastructure, OpenCode workers)
+  from hubstore import environments as env
+  F,M,G,X,S,O='deeprelay/deepseek-v4.1-flash','vibe/mistral-large-4','vibe/glm-5.3','codex/default','claude/sonnet','claude/opus'
+  old=env.environment_defaults(); self.addCleanup(env.environment_defaults_set,old)
+  self.assertEqual(env.fallback_plan(env.FALLBACK),dict(on='provider',chains={M:[F],G:[F]},steps=[[F]],providers=env.PROVIDER_OF))
+  self.assertEqual(env.PROVIDER_OF[M],env.PROVIDER_OF[G])   # Mistral Large 4 and GLM 5.3 are one provider (Vibe Bridge)
+  self.assertEqual([p['id'] for p in old['fallback_catalog']],['deeprelay','mistral','codex','claude'])
+  for bad in (dict(fallback_on='always'),dict(fallback_steps=[[G],[M]]),dict(fallback_steps=[['gpt-5']]),dict(fallback_steps=[[M,F],[X]]),
+              dict(fallback_steps=[[F],[F]]),dict(fallback_steps=[[F],[X],[S],[M],[O]]),dict(fallback_steps=[[]]),dict(fallback_steps='x'),
+              dict(fallback_steps=[[S],[O]])):
+   with self.assertRaises(ValueError,msg=bad): env.environment_defaults_set(dict(old,**bad))
+  with self.assertRaises(ValueError): env.environment_defaults_set({k:v for k,v in old.items() if k!='fallback_steps'})
+  policy=env.environment_defaults_set(dict(old,fallback_on='any',fallback_steps=[[M],' codex/default',[S,O,F]]))
+  self.assertEqual(policy['fallback_steps'],[[M],[X],[S,O,F]])
+  plan=env.fallback_plan(policy)
+  self.assertEqual((plan['on'],plan['steps']),('any',[[M],[X],[S,O,F]]))
+  self.assertEqual(plan['chains'],{F:[M],M:[F],G:[F]})   # for receivers older than client aihub-1.68.0: OpenCode models only
+  # an older portal that sends no fallback settings leaves them as they are
+  self.assertEqual(env.environment_defaults_set({k:policy[k] for k in (*env.DEFAULTS,*env.STACK,*env.EXECUTION)}),policy)
+  # a portal page opened before 1.139.0 sends 1.120.0's per-model chains: they become one chain, one step per provider
+  base={k:policy[k] for k in (*env.DEFAULTS,*env.STACK,*env.EXECUTION)}
+  mid=env.environment_defaults_set(dict(base,fallback_on='provider',fallback_flash=M,fallback_mistral=G+','+F,fallback_glm=F))
+  self.assertEqual(mid['fallback_steps'],[[G],[F]])
+  with self.assertRaises(ValueError): env.environment_defaults_set(dict(base,fallback_on='provider',fallback_flash=M))
+  self.assertEqual(env.fallback_plan(dict(policy,fallback_on='off')),dict(on='off',chains={},steps=[],providers=env.PROVIDER_OF))
+  with env.connect() as c:
+   self.assertEqual(env.describe(c,'no-such-project-'+self.t)['fallback']['steps'],[[G],[F]])
+   # a hub that only has 1.120.0's row (no saved chain yet) reads its chain from it
+   c.execute('DELETE FROM dev_fallback_steps')
+   c.execute("INSERT OR REPLACE INTO dev_fallback VALUES(1,'provider','',?,?)",(F,F))
+   self.assertEqual(env.defaults(c)['fallback_steps'],[[F]])
+  self.assertEqual(env.environment_defaults_set(dict(policy,fallback_steps=[]))['fallback_steps'],[])
  def test_stack_settings(self):
   from hubstore import environments as env, worker_status
   old=env.environment_defaults()
@@ -127,6 +160,10 @@ class BoardTests(_Base):
   self.assertEqual(worker_status._validated(report)['containers'],dict(build=1,gateway=2,opencode=3))
   report['containers']['build']=-1
   self.assertNotIn('containers',worker_status._validated(report))
+  report=dict(report,opencode_stack=True,worker_image=dict(tools=1,wanted=2,up_to_date=False,private='ignored'))   # hub 1.130.0
+  self.assertEqual(worker_status._validated(report)['worker_image'],dict(tools=1,wanted=2,up_to_date=False))
+  self.assertNotIn('worker_image',worker_status._validated(dict(report,worker_image=dict(tools='1',wanted=2,up_to_date=False))))
+  self.assertNotIn('worker_image',worker_status._validated(dict(report,opencode_stack=False)))
 
  def _claim_work(self,project_id='',**options):
   self.roster(review='off')
@@ -146,8 +183,8 @@ class BoardTests(_Base):
   self.assertNotIn('resume',other)
 
  def test_recovery_claim_receipt_and_retry_ceiling(self):
-  store.board_settings_set(lease_minutes=3,worker_attempts=1)
-  self.addCleanup(store.board_settings_set,worker_attempts=3)
+  store.board_settings_set(lease_minutes=3,worker_attempts=1,failover=False)   # 1.117.0: failover off, so its one try is the ceiling
+  self.addCleanup(store.board_settings_set,worker_attempts=3,failover=True)
   project=store.create_project('Recovery '+self.t)['id']
   tid,claim=self._claim_work(project_id=project,lease=True,attempt_id='a'*32)
   hid=claim['id']
@@ -898,6 +935,11 @@ class BoardLeaderTests(_Base):
   self.assertIn('The fallback leader kept it as one task',' '.join(e['text'] for e in got['events']))
   store.board_settings_set(fallback=dict(backend='none'))
   q=store.board_task_add('Another','Details.',kind='product'); store.board_tick()
+  got=_t(q['id']); self.assertEqual((got['status'],got['reviewer']),('underway',self.es))   # 1.117.0: the supervisor on the board takes over
+  self.assertIn('Neither leader could take it (The leader: ',' '.join(e['text'] for e in got['events']))
+  self.assertIn('opencode is not installed there',' '.join(e['text'] for e in got['events']))
+  store.board_task_set(q['id'],status='cancelled'); store.board_tick(); store.board_settings_set(failover=False)
+  q=store.board_task_add('Another','Details.',kind='product'); store.board_tick()
   got=_t(q['id']); self.assertEqual(got['status'],'todo'); self.assertIn('opencode is not installed there',got['note'])
   r=store.board_controller_test('controller'); self.assertFalse(r['ok']); self.assertIn('not installed',r['why'])
   with self.assertRaisesRegex(ValueError,'which'): store.board_controller_test('third')
@@ -1132,6 +1174,30 @@ class BoardAgentCatalogTests(_Base):
   store.board_task_set(t['id'],status='cancelled')
   self.assertFalse(store.tasks_claim(self.s))
   self.assertFalse(any(r['project']==p for r in store.deploys_held()))
+
+ def test_required_project_review(self):
+  from hubstore import environments as env
+  p=self._docker_project()
+  with self.assertRaises(ValueError): env.project_environment_set(p,'python','',False,True)
+  policy=env.project_environment_set(p,'python','python',False,True)
+  self.assertEqual(policy['review_floor'],'required')
+  self.assertEqual(policy['check_preset'],'python')
+  store.board_settings_set(review='off',any_agent=False)
+  store.board_agent_set(self.w1,'strong','opencode')
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True))
+  tid=store.board_task_add('Build',project_id=p,kind='task',size='big')['id']
+  store.board_tick()
+  self.assertFalse(_t(tid)['handoff'])
+  store.prompt_handoffs_poll(self.w1,capabilities=dict(self._docker_report('python'),opencode_stack=True,required_review=True))
+  store.board_tick()
+  hid=_t(tid)['handoff']
+  store.prompt_handoff_claim(self.w1,hid,development=True)
+  args=dict(project_id=p,base_revision=0,title='Worker',edits=[dict(path='x.py',content='pass')],auth=self.w1,worker_handoff=hid)
+  with self.assertRaisesRegex(ValueError,'independent approval'): store.propose_change(**args)
+  check=store.propose_change(**args,integration_preview=True)['check']
+  with self.assertRaisesRegex(ValueError,'independent approval'): store.propose_change(**args,checked_candidate=check)
+  self.assertIn('id',store.propose_change(**args,checked_candidate=check,reviewed_candidate=check))
+  self.assertFalse(env.project_environment_set(p,'python','python',False,False)['require_review'])
 
  def test_project_check_policy(self):
   from hubstore import environments as env
@@ -1807,12 +1873,142 @@ class BoardSkillsEgressTests(_Base):
   env.project_egress_set(p,True,presets=['npm'],hosts=[])
   with store.connect() as c:
    hint=env.work_hint(c,p,True); self.assertIn('registry.npmjs.org',hint); self.assertIn('Everything else on the internet is refused',hint)
+   self.assertIn('uv --version',hint); self.assertIn('node_modules',hint)   # hub 1.130.0: the fuller image, installs in the project folder
    self.assertNotIn('registry.npmjs.org',env.work_hint(c,p,False))   # only the OpenCode container has the proxy
   d=env.project_egress_set(p,False)
   self.assertEqual((d['egress']['allow'],d['egress']['presets']),([],['npm']))   # off keeps the choices for next time
   with store.connect() as c: self.assertNotIn('refused',env.work_hint(c,p,True))
   self.assertIn('project_egress_set',operations.ADMIN)
   from hubweb import portal_login; self.assertIn('project_egress_set',portal_login.STEPUP)
+
+
+class BoardSettingsMidRunTests(_Base):
+ """Hub 1.112.0 (Erek, Dec 15): a project's settings can change while its board work is out. Work offered and not taken yet goes out again
+ with a fresh prompt and the new settings; work running now keeps the settings it started with, says so, and can be restarted; work in To do,
+ paused or restarted gets the new settings when it goes."""
+ def setUp(self):
+  super().setUp()
+  from hubstore import environments as env
+  self.env=env; old=env.environment_defaults(); self.addCleanup(env.environment_defaults_set,old)
+  env.environment_defaults_set(dict(old,enabled=True,controller=True))
+  self.p=store.create_project('Mid run '+self.t)['id']
+  from hubstore import worker_status
+  with store.connect() as c: worker_status.record(c,self.w1,dict(ready=True,reason='ready',profiles=list(env.PROFILES),cpus=4,memory_mb=4096,load=None),time.time())
+  self.e1=store.board_agent_set(self.w1,'worker','claude')['id']; store.board_settings_set(review='off')
+ def add(self,title='Run the tests'):
+  return store.board_task_add(title+' '+self.t,'Run the project tests.',project_id=self.p,kind='task')['id']
+ def test_an_offer_not_taken_yet_goes_out_again_with_the_new_settings(self):
+  tid=self.add(); store.board_tick()
+  hid,prompt,_,_=_task(self.w1); self.assertNotIn('registry.npmjs.org',prompt)
+  self.env.project_egress_set(self.p,True,presets=['npm'])   # internet for the tests, while the offer waits
+  self.assertEqual(_t(tid)['status'],'todo'); self.assertEqual(_t(tid)['handoff'],'')
+  with store.connect() as c: self.assertEqual(c.execute('SELECT status FROM prompt_handoffs WHERE id=?',(hid,)).fetchone()[0],'cancelled')
+  self.assertTrue(any('goes out again with the new settings' in e['text'] for e in _t(tid)['events']))
+  self.assertEqual(_t(tid)['tries'],0)   # no try counted
+  store.board_tick(); hid2,_,_,_=_task(self.w1); self.assertNotEqual(hid,hid2)
+  claimed=store.prompt_handoff_claim(self.w1,hid2,development=True)
+  self.assertIn('registry.npmjs.org',json.dumps(claimed.get('environment') or {}))   # the claim carries the allow list as it is now
+ def test_running_work_keeps_its_settings_and_restarts_with_the_new_ones(self):
+  tid=self.add(); store.board_tick()
+  hid,_,_,_=_task(self.w1); store.prompt_handoff_claim(self.w1,hid,development=True)
+  self.assertEqual(_t(tid)['settings_newer'],'')
+  self.env.project_environment_set(self.p,'python')
+  t=_t(tid); self.assertEqual((t['status'],t['handoff']),('underway',hid))   # still running
+  self.assertIn('python',t['settings_newer'])
+  self.assertTrue(any('keeps the settings it started with' in e['text'] for e in t['events']))
+  self.env.project_environment_set(self.p,'python')   # nothing changed: no new event
+  self.assertEqual(sum('while it runs' in e['text'] for e in _t(tid)['events']),1)
+  store.board_task_set(tid,restart=True)
+  t=_t(tid); self.assertEqual((t['status'],t['handoff'],t['tries']),('todo','',0))
+  with store.connect() as c: self.assertEqual(c.execute('SELECT status FROM prompt_handoffs WHERE id=?',(hid,)).fetchone()[0],'cancelled')
+  store.board_tick(); hid2,_,_,_=_task(self.w1); self.assertNotEqual(hid,hid2)
+  store.prompt_handoff_claim(self.w1,hid2,development=True); self.assertEqual(_t(tid)['settings_newer'],'')   # it went out after the change
+ def test_restart_only_for_work_that_is_out(self):
+  tid=self.add()
+  with self.assertRaises(ValueError): store.board_task_set(tid,restart=True)   # still in To do
+  with self.assertRaises(ValueError): store.board_task_set(tid,restart='yes')
+  store.board_tick(); hid,_,_,_=_task(self.w1); store.prompt_handoff_claim(self.w1,hid,development=True)
+  with self.assertRaises(ValueError): store.board_task_set(tid,restart=True,status='cancelled')
+  with store.connect() as c: c.execute("UPDATE prompt_handoffs SET worker_proposal='cp_x' WHERE id=?",(hid,))
+  with self.assertRaises(ValueError) as e: store.board_task_set(tid,restart=True)
+  self.assertIn('staged a change',str(e.exception))
+ def test_board_settings_that_shape_prompts_reoffer_waiting_work(self):
+  tid=self.add(); store.board_tick(); hid,_,_,_=_task(self.w1)
+  store.board_settings_set(parallel=3)   # does not shape the prompt
+  self.assertEqual(_t(tid)['handoff'],hid)
+  store.board_settings_set(skill_hints=False)
+  self.assertEqual(_t(tid)['handoff'],'')
+  self.assertTrue(any('skill hints' in e['text'] for e in _t(tid)['events']))
+ def test_paused_work_gets_the_settings_when_it_is_resumed(self):
+  tid=self.add(); store.board_task_set(tid,paused=True); store.board_tick()
+  self.assertEqual(_t(tid)['handoff'],'')
+  self.env.project_egress_set(self.p,True,presets=['pypi'])
+  store.board_task_set(tid,paused=False); store.board_tick()
+  hid,_,_,_=_task(self.w1); claimed=store.prompt_handoff_claim(self.w1,hid,development=True)
+  self.assertIn('pypi.org',json.dumps(claimed.get('environment') or {}))
+
+class BoardFailoverTests(_Base):
+ """Hub 1.117.0 (Erek, Dec 15): the board fails over to another agent when one fails or runs out of usage, and when those are all out or
+ have failed, it goes back to one of the other options (the other tier, an agent that has not tried it yet, one whose usage reset) rather
+ than stopping. The task's card says which agent took over and why."""
+ def setUp(self):
+  super().setUp(); self.roster(review='off'); self.keys={self.e1:self.w1,self.e2:self.w2,self.es:self.s}
+ def events(self,tid): return ' '.join(e['text'] for e in _t(tid)['events'])
+ def test_a_supervisor_takes_over_when_every_worker_is_out_of_usage(self):
+  store.usage_limit_hit(self.w1,'opencode',resets_at=time.time()+3600); store.usage_limit_hit(self.w2,'codex',resets_at=time.time()+3600)
+  t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
+  got=_t(t['id']); self.assertEqual((got['status'],got['assignee']),('underway',self.es))
+  self.assertIn('No worker could take it (out of usage), so a supervisor took it',self.events(t['id']))
+ def test_when_one_fails_the_other_takes_over_and_the_card_says_so(self):
+  t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
+  first=_t(t['id'])['assignee']; self.assertIn(first,(self.e1,self.e2)); label=_t(t['id'])['assignee_label']
+  _answer(self.keys[first],'The agent crashed on start',failed=True); store.board_tick()
+  got=_t(t['id']); second=got['assignee']
+  self.assertEqual(got['status'],'underway'); self.assertNotEqual(second,first); self.assertIn(second,(self.e1,self.e2))   # a worker before the supervisor
+  over=got['took_over']; self.assertEqual(over['gone'],label); self.assertEqual(over['took'],got['assignee_label']); self.assertFalse(over['again'])
+  self.assertIn('could not do it: The agent crashed on start',over['why'])
+  self.assertIn(f"{got['assignee_label']} took over from {label}: it could not do it",self.events(t['id']))
+  _answer(self.keys[second],'Claude usage limit reached; resets at 5pm',failed=True); store.board_tick()
+  got=_t(t['id']); self.assertEqual(got['tries'],1)   # running out is not a try
+  self.assertEqual(got['took_over']['why'],'it ran out of usage')
+ def test_when_both_workers_fail_another_option_gets_it_before_it_needs_you(self):
+  store.board_settings_set(worker_attempts=2)
+  t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
+  for _ in range(2):
+   _answer(self.keys[_t(t['id'])['assignee']],'It broke',failed=True); store.board_tick()
+  got=_t(t['id']); self.assertEqual((got['status'],got['assignee'],got['tries']),('underway',self.es,2))   # both workers failed: the supervisor
+  self.assertIn('1 other agent on the board has not tried it yet, so it goes to it before it needs you',self.events(t['id']))
+  self.assertIn('No worker could take it (tried), so a supervisor took it',self.events(t['id']))
+  _answer(self.s,'It broke again',failed=True); store.board_tick()
+  self.assertEqual(_t(t['id'])['status'],'needs_you')   # every agent has tried it
+ def test_with_failover_off_the_tries_are_the_ceiling(self):
+  store.board_settings_set(worker_attempts=2,failover=False)
+  t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
+  for _ in range(2):
+   _answer(self.keys[_t(t['id'])['assignee']],'It broke',failed=True); store.board_tick()
+  self.assertEqual(_t(t['id'])['status'],'needs_you')
+  store.usage_limit_hit(self.w1,'opencode',resets_at=time.time()+3600); store.usage_limit_hit(self.w2,'codex',resets_at=time.time()+3600)
+  u=store.board_task_add('Write more docs','',kind='task'); store.board_tick()
+  self.assertEqual(_t(u['id'])['status'],'todo')   # workers out: no supervisor takes worker tasks
+  self.assertEqual(store.board_settings()['failover'],False)
+  with self.assertRaisesRegex(ValueError,'failover is true or false'): store.board_settings_set(failover='yes')
+ def test_when_everyone_is_out_it_waits_for_the_first_reset_then_goes(self):
+  soon=time.time()+1800
+  store.usage_limit_hit(self.w1,'opencode',resets_at=soon); store.usage_limit_hit(self.w2,'codex',resets_at=soon+1800); store.usage_limit_hit(self.s,'claude',resets_at=soon+3600)
+  t=store.board_task_add('Write docs','',kind='task'); store.board_tick()
+  got=_t(t['id']); self.assertEqual(got['status'],'todo'); self.assertIn('out of usage',got['note'])
+  self.assertIn('the first resets at '+time.strftime('%H:%M UTC',time.gmtime(soon)),got['note'])   # it waits in To do, not Needs you
+  with store.connect() as c:   # opencode's limit resets
+   c.execute("UPDATE usage_reports SET resets=? WHERE agent='opencode'",(time.time()-1,)); c.execute("UPDATE usage_levels SET resets=? WHERE agent='opencode'",(time.time()-1,))
+  _listen(self.w1,self.w2,self.s); store.board_tick()
+  got=_t(t['id']); self.assertEqual((got['status'],got['assignee']),('underway',self.e1))
+ def test_an_item_the_leaders_cannot_break_down_goes_to_the_supervisor(self):
+  store.board_settings_set(controller=dict(backend='computer',computer=self.w1,agent='opencode'))
+  store.usage_limit_hit(self.w1,'opencode',resets_at=time.time()+3600)
+  p=store.board_task_add('A CLI','Two commands.',kind='product'); store.board_tick()
+  got=_t(p['id']); self.assertEqual((got['status'],got['stage'],got['reviewer']),('underway','breakdown',self.es))
+  self.assertIn('Neither leader could take it',self.events(p['id']))
+  _,prompt,agent,_=_task(self.s); self.assertEqual(agent,'claude')
 
 class AgentResultsTests(unittest.TestCase):
  def test_a_stopped_report_keeps_the_result_and_the_owner_answers_it(self):

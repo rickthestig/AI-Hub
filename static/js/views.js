@@ -4,10 +4,10 @@ const HEAD={  // [eyebrow, title, subtitle]: a plain view name only; empty parts
   home:['','Home',''],
   projects:['','Projects',''],
   connections:['','Connect devices',''],
-  board:['','Agent board',''],   // static/js/board.js (hub 1.62.0: its own view)
+  board:['','Board',''],   // static/js/board.js (hub 1.62.0: its own view)
   skills:['','Skills',''],
   memories:['','Memories',''],
-  status:['','Hub status',''],
+  status:['','Status',''],
   settings:['','Settings','']   // static/js/settings-page.js
 };
 let currentView='home';
@@ -44,32 +44,13 @@ function view(name){
   }
 }
 addEventListener('resize',()=>{moveNavIndicator();moveTabIndicator()});
-/* ---- Time ---- */
-function date(t){return new Date(t*1000).toLocaleString()}
-function shortDate(t){return new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}
-function ago(t){
-  if(!t)return '—';
-  const s=Math.round(Date.now()/1000-t);
-  if(s<0||s>7*86400)return date(t);
-  if(s<60)return 'just now';
-  if(s<3600)return Math.floor(s/60)+' min ago';
-  if(s<86400)return Math.floor(s/3600)+' h ago';
-  return Math.floor(s/86400)+' d ago';
-}
-// <time> that keeps its relative text fresh; mode 'both' also shows the absolute date.
-function timeEl(t,mode,prefix=''){
-  const n=el('time');
-  if(!t){n.textContent=prefix+'—';return n}
-  n.dateTime=new Date(t*1000).toISOString();n.title=date(t);
-  n.dataset.t=t;n.dataset.mode=mode||'';n.dataset.prefix=prefix;
-  paintTime(n);
-  return n;
-}
-function paintTime(n){
-  const t=+n.dataset.t,rel=ago(t);
-  n.textContent=n.dataset.prefix+(n.dataset.mode==='both'&&rel!==date(t)?rel+' · '+shortDate(t):rel);
-}
-setInterval(()=>{if(!document.hidden)for(const n of document.querySelectorAll('time[data-t]'))paintTime(n)},30000);
+/* ---- Time (hub 1.217.0: static/js/display.js formats every date and time, with the person's choices from Settings, General) ---- */
+function date(t){return fmtDateTime(t)}   // to the minute; the exact time, to the second and with the zone, is on hover (timeEl, fmtExact)
+function shortDate(t){return fmtDateTime(t)}
+function ago(t){return t?fmtWhen(t):'—'}   // what a list shows: "5 min ago", or the exact time when the person chose that
+// <time> that keeps its relative text fresh (display.js repaints them); mode 'both' also shows the absolute date.
+function timeEl(t,mode,prefix=''){return timeTag(t,{mode,prefix})}
+function paintTime(n){displayPaint(n)}
 /* ---- Status pills ---- */
 const PILL={pending:'warn',running:'info',claimed:'info',ready:'info',done:'success',added:'success',updated:'success',failed:'danger',error:'danger',superseded:'neutral',cancelled:'neutral',canceled:'neutral',skipped:'neutral',pruned:'neutral',archived:'neutral',unchanged:'neutral'};
 function pill(text,kind){const n=el('span',text,'pill pill-'+(kind||PILL[text]||'neutral'));return n}
@@ -96,3 +77,75 @@ function reveal(nodes){
 async function refresh(){if(!projects.length)$('project-list').replaceChildren(...skelCards(6));projects=await api('list_projects');$('project-list').removeAttribute('aria-busy');renderProjects(true)}
 function skelCards(n){const out=[];for(let i=0;i<n;i++){const c=el('div',undefined,'card skel-card');c.append(skel('sq'),skel('w60 tall'),skel('w90'),skel('w70'),skel('w40 thin'));out.push(c)}return out}
 function resumeText(){const c=current.checkpoint;return `Continue project "${current.name}" (${current.id}), revision ${current.selected_revision}.\nFirst pull the latest project files with the AI Workspace client.\nRead the shared checkpoint and inspect the files before changing them.\n\nLast prompt:\n${c.prompt||'No prompt saved yet.'}\n\nCompleted:\n${c.summary||'No checkpoint yet.'}\n\nNext steps:\n${c.next_steps||'Review the project and ask what to do next.'}\n\nSave an updated checkpoint when finished.`}
+
+// Browser-local layout only. Routes and authorization remain with the existing views.
+function setupHubNavigation(){
+  const nav=document.querySelector('.nav-list');
+  if(!nav||$('nav-customize'))return;
+  const presets={
+    simple:['home','projects','board'],
+    developer:['home','projects','board','skills','memories','connections','status'],
+    administrator:['home','status','connections','board','projects','skills','memories']
+  };
+  const tabs=presets.developer.filter(k=>$(k+'-tab'));
+  const key='aihub.navigation.v1';
+  let saved={};
+  try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
+  let mode=Object.hasOwn(presets,saved.mode)?saved.mode:'developer';
+  let picks=Array.isArray(saved.picks)?tabs.filter(k=>saved.picks.includes(k)):presets[mode];
+  const button=(label,cls='ghost sm')=>{
+    const b=el('button',label,cls);b.type='button';return b;
+  };
+  const more=button('More','ghost sm nav-extra'),edit=button('Navigation','ghost sm nav-extra');
+  edit.id='nav-customize';edit.setAttribute('aria-label','Customize navigation');
+  nav.append(more,edit);
+  let expanded=false;
+  function apply(){
+    const order=[...new Set([...presets[mode],...tabs])];
+    let count=0;
+    for(const k of order){
+      const tab=$(k+'-tab');if(!tab)continue;
+      const secondary=k!=='home'&&!picks.includes(k);
+      if(secondary)count++;
+      tab.classList.toggle('nav-secondary',secondary&&!expanded);
+      nav.insertBefore(tab,$('settings-tab')||more);
+    }
+    more.hidden=!count;
+    more.textContent=expanded?'Show fewer':'More ('+count+')';
+    more.setAttribute('aria-expanded',String(expanded));
+    moveNavIndicator();
+  }
+  more.onclick=()=>{expanded=!expanded;apply()};
+  edit.onclick=()=>{
+    const dialog=el('dialog',undefined,'nav-preferences');
+    dialog.setAttribute('aria-labelledby','nav-preferences-title');
+    const title=el('h2','Customize navigation');title.id='nav-preferences-title';
+    const select=el('select');select.setAttribute('aria-label','Navigation preset');
+    for(const [value,label] of Object.entries({simple:'Simple',developer:'Developer',administrator:'Administrator'})){
+      const option=el('option',label);option.value=value;select.append(option);
+    }
+    select.value=mode;
+    const list=el('fieldset'),legend=el('legend','Keep visible');list.append(legend);
+    const boxes=new Map();
+    for(const k of tabs){
+      const label=el('label'),box=el('input');box.type='checkbox';
+      box.checked=k==='home'||picks.includes(k);box.disabled=k==='home';
+      label.append(box,HEAD[k][1]);list.append(label);boxes.set(k,box);
+    }
+    select.onchange=()=>{for(const [k,box] of boxes)box.checked=presets[select.value].includes(k)};
+    const actions=el('div',undefined,'actions'),cancel=button('Cancel'),save=button('Apply','primary sm');
+    cancel.onclick=()=>shut(dialog);
+    save.onclick=()=>{
+      mode=select.value;picks=tabs.filter(k=>boxes.get(k).checked);
+      try{localStorage.setItem(key,JSON.stringify({mode,picks}))}catch{notice('Navigation changed for this session only.')}
+      expanded=false;apply();shut(dialog);
+    };
+    actions.append(cancel,save);
+    dialog.append(title,el('p','Choose a starting layout, then adjust the links. Other pages stay under More. This only changes navigation in this browser.','muted'),select,list,actions);
+    dialog.addEventListener('close',()=>{dialog.remove();edit.focus()},{once:true});
+    document.body.append(dialog);openDialog(dialog);
+  };
+  apply();
+}
+if(document.readyState==='loading')window.addEventListener('DOMContentLoaded',setupHubNavigation,{once:true});
+else setupHubNavigation();

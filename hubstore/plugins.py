@@ -18,6 +18,10 @@
   (single-person hubs, the default), it asks for no new permission and its agent, job, link and note text is unchanged; otherwise it waits for
   the owner's OK while the version in use keeps running. An update never touches the owner's settings, people's layouts or the widget ids
   (p_<plugin>_<key>), so what someone arranged stays.
+- Data collectors (1.113.0; hubstore/plugin_data.py): a plugin may also ask to read what happens on the hub (collect: agents, board,
+  responses, needs_you, handoffs). Each is its own read-only permission (read_...), approved like the others. Still no plugin code runs on the
+  hub: an owner makes the plugin a read key, and whatever program the plugin's author ships (or the owner's own script) reads with it over
+  GET /remote/plugin-data, only the kinds approved and only in the projects the owner picked (data_projects).
 - Records: installs, turning on and off, approvals, updates and removals are kept in plugin_log (and, as portal operations, in the audit
   trail). New tables only; plain SQL that runs on SQLite and PostgreSQL."""
 import base64, datetime, hashlib, io, json, re, threading, time, zipfile
@@ -38,11 +42,18 @@ PL_ID_RE=re.compile(r'[a-z0-9][a-z0-9-]{1,31}')
 PL_KEY_RE=re.compile(r'[a-z0-9][a-z0-9-]{0,23}')
 PL_VERSION_RE=re.compile(r'\d{1,6}(?:\.\d{1,6}){1,3}')
 PL_REPO_RE=re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}')
-PL_KEYS=frozenset({'format','id','name','version','description','author','homepage','hub','source','default','widgets','agents','jobs','computer'})
+PL_KEYS=frozenset({'format','id','name','version','description','author','homepage','hub','source','default','widgets','agents','jobs','computer','collect'})
 PL_PERMS=dict(widgets='Show widgets people may put on their pages (each person reads them with their own rights)',
  agents='Add agent profiles an owner can send board work with',
  board='Add items or tasks to the agent board on a schedule, in the projects you pick',
- computers='Put files on computers and run its installer there (plugins that come with the hub only)')
+ computers='Put files on computers and run its installer there (plugins that come with the hub only)',
+ read_agents='Read which agents are working: their names, computers, projects, state and what each says it is doing',
+ read_board='Read board items and tasks at each stage: titles, status, and which agent works on and reviews each',
+ read_responses='Read what agents and reviewers answered on board tasks, and what agents reported when they finished',
+ read_needs_you='Read what waits on people: board tasks in Needs you, agents asking a question and approvals waiting',
+ read_handoffs='Read hand-offs between computers and agents: who sent what to whom, the start of each prompt and its state')
+PL_READS=('agents','board','responses','needs_you','handoffs')   # what a data collector may read (collect.reads), each the permission read_<kind>
+PL_WHY_MAX=600
 PL_ORIGINS=('bundled','upload','github')
 PL_MAX=10                      # widgets, agents or jobs one plugin brings
 PL_INSTALLED_MAX=50            # plugins on one hub
@@ -166,7 +177,15 @@ def _pl_manifest(m,bundled=False):
   if not isinstance(d,str) or not re.fullmatch(r'builtin/[A-Za-z0-9._/-]{1,100}',d) or '..' in d.split('/'): raise ValueError('computer.dir is a folder under builtin/')
   if not isinstance(run,str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,60}\.py',run): raise ValueError('computer.run is the installer, a .py file in that folder')
   out['computer']=dict(dir=d.rstrip('/'),run=run)
- if not (out['widgets'] or out['agents'] or out['jobs'] or out['computer']): raise ValueError('The plugin brings nothing: no widgets, agents, jobs or computer files')
+ col=m.get('collect')
+ if col is not None:   # 1.113.0: a data collector (hubstore/plugin_data.py); the key appears only when given, so older manifests compare equal
+  if not isinstance(col,dict) or set(col)-{'reads','why'}: raise ValueError('collect is {"reads": [what it reads], "why": what it does with it}')
+  reads=col.get('reads')
+  if not isinstance(reads,list) or not reads or not all(isinstance(x,str) for x in reads): raise ValueError('collect.reads lists what it reads: '+', '.join(PL_READS))
+  bad=[x for x in reads if x not in PL_READS]
+  if bad: raise ValueError(f'collect.reads: {bad[0][:24]} is not something a plugin may read ('+', '.join(PL_READS)+')')
+  out['collect']=dict(reads=[x for x in PL_READS if x in reads],why=_pl_text(col.get('why'),'collect.why (what it does with what it reads)',PL_WHY_MAX,True,lines=True))
+ if not (out['widgets'] or out['agents'] or out['jobs'] or out['computer'] or out.get('collect')): raise ValueError('The plugin brings nothing: no widgets, agents, jobs, computer files or data it collects')
  return out
 def _pl_schedule(text):
  try: p=_pl_parse(text)
@@ -174,10 +193,12 @@ def _pl_schedule(text):
  if p[0]=='every' and p[1]<PL_EVERY_MIN: raise ValueError(f'A plugin job runs at most once every {PL_EVERY_MIN} minutes')
  return _pl_canon(p)
 def _pl_perms(m):
- return [k for k,on in (('widgets',m['widgets']),('agents',m['agents']),('board',m['jobs']),('computers',m['computer'])) if on]
+ reads=(m.get('collect') or {}).get('reads') or []
+ return [k for k,on in (('widgets',m['widgets']),('agents',m['agents']),('board',m['jobs']),('computers',m['computer'])) if on]+['read_'+x for x in PL_READS if x in reads]
 def _pl_text_sig(m):
  """What an update may not change by itself: the agents' and jobs' text and every link and note."""
  words=dict(agents=m['agents'],jobs=m['jobs'],widgets=[w for w in m['widgets'] if w['spec'].get('kind')!='data'])
+ if m.get('collect'): words['collect_why']=m['collect']['why']   # 1.113.0: what it says it does with the data
  return hashlib.sha256(json.dumps(words,sort_keys=True).encode()).hexdigest()
 def _pl_needs_hub(m):
  if m['hub'] and _pl_vkey(m['hub'][2:])>_pl_vkey(_pl_hub_version()): return f"{m['name']} needs hub {m['hub'][2:]} or newer; this hub is {_pl_hub_version()}"
@@ -275,7 +296,7 @@ def _pl_load(r):
  return dict(id=r['id'],origin=r['origin'],m=_pl_j(r['manifest'],{}),state=r['state'],approved=_pl_j(r['approved'],[]),settings=_pl_j(r['settings'],{}),
   installed=r['installed'],updated=r['updated'],by=r['by'])
 def _pl_settings(p):
- s=dict(projects=[],widgets_for='everyone',computers='all',jobs={},tz='UTC',kit_source='bundled')
+ s=dict(projects=[],widgets_for='everyone',computers='all',jobs={},tz='UTC',kit_source='bundled',data_projects=[])   # data_projects (1.113.0): 'all' or project ids a collector reads
  s.update({k:v for k,v in (p.get('settings') or {}).items() if k in s})
  return s
 def _pl_log(c,pid,event,detail='',by=''):
@@ -346,6 +367,9 @@ def _pl_view(c,p,h,full=True):
   widgets=[dict(id=_pl_wid(p['id'],w['key']),title=w['spec'].get('title',''),kind=w['spec'].get('kind','data'),size=w['spec'].get('size','small')) for w in m.get('widgets',[])],
   agents=[dict(key=a['key'],name=a['name'],description=a['description']) for a in m.get('agents',[])],
   computer=bool(m.get('computer')),hub_needed=m.get('hub',''),too_old=_pl_needs_hub(m) if m else '')
+ if m.get('collect'):
+  from hubstore.plugin_data import _pd_view
+  out['collect']=dict(reads=m['collect']['reads'],why=m['collect']['why'],**_pd_view(c,p['id']))
  runs={(r['job'],r['project']):r for r in c.execute('SELECT * FROM plugin_runs WHERE plugin=?',(p['id'],))}
  jobs=[]
  for j in m.get('jobs',[]):
@@ -374,7 +398,7 @@ def _pl_preview(m,c=None,origin='upload',where=''):
   needs=_pl_perms(m),perm_text={k:PL_PERMS[k] for k in _pl_perms(m)},widgets=[dict(key=w['key'],title=w['spec']['title'],kind=w['spec']['kind']) for w in m['widgets']],
   agents=[dict(key=a['key'],name=a['name'],description=a['description'],instructions=a['instructions']) for a in m['agents']],
   jobs=[dict(key=j['key'],title=j['title'],detail=j['detail'],schedule=j['schedule'] or 'by hand only',kind=j['kind'],project=j['project'],agent=j['agent']) for j in m['jobs']],
-  too_old=_pl_needs_hub(m),fetched_from=where)
+  too_old=_pl_needs_hub(m),fetched_from=where,collect=m.get('collect'))
  if c is not None:
   r=c.execute('SELECT origin,manifest FROM plugins WHERE id=?',(m['id'],)).fetchone()
   if r: out['installed']=dict(origin=r[0],version=_pl_j(r[1],{}).get('version',''))
@@ -455,16 +479,21 @@ def plugin_remove(id: str,_actor=None):
   if p['origin']=='bundled': raise ValueError(f"{p['m'].get('name',id)} came with the hub: turn it off instead")
   for w in p['m'].get('widgets',[]): _wg_forget(c,_pl_wid(id,w['key']))
   for t in ('plugin_runs','plugin_pending'): c.execute(f'DELETE FROM {t} WHERE plugin=?',(id,))
+  if p['m'].get('collect'):
+   from hubstore.plugin_data import _pd_forget
+   _pd_forget(c,id)   # 1.113.0: its read key stops working
   c.execute('DELETE FROM plugins WHERE id=?',(id,))
   _pl_log(c,id,'removed',f"version {p['m'].get('version','?')}",_pl_by(_actor))
   return _pl_answer(c,_actor)
 def plugin_settings_set(id: str,projects: list | None=None,widgets_for: list | str | None=None,computers: list | str | None=None,jobs: dict | None=None,
-                        tz: str | None=None,kit_source: str | None=None,_actor=None):
+                        tz: str | None=None,kit_source: str | None=None,data_projects: list | str | None=None,_actor=None):
  """Admin (portal), owners: a plugin's settings. projects: the projects its board jobs run in (none: they run nowhere). widgets_for (hubs for
  more than one person): 'everyone' or a list of group ids who may place its widgets (owners always may). computers (computer plugins): 'all'
  or a list of computer ids (pc-…) that get its files. jobs: {job key: {off: true or false, schedule: '' (by hand only), 'every 6h', 'daily
  02:00', ...}}. tz: the time zone its job times follow. kit_source (the Agent Kit): 'bundled' (the files that came with this hub) or a
- project id (the kit project computers pulled before, kept for hubs that change their kit)."""
+ project id (the kit project computers pulled before, kept for hubs that change their kit). data_projects (data collectors, 1.113.0): 'all'
+ (every project, now and later, and what belongs to no project) or a list of project ids whose data its read key may read (none: nothing
+ that belongs to a project)."""
  _owner_actor(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=_pl_load(_pl_row(c,id)); s=_pl_settings(p); m=p['m']; said=[]
@@ -499,12 +528,20 @@ def plugin_settings_set(id: str,projects: list | None=None,widgets_for: list | s
     c.execute('UPDATE plugin_runs SET next=NULL WHERE plugin=? AND job=?',(id,k))   # planned again from the new schedule
    s['jobs']=cur; said.append('jobs')
   if tz is not None:
-   if not isinstance(tz,str) or not re.fullmatch(r'[A-Za-z0-9_+\-/]{1,64}',tz): raise ValueError('tz is a time zone such as America/Chicago or UTC')
+   if not isinstance(tz,str) or not re.fullmatch(r'[A-Za-z0-9_+\-/]{1,64}',tz): raise ValueError('tz is a time zone such as Europe/Berlin or America/New_York, or UTC')
    s['tz']=tz; c.execute('UPDATE plugin_runs SET next=NULL WHERE plugin=?',(id,)); said.append('time zone')
   if kit_source is not None:
    if not m.get('computer'): raise ValueError('This plugin has no kit source')
    if kit_source!='bundled' and not c.execute('SELECT 1 FROM projects WHERE id=?',(kit_source,)).fetchone(): raise ValueError("kit_source is 'bundled' or a project id")
    s['kit_source']=kit_source; said.append('where computers get its files')
+  if data_projects is not None:
+   if not m.get('collect'): raise ValueError('This plugin collects no data')
+   if data_projects!='all':
+    if not isinstance(data_projects,list) or len(data_projects)>500 or not all(isinstance(x,str) for x in data_projects): raise ValueError("data_projects is 'all' or a list of project ids")
+    for x in data_projects:
+     if not c.execute('SELECT 1 FROM projects WHERE id=?',(x,)).fetchone(): raise ValueError(f'No project {x[:60]}')
+    data_projects=list(dict.fromkeys(data_projects))
+   s['data_projects']=data_projects; said.append('projects it reads'+(': all' if data_projects=='all' else f': {len(data_projects)}'))
   c.execute('UPDATE plugins SET settings=?,updated=? WHERE id=?',(json.dumps(s),time.time(),id))
   if said: _pl_log(c,id,'settings',', '.join(said),_pl_by(_actor))
   return _pl_answer(c,_actor)

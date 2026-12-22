@@ -109,6 +109,7 @@ function bytes(n) {
   return `${v < 10 && i ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
 }
 function ago(t) {
+  if (typeof W.fmtWhen === 'function') return W.fmtWhen(t, {never: 'never'});   // hub 1.217.0: static/js/display.js formats, with the person's choices
   if (!t) return 'never';
   const s = Math.max(0, Date.now() / 1000 - t);
   if (s < 90) return 'just now';

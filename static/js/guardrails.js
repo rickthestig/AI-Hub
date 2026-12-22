@@ -48,9 +48,10 @@ function guardrailsStopFill(s){
   const acts=el('div',undefined,'actions start');acts.append(go);
   form.append(el('p','Agents are running.','muted small-note'),guardrailsField('How',mode),guardrailsField('Reason shown to agents (optional)',reason),acts);
   form.onsubmit=busyHandler(go,async()=>{
-    const pause=mode.value==='pause';
-    if(!confirm(pause?`Pause all ${s.keys.length} key${s.keys.length===1?'':'s'}? Every agent and computer is turned away until you let them run again here.`:'Make the hub read-only for agents? They can read, but nothing they send changes anything until you let them run again here.'))return;
-    await api('agents_stop',{mode:mode.value,reason:reason.value});
+    const how=mode.value,why=reason.value,pause=how==='pause';   // hub 1.226.0: read before the question, which no longer blocks the page
+    if(!await askYesNo(pause?{title:`Pause all ${s.keys.length} key${s.keys.length===1?'':'s'}?`,text:'Every agent and computer is turned away until you let them run again here.',yes:'Pause every key',danger:true}
+      :{title:'Make the hub read-only for agents?',text:'They can read, but nothing they send changes anything until you let them run again here.',yes:'Make it read-only',danger:true}))return;
+    await api('agents_stop',{mode:how,reason:why});
     notice(pause?'Every agent is stopped: all keys are paused.':'Every agent is stopped: the hub is read-only for agents.');
     await guardrailsLoad();
   });
@@ -127,7 +128,7 @@ function guardrailsKeysFill(s){
     const form=guardrailsRuleForm('guardrails-key-'+k.id,l,k.own,async settings=>{
       await api('guardrail_key_set',{id:k.id,settings});notice('Saved the rule for '+k.label+'.');await guardrailsLoad();
     },{follow,pause:{paused:k.paused,toggle:async()=>{
-      if(!k.paused&&!confirm('Pause '+k.label+'? It is turned away until you let it work again.'))return;
+      if(!k.paused&&!await askYesNo({title:'Pause '+k.label+'?',text:'It is turned away until you let it work again.',yes:'Pause key',danger:true}))return;
       await api('guardrail_key_set',{id:k.id,settings:{paused:!k.paused}});notice(k.paused?k.label+' can work again.':k.label+' is paused.');await guardrailsLoad();
     }}});
     return guardrailsRow(k.label,pills,line,form);

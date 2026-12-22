@@ -234,3 +234,7 @@ def join_regions(pieces,nl='\n'):
  the file gets the line break it lacks (the last line of a side may have none)."""
  pieces=[p for p in pieces if p]
  return ''.join(p if i==len(pieces)-1 or p.endswith(('\n','\r')) else p+nl for i,p in enumerate(pieces))
+DEVNULL_RE=re.compile(r'^\+\+\+[ \t]+/dev/null[ \t]*$',re.M)
+def deletes_file(diff):
+ """Hub 1.154.0: a unified diff whose new side is /dev/null removes the file (git's deleted file), rather than leaving it empty."""
+ return isinstance(diff,str) and bool(DEVNULL_RE.search(diff))

@@ -7,7 +7,7 @@
    names are the owner's or the tracker's text: always textContent. */
 const TRACKERS_STATES={new:'Reading the issue',waiting_yes:'Waits for a yes',queued:'Held by the stop switch',started:'Started',finished:'Posting back',done:'Done',cancelled:'Cancelled'};
 let trackersSeq=0;
-function trackersWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function trackersWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 function trackersMay(op){return typeof portalMay!=='function'||portalMay(op)}
 function trackersInput(id,type,max,value){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete='off';i.spellcheck=false;if(value!=null)i.value=String(value);return i}
 function trackersField(text,control,note){const l=el('label',text);l.append(control);if(note)l.append(el('small',note,'muted'));return l}
@@ -82,7 +82,7 @@ function trackersRow(l,s){
   }
   if(trackersMay('tracker_link_remove')){
     const rm=el('button','Remove','sm danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove the link ${l.name}? Its token and record of issues go; work already started goes on, and nothing more is posted to ${l.kind_name}.`))return;await api('tracker_link_remove',{id:l.id});notice('Link removed.');await trackersLoad()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove the link ${l.name}?`,text:`Its token and record of issues go; work already started goes on, and nothing more is posted to ${l.kind_name}.`,yes:'Remove link',danger:true}))return;await api('tracker_link_remove',{id:l.id});notice('Link removed.');await trackersLoad()});
     acts.append(rm);
   }
   row.append(icon('handoff','row-ico'),info,acts);

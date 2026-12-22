@@ -2,7 +2,9 @@
 
 Hub 1.100.0. A plugin adds widgets, agents and repeating board jobs to a hub without changing the hub's own code. Owners install,
 turn on, set up and update plugins in **Settings, Plugins**. The code is `hubstore/plugins.py` and the page is `static/js/plugins.js`.
-A sample plugin is in [`docs/plugin-example/plugin.json`](plugin-example/plugin.json).
+A sample plugin is in [`docs/plugin-example/plugin.json`](plugin-example/plugin.json). Since hub 1.113.0 a plugin may also collect
+data about what happens on the hub (see [Data collectors](#data-collectors)); the sample is
+[`docs/plugin-example/collector`](plugin-example/collector/).
 
 ## What a plugin may bring
 
@@ -12,6 +14,7 @@ A sample plugin is in [`docs/plugin-example/plugin.json`](plugin-example/plugin.
 | **Agents** | Named agent profiles: instructions an owner can send board work with. The instructions go first in the item's detail; the board's leader and workers do the work as usual. | `agents` |
 | **Board jobs** | Repeating work for the board: a title, a detail, a schedule (at most once an hour), a size, and whether it runs in each project an owner picks or in no project. A run is skipped while the last one is still open. | `board` |
 | **Files for computers** | Only plugins that come with the hub may do this. The Agent Kit is the first one. | `computers` |
+| **Data it collects** (1.113.0) | Read-only access to what happens on the hub: agents working, board tasks at each stage, agent and reviewer answers, what needs you, hand-offs. Each is its own permission. See [Data collectors](#data-collectors). | `read_agents`, `read_board`, `read_responses`, `read_needs_you`, `read_handoffs` |
 
 A plugin never runs code on the hub. Plugins that someone uploads or installs from GitHub can't put files on computers. Their widgets can
 only be the widget builder's kinds, with no HTML or scripts.
@@ -79,6 +82,8 @@ turned off instead).
 | See Settings, Plugins | yes | yes | yes | no |
 | Install, turn on, set up, update, remove | yes | no | no | no |
 | Turn a plugin off, or every plugin | yes | yes | no | no |
+| Make a data collector's read key, preview its data | yes | no | no | no |
+| Remove a data collector's read key | yes | yes | no | no |
 
 Every change goes to the plugin's own log on its row and to the audit trail.
 
@@ -106,9 +111,82 @@ the hub. Its files are in `builtin/agent-kit`, and its manifest is `builtin/plug
 It became a plugin and not part of the code so that the files come with the hub release, unchanged and hash-checked. Nobody can replace
 it with a look-alike project, and owners still control it the way they control any plugin.
 
+## Data collectors
+
+Hub 1.113.0. A data collector is a plugin that reads what happens on the hub, so that something outside the hub can keep it, report on it or
+show it. The code is `hubstore/plugin_data.py` (what it reads) and `hubweb/plugin_data_web.py` (the address it reads from).
+
+It asks in its `plugin.json`:
+
+```json
+"collect": {
+  "reads": ["agents", "board", "responses", "needs_you", "handoffs"],
+  "why": "What it does with them, in a sentence or two. Owners read this before they approve."
+}
+```
+
+| `reads` | What it gets | Permission |
+| --- | --- | --- |
+| `agents` | Every agent that reports to the hub: its name, the computer, the project, its state (working, asking or stopped), what it says it is doing, when it last reported, and on a hub for more than one person whose it is. Never the folder on the computer or the key it uses. | `read_agents` |
+| `board` | Board items and tasks: title, status (to do, underway, review, needs you, done, cancelled), stage, size, the item a task belongs to, which agent works on it and which reviews it, and when it was made, changed and finished. | `read_board` |
+| `responses` | What agents answered on board tasks (result), what reviewers said (review) and what a reviewer asked to fix, plus what each agent reported when it finished its last work. Each is cut to 4,000 characters with secrets removed. | `read_responses` |
+| `needs_you` | What waits on people: board tasks in Needs you with the reason, agents asking a question, and approvals waiting (deploys, removals and the rest of the Approvals inbox), with who asked. | `read_needs_you` |
+| `handoffs` | Hand-offs between computers (project hand-offs) and quick tasks sent to agents: from whom, to whom, the agent, the state, the first 500 characters of the note or prompt, and, when it may also read `responses`, the reply. | `read_handoffs` |
+
+No plugin code runs on the hub for this either. The plugin reads through a **read key**:
+
+1. Install the plugin and **Turn on**, ticking each `read_…` permission. Its row shows what it reads and why.
+2. In its **Settings**, pick **Projects it reads**: some projects, or **Every project**, which also covers projects made later and what
+   belongs to no project (agents and quick tasks with no project). With none picked it reads nothing that belongs to a project.
+3. **Preview data** shows what it would read now, before or after you approve.
+4. **Make a read key**. The key (`apd_…`) is shown once; the hub keeps only its SHA-256. Give it to the program that collects the data,
+   which is the plugin author's program or your own.
+
+That program reads with:
+
+```
+GET https://<your hub>/remote/plugin-data?kinds=agents,board&since=<now from the last answer>&limit=100
+Authorization: Bearer apd_...
+```
+
+- `kinds`: some of the kinds above. Leave it out for everything the plugin may read. A kind that wasn't approved is refused (403).
+- `since`: the `now` of the last answer. `board`, `responses` and `handoffs` then hold only what changed after it. `agents` and `needs_you`
+  are always the whole current list.
+- `limit`: rows per list, 1 to 500, 100 by default.
+- The answer is JSON: `plugin`, `now`, `since`, `kinds`, `projects`, and one entry per kind. `note` says when no project is picked yet.
+- 401: not a read key on this hub (made up, replaced or removed). 403: plugins are off on the hub, the plugin is off, or a kind isn't
+  approved; `error` says which. 400: a bad argument.
+
+The key only reads. It doesn't open the portal, the MCP tools, files, settings or anything else, and the portal's own token, a person's
+session and a computer's key don't open this address. `/remote/plugin-data` is the path computers already use, so the proxies the hub
+ships need no change; a hub with no proxy in front answers at the same path (and at `/api/plugin-data`).
+
+**Turn off** stops the key at once, and **Turn on** brings it back. **New read key** replaces it (the old one stops working). **Remove key**
+ends it; owners and security admins may remove a key. **Remove** on the plugin ends its key too. The row shows when the key was made, when
+it last read and how many times. Making and removing a key go in the plugin's log and the audit trail; reads are counted, not logged one by
+one. Making a key asks for a fresh sign-in, like other keys.
+
+An update that reads more, or says something new in `why`, is never put in by itself: it waits for your OK.
+
+The sample, [`docs/plugin-example/collector`](plugin-example/collector/), is a `plugin.json` that asks for every kind and `collect.py`,
+which reads with the key every minute and appends what it reads to JSON Lines files (`agents.jsonl`, `board.jsonl`, `responses.jsonl`,
+`needs_you.jsonl`, `handoffs.jsonl`) in a folder, keeping its place in `state.json`. It needs only Python 3:
+
+```
+AIHUB_URL=https://your-hub.example.com/ai AIHUB_PLUGIN_KEY=apd_... python3 collect.py --out activity --every 60
+```
+
+## Sharing plugins between hubs
+
+Hub 1.138.0 adds a marketplace, off by default: a hub publishes skills and plugins it picks, and other hubs browse, read, install and
+update them, with signatures and reviews. A plugin from another hub's marketplace is installed off, like an uploaded one. See
+[marketplace.md](marketplace.md).
+
 ## Not done yet
 
 - HTML or script widgets in a sandbox.
 - Plugins from others that put files on computers.
 - A waiting update shown in Approvals.
 - A plugin's agents offered in the board's Add box and over MCP. For now they're used from the plugin's row.
+- Data collectors that get changes pushed to them (through webhooks) instead of reading. For now they read every so often.
+- A per-person read key on a hub for more than one person. For now only owners make keys, and a key reads the picked projects for everyone.

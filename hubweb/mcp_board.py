@@ -4,7 +4,7 @@ the agent that takes over after one ran out of usage tells the hub; project_tool
 a restricted key's projects, a protected project and a connected app's sending setting apply; on a hub for more than one person the board's own
 add_by rule too). The roster, settings, controller and the owner's yes are the portal's, so they are not tools; the hub hands board tasks to
 agents as ordinary quick tasks, which they answer with handoff_reply or their AI Hub client."""
-from mcp.server.fastmcp import Context
+from mcp.server.fastmcp import Context, Image
 
 import store
 from hubweb.mcp_tools import _caller as _key
@@ -51,5 +51,22 @@ def project_secrets_get(project_id: str,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_secrets_get',{'project_id':project_id})
  return store.project_secrets_get(who,project_id)
 project_secrets_get.__doc__=store.project_secrets_get.__doc__
+def board_shot_get(task: str,name: str,ctx: Context=None):
+ """One screenshot a board worker took of a page it changed (hub 1.121.0), for the reviewer: task is the board task's id (bt_...), name one of
+ the names its review lists, such as before-home.png or after-home.png (for an item's review, drop the task-<n>- in front and use that task's
+ id). Answers the picture itself."""
+ who=_caller(ctx); store.authorize(who,'board_shot_get',{})
+ shot=store.board_shot_read(who,task,name)
+ import base64
+ return Image(data=base64.b64decode(shot['data']),format=shot['mime'].split('/')[1])
+def work_log_task(id: str,ctx: Context=None):
+ who=_caller(ctx); store.authorize(who,'work_log_task',{})
+ return store.work_log_task(who,id)
+work_log_task.__doc__=store.work_log_task.__doc__
+def work_log_search(filters: dict | None=None,offset: int=0,limit: int=50,ctx: Context=None):
+ who=_caller(ctx); store.authorize(who,'work_log_search',{'project_id':(filters or {}).get('project_id','') if isinstance(filters,dict) else ''})
+ return store.work_log_search(who,filters,offset,limit)
+work_log_search.__doc__=store.work_log_search.__doc__
 def register(mcp):
- for fn in (board_add,board_list,board_completed,board_task_get,usage_left_report,usage_limit_hit,project_tools_get,project_deps_get,project_secrets_get): mcp.tool()(fn)
+ for fn in (board_add,board_list,board_completed,board_task_get,usage_left_report,usage_limit_hit,project_tools_get,project_deps_get,project_secrets_get,board_shot_get,
+            work_log_task,work_log_search): mcp.tool()(fn)   # 1.155.0: the Work Log (hubstore/work_log.py)

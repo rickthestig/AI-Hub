@@ -282,6 +282,7 @@ def project_export(project_id: str,_actor=None):
   ex.rows(c,'token_reports','SELECT * FROM usage_tokens WHERE project=? ORDER BY at DESC',(project_id,))
   ex.rows(c,'agents_now','SELECT agent,session,folder,state,task,updated FROM agent_status WHERE project=? ORDER BY updated DESC',(project_id,))
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
+  _flight(ex,c,project=project_id)   # 1.127.0: the agent flight recorder's entries, opened (hubstore/flight_recorder.py)
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
   ex.rows(c,'kept_copies','SELECT * FROM hold_copies WHERE project=? ORDER BY id DESC',(project_id,),_row_json)
  _alert('Project data exported',f"{admin_name(_actor)} exported the data of the project {p['name']}.")
@@ -295,6 +296,11 @@ def _keys_ever(c,user):
   keys.update(r[0] for r in c.execute(sql,(user,)))
  keys.discard('web')
  return sorted(keys)
+def _flight(ex,c,project='',user=''):
+ try:
+  from hubstore.flight_recorder import flight_rows_for
+  ex.data['flight_recorder']=flight_rows_for(c,project=project,user=user)
+ except Exception: ex.data['flight_recorder']=[]   # an older database without the recorder's table
 def _maybe(ex,c,name,sql,args):
  try: ex.rows(c,name,sql,args)
  except sqlite3.OperationalError: ex.data[name]=[]   # a table a hubweb module makes, not there without it
@@ -332,6 +338,7 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE user=? ORDER BY id DESC',(user,))
+  _flight(ex,c,user=user)   # 1.127.0
   ex.rows(c,'offboarding','SELECT at,by,detail FROM person_offboards WHERE user=? ORDER BY at DESC',(user,))
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='person' AND target=? ORDER BY placed DESC",(user,))
   ex.rows(c,'kept_copies','SELECT * FROM hold_copies WHERE user=? ORDER BY id DESC',(user,),_row_json)
@@ -430,6 +437,8 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    c.execute('DELETE FROM widget_defs WHERE owner=?',(user,)); c.execute('DELETE FROM widget_layouts WHERE person=?',(user,))
    from hubstore.widgets import _wg_forget
    for wid in mine: _wg_forget(c,wid)
+  except sqlite3.OperationalError: pass
+  try: c.execute('DELETE FROM undo_bin WHERE person=?',(user,))   # 1.214.0: a widget they deleted, kept for Undo (hubstore/undo.py)
   except sqlite3.OperationalError: pass
   try:   # 1.107.0: their synced look and view choices (hubstore/accounts.py)
    c.execute('DELETE FROM account_prefs WHERE account=?',(user,)); c.execute('DELETE FROM account_profiles WHERE account=?',(user,))

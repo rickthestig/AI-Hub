@@ -51,7 +51,7 @@ class TeamworkClientTests:
  with locks on enforce, through the real client and its end-of-turn hook."""
  def _two_people(self):
   t=tag(); store.hub_mode_set('multi'); self.addCleanup(single)   # not tearDown: this class's methods are copied onto EndToEnd
-  store.teamwork_settings_set({'locks':'enforce'})
+  store.teamwork_settings_set({'locks':'enforce'}); self.addCleanup(store.teamwork_settings_set,{'locks':None})   # 1.159.0: never left for the next class
   person=store.person_add('Trial tester '+t,'member'); key=store.tokens_create('Tester laptop '+t,person['id'])
   store.project_member_set(self.project,person['id'],'member')
   cfg=Path(tempfile.mkdtemp())/'config.json'; cfg.write_text(json.dumps({'url':f'http://127.0.0.1:{self.port}','token':key['token']}))

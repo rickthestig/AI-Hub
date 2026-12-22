@@ -13,14 +13,14 @@ def enable():
  with store.connect() as c: seen=c.execute('SELECT COUNT(*) FROM portal_sessions WHERE created>?',(time.time()-900,)).fetchone()[0]
  if not seen: raise ValueError('Nobody has signed in at /ai/oauth/portal in the last 15 minutes: do that first (it proves the passkey or password works), then run this again')
  lc._put('portal_login',{'on':True})
- return 'Portal sign-in is ON.' if first_run.enabled() else 'Portal sign-in is ON. Now remove the SWAG auth_basic lines AND the injected Authorization line together.'
+ return 'Portal sign-in is ON.' if first_run.enabled() else 'Portal sign-in is ON. Now remove the login the proxy adds (in nginx or SWAG, the auth_basic lines) AND the injected Authorization line together.'
 def disable(reset_factors=False):
  with store.connect() as c:
   c.execute("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window')")
   c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM sso_sessions'); c.execute('DELETE FROM sso_requests')
   c.execute('DELETE FROM break_glass_sessions'); c.execute('DELETE FROM oauth_requests')
   if reset_factors:
-   c.execute("DELETE FROM login_secrets WHERE kind IN ('password','totp','reg_challenge')")
+   c.execute("DELETE FROM login_secrets WHERE kind IN ('password','totp','reg_challenge','setup_more')")
    c.execute('DELETE FROM login_passkeys'); c.execute('DELETE FROM sso_owner')
  lc.clear_failures()
  note=''

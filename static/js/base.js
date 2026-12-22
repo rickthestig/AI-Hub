@@ -31,19 +31,75 @@ function emptyState(ill,title,text,compact){
 }
 /* ---- Toast notices (the #notice element is the toast region) ---- */
 const TOAST_MS=5200;
+/* How long a message stays (hub 1.210.1): the base time for a short one, longer for a long one, so there is time to read it. */
+function toastMs(t){const n=((t&&t.querySelector&&t.querySelector('.toast-text')||{}).textContent||'').length;return Math.min(15000,Math.max(TOAST_MS,2400+n*55))}
+/* A modal pop-up makes the rest of the page inert and draws over it, so a message raised while one is open went unseen and unread
+   (hub 1.210.1). Show the toasts inside the pop-up that is in use, and put them back in the page when it closes. */
+function toastHost(box){
+  try{
+    let host=null;
+    if(document.querySelectorAll){
+      const open=[...document.querySelectorAll('dialog[open]')].filter(d=>{try{return d.matches(':modal')}catch(e){return false}});
+      host=open.find(d=>d.contains(document.activeElement))||open[open.length-1]||null;
+    }
+    if(!box._home&&box.parentNode)box._home={parent:box.parentNode,next:box.nextSibling};
+    if(host){
+      if(box.parentNode!==host){
+        host.append(box);
+        host.addEventListener('close',()=>{if(box.parentNode===host)toastHost(box)},{once:true});
+      }
+    }else if(box._home&&box.parentNode!==box._home.parent){
+      const h=box._home;
+      if(h.next&&h.next.parentNode===h.parent)h.parent.insertBefore(box,h.next);else h.parent.append(box);
+    }
+  }catch(e){}
+}
 function dismissToast(t){
   if(!t||t.classList.contains('leaving'))return;
   t.classList.add('leaving');clearTimeout(t._timer);
   const a=anim(t,[{opacity:1,transform:'none'},{opacity:0,transform:'translateX(16px) scale(.98)'}],{duration:180,easing:'ease-in',fill:'forwards'});
   if(a){a.onfinish=()=>t.remove();setTimeout(()=>t.remove(),400)}else t.remove();
 }
-function scheduleToast(t){clearTimeout(t._timer);t._timer=setTimeout(()=>dismissToast(t),TOAST_MS)}
-const notice=(text,error=false)=>{
+function scheduleToast(t){clearTimeout(t._timer);t._timer=setTimeout(()=>dismissToast(t),toastMs(t))}
+/* Scripts that want to hear every message as it is shown (hub 1.211.0: the recent-messages list) add a function here: fn(text,error). */
+const noticeListeners=[];
+/* notice(text) shows a message, notice(text,true) an error. A third argument (hub 1.211.0) adds one button to the message, for "Deleted. Undo":
+   {action:{label,run}, ms}. Such a message gets a toast of its own (it never replaces, and is never replaced by, the shared progress message),
+   stays ms milliseconds (10 seconds unless given; hovering or focusing it holds it), and calls opts.onGone(pressed) once when it leaves:
+   pressed is true when the button was used. Returns the toast element. */
+const notice=(text,error=false,opts)=>{
   const box=$('notice');
-  // One slot for informational messages (progress updates replace each other); errors stack and stay.
-  let t=error?null:box.querySelector('.toast:not(.error):not(.leaving)');
+  toastHost(box);
+  for(const fn of noticeListeners){try{fn(text,!!error)}catch(e){}}
+  if(opts&&opts.action){
+    const t=el('div',undefined,'toast has-action');
+    t.setAttribute('role','status');
+    const ms=Math.max(3000,+opts.ms||10000);
+    let gone=false;
+    const leave=pressed=>{if(gone)return;gone=true;clearTimeout(t._timer);dismissToast(t);if(typeof opts.onGone==='function'){try{opts.onGone(!!pressed)}catch(e){}}};
+    const arm=()=>{clearTimeout(t._timer);t._timer=setTimeout(()=>leave(false),ms)};
+    const act=el('button',opts.action.label,'toast-action');act.type='button';
+    act.onclick=async()=>{if(gone)return;leave(true);try{await opts.action.run()}catch(e){notice(e.message,true)}};
+    const x=el('button',undefined,'toast-close');x.type='button';x.setAttribute('aria-label','Dismiss notification');x.append(icon('x'));
+    x.onclick=()=>leave(false);
+    t.append(icon('check','toast-ico'),el('span',text,'toast-text'),act,x);
+    t.onmouseenter=()=>clearTimeout(t._timer);t.onmouseleave=arm;
+    t.addEventListener('focusin',()=>clearTimeout(t._timer));t.addEventListener('focusout',arm);
+    t._leave=leave;
+    box.append(t);
+    anim(t,[{opacity:0,transform:'translateY(12px) scale(.96)'},{opacity:1,transform:'none'}],{duration:320,easing:SPRING});
+    arm();
+    const liveNow=box.querySelectorAll('.toast:not(.leaving)');
+    if(liveNow.length>4){const first=[...liveNow].find(n=>!n.classList.contains('has-action'));if(first)dismissToast(first)}
+    return t;
+  }
+  // One slot for informational messages (progress updates replace each other); errors stack and stay, except the same error again
+  // (a button pressed twice, a refresh that keeps failing), which brings the one already shown forward instead of adding another (1.194.1).
+  let t=error?[...box.querySelectorAll('.toast.error')].find(x=>!x.classList.contains('leaving')&&x.querySelector('.toast-text')?.textContent===text)
+    :box.querySelector('.toast:not(.error):not(.leaving):not(.has-action)');
   if(t){
     t.querySelector('.toast-text').textContent=text;
+    if(error)box.append(t);   // the newest stays nearest the corner
     anim(t,[{transform:'scale(1.02)'},{transform:'none'}],{duration:260,easing:SPRING});
   }else{
     t=el('div',undefined,'toast'+(error?' error':''));
@@ -60,10 +116,21 @@ const notice=(text,error=false)=>{
   }
   if(!error)scheduleToast(t);
   const live=box.querySelectorAll('.toast:not(.leaving)');
-  if(live.length>4)dismissToast(live[0]);
+  if(live.length>4){const first=[...live].find(n=>!n.classList.contains('has-action'))||live[0];if(first._leave)first._leave(false);else dismissToast(first)}
+  return t;
 };
 const API_BAD=Symbol('bad-json');
-async function api(op,args={},signal){const r=await fetch('api/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){stepUp('','oauth/portal?next='+stepUpBack());throw Error('Sign in to continue, then retry.')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
+/* A request that never reached the hub (hub 1.210.1): say so in plain words instead of the browser's own "Failed to fetch". It stays a
+   TypeError with the browser's error as its cause, so code that tells a lost answer from a refusal still can; a cancelled or timed-out
+   request is passed on unchanged. Both messages keep the word "connection": projects.js (projectLost) and pending-outcomes.js (poLost) read
+   a lost answer from the message. */
+function apiUnreachable(e){
+  if(!e||e.name==='AbortError'||e.name==='TimeoutError'||!(e instanceof TypeError))return e;
+  const off=typeof navigator!=='undefined'&&navigator.onLine===false;
+  const n=new TypeError(off?'You are offline. Check your connection, then try again.':'Could not reach the hub. Check your connection, then try again.');
+  n.cause=e;n.unreachable=true;return n;
+}
+async function api(op,args={},signal){let r;try{r=await fetch('api/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})})}catch(e){throw apiUnreachable(e)}const data=await r.json().catch(()=>API_BAD);const d=data===API_BAD?{}:(data||{});if(r.status===401&&d.error==='Authentication required'){stepUp('','oauth/portal?next='+stepUpBack());throw Error('Sign in to continue, then retry.')}if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);if(data===API_BAD)throw Error('The hub sent an unreadable response.');if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);return data}
 let portalWhoPromise=null,portalWhoData=null;
 function portalDeadline(){
   if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)return AbortSignal.timeout(15000);
@@ -111,8 +178,10 @@ function shut(d){
 }
 for(const d of document.querySelectorAll('dialog')){
   d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});
+  // 1.210.1: once something was typed in a pop-up, a stray click outside it no longer closes it and throws the text away
+  d.addEventListener('input',()=>{d._typed=true});d.addEventListener('close',()=>{d._typed=false});
   if(d.classList.contains('wide'))d.addEventListener('click',e=>{
-    if(e.target!==d)return;
+    if(e.target!==d||d._typed)return;
     const r=d.getBoundingClientRect();
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shut(d);
   });

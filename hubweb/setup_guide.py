@@ -93,14 +93,14 @@ def _signin_step(mode):
    'Passkeys are the easiest strong sign-in. If you already run a sign-in provider (Keycloak, Authentik, Authelia, Google or Microsoft), '
    'you can link your one account there instead of, or beside, a passkey. Only your account signs in that way; nobody else is let in.',
    now=now,notes=notes,
-   links=[('Sign-in and passkeys','login-setup.html'),('Add a passkey','login-setup.html#passkeys'),('Your own sign-in provider','login-setup.html#sso')])
+   links=[('Sign-in and passkeys',PORTAL+'#settings/account/signin'),('Add a passkey',PORTAL+'#settings/account/signin/passkeys'),('Your own sign-in provider',PORTAL+'#settings/account/signin/sso')])
  sso=store.sso_providers()
  now+=[('Team sign-in providers',str(len([p for p in sso.get('providers',[]) if p.get('enabled',True)]))),('Open invites',str(len(sso.get('invites',[]))))]
  return _step('signin','How you and your team sign in',
   'You keep your own passkey or password. People sign in with your team\'s provider (OIDC, such as Okta, Entra, Google, Keycloak or Authentik) '
   'or with an invite. Team sign-in needs portal sign-in on.',
   now=now,notes=notes,
-  links=[('Your own sign-in','login-setup.html'),('Team sign-in and invites',PORTAL+'#settings/people')])
+  links=[('Your own sign-in',PORTAL+'#settings/account/signin'),('Team sign-in and invites',PORTAL+'#settings/people')])
 
 OPEN=dict(new_keys='full',new_keys_scope='all',connectors='full',connectors_scope='all',connector_sending='allow',skill_publish='anyone',deploys='auto')
 CAREFUL=dict(new_keys='write',new_keys_scope='granted',connectors='write',connectors_scope='granted',connector_sending='block',skill_publish='portal',deploys='approve')

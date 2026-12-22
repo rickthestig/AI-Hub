@@ -9,7 +9,8 @@ const USAGE_COST_SCOPES={hub:'The whole hub',project:'A project',agent:'An agent
 const USAGE_COST_QSCOPES={hub:'The whole hub',project:'A project',projects:'Each project',person:'A person',people:'Each person'};
 const USAGE_COST_LEVELS={warn:['near its limit','warn'],over:['over','danger'],paused:['waits for several people','neutral']};
 let usageCostBusy=false,usageCostLast=null;
-function usageCostMoney(x){return x>0&&x<0.01?'under $0.01':'$'+x.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
+function usageCostPrice(x){return fmtMoney(x,{min:0,max:4,convert:false})}   // a price list entry: US dollars only
+function usageCostMoney(x){return fmtMoney(x,{under:true})}   // hub 1.217.0: static/js/display.js writes US dollars the way the person chose
 function usageCostTokens(n){return n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'K':n.toLocaleString()}
 function usageCostBytes(n){for(const u of ['bytes','KB','MB','GB','TB']){if(n<1000||u==='TB')return u==='bytes'?n+' bytes':n.toFixed(1)+' '+u;n/=1000}}
 function usageCostAmount(b,v){return b.metric==='cost'?usageCostMoney(v):usageCostTokens(v)+' tokens'}
@@ -98,11 +99,13 @@ function usageCostBudgetRow(b){
   }
   const acts=el('div',undefined,'row-actions'),change=el('button','Change','sm'),remove=el('button','Remove','sm');change.type=remove.type='button';
   change.onclick=busyHandler(change,async()=>{
-    const v=prompt(`Monthly ${b.metric==='cost'?'budget in dollars':'budget in tokens'} for ${b.name}:`,String(b.amount));if(v===null)return;
-    const w=prompt('Alert first at this share (1 to 99 %):',String(b.warn_at));if(w===null)return;
-    await api('usage_budget_set',{scope:b.scope,id:b.id,amount:Number(v),metric:b.metric,warn_at:parseInt(w,10)});notice('Budget changed.');await usageCostRefresh();
+    // hub 1.211.0: one pop-up for both figures (static/js/ask.js)
+    const f=await askForm({title:`Change the budget for ${b.name}`,yes:'Change budget',fields:[
+      {name:'amount',label:`Monthly ${b.metric==='cost'?'budget in dollars':'budget in tokens'}`,type:'number',value:String(b.amount),required:true,whole:b.metric==='tokens'},
+      {name:'warn',label:'Alert first at this share (1 to 99 %)',type:'number',value:String(b.warn_at),required:true,min:1,max:99}]});if(f===null)return;
+    await api('usage_budget_set',{scope:b.scope,id:b.id,amount:Number(f.amount),metric:b.metric,warn_at:parseInt(f.warn,10)});notice('Budget changed.');await usageCostRefresh();
   });
-  remove.onclick=busyHandler(remove,async()=>{if(!confirm(`Remove the budget for ${b.name}?`))return;await api('usage_budget_remove',{id:b.id});notice('Budget removed.');await usageCostRefresh()});
+  remove.onclick=busyHandler(remove,async()=>{if(!await askYesNo({title:`Remove the budget for ${b.name}?`,yes:'Remove budget',danger:true}))return;await api('usage_budget_remove',{id:b.id});notice('Budget removed.');await usageCostRefresh()});
   acts.append(change,remove);row.append(icon('alert','row-ico'),info,acts);
   return row;
 }
@@ -117,11 +120,14 @@ function usageCostQuotaRow(q){
   }else info.append(head,el('small',`${usageCostBytes(q.used)} of ${usageCostBytes(q.bytes)} (${q.share}%) · ${mode} · alerts at ${q.warn_at}%`,'muted'));
   const acts=el('div',undefined,'row-actions'),change=el('button','Change','sm'),remove=el('button','Remove','sm');change.type=remove.type='button';
   change.onclick=busyHandler(change,async()=>{
-    const v=prompt(`Storage quota for ${q.name} in MB:`,String(Math.round(q.bytes/1e6)));if(v===null)return;
-    const m=prompt('warn (an alert and a warning on the save) or block (saves that add more past it are refused):',q.mode);if(m===null)return;
-    await api('storage_quota_set',{scope:q.scope,id:q.id,bytes:Math.round(Number(v)*1e6),mode:m.trim(),warn_at:q.warn_at});notice('Quota changed.');await usageCostRefresh();
+    // hub 1.211.0: the size and a choice of warn or block in one pop-up; nothing to type but the number
+    const f=await askForm({title:`Change the storage quota for ${q.name}`,yes:'Change quota',fields:[
+      {name:'mb',label:'Storage quota in MB',type:'number',value:String(Math.round(q.bytes/1e6)),required:true},
+      {name:'mode',label:'When the quota is reached',type:'choice',value:q.mode,required:true,options:[
+        {value:'warn',label:'Warn',hint:'An alert and a warning on the save.'},{value:'block',label:'Block',hint:'Saves that add more past it are refused.'}]}]});if(f===null)return;
+    await api('storage_quota_set',{scope:q.scope,id:q.id,bytes:Math.round(Number(f.mb)*1e6),mode:f.mode,warn_at:q.warn_at});notice('Quota changed.');await usageCostRefresh();
   });
-  remove.onclick=busyHandler(remove,async()=>{if(!confirm(`Remove the storage quota for ${q.name}?`))return;await api('storage_quota_remove',{id:q.id});notice('Quota removed.');await usageCostRefresh()});
+  remove.onclick=busyHandler(remove,async()=>{if(!await askYesNo({title:`Remove the storage quota for ${q.name}?`,yes:'Remove quota',danger:true}))return;await api('storage_quota_remove',{id:q.id});notice('Quota removed.');await usageCostRefresh()});
   acts.append(change,remove);row.append(icon('file','row-ico'),info,acts);
   return row;
 }
@@ -139,7 +145,7 @@ function usageCostBudgetForm(){
   const more=document.createElement('details'),form=document.createElement('form');form.id='usage-cost-budget-form';
   more.append(el('summary','Add a budget'),form);
   const scope=usageCostSelect('usage-budget-scope','For',[]),target=usageCostSelect('usage-budget-target','Which',[]),agent=usageCostInput('usage-budget-agent','text',{maxlength:'200',placeholder:'claude'});
-  const metric=usageCostSelect('usage-budget-metric','Measured in',[['cost','Dollars'],['tokens','Tokens']]);
+  const metric=usageCostSelect('usage-budget-metric','Measured in',[['cost','US dollars'],['tokens','Tokens']]);
   const amount=usageCostInput('usage-budget-amount','number',{min:'0',step:'any',required:''}),warn=usageCostInput('usage-budget-warn','number',{min:'1',max:'99',step:'1',value:'80'});
   const p1=el('div',undefined,'field-pair'),p2=el('div',undefined,'field-pair'),p3=el('div',undefined,'field-pair');
   p1.append(usageCostField('For',scope),usageCostField('Which',target));p1.append(usageCostField('Agent name',agent));
@@ -184,7 +190,7 @@ function usageCostSettingsForm(){
   const model=usageCostInput('usage-price-model','text',{maxlength:'100',required:'',placeholder:'claude-sonnet-4-6'}),inp=usageCostInput('usage-price-input','number',{min:'0',step:'any',required:''}),
     out=usageCostInput('usage-price-output','number',{min:'0',step:'any',required:''});
   const p1=el('div',undefined,'field-pair'),p2=el('div',undefined,'field-pair');
-  p1.append(usageCostField('Model (matches names that start with it)',model));p2.append(usageCostField('Input, $ per million tokens',inp),usageCostField('Output, $ per million tokens',out));
+  p1.append(usageCostField('Model (matches names that start with it)',model));p2.append(usageCostField('Input, in US dollars per million tokens',inp),usageCostField('Output, in US dollars per million tokens',out));
   const a1=el('div',undefined,'actions start'),save=el('button','Save price');save.type='submit';a1.append(save);
   form.append(p1,p2,el('p','Cache reads cost a tenth of the input price and cache writes 1.25 times it, unless the price list says otherwise.','muted small-note'),a1);
   form.onsubmit=busyHandler(save,async()=>{await api('usage_price_set',{model:model.value.trim(),input:Number(inp.value),output:Number(out.value)});notice('Price saved.');model.value='';await usageCostRefresh()});
@@ -208,9 +214,9 @@ function usageCostPrices(list){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
     head.append(el('strong',p.model));if(p.source==='owner')head.append(' ',pill('yours','info'));
     const cr=p.cache_read===null?p.input*0.1:p.cache_read,cw=p.cache_write===null?p.input*1.25:p.cache_write;
-    info.append(head,el('small',`Input $${p.input} · output $${p.output} · cache read $${+cr.toFixed(4)} · cache write $${+cw.toFixed(4)} per million tokens`,'muted'));
+    info.append(head,el('small',`Input ${usageCostPrice(p.input)} · output ${usageCostPrice(p.output)} · cache read ${usageCostPrice(cr)} · cache write ${usageCostPrice(cw)} per million tokens`,'muted'));
     const acts=el('div',undefined,'row-actions'),rm=el('button','Remove','sm');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove the price of ${p.model}? Its tokens then count as unpriced.`))return;await api('usage_price_set',{model:p.model,remove:true});await usageCostRefresh()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove the price of ${p.model}?`,text:'Its tokens then count as unpriced.',yes:'Remove price',danger:true}))return;await api('usage_price_set',{model:p.model,remove:true});await usageCostRefresh()});
     acts.append(rm);row.append(info,acts);box.append(row);
   }
   fold(box,{keep:4,noun:'prices',key:'usage-cost-prices'});

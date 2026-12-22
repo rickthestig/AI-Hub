@@ -86,7 +86,7 @@ function target(t){
     button('Test','ghost',async()=>{const [text,bad]=tested((await api('me_alert_test',{id:t.id})).results);notice(text,bad);await load()}),
     button(t.enabled?'Pause':'Turn on','ghost',async()=>{await api('me_alert_set',{id:t.id,enabled:!t.enabled});notice(t.enabled?t.name+' is paused.':t.name+' gets alerts again.');await load()}),
     button('Remove','danger-ghost',async()=>{
-      if(!confirm('Stop sending your alerts to "'+t.name+'"?'))return;
+      if(!await askYesNo({title:'Stop sending your alerts to "'+t.name+'"?',yes:'Stop alerts',danger:true}))return;
       if(t.kind==='push'&&isHere(t)){const sub=await currentSubscription();if(sub)await sub.unsubscribe()}
       await api('me_alert_remove',{id:t.id});
       if(t.kind==='desktop'&&isHere(t)&&typeof desk.unpair==='function')desk.unpair();notice(t.name+' removed.');await load();

@@ -1,0 +1,36 @@
+# The try-it demo hub (hub 1.125.0, docs/demo-hub.md): sample projects anyone can try, back to its starting state every night.
+# Run from this folder:  sh init.sh  then  docker compose up -d --build
+# It listens only on this machine (127.0.0.1:8791) and joins no proxy network, so nothing can reach it from outside until you choose to.
+name: ai-hub-demo
+services:
+  demo:
+    build: ../..
+    restart: unless-stopped          # the nightly reset stops the hub; this starts it again on a clean folder
+    user: "1000:1000"
+    environment:
+      AI_DEMO: "1"
+      AI_DATA: /data
+      PUBLIC_ORIGIN: http://127.0.0.1:8791   # change to the demo's own public address when it goes public (docs/demo-hub.md)
+      AI_HUB_NAME: AI Hub demo
+      AI_DEMO_RESET_AT: "09:00"      # UTC: 3 AM in Chicago in winter, 4 AM in summer
+      AI_BACKUP_HOURS: "0"           # nothing in the demo is worth a backup
+    volumes:
+      - ./data:/data                 # the demo's own folder: it is wiped every night (the hub refuses a folder that holds a real hub)
+      - ./web-token:/run/secrets/web_token:ro
+    ports:
+      - "127.0.0.1:8791:8790"
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

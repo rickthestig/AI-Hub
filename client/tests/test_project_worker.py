@@ -70,9 +70,22 @@ class ProjectWorkerTests(unittest.TestCase):
         self.assertIn('could not run',result)
         hub.api.assert_called_once()
         self.assertIn('could not run',hub.api.call_args.kwargs['body'])
-        with patch.object(pw,'_run',side_effect=[('done',diff,4),RuntimeError('Project changed before review. Original patch retained.')]):
-            with self.assertRaisesRegex(RuntimeError,'Project changed'):
-                pw.execute(hub,task,None,dict(opencode_review='medium'))
+        # aihub-1.66.1: a review that cannot even start (its checkout failed a snapshot check) stages the finished work too,
+        # rather than failing the whole run so the board sends the task round again (Jobsite, Dec 15)
+        hub.api.reset_mock()
+        stopped=RuntimeError('Project snapshot verification failed: docs/ARCHITECTURE.md (revision 19)')
+        with patch.object(pw,'_run',side_effect=[('done',diff,4),stopped]):
+            result=pw.execute(hub,task,None,dict(opencode_review='medium'))
+        self.assertIn('could not run: Project snapshot verification failed',result)
+        hub.api.assert_called_once()
+        self.assertEqual(hub.api.call_args.args,('propose_change',))
+        # a lost lease or a person taking the task over still stops it: nothing is staged under a lease that is gone
+        for gone in (pw.task_live.TakenOver('taken over'),pw.task_live._LeaseLost('lease expired or revoked')):
+            hub.api.reset_mock()
+            with patch.object(pw,'_run',side_effect=[('done',diff,4),gone]):
+                with self.assertRaises(type(gone)):
+                    pw.execute(hub,task,None,dict(opencode_review='medium'))
+            hub.api.assert_not_called()
 
     def test_a_notes_file_another_task_changed_is_left_out_not_the_whole_run(self):
         # aihub-1.54.4: several OpenCode tasks run at once (hub 1.105.0); two of them wrote the same lines of AI_CONTEXT.md
@@ -164,6 +177,43 @@ class ProjectWorkerTests(unittest.TestCase):
         self.assertLessEqual(tail.count('early line'),30)
         self.assertEqual(pw._error_tail(hub,'  \n','pw'),'')
 
+    def test_the_worker_image_makes_its_start_file_readable(self):
+        # Dec 15: an image built from a folder where start.mjs was 0600 could not start as the computer's user (EACCES)
+        dockerfile=Path(__file__).resolve().parents[2]/'deploy'/'opencode'/'Dockerfile'
+        if not dockerfile.is_file():
+            self.skipTest('no deploy/opencode beside this client')
+        text=dockerfile.read_text(encoding='utf-8')
+        self.assertIn('chmod 0644 /opt/worker/start.mjs',text)
+        self.assertLess(text.index('chmod 0644 /opt/worker/start.mjs'),text.index('USER node'))
+
+    def test_a_stack_that_will_not_start_says_why(self):
+        # aihub-1.55.1: compose's own words, the container states and their last log lines, cleaned, on the board and in failed-run
+        hub=MagicMock(); hub.secrets_in=lambda text: {'key'} if 'sk-live' in text else set()
+        calls=[]
+        def run(args,deadline):
+            calls.append(args)
+            if args[0]=='ps':
+                return 0,'opencode exited Exited (1) 3 seconds ago\ngateway running Up 4 seconds',''
+            if args[0]=='logs':
+                return 0,'opencode-1  | error: cannot open /task/source S3SS\ngateway-1  | key sk-live-9','opencode-1  | Authorization: Bearer x'
+            raise AssertionError(args)
+        with tempfile.TemporaryDirectory() as tmp:
+            detail=pw._startup_failure(hub,run,Path(tmp),'',' Container huboc-opencode-1  Error\ndependency failed to start: container huboc-opencode-1 is unhealthy\n','S3SS')
+            self.assertIn('Compose said:',detail); self.assertIn('is unhealthy',detail)
+            self.assertIn('opencode exited Exited (1)',detail)
+            self.assertIn('cannot open /task/source [session]',detail)
+            self.assertNotIn('S3SS',detail); self.assertNotIn('sk-live',detail); self.assertNotIn('Bearer',detail)
+            self.assertIn('[line withheld]',detail)
+            log=Path(tmp)/'failed-run'/'stack-startup.log'
+            self.assertEqual(log.read_text(encoding='utf-8').strip(),detail.strip())
+            self.assertEqual(oct(log.stat().st_mode & 0o777),'0o600')
+        self.assertEqual([c[0] for c in calls],['ps','logs'])
+        # nothing to say: nothing kept, empty answer
+        quiet=lambda args,deadline:(1,'','')
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(pw._startup_failure(hub,quiet,Path(tmp),'','','s'),'')
+            self.assertFalse((Path(tmp)/'failed-run').exists())
+
     def test_a_run_that_asked_for_a_permission_after_its_patch_keeps_the_patch(self):
         asked='> build\nError: Cancelled a request for input this run cannot answer: Web Search\n'
         with tempfile.TemporaryDirectory() as out:
@@ -225,6 +275,24 @@ class ProjectWorkerTests(unittest.TestCase):
         logs='HUB_GATEWAY accepted\nignored HUB_GATEWAY accepted\nHUB_GATEWAY accepted'
         self.assertEqual(pw._usage(logs,32),2)
         self.assertEqual(pw._usage(logs+'\nHUB_GATEWAY budget',32),32)
+
+    def test_required_review_only_stages_explicit_approval(self):
+        for verdict in ('APPROVE','REQUEST_CHANGES','APPROVE\nbut tests missing','',pw.WorkerExit('unavailable')):
+            with self.subTest(verdict=verdict),tempfile.TemporaryDirectory() as tmp:
+                hub=MagicMock()
+                hub.secrets_in.return_value=set()
+                hub.api.side_effect=[dict(check='digest',proposals=[]),dict(id='change:abc')]
+                task=dict(id='abc123',project='p',environment=dict(profile='python',check_preset='python',review_floor='required'))
+                review=verdict if isinstance(verdict,Exception) else ('OpenCode vibe/glm-5.3 | source revision 4\n'+verdict,'',4)
+                with patch.object(pw,'_run_falling_back',side_effect=[('work','--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+ok\n',4),review]),patch.object(pw,'_integration',return_value=0):
+                    if verdict=='APPROVE':
+                        pw.execute(hub,task,Path(tmp),{})
+                        self.assertEqual(hub.api.call_args.kwargs['reviewed_candidate'],'digest')
+                        self.assertEqual(hub.api.call_args.kwargs['checked_candidate'],'digest')
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'Required review'):
+                            pw.execute(hub,task,Path(tmp),{})
+                        self.assertEqual(hub.api.call_count,1)
 
     def test_project_preset(self):
         hub=MagicMock()
@@ -293,6 +361,9 @@ class ProjectWorkerTests(unittest.TestCase):
                     self.assertEqual(env['SOURCE_MODE'],'rw')
                     self.assertNotIn('VIBE_BASE_URL',env)
                     self.assertEqual(env['GATEWAY_IMAGE'],'python:3.12-slim-bookworm')
+                    self.assertEqual(env['CACHE_MODE'],'rw')   # aihub-1.63.0: a cache folder of its own, next to the task file
+                    self.assertTrue(Path(env['CACHE_DIR']).is_dir())
+                    self.assertEqual(Path(env['CACHE_DIR']).parent,Path(env['TASK_FILE']).parent)
                     self.assertNotIn('synthetic-api-secret',str(args))
                     self.assertNotIn('sensitive task',str(args))
                     if 'exec' in args:
@@ -321,6 +392,28 @@ class ProjectWorkerTests(unittest.TestCase):
                 self.assertIn('down',calls[-1])
                 self.assertEqual(docker.call_args.args[1:3],('network','rm'))
                 self.assertFalse(list(root.rglob('password')))
+
+    def test_readiness_reports_worker_tools(self):
+        # aihub-1.63.0 (hub 1.130.0): the worker image's tools version goes with the readiness report
+        from aihubclient import worker_images
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as st:
+            root=Path(tmp).resolve()
+            for file in ('compose.yaml','gateway.py'):
+                (root/file).write_text('REQUEST_LIMIT')
+            key=root/'key'
+            key.write_text('k')
+            st.enter_context(patch.dict(os.environ,VIBE_KEY_FILE=str(key),DEEPRELAY_KEY_FILE=str(key),VIBE_BASE_URL='https://vibe.example/v1'))
+            st.enter_context(patch.object(pw.dev,'docker_cli',return_value='docker'))
+            st.enter_context(patch.object(pw.dev,'docker',return_value=''))
+            worker_images.forget()
+            (root/'Dockerfile').write_text('LABEL aihub.worker.tools="2"\n')
+            # aihub-1.71.0: the tools version comes from the one cached image read, not a second inspect
+            st.enter_context(patch.object(pw.dev,'inspect_images',return_value=[
+                dict(Id='w',RepoTags=[worker_images.WORKER],Config=dict(Labels=None)),
+                dict(Id='p',RepoTags=['python:3.12-slim-bookworm'],Config={})]))
+            result=pw.readiness(dict(ready=True,profiles=['base']),str(root))
+            self.assertTrue(result['ready'])
+            self.assertEqual(result['worker_image'],dict(tools=1,wanted=2,up_to_date=False))
 
     def test_does_not_silently_run_host_agents(self):
         t=dict(agent='claude',from_device='web',environment={'active':True},project='p')

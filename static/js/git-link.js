@@ -77,7 +77,7 @@ function gitLinked(g,project,edit){
     const pause=el('button',g.state==='paused'?'Resume':'Pause','sm');pause.type='button';pause.id='git-pause';
     pause.onclick=busyHandler(pause,async()=>{await api('git_link_pause',{project_id:project,paused:g.state!=='paused'});await renderGitLink();notice(g.state==='paused'?'Resumed. The hub compares both sides again.':'Paused. Nothing crosses until you resume.')});
     const drop=el('button','Unlink','danger-ghost sm');drop.type='button';drop.id='git-unlink';
-    drop.onclick=busyHandler(drop,async()=>{if(!confirm('Unlink this project from Git? Nothing changes in Git or in the hub\'s files; open pull requests stay open there, and deploys that waited only for checks go now.'))return;await api('git_link_remove',{project_id:project});await renderGitLink();notice('Unlinked.')});
+    drop.onclick=busyHandler(drop,async()=>{if(!await askYesNo({title:'Unlink this project from Git?',text:'Nothing changes in Git or in the hub\'s files; open pull requests stay open there, and deploys that waited only for checks go now.',yes:'Unlink project',danger:true}))return;await api('git_link_remove',{project_id:project});await renderGitLink();notice('Unlinked.')});
     act.append(sync,pause,drop);out.push(act);
   }
   if(g.conflict_files&&g.conflict_files.length){
@@ -87,8 +87,8 @@ function gitLinked(g,project,edit){
       const act=el('div',undefined,'actions start');
       const hub=el('button','Keep the hub\'s','sm');hub.type='button';hub.id='git-keep-hub';
       const git=el('button','Take Git\'s','sm');git.type='button';git.id='git-keep-git';
-      hub.onclick=busyHandler(hub,async()=>{if(!confirm('Send the hub\'s version of these files to Git, replacing what Git has?'))return;await api('git_link_resolve',{project_id:project,keep:'hub'});await renderGitLink();notice('Settled: the hub\'s version goes to Git.')});
-      git.onclick=busyHandler(git,async()=>{if(!confirm('Bring Git\'s version of these files into the hub as a new revision? The hub\'s version stays in its history.'))return;await api('git_link_resolve',{project_id:project,keep:'git'});await renderGitLink();notice('Settled: Git\'s version comes into the hub.')});
+      hub.onclick=busyHandler(hub,async()=>{if(!await askYesNo({title:'Keep the hub\'s version?',text:'Send the hub\'s version of these files to Git, replacing what Git has?',yes:'Keep the hub\'s'}))return;await api('git_link_resolve',{project_id:project,keep:'hub'});await renderGitLink();notice('Settled: the hub\'s version goes to Git.')});
+      git.onclick=busyHandler(git,async()=>{if(!await askYesNo({title:'Take Git\'s version?',text:'Bring Git\'s version of these files into the hub as a new revision? The hub\'s version stays in its history.',yes:'Take Git\'s'}))return;await api('git_link_resolve',{project_id:project,keep:'git'});await renderGitLink();notice('Settled: Git\'s version comes into the hub.')});
       act.append(hub,git);c.append(act);
     }
     out.push(c);
@@ -276,7 +276,7 @@ function gitSign(g,project,edit){
   const act=el('div',undefined,'actions start');act.append(save);
   if(sg.saved_key){
     const drop=el('button','Delete the saved key','danger-ghost sm');drop.type='button';drop.id='git-sign-drop';
-    drop.onclick=busyHandler(drop,async()=>{if(!confirm('Delete the signing key saved on the hub? Signing stops until you add one again.'))return;await api('git_link_set',{project_id:project,settings:{sign:false},signing_key:''});await renderGitLink();notice('Deleted the saved key.')});
+    drop.onclick=busyHandler(drop,async()=>{if(!await askYesNo({title:'Delete the saved signing key?',text:'Delete the signing key saved on the hub? Signing stops until you add one again.',yes:'Delete key',danger:true}))return;await api('git_link_set',{project_id:project,settings:{sign:false},signing_key:''});await renderGitLink();notice('Deleted the saved key.')});
     act.append(drop);
   }
   box.append(act);

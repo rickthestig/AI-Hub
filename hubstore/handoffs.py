@@ -20,6 +20,8 @@ def _handoff(c,r):
  d['reports']=[dict(at=x['at'],device=x['device'],label=_label(c,x['device']),state=x['state'],detail=x['detail'])
   for x in c.execute('SELECT * FROM handoff_reports WHERE handoff=? ORDER BY at',(d['id'],)).fetchall()]
  d['progress']=d['reports'][-1]['state'] if d['reports'] else ''
+ from hubstore.conversation_carry import handoff_conversation_brief
+ d['conversation']=handoff_conversation_brief(c,d['id'])   # what came with it (no content): docs/conversation-carry.md
  name=c.execute('SELECT name FROM projects WHERE id=?',(d['project'],)).fetchone(); d['project_name']=name[0] if name else d['project']
  return d
 def _own_pc(c,device_id):

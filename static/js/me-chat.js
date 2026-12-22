@@ -18,7 +18,7 @@ async function load(){
     const r=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),acts=el('span',undefined,'row-actions');
     info.append(el('strong',(l.chat_name||'(no name)')+' · '+(APPS[l.app]||l.app)),el('small','Linked '+when(l.created)+' · last used '+when(l.last_used),'muted'));
     acts.append(button('Unlink','danger-ghost',async()=>{
-      if(!confirm('Unlink this '+(APPS[l.app]||l.app)+' account? It can do nothing more as you until linked again.'))return;
+      if(!await askYesNo({title:'Unlink this '+(APPS[l.app]||l.app)+' account?',text:'It can do nothing more as you until linked again.',yes:'Unlink account',danger:true}))return;
       await api('me_chat_link_remove',{id:l.id});notice('Unlinked.');await load();
     }));
     r.append(info,acts);return r;

@@ -8,7 +8,7 @@
    settings-page.js calls integrationsBuild and integrationsLoad. Every top-level name here starts with integrations or INTEGRATIONS. */
 const INTEGRATIONS_APPS=[['slack','Slack'],['teams','Teams']];
 let integrationsSeq=0;
-function integrationsWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function integrationsWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 function integrationsField(text,control){const l=el('label',text);l.append(control);return l}
 function integrationsInput(id,type,max){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete='off';i.spellcheck=false;return i}
 function integrationsChecks(id,choices,chosen,disabled){
@@ -74,13 +74,14 @@ function integrationsWebhookRow(h,w,owner,plist){
     for(const hours of w.rotate_hours){const o=el('option',hours?`Old secret signs for ${hours===1?'1 hour':hours<48?hours+' hours':hours/24+' days'}`:'Old secret stops at once');o.value=String(hours);o.selected=hours===24;keep.append(o)}
     const rot=el('button','Rotate secret','sm');rot.type='button';
     rot.onclick=busyHandler(rot,async()=>{
-      if(!confirm(`Make a new signing secret for ${h.name}? Put the new one in the receiver; the old one ${keep.value==='0'?'stops signing at once':'keeps signing too until then'}.`))return;
-      const r=await api('webhook_secret_rotate',{id:h.id,keep_old_hours:Number(keep.value)});
+      const hours=keep.value;   // hub 1.226.0: read before the question, which no longer blocks the page
+      if(!await askYesNo({title:`Make a new signing secret for ${h.name}?`,text:`Put the new one in the receiver; the old one ${hours==='0'?'stops signing at once':'keeps signing too until then'}.`,yes:'Rotate secret'}))return;
+      const r=await api('webhook_secret_rotate',{id:h.id,keep_old_hours:Number(hours)});
       integrationsShowOnce($('integrations-webhook-secret'),'Signing secret',r.secret,`The new signing secret for ${h.name}. It is shown only this once: put it in the receiver now.`,integrationsLoad);
       notice('New secret made. Copy it now.');
     });
     const rm=el('button','Remove','sm danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove the webhook ${h.name}? Nothing more is sent to it.`))return;await api('webhook_remove',{id:h.id});notice('Webhook removed.');await integrationsLoad()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove the webhook ${h.name}?`,text:'Nothing more is sent to it.',yes:'Remove webhook',danger:true}))return;await api('webhook_remove',{id:h.id});notice('Webhook removed.');await integrationsLoad()});
     acts.append(test,pause,edit,keep,rot,rm);
   }
   row.append(icon('handoff','row-ico'),info,acts);
@@ -144,7 +145,7 @@ function integrationsChatApp(app,label,a,owner){
   const acts=el('div',undefined,'actions start');acts.append(save);
   if(a.secret_set){
     const rm=el('button','Remove secret','danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove the ${label} secret? ${label} is turned off and its requests are turned away.`))return;await api('chat_settings_set',{[app+'_secret']:''});notice(label+' turned off.');await integrationsLoad()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove the ${label} secret?`,text:`${label} is turned off and its requests are turned away.`,yes:'Remove secret',danger:true}))return;await api('chat_settings_set',{[app+'_secret']:''});notice(label+' turned off.');await integrationsLoad()});
     acts.append(rm);
   }
   f.append(...fields,on,acts);
@@ -162,7 +163,7 @@ function integrationsChat(c,links,owner){
   if(!c){body.replaceChildren(integrationsMine(true));return}   // a people admin: no settings to read, but their own chat account to link
   const kids=[];
   for(const [app,label] of INTEGRATIONS_APPS)kids.push(integrationsChatApp(app,label,c.apps[app],owner));
-  kids.push(el('p','Behind SWAG or another nginx with a login in front of the portal, the chat address needs its own location block (docs/chat-and-webhooks.md), because Slack and Teams sign their requests instead of signing in.','muted small-note'));
+  kids.push(el('p','Behind a reverse proxy (nginx, Caddy, Traefik or SWAG) with its own login in front of the portal, the chat address needs its own location block (docs/chat-and-webhooks.md), because Slack and Teams sign their requests instead of signing in.','muted small-note'));
   // what chat may do
   const f=el('form');f.style.marginTop='.8em';
   const acts=integrationsChecks('integrations-chat-actions',Object.entries(c.choices.actions),c.actions,!owner);
@@ -212,7 +213,7 @@ function integrationsLinks(links,owner){
     const a=el('span',undefined,'row-actions');
     if(owner){
       const rm=el('button','Unlink','sm danger-ghost');rm.type='button';
-      rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Unlink ${l.chat_name||'this chat account'}? It can do nothing more until linked again.`))return;await api('chat_link_remove',{id:l.id});notice('Unlinked.');await integrationsLoad()});
+      rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Unlink ${l.chat_name||'this chat account'}?`,text:'It can do nothing more until linked again.',yes:'Unlink account',danger:true}))return;await api('chat_link_remove',{id:l.id});notice('Unlinked.');await integrationsLoad()});
       a.append(rm);
     }
     r.append(icon('user','row-ico'),info,a);list.append(r);

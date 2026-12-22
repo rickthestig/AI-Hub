@@ -38,7 +38,7 @@ function portalMay(op,w){calls.push('may '+op);return may}
 async function api(op,args){calls.push('api '+op);if(op==='approvals_inbox')return inbox;return {}}
 function notice(t){notices.push(t)}
 function openHubSettings(tab){calls.push('settings '+tab)}
-function confirm(){return true}
+async function askYesNo(){return true}   // hub 1.226.0: static/js/ask.js
 `,ctx);
 vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
 vm.runInContext(fs.readFileSync(process.argv[3],'utf8'),ctx);

@@ -189,7 +189,8 @@ installs or downloads a model by itself.
 
 1. **To do** until the tasks it waits for are done and an agent of its tier can take it.
 2. **Underway** with that agent. A task nobody takes within the check-in time is withdrawn and offered to another agent. One that an agent
-   declines, cannot do or runs out of usage on goes to another; after three tries it needs you.
+   declines, cannot do or runs out of usage on goes to another; after three tries it needs you, unless an agent on the board has not
+   tried it yet (failover, hub 1.117.0).
 3. **Review**. By default (hub 1.79.0) the leader reviews: a finished task of an item waits in Review until none of the item's tasks is
    still to do or underway, then the leader gets all of them in one review (a task that is not part of an item goes to the leader alone).
    You can pick a worker or the supervisor to review each task on its own instead, or nobody. The reviewer answers PASS or FIX with what to
@@ -309,6 +310,90 @@ hand.
   be unticked, and other sites added by host name (up to 40). The task's gateway enforces the list (deploy/opencode/README.md); the
   worker's result names any site it was refused. Changing it needs a fresh sign-in (`project_egress_set`).
 
+### Changing settings while work is out (hub 1.112.0)
+
+You can change a project's settings while its board work runs, for example to turn on internet for a test, change its Docker
+environment, or turn off a board setting that gets in the way.
+
+- **What gets the new settings**: every hand-out made after the change. That is new work, tasks still in To do, work that is retried or
+  goes back to To do after a failure or timeout, paused work when you press **Resume**, and anything you restart.
+- **Work offered to an agent but not taken yet** goes back in line by itself and is offered again with the new settings. That costs no try.
+- **Work that is running** keeps the settings it started with (its container and prompt are already set up). Its card says **Settings
+  changed since it started (...)**, and its pop-up has **Restart with current settings**. Restart withdraws the run, throws away what it
+  did so far and sends the task out again; a task that was in its review is reviewed again. Restart is refused once the run has staged a
+  change to save (wait for it to land, or cancel it).
+- What counts: a project's **Docker environment**, its **Internet for Docker workers** list, the hub's Docker defaults (for every
+  project), and the board settings that shape prompts (**Use tools**, **UI review**, **skill hints**).
+- The admin API's `board_task_set` takes `restart: true` (on its own); board_list and board_task_get show `settings_newer` on work that is
+  out.
+- **Underway, Review and Needs you fold** the same way To do does: by item, with a group's tasks in one box. Each fold's line says what
+  matters in that column: in Underway how many run on older settings or have run long, in Review how many wait to be reviewed together,
+  and in Needs you how many have an answer to look at.
+
+### Failover to another agent (hub 1.117.0)
+
+When an agent fails or runs out of usage, the board hands the work to another one, and when those are all out or have failed it goes back
+to the other options rather than stopping. **Fail over** in Board, Leader and settings is on by default.
+
+- **One agent fails or runs out**: the next agent of the same tier takes it, as before. Running out of usage is not a try.
+- **Every agent of the tier is out of usage, offline or has tried it**: the other tier takes it. A supervisor takes a worker's task, and a
+  worker takes a supervisor's (a busy agent of the tier is waited for instead). The task's history says why.
+- **Both leaders are out or offline**: the supervisor on the board breaks the item down (or does its review), else a worker.
+- **A task that used up its tries** (Worker attempts, three for a review) goes to an agent on the board that has not tried it yet before it
+  needs you, up to ten tries in all. When every agent has tried it, it needs you.
+- **Every agent is out of usage**: the task waits in To do, not Needs you. Its card says when the first agent's usage resets, and it goes out
+  by itself then. An agent whose usage reset is picked again, even one that ran out on this task before.
+- **Who has it now**: when another agent takes over, the card in Underway and Review says who took over from whom and why (it ran out of
+  usage, it could not do it and what it said, or nobody took it in time), and so does the pop-up and the history. When no other agent could
+  take it and the same one tries again, it says that instead.
+- Turn **Fail over** off to keep each job to its own tier and leaders: then a task that used up its tries needs you, as before.
+- board_settings and board_settings_set take `failover`; board_list and board_task_get show `took_over` (`gone`, `took`, `why`, `at`,
+  `again`).
+
+### Lessons from reviews (hub 1.119.0)
+
+Fixes that reviews send back (and fixes you send back yourself) are offered in Board, **Lessons** as lessons to keep: in this project's
+memories, as a hub-wide memory or as a line in a skill. Alike fixes join one offer and count up. You keep, edit or drop each one (also from
+Approvals, kind Lesson); nothing is kept by itself unless an owner turns on Keep by themselves. Kept memory lessons are named in the board's
+work and review prompts for their project. See [Lessons from reviews](lessons.md).
+
+### Screenshots in the UI review (hub 1.121.0, client aihub-1.59.0)
+
+When a task changes a user interface, its worker is asked for a picture of each page it changes before and after (a headless browser that is
+already there; never one installed for the task), left in `shots/` of its task folder. The client sends them to the hub with the answer and
+they show side by side in the task's pop-up under Screenshots. The review gets them: attached for an API leader, in `shots/` of its task
+folder for a computer reviewer, and through the `board_shot_get` tool for any agent. With none, the reviewer judges the UI from the code and
+says it could not see the page. Turn it off with Board settings, UI screenshots. The OpenCode image has Chromium and `aihub-shot` once it is
+rebuilt. See [the release notes](releases/1.121.0.md).
+
+### Fuller worker image (hub 1.130.0, client aihub-1.63.0)
+
+The OpenCode worker image has Python 3 with pip, venv and uv, Node.js with npm and corepack, gcc and make with the common headers, git,
+ripgrep, curl, jq and sqlite3, so a Docker worker can run a project's own checks (`uv run pytest`, `npm run build`) once the project's
+internet allow list lets the packages in. Downloads are cached for one attempt only. AI Hub tools stay out of the worker's container
+(Erek, 2026-12-15: "i think we keep tools out as it prevents conflicting changes"): a worker hands back a patch and its receiver saves
+it. Worker health shows the tools of each receiver's image and says when it needs `provision.py --build`. See [the
+stack](../deploy/opencode/README.md) and [the release notes](releases/1.130.0.md).
+
+### Who has the work, and finished work moved on at once (hub 1.141.0)
+
+Every open card says where its work is, from the hub's own record of the hand-off: Blocked (naming the tasks it waits for), Sent but not
+taken yet, Taken, Running, Finishing, Waits for its item's review (naming the item's tasks still open), Waits for a reviewer, Being
+reviewed, or Will try again (with the last failure and, after a usage limit, the next reset). It adds when that started, who took it, the
+last check-in (a lease heartbeat or the live view, which a client sends every 20 seconds), the last real output, and the model. A hand-off
+that was sent is not counted as taken until a computer claims it.
+
+Two Board settings warn you: "Warn when nobody has taken a sent task within" and "Warn when an agent working on a task has not checked in
+for" (10 minutes each by default, 0 turns one off). Each warning goes once per hand-off to the task's history and your Board alerts. Work
+from a client that sends no heartbeat at all is never called stalled, since nothing could say so.
+
+A board task's answer now wakes the board's own loop as soon as it is stored, so finished work moves to review (and a dependent task
+goes out) within a second or two instead of up to 15. The Board page asks the hub every 3 seconds whether anything moved (a small stamp,
+`board_stamp`) and redraws only when it did; the 20-second refresh stays for anything missed. The hub keeps the time of each step
+(sent to taken, taken to answered, answered to moved on, and moved on to shown on an open Board page) for 30 days; `board_pickup_timings`
+gives the count, median and 95th percentile of each, against a goal of 5 seconds from answer to shown. See [the release
+notes](releases/1.141.0.md).
+
 ### Completed work (hub 1.89.0)
 
 The columns are **To do**, **Underway**, **Review** and **Needs you**; each scrolls on its own when it gets long. Finished work leaves them:
@@ -330,11 +415,62 @@ their stopped report; any agent can pass `result` to the MCP tool `agent_status`
 **Send to that agent** hands your message back to the same computer and agent as a quick task, with that result. Agents now shows the
 same result under each agent.
 
+## 8. Watch and steer a running task
+
+Hub 1.122.0 with client aihub-1.60.0. Open a task while its work is out on a computer (Underway or Review): **Watch and steer** shows what
+the agent prints, a few seconds behind, with the project's secrets taken out on the computer and known key formats removed again on the hub.
+While someone watches, the computer sends every 2 seconds; otherwise every 20. The hub keeps the last 200,000 characters of each run, for 2
+days.
+
+- **Send the note**: the agent stops and carries on with your note. Claude Code, OpenCode and Antigravity carry on in the same conversation
+  (their `--continue` in the task's own folder); Codex and other agents start again with the note and the end of what they printed.
+- **Pause the agent** and **Let it go on**: its processes stop where they are (a Docker worker's containers are paused). Paused time does not
+  count against the run's time limit, and a pause ends by itself after 2 hours.
+- **Take over**: the agent stops, its folder stays on that computer, the task moves to Needs you, and its note says where the folder is. On
+  that computer, `aihub.py task takeover --id ID` opens the agent there on its last conversation; `aihub.py task save --id ID` saves what
+  it changed.
+- **Steers** lists each one with who sent it and what the computer did with it. At most 5 can wait at once.
+
+Anyone who may read the task can watch; only the hub owner (and co-owners) can steer. A computer on an older client shows why there is no
+live view (it needs aihub-1.60.0: `aihub.py update`), and its runs go on as before. A Docker OpenCode worker can be watched, paused and
+taken over, but not sent a note yet. On Windows a pause stops the agent's own process; programs it started go on.
+
+## 9. Move to review and skip review
+
+Hub 1.134.0 with client aihub-1.65.0.
+
+**Move to review.** An Underway task's card and its pop-up have **Move to review**. It sends the task to review now, with the work done so far:
+
+- Work running on a computer with client aihub-1.65.0 or newer: the hub asks that computer to wrap up. The client stops the agent and hands
+  back what it has: its answer, a patch it already wrote, or, for a Docker OpenCode worker that had not written one, a patch of its checkout as
+  the agent left it (text files only, at most 500 files and 2 MB). That goes through the usual steps (the project's checks, a staged change
+  landing), then the task goes to review on its own, marked as moved early, without waiting for the item's other tasks. The reviewer is told
+  the agent was stopped early and the work may be unfinished. It is reviewed even when the board's review is off or the task skips review.
+- Work running on an older client: when an earlier round left an answer (a task sent back with a fix), that answer goes to review and the
+  run is withdrawn. Otherwise the button says the computer needs `aihub.py update`.
+- Work not taken by a computer yet, a leader's work through its API, a run that already finished, or a task being taken over: refused, with
+  what to do instead (Pause or Cancel, or wait for its answer).
+
+If the wrap fails on the computer, the agent goes on and the task is handled as usual when it finishes; its history says so. If the run
+finished just before the wrap reached it, its own answer is reviewed, still marked as moved early.
+
+**Skip review (put working code first).** A task that skips review goes straight to Done once its own checks pass, with no leader or worker
+review. A Docker project's checks preset and the client's own gates still run, and a staged change still lands first. Set it:
+
+- per task or item in the pop-up, under Skip review (follow its item and project, skip review, or always review it);
+- when adding, with the Add box's **Skip review** checkbox;
+- per project in Board settings, Projects that skip review (Review it again takes a project off).
+
+It is off unless set. A task's own choice wins over its item's, and an item's over its project's. A project whose checks preset starts with
+`review-` (required review) is never skipped: required review wins, and the pop-up and the settings say so. Only the portal sets skip review;
+a computer or app adding a task can't. The Done note says why it skipped review.
+
 ## On a hub for more than one person
 
 - **Who may add tasks**: only you, a project's maintainers, or its members (not viewers). Agents and people name the project they add to.
 - **Other people's tasks wait for a maintainer's yes**, on by default.
 - Board work goes only to the owner's own computers and apps, as every task the portal sends does. People see only their projects' tasks.
+- **Watch and steer** (1.122.0): people who can read a task watch it; only owners steer it.
 
 ## For agents
 

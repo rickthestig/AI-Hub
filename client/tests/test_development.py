@@ -75,6 +75,27 @@ class DevelopmentTests(unittest.TestCase):
                 (folder/'src/a').write_bytes(b'worker edit')
             self.assertEqual(aihub.fetch_file.call_count,3)
 
+    def test_an_older_revision_is_checked_against_its_own_sizes(self):
+        # aihub-1.66.1: get_project's `revision` is the latest; an older one comes back as selected_revision. A review's checkout of the
+        # revision a patch was made on took the latest revision's sizes and failed "Project snapshot verification failed" on every file
+        # another task had changed since (Jobsite, Dec 15).
+        old = hashlib.sha256(b'x').hexdigest()
+        calls = []
+        def api(op, project_id, **kw):
+            calls.append((op, kw))
+            if op == 'get_project':
+                return dict(revision=9, selected_revision=5, manifest={'src/a': old})
+            return dict(sizes={'src/a': 1 if kw.get('revision') == 5 else 7})
+        aihub.api.side_effect = api
+        revision, files = dev.checkout(aihub, 'example', self.root/'review', 1, 5)
+        self.assertEqual((revision, files), (5, {'src/a': old}))
+        self.assertEqual(calls, [('get_project', dict(history=False, revision=5)), ('file_sizes', dict(revision=5))])
+        self.assertEqual(aihub.fetch_file.call_args.args[3], 5)
+        # an older hub that sends no selected_revision still works for the latest revision
+        self.data = dict(revision=7, manifest={'src/a': old})
+        aihub.api.side_effect = lambda op, project_id, **kw: self.data if op == 'get_project' else dict(sizes={'src/a': 1})
+        self.assertEqual(dev.checkout(aihub, 'example', self.root/'latest', 1)[0], 7)
+
     def test_remote_engine_is_rejected_before_contact(self):
         self.mock(dev, 'docker_cli', return_value='docker')
         docker = self.mock(dev, 'docker')

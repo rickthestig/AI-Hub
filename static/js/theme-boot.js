@@ -20,4 +20,5 @@
   const glass=get('aihub-glass');
   root.dataset.glass=['light','medium','strong'].includes(glass)?glass:'off';
   root.dataset.glassBlur=get('aihub-glass-blur')==='off'?'off':'on';
+  if(get('aihub-sidebar')==='full')root.dataset.sidebar='full';   // 1.213.0: the full sidebar kept open at tablet widths (static/js/rail.js)
 })();

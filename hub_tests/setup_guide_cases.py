@@ -66,7 +66,7 @@ class SetupGuideTests(unittest.TestCase):
   self.assertEqual([c['id'] for c in steps['board']['choices'] if c['current']],['background'])
   self.assertEqual([c['id'] for c in steps['updates']['choices'] if c['current']],['ask'])
   self.assertEqual(steps['name']['field']['op'],'hub_identity_set')
-  self.assertIn('login-setup.html#sso',[h for _,h in steps['signin']['links']])   # one person may link their own provider for their one account
+  self.assertIn('../#settings/account/signin/sso',[h for _,h in steps['signin']['links']])   # one person may link their own provider for their one account
   text=json.dumps(d)
   for word in ('php'+'wizard','eg-'+'server','funny'+'pc','crin'+'geus','sch'+'ewl'): self.assertNotIn(word,text.lower())   # spelled in pieces: the release check refuses these words in shipped files
 

@@ -32,6 +32,7 @@ from hubstore.admins import admin_may, _owner_actor
 from hubstore.admins import _role as _wg_admin_role
 from hubstore.sso import _me as _wg_me
 from hubstore.secret_checks import secret_gate, with_secrets
+from hubstore.undo import undo_keep, undo_kind
 
 WG_PAGES=dict(projects='portal',status='portal',me='me')
 WG_PAGE_NAMES=dict(projects='Projects',status='Status',me='Your page')
@@ -426,14 +427,65 @@ def _wg_forget(c,wid):
     lay['order']=[i for i in lay['order'] if i!=wid]; changed=True
     if isinstance(lay.get('size'),dict): lay['size'].pop(wid,None)
  if changed: _wg_settings_save(c,s)
-def _wg_delete(ctx_of,id):
+def _wg_delete(ctx_of,id,undo=False):
+ if not isinstance(undo,bool): raise ValueError('undo must be true or false')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); ctx=ctx_of(c)
   r=c.execute('SELECT owner,spec FROM widget_defs WHERE id=?',(id,)).fetchone() if isinstance(id,str) else None
   if not r: raise ValueError('No such widget')
   if r[0]!=ctx['person']: raise Forbidden('Only the person who made a widget deletes it')
+  token=undo_keep(c,'widget',_wg_title(c,id),_wg_snapshot(c,id),person=ctx['person'],who=ctx['key']) if undo else ''   # 1.214.0: the portal's Undo
   c.execute('DELETE FROM widget_defs WHERE id=?',(id,)); _wg_forget(c,id)
-  return dict(_wg_answer(c,ctx),deleted=True,id=id)
+  return dict(_wg_answer(c,ctx),deleted=True,id=id,**({'undo':token} if token else {}))
+# ---- Undo of a delete (hub 1.214.0, hubstore/undo.py) ----
+def _wg_places(lay,wid):
+ """Where a widget sits in one layout: its place in the order and its size, or None when it is not there."""
+ order=lay.get('order') if isinstance(lay,dict) else None
+ if not isinstance(order,list) or wid not in order: return None
+ size=lay.get('size') if isinstance(lay.get('size'),dict) else {}
+ return dict(at=order.index(wid),size=size.get(wid))
+def _wg_snapshot(c,wid):
+ """What deleting a widget takes away: its row, its lock and place in the hub-wide layouts, and its place on each person's own pages."""
+ s=_wg_settings(c)
+ hub=[dict(group=g,page=p,**pl) for g,lays in [('',s['default_layouts'])]+[(g,v) for g,v in s['group_layouts'].items() if isinstance(v,dict)]
+      for p,lay in lays.items() for pl in [_wg_places(lay,wid)] if pl]
+ own=[]
+ for r in c.execute('SELECT person,page,layout FROM widget_layouts').fetchall():
+  try: lay=json.loads(r['layout'])
+  except (TypeError,ValueError): continue
+  pl=_wg_places(lay,wid)
+  if pl: own.append(dict(person=r['person'],page=r['page'],**pl))
+ return dict(row=dict(c.execute('SELECT * FROM widget_defs WHERE id=?',(wid,)).fetchone()),locked=wid in s['locked'],hub=hub,own=own)
+def _wg_place(lay,wid,pl):
+ """Put a widget back into a layout at the place it had, unless the layout has it. True when the layout changed."""
+ order=lay.get('order')
+ if not isinstance(order,list) or wid in order: return False
+ order.insert(max(0,min(int(pl.get('at') or 0),len(order))),wid)
+ if pl.get('size') in WG_SIZES:
+  if not isinstance(lay.get('size'),dict): lay['size']={}
+  lay['size'][wid]=pl['size']
+ return True
+def _wg_restore(c,p,ctx,row):
+ """The widget as it was: the same id, text, sharing and dates, locked again when it was, and back at its place on every page that still
+ has the layout it was on (a page someone arranged again meanwhile gets it back at the same place in the order)."""
+ r=p['row']; wid=r['id']
+ if c.execute('SELECT 1 FROM widget_defs WHERE id=?',(wid,)).fetchone(): raise ValueError('it is already back')
+ if c.execute('SELECT COUNT(*) FROM widget_defs WHERE owner=?',(r['owner'],)).fetchone()[0]>=WG_PER_PERSON: raise ValueError(f'you keep up to {WG_PER_PERSON} widgets: delete one first')
+ c.execute('INSERT INTO widget_defs(id,owner,spec,shared,created,updated) VALUES(?,?,?,?,?,?)',(wid,r['owner'],r['spec'],r['shared'],r['created'],r['updated']))
+ s=_wg_settings(c); changed=False
+ if p.get('locked') and wid not in s['locked']: s['locked'].append(wid); changed=True
+ for h in p.get('hub') or []:
+  lays=s['default_layouts'] if not h.get('group') else s['group_layouts'].get(h['group'])
+  lay=lays.get(h.get('page')) if isinstance(lays,dict) else None
+  if isinstance(lay,dict) and _wg_place(lay,wid,h): changed=True
+ if changed: _wg_settings_save(c,s)
+ for o in p.get('own') or []:
+  saved=c.execute('SELECT layout,updated FROM widget_layouts WHERE person=? AND page=?',(o.get('person') or '',o.get('page') or '')).fetchone()
+  try: lay=json.loads(saved['layout']) if saved else None
+  except (TypeError,ValueError): lay=None
+  if isinstance(lay,dict) and _wg_place(lay,wid,o):   # the date stays: putting a widget back is not arranging the page
+   c.execute('UPDATE widget_layouts SET layout=? WHERE person=? AND page=?',(json.dumps(lay),o['person'],o['page']))
+undo_kind('widget',_wg_restore,owner=False,noun=('widget','widgets'))
 def _wg_layout_set(ctx_of,page,layout):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); ctx=ctx_of(c); _wg_page(ctx,page); s=_wg_settings(c)
@@ -459,9 +511,10 @@ def widget_save(spec: dict,id: str='',page: str='',_actor=None):
  up to 20 {label, url} with https addresses; for a note its text (the hub's secret checks read it). page (projects or status): put a new widget at the top of that page. You
  build only on what you may read; on a multi-user hub the owners may turn building off for everyone but owners."""
  return _wg_save(lambda c:_wg_portal(c,_actor),spec,id,page)
-def widget_delete(id: str,_actor=None):
- """Admin (portal): delete one of your widgets. It leaves every page it was on, and the hub-wide layouts and locks."""
- return _wg_delete(lambda c:_wg_portal(c,_actor),id)
+def widget_delete(id: str,undo: bool=False,_actor=None):
+ """Admin (portal): delete one of your widgets. It leaves every page it was on, and the hub-wide layouts and locks. undo (hub 1.214.0):
+ keep it for an hour and answer with `undo`, the value undo_restore takes to bring it back where it was."""
+ return _wg_delete(lambda c:_wg_portal(c,_actor),id,undo)
 def widget_layout_set(page: str,layout: dict,_actor=None):
  """Admin (portal): arrange your own page (projects or status): layout {order: the widgets shown, top first; size: {id: small or wide};
  removed: the built-in widgets you took off; hidden (1.97.0): {panel: [parts]}, the tiles of Right now you took off, one at least kept}. A
@@ -535,8 +588,8 @@ def me_widgets_get_of(device_id):
  return _wg_get(lambda c:_wg_person(c,device_id))
 def me_widget_save_of(device_id,spec,id='',page=''):
  return _wg_save(lambda c:_wg_person(c,device_id),spec,id,page)
-def me_widget_delete_of(device_id,id):
- return _wg_delete(lambda c:_wg_person(c,device_id),id)
+def me_widget_delete_of(device_id,id,undo=False):
+ return _wg_delete(lambda c:_wg_person(c,device_id),id,undo)
 def me_widget_layout_set_of(device_id,page,layout):
  return _wg_layout_set(lambda c:_wg_person(c,device_id),page,layout)
 def me_widget_layout_reset_of(device_id,page):

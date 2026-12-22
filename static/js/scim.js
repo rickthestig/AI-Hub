@@ -10,7 +10,7 @@ function scimSelect(opts,value,label){
   for(const [val,text] of opts){const o=el('option',text);o.value=val;s.append(o)}
   if(value!==undefined)s.value=value;return s;
 }
-function scimWhen(t){return t?new Date(t*1000).toLocaleString():'never'}
+function scimWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 async function scimRender(pane){
   pane=pane||$('settings-pane-people');if(!pane)return;
   const seq=++scimSeq;
@@ -41,7 +41,7 @@ async function scimRender(pane){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
     head.append(el('strong',t.label));info.append(head,el('small',`Made ${scimWhen(t.created)} by ${t.created_by||'an owner'} · last used ${scimWhen(t.last_used)}`,'muted'));
     const rm=el('button','Revoke','sm danger-ghost');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Revoke the provisioning token ${t.label}? The provider using it is turned away at once; the people and groups it made stay.`))return;await api('scim_token_revoke',{id:t.id});notice('Token revoked.');await scimRender(pane)});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Revoke the provisioning token ${t.label}?`,text:'The provider using it is turned away at once; the people and groups it made stay.',yes:'Revoke token',danger:true}))return;await api('scim_token_revoke',{id:t.id});notice('Token revoked.');await scimRender(pane)});
     const acts=el('span',undefined,'row-actions');acts.append(rm);row.append(icon('device','row-ico'),info,acts);list.append(row);
   }
   if(!s.tokens.length)list.append(el('p','No provisioning token yet.','muted small-note'));

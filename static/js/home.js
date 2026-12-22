@@ -1,10 +1,10 @@
 /* Home reads the same permission-scoped data as Board, Projects and Approvals. */
-let homeBusy=false;
+let homeBusy=false,homeGeneration=0,homeFocusListener;
 function groupHome(board){
   const rows=[...Object.values(board.columns).flat(),...(board.repeating?.open||[]),...(board.items||[]).filter(t=>t.status==='needs_you')];
   const group=states=>{
-    const filtered=rows.filter(t=>states.includes(t.status));
-    return {total:filtered.length,items:filtered.slice(0,5)};
+    const filtered=rows.filter(t=>states.includes(t.status)).sort((a,b)=>Number(!!b.pickup?.alert)-Number(!!a.pickup?.alert));
+    return {total:filtered.length,items:filtered.filter((t,i)=>i<5||t.status==='needs_you'||t.pickup?.alert)};
   };
   return {attention:group(['needs_you']),active:group(['underway','review']),queued:group(['todo'])};
 }
@@ -26,113 +26,248 @@ function homeRow(title,detail,badge,action){
   row.append(copy,badge);
   return row;
 }
+async function homeContinueProject(project=''){
+  const who=await portalWho();
+  if(!who||!portalMay('board_task_add',who))throw Error('Task creation is unavailable.');
+  const signal=portalDeadline();
+  const [choices,queue,settings]=await Promise.all([api('list_projects',{},signal),api('board_list',{done:0},signal),portalMay('board_settings',who)?api('board_settings',{},signal):null]);
+  const available=choices.filter(p=>!p.archived).map(p=>[p.id,p.name]);
+  if(!available.length)throw Error('Create a project first.');
+  if(project&&!available.some(([id])=>id===project))throw Error('Project unavailable. Refresh Home.');
+  boardAdd({available,queue,settings,project});
+}
 async function homeRefresh(){
+  if(typeof hcMode==='function'&&hcMode()==='simple')return hcRefresh();   // 1.196.0: Simpler Home (static/js/home-calm.js)
   if(homeBusy||currentView!=='home'||document.hidden)return;
   const box=$('home-overview'),state=$('home-state'),reload=$('home-refresh');
   if(!box)return;
+  const generation=++homeGeneration;
   homeBusy=reload.disabled=true;
   try{
     const who=await portalWho();
     if(!who){if($('home-task'))$('home-task').hidden=true;box.replaceChildren();state.textContent='Could not verify your session. Refresh to reconnect.';return}
     const add=$('home-task');
+    const canAdd=portalMay('board_task_add',who);
     if(add&&currentView==='home'){
-      add.hidden=!portalMay('board_task_add',who);
-      add.onclick=busyHandler(add,async()=>{
-        const signal=portalDeadline();
-        const [choices,queue,settings]=await Promise.all([api('list_projects',{},signal),api('board_list',{done:0},signal),portalMay('board_settings',who)?api('board_settings',{},signal):null]);
-        const available=choices.filter(p=>!p.archived).map(p=>[p.id,p.name]);
-        if(!available.length)throw Error('Create a project first.');
-        boardAdd({available,queue,settings});
-      });
+      add.hidden=!canAdd;
+      add.onclick=busyHandler(add,()=>homeContinueProject());
     }
-    const missing=[];
-    const read=(op,args={})=>portalMay(op,who)?api(op,args,portalDeadline()).catch(()=>{missing.push(op);return null}):null;
-    const [board,inbox,insights,list]=await Promise.all([read('board_list',{done:0}),read('approvals_inbox'),read('board_insights'),read('list_projects')]);
-    if(currentView!=='home')return;
-    const content=document.createDocumentFragment(),grid=el('div',undefined,'home-grid');
-    const openBoard=()=>view('board'),openProjects=()=>$('projects-tab').click();
-    if(board){
-      const groups=groupHome(board),strip=el('div',undefined,'home-totals');
-      for(const [label,n,kind,action] of [
-        ['Needs you',groups.attention.total,'warn',openBoard],
-        ['In progress',groups.active.total,'info',openBoard],
-        ['Queued',groups.queued.total,'neutral',openBoard],
-        ...(inbox?[['Approvals',inbox.waiting.length,'success',approvalsOpen]]:[])
-      ]){
-        const b=homeButton('',action,'home-total ghost');
-        b.append(el('span',label),el('strong',String(n),n?'home-'+kind:''));
-        strip.append(b);
-      }
-      content.append(strip);
-      const panel=homePanel('Work queue',openBoard,'Open board');
-      const rows=Object.values(groups).flatMap(g=>g.items).slice(0,7);
-      for(const task of rows){
-        const status=BOARD_COLS.find(([k])=>k===task.status)?.[1]||task.status;
-        panel.append(homeRow(task.title,task.note||task.assignee_label||task.project||'Unassigned',
-          pill(status,BOARD_PILL[task.status]),async()=>{openBoard();await boardOpen(task.id)}));
-      }
-      if(!rows.length)panel.append(el('p','No open tasks. Add one on the board to get started.','muted'));
+    const data={},failed=new Set();
+    const sources=[
+      ['board','board_list','Tasks',{done:0}],['inbox','approvals_inbox','Approvals'],['incidents','decision_inbox','Decisions'],
+      ['insights','board_insights','Workers and runs'],['list','list_projects','Projects'],
+      ['deploys','deploy_pipelines','Deployments']
+    ].filter(([,op])=>portalMay(op,who));
+    let pending=sources.length;
+    state.textContent='Updating Home...';
+    const first=!box.childElementCount;
+    const refresh=async source=>{
+      const [key,op,,args={}]=source;
+      try{data[key]=await api(op,args,portalDeadline());failed.delete(key)}
+      catch{failed.add(key)}
+      pending--;
+      if(currentView!=='home'||document.hidden)return;
+      if(first||!pending)paint();
+    };
+    function paint(){
+      if(generation!==homeGeneration||currentView!=='home'||document.hidden)return;
+      const {board,inbox,insights,list,deploys,incidents}=data;
+      const content=document.createDocumentFragment(),grid=el('div',undefined,'home-grid');
+      const openBoard=()=>view('board'),openProjects=()=>$('projects-tab').click();
       const main=el('div',undefined,'home-stack');
-      if(insights?.runs?.length){
-        const live=homePanel('Running now',openBoard,'All tasks');
-        for(const r of insights.runs){
-          const bits=[r.phase,r.model,r.limit&&r.used+'/'+r.limit+' requests',r.retries&&r.retries+' retries',r.fixes&&r.fixes+' fixes',r.checkpoint_at&&'Draft saved '+ago(r.checkpoint_at)];
-          const timer=pill('',r.limit&&r.used>=r.limit?'warn':'info');
-          timer.dataset.started=String(Date.now()-1000*r.elapsed);
-          live.append(homeRow(r.title,bits.filter(Boolean).join(' · '),timer,async()=>{openBoard();await boardOpen(r.id)}));
+      const sections=new Map();
+      function decision(group,row){
+        if(!sections.has(group))sections.set(group,[]);
+        sections.get(group).push(row);
+      }
+      // 1.174.0: one entry per incident (hubstore/decision_inbox.py), opening its review page; the plain list when it cannot be read
+      if(incidents&&typeof approvalsDecisionOpen==='function'){
+        for(const e of incidents.incidents){
+          const detail=[e.project_name!==e.what&&e.project_name,e.asked_by,e.repeats?`came ${e.repeats+1} times`:'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' / ');
+          decision('Approvals',homeRow(e.what||'Approval requested',detail,pill(e.kind,e.invalidated?'danger':'warn'),()=>approvalsDecisionOpen(e.key)));
         }
-        main.append(live);
+        for(const e of incidents.deferred)
+          decision('Deferred',homeRow(e.what||'Deferred decision',`until ${new Date(e.deferred_until*1000).toLocaleString()}`,pill(e.kind),()=>approvalsDecisionOpen(e.key)));
       }
-      main.append(panel);
-      grid.append(main);
-    }
-    const side=el('div',undefined,'home-stack');
-    if(inbox?.waiting.length&&!window.AIHubWidgets){
-      const panel=homePanel('Decisions',approvalsOpen,'Review');
-      for(const item of inbox.waiting.slice(0,3))panel.append(homeRow(item.what||item.title||'Approval requested',item.asked_by||'',pill(item.kind,'warn'),approvalsOpen));
-      side.append(panel);
-    }
-    if(insights?.checks?.length&&inbox){
-      const panel=homePanel('Integration checks',approvalsOpen,'Approvals');
-      for(const check of insights.checks)panel.append(homeRow(check.project,
-        'Revision '+check.revision+' · '+check.count+' staged · '+ago(check.checked),
-        pill(check.stale?'Retest':'Worker passed',check.stale?'warn':'success'),approvalsOpen));
-      side.append(panel);
-    }
-    if(insights?.control){
-      const c=insights.control,configure=()=>openHubSettings('tasks','board-settings');
-      const controller=homePanel('Orchestration',configure,'Configure');
-      const describe=entry=>entry.backend==='none'?'Unconfigured':entry.backend+' · '+(entry.model||'Default model');
-      controller.append(homeRow('Board',c.parallel+' slots · '+c.review+' review · '+c.max_fixes+' fix rounds',
-        pill(c.running?'Enabled':'Paused',c.running?'success':'warn'),configure));
-      controller.append(homeRow('Controller',describe(c.controller),pill(c.controller.backend==='none'?'Set up':'Configured','info'),configure));
-      controller.append(el('p','Fallback · '+describe(c.fallback)+' · '+(c.lease_minutes?c.lease_minutes+' min lease':'Lease recovery off'),'muted small-note'));
-      side.append(controller);
-    }
-    if(insights){
-      const panel=homePanel('Workers',()=>openHubSettings('infrastructure'),'Infrastructure');
-      for(const w of insights.workers.slice(0,4))panel.append(boardWorkerRow(w));
-      if(!insights.workers.length)panel.append(el('p','No worker reports yet.','muted'));
-      side.append(panel);
-    }
-    if(list){
-      const panel=homePanel('Recent projects',openProjects,'All projects');
-      for(const p of [...list].sort((a,b)=>b.updated-a.updated).slice(0,4)){
-        panel.append(homeRow(p.name,'Revision '+p.revision,timeEl(p.updated),()=>openProject(p.id)));
+      else for(const item of inbox?.waiting||[]){
+        const title=item.what||item.title||item.project_name||'Approval requested';
+        const detail=[item.project_name!==title&&item.project_name,item.asked_by].filter(Boolean).join(' / ');
+        decision('Approvals',homeRow(title,detail,pill(item.kind,'warn'),()=>{
+          if(item.id&&typeof approvalsFocusOn==='function')approvalsFocusOn(item.id);
+          approvalsOpen();
+        }));
       }
-      if(!list.length)panel.append(el('p','Create a project to start sharing work.','muted'));
-      side.append(panel);
+      if(board){
+        const groups=groupHome(board),strip=el('div',undefined,'home-totals');
+        for(const [label,n,kind,action] of [
+          ['Needs you',groups.attention.total,'warn',openBoard],
+          ['In progress',groups.active.total,'info',openBoard],
+          ['Queued',groups.queued.total,'neutral',openBoard],
+          ...(inbox?[['Approvals',inbox.waiting.length,'success',approvalsOpen]]:[])
+        ]){
+          const b=homeButton('',action,'home-total ghost');
+          b.append(el('span',label),el('strong',String(n),n?'home-'+kind:''));
+          strip.append(b);
+        }
+        content.append(strip);
+        const panel=homePanel('Work queue',openBoard,'Open board');
+
+        const running=new Set((insights?.runs||[]).map(r=>r.id));
+        const rows=Object.values(groups).flatMap(g=>g.items)
+          .filter(t=>t.status==='needs_you'||t.pickup?.alert||!running.has(t.id));
+        let shown=0;
+  
+        for(const task of rows){
+          const status=BOARD_COLS.find(([k])=>k===task.status)?.[1]||task.status;
+          const alert=task.pickup?.alert;
+          const urgent=alert||task.status==='needs_you';
+          if(!urgent&&shown++>=7)continue;
+          const reason=alert==='unclaimed'?'Waiting for pickup':alert==='stalled'?'Worker check-in overdue':'';
+          const row=homeRow(task.title,reason||task.note||task.assignee_label||task.project||'Unassigned',
+            pill(status,alert?'warn':BOARD_PILL[task.status]),async()=>{openBoard();await boardOpen(task.id)});
+          if(urgent)decision('Tasks',row);else panel.append(row);
+        }
+        if(!rows.length&&!running.size)panel.append(el('p','No open tasks. Continue a project to get started.','muted'));
+        if(insights?.runs?.length){
+          const live=homePanel('Running now',openBoard,'All tasks');
+          for(const r of insights.runs){
+            const bits=[r.phase,r.model,r.limit&&r.used+'/'+r.limit+' requests',r.retries&&r.retries+' retries',r.fixes&&r.fixes+' fixes',r.checkpoint_at&&'Draft saved '+ago(r.checkpoint_at)];
+            const timer=pill('',r.limit&&r.used>=r.limit?'warn':'info');
+            timer.dataset.started=String(Date.now()-1000*r.elapsed);
+            live.append(homeRow(r.title,bits.filter(Boolean).join(' · '),timer,async()=>{openBoard();await boardOpen(r.id)}));
+          }
+          main.append(live);
+        }
+        if(panel.childElementCount>1)main.append(panel);
+
+      }
+      const side=el('div',undefined,'home-stack');
+      if(insights?.checks?.length&&inbox){
+        const panel=homePanel('Integration checks',approvalsOpen,'Approvals');
+        for(const check of insights.checks){
+          const row=homeRow(check.project,'Revision '+check.revision+' / '+check.count+' staged / '+ago(check.checked),
+            pill(check.stale?'Retest':'Worker passed',check.stale?'warn':'success'),approvalsOpen);
+          if(check.stale)decision('Checks to rerun',row);else panel.append(row);
+        }
+        if(panel.childElementCount>1)side.append(panel);
+      }
+      const systems=el('details',undefined,'home-systems');
+      const previous=box.querySelector('.home-systems');
+      systems.open=previous?previous.open:insights?.control?.running===false;
+      systems.append(el('summary','Workers and orchestration'+(insights?.workers?' ('+insights.workers.length+')':'')));
+      if(insights?.control){
+        const c=insights.control,configure=()=>openHubSettings('tasks','board-settings');
+        const controller=homePanel('Orchestration',configure,'Configure');
+        const describe=entry=>entry.backend==='none'?'Unconfigured':entry.backend+' · '+(entry.model||'Default model');
+        controller.append(homeRow('Board',c.parallel+' slots · '+c.review+' review · '+c.max_fixes+' fix rounds',
+          pill(c.running?'Enabled':'Paused',c.running?'success':'warn'),configure));
+        controller.append(homeRow('Controller',describe(c.controller),pill(c.controller.backend==='none'?'Set up':'Configured','info'),configure));
+        controller.append(el('p','Fallback · '+describe(c.fallback)+' · '+(c.lease_minutes?c.lease_minutes+' min lease':'Lease recovery off'),'muted small-note'));
+        systems.append(controller);
+      }
+      if(insights){
+        const panel=homePanel('Workers',()=>openHubSettings('infrastructure'),'Infrastructure');
+        for(const w of insights.workers.slice(0,4))panel.append(boardWorkerRow(w));
+        if(!insights.workers.length)panel.append(el('p','No worker reports yet.','muted'));
+        systems.append(panel);
+      }
+      if(deploys?.projects?.length){   // 1.159.0: saved, pulled, tested and live, and the step that failed (hubstore/deploy_steps.py)
+        const panel=homePanel('Deploys',openProjects,'All projects');
+        const word={done:'done',passed:'passed',skipped:'skipped',failed:'failed',running:'running',waiting:'waiting'};
+        for(const p of deploys.projects){
+          for(const h of p.homes){
+            const steps=(h.steps||[]).map(x=>x.step+' '+(word[x.state]||x.state)).join(' · ');
+            const detail=(h.failed_step?'Failed at '+h.failed_step+' · ':'')+'Revision '+p.revision+(p.homes.length>1?' on '+h.label:'')+(steps?' · '+steps:'');
+            const kind=h.state==='live'?'success':h.state==='failed'?'warn':'info';
+            const row=homeRow(p.name,detail,pill(h.state,kind),()=>openProject(p.project));
+            if(h.state==='failed')decision('Failed deployments',row);
+            else if(panel.childElementCount<=5)panel.append(row);
+          }
+        }
+        if(panel.childElementCount>1)side.append(panel);
+      }
+      let attention=null;
+      if(sections.size){
+        const decisions=homePanel('Needs your attention');
+        decisions.classList.add('home-attention');
+        for(const [group,rows] of sections){
+          const part=el('details',undefined,'home-decisions');
+          const key=group.split(' ')[0];
+          part.dataset.group=key;
+          const previous=box.querySelector('.home-decisions[data-group="'+key+'"]');
+          part.open=previous?previous.open:true;
+          part.append(el('summary',group+' ('+rows.length+')'),...rows.slice(0,4));
+          if(rows.length>4){
+            const more=el('details',undefined,'home-more');
+            more.open=!!previous?.querySelector('.home-more[open]');
+            more.append(el('summary','Another '+(rows.length-4)),...rows.slice(4));
+            part.append(more);
+          }
+          decisions.append(part);
+        }
+        attention=decisions;
+      }
+      // 1.194.1: Needs your attention runs across the whole of Home; the other panels sit in two columns only when Home is wide enough
+      // (style.css, Home), and with nothing for the left column the right one's panels share the width.
+      if(attention){attention.classList.add('home-wide');grid.append(attention)}
+      if(main.childElementCount)grid.append(main);
+      if(list){
+        const panel=homePanel('Recent projects',openProjects,'All projects');
+        for(const p of [...list].sort((a,b)=>b.updated-a.updated).slice(0,4)){
+          const entry=el('div',undefined,'home-project');
+          entry.append(homeRow(p.name,'Revision '+p.revision,timeEl(p.updated),()=>openProject(p.id)));
+          if(canAdd&&!p.archived){
+            const start=el('button','New task','ghost sm');
+            start.type='button';
+            start.setAttribute('aria-label','New task for '+p.name);
+            start.onclick=busyHandler(start,()=>homeContinueProject(p.id));
+            entry.append(start);
+          }
+          panel.append(entry);
+        }
+        if(!list.length)panel.append(el('p','Create a project to start sharing work.','muted'));
+        side.append(panel);
+      }
+      if(systems.childElementCount>1)side.append(systems);
+      if(side.childElementCount){
+        if(!main.childElementCount)side.classList.add('home-wide','home-flow');
+        grid.append(side);
+      }
+      for(const source of sources){
+        const [key,,name]=source;
+        if(!failed.has(key))continue;
+        const notice=el('div',undefined,'home-retry');
+        const retry=homeButton('Retry',async()=>{
+          if(homeBusy)return;
+          if(generation!==homeGeneration)return homeRefresh();
+          homeBusy=reload.disabled=retry.disabled=true;
+          retry.blur();
+          pending++;
+          try{await refresh(source)}finally{homeBusy=reload.disabled=retry.disabled=false}
+        });
+        retry.disabled=pending>0;
+        notice.append(el('span',name+' unavailable'),retry);
+        content.append(notice);
+      }
+      content.append(grid);
+      homeFocusListener?.abort();
+      if(box.contains(document.activeElement)){
+        homeFocusListener=new AbortController();
+        const active=document.activeElement;
+        state.textContent='Updates paused while using Home controls.';
+        active.addEventListener('blur',()=>queueMicrotask(()=>{
+          if(box.contains(active)&&currentView==='home')paint();
+        }),{once:true,signal:homeFocusListener.signal});
+        return;
+      }
+      box.replaceChildren(content);
+      homeClock();
+      state.textContent=pending?'Updating Home...':failed.size?'Some sections could not load.':grid.childElementCount?'Updated '+(typeof fmtTime==='function'?fmtTime(new Date()):new Date().toLocaleTimeString()):'No workspace data available for this account.';
     }
-    if(side.childElementCount)grid.append(side);
-    content.append(grid);
-    if(missing.length&&box.childElementCount){
-      state.textContent='Connection interrupted. Showing the previous snapshot. Refresh to retry.';
-      return;
-    }
-    if(box.contains(document.activeElement))return;
-    box.replaceChildren(content);
-    homeClock();
-    state.textContent=missing.length?'Some sections could not load. Refresh to retry.':grid.childElementCount?'Updated '+new Date().toLocaleTimeString():'No workspace data available for this account.';
+    if(!pending)paint();
+    // Avoid moving existing rows on each response. Surface partial results on a slow refresh.
+    const slow=first?null:setTimeout(()=>{if(pending)paint()},1500);
+    try{await Promise.all(sources.map(refresh))}finally{clearTimeout(slow)}
   }catch(e){state.textContent='Home could not load. Refresh to retry.'}
   finally{homeBusy=reload.disabled=false}
 }

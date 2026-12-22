@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "activity-collector",
+  "name": "Activity collector",
+  "version": "1.0.0",
+  "description": "Collects what agents do on the hub: who is working, board tasks at each stage with the agents' and reviewers' answers, what waits on you, and hand-offs.",
+  "author": "AI Hub",
+  "hub": ">=1.113.0",
+  "collect": {
+    "reads": ["agents", "board", "responses", "needs_you", "handoffs"],
+    "why": "collect.py, which comes with this plugin, reads these with the plugin's read key and appends them to JSON Lines files on the computer you run it on, for your own reports and dashboards. It sends them nowhere else."
+  }
+}

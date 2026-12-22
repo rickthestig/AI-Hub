@@ -10,7 +10,7 @@ from hubstore.tasks import _queue
 # The signature is the fingerprint a client presents (a hash of the operating system's machine id), so every client on one computer presents
 # the same one. Keys that share it are that computer's clients. Only the first 12 hex digits ever leave the hub, as the computer id "pc-…".
 ENROLL_NOTICE=('This AI Hub client is not enrolled, so the hub cannot tell which computer it runs on or which agents are there. '
- 'Update aihub.py and modelswitch.py from the hub (a new device ZIP, or the client/ folder of the AI Workspace Hub project), then run: python aihub.py enroll')
+ 'Update aihub.py and modelswitch.py from the hub (a new device ZIP from Connect devices in the portal), then run: python aihub.py enroll')
 def _info_ok(info):
  if not isinstance(info,dict) or len(info)>20 or any(not isinstance(k,str) or not isinstance(v,str) or len(k)>40 or len(v)>200 for k,v in info.items()): raise ValueError('Invalid device info')
 def device_register(device_id,info):

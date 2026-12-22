@@ -214,14 +214,14 @@ class AllowLinkPageTests(unittest.TestCase):
   html=(ROOT/'static/index.html').read_text()
   self.assertLess(html.index('static/js/settings-page.js'),html.index('static/js/allow-link.js')); self.assertLess(html.index('static/js/allow-link.js'),html.index('static/js/route.js'))
   js=(ROOT/'static/js/allow-link.js').read_text()
-  for call in ("api('approval_link'","api('approval_link_allow'","api('approval_link_dismiss'","confirm("): self.assertIn(call,js)
+  for call in ("api('approval_link'","api('approval_link_allow'","api('approval_link_dismiss'","await askYesNo("): self.assertIn(call,js)   # hub 1.226.0: the portal's own question (static/js/ask.js)
   names=set(re.findall(r'^(?:function|const|let|var)\s+([A-Za-z_$][\w$]*)',js,re.M))
   self.assertTrue(names); self.assertEqual({n for n in names if not n.lower().startswith(('allowlink','allow_link'))},set())   # one prefix: the portal's scripts share one namespace
   route=(ROOT/'static/js/route.js').read_text(); self.assertIn("kind==='allow'",route); self.assertIn('allowLinkHash()',route)
  def test_a_persons_page_and_the_push_button(self):
   me=(ROOT/'static/me.html').read_text()
   self.assertIn('id="me-allow-panel"',me); self.assertLess(me.index('static/js/me.js'),me.index('static/js/me-allow.js'))
-  js=(ROOT/'static/js/me-allow.js').read_text(); self.assertIn("api('me_approval_link'",js); self.assertIn("api('me_approval_link_decide'",js); self.assertIn('confirm(',js)
+  js=(ROOT/'static/js/me-allow.js').read_text(); self.assertIn("api('me_approval_link'",js); self.assertIn("api('me_approval_link_decide'",js); self.assertIn('await askYesNo(',js)   # hub 1.226.0: the page's own question
   self.assertIn("'oauth/portal?next='+encodeURIComponent(location.pathname+location.hash)",(ROOT/'static/js/me.js').read_text())
   self.assertIn('js/me-allow.js',self.server._EXTRA_HASH_FILES)
   sw=(ROOT/'static/sw.js').read_text(); self.assertIn("action:'allow'",sw); self.assertIn('ALLOW_RE',sw); self.assertIn("'approvals'",sw)

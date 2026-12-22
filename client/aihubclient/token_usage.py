@@ -26,6 +26,8 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
+from .token_backfill import backfill_tokens  # noqa: F401  (moved to token_backfill.py in client aihub-1.57.0; still found here)
+from .transcript_reading import claude_transcript, with_subagents, usage_messages  # client aihub-1.57.0: the steps of claude_tokens
 
 
 def report_tokens(hub,root,client,payload,session):
@@ -160,30 +162,9 @@ def claude_tokens(hub,transcript,session,seen,max_age_days=39,keep_days=60,full_
  (<transcript name>/subagents/*.jsonl); counts each assistant message once (a message written in several lines by its last line, and a message
  another transcript counted first not at all); and sends the running total of each model and day it touched. marks: {'files': {path:
  {'offset', 'totals', 'tail'}}, 'messages': {message: file}} to remember once the entries have arrived."""
- main=None
- if transcript:
-  cand=Path(transcript)
-  with contextlib.suppress(OSError):
-   if cand.suffix=='.jsonl' and not cand.is_symlink() and cand.is_file(): main=cand
- elif re.fullmatch(r'[\w.-]{8,128}',session or ''):
-  base=Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()/'.claude')/'projects'
-  best=None
-  with contextlib.suppress(OSError):
-   for cand in base.glob(f'*/{session}.jsonl'):
-    try:
-     if cand.is_symlink() or not cand.is_file(): continue
-     mtime=cand.stat().st_mtime
-    except OSError: continue
-    if best is None or (mtime,str(cand))>best[0]: best=((mtime,str(cand)),cand)
-  if best: main=best[1]
+ main=claude_transcript(transcript,session)
  if not main: return [],{}
- files=[main]
- if include_subagents:
-  sub=main.with_suffix('')/'subagents'
-  with contextlib.suppress(OSError):
-   if not sub.is_symlink() and sub.is_dir():
-    subs=sorted((p for p in sub.glob('*.jsonl') if not p.is_symlink() and p.is_file()),key=lambda p:p.stat().st_mtime)
-    files+=subs if subagent_limit is None else subs[-subagent_limit:]
+ files=with_subagents(main,include_subagents,subagent_limit)
  known=seen.get('files') if isinstance(seen.get('files'),dict) else {}
  owners=seen.get('messages') if isinstance(seen.get('messages'),dict) else {}
  entries=[]; marks={}; owned={}
@@ -207,20 +188,7 @@ def claude_tokens(hub,transcript,session,seen,max_age_days=39,keep_days=60,full_
     totals={}; tail=None; touched.clear()
    read_any=True; pos=end
    if data:
-    messages={}; last=''
-    for raw in data.split(b'\n'):
-     if b'"usage"' not in raw: continue
-     try: line=json.loads(raw)
-     except ValueError: continue
-     message=line.get('message') if isinstance(line,dict) and line.get('type')=='assistant' else None
-     usage=message.get('usage') if isinstance(message,dict) else None
-     if not isinstance(usage,dict): continue
-     number=lambda k:usage.get(k) if isinstance(usage.get(k),int) and not isinstance(usage.get(k),bool) and usage.get(k)>0 else 0
-     ident=str(message.get('id') or '')+':'+str(line.get('requestId') or '')
-     name=hashlib.sha256((ident if ident!=':' else raw.decode('utf-8','replace')).encode()).hexdigest()[:12]
-     messages[name]=(str(message.get('model') or ''),hub.iso_time(line.get('timestamp')),
-      [number('input_tokens'),number('output_tokens'),number('cache_read_input_tokens'),number('cache_creation_input_tokens')])
-     last=name
+    messages,last=usage_messages(hub,data)
     if tail and tail[0] in messages and isinstance(totals.get(tail[1]),list):   # the last message of the read before went on in these lines
      t=totals[tail[1]]
      totals[tail[1]]=[max(0,t[j]-int(tail[2][j])) for j in range(4)]+[t[4]]; touched.add(tail[1])
@@ -326,238 +294,6 @@ def codex_tokens(hub,thread,seen,transcript='',max_age_days=39,keep_days=60,full
    stats['skipped_old']=stats.get('skipped_old',0)+1
  keep_order=order if keep_days is None else order[-keep_days:]
  return entries,{'codex':{tid:{'offset':pos,'model':model,'days':{d:days[d] for d in keep_order}}}}
-
-
-def backfill_tokens(hub,days=400,dry_run=False,enrolled_only=False):
- """Scan local Claude Code and Codex transcripts up to `days` back and report past token usage to the hub using the exact same deterministic
- event IDs as live hooks (100% idempotent). Returns {files_scanned, entries_found, entries_sent, projects_matched, skipped_old, errors}."""
- days=max(1,min(3650,int(days)))
- errors=[]
- stats={'skipped_old':0,'entries_sent':0}
-
- # 1. Fetch allowed projects once at start to validate resolved project_ids before batching.
- allowed=None
- try:
-  listed=hub.api('list_projects',_retries=True,_timeout=30)
-  if isinstance(listed,list):
-   allowed={p['id'] for p in listed if isinstance(p,dict) and isinstance(p.get('id'),str) and p['id']}
- except (RuntimeError,OSError) as e:
-  if not dry_run: errors.append('list_projects: '+str(e))
-
- # 2. Build reverse map of known project folders (projects.json + agent.json) and track folders to seed usage-offsets.json.
- prefix_map=[]   # list of (Path.parts tuple, project_id)
- seen_prefixes={}
- seed_roots=set()
- def add_folder(folder,pid):
-  if not isinstance(folder,str) or not folder.strip() or not isinstance(pid,str) or not pid.strip(): return
-  p=Path(folder).expanduser()
-  seed_roots.add(p)
-  cands=[Path(os.path.normpath(str(p)))]
-  with contextlib.suppress(OSError):
-   r=p.resolve()
-   if r!=cands[0]: cands.append(r)
-  for c in cands:
-   parts=c.parts
-   if parts and parts not in seen_prefixes:
-    seen_prefixes[parts]=pid
-    prefix_map.append((parts,pid))
-
- with contextlib.suppress(Exception):
-  known_file=hub.CONFIG.with_name('projects.json')
-  if known_file.exists():
-   known=hub.load(known_file)
-   if isinstance(known,dict):
-    for pid,folder in known.items(): add_folder(folder,pid)
- with contextlib.suppress(Exception):
-  conf=hub.agent_config()
-  for pid,entry in (conf.get('projects') or {}).items():
-   if isinstance(entry,dict): add_folder(entry.get('dir',''),pid)
- prefix_map.sort(key=lambda item:len(item[0]),reverse=True)
-
- # Helper: load usage-offsets.json message owners from an enrolled folder without mutating it.
- owners={}
- seeded_dirs=set()
- def seed_owners_from(folder):
-  try: key=str(Path(folder).expanduser().resolve())
-  except OSError: key=str(folder)
-  if key in seeded_dirs: return
-  seeded_dirs.add(key)
-  path=Path(folder).expanduser()/'.aihub'/'usage-offsets.json'
-  with contextlib.suppress(OSError,ValueError):
-   if path.is_symlink() or not path.is_file(): return
-   data=hub.load(path)
-   msgs=data.get('messages') if isinstance(data,dict) else None
-   if isinstance(msgs,dict):
-    for mid,fid in msgs.items():
-     if isinstance(mid,str) and isinstance(fid,str) and mid not in owners: owners[mid]=fid
-
- for root in list(seed_roots): seed_owners_from(root)
-
- # Helper: extract first cwd recorded in a transcript JSONL.
- def extract_cwd(file,kind):
-  with contextlib.suppress(OSError):
-   with open(file,'rb') as f:
-    for raw in f:
-     if b'"cwd"' not in raw: continue
-     try: line=json.loads(raw)
-     except ValueError: continue
-     if not isinstance(line,dict): continue
-     if kind=='claude':
-      cwd=line.get('cwd')
-      if isinstance(cwd,str) and cwd.strip(): return cwd.strip()
-     else:
-      payload=line.get('payload')
-      if line.get('type') in ('session_meta','turn_context') and isinstance(payload,dict):
-       cwd=payload.get('cwd')
-       if isinstance(cwd,str) and cwd.strip(): return cwd.strip()
-      cwd=line.get('cwd')
-      if isinstance(cwd,str) and cwd.strip(): return cwd.strip()
-  return ''
-
- # Helper: resolve cwd -> (validated project_id, enrolled_root_or_None).
- cwd_cache={}
- def resolve_project(cwd):
-  if not cwd: return '',None
-  if cwd in cwd_cache: return cwd_cache[cwd]
-  pid=''; found_root=None
-  p=Path(cwd).expanduser()
-  is_dir=False
-  with contextlib.suppress(OSError): is_dir=p.is_dir()
-  if is_dir:
-   with contextlib.suppress(OSError):
-    rp=p.resolve()
-    for d in (rp,*rp.parents):
-     state=d/'.aihub'/'state.json'
-     try:
-      if state.is_symlink() or not state.is_file(): continue
-      got=hub.load(state)
-      if isinstance(got,dict) and isinstance(got.get('project'),str) and got['project']:
-       pid=got['project']; found_root=d; break
-     except (OSError,ValueError): continue
-  if not pid and prefix_map:
-   cand_parts=[Path(os.path.normpath(str(p))).parts]
-   with contextlib.suppress(OSError):
-    rp=p.resolve()
-    if rp.parts!=cand_parts[0]: cand_parts.append(rp.parts)
-   best_len=0
-   for parts in cand_parts:
-    for pref,mapped_pid in prefix_map:
-     n=len(pref)
-     if n>best_len and len(parts)>=n and parts[:n]==pref:
-      pid=mapped_pid; best_len=n
-      break
-  if pid and allowed is not None and pid not in allowed: pid=''
-  cwd_cache[cwd]=(pid,found_root)
-  return pid,found_root
-
- # 3. Discover ALL Claude transcripts + subagents (skipping symlinks), oldest-first.
- claude_files=[]   # list of (mtime, str(path), Path, session_id, parent_path_or_None)
- claude_base=Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()/'.claude')/'projects'
- with contextlib.suppress(OSError):
-  if not claude_base.is_symlink() and claude_base.is_dir():
-   for proj_dir in claude_base.iterdir():
-    try:
-     if proj_dir.is_symlink() or not proj_dir.is_dir(): continue
-    except OSError: continue
-    with contextlib.suppress(OSError):
-     for item in proj_dir.iterdir():
-      try:
-       if item.is_symlink(): continue
-       if item.is_file() and item.suffix=='.jsonl':
-        claude_files.append((item.stat().st_mtime,str(item),item,item.stem,None))
-       elif item.is_dir():
-        sub=item/'subagents'
-        if sub.is_symlink() or not sub.is_dir(): continue
-        parent_file=proj_dir/(item.name+'.jsonl')
-        for sf in sub.glob('*.jsonl'):
-         try:
-          if sf.is_symlink() or not sf.is_file(): continue
-          claude_files.append((sf.stat().st_mtime,str(sf),sf,item.name,parent_file))
-         except OSError: continue
-      except OSError: continue
- claude_files.sort(key=lambda t:(t[0],t[1]))
-
- # Pre-resolve cwds for Claude transcripts and seed usage-offsets.json from any discovered enrolled roots before scanning.
- claude_resolved=[]
- parent_cwd_cache={}
- for _mtime,_s,file,sess,parent_file in claude_files:
-  cwd=extract_cwd(file,'claude')
-  if not cwd and parent_file is not None:
-   pkey=str(parent_file)
-   if pkey not in parent_cwd_cache:
-    with contextlib.suppress(OSError):
-     parent_cwd_cache[pkey]=extract_cwd(parent_file,'claude') if (not parent_file.is_symlink() and parent_file.is_file()) else ''
-   cwd=parent_cwd_cache.get(pkey,'')
-  pid,found_root=resolve_project(cwd)
-  if found_root is not None: seed_owners_from(found_root)
-  claude_resolved.append((file,sess,pid))
-
- # 4. Scan Claude transcripts oldest-first using pre-seeded owners.
- all_entries=[]; files_scanned=0
- claude_seen={'messages':owners}
- for file,sess,pid in claude_resolved:
-  files_scanned+=1
-  if enrolled_only and not pid: continue
-  entries,marks=hub.claude_tokens(str(file),sess,claude_seen,max_age_days=days,keep_days=None,full_read=True,include_subagents=False,stats=stats)
-  if isinstance(marks,dict) and isinstance(marks.get('messages'),dict): owners.update(marks['messages'])
-  safe_sess=sess if re.fullmatch(r'[\w.:-]{1,128}',sess or '') else ''
-  for e in entries:
-   e.update(project_id=pid,agent='claude',session=safe_sess)
-   all_entries.append(e)
-
- # 5. Discover ALL Codex rollouts within days (back=-1..days, skipping symlinks), oldest-first.
- codex_files=[]
- seen_codex=set()
- codex_base=Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')/'sessions'
- with contextlib.suppress(OSError):
-  if not codex_base.is_symlink() and codex_base.is_dir():
-   now=time.time()
-   for back in range(-1,days+1):
-    day=time.localtime(now-back*86400)
-    y_dir=codex_base/time.strftime('%Y',day)
-    m_dir=y_dir/time.strftime('%m',day)
-    d_dir=m_dir/time.strftime('%d',day)
-    try:
-     if y_dir.is_symlink() or m_dir.is_symlink() or d_dir.is_symlink() or not d_dir.is_dir(): continue
-    except OSError: continue
-    with contextlib.suppress(OSError):
-     for cand in d_dir.glob('rollout-*.jsonl'):
-      key=str(cand)
-      if key in seen_codex: continue
-      try:
-       if cand.is_symlink() or not cand.is_file(): continue
-       seen_codex.add(key)
-       codex_files.append((cand.stat().st_mtime,key,cand))
-      except OSError: continue
- codex_files.sort(key=lambda t:(t[0],t[1]))
-
- for _mtime,_s,file in codex_files:
-  files_scanned+=1
-  cwd=extract_cwd(file,'codex')
-  pid,_root=resolve_project(cwd)
-  if enrolled_only and not pid: continue
-  entries,marks=hub.codex_tokens('',{},transcript=str(file),max_age_days=days,keep_days=None,full_read=True,stats=stats)
-  tid=next(iter(marks.get('codex') or {}), '') if isinstance(marks,dict) else ''
-  safe_sess=tid if re.fullmatch(r'[\w.:-]{1,128}',tid or '') else ''
-  for e in entries:
-   e.update(project_id=pid,agent='codex',session=safe_sess)
-   all_entries.append(e)
-
- entries_found=len(all_entries)
- projects_matched=len({e['project_id'] for e in all_entries if e.get('project_id')})
-
- if all_entries and not dry_run:
-  problem=hub.send_tokens(all_entries,backfill=True,stats=stats)
-  if problem: errors.append(problem)
-
- return {
-  'files_scanned':files_scanned,
-  'entries_found':entries_found,
-  'entries_sent':0 if dry_run else stats['entries_sent'],
-  'projects_matched':projects_matched,
-  'skipped_old':stats['skipped_old'],
-  'errors':errors,
- }
 
 
 def main(hub,argv):

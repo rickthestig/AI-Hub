@@ -7,7 +7,7 @@ const DEPS_SEVERITY_KIND={critical:'danger',high:'danger',moderate:'warn',low:'n
 const DEPS_SOURCE_WORDS={hand:'typed in',file:'from a file',agent:'found by an agent'};
 const DEPS_FIND_WORDS={on_board:'A scan is on the agent board',done:'The last scan',failed:'The last scan did not finish',cancelled:'The last scan was cancelled'};
 let depsPolling=null;
-function depsTime(t){return t?new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):''}
+function depsTime(t){return t?fmtDateTime(t):''}   // hub 1.217.0: static/js/display.js
 async function renderDeps(){
   const box=$('deps'),panel=$('deps-panel');
   if(!box||!current)return;
@@ -113,7 +113,7 @@ function depsRow(e,project,edit){
     const change=el('button','Edit','sm');change.type='button';
     change.onclick=()=>{const f=depsAddFormFill(e);if(f)f.scrollIntoView({block:'nearest'})};
     const rm=el('button','Remove','sm');rm.type='button';
-    rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Take ${e.name} off the list?`+(e.source==='file'?' It comes back at the next check while its file still lists it.':'')))return;await api('deps_entry_remove',{project_id:project,entry_id:e.id});await renderDeps()});
+    rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Take ${e.name} off the list?`,text:e.source==='file'?'It comes back at the next check while its file still lists it.':'',yes:'Take it off',danger:true}))return;await api('deps_entry_remove',{project_id:project,entry_id:e.id});await renderDeps()});
     act.append(change,rm);row.append(act);
   }
   return row;

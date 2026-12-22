@@ -35,6 +35,7 @@ their settings are kept for switching back.
   passkey or password) and keeps it for switching back. New tables only."""
 import hashlib, json, re, secrets, time
 from hubstore.db import connect
+from hubstore import hosted_limits
 from hubstore.teamwork import hub_mode
 from hubstore.guardrails import key_turned_away as _guardrail_away
 from hubstore.policy import Forbidden
@@ -316,6 +317,7 @@ def sso_resolve(provider_id,claims):
    if not cfg['create_people']: raise SSORefused('You have not been invited to this hub. Ask its owner.','not invited (people are not created on sign-in)')
    if not wanted: raise SSORefused('Your account is not in a group this hub lets in. Ask its owner.','no matching group and no default role')
    if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=500: raise SSORefused('This hub has no room for more people.','hub full')
+   if hosted_limits.refusal(c,'people'): raise SSORefused('This hub has no room for more people.',hosted_limits.refusal(c,'people'))   # hub 1.135.0
    user='u_'+secrets.token_hex(6); name=_new_name(c,claims)
    c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(user,name,wanted,now,f"Signed up through {cfg['name']}"[:300]))
    created=True; changes.append(f'created as {wanted}'); _audit(c,'sso_person_created',f'{name} ({wanted})',who)

@@ -109,6 +109,7 @@ function revealIn(node){
   }
   const sp=node.closest('#settings-view .pane');
   if(sp&&settingsTabs&&sp.hidden)settingsTabs.select(sp.id.replace('settings-pane-',''));
+  if(sp&&typeof settingsSubReveal==='function')settingsSubReveal(node);   // 1.115.0: and the part of the tab that holds it
   const dp=node.closest('#detail-view .pane');
   if(dp&&dp.hidden&&typeof showPane==='function')showPane(dp.id.replace('pane-',''));
 }
@@ -123,8 +124,8 @@ viewTabs('connections','Connect devices sections',[['computers','Computers'],['a
 });
 /* ---- The agent board (static/js/board.js; its own view since hub 1.62.0): Tasks, Agents, Agent results. Its leader and settings are on
    Settings, Tasks and board since 1.74.0. ---- */
-viewTabs('board','Board sections',[['tasks','Tasks'],['completed','Completed'],['agents','Sub agents'],['results','Agent results']],
-  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents','board-done-page':'completed'})[n.id]||'tasks');   // 1.89.0: Completed
+viewTabs('board','Board sections',[['tasks','Tasks'],['completed','Completed'],['lessons','Lessons'],['agents','Sub agents'],['results','Agent results']],
+  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents','board-done-page':'completed','board-lessons':'lessons'})[n.id]||'tasks');   // 1.89.0: Completed; 1.119.0: Lessons (static/js/lessons.js)
 /* ---- Skills: Library, Add skills. Who gets which is on Settings, Skills and memories since 1.74.0 ---- */
 viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']],n=>{
   if(n.id==='skill-subs-moved'||n.parentNode&&n.parentNode.classList.contains('columns'))return 'add';
@@ -142,7 +143,7 @@ viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']]
 }
 
 /* ---- The hub's Settings page ---- */
-const SETTINGS_TABS=[['general','General'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['infrastructure','Infrastructure'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0); Plugins: static/js/plugins.js (1.100.0)
+const SETTINGS_TABS=[['general','General'],['account','Your account'],['updates','Updates'],['data','Data'],['security','Security'],['approvals','Approvals'],['people','People'],['projects','Projects'],['infrastructure','Infrastructure'],['teamwork','Teamwork'],['tasks','Tasks and board'],['skills','Skills and memories'],['usage','Usage and alerts'],['integrations','Integrations'],['plugins','Plugins']];   // Approvals: static/js/approvals.js (1.43.0); People: multi-user hubs only; Data: static/js/data-rules.js (1.55.0); Integrations: static/js/integrations.js (1.59.0); Updates: static/js/updates.js (1.48.0); Tasks and board, Skills and memories, Usage and alerts: settings that moved off the pages (1.74.0); Plugins: static/js/plugins.js (1.100.0); Your account: static/js/account.js and the Sign-in and passkeys page (1.115.0)
 // 1.74.0: on a wide window the tabs are a side menu in four groups (the hub, access, work, usage); a gap opens above each group's first tab.
 const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
@@ -150,6 +151,83 @@ const SETTINGS_GROUPS=['security','projects','usage'];
 const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
   ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js
 function settingsSlot(id){return $('settings-slot-'+id)}
+// 1.115.0: a long Settings tab opens a submenu beside the tab list (a row above its panels on a narrower window), and only the chosen part's
+// panels show. Each part names the panels, slots and places it holds; anything else on the tab goes to its first part. The tab's intro shows
+// on every part. A part with nothing to show is hidden. The chosen part is kept per tab (hub.settings.sub.<tab>, synced like the tab).
+const SETTINGS_SUBS={
+  account:[['you','Your account'],['signin','Sign-in and passkeys']],
+  security:[['main','Agent stop and encryption'],['access','Access and API'],['agents','Agent security'],['detect','Detections'],['flight','Flight recorder'],['provenance','Signed provenance'],['policy','Policy as code'],['comply','Compliance evidence']],
+  people:[['people','People'],['signin','Team sign-in and groups'],['admins','Hub admins']],
+  data:[['keep','Keeping data'],['export','Export and restore'],['storage','Copies and clean up']],
+  teamwork:[['mode','Hub mode and saves'],['locks','Locks, scratchpad and clashes']],
+  integrations:[['chat','Chat, webhooks and digest'],['trackers','Issue trackers']]};
+const SETTINGS_SUB_OF={
+  'settings-account':'you','settings-signin':'signin',
+  'settings-agents-stop':'main','settings-encryption':'main','settings-audit':'main',
+  'security-access':'access','settings-key-hygiene':'access','settings-admin-api':'access','settings-slot-hub-secrets-panel':'access','settings-share-links':'access',
+  'settings-guardrails':'agents','settings-secrets':'agents','settings-agent-keys':'agents','settings-compliance':'comply','settings-detections':'detect','settings-flight':'flight','settings-provenance':'provenance','settings-policy-code':'policy',
+  'settings-people':'people','project-members-panel':'people','groups-panel':'signin','scim-panel':'signin','settings-sso':'signin','admins-panel':'admins','admins-glass':'admins',
+  'settings-data-retention':'keep','settings-data-holds':'keep','settings-data-export':'export','settings-data-restore':'export','settings-slot-offsite':'storage','settings-slot-gc-panel':'storage',
+  'settings-teamwork-hubmode':'mode','settings-teamwork-saves':'mode','settings-teamwork-multi':'mode','settings-teamwork-locks':'locks','settings-teamwork-scratch':'locks','settings-teamwork-clashes':'locks',
+  'integrations-chat':'chat','integrations-webhooks':'chat','integrations-digest':'chat','settings-trackers':'trackers'};
+const settingsSubBars={};
+const settingsSubWide=matchMedia('(min-width:1440px)');
+function settingsSubOf(n,subs){
+  if(n.classList.contains('settings-intro'))return '*';
+  return SETTINGS_SUB_OF[n.id]||subs[0][0];
+}
+function settingsSubs(tab){
+  const subs=SETTINGS_SUBS[tab],pane=$('settings-pane-'+tab);
+  if(!subs||!pane||settingsSubBars[tab])return settingsSubBars[tab]||null;
+  let queued=false;
+  const kids=()=>[...pane.children].filter(n=>n!==t.wrap);
+  const shows=n=>!n.hidden&&!n.classList.contains('hv-off')&&!(n.classList.contains('settings-slot')&&!n.childElementCount);   // hv-off: folded on a one-person hub (static/js/hub-views.js, hub 1.212.0)
+  const sort=()=>{
+    queued=false;
+    const count={};
+    for(const n of kids()){
+      const sub=n.dataset.settingsSub=settingsSubOf(n,subs);
+      n.classList.toggle('settings-sub-off',sub!=='*'&&sub!==t.current);
+      if(sub!=='*'&&shows(n))count[sub]=(count[sub]||0)+1;
+    }
+    for(const [k] of subs)t.show(k,!!count[k]||k===subs[0][0]||k===t.current);   // the open part stays while its panels are still coming
+    let first=true;
+    for(const n of kids()){n.classList.remove('settings-sub-first');if(first&&shows(n)&&!n.classList.contains('settings-sub-off')&&n.dataset.settingsSub!=='*'){n.classList.add('settings-sub-first');first=false}}
+  };
+  const later=()=>{if(!queued){queued=true;requestAnimationFrame(sort)}};
+  const t=tabBar('settings-sub-'+tab,(SETTINGS_TABS.find(x=>x[0]===tab)||[,tab])[1]+' parts',subs,(key,changed)=>{
+    sort();
+    try{localStorage.setItem('hub.settings.sub.'+tab,key)}catch{}
+    if(changed)for(const n of kids())if(!n.classList.contains('settings-sub-off')&&!n.hidden&&n.dataset.settingsSub!=='*')anim(n,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:220});
+  });
+  t.wrap.classList.add('settings-subnav');t.bar.classList.add('settings-sub-bar');t.sort=sort;   // hub 1.212.0: hub-views.js asks for a fresh look after folding
+  for(const b of t.buttons)b.setAttribute('aria-controls',pane.id);
+  pane.classList.add('has-subs');pane.prepend(t.wrap);
+  const turn=()=>{t.bar.setAttribute('aria-orientation',settingsSubWide.matches?'vertical':'horizontal');t.move()};
+  turn();settingsSubWide.addEventListener('change',turn);
+  // Panels arrive and show themselves later (scripts that load after this one, the hub's answer): place them when they do.
+  // A script that rebuilds the whole tab (Settings, People: static/js/people.js) takes the submenu out with the rest: put it back first.
+  new MutationObserver(records=>{
+    if(t.wrap.parentNode!==pane){pane.prepend(t.wrap);requestAnimationFrame(t.move)}
+    for(const r of records){const n=r.target;if(n===pane||n.parentNode===pane){later();return}}
+  }).observe(pane,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+  let last='';try{last=localStorage.getItem('hub.settings.sub.'+tab)||''}catch{}
+  t.current=null;t.select(subs.some(x=>x[0]===last)?last:subs[0][0]);
+  return settingsSubBars[tab]=t;
+}
+// The part of a tab that holds node (revealIn and the search open it), or a part by name (an address #settings/<tab>/<part>).
+function settingsSubShow(tab,sub){
+  const t=settingsSubBars[tab];if(!t||!sub)return;
+  if(t.buttons.some(b=>b.dataset.tab===sub)&&t.current!==sub)t.select(sub);
+}
+function settingsSubReveal(node){
+  const pane=node.closest&&node.closest('#settings-view .pane');if(!pane)return;
+  const tab=pane.id.replace('settings-pane-',''),t=settingsSubBars[tab];if(!t)return;
+  let n=node;while(n&&n.parentNode!==pane)n=n.parentNode;
+  if(!n||n===t.wrap)return;
+  const sub=settingsSubOf(n,SETTINGS_SUBS[tab]);
+  if(sub!=='*'&&sub!==t.current){const b=t.buttons.find(x=>x.dataset.tab===sub);if(b)b.hidden=false;t.select(sub)}
+}
 const settingsWide=matchMedia('(min-width:1180px)');
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
 const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes through and says whose lock it touched'],['enforce','Enforce: the save is refused']];
@@ -206,12 +284,117 @@ function buildEnvironmentSettings(){
        option('network','Container network access',yesNo));
   pair(number('cpus','CPU limit',1,16),number('memory_mb','Memory (MiB)',128,16384));
   pair(number('minutes','Task time limit (minutes)',1,240),number('source_mb','Project copy limit (MiB)',1,1024));
-  form.append(el('h4','OpenCode workers'),el('p','Small tasks use DeepSeek Flash. Explicit models take priority. Updated gateways count provider errors toward the limit.','muted small-note'));
-  pair(option('medium','Medium model',[['receiver','Receiver default'],['vibe/mistral-large-4','Mistral Large 4'],['vibe/glm-5.3','GLM 5.3']]),
+  // hub 1.216.0: the models come from the hub's provider list (static/js/worker-providers.js), not from a fixed set
+  const providerNote=el('p','','small-note');providerNote.id='env-provider-note';providerNote.hidden=true;
+  form.append(el('h4','OpenCode workers'),providerNote,el('p','Small tasks run on the small model, bigger tasks and reviews on the medium model. A model named on a task or a board worker takes priority. Updated gateways count provider errors toward the limit.','muted small-note'),
+    el('p','Codex and Claude Code run in the same worker container, signed in with your own plan: add the key file CODEX_AUTH_JSON (the auth.json from codex login) or CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) under OpenCode for board workers, Key files. Workers need Hub client 1.67+ and the rebuilt worker image.','muted small-note'));
+  // hub 1.137.0: Codex and Claude Code in the same worker container, on the account's own ChatGPT or Claude plan (docs/plan-signins.md)
+  pair(option('medium','Medium model',[['receiver','Receiver default']]),   // filled from the provider list when the settings arrive (workerEnvChoices)
        option('escalate','Use medium model on retries and fixes',yesNo));
+  form.append(option('low','Small model',[['','Receiver default']]));
   pair(option('review_floor','Minimum OpenCode review (Hub client 1.50+)',[['receiver','Receiver policy'],['proposal','Require approval'],['medium','Medium review and approval']]),
        option('allow_repair','Allow one repair when enabled on the receiver',yesNo));
   form.append(number('request_limit','Provider requests per attempt',1,500));
+  // hub 1.120.0, one chain by provider since 1.139.0: what a worker tries next when its model's provider fails (out of credits, a limit,
+  // an outage). Step 1 is tried when the selected model fails, step 2 when step 1 fails; the last step may list several models.
+  form.append(el('h4','Fallback when a provider fails'),el('p','When the provider of the model a task runs on refuses the work (out of credits, no access, a limit, an outage), the same attempt goes down this chain. Each step picks a provider and its model, each provider once. The models of one provider fail together, so when one fails the others are skipped, and a step whose provider already failed is skipped too. Receivers need Hub client 1.68+ for Codex, Claude Code and the last step\'s extra models, and 1.89+ for a provider you added to the list; older ones use the models they know.','muted small-note'));
+  const stepsInput=el('textarea');   // the chain as JSON: what refreshDraftForm keeps as an unsaved edit
+  stepsInput.id='env-fallback_steps';
+  stepsInput.hidden=true;
+  const chainBox=el('div',undefined,'fallback-chain');
+  chainBox.id='env-fallback-chain';
+  form.append(stepsInput,chainBox);
+  let fallbackCatalog=[];
+  function providerOf(id){
+    for(const p of fallbackCatalog)for(const m of p.models)if(m.id===id)return p.id;
+    return '';
+  }
+  function cleanChain(steps){
+    const out=[],used=new Set(),seen=new Set();
+    const list=Array.isArray(steps)?steps:[];
+    list.forEach((step,i)=>{
+      if(out.length<i)return;   // a step after an empty one is dropped
+      let ids=(Array.isArray(step)?step:[step]).filter(id=>typeof id==='string');
+      if(i<list.length-1)ids=ids.slice(0,1);
+      const kept=[],here=new Set();
+      for(const id of ids){
+        const p=providerOf(id);
+        if(!p||seen.has(id)||used.has(p))continue;
+        kept.push(id);seen.add(id);here.add(p);
+      }
+      if(!kept.length)return;
+      out.push(kept);
+      here.forEach(p=>used.add(p));
+    });
+    return out;
+  }
+  function readChain(){
+    try{return cleanChain(JSON.parse(stepsInput.value||'[]'))}catch{return []}
+  }
+  function setChain(steps){
+    stepsInput.value=JSON.stringify(cleanChain(steps));
+    trackSetting({target:stepsInput});
+    renderChain();
+  }
+  function chainSelect(choices,value,onchange){
+    const select=developmentSelect('',choices);
+    select.style.maxWidth='100%';
+    select.removeAttribute('id');   // drawn again on every change; the chain itself is the saved field
+    select.value=value;
+    select.onchange=()=>onchange(select.value);
+    return select;
+  }
+  function renderChain(){
+    const chain=readChain(),anyReported=fallbackCatalog.some(p=>p.models.some(m=>m.reported));
+    const label=(p,m)=>p.name+': '+m.name+(anyReported&&!m.reported?' (no worker has it yet)':'');
+    const used=new Set();
+    chainBox.replaceChildren();
+    chain.forEach((step,i)=>{
+      const last=i===chain.length-1,choices=[];
+      for(const p of fallbackCatalog)if(!used.has(p.id))for(const m of p.models)choices.push([m.id,label(p,m)]);
+      const row=el('div',undefined,'fallback-step');
+      row.append(settingsField(i?'If that fails, try':'If the selected model fails, try',chainSelect([['','Nothing (the attempt fails here)'],...choices],step[0],value=>{
+        const next=readChain();
+        if(!value)setChain(next.slice(0,i));
+        else{next[i]=[value,...next[i].slice(1).filter(id=>id!==value)];setChain(next)}
+      })));
+      used.add(providerOf(step[0]));
+      const extra=choices.filter(([id])=>id!==step[0]);
+      if(last&&extra.length){   // the last step may hold several models, tried in order before the attempt fails
+        const box=el('div',undefined,'fallback-also');
+        box.append(el('p','Then, as the last step, also try (in this order):','muted small-note'));
+        for(const [id,text] of extra){
+          const line=el('label',undefined,'inline'),check=el('input');
+          check.type='checkbox';
+          check.checked=step.includes(id);
+          check.onchange=()=>{
+            const next=readChain(),picked=new Set(next[i]);
+            if(check.checked)picked.add(id);else picked.delete(id);
+            next[i]=[next[i][0],...extra.map(([x])=>x).filter(x=>picked.has(x))];
+            setChain(next);
+          };
+          line.append(check,' '+text);
+          box.append(line);
+        }
+        row.append(box);
+      }
+      chainBox.append(row);
+    });
+    const firsts=new Set(chain.map(step=>providerOf(step[0])));
+    const left=fallbackCatalog.filter(p=>!firsts.has(p.id));
+    if(!chain.length)chainBox.append(el('p','Nothing to fall back to: an attempt whose provider fails stops there.','muted small-note'));
+    if(left.length){
+      const add=el('button',chain.length?'Add a step':'Add a fallback');
+      add.type='button';
+      add.onclick=()=>{   // a new last step: the step before it keeps only its first model
+        const next=readChain().map(step=>step.slice(0,1));
+        next.push([left[0].models[0].id]);
+        setChain(next);
+      };
+      chainBox.append(add);
+    }
+  }
+  form.append(option('fallback_on','Fall back when',[['provider','The provider fails (payment, limits, outages)'],['any','Any attempt fails'],['off','Never']]));
   const save=el('button','Save defaults','primary');
   save.type='submit';
   form.append(el('p','Existing projects can opt in from their Settings tab. Disabling Docker here pauses it for every project.','muted small-note'),save);
@@ -219,15 +402,20 @@ function buildEnvironmentSettings(){
   function fill(policy,saved){
     panel.hidden=!policy;
     if(!policy)return;
+    if(typeof workerEnvChoices==='function')workerEnvChoices(policy,fields,providerNote);   // hub 1.216.0: the listed providers' models
     refreshDraftForm(form,()=>{
-      for(const [key,input] of Object.entries(fields))input.value=String(policy[key]);
+      for(const [key,input] of Object.entries(fields))input.value=String(policy[key]??'');
+      fallbackCatalog=Array.isArray(policy.fallback_catalog)?policy.fallback_catalog:[];   // hub 1.139.0
+      stepsInput.value=JSON.stringify(cleanChain(policy.fallback_steps));
     },saved);
+    renderChain();
   }
   form.onsubmit=busyHandler(save,async()=>{
     const settings={};
     for(const [key,input] of Object.entries(fields)){
-      settings[key]=input.type==='number'?input.valueAsNumber:['profile','medium','review_floor'].includes(key)?input.value:input.value==='true';
+      settings[key]=input.type==='number'?input.valueAsNumber:(['profile','medium','low','review_floor'].includes(key)||key.startsWith('fallback_'))?input.value:input.value==='true';
     }
+    settings.fallback_steps=readChain();   // hub 1.139.0
     fill(await api('environment_defaults_set',{settings}),true);
     notice('Development defaults saved.');
   });
@@ -275,22 +463,29 @@ function settingsBuild(){
     const go=el('a','Open the setup guide','button');go.href='static/setup-guide.html';go.id='settings-setup-guide-open';
     const grow=el('div',undefined,'actions start');grow.append(go);guide.append(grow);
   }
-  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser, and to your other devices while your account syncs them (Your account, below). Changing the portal look reloads the page for you and sets the look for everyone.');
+  if(typeof setupDiscoveryBuild==='function')setupDiscoveryBuild();   // 1.142.0: setup and routing, read-only (static/js/setup-discovery.js)
+  if(typeof profilesBuild==='function')profilesBuild();   // 1.151.0: portable profiles, owners only (static/js/profiles.js)
+  const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser, and to your other devices while your account syncs them (Settings, Your account). Changing the portal look reloads the page for you and sets the look for everyone.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
+  if(typeof displaySettingsBuild==='function')displaySettingsBuild();   // 1.217.0: Dates, times and money, each person's own display choices (static/js/display-settings.js)
   if(typeof accountBuild==='function')accountBuild();   // Your account: its keys, apps and synced look (static/js/account.js, hub 1.107.0)
-  // Security: sign-in, the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
-  const signin=settingsPanel('security','settings-signin','Sign-in','Manage how you sign in and approve new computers and apps.');
-  const links=el('div',undefined,'actions start');
-  for(const [text,href] of [['Sign-in and passkeys','static/login-setup.html'],['Add a passkey','static/login-setup.html#passkeys'],['Password and authenticator','static/login-setup.html#password'],['Your own sign-in provider','static/login-setup.html#sso']]){   // the last: hub 1.47.0
-    const a=el('a',text,'button');a.href=href;links.append(a);
-  }
-  signin.append(links);
+  // 1.115.0: Sign-in and passkeys is part of Settings (Your account, Sign-in and passkeys): static/js/signin-settings.js brings the sections of
+  // static/login-setup.html in here and runs static/login-setup.js on them. That page stays for links from before and the sign-in provider's return.
+  const signin=el('div',undefined,'login-setup ls-embedded');signin.id='settings-signin';$('settings-pane-account').append(signin);
+  // Security: the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
   const access=el('div');access.id='security-access';$('settings-pane-security').append(access);
   if(typeof guardrailsBuild==='function')guardrailsBuild();   // Stop every agent and Agent guardrails (static/js/guardrails.js, hub 1.42.0)
   if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
   if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
   if(typeof adminApiBuild==='function')adminApiBuild();   // Admin API and metrics: keys for scripts and scrapers (static/js/admin-api.js, hub 1.65.0)
   if(typeof encryptionBuild==='function')encryptionBuild();   // Encryption at rest and in transit (static/js/encryption.js, hub 1.102.0)
+  if(typeof agentKeysBuild==='function')agentKeysBuild();   // Agent keys: each agent's own key under its computer (static/js/agent-keys.js, hub 1.115.0)
+  if(typeof detectionBuild==='function')detectionBuild();   // Detections: rules that open reviewable cases from the audit trail (static/js/detections.js, hub 1.126.0)
+  if(typeof flightRecorderBuild==='function')flightRecorderBuild();   // Flight recorder: what each agent did, encrypted and chained (static/js/flight-recorder.js, hub 1.127.0)
+  if(typeof provenanceBuild==='function')provenanceBuild();   // Signed provenance: who made each save, signed and chained (static/js/provenance.js, hub 1.128.0)
+  if(typeof policyCodeBuild==='function')policyCodeBuild();   // Policy as code: export, check with a dry run and load the hub's rules (static/js/policy-code.js, hub 1.129.0)
+  if(typeof complianceBuild==='function')complianceBuild();   // Compliance evidence: SOC 2 and FedRAMP High evidence from the hub's own settings (static/js/compliance.js, hub 1.118.0)
+  if(typeof shareLinksBuild==='function')shareLinksBuild();   // Share links: read-only pages of one project, off by default (static/js/share-links.js, hub 1.116.0)
   if(typeof approvalsBuild==='function')approvalsBuild();   // Approvals: waiting for your yes, what waits, recently decided (static/js/approvals.js, hub 1.43.0)
   if(typeof updatesBuild==='function')updatesBuild();   // Updates from GitHub: this hub, the available update, how updates install (static/js/updates.js, hub 1.48.0)
   if(typeof dataRulesBuild==='function')dataRulesBuild();   // Data: retention times, legal holds, export or delete a project or a person (static/js/data-rules.js, hub 1.55.0)
@@ -298,10 +493,14 @@ function settingsBuild(){
   if(typeof integrationsBuild==='function')integrationsBuild();   // Integrations: event webhooks, Slack and Teams chat actions, the daily digest (static/js/integrations.js, hub 1.59.0)
   if(typeof trackersBuild==='function')trackersBuild();   // Integrations: issue trackers, work from a Jira or Linear issue (static/js/trackers.js, hub 1.66.0)
   if(typeof pluginsBuild==='function')pluginsBuild();   // Plugins: widgets, agents and board jobs added without changing the hub's code (static/js/plugins.js, hub 1.100.0)
+  if(typeof marketBuild==='function')marketBuild();   // Plugins: the skill and plugin marketplace shared with other hubs (static/js/marketplace.js, hub 1.138.0)
+  if(typeof meaningBuild==='function')meaningBuild();   // Skills and memories: search by meaning, a small local model (static/js/meaning.js, hub 1.132.0)
   const audit=settingsPanel('security','settings-audit','Audit trail','Every change and every refused call on this hub, newest first.');
   const list=el('div');list.id='audit-list';audit.append(list);
   // Projects: the state page defaults for every project without its own, and a way into one project's Settings tab.
   fillEnvironment=buildEnvironmentSettings();
+  if(typeof workerProvidersBuild==='function')workerProvidersBuild();   // Model providers for Docker workers: the list the worker settings pick from (static/js/worker-providers.js, hub 1.216.0)
+  if(typeof openCodeBuild==='function')openCodeBuild();   // OpenCode for board workers: config versions, AI setup, sealed key files (static/js/opencode-config.js, hub 1.131.0)
   const hosts=settingsPanel('infrastructure','settings-worker-health','Docker hosts',
     'Counts include all labeled Hub containers on each engine at the last report. Receivers may share an engine.');
   const hostRows=el('div',undefined,'rows'),reloadHosts=el('button','Refresh','sm ghost');
@@ -316,15 +515,18 @@ function settingsBuild(){
   const num=(id,min,max)=>{const i=document.createElement('input');i.id=id;i.type='number';i.min=min;i.max=max;return i};
   const mode=document.createElement('select');mode.id='defaults-merge';
   for(const [val,t] of DEFAULT_MERGE){const o=el('option',t);o.value=val;mode.append(o)}
+  const start=document.createElement('select');start.id='defaults-start-page';   // 1.123.0: the self-updating start page (static/js/start-page.js)
+  if(typeof startModeFill==='function')startModeFill(start);
   const pair=(...kids)=>{const d=el('div',undefined,'field-pair');d.append(...kids);return d};
   const save=el('button','Save defaults','primary');save.type='submit';
   form.append(pair(settingsField('State page',text('defaults-state-file')),settingsField('History archive',text('defaults-archive'))),
     pair(settingsField('Pending notes folder',text('defaults-notes-dir')),settingsField('Merge pending notes',mode)),
-    pair(settingsField('Recent lines kept on the state page',num('defaults-recent',0,50)),settingsField('Suggested longest state page (bytes)',num('defaults-limit',500,200000))),save);
+    pair(settingsField('Recent lines kept on the state page',num('defaults-recent',0,50)),settingsField('Suggested longest state page (bytes)',num('defaults-limit',500,200000))),
+    pair(settingsField('How the hub keeps the start page',start),settingsField('Quiet minutes before it is brought up to date',num('defaults-start-quiet',1,1440))),save);
   form.onsubmit=busyHandler(save,async()=>{
     const n=id=>parseInt($(id).value||'0',10)||0;
     await api('project_state_defaults',{state_file:$('defaults-state-file').value.trim(),archive_file:$('defaults-archive').value.trim(),notes_dir:$('defaults-notes-dir').value.trim(),
-      merge:mode.value,recent:n('defaults-recent'),state_limit:n('defaults-limit')});
+      merge:mode.value,recent:n('defaults-recent'),state_limit:n('defaults-limit'),...(start.value?{start_page:start.value,start_quiet:n('defaults-start-quiet')||15}:{})});
     notice('Saved the defaults for every project without settings of its own.');await settingsLoad('projects',form);
   });
   defaults.append(form);
@@ -350,11 +552,12 @@ function settingsBuild(){
     let r=await api('hub_mode_set',{mode});
     if(!r.changed&&r.turned_off&&r.turned_off.length){
       const keys=r.turned_off.map(k=>'  '+k.person+': '+k.label).join('\n');
-      if(!confirm(`Make this a one-person hub? These keys of other people stop working until you switch back:\n\n${keys}\n\nTheir locks and open intents end. People, their keys and their project memberships are kept.`)){hpick.value=hform._was;trackSetting({target:hpick});return}
+      if(!await askYesNo({title:'Make this a one-person hub?',text:`These keys of other people stop working until you switch back:\n\n${keys}\n\nTheir locks and open intents end. People, their keys and their project memberships are kept.`,yes:'Switch to one person',danger:true})){hpick.value=hform._was;trackSetting({target:hpick});return}
       r=await api('hub_mode_set',{mode,confirm:true});
     }
     const off=(r.turned_off||[]).length;
     if(typeof peopleForget==='function')peopleForget();
+    if(typeof hvModeChanged==='function')hvModeChanged(mode);   // hub 1.212.0: the fold and Mine or Everyone follow at once (static/js/hub-views.js)
     notice(mode==='multi'?'This hub is now for more than one person. Add people in Settings, People.':'This hub is now for one person.'+(off?` ${off} key${off===1?'':'s'} of other people stopped working.`:''));
     await settingsLoad('teamwork',hform);
   });
@@ -486,6 +689,7 @@ function settingsBuild(){
     if(w.role!=='owner'){const ch=$('settings-identity-change');if(ch)ch.hidden=true}
   });
   api('teamwork_settings').then(t=>settingsTabs.show('people',t.mode==='multi')).catch(()=>{});
+  for(const k of Object.keys(SETTINGS_SUBS))settingsSubs(k);   // 1.115.0: the submenus of the long tabs
   if(typeof adminsApply==='function')adminsApply();   // a narrower hub admin's tabs (static/js/admins.js, hub 1.45.0), if it loaded first
   return v;
 }
@@ -556,9 +760,10 @@ async function settingsLoad(key,savedForm){
 }
 async function loadSettingsPanels(key){
   if(key==='general'){
+    if(typeof setupDiscoveryLoad==='function')setupDiscoveryLoad().catch(()=>{});   // 1.142.0: not waited for, so the rest of the tab shows at once
+    if(typeof profilesLoad==='function')profilesLoad().catch(()=>{});   // 1.151.0: portable profiles, not waited for either
     const box=$('settings-mirrors');
     box.replaceChildren(...['theme-toggle','palette-toggle','look-toggle','motion-toggle'].map(settingsMirror).filter(Boolean));
-    if(typeof accountLoad==='function')accountLoad().catch(()=>{});
     const [s,w]=await Promise.all([api('hub_identity').catch(()=>null),typeof portalWho==='function'?portalWho():null]),sum=$('settings-identity-summary');
     const canEdit=!!s&&!!$('identity-toggle')&&(typeof portalMay!=='function'||portalMay('hub_identity_set',w));
     $('settings-identity-change').disabled=!canEdit;
@@ -569,9 +774,11 @@ async function loadSettingsPanels(key){
     const b=s.branding,look=el('p');   // 1.50.0: the owner's own logo and tab icon
     if(b)look.append(el('span','Logo and tab icon: ','muted'),b.logo&&b.icon?'your own logo and icon':b.logo?'your own logo, the hub\'s tab icon':b.icon?'your own tab icon':'the hub\'s own',b.hide_name&&(b.logo||b.icon)?' (name hidden)':'');
     sum.replaceChildren(name,...(b?[look]:[]),links);
+  }else if(key==='account'){   // 1.115.0: Your account (static/js/account.js) and Sign-in and passkeys (static/js/signin-settings.js)
+    await Promise.all([typeof accountLoad==='function'?accountLoad().catch(()=>{}):null,typeof signinSettingsLoad==='function'?signinSettingsLoad().catch(()=>{}):null]);
   }else if(key==='security'){
     const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
-    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
+    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof agentKeysLoad==='function'?agentKeysLoad():null,typeof shareLinksLoad==='function'?shareLinksLoad():null,typeof detectionLoad==='function'?detectionLoad():null,typeof flightRecorderLoad==='function'?flightRecorderLoad():null,typeof provenanceLoad==='function'?provenanceLoad():null,typeof policyCodeLoad==='function'?policyCodeLoad():null,typeof complianceLoad==='function'?complianceLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -579,11 +786,13 @@ async function loadSettingsPanels(key){
   }else if(key==='infrastructure'){
     await loadInfrastructureHosts();
     if(portalMay('environment_defaults'))fillEnvironment(await api('environment_defaults').catch(()=>null),false);
+    if(typeof workerProvidersLoad==='function')await workerProvidersLoad().catch(e=>notice(e.message,true));
+    if(typeof openCodeLoad==='function')await openCodeLoad().catch(e=>notice(e.message,true));
   }else if(key==='projects'){
     const [d,list]=await Promise.all([api('project_state_defaults_get').catch(()=>null),projects.length?projects:api('list_projects')]);
     if(!projects.length)projects=list;
     const panel=$('settings-state-defaults');panel.hidden=!d;
-    if(d){const s=d.settings;for(const [id,val] of [['defaults-state-file',s.state_file],['defaults-archive',s.archive_file],['defaults-notes-dir',s.notes_dir],['defaults-recent',s.recent],['defaults-limit',s.state_limit]])$(id).value=String(val);$('defaults-merge').value=s.merge}
+    if(d){const s=d.settings;for(const [id,val] of [['defaults-state-file',s.state_file],['defaults-archive',s.archive_file],['defaults-notes-dir',s.notes_dir],['defaults-recent',s.recent],['defaults-limit',s.state_limit],['defaults-start-quiet',s.start_quiet||15]])$(id).value=String(val);$('defaults-merge').value=s.merge;if(typeof startModeFill==='function')startModeFill($('defaults-start-page'));if(s.start_page)$('defaults-start-page').value=s.start_page}
     const pick=$('settings-project'),keep=pick.value;
     pick.replaceChildren(...list.filter(p=>!p.archived).concat(list.filter(p=>p.archived)).map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id)));
     if([...pick.options].some(o=>o.value===keep))pick.value=keep;else if(current&&[...pick.options].some(o=>o.value===current.id))pick.value=current.id;
@@ -604,6 +813,7 @@ async function loadSettingsPanels(key){
   }else if(key==='plugins'){
     if(typeof pluginsLoad==='function')await pluginsLoad();
     else $('settings-pane-plugins').replaceChildren(el('p','Reload the page to see the plugins.','muted small-note'));
+    if(typeof marketLoad==='function')await marketLoad();   // 1.138.0
   }else if(key==='updates'){
     if(typeof updatesLoad==='function')await updatesLoad();
   }else if(key==='tasks'||key==='skills'||key==='usage'){
@@ -671,6 +881,7 @@ async function settingsMoved(key){
     if($('storage-chart')&&!$('storage-chart').dataset.fed&&may('hub_status'))jobs.push(api('hub_status').then(()=>{$('storage-chart').dataset.fed='1'}));   // the stored-content bar (static/ui/storage-chart.js) fills from it
   }else if(key==='tasks'){
     if(typeof inboxRefresh==='function'&&may('routing_get'))jobs.push(inboxRefresh(true));
+    if(typeof deployTargetsLoad==='function'&&may('deploy_targets_list'))jobs.push(deployTargetsLoad());   // 1.153.0: Deploy targets (static/js/deploy-targets.js)
     if(typeof boardSettings==='function'&&typeof boardPanel==='function'&&may('board_settings')){
       boardPanel();   // the board's own panels (static/js/board.js); its settings go to this tab
       jobs.push((async()=>{if(typeof boardRoster==='function'&&typeof boardAgentsState!=='undefined'&&!boardAgentsState)await boardRoster();await boardSettings()})());
@@ -681,6 +892,7 @@ async function settingsMoved(key){
       await renderSkillSubs();
     })());
     if(typeof staleSetting==='function'&&may('memory_settings'))jobs.push(api('memory_settings').then(c=>{memoryStaleDays=c.stale_days;staleSetting();$('memory-stale-days').value=String(memoryStaleDays)}));
+    if(typeof meaningLoad==='function'&&may('meaning_status'))jobs.push(meaningLoad());   // search by meaning (static/js/meaning.js, hub 1.132.0)
   }else if(key==='usage'){
     if(typeof usageAlertsRefresh==='function'&&may('usage_alerts'))jobs.push(usageAlertsRefresh());
     if(typeof usageCostRefresh==='function'&&may('usage_cost'))jobs.push(usageCostRefresh());
@@ -706,6 +918,7 @@ async function settingsPeople(){
   if(typeof peopleLoad==='function')return peopleLoad($('settings-pane-people'));   // static/js/people.js, loaded from files.js
   $('settings-pane-people').replaceChildren(el('p','Reload the page to manage people.','muted small-note'));
 }
+let settingsFindEach=null;   // hub 1.227.0: set by buildSettingsSearch
 function buildSettingsSearch(){
   const search=el('input');
   search.type='search';
@@ -733,6 +946,13 @@ function buildSettingsSearch(){
       };
       results.append(button);
     }
+    settingsFindEach(match);
+    if(!results.childElementCount)results.append(el('p','No matching settings','muted small-note'));
+  }
+  /* hub 1.227.0: the walk Find a setting makes, on its own so that Jump to reads the very same list (settingsFindList, below): every tab
+     shown to this person, then every panel on it that is not hidden, each handed to match with the words it is found by. The lines under
+     this keep the indent they had inside update(), so that a change to the search words still lands on the same lines. */
+  settingsFindEach=function(match){
     for(const [key,title] of SETTINGS_TABS){
       if($('settings-tabs-'+key).hidden)continue;
       match(key,title,null,title);
@@ -743,26 +963,52 @@ function buildSettingsSearch(){
         const heading=panel.querySelector(':scope > h3,:scope > h2');
         if(!heading)continue;
         const name=heading.textContent.trim();
-        const labels=[...panel.querySelectorAll('label')].map(label=>label.firstChild?.nodeValue||'');
+        const labels=[...panel.querySelectorAll('label')].map(label=>typeof glossOwnText==='function'?glossOwnText(label):label.firstChild?.nodeValue||'');   // 1.225.0: whole when a word in it is underlined (static/js/glossary.js)
         const hints={
           'settings-appearance':'theme colours colors motion',
+          'settings-display':'dates times clock 12-hour 24-hour am pm time zone timezone week first day money currency dollars usd exchange rate format',   // 1.217.0
           'settings-account':'account keys apps computers sync devices preferences rename',
           'settings-environments':'docker runtime containers development environments model escalation OpenCode limits',
           'settings-key-hygiene':'api keys expiry',
-          'settings-signin':'password passkeys authenticator sso',
+          'settings-opencode':'opencode config mcp servers key files secrets ai setup worker',
+          'settings-worker-providers':'model providers endpoint openai compatible api key file codex claude plan bridge local model docker workers',
+          'ls-passkeys':'passkey passkeys fingerprint face sign-in',   // 1.115.0: Sign-in and passkeys, under Your account
+          'ls-password':'password authenticator code totp two-factor 2fa sign-in',
+          'ls-portal':'portal sign-in login recovery',
+          'ls-sso':'sso openid keycloak authentik authelia provider',
+          'ls-apps':'apps connector claude duet register',
+          'settings-agent-keys':'agent keys per-agent revoke',
           'settings-state-defaults':'project state history notes'
         };
         match(key,title+' / '+name,panel,[name,hints[panel.id],...labels].join(' '));
       }
     }
-    if(!results.childElementCount)results.append(el('p','No matching settings','muted small-note'));
-  }
+  };
   search.oninput=update;
   search.onkeydown=event=>{
     if(event.key==='Escape'){event.preventDefault();search.value='';update()}
     if(event.key==='Enter'){event.preventDefault();results.querySelector('button')?.click()}
   };
 }
+/* hub 1.227.0: what Find a setting can find, as plain rows for another script: {tab, tabName, panel (its id, '' for the tab itself), name,
+   words}. Nothing is kept: it is read from the page each time, so a tab or panel this person is not shown is never in it. */
+function settingsFindList(){
+  const out=[],names=new Map(SETTINGS_TABS);
+  if(typeof settingsFindEach!=='function')return out;
+  settingsFindEach((tab,title,panel,words)=>{
+    const tabName=names.get(tab)||tab;
+    out.push({tab,tabName,panel:panel?panel.id:'',name:panel?String(title).slice(tabName.length+3):tabName,words:String(words||'')});
+  });
+  return out;
+}
+/* Jump to (static/ui/command-palette.js, both looks) offers each of them, found by the same words. A tab reads "Infrastructure settings";
+   a panel keeps its own name and says "Settings" and its tab on the right. Choosing one opens it the way Find a setting does. */
+function settingsJump(){
+  return settingsFindList().map(s=>({label:s.panel?s.name:s.tabName+' settings',hint:s.panel?'Settings, '+s.tabName:'Settings',words:s.words,
+    at:s.tab+(s.panel?'/'+s.panel:''),run:()=>openHubSettings(s.tab,s.panel||undefined)}));
+}
+window.jumpToExtras=window.jumpToExtras||[];
+window.jumpToExtras.push(settingsJump);
 function openHubSettings(tab,panelId){
   view('settings');
   let last;

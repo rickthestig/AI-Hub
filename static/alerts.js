@@ -132,7 +132,7 @@ function row(t){
  pause.onclick=run(async()=>{await api('notify_target_set',{id:t.id,enabled:!t.enabled});note(t.enabled?t.name+' is paused.':t.name+' gets alerts again.');await load()},'targets');
  const rm=el('button','Remove','danger-ghost sm');rm.type='button';rm.setAttribute('aria-label','Remove '+t.name);
  rm.onclick=run(async()=>{
-  if(!confirm('Stop sending alerts to "'+t.name+'"?'))return;
+  if(!await askYesNo({title:'Stop sending alerts to "'+t.name+'"?',yes:'Stop alerts',danger:true}))return;
   if(t.kind==='push'&&isHere(t)){const sub=await currentSubscription();if(sub)await sub.unsubscribe()}
   await api('notify_target_remove',{id:t.id});
   if(t.kind==='desktop'&&isHere(t)&&typeof desk.unpair==='function')desk.unpair();note(t.name+' removed.');await load();

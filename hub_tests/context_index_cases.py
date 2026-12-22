@@ -16,6 +16,16 @@ def many(extension, count, folder='src'):
  return {f'{folder}/{i}.{extension}': 'h' for i in range(count)}
 
 class ContextIndexTests(unittest.TestCase):
+ def test_runtime_recommendations(self):
+  from hubstore.context_index import environment_plan
+  node=environment_plan(files('package.json','package-lock.json','next.config.ts','test/x.test.js','vendor/foo/manage.py','compose.yaml'))
+  self.assertEqual((node['profile'],node['check'],node['tools'],node['compose']),('node','node',['Next.js'],True))
+  self.assertEqual(node['manifests'],['package.json','package-lock.json'])
+  self.assertEqual(environment_plan(files('go.mod','lib_test.go'))['check'],'go')
+  self.assertEqual(environment_plan(files('manage.py','tests/test_api.py'))['check'],'python')
+  self.assertFalse(environment_plan(files('requirements.txt','package.json'))['profile'])
+  self.assertFalse(environment_plan(files('package.json','node_modules/app/f.test.js'))['check'])
+
  def test_the_shape_of_the_answer(self):
   got = summarize(files('README.md', 'requirements.txt', 'app.py', 'tests/test_app.py'))
   self.assertEqual(sorted(got), ['confidence', 'entrypoints', 'languages', 'suggested_profile'])

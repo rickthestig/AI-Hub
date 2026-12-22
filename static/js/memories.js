@@ -15,21 +15,35 @@ function fillScopeSelects(){
 }
 function renderMemories(animate){
   const q=$('memory-filter').value.trim().toLowerCase(),scope=$('memory-scope').value,list=$('memory-list');list.replaceChildren();
-  const shown=memoryList.filter(m=>(scope==='*'||(scope==='~stale'?m.stale:scope===''?m.hub_wide:!m.hub_wide&&m.project_id===scope))&&(!q||(m.name+'\n'+m.body).toLowerCase().includes(q)));
-  $('memory-count').textContent=shown.length===memoryList.length?memoryList.length+' memories':shown.length+' of '+memoryList.length;
-  const cards=[];
-  for(const m of shown){
-    const card=el('button',undefined,'card');card.type='button';
-    const top=el('div',undefined,'card-top');top.append(icon(m.hub_wide?'memory':'project','card-ico'),el('span',memoryScope(m),'badge'+(m.hub_wide?' info':'')));
-    const meta=el('small',undefined,'card-foot');meta.append((m.author?memoryAuthor(m)+' · ':''),timeEl(m.updated));
-    if(m.stale){const p=pill('not touched lately','warn');p.title=`Not saved, found by a search or marked still true since ${date(m.touched)}`;meta.append(' ',p)}
-    card.append(top,el('h2',m.name),el('p',m.body.length>220?m.body.slice(0,220)+'…':m.body),meta);
-    card.onclick=()=>showMemory(m);
-    cards.push(card);
-  }
+  const inScope=m=>scope==='*'||(scope==='~stale'?m.stale:scope===''?m.hub_wide:!m.hub_wide&&m.project_id===scope);
+  const shown=memoryList.filter(m=>inScope(m)&&(!q||(m.name+'\n'+m.body).toLowerCase().includes(q)));
+  $('memory-count').textContent=shown.length===memoryList.length?countNoun(memoryList.length,'memory','memories'):shown.length+' of '+memoryList.length;
+  // 1.215.0 (static/js/memory-keep.js): the chosen order, the first screen of a long list, and a tick box beside each card
+  const page=typeof memoryKeepPage==='function'?memoryKeepPage(shown):shown;
+  const cards=page.map(m=>typeof memoryKeepCard==='function'?memoryKeepCard(memoryCard(m),m):memoryCard(m));
   list.append(...cards);
   if(animate)reveal(cards);
+  if(typeof memoryKeepAfter==='function')memoryKeepAfter();
   if(!shown.length)list.append(memoryList.length?emptyState('ill-search','No memories match.','Try a shorter word, another scope, or clear the filter.'):emptyState('ill-skills','No memories yet.','Add one above, or let agents save them with memory_save.'));
+  // 1.169.0: similar memories (search by meaning) under the list, in the chosen scope, leaving out the ones the filter already shows
+  let box=$('memory-similar');
+  if(!box){box=el('div',undefined,'similar-results');box.id='memory-similar';box.setAttribute('aria-live','polite');list.after(box)}
+  const key=m=>(m.hub_wide?'*':m.project_id)+'\n'+m.name,have=new Set(shown.map(key));
+  searchSimilarInto(box,$('memory-filter').value.trim(),['memories'],r=>!have.has(key(r.hit)),r=>{
+    const m=memoryList.find(x=>key(x)===key(r.hit));
+    return m&&inScope(m)?memoryCard(m,r.similarity):null;
+  },'Similar memories');
+}
+/** One memory's card; similarity (0 to 1) marks a card found by meaning. */
+function memoryCard(m,similarity){
+  const card=el('button',undefined,'card');card.type='button';
+  const top=el('div',undefined,'card-top');top.append(icon(m.hub_wide?'memory':'project','card-ico'),el('span',memoryScope(m),'badge'+(m.hub_wide?' info':'')));
+  if(similarity)top.append(el('span',searchSimilarWords(similarity),'badge info'));
+  const meta=el('small',undefined,'card-foot');meta.append((m.author?memoryAuthor(m)+' · ':''),timeEl(m.updated));
+  if(m.stale){const p=pill('not touched lately','warn');p.title=`Not saved, found by a search or marked still true since ${date(m.touched)}`;meta.append(' ',p)}
+  card.append(top,el('h2',m.name),el('p',m.body.length>220?m.body.slice(0,220)+'…':m.body),meta);
+  card.onclick=()=>showMemory(m);
+  return card;
 }
 // "Memories at a glance": counts by scope and the newest one.
 function renderMemorySummary(){
@@ -95,6 +109,7 @@ function showMemory(m){
   $('memory-meta').textContent=`${memoryScope(m)}${m.hub_wide?' · seen by every project and agent':''} · ${m.author?memoryAuthor(m)+' · ':''}${date(m.updated)}${m.used?' · last found by a search '+ago(m.used):''}${m.reviewed?' · marked still true '+ago(m.reviewed):''}${m.stale?' · not touched lately':''}`;
   reviewButton();
   $('memory-body').value=m.body;
+  if(typeof memoryKeepOpen==='function')memoryKeepOpen(m);   // 1.215.0: the Name and Where it lives fields, and unsaved changes from before
   openDialog($('memory-dialog'));
 }
 // "Still true": the memory was checked and stays; it stops being flagged until it goes untouched again.
@@ -108,14 +123,27 @@ $('memories-tab').onclick=run(memories);
 $('memory-filter').oninput=()=>renderMemories(false);
 $('memory-scope').onchange=()=>renderMemories(false);
 $('close-memory').onclick=()=>shut($('memory-dialog'));
-$('memory-edit').onsubmit=run(async()=>{if(!openMemory)return;await api('memory_save',{...memoryArgs(openMemory),body:$('memory-body').value});shut($('memory-dialog'));notice('Saved '+openMemory.name+'.');await memories()});
-$('delete-memory').onclick=run(async()=>{
-  if(!openMemory||!confirm(`Delete memory "${openMemory.name}"${openMemory.hub_wide?'? Agents on every project lose it.':'?'}`))return;
-  await api('memory_delete',memoryArgs(openMemory));shut($('memory-dialog'));notice('Deleted '+openMemory.name+'.');await memories();
+// 1.215.0: Save renames, moves and saves the text (memoryKeepSave in static/js/memory-keep.js); its button is busy meanwhile, so a second
+// press sends nothing (Q-03 of the 2026-12-21 audit).
+$('memory-edit').onsubmit=busyHandler($('memory-edit').querySelector('button[type=submit]'),async()=>{
+  if(!openMemory)return;
+  if(typeof memoryKeepSave==='function')return memoryKeepSave();
+  await api('memory_save',{...memoryArgs(openMemory),body:$('memory-body').value});shut($('memory-dialog'));notice('Saved '+openMemory.name+'.');await memories();
+});
+// 1.214.0: no question first. The memory goes at once and the message offers Undo for ten seconds (static/js/undo.js, hubstore/undo.py).
+function memoryDeleted(m,got){
+  if(got&&got.waiting)notice(`Deleting "${m.name}" waits for approval (Settings, Approvals).`);
+  else undoOffer(undoText(m.name),got,()=>currentView==='memories'?memories():null);
+}
+$('delete-memory').onclick=busyHandler($('delete-memory'),async()=>{
+  const m=openMemory;if(!m)return;
+  const got=await api('memory_delete',{...memoryArgs(m),undo:true});
+  if(typeof memoryKeepForget==='function')memoryKeepForget(m);   // 1.215.0: nothing typed in the pop-up is worth keeping now
+  shut($('memory-dialog'));memoryDeleted(m,got);await memories();
 });
 $('memory-form').onsubmit=run(async()=>{
   const pid=$('memory-new-scope').value,name=$('memory-new-name').value.trim();
-  if(memoryList.some(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide))&&!confirm(`A memory named "${name}" already exists there. Replace its text?`))return;
+  if(memoryList.some(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide))&&!await askYesNo({title:'Replace this memory?',text:`A memory named "${name}" already exists there. Replace its text?`,yes:'Replace text',danger:true}))return;
   await api('memory_save',{project_id:pid,name,body:$('memory-new-body').value,hub_wide:!pid});
   $('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memories();
 });

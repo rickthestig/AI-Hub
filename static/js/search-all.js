@@ -23,7 +23,7 @@ function searchHitLines(kind,h){
 function searchHitButton(kind,h,words,sayKind){
   const b=el('button',undefined,'file hit');b.type='button';
   const [title,sub]=searchHitLines(kind,h),line=el('span',undefined,'hit-title');
-  const what=sayKind?SEARCH_GROUPS[kind][2]:'',details=[what,sub].filter(Boolean).join(' · ');
+  const what=sayKind?SEARCH_GROUPS[kind][2]:'',details=[what,sub,h.similarity?searchSimilarWords(h.similarity):''].filter(Boolean).join(' · ');   // search by meaning (hubstore/meaning.py)
   line.append(icon(SEARCH_GROUPS[kind][1],'hit-ico'),el('strong',title));
   if(details)line.append(el('span',' · '+details));
   b.append(line);
@@ -42,7 +42,8 @@ function searchHitButton(kind,h,words,sayKind){
 function everythingResults(res,words){
   const counts=res.counts||{},ranked=res.ranked||[],history=res.history;
   const total=Object.values(counts).reduce((a,b)=>a+b,0);
-  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true)];
+  const similar=searchSimilarSection(res.similar,words,true);   // 1.169.0: search by meaning, under the word results
+  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true),...similar];
   const many=k=>counts[k]>=50&&(k==='files'||k==='skills');   // those two stop counting at 50
   const rows=ranked.map(r=>{const b=searchHitButton(r.kind,r.hit,words,true);b.dataset.kind=r.kind;return b});
   const note=el('p','','results-note');
@@ -58,7 +59,43 @@ function everythingResults(res,words){
     chips.append(c);
   }
   say('');
-  return [note,...(kinds.length>1?[chips]:[]),...rows];
+  return [note,...(kinds.length>1?[chips]:[]),...rows,...similar];
+}
+/* ---- Similar results (hub 1.169.0): what search by meaning (hubstore/meaning.py) finds that the words did not, under the word results of the
+   Projects search and of the Skills and Memories filters. Empty, with no heading, while search by meaning is off or finds nothing close. ---- */
+function searchSimilarWords(sim){return Math.round(Math.max(0,Math.min(1,sim))*100)+'% similar'}
+function searchSimilarHead(n,what){
+  const head=el('div',undefined,'similar-head');
+  head.append(el('h3',what||'Similar results'),el('span',`${n} about the same thing in other words`,'results-note'));
+  return head;
+}
+/** Nodes for a list of {kind, similarity, hit} from search_everything's `similar` or search_similar: a heading and one row per hit. */
+function searchSimilarSection(list,words,sayKind){
+  if(!Array.isArray(list)||!list.length)return [];
+  const rows=list.filter(r=>SEARCH_GROUPS[r.kind]).map(r=>{const b=searchHitButton(r.kind,{...r.hit,similarity:r.similarity},words,sayKind);b.classList.add('similar-hit');return b});
+  return rows.length?[searchSimilarHead(rows.length),...rows]:[];
+}
+let searchSimilarSeq=0;
+/** search_similar for a query, or {on:false, hits:[]} when it may not be asked, the query is short or the hub refuses it. */
+async function searchSimilarFetch(query,kinds,limit){
+  const q=String(query||'').trim();
+  if(q.length<2||(typeof portalMay==='function'&&!portalMay('search_similar')))return {on:false,hits:[]};
+  try{return await api('search_similar',{query:q,kinds,limit:limit||12})}catch(e){return {on:false,hits:[]}}
+}
+/** Fill `box` (a container under a filter's list) with similar results after a short pause; keep(hit) drops what the list already shows,
+   card(r) draws one result. A newer call or an empty query clears the box first. */
+function searchSimilarInto(box,query,kinds,keep,card,title){
+  const mine=++searchSimilarSeq;clearTimeout(searchSimilarInto.timer);
+  box.replaceChildren();box.hidden=true;
+  if(String(query||'').trim().length<2)return;
+  searchSimilarInto.timer=setTimeout(async()=>{
+    const res=await searchSimilarFetch(query,kinds);
+    if(mine!==searchSimilarSeq)return;
+    const hits=(res.hits||[]).filter(keep),cards=hits.map(card).filter(Boolean);
+    if(!cards.length)return;
+    const grid=el('div',undefined,'grid similar-grid');grid.append(...cards);
+    box.replaceChildren(searchSimilarHead(cards.length,title),grid);box.hidden=false;
+  },350);
 }
 /** A file hit (from search_files or search_everything): preview it in the file dialog, as of the revision the match is in. */
 async function openFoundFile(r,words){
@@ -106,7 +143,7 @@ async function openSearchHit(kind,h,words=[]){
 }
 /** Jump to (static/ui/command-palette.js): what a query finds inside the hub, as palette items. */
 async function searchEverythingItems(q,kinds){
-  const res=await api('search_everything',{query:q,limit:4,kinds}),words=searchWords(q),out=[];
+  const res=await api('search_everything',{query:q,limit:4,kinds,similar:false}),words=searchWords(q),out=[];
   const cut=(s,n)=>{s=String(s||'').replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'…':s};
   for(const [kind,hits] of Object.entries(res.groups||{}))
     for(const h of hits){

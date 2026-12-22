@@ -196,3 +196,22 @@ class DesktopAppSourceTests(unittest.TestCase):
   publish=job(text,'publish'); self.assertIn('contents: write',publish); self.assertIn("needs.plan.outputs.attach == 'true'",publish)
   self.assertIn("github.event.workflow_run.conclusion == 'success'",job(text,'plan'))
   self.assertIn('persist-credentials: false',job(text,'build'))
+  plan=job(text,'plan')   # 1.111.2: the first real run failed with "base64: Broken pipe" when sed stopped early under pipefail
+  self.assertIn('src=$(gh api "repos/$GH_REPO/contents/server.py?ref=$sha" --jq .content | base64 -d)',plan)
+  self.assertNotIn('| base64 -d | sed',plan); self.assertNotIn('| grep -q',plan)
+  flatpak=job(text,'flatpak')   # 1.113.1: Flathub's shared modules at one fixed commit, not whatever is newest
+  self.assertIn('fetch -q --depth 1 https://github.com/flathub/shared-modules 34add58f536223b780a3c9f077980cdaa51fc81f',flatpak)
+  self.assertNotIn('git clone',flatpak)
+ def test_the_flatpak_tray_library_installs_into_app_lib(self):
+  try: import yaml
+  except ImportError: self.skipTest('PyYAML is not installed')
+  m=yaml.safe_load((self.APP/'flatpak/org.aiworkspacehub.desktop.yml').read_text(encoding='utf-8'))
+  # 1.113.1: the apt flatpak-builder let CMake put ayatana-ido in /app/lib64, where libayatana-indicator's pkg-config could not find it
+  def cmake(mods):
+   for mod in mods:
+    if isinstance(mod,dict):
+     if mod.get('buildsystem','').startswith('cmake'): yield mod
+     yield from cmake(mod.get('modules') or [])
+  found=list(cmake(m['modules'])); self.assertEqual(sorted(x['name'] for x in found),['ayatana-ido','libayatana-appindicator','libayatana-indicator'])
+  for mod in found: self.assertIn('-DCMAKE_INSTALL_LIBDIR=lib',mod['config-opts'],mod['name'])
+  for mod in m['modules']: self.assertNotIsInstance(mod,str)   # no whole module taken from shared-modules; only intltool and the patches are

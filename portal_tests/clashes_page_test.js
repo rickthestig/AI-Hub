@@ -29,7 +29,7 @@ async function page(search, hash, reply) {
     assert.strictEqual(url, '../api/rpc'); assert.strictEqual(init.headers['X-AI-Request'], '1');
     const body = reply(op, args); return { status: 200, ok: true, json: async () => body };
   };
-  const g = { document: { getElementById: id => byId[id], createElement: tag => new Node(tag) }, location, fetch, confirm: () => true,
+  const g = { document: { getElementById: id => byId[id], createElement: tag => new Node(tag) }, location, fetch, askYesNo: async () => true,   // hub 1.226.0: the page's own question (static/js/ask.js)
     addEventListener: (k, f) => { listeners[k] = f; }, URLSearchParams, URL, Date, Math, encodeURIComponent };
   new Function(...Object.keys(g), src)(...Object.values(g));
   const settle = () => new Promise(r => setTimeout(r, 20));

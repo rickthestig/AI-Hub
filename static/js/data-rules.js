@@ -18,7 +18,7 @@ function dataRulesRole(){   // static/js/admins.js (hub 1.45.0): the hub account
 }
 function dataRulesOwner(){return dataRulesRole()==='owner'}
 function dataRulesCanHold(){return ['owner','security'].includes(dataRulesRole())}
-function dataRulesWhen(t){return t?new Date(t*1000).toLocaleString():''}
+function dataRulesWhen(t){return t?fmtDateTime(t):''}   // hub 1.217.0: static/js/display.js
 function dataRulesDays(n){return n===1?'1 day':n.toLocaleString()+' days'}
 function dataRulesCounts(counts){
   const parts=[];
@@ -56,7 +56,7 @@ function dataRulesBuild(){
     }
     if(!Object.keys(changed).length){notice('Nothing changed.');return}
     const shorter=s.retention.filter(k=>k.kind in changed&&(changed[k.kind]||k.builtin)<k.keeps);
-    if(shorter.length&&!confirm(`Keep ${shorter.map(k=>k.label.toLowerCase()+' for '+dataRulesDays(changed[k.kind]||k.builtin)).join('; ')}? Older records go within the hour, except what a legal hold covers. This cannot be undone.`))return;
+    if(shorter.length&&!await askYesNo({title:'Keep these records for less time?',text:`Keep ${shorter.map(k=>k.label.toLowerCase()+' for '+dataRulesDays(changed[k.kind]||k.builtin)).join('; ')}? Older records go within the hour, except what a legal hold covers. This cannot be undone.`,yes:'Save shorter times',danger:true}))return;
     dataRulesFill(await api('data_retention_set',changed),true);notice('Saved the retention times.');
   });
   const also=el('div');also.id='data-retention-also';
@@ -147,7 +147,7 @@ function dataRulesFillFields(s){
   if(owner&&c.clearable){
     const b=el('button','Clear copies of ended holds','sm danger-ghost');b.type='button';b.id='data-holds-clear';
     b.onclick=busyHandler(b,async()=>{
-      if(!confirm(`Delete the ${c.clearable.toLocaleString()} ${c.clearable===1?'copy':'copies'} kept for legal holds that have ended? Copies an open hold covers stay. This cannot be undone.`))return;
+      if(!await askYesNo({title:'Delete the copies of ended holds?',text:`Delete the ${c.clearable.toLocaleString()} ${c.clearable===1?'copy':'copies'} kept for legal holds that have ended? Copies an open hold covers stay. This cannot be undone.`,yes:'Delete copies',danger:true}))return;
       const r=await api('legal_hold_copies_clear');notice(`Deleted ${r.cleared.toLocaleString()} kept ${r.cleared===1?'copy':'copies'}.`);await dataRulesLoad();
     });
     cbox.append(b);
@@ -189,7 +189,7 @@ function dataRulesHoldRow(h){
   if(h.open&&dataRulesOwner()){
     const b=el('button','End hold','sm');b.type='button';b.dataset.hold=h.id;
     b.onclick=busyHandler(b,async()=>{
-      const why=prompt(`End the legal hold on ${h.name}? What it covered follows the retention times again, so older records may go within the hour.\n\nWhy is it ending (a matter closed, a request withdrawn)?`,'');
+      const why=await askText({title:`End the legal hold on ${h.name}?`,text:'What it covered follows the retention times again, so older records may go within the hour.',label:'Why is it ending?',hint:'A matter closed, a request withdrawn.',required:true,yes:'End hold',danger:true});
       if(why===null)return;
       if(!why.trim())throw Error('Say why the hold is ending; nothing changed.');
       await api('legal_hold_end',{id:h.id,reason:why});notice(`Ended the legal hold on ${h.name}.`);await dataRulesLoad();
@@ -202,11 +202,10 @@ async function dataRulesDeleteProject(id){
   if(!id)throw Error('Choose a project.');
   const p=await api('project_data_delete',{project_id:id});
   if(p.held)throw Error(p.warnings[0]||'A legal hold covers this project, so it cannot be deleted.');
-  if(!confirm(`Permanently delete "${p.name}" and everything the hub keeps about it: ${dataRulesCounts(p.counts)}? Its ${p.audit_kept.toLocaleString()} audit trail ${p.audit_kept===1?'entry stays':'entries stay'} for the trail's kept days. Export it first if you may need it. This cannot be undone.`))return;
-  const typed=prompt(`Type the project's name to delete it:\n${p.name}`);
-  if(typed===null)return;
-  if(typed.trim()!==p.name&&typed.trim()!==p.id)throw Error('The typed name did not match; nothing was deleted.');
-  const r=await api('project_data_delete',{project_id:id,confirm:typed.trim()});
+  // hub 1.211.0: the question and the name to type are one pop-up (static/js/ask.js); the project's id is still taken too
+  if(!await askTyped({title:`Delete "${p.name}"?`,text:`This permanently deletes "${p.name}" and everything the hub keeps about it: ${dataRulesCounts(p.counts)}. Its ${p.audit_kept.toLocaleString()} audit trail ${p.audit_kept===1?'entry stays':'entries stay'} for the trail's kept days. Export it first if you may need it. This cannot be undone.`,
+    expect:p.name,accept:[p.id],expectLabel:"Type the project's name to delete it: ",label:"The project's name",mismatch:'The typed name does not match, so nothing was deleted.',yes:'Delete project'}))return;
+  const r=await api('project_data_delete',{project_id:id,confirm:p.name});
   if(typeof current!=='undefined'&&current&&current.id===id)current=null;
   if(typeof refresh==='function')await refresh().catch(()=>{});
   notice(`Deleted ${r.name} and its data.`);await dataRulesLoad();
@@ -215,11 +214,9 @@ async function dataRulesDeletePerson(user){
   if(!user)throw Error('Choose a person.');
   const p=await api('person_data_delete',{user});
   if(p.blocked.length)throw Error(p.blocked.join(' '));
-  if(!confirm(`Permanently delete ${p.name} and their personal records: ${dataRulesCounts(p.counts)}? What they made in projects stays, and their ${p.audit_kept.toLocaleString()} audit trail ${p.audit_kept===1?'entry stays':'entries stay'} for the trail's kept days. Export their data first if you may need it. This cannot be undone.`))return;
-  const typed=prompt(`Type their name to delete them:\n${p.name}`);
-  if(typed===null)return;
-  if(typed.trim()!==p.name)throw Error('The typed name did not match; nothing was deleted.');
-  const r=await api('person_data_delete',{user,confirm:typed.trim()});
+  if(!await askTyped({title:`Delete ${p.name}?`,text:`This permanently deletes ${p.name} and their personal records: ${dataRulesCounts(p.counts)}. What they made in projects stays, and their ${p.audit_kept.toLocaleString()} audit trail ${p.audit_kept===1?'entry stays':'entries stay'} for the trail's kept days. Export their data first if you may need it. This cannot be undone.`,
+    expect:p.name,expectLabel:'Type their name to delete them: ',label:'Their name',mismatch:'The typed name does not match, so nothing was deleted.',yes:'Delete person'}))return;
+  const r=await api('person_data_delete',{user,confirm:p.name});
   notice(`Deleted ${r.name} and their personal records.`);await dataRulesLoad();
 }
 async function dataRulesLoad(){

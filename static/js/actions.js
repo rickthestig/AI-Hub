@@ -19,18 +19,17 @@ $('restore-revision').onclick=busyHandler($('restore-revision'),async()=>{
 });
 $('compare-latest').onclick=busyHandler($('compare-latest'),()=>showDiff(current.selected_revision,current.revision));
 $('archive-project').onclick=busyHandler($('archive-project'),async()=>{
-  const archive=!current.archived;
-  if(archive&&!confirm(`Archive "${current.name}"? It is hidden from the default list but everything is kept and it still syncs.`))return;
-  await api('project_archive',{project_id:current.id,archived:archive});
-  await openProject(current.id);
+  const archive=!current.archived,id=current.id;   // hub 1.226.0: the id is read before the question, which no longer blocks the page
+  if(archive&&!await askYesNo({title:`Archive "${current.name}"?`,text:'It is hidden from the default list but everything is kept and it still syncs.',yes:'Archive project'}))return;
+  await api('project_archive',{project_id:id,archived:archive});
+  await openProject(id);
   notice(archive?'Project archived.':'Project unarchived.');
 });
 $('delete-project').onclick=busyHandler($('delete-project'),async()=>{
-  const id=current.id;
-  if(!confirm(`Permanently delete "${current.name}" with its whole history? This cannot be undone.`))return;
-  const typed=prompt(`Type the project id to confirm deletion:\n${id}`);
-  if(typed===null)return;
-  if(typed.trim()!==id)throw Error('The typed id did not match; nothing was deleted.');
+  const id=current.id,name=current.name;
+  // hub 1.211.0 (Q-10): one pop-up that asks for the project's name (its id also works), not two browser boxes and a random id to retype
+  if(!await askTyped({title:`Delete "${name}"?`,text:'This permanently deletes the project with its whole history. This cannot be undone.',expect:name,accept:[id],
+    expectLabel:"Type the project's name to delete it: ",label:"The project's name",mismatch:'The typed name does not match, so nothing was deleted.',yes:'Delete project'}))return;
   await api('project_delete',{project_id:id,confirm:id});
   current=null;
   view('projects');
@@ -76,8 +75,9 @@ $('prune-run').onclick=busyHandler($('prune-run'),async()=>{
   if(!prunePreview||!prunePreview.revisions)return;
   const keep=keepLastValue();
   if(keep!==prunePreview.keep){resetPrune();throw Error('Preview again after changing the number.')}
-  if(!confirm(`Prune ${prunePreview.revisions} old revision(s)? Pruned revisions keep only a one-line summary and can no longer be opened, compared or restored. The newest ${keep} revisions are kept.`))return;
-  const r=await api('checkpoints_prune',{project_id:current.id,keep_last:keep,keep_days:0,dry_run:false});
-  await openProject(current.id);
+  const id=current.id;
+  if(!await askYesNo({title:`Prune ${prunePreview.revisions} old revision(s)?`,text:`Pruned revisions keep only a one-line summary and can no longer be opened, compared or restored. The newest ${keep} revisions are kept.`,yes:'Prune revisions',danger:true}))return;
+  const r=await api('checkpoints_prune',{project_id:id,keep_last:keep,keep_days:0,dry_run:false});
+  await openProject(id);
   notice(`Pruned ${r.revisions} revision(s), freed about ${fmtBytes(r.bytes)}.`);
 });

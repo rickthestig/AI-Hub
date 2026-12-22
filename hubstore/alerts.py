@@ -30,6 +30,16 @@ def alerts():
    names=deps_alerts(c)
    if names: add('deps-issues','warn',f"Known security issues in the dependencies of {', '.join(names[:5])}"+(f' and {len(names)-5} more' if len(names)>5 else '')+" (each project's Settings tab, Dependencies)")
   except Exception: pass
+  try:
+   from hubstore.impact import impact_alerts   # 1.124.0, here for the same reason
+   names=impact_alerts(c)
+   if names: add('impact','warn',f"Changes in other projects to check in {', '.join(f'{n} ({k})' for n,k in names[:5])}"+(f' and {len(names)-5} more projects' if len(names)>5 else '')+" (each project's Overview, Impact map)")
+  except Exception: pass
+  try:
+   from hubstore.detections import detection_alerts   # 1.126.0, here for the same reason
+   sev=detection_alerts(c); n=sum(sev.values())
+   if n: add('detections','error' if sev.get('high') else 'warn',f"{n} open detection case{'' if n==1 else 's'}"+(f" ({sev['high']} high)" if sev.get('high') else '')+' (Settings, Security, Detections)')
+  except Exception: pass
   if held: add('deploys-held','warn',f'{held} deploy(s) to home computers wait for your approval in the portal (Settings, Approvals)')
   from hubstore.guardrails import _stop   # here, not at the top: guardrails comes later (store.py MODULES)
   stop=_stop(c)   # 1.42.0: the stop switch

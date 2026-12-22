@@ -287,13 +287,19 @@ def _claim_environment(c,r,development=False,device_id=None):
     return None   # hub 1.104.2: the board's leader plans and reviews with the computer's own agent, outside Docker; the work stays in it
    if development is not True:
     raise ValueError('This project requires an explicit Docker worker claim with client 1.43 or newer')
+   from hubstore import worker_providers
    if board:
     report=worker_status.ready_reports(c,env['profile'],time.time()).get(device_id)
+    if env.get('require_review') and not (report and report.get('required_review')):
+     raise ValueError('Required review needs an OpenCode Docker worker')
     if report and report.get('opencode_stack') and r['agent'] not in ('','opencode'):
      raise ValueError('This receiver runs only OpenCode for Docker work')
     if not report:
      raise ValueError('Report current Docker readiness for this profile before taking board work')
-   return env
+    if report.get('opencode_stack'):   # hub 1.216.0: the provider list; a hub with its four built-in providers and nothing else picked hands out what it always did
+     models,why=worker_providers.stack_offer(c,env,report.get('models'))
+     if not models: raise ValueError(why)
+   return worker_providers.for_worker(c,env)   # hub 1.216.0: adds the listed providers no client knows by itself, with each key file's name only
 
 def _work_scope(c,handoff):
  row=c.execute("SELECT id,project,title,detail,fix,attempts FROM board_tasks WHERE handoff=? AND status='underway' AND stage IN ('','work','fix')",(handoff,)).fetchone()
@@ -371,6 +377,9 @@ def prompt_handoff_report(device_id,handoff_id,state,detail='',checkpoint=None):
   if state=='declined': c.execute("UPDATE prompt_handoffs SET status='declined',finished=?,detail=?,progress='',claimed_by=COALESCE(claimed_by,?) WHERE id=?",(time.time(),detail,device_id,handoff_id))
   else: c.execute('UPDATE prompt_handoffs SET progress=?,progress_by=?,detail=? WHERE id=?',(state,device_id,detail,handoff_id))
  if state=='declined': _problem('prompt_handoff_declined','refused','declined',detail or 'Declined on that computer without a reason',device_id,r)
+ if state=='declined':
+  from hubstore.board_pickup import wake
+  wake(handoff_id)   # 1.141.0
  return {'reported':True}
 def _problem(op,outcome,reason,why,device_id,r,later=False,**extra):
  """1.83.0: a prompt handoff (a quick task, a routine's run or a board task) that a computer or app failed or declined, in the audit trail
@@ -412,6 +421,8 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
   c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
   out=_view(c,_row(c,handoff_id),full=False)
  alert_prompt_handoff(device_id,failed,handoff_id)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
+ from hubstore.board_pickup import wake   # 1.141.0: a board task's answer moves it on at once, not at the board's next look
+ wake(handoff_id)
  if failed: _problem('prompt_handoff_failed','failed','handoff',text[:AUDIT_WHY],device_id,r)   # the start of its reason, secrets removed by the trail
  return with_secrets(out,found)
 def _may_read(c,r,device_id):

@@ -339,7 +339,7 @@ async function fileExplorerOpen(projectId){
 }
 function fxHomeButton(){
   const anchor=$('home-refresh');if(!anchor||$('home-explorer'))return;
-  const b=el('button','File explorer','ghost sm');b.id='home-explorer';b.type='button';
+  const b=el('button','File explorer','sm');b.id='home-explorer';b.type='button';
   b.title='Browse every project\'s folders and files';
   b.onclick=run(()=>fileExplorerOpen());
   anchor.before(b);

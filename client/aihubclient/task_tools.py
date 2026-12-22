@@ -56,6 +56,11 @@ SYSTEM = frozenset({'etc', 'root', 'boot', 'proc', 'sys', 'dev', 'bin', 'sbin', 
 DRIVE = re.compile(r'([A-Za-z]):(/.*)?')
 SHELLS = frozenset({'bash', 'sh', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'env', 'sudo', 'doas', 'su',
                     'xargs', 'nohup', 'eval', 'exec', 'busybox', 'wsl', 'nice', 'timeout', 'time', 'watch', 'script', 'expect', 'runas'})
+# Programs that reach past this user or out of the task's container: a rule for any of them would let a task become root on the computer
+# (`docker run --privileged -v /:/host`). A task with a development container gets one narrow rule for that container instead (apply).
+HOST_ESCAPES = frozenset({'docker', 'podman', 'nerdctl', 'kubectl', 'lxc', 'incus', 'virsh', 'systemd-run', 'systemctl', 'pkexec', 'chroot',
+                          'nsenter', 'unshare', 'mount', 'machinectl', 'flatpak-spawn'})
+CONTAINER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
 
 def rules(tools):
@@ -69,7 +74,7 @@ def rules(tools):
             continue
         if kind == 'command':
             name = name[:-4] if name.lower().endswith('.exe') else name
-            if name.lower() in SHELLS:
+            if name.lower() in SHELLS or name.lower() in HOST_ESCAPES:
                 continue
             rule = f'Bash({name}:*)'
         else:
@@ -167,10 +172,10 @@ def _under(a, b):
     return len(pa) >= len(pb) and pa[:len(pb)] == pb
 
 
-def apply(hub, t, folder, home=None):
+def apply(hub, t, folder, home=None, container=''):
     """Before a task runs in `folder`: write the hub's own MCP server and, for board work for a project, its project's commands and MCP servers
     as Claude Code allow rules (unless Use tools is off for it), and the folders outside its own that the owner allowed. Returns the rules
-    written ([] when there are none)."""
+    written ([] when there are none). container: the task's own development container, which gets one rule, docker exec into it."""
     project = t.get('project') or ''
     web = t.get('from_device') == 'web'
     board = web and isinstance(project, str) and bool(project)
@@ -178,6 +183,8 @@ def apply(hub, t, folder, home=None):
     use = not (got and got.get('use_tools') is False)
     allow = [f'mcp__{HUB_SERVER}'] if hub_tools_allowed(home) else []
     allow += [r for r in (rules(fetch(hub, project)) if board and use else []) if r not in allow]
+    if isinstance(container, str) and CONTAINER_NAME.fullmatch(container):
+        allow.append(f'Bash(docker exec {container}:*)')
     dirs = []
     for f in (got or {}).get('folders') or []:
         if not isinstance(f, dict):

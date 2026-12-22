@@ -213,7 +213,7 @@ def _reset_sign_in(path):
  """The same as python -m hubweb.recover --reset-factors, on the staged copy: the new hub opens its first-run setup again."""
  c=sqlite3.connect(path)
  try:
-  for sql in ("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window','password','totp','reg_challenge')",'DELETE FROM login_passkeys',
+  for sql in ("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window','password','totp','reg_challenge','setup_more')",'DELETE FROM login_passkeys',
               'DELETE FROM sso_owner','DELETE FROM portal_sessions','DELETE FROM sso_sessions','DELETE FROM sso_requests','DELETE FROM break_glass_sessions','DELETE FROM oauth_requests'):
    try: c.execute(sql)
    except sqlite3.OperationalError: pass   # a table an older hub did not have

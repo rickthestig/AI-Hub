@@ -11,3 +11,6 @@ homepage-before-ai.html
 .env
 .venv
 desktop
+
+deploy/demo/data
+deploy/demo/web-token

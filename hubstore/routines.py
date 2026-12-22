@@ -20,6 +20,7 @@ from hubstore.lookups import _label
 from hubstore.prompt_handoffs import AUTO_RE, PROMPT_MAX, WAITING, _auto, _target, _target_label, prompt_handoff_create
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.settings import HANDOFF_DAYS, NAME_RE
+from hubstore.undo import undo_keep, undo_kind, undo_put, undo_rows, undo_tick
 
 MAX_ROUTINES=100; NAME_MAX=80; RUNS_KEEP=50; RUN_REPLY=1500
 EVERY_MIN=15; EVERY_MAX=7*24*60   # minutes
@@ -28,6 +29,10 @@ DAY_SETS={'daily':tuple(range(7)),'weekdays':tuple(range(5)),'weekends':(5,6)}
 DAY_NAMES=('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
 TZ_RE=re.compile(r'[A-Za-z0-9_+\-/]{1,64}')
 SKIPPED='Skipped: the previous run had not finished'
+# 1.150.0: automation recipes (hubstore/recipes.py) hook in here, so recipes run on the routines' own schedule and background look.
+SAVERS=[]; VIEWS=[]; DELETES=[]; SENDERS=[]; TICKS=[]; PROMPTLESS=[]
+UNDO_TABLES=[('routine_runs','routine')]   # 1.214.0: the tables whose rows go with a routine (table, the column naming it), kept for Undo; recipes add theirs
+TICKS.append(undo_tick)   # 1.214.0: the background look also clears what can no longer be undone (hubstore/undo.py)
 with connect() as c:
  c.executescript('''
  CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,name TEXT NOT NULL,prompt TEXT NOT NULL,target TEXT NOT NULL DEFAULT '',
@@ -132,6 +137,7 @@ def _view(c,r):
   next_run=r['next_run'] if r['enabled'] and p[0] else None,when=_when(p,zone_name),runs=runs,last_run=_run_view(c,last) if last else None)
  d['plan']=dict(kind=p[0],minutes=p[1] if p[0]=='every' else None,days=[DAYS[x] for x in p[1]] if p[0]=='at' else [],at=f'{p[2]:02d}:{p[3]:02d}' if p[0]=='at' else '')
  if note: d['note']=note
+ for fn in VIEWS: d.update(fn(c,r))
  return d
 def _get(c,routine_id):
  r=c.execute('SELECT * FROM routines WHERE id=?',(routine_id,)).fetchone() if isinstance(routine_id,str) and routine_id else None
@@ -144,18 +150,22 @@ def routines_list():
  with connect() as c:
   rows=c.execute('SELECT * FROM routines ORDER BY enabled DESC,lower(name),id').fetchall()
   return dict(routines=[_view(c,r) for r in rows],now=time.time(),limits=dict(max=MAX_ROUTINES,every_minutes=[EVERY_MIN,EVERY_MAX],prompt=PROMPT_MAX,name=NAME_MAX))
-def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str='',schedule: str='',tz: str='',utc_offset=None,enabled: bool=True):
+def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str='',schedule: str='',tz: str='',utc_offset=None,enabled: bool=True,recipe: dict | None=None):
  """Admin: add a routine (no id) or change one. `to` is where each run goes (a computer, client or app by name or id, "auto" or
  "auto:tag,tag", or empty for whoever takes it first); computers and keys are stored by id, so renaming one keeps the routine.
  `schedule`: empty for a saved prompt you send yourself, "every 30m" / "every 6h" (15 minutes to 7 days), or "daily 02:00",
  "weekdays 07:30", "weekends 09:00", "mon,thu 18:00". `tz` is an IANA zone such as America/Chicago; `utc_offset` (minutes east of UTC) is
- used where this hub has no time zone data. A changed schedule or a routine turned back on counts from now."""
+ used where this hub has no time zone data. A changed schedule or a routine turned back on counts from now.
+ recipe (1.150.0, docs/recipes.md): an automation recipe for the routine ({kind, project, trigger, paths, exclude, role, approval,
+ destination, output, max_day, quiet}); {} or kind "" removes it, and leaving it out keeps the routine's recipe as it is. A recipe needs no
+ prompt: the prompt is added to it as extra instructions."""
  if not isinstance(name,str) or not name.strip() or len(name.strip())>NAME_MAX: raise ValueError(f'A routine needs a name of up to {NAME_MAX} characters')
- if not isinstance(prompt,str) or not prompt.strip(): raise ValueError('The prompt is empty')
+ if not isinstance(prompt,str): raise ValueError('The prompt is empty')
+ if recipe is not None and not isinstance(recipe,dict): raise ValueError('recipe: an object with kind and project, or {} to remove it')
  if len(prompt)>PROMPT_MAX: raise ValueError(f'The prompt is limited to {PROMPT_MAX} characters')
  if not isinstance(agent,str) or (agent.strip() and not NAME_RE.fullmatch(agent.strip())): raise ValueError('agent must be a short name such as codex')
  if not isinstance(enabled,bool): raise ValueError('enabled is true or false')
- if not isinstance(tz,str) or (tz and not TZ_RE.fullmatch(tz)): raise ValueError('tz is a time zone name such as America/Chicago')
+ if not isinstance(tz,str) or (tz and not TZ_RE.fullmatch(tz)): raise ValueError('tz is a time zone name such as Europe/Berlin or America/New_York')
  if utc_offset=='': utc_offset=None
  if utc_offset is not None and (isinstance(utc_offset,bool) or not isinstance(utc_offset,int) or not -14*60<=utc_offset<=14*60): raise ValueError('utc_offset is minutes east of UTC, from -840 to 840')
  if not isinstance(to,str): raise ValueError('Invalid target')
@@ -163,13 +173,14 @@ def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str=''
  if tz and tz.upper()!='UTC':
   zone,_,note=_zone(tz,utc_offset)
   if zone is datetime.timezone.utc or (note and _tzdata()): raise ValueError('Unknown time zone: '+tz)
- found=secret_gate('handoffs','web',dict(prompt=prompt))   # the owner's own routine: warned only (hubstore/secret_checks.py)
+ found=secret_gate('handoffs','web',dict(prompt=prompt)) if prompt.strip() else {}   # the owner's own routine: warned only (hubstore/secret_checks.py)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   needs=_auto(to)
   target=('auto'+(':'+','.join(needs) if needs else '')) if needs is not None else _target(c,to,'web')   # stored resolved, so a rename keeps it
   old=c.execute('SELECT * FROM routines WHERE id=?',(id,)).fetchone() if id else None
   if id and not old: raise ValueError('No such routine')
+  if not prompt.strip() and not any(fn(c,id,recipe) for fn in PROMPTLESS): raise ValueError('The prompt is empty')
   canon=_canon(p); zone=_zone(tz,utc_offset)[0]
   if old and old['enabled'] and enabled and old['schedule']==canon and old['tz']==tz and old['utc_offset']==utc_offset and old['next_run']: nxt=old['next_run']
   else: nxt=_next(p,zone,now) if enabled else None
@@ -181,13 +192,31 @@ def routine_save(id: str='',name: str='',prompt: str='',to: str='',agent: str=''
    id=secrets.token_hex(6)
    c.execute('INSERT INTO routines(id,name,prompt,target,agent,schedule,tz,utc_offset,enabled,created,updated,next_run) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     (id,name.strip(),prompt,target,agent,canon,tz,utc_offset,int(enabled),now,now,nxt))
+  for fn in SAVERS: fn(c,id,recipe,target,enabled)
   return with_secrets(_view(c,_get(c,id)),found)
-def routine_delete(id: str):
- """Admin: delete a routine and its list of runs. Quick tasks it already sent stay in the quick tasks list."""
+def routine_delete(id: str,undo: bool=False):
+ """Admin: delete a routine and its list of runs. Quick tasks it already sent stay in the quick tasks list. undo (hub 1.214.0, the portal's
+ Undo; hubstore/undo.py): keep the routine, its runs and its recipe for an hour and answer with `undo`, the value undo_restore takes to
+ bring it back as it was (same id, schedule, next run and runs)."""
+ if not isinstance(undo,bool): raise ValueError('undo must be true or false')
+ token=''
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); _get(c,id)
+  c.execute('BEGIN IMMEDIATE'); r=_get(c,id)
+  if undo: token=undo_keep(c,'routine',r['name'],dict(routine=dict(r),tables={t:undo_rows(c,t,f'{col}=?',(id,)) for t,col in UNDO_TABLES}),who='web')
+  for fn in DELETES: fn(c,id)
   c.execute('DELETE FROM routine_runs WHERE routine=?',(id,)); c.execute('DELETE FROM routines WHERE id=?',(id,))
- return {'deleted':True}
+ return {'deleted':True,'undo':token,'name':r['name']} if token else {'deleted':True}
+def _routine_restore(c,p,ctx,row):
+ """Undo of a delete (hubstore/undo.py): the routine and the rows that went with it, as they were. A time it missed meanwhile runs once."""
+ r=p['routine']
+ if c.execute('SELECT 1 FROM routines WHERE id=?',(r['id'],)).fetchone(): raise ValueError('it is already back')
+ if c.execute('SELECT count(*) FROM routines').fetchone()[0]>=MAX_ROUTINES: raise ValueError(f'a hub keeps up to {MAX_ROUTINES} routines: delete one first')
+ known={t for t,_ in UNDO_TABLES}
+ undo_put(c,'routines',r)
+ for t,rows in (p.get('tables') or {}).items():
+  if t not in known: continue   # a table of a module this hub no longer loads
+  for x in rows: undo_put(c,t,x)
+undo_kind('routine',_routine_restore,owner=True,noun=('routine','routines'))
 def routine_runs(id: str,limit: int=20):
  """Admin: a routine's runs, newest first: when, how (schedule or send now), the quick task's status, who took it, and the start of the answer."""
  with connect() as c:
@@ -199,7 +228,11 @@ def routine_run(id: str):
  return _send(r,'now',time.time())
 
 def _send(r,how,now):
- """One run: the routine's prompt as a quick task from the web portal, recorded in its runs (a refusal is recorded as failed, not raised)."""
+ """One run: the routine's prompt as a quick task from the web portal, recorded in its runs (a refusal is recorded as failed, not raised).
+ A routine with a recipe runs the recipe instead (hubstore/recipes.py)."""
+ for fn in SENDERS:
+  got=fn(r,how,now)
+  if got is not None: return got
  try:
   h=prompt_handoff_create('web',r['prompt'],r['target'],r['agent'])
   outcome,handoff,detail='sent',h['id'],h.get('warning') or ''
@@ -223,9 +256,12 @@ def _busy(c,routine_id,now):
 def routines_tick(now=None):
  """Background (every 30 s): send the routines that are due. Each due routine's next time is moved on first, in one transaction, so a run is
  never sent twice; a time missed while the hub was down runs once. Returns the runs it made."""
- now=now or time.time(); due=[]
+ now=now or time.time(); due=[]; extra=[]
+ for fn in TICKS:   # recipes a save, a failed check or a retry made due, and their answers (hubstore/recipes.py)
+  try: extra+=fn(now)
+  except Exception: pass
  with connect() as c:
-  if not c.execute("SELECT 1 FROM routines WHERE enabled=1 AND schedule!='' AND next_run<=? LIMIT 1",(now,)).fetchone(): return []   # the usual case: a read, no lock
+  if not c.execute("SELECT 1 FROM routines WHERE enabled=1 AND schedule!='' AND next_run<=? LIMIT 1",(now,)).fetchone(): return extra   # the usual case: a read, no lock
   c.execute('BEGIN IMMEDIATE')
   for r in c.execute("SELECT * FROM routines WHERE enabled=1 AND schedule!='' AND next_run IS NOT NULL AND next_run<=?",(now,)).fetchall():
    try: p=_parse(r['schedule']); zone=_zone(r['tz'],r['utc_offset'])[0]
@@ -239,7 +275,7 @@ def routines_tick(now=None):
    c.execute('INSERT INTO routine_runs(routine,at,how,outcome,detail) VALUES(?,?,?,?,?)',(r['id'],now,'schedule','skipped',SKIPPED))
    c.execute('DELETE FROM routine_runs WHERE routine=? AND id<=(SELECT id FROM routine_runs WHERE routine=? ORDER BY id DESC LIMIT 1 OFFSET ?)',(r['id'],r['id'],RUNS_KEEP))
   out.append(dict(routine=r['id'],outcome='skipped'))
- return out
+ return extra+out
 def routine_names(handoff_ids):
  """The routine that sent each of these quick tasks, by handoff id (for the quick tasks list)."""
  ids=[i for i in handoff_ids if isinstance(i,str)][:500]

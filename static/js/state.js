@@ -22,8 +22,12 @@ function statePanel(){
   for(const [v,t] of MERGE_MODES){const o=el('option',t);o.value=v;mode.append(o)}
   const modeLabel=el('label','Merge pending notes');modeLabel.append(mode);
   const save=el('button','Save settings','primary');save.type='submit';
+  const start=document.createElement('select');start.id='state-start-page';   // 1.123.0: the self-updating start page (static/js/start-page.js)
+  if(typeof startModeFill==='function')startModeFill(start);
+  const startLabel=el('label','How the hub keeps the start page');startLabel.append(start);
   form.append(pair(field('State page','state-file'),field('History archive','state-archive')),pair(field('Pending notes folder','state-notes-dir'),modeLabel),
-    pair(field('Recent lines kept on the state page','state-recent','number'),field('Suggested longest state page (bytes)','state-limit','number')),save);
+    pair(field('Recent lines kept on the state page','state-recent','number'),field('Suggested longest state page (bytes)','state-limit','number')),
+    pair(startLabel,field('Quiet minutes before the start page is brought up to date','state-start-quiet','number')),save);
   const intro=el('p','The hub merges each note (a .md or .txt file in the notes folder) into the history archive, newest first, adds a line for it between <!-- aihub:recent --> and <!-- /aihub:recent --> on the state page when the page has them, and removes the note, as one new revision.','muted small-note');
   // The project's Settings tab holds the form (static/index.html #state-settings-home); a page without that tab keeps it here, folded.
   const home=$('state-settings-home');
@@ -41,7 +45,7 @@ function statePanel(){
   form.onsubmit=busyHandler(save,async()=>{
     const num=id=>parseInt($(id).value||'0',10)||0;
     await api('project_state_configure',{project_id:current.id,state_file:$('state-file').value.trim(),archive_file:$('state-archive').value.trim(),notes_dir:$('state-notes-dir').value.trim(),
-      merge:mode.value,recent:num('state-recent'),state_limit:num('state-limit')});
+      merge:mode.value,recent:num('state-recent'),state_limit:num('state-limit'),...(start.value?{start_page:start.value,start_quiet:num('state-start-quiet')||15}:{})});
     notice('Saved the state settings for this project.');await renderProjectState();
   });
   $('pane-overview').append(p);
@@ -67,4 +71,7 @@ async function renderProjectState(){
   $('state-memories').textContent=!s.memories.stale_days?'Memories are not flagged when nobody touches them.':stale.length?`${stale.length} memor${stale.length===1?'y':'ies'} not touched in ${s.memories.stale_days} days: ${stale.slice(0,5).map(m=>m.name).join(', ')}${stale.length>5?', …':''}. Check them under Memories.`:`Every memory here was touched in the last ${s.memories.stale_days} days.`;
   for(const [id,v] of [['state-file',cfg.state_file],['state-archive',cfg.archive_file],['state-notes-dir',cfg.notes_dir],['state-recent',cfg.recent],['state-limit',cfg.state_limit]])$(id).value=String(v);
   $('state-merge-mode').value=cfg.merge;
+  if(typeof startModeFill==='function')startModeFill($('state-start-page'));
+  if(cfg.start_page){$('state-start-page').value=cfg.start_page;$('state-start-quiet').value=String(cfg.start_quiet||15)}
+  if(typeof renderStartPage==='function')renderStartPage(s);   // 1.123.0 (static/js/start-page.js)
 }

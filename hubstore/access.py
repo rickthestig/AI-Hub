@@ -46,6 +46,8 @@ READ_OPS|={'me_review_diff'}   # 1.52.0: what a skill or memory change waiting f
 READ_OPS|={'project_secrets_get','secret_names_for','secret_presence_report'}   # 1.99.0: a read-only key still reads a project's secret names and fills them on its computer, never a value (hubstore/project_secrets.py)
 READ_OPS|={'me_clash_get'}   # 1.96.0: a clash a project maintainer may settle (hubstore/clashes.py)
 READ_OPS|={'me_memory_check'}   # 1.80.0: a person reads their own weekly memory check (hubstore/memory_check.py)
+READ_OPS|={'me_flight'}   # 1.127.0: a person reads their own agents' flight recorder entries (hubstore/flight_recorder.py)
+READ_OPS|={'provenance','provenance_verify','provenance_export','me_provenance','signing_key_set'}   # 1.128.0: signed provenance (hubstore/provenance.py): reading and checking a project's records; a read-only computer still registers the key it signs its requests with
 READ_OPS|={'account_mine','me_account_get','me_account_set','me_prefs_get','me_prefs_set'}   # 1.107.0: a key reads its own account; a person reads their account and syncs their look and view choices (hubstore/accounts.py): view settings, never a change to work
 READ_OPS|={'me_widgets_get','me_widget_layout_set','me_widget_layout_reset'}   # 1.92.0: a person reads and arranges their own page's widgets (hubstore/widgets.py): a view setting, never a change to work
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
@@ -60,6 +62,10 @@ def _referenced(op,args):
  return set()
 # 1.22.0: reading a project's living state, and a key's own skill subscriptions, sync and use reports (they change nothing anyone else sees).
 READ_OPS|={'project_state','memory_stale','skill_sync','skill_follow','skill_unfollow','skill_used'}
+READ_OPS|={'start_page'}   # 1.123.0: the project's start page, worked out fresh (hubstore/start_page.py)
+READ_OPS|={'impact_map','impact_check'}   # 1.124.0: the impact map (hubstore/impact.py)
+READ_OPS|={'graph_view','graph_trace','graph_compare','contracts_check','decisions_list','decision_packet'}   # 1.170.0: the project knowledge graph (hubstore/graph.py)
+READ_OPS|={'demo_info'}   # 1.125.0: whether this is the try-it demo hub (hubstore/demo.py)
 READ_OPS|={'file_history','file_versions','changes_since','teamwork_settings'}   # 1.29.0: per-file versions and partial sync, teamwork settings (docs/design-teamwork.md)
 READ_OPS|={'blob_signature'}   # 1.39.0: block fingerprints of a stored file the key may read (changed parts only, hubstore/blob_delta.py)
 READ_OPS|={'secret_check_settings'}   # 1.41.0: any key may read the secret check settings its saves meet (hubstore/secret_checks.py)
@@ -69,17 +75,27 @@ READ_OPS|={'project_members'}   # 1.32.0: who else may use a project; changing m
 READ_OPS|={'guardrails_mine'}   # 1.42.0: any key may read the guardrails it meets (hubstore/guardrails.py)
 READ_OPS|={'project_activity_summary'}   # lightweight checkpoint timestamps for portal sparklines (hubstore/projects.py)
 WRITES+=('lock_break','project_member_set')
+WRITES+=('project_rename',)   # 1.218.0: a project's name and description (hubstore/projects.py): never a read-only key, and a protected project only by a key granted to it
 WRITES+=('git_propose',)   # 1.60.0: a pull request from the hub (hubstore/git_link.py)
 READ_OPS|={'git_link_status'}   # 1.60.0: whether a project is linked to Git and what this key may do there
-READ_OPS|={'board_list','board_completed','board_task_get','usage_left_report','agent_models_report','usage_limit_hit'}   # 1.61.0: the agent board (hubstore/board.py); adding a task is a write that sends work
+READ_OPS|={'board_list','board_completed','board_task_get','usage_left_report','agent_models_report','usage_limit_hit','board_shot_put','board_shots_for_review','board_shot_get'}   # 1.61.0: the agent board (hubstore/board.py); adding a task is a write that sends work
+READ_OPS|={'work_log_task','work_log_search','hub_assistant_ask'}   # 1.155.0: the Work Log (hubstore/work_log.py), within the projects the key may read
+READ_OPS|={'opencode_worker_config','opencode_key_fetch','worker_stack_files'}   # 1.131.0: a worker's OpenCode config and key files, only for board work it holds (hubstore/opencode_setup.py)
+READ_OPS|={'deploy_found_report'}   # 1.153.0: a computer's own report of the Docker stacks it would deploy to (hubstore/deploy_targets.py)
+READ_OPS|={'setup_found_report'}   # 1.144.0: a computer's own report of the GPUs and model services it found (hubstore/setup_found.py)
+READ_OPS|={'plan_signin_fetch','plan_signin_return','plan_signin_login_report'}   # 1.137.0: the Codex or Claude Code sign-in for board work the computer holds, and a renewed Codex sign-in back (hubstore/plan_signins.py); a read-only receiver key takes board work too
+READ_OPS|={'prompt_handoff_live'}   # 1.122.0: a worker's live view of its claimed work, and the steers waiting for it (hubstore/board_live.py)
 READ_OPS|={'project_tools_get','board_task_access'}   # 1.87.0: the tools a project's board work may use (hubstore/board_tools.py)
 READ_OPS|={'project_deps_get'}   # 1.90.0: a project's dependencies as its tracker lists them (hubstore/deps.py)
 WRITES+=('board_add',)
 WRITES+=('propose_change','proposal_withdraw')   # 1.93.0: a change that waits for review (hubstore/proposals.py): proposing needs a key that may save
 READ_OPS|={'proposals_mine'}   # 1.93.0: a key's own proposed changes, and whether its saves in a project must be proposed
 READ_OPS|={'clashes_mine'}   # 1.96.0: a key's own kept clashes (hubstore/clashes.py)
+READ_OPS|={'file_edit_access'}   # 1.133.0: whether the caller may save from the portal editor (hubstore/file_edit.py); a read-only key or a viewer is told no
 WRITES+=('clash_withdraw',)
-SENDS+=('board_add',)
+WRITES+=('start_page_write',)   # 1.123.0: writing the project's start page into its state page now (hubstore/start_page.py)
+WRITES+=('impact_use_set','impact_use_remove','impact_flag_set','impact_flag_board')   # 1.124.0: declared uses and flags of the impact map, on the flagged project (hubstore/impact.py)
+SENDS+=('board_add','impact_flag_board')   # 1.124.0: a flag sent to the board as a task
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
  if _admin(device_id): return
@@ -124,6 +140,12 @@ def scoped(device_id,op,result):
  """Drop what a restricted key, or another person's key on a multi-user hub, may not see from a list answer (projects, search hits, tasks,
  handoffs, homes; for a person also others' computers and keys, and the hub's alerts). A project just created gets the owner's new-project
  setting here, the one place that knows which key created it, and another person who created it becomes its maintainer."""
+ if op=='create_project' and isinstance(result,dict) and result.get('state')=='not_found': return result
+ if op=='create_project' and isinstance(result,dict) and result.get('replayed'):   # 1.203.0 (UX-12): the same request again, made earlier
+  if not _admin(device_id):
+   with connect() as c: mine=_readable(c,device_id)
+   if mine is not None and result.get('id') not in mine: raise Forbidden('The project this request created is no longer shared with you')
+  return result
  if op=='create_project' and isinstance(result,dict):
   _project_created(device_id,result.get('id'))
   if not _admin(device_id):

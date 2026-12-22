@@ -136,7 +136,7 @@ def memory_check_settings_set(on: bool | None=None,weekday: int | None=None,hour
   if minute is not None: conf['minute']=_whole(minute,'minute',0,59)
   if tz is not None:
    if not isinstance(tz,str) or not tz.strip() or len(tz)>MC_TZ_MAX or not all(ch.isalnum() or ch in '_+-/' for ch in tz.strip()):
-    raise ValueError('tz must be a time zone name such as America/Chicago, or UTC')
+    raise ValueError('tz must be a time zone name such as Europe/Berlin or America/New_York, or UTC')
    conf['tz']=tz.strip()
   if utc_offset is not None: conf['utc_offset']=_whole(utc_offset,'utc_offset',-840,840)
   if send_empty is not None: conf['send_empty']=_flag(send_empty,'send_empty')

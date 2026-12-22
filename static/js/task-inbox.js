@@ -4,7 +4,7 @@
    prompt-handoffs.js loads this script, so both looks have it. The inbox refreshes with the task list; settings redraw on opening the view
    and after a save, so an edit in progress is never wiped. */
 const ROUTE_OPTIONS={enabled:'Route tasks sent to Auto',route_anyone:'Also route tasks sent to "Any computer or app"',
-  apps:'Apps such as Claude Duet may take routed tasks',usage_everywhere:'An agent out of usage is out for everyone on this hub (one shared plan)',
+  apps:'Connected apps may take routed tasks',usage_everywhere:'An agent out of usage is out for everyone on this hub (for a plan every computer shares)',
   prefer_success:'Break ties using completion rates over the last 30 days (at least three finished tasks)',
   usage_per_computer:'An agent out of usage is out only on the computer that hit the limit (a plan per computer)',
   online_minutes:'Listening means its client looked within (minutes)',reroute_minutes:'Offer it elsewhere when not taken within (minutes)',
@@ -66,7 +66,7 @@ function inboxRow(h){
     a.append(to,again);
   }
   const w=el('button','Withdraw','sm');w.type='button';
-  w.onclick=busyHandler(w,async()=>{if(!confirm('Withdraw this task?'))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await inboxRefresh()});
+  w.onclick=busyHandler(w,async()=>{if(!await askYesNo({title:'Withdraw this task?',yes:'Withdraw task'}))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await inboxRefresh()});
   a.append(w);row.append(a);
   return row;
 }

@@ -69,7 +69,7 @@ function peopleRow(u,pane){
   role.onchange=run(async()=>{await api('person_set',{id:u.id,role:role.value});notice(`${u.name} is now a ${role.value} on this hub.`);await peopleLoad(pane,true)});
   const off=el('button',u.disabled?'Enable':'Disable','sm'+(u.disabled?'':' danger-ghost'));off.type='button';
   off.onclick=busyHandler(off,async()=>{
-    if(!u.disabled&&!confirm(`Disable ${u.name}? Their ${u.keys.length} key${u.keys.length===1?'':'s'} stop working at once, and their locks and intents end. Their projects and keys are kept, so you can enable them again.`))return;
+    if(!u.disabled&&!await askYesNo({title:`Disable ${u.name}?`,text:`Their ${u.keys.length} key${u.keys.length===1?'':'s'} stop working at once, and their locks and intents end. Their projects and keys are kept, so you can enable them again.`,yes:'Disable person',danger:true}))return;
     await api('person_set',{id:u.id,disabled:!u.disabled});peopleForget();
     notice(u.disabled?`${u.name} can work again.`:`${u.name} is disabled.`);await peopleLoad(pane,true);
   });
@@ -82,7 +82,7 @@ function peopleRow(u,pane){
   for(const k of u.keys){
     const b=el('button','Revoke '+k.label,'sm danger-ghost');b.type='button';
     b.title=(k.read_only?'Read-only key · ':'')+(k.last_seen?'seen '+ago(k.last_seen):'never seen');
-    b.onclick=busyHandler(b,async()=>{if(!confirm(`Revoke ${u.name}'s key ${k.label}? It stops working at once, its locks and intents end, and it cannot be turned back on.`))return;await api('tokens_revoke',{id:k.id});notice('Key revoked.');await peopleLoad(pane,true)});
+    b.onclick=busyHandler(b,async()=>{if(!await askYesNo({title:`Revoke ${u.name}'s key ${k.label}?`,text:'It stops working at once, its locks and intents end, and it cannot be turned back on.',yes:'Revoke key',danger:true}))return;await api('tokens_revoke',{id:k.id});notice('Key revoked.');await peopleLoad(pane,true)});
     more.append(b);
   }
   row.append(icon('user','row-ico'),info,actions);
@@ -145,7 +145,7 @@ function peopleMemberRow(m,project){
   const role=peopleSelect('',peopleRolesShort,direct);role.setAttribute('aria-label','Role of '+m.name+' in this project');
   role.onchange=run(async()=>{await api('project_member_set',{project_id:project,user:m.user,role:role.value});notice(`${m.name} is now a ${role.value} here.`);await peopleMembersRender();peopleRefreshWork()});
   const rm=el('button','Remove','sm danger-ghost');rm.type='button';
-  rm.onclick=busyHandler(rm,async()=>{if(!confirm(`Remove ${m.name} from this project? Their keys stop reaching it at once, and their locks and intents here end.`))return;await api('project_member_set',{project_id:project,user:m.user,role:''});notice('Removed.');await peopleMembersRender();peopleRefreshWork()});
+  rm.onclick=busyHandler(rm,async()=>{if(!await askYesNo({title:`Remove ${m.name} from this project?`,text:'Their keys stop reaching it at once, and their locks and intents here end.',yes:'Remove person',danger:true}))return;await api('project_member_set',{project_id:project,user:m.user,role:''});notice('Removed.');await peopleMembersRender();peopleRefreshWork()});
   const actions=el('span',undefined,'row-actions');actions.append(role,rm);
   row.append(actions);
   return row;

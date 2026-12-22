@@ -141,3 +141,26 @@ def summarize(manifest):
   winners=[profile for profile in PROFILES if top and code[profile]==top]
   suggested=winners[0] if winners else 'base'; clear=len(winners)==1
  return {'languages':languages,'entrypoints':entrypoints,'suggested_profile':suggested,'confidence':clear}
+
+
+def environment_plan(manifest,summary=None):
+ """Deterministic suggestions only. No repository commands, file contents or image names."""
+ if summary is None: summary=summarize(manifest)
+ paths={p.lower() for p in manifest if not _vendored(p)}
+ profile=summary['suggested_profile'] if summary['confidence'] else ''
+ frameworks={'Django':('manage.py',),'Next.js':('next.config.js','next.config.ts','next.config.mjs'),
+             'Vite':('vite.config.js','vite.config.ts','vite.config.mjs'),'Nuxt':('nuxt.config.ts','nuxt.config.js'),
+             'Maven':('pom.xml',),'Gradle':('build.gradle','build.gradle.kts')}
+ markers=('requirements.txt','pyproject.toml','uv.lock','poetry.lock','pipfile.lock','package.json',
+          'package-lock.json','yarn.lock','pnpm-lock.yaml','pom.xml','build.gradle','build.gradle.kts','go.mod','go.sum')
+ tests=set()
+ for p in paths:
+  name=p.rsplit('/',1)[-1]
+  if name.startswith('test') and name.endswith('.py'): tests.add('python')
+  if name.endswith('_test.go'): tests.add('go')
+  if name.endswith(('.test.js','.test.mjs','.test.cjs')): tests.add('node')
+ # Never promise that repository dependencies are available in the network-disabled check.
+ return dict(profile=profile,check=profile if profile in tests else '',
+             tools=[name for name,keys in frameworks.items() if paths.intersection(keys)],
+             manifests=[name for name in markers if name in paths],
+             compose=bool(paths.intersection({'compose.yaml','compose.yml','docker-compose.yaml','docker-compose.yml'})))

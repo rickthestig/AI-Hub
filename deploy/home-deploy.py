@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """Build once, smoke-test an isolated DB clone, promote, and roll back code/image.
 Install a reviewed copy outside the synchronized checkout. Never restore the live DB.
+
+Hub 1.159.0 (December 20 review, reliability item 1; docs/test-gate.md):
+- Each test run in a container has a name of its own (aihub-gate-<revision>-<run id>) and the label io.aihub.gate, its own time budget
+  (AIHUB_GATE_TEST_SECONDS, default 900) apart from other commands' 600, and is removed by that name when it runs out of time. Containers
+  left by an earlier run that was itself stopped are removed at the start. A run out of time says which test the suite was in last.
+- The suite's own budget (AIHUB_TEST_BUDGET, set to the gate's budget less 60 s) stops it first, with a list of what did not run.
+- Each step prints one line "AIHUB-STEP <step> <state> ..." (snapshot, tests, portal, image, staging, live), which the hub reads to show
+  saved, pulled, tested and live on Home with the step that failed.
+- A save that changes only Markdown documentation (AI_CONTEXT.md, docs/**/*.md; never docs/plugin-example/) beside a revision that is live
+  goes live without a rebuild: the gate proves no other file differs from the live record (code, packaging, tests, policy and compose
+  files all count as other files), checks that the changed pages' relative links lead to files in the revision, copies those pages into
+  the live folder and records the revision with the same image. AIHUB_DOCS_FAST=0 turns this off.
 """
 import argparse
 from contextlib import closing
@@ -63,6 +75,35 @@ except urllib.error.HTTPError as exc: check(exc.code==401,'Unauthenticated reque
 else: raise RuntimeError('Unauthenticated request was accepted')
 print('Staging passed: health, project inventory, checkpoint/read, skill publish/fetch, UI/JS, unauthorized 401',flush=True)
 '''
+
+GATE_LABEL = 'io.aihub.gate'
+DOCS_FAST = re.compile(r'(AI_CONTEXT\.md|docs/(?!plugin-example/)[A-Za-z0-9._/-]+\.md)')
+MD_LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+
+def step(name, state, detail=''):
+    """One line the hub reads to show where a deploy stands (hubstore/deploy_steps.py)."""
+    print(f'AIHUB-STEP {name} {state}' + (f' {detail}' if detail else ''), flush=True)
+
+def gate_seconds(env=os.environ):
+    try: return max(120, min(7200, int(env.get('AIHUB_GATE_TEST_SECONDS') or 900)))
+    except ValueError: return 900
+
+def broken_links(name, text, files):
+    """The relative links in a Markdown page that lead to no file (or folder) in `files`, or out of the project."""
+    base=PurePosixPath(name).parent; bad=[]
+    for target in MD_LINK.findall(text):
+        if re.match(r'[a-z][a-z0-9+.-]*:',target,re.I) or target.startswith('#'): continue
+        path=target.split('#',1)[0].split('?',1)[0]
+        if not path: continue
+        parts=[]; out=False
+        for part in (base/path).parts:
+            if part=='..':
+                if not parts: out=True; break
+                parts.pop()
+            elif part not in ('.',''): parts.append(part)
+        linked='/'.join(parts)
+        if out or not (linked in files or any(k.startswith(linked.rstrip('/')+'/') for k in files)): bad.append(target)
+    return bad
 
 def require(condition, message):
     if not condition: raise RuntimeError(message)
@@ -162,17 +203,90 @@ class Deployment:
         require((target/'compose.yaml').read_bytes()==(self.live/'compose.yaml').read_bytes(), 'Review Compose changes manually')
         return state
 
+    def clear_gate_containers(self):
+        """Remove test containers an earlier gate left when it was itself stopped (they carry GATE_LABEL). Never anything else."""
+        try:
+            left=command('docker','ps','-aq','--filter',f'label={GATE_LABEL}=1',capture=True,timeout=30).split()
+            for cid in left: command('docker','rm','--force',cid,timeout=60)
+            if left: print(f'Removed {len(left)} test container(s) left by an earlier run',flush=True)
+        except Exception as fault:
+            print(f'Old test containers were not cleared: {fault}',flush=True)
+
+    def run_tests(self, snapshot, revision, *suite):
+        """One test run in a container named for this run. Streams its output, remembers the suite's last progress line, and on running out
+        of time removes the container by its name and says where the suite was."""
+        budget=gate_seconds(); name=f'aihub-gate-r{revision}-{secrets.token_hex(4)}'
+        args=['docker','run','--rm','--name',name,'--label',f'{GATE_LABEL}=1','--network','none','-v',str(snapshot)+':/app:ro',
+              '--env',f'AIHUB_TEST_BUDGET={max(60,budget-60)}','ai-hub-test-runtime','python','-m','unittest',*suite]
+        started=time.monotonic(); last=['']
+        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
+        import threading
+        def pump():
+            for line in proc.stdout:
+                print(line,end='',flush=True)
+                if line.startswith('[tests]'): last[0]=line.strip()
+        reader=threading.Thread(target=pump,daemon=True); reader.start()
+        try:
+            code=proc.wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            try: subprocess.run(['docker','rm','--force',name],timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            finally:
+                proc.kill(); proc.wait()
+            reader.join(timeout=5)
+            step('tests','failed',f'out of time after {budget} s')
+            raise RuntimeError(f'The tests ran out of their {budget} s budget and container {name} was removed. '
+                               f'Last progress: {last[0] or "none reported (an older suite)"}')
+        reader.join(timeout=5)
+        if code:
+            step('tests','failed',f'exit {code} after {round(time.monotonic()-started)} s')
+            raise RuntimeError(f'Tests failed (exit {code}) after {round(time.monotonic()-started)} s')
+        return round(time.monotonic()-started)
+
     def build(self, snapshot, revision):
         command('node','--check',str(snapshot/'static/app.js'))
-        command('docker','run','--rm','--network','none','-v',str(snapshot)+':/app:ro',
-                'ai-hub-test-runtime','python','-m','unittest','discover','-s','.','-p','test_hub.py')
+        self.clear_gate_containers()
+        step('tests','running')
+        took=self.run_tests(snapshot,revision,'discover','-s','.','-p','test_hub.py')
         if (snapshot/'deploy/test_home_deploy.py').exists():
-            command('docker','run','--rm','--network','none','-v',str(snapshot)+':/app:ro',
-                    'ai-hub-test-runtime','python','-m','unittest','discover','-s','deploy','-p','test_home_deploy.py')
-        self.portal_check(snapshot, revision)
+            took+=self.run_tests(snapshot,revision,'discover','-s','deploy','-p','test_home_deploy.py')
+        step('tests','passed',f'{took} s')
+        try: self.portal_check(snapshot, revision)
+        except Exception: step('portal','failed'); raise
         tag=f'ai-hub:candidate-r{revision}'
-        command('docker','build','--no-cache','--tag',tag,str(snapshot))
-        return command('docker','image','inspect','--format','{{.Id}}',tag,capture=True)
+        try:
+            command('docker','build','--no-cache','--tag',tag,str(snapshot))
+            image=command('docker','image','inspect','--format','{{.Id}}',tag,capture=True)
+        except Exception: step('image','failed'); raise
+        step('image','built')
+        return image
+
+    def docs_only(self, snapshot, state):
+        """The Markdown pages that differ from the live record when nothing else does, else None (a full deploy)."""
+        if os.environ.get('AIHUB_DOCS_FAST','1')=='0' or not self.record.exists(): return None
+        try: live=json.loads(self.record.read_text())
+        except ValueError: return None
+        old=live.get('manifest') or {}; new=state['manifest']
+        if not old or not live.get('image_id'): return None
+        changed=sorted(n for n in set(old)|set(new) if old.get(n)!=new.get(n))
+        if not changed or any(not DOCS_FAST.fullmatch(n) or n not in new for n in changed): return None
+        for name in changed:   # every changed page's relative links lead to a file in this revision, else the full gate runs
+            bad=broken_links(name,(snapshot/name).read_text(errors='replace'),new)
+            if bad:
+                print(f'Documentation-only save, but {name} links to {bad[0]} which is not in the revision: running the full gate',flush=True)
+                return None
+        return changed
+
+    def docs_live(self, snapshot, state, changed):
+        """Copy the changed pages into the live folder and record the revision with the image already running. No rebuild, no restart."""
+        live=json.loads(self.record.read_text())
+        for name in changed:
+            target=safe_path(self.live,name); target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(snapshot/name,target); target.chmod(0o644)
+        record={**state,'backup':live.get('backup'),'rollback_image':live.get('rollback_image'),'image_id':live['image_id'],
+                'staging':'not needed (documentation only)','docs_only':changed}
+        tmp=self.record.with_suffix('.tmp'); tmp.write_text(json.dumps(record,indent=2)); os.replace(tmp,self.record)
+        step('tests','skipped','documentation only'); step('live','done',f'revision {state["revision"]}, documentation only')
+        print(f'Deployed revision {state["revision"]}: documentation only ({len(changed)} page(s)); no rebuild; image {live["image_id"]}',flush=True)
 
     def portal_check(self, snapshot, revision, env=os.environ):
         """Open every portal view of the candidate in headless Chromium (portal_tests/layout_check.py) and refuse a broken layout.
@@ -311,12 +425,20 @@ class Deployment:
         with tempfile.TemporaryDirectory(prefix='ai-hub-candidate-',dir=self.root) as tmp:
             temp=Path(tmp); snapshot=temp/'snapshot'
             state=self.snapshot(snapshot)
+            step('snapshot','done',f'revision {state["revision"]}')
+            changed=None if stage_only else self.docs_only(snapshot,state)
+            if changed: return self.docs_live(snapshot,state,changed)
             image=self.build(snapshot,state['revision'])
-            self.stage(image,temp)
+            step('staging','running')
+            try: self.stage(image,temp)
+            except Exception: step('staging','failed'); raise
+            step('staging','passed')
             if stage_only:
                 print('Staging passed; production was not changed.',flush=True)
                 return
-            self.promote(snapshot,state,image)
+            try: self.promote(snapshot,state,image)
+            except Exception: step('live','failed'); raise
+            step('live','done',f'revision {state["revision"]}')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

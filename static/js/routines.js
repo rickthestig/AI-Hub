@@ -2,11 +2,117 @@
    a schedule (every few hours, or at a time of day on chosen days, in this browser's time zone). Each run is an ordinary quick task from the
    web portal, so the computer there asks first unless its own agent.json lets that agent run tasks unattended. A routine's last run and its
    answer show on its row, its earlier runs under Runs, and every run is also in the quick tasks list. A new hub has no routines.
-   prompt-handoffs.js loads this script, so both looks have it. The list refreshes every 20 s; a routine being edited keeps its form. */
+   prompt-handoffs.js loads this script, so both looks have it. The list refreshes every 20 s; a routine being edited keeps its form.
+   1.150.0: a routine can carry an automation recipe (docs/recipes.md): a project status (no AI), a summary, a README or release notes
+   proposal, a failed-check summary, board duplicates or triage, run on its schedule, after a save once the project is quiet, or when checks
+   fail. Preview shows what a run would read and send without sending; a README or release notes answer goes for review only when you press
+   Send for review (or by itself in review mode), and Undo takes back a proposal that still waits. */
 const ROUTINE_DAYS=[['mon','Mon'],['tue','Tue'],['wed','Wed'],['thu','Thu'],['fri','Fri'],['sat','Sat'],['sun','Sun']];
 const ROUTINE_SETS={daily:['mon','tue','wed','thu','fri','sat','sun'],weekdays:['mon','tue','wed','thu','fri'],weekends:['sat','sun']};
 const RUN_STATUS={skipped:['skipped','neutral'],failed:['not sent','danger'],gone:['older than 30 days','neutral']};
-let routineBusy=false;
+let routineBusy=false,recipeKinds=null,recipeProjects=null;
+async function recipeSetup(){
+  if(!recipeKinds)[recipeKinds,recipeProjects]=await Promise.all([api('recipe_choices'),api('list_projects')]);
+  return recipeKinds;
+}
+function recipeFields(r){
+  // The recipe part of the routine form: empty kind means an ordinary routine. Returns {box, get(), kind}.
+  const x=r?.recipe||{},box=document.createElement('details');box.className='recipe-fields';box.open=!!x.kind;
+  box.append(el('summary','Automation recipe (optional)'),el('p','Have this routine do a set job on one project instead of a free-form task. Recipes marked no AI run inside the Hub. For AI recipes, preview what the selected agent will receive before saving.','muted small-note'));
+  const kind=document.createElement('select'),project=document.createElement('select'),trigger=document.createElement('select');
+  const approval=document.createElement('select'),dest=document.createElement('select'),role=document.createElement('select');
+  const paths=routineInput((x.paths||[]).join(', '),'all files (or src/*, *.md)',2000),exclude=routineInput((x.exclude||[]).join(', '),'none',2000);
+  const output=routineInput(x.output||'','README.md',200);
+  const num=(v,lo,hi)=>{const i=document.createElement('input');i.type='number';i.min=lo;i.max=hi;i.step=1;i.value=v;return i};
+  const fields=el('div',undefined,'field-pair'),more=el('div',undefined,'field-pair'),preview=el('div');
+  let quiet,maxDay;
+  const fill=c=>{
+    kind.replaceChildren(new Option('None: an ordinary routine',''),...c.kinds.map(k=>new Option(k.name,k.id)));kind.value=x.kind||'';
+    project.replaceChildren(...(recipeProjects||[]).map(p=>new Option(p.name,p.id)));if(x.project)project.value=x.project;
+    approval.append(new Option('I press Send for review','propose'),new Option('Sent for review by itself','review'));approval.value=x.approval||'propose';
+    dest.append(new Option('Kept on the routine','runs'),new Option('Also sent to my alerts','alert'));dest.value=x.destination||'runs';
+    role.append(new Option('The kind\'s usual role',''),...c.roles.map(k=>new Option(k.name,k.id)));role.value=x.role&&x.role!==({summary:'documentation',readme:'documentation',release_notes:'documentation',triage:'review'})[x.kind]?x.role:'';
+    quiet=num(x.quiet||10,c.quiet[0],c.quiet[1]);maxDay=num(x.max_day||c.max_day[2],c.max_day[0],c.max_day[1]);
+    fields.append(routineField('Recipe',kind),routineField('Project',project),routineField('Runs',trigger));
+    more.append(routineField('Only when these change',paths),routineField('Leave out',exclude),routineField('File it proposes for',output),
+      routineField('Answer goes for review',approval),routineField('Result',dest),routineField('Role (routing rules)',role),
+      routineField('Quiet minutes after a save',quiet),routineField('Most runs a day',maxDay));
+    const maintenance=el('p','Reviews recorded checks, dependency scans and README status. No tests, scans or agent calls start automatically. Identical scheduled reports are skipped.','muted small-note');
+    fields.append(maintenance);
+    const sync=()=>{
+      maintenance.hidden=kind.value!=='maintenance';
+      const k=c.kinds.find(k=>k.id===kind.value),keep=trigger.value||x.trigger;
+      trigger.replaceChildren(...(k?k.triggers:[]).map(t=>new Option(c.triggers.find(n=>n.id===t).name,t)));
+      if(k&&k.triggers.includes(keep))trigger.value=keep;
+      fields.querySelectorAll('label').forEach((l,i)=>{if(i)l.hidden=!k});more.hidden=!k;
+      output.closest('label').hidden=!k?.output;approval.closest('label').hidden=!k?.output;output.placeholder=k?.output||'';
+      role.closest('label').hidden=!k?.ai;quiet.closest('label').hidden=trigger.value!=='save';
+      paths.closest('label').hidden=trigger.value!=='save';
+      exclude.closest('label').hidden=kind.value==='maintenance'&&trigger.value!=='save';
+    };
+    kind.onchange=sync;trigger.onchange=sync;sync();
+  };
+  const ready=recipeSetup().then(fill).catch(()=>{box.hidden=true});   // an older hub has no recipes
+  const get=()=>{
+    if(!kind.value)return r?.recipe?{}:null;   // {} takes a recipe off; null leaves an ordinary routine as it is
+    const list=v=>v.split(',').map(t=>t.trim()).filter(Boolean);
+    return {kind:kind.value,project:project.value,trigger:trigger.value,paths:list(paths.value),exclude:list(exclude.value),role:role.value,
+      approval:approval.value,destination:dest.value,output:output.value.trim(),max_day:Number(maxDay.value),quiet:Number(quiet.value)};
+  };
+  const show=el('button','Preview','sm');show.type='button';
+  show.onclick=busyHandler(show,async()=>{
+    const rec=get();if(!rec||!rec.kind)throw Error('Pick a recipe first.');
+    const p=await api('recipe_preview',{id:'',recipe:rec,prompt:box.closest('form')?.querySelector('textarea')?.value||'',name:'Preview',to:box.closest('form')?.querySelector('select')?.value||''});
+    preview.replaceChildren(recipePreview(p));
+  });
+  box.append(fields,more,show,preview);
+  return {box,get,ready,kind};
+}
+function recipePreview(p){
+  const d=el('div',undefined,'note');
+  d.append(el('strong',p.would_skip?'It would not run now: '+p.would_skip:p.ai?`It would send this to the agent (revisions ${p.since} to ${p.source})`:`It would write this (revision ${p.source})`));
+  if(p.included?.length)d.append(el('p','Files it shows: '+p.included.join(', '),'muted small-note'));
+  if(p.left_out?.length)d.append(el('p','Left out: '+p.left_out.map(i=>`${i.path} (${i.why})`).join('; '),'muted small-note'));
+  const pre=el('pre',(p.prompt||p.text||'').slice(0,6000));pre.style.whiteSpace='pre-wrap';pre.style.maxHeight='22em';pre.style.overflow='auto';d.append(pre);
+  return d;
+}
+async function recipeMaintenancePlan(r,x){
+  const p=await api('recipe_preview',{id:r.id});
+  if(p.kind!=='maintenance'||!p.snapshot||p.snapshot!==x.snapshot||p.project!==r.recipe.project||p.source!==x.source)
+    throw Error('The project or findings changed. Run the maintenance review again.');
+  if(!p.goals?.length)throw Error('No current repair suggestions.');
+  const detail=['Review maintenance findings for revision '+p.source+'.',...p.goals,
+    'Draft only. Verify findings first, avoid duplicate tasks, and include tests and human approval. Do not edit files or deploy.'].join('\n');
+  if(!await askYesNo({title:'Request a plan from the board controller?',text:detail+'\n\nThis may use provider credits. No proposed steps will run.',yes:'Request plan'}))return;
+  const task=await api('board_task_add',{project_id:p.project,kind:'item',plan_only:true,use_tools:false,
+    title:'Maintenance plan for revision '+p.source,detail});
+  notice('Planning request '+task.id+' saved. Review the result under Flow, then Plan with the controller.');
+}
+function recipeRun(r,x){
+  const d=el('div'),line=el('small',undefined,'muted');
+  const tone={failed:'danger',stale:'danger',answered:'info',proposed:'info',done:'success'}[x.state]||'neutral';
+  line.append(pill(x.state_text,tone),' ',timeEl(x.at),x.source?` · revision ${x.source}`:'',x.how==='now'?' · sent by you':x.how==='trigger'?' · after a save or check':' · on schedule');
+  if(x.detail)line.append(' · '+x.detail);
+  d.append(line);
+  if(x.text){const pre=el('pre',x.text.slice(0,8000));pre.style.whiteSpace='pre-wrap';pre.style.maxHeight='18em';pre.style.overflow='auto';d.append(pre)}
+  const acts=el('span',undefined,'row-actions');
+  if(x.repair_available&&x.snapshot&&r.recipe?.kind==='maintenance'&&r.recipe.last?.id===x.id&&portalMay('board_task_add')){
+    const b=el('button','Request repair plan','sm');b.type='button';
+    b.onclick=busyHandler(b,()=>recipeMaintenancePlan(r,x));acts.append(b);
+  }
+  if(x.state==='answered'){
+    const b=el('button','Send for review','sm primary');b.type='button';
+    b.onclick=busyHandler(b,async()=>{await api('recipe_propose',{id:r.id,run:x.id});notice('Sent for review: it lands only on a yes in Settings, Approvals.');await routinesRefresh(true)});
+    acts.append(b);
+  }
+  if(x.state==='proposed'){
+    const b=el('button','Undo','sm');b.type='button';
+    b.onclick=busyHandler(b,async()=>{await api('recipe_undo',{id:r.id,run:x.id});notice('Taken back: the proposed change was withdrawn.');await routinesRefresh(true)});
+    acts.append(b);
+  }
+  if(acts.childNodes.length)d.append(acts);
+  return d;
+}
 function routinesPanel(){
   let box=$('routines');
   if(box)return box;
@@ -57,20 +163,22 @@ function routineForm(r,done){
   const unit=document.createElement('select');unit.append(new Option('minutes','m'),new Option('hours','h'),new Option('days','d'));unit.value=unitOf[0];
   const at=document.createElement('input');at.type='time';at.value=plan.at||'02:00';
   const dayBox=el('span',undefined,'routine-days');dayBox.style.display='flex';dayBox.style.flexWrap='wrap';dayBox.style.gap='.6em';
-  const days=ROUTINE_DAYS.map(([v,t])=>{const i=document.createElement('input');i.type='checkbox';i.value=v;i.checked=(plan.days||[]).includes(v);const l=el('label');l.append(i,' '+t);dayBox.append(l);return i});
+  const days=(typeof weekOrder==='function'?weekOrder().map(n=>ROUTINE_DAYS[n]):ROUTINE_DAYS).map(([v,t])=>{const i=document.createElement('input');i.type='checkbox';i.value=v;i.checked=(plan.days||[]).includes(v);const l=el('label');l.append(i,' '+t);dayBox.append(l);return i});
   const everyL=el('span',undefined,'field-pair');everyL.append(routineField('Every',every),routineField('Unit',unit));
   const atL=el('span',undefined,'field-pair');atL.append(routineField('Time ('+(Intl.DateTimeFormat().resolvedOptions().timeZone||'this browser')+')',at));
   const show=()=>{everyL.hidden=kind.value!=='every';atL.hidden=dayBox.hidden=kind.value!=='at'};kind.onchange=show;show();
-  const text=document.createElement('textarea');text.required=true;text.maxLength=20000;text.value=r?.prompt||'';text.placeholder='What should it do, and what should it answer with?';
+  const text=document.createElement('textarea');text.required=!r?.recipe;text.maxLength=20000;text.value=r?.prompt||'';text.placeholder='What should it do, and what should it answer with?';
   const on=document.createElement('input');on.type='checkbox';on.checked=r?r.enabled:true;const onL=el('label');onL.append(on,' On (scheduled runs happen)');
   const pair=el('div',undefined,'field-pair');pair.append(routineField('Name',name),routineField('Send to',to),routineField('Agent there (optional)',agent),needsL);
   const save=el('button',r?'Save routine':'Add routine','primary'),cancel=el('button','Cancel','sm ghost');cancel.type='button';cancel.onclick=finish;
   const actions=el('div',undefined,'row-actions');actions.append(save,cancel);
-  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),onL,actions);
+  const recipe=recipeFields(r);recipe.kind.addEventListener('change',()=>{text.required=!recipe.kind.value});
+  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),recipe.box,onL,actions);
   form.onsubmit=busyHandler(save,async()=>{
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
     const saved=await api('routine_save',{id:r?.id||'',name:name.value,prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),
-      schedule:routineSchedule(kind.value,every,unit,at,days),tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'',utc_offset:-new Date().getTimezoneOffset(),enabled:on.checked});
+      schedule:routineSchedule(kind.value,every,unit,at,days),tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'',utc_offset:-new Date().getTimezoneOffset(),enabled:on.checked,
+      ...(recipe.get()!==null?{recipe:recipe.get()}:{})});
     notice(`Saved "${saved.name}": ${saved.when.toLowerCase()}`+(saved.note?'. '+saved.note:'.'));
     finish();await routinesRefresh(true);
   });
@@ -90,15 +198,27 @@ function routineAnswer(x){
 function routineRow(r){
   const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
   row.dataset.id=r.id;
-  const state=!r.plan.kind?['saved prompt','neutral']:r.enabled?['scheduled','info']:['off','neutral'];
+  const rec=r.recipe,auto=rec&&rec.trigger!=='schedule';
+  const state=!r.enabled&&(r.plan.kind||auto)?['off','neutral']:auto?['automatic','info']:!r.plan.kind?['saved prompt','neutral']:['scheduled','info'];
   head.append(el('strong',r.name),' ',pill(...state));
   const meta=el('small',undefined,'muted');
   meta.append(`${r.when} · → ${r.to_label}`+(r.agent?' · agent '+r.agent:''));
   if(r.next_run)meta.append(' · next ',timeEl(r.next_run));
   const task=el('small',r.prompt.length>200?r.prompt.slice(0,200)+'…':r.prompt,'muted');task.style.overflowWrap='anywhere';
-  info.append(head,meta,task);
+  info.append(head,meta);
+  if(rec){
+    info.append(el('small',`Recipe: ${rec.kind_name} for ${rec.project_name||'a deleted project'} · ${rec.trigger_name}`+(rec.ai?' · role '+rec.role:' · no AI'),'muted'));
+    if(rec.paused_why)info.append(el('small',rec.paused_why,'muted'));
+    if(rec.waiting_for)info.append(el('small',`Waiting for the project to be quiet (revision ${rec.waiting_for})`,'muted'));
+    if(r.prompt)info.append(task);
+    const runs=document.createElement('details'),box=el('div',undefined,'rows');runs.append(el('summary','Recipe runs'),box);
+    runs.ontoggle=run(async()=>{if(runs.open)box.replaceChildren(...(await api('recipe_runs',{id:r.id,limit:20})).map(x=>recipeRun(r,x)))});
+    if(rec.last){const last=el('span');last.append(el('small','Last run: ','muted'),recipeRun(r,rec.last));info.append(last)}
+    info.append(runs);
+    if(typeof recipeFlowOpen==='function'){const f=el('button','Flow','link-button');f.type='button';f.onclick=run(()=>recipeFlowOpen(r));info.append(f)}   // hub 1.157.0: steps, approvals and recovery
+  }else info.append(task);
   if(r.note)info.append(el('small',r.note,'muted'));
-  if(r.last_run){
+  if(r.last_run&&!rec){
     const last=el('span');last.append(el('small','Last run: ','muted'),routineRunLine(r.last_run));info.append(last);
     const ans=routineAnswer(r.last_run);if(ans)info.append(ans);
   }
@@ -113,21 +233,24 @@ function routineRow(r){
   }
   row.append(icon('handoff','row-ico'),info);
   const a=el('span',undefined,'row-actions');
-  const send=el('button','Send now','sm');send.type='button';
+  const send=el('button',rec?'Run now':'Send now','sm');send.type='button';
   send.onclick=busyHandler(send,async()=>{
     const x=await api('routine_run',{id:r.id});
-    notice(x.outcome==='failed'?'Not sent: '+x.detail:(x.detail||`Sent "${r.name}" to ${r.to_label}.`),x.outcome==='failed');
+    notice(x.outcome==='failed'?'Not sent: '+x.detail:x.outcome==='done'?`"${r.name}" ran: see Recipe runs.`:x.outcome==='skipped'?x.detail:(x.detail||`Sent "${r.name}" to ${r.to_label}.`),x.outcome==='failed');
     await routinesRefresh(true);if(typeof promptRefresh==='function')await promptRefresh();
   });
   const edit=el('button','Edit','sm');edit.type='button';
   edit.onclick=()=>{row.classList.add('routine-editing');row.replaceChildren(routineForm(r,()=>{row.classList.remove('routine-editing');routinesRefresh(true)}))};
-  const toggle=el('button',r.enabled?'Turn off':'Turn on','sm');toggle.type='button';toggle.hidden=!r.plan.kind;
+  const toggle=el('button',r.enabled?(rec?'Pause':'Turn off'):(rec?'Resume':'Turn on'),'sm');toggle.type='button';toggle.hidden=!r.plan.kind&&!auto;
   toggle.onclick=busyHandler(toggle,async()=>{
     await api('routine_save',{id:r.id,name:r.name,prompt:r.prompt,to:r.to,agent:r.agent,schedule:r.schedule,tz:r.tz,utc_offset:r.utc_offset,enabled:!r.enabled});
     notice(`"${r.name}" is ${r.enabled?'off: it runs only when you press Send now':'on'}.`);await routinesRefresh(true);
   });
   const del=el('button','Delete','sm');del.type='button';
-  del.onclick=busyHandler(del,async()=>{if(!confirm(`Delete the routine "${r.name}"? Tasks it already sent stay in the quick tasks list.`))return;await api('routine_delete',{id:r.id});await routinesRefresh(true)});
+  del.title='Tasks it already sent stay in the quick tasks list';
+  del.onclick=busyHandler(del,async()=>{   // 1.214.0: at once, with Undo for ten seconds (static/js/undo.js)
+    const got=await api('routine_delete',{id:r.id,undo:true});undoOffer(undoText(r.name),got,()=>routinesRefresh(true));await routinesRefresh(true);
+  });
   a.append(send,edit,toggle,del);row.append(a);
   return row;
 }

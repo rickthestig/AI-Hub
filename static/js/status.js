@@ -68,6 +68,7 @@ async function statusPage(){
   if(typeof usageDaysRefresh==='function'&&may('usage_days'))jobs.push(usageDaysRefresh());   // static/js/usage-days.js
   if(typeof usageCostRefresh==='function'&&may('usage_cost'))jobs.push(usageCostRefresh());   // static/js/usage-cost.js (hub 1.54.0)
   if(typeof usageAlertsRefresh==='function'&&may('usage_alerts'))jobs.push(usageAlertsRefresh());   // static/js/usage-alerts.js (hub 1.71.0)
+  if(typeof weeklyDigestRefresh==='function'&&may('weekly_digest_settings'))jobs.push(weeklyDigestRefresh());   // static/js/weekly-digest.js (hub 1.114.0)
   const usageDone=Promise.all(jobs.map(j=>Promise.resolve(j).catch(e=>notice(e.message,true))));
   const usage=may('usage_list')?await api('usage_list'):[];   // the portal audit log is on Settings, Security (static/js/settings-page.js)
   $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():'')+(r.counts?' · '+r.counts:''))):[el('p','No limits reported yet.')]));
@@ -172,7 +173,7 @@ function renderTasks(tasks,devices){
   const box=$('task-list');
   box.replaceChildren();
   fold(box,{rows:[]});   // takes away the old Show all button
-  if(!tasks.length){box.append(emptyState('ill-inbox','No device tasks yet.','Sync and other requests sent to your computers appear here.',true));return}
+  if(!tasks.length){box.append(emptyState('ill-inbox','No device tasks yet.',(typeof hvWords==='function'?hvWords:s=>s)('Sync and other requests sent to your computers appear here.'),true));return}
   const wrap=el('div',undefined,'table-wrap');
   const table=el('table',undefined,'tasks');
   const thead=el('thead'),head=el('tr');
@@ -212,7 +213,7 @@ $('gc-preview').onclick=busyHandler($('gc-preview'),async()=>{
 });
 $('gc-run').onclick=busyHandler($('gc-run'),async()=>{
   if(!gcPreview||!gcPreview.orphans)return;
-  if(!confirm(`Permanently delete ${gcPreview.orphans} unreferenced stored file(s) (${fmtBytes(gcPreview.bytes)})? No checkpoint uses them.`))return;
+  if(!await askYesNo({title:`Permanently delete ${gcPreview.orphans} unreferenced stored file(s) (${fmtBytes(gcPreview.bytes)})?`,text:'No checkpoint uses them.',yes:'Delete files',danger:true}))return;
   const r=await api('gc_blobs',{dry_run:false,min_age_days:7});
   gcPreview=null;
   $('gc-run').hidden=true;

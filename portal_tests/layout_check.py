@@ -5,6 +5,9 @@ Checked at 2560 px (wide), 1400 px and 390 px, in dark and light: page and conso
 usable width or pushed off screen, and overlapping controls in a row. Every tab is opened: a view's own tabs (Connect devices, Skills), the Settings page's
 tabs and a project's tabs. Screenshots of every view go to --out (default: a temporary folder).
 
+One tablet width (900 px, hub 1.213.0) is looked at as well, the main views only, and that pass is ADVISORY: what it finds is printed with
+the prefix "advisory (tablet): " and kept in tablet-advisory.txt beside the screenshots, and it never changes the exit status.
+
 Needs the hub's requirements plus Playwright (`pip install playwright`) and a Chromium: either Playwright's own (`playwright install chromium`)
 or a system one (found on PATH, or given with --chromium / AIHUB_CHROMIUM). Exit status 0 = passed, 1 = layout problems, 2 = cannot run here.
 Run from anywhere: it changes to the repository root. Nothing outside its temporary folders is touched.
@@ -19,6 +22,9 @@ VIEWS = ('projects', 'connections', 'board', 'skills', 'memories', 'status')
 DETAIL_TABS = ('overview', 'files', 'history', 'storage', 'handoff', 'settings')
 ROWS = '.search-row, .update-row, .actions, .row-actions, .panel-heading, .field-pair, .project-actions, .diff-row'
 MIN_CONTROL = 40  # px: narrower than this an input or select cannot show its text
+TABLET_WIDTH = 900  # 1.213.0: one width between the phone and the desktop layouts (the sidebar is a rail of icons there); see tablet_pass
+ADVISORY = 'advisory (tablet): '
+tablet = {'notes': [], 'views': 0}  # what tablet_pass found, for main() to print; never part of the problems that fail the check
 
 PROBE = r'''([minControl, rows]) => {
   const problems = [], vw = innerWidth, seen = new Set();
@@ -228,6 +234,43 @@ GLASS_LOOK = {'aihub-palette': 'violet', 'aihub-texture': 'halftone', 'aihub-tex
 ALPHA = "s => { const m = getComputedStyle(document.querySelector(s)).backgroundColor.match(/[\\d.]+/g) || []; return m.length > 3 ? +m[3] : 1; }"
 
 
+# 1.194.1: Home, also at the width a phone in desktop mode gives (980 px, the sidebar beside it): Needs your attention runs across Home, and
+# no row's title is squeezed (a project name used to wrap one letter per line).
+HOME_WIDTHS = (980,) + WIDTHS
+HOME_PROBE = r'''() => {
+  const out = [], box = document.querySelector('#home-overview');
+  if (!box) return ['Home has no #home-overview'];
+  const full = box.getBoundingClientRect().width, a = box.querySelector('.home-attention');
+  if (a && a.getBoundingClientRect().width < full * 0.9) out.push(`Needs your attention is ${Math.round(a.getBoundingClientRect().width)}px of Home's ${Math.round(full)}px`);
+  for (const s of box.querySelectorAll('.home-row > span:first-child')) {
+    const r = s.getBoundingClientRect();
+    if (r.width > 0 && r.width < 96) out.push(`a Home row's title "${s.textContent.trim().slice(0, 30)}" is squeezed to ${Math.round(r.width)}px`);
+  }
+  return out;
+}'''
+
+
+def home_pass(browser, url, out, problems):
+    for width in HOME_WIDTHS:
+        page = browser.new_page(viewport={'width': width, 'height': 900}, color_scheme='dark')
+        errors = []
+        page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+        page.on('dialog', lambda d: d.dismiss())
+        page.goto(url); page.wait_for_load_state('networkidle')
+        tag = f'{width}px dark home'
+        if not page.query_selector('#home-tab'):
+            page.close(); continue   # a portal with no Home
+        page.click('#home-tab', force=True); page.wait_for_load_state('networkidle')
+        try: page.wait_for_selector('#home-overview .home-grid', timeout=15000)
+        except Exception:
+            problems.append(f'{tag}: Home did not draw'); page.close(); continue
+        checked[0] += 1
+        page.wait_for_timeout(250)
+        page.screenshot(path=str(out / f'{width}-dark-home.png'), full_page=True)
+        for p in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + page.evaluate(HOME_PROBE) + errors: problems.append(f'{tag}: {p}')
+        page.close()
+
+
 def glass_pass(browser, url, out, problems):
     for width in WIDTHS:
         for scheme in SCHEMES:
@@ -264,6 +307,71 @@ def glass_pass(browser, url, out, problems):
             except TypeError:
                 pass   # an older Playwright without the contrast option
             page.close()
+
+
+def tablet_pass(browser, url, out):
+    """1.213.0: the main views once more at one tablet width, dark and light: Home, each view, the Settings page (opened from the rail's
+    Settings menu) and one project. ADVISORY: what it finds is returned as notes, which main() prints with a prefix; nothing here is added
+    to the problems that fail the check, and nothing here can stop the check: an error ends that scheme's pass with a note. No tab sweep and
+    no pop-ups, so it adds little time; a step that hangs gives up after 10 seconds."""
+    notes, views = [], 0
+    for scheme in SCHEMES:
+        page = None
+        try:
+            page = browser.new_page(viewport={'width': TABLET_WIDTH, 'height': 900}, color_scheme=scheme)
+            page.set_default_timeout(10000)
+            errors = []
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None)
+            page.on('dialog', lambda d: d.dismiss())
+            page.goto(url); page.wait_for_load_state('networkidle')
+
+            def check(where):
+                page.wait_for_timeout(250)
+                page.screenshot(path=str(out / f'{TABLET_WIDTH}-{scheme}-{where}.png'), full_page=True)
+                found = page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors
+                errors.clear()
+                return [f'{TABLET_WIDTH}px {scheme} {where}: {p}' for p in found]
+
+            for view in ('home',) + VIEWS:
+                if not page.query_selector(f'#{view}-tab'): continue   # a portal with no Home
+                page.click(f'#{view}-tab', force=True); page.wait_for_load_state('networkidle')
+                notes += check(view); views += 1
+            wide = page.evaluate("(() => { const s = document.getElementById('sidebar'); return s ? Math.round(s.getBoundingClientRect().width) : 0; })()")
+            if wide > 80: notes.append(f'{TABLET_WIDTH}px {scheme}: the sidebar is {wide}px wide, not a rail of icons')
+            page.click('#settings-toggle'); page.click('#settings-all'); page.wait_for_load_state('networkidle')
+            notes += check('settings'); views += 1
+            page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
+            page.click('.card >> nth=0'); page.wait_for_load_state('networkidle')
+            notes += check('project-overview'); views += 1
+        except Exception as e:
+            notes.append(f'{TABLET_WIDTH}px {scheme}: this pass stopped early ({type(e).__name__}: {(str(e).strip().splitlines() or [""])[0][:200]})')
+        finally:
+            try:
+                if page: page.close()
+            except Exception: pass
+    return notes, views
+
+
+def advisory_lines(notes, views):
+    """The lines main() prints for the tablet pass: a summary, then each note, every line with the advisory prefix."""
+    if not notes and not views: return [f'{ADVISORY}the {TABLET_WIDTH} px pass did not run.']
+    if not notes: return [f'{ADVISORY}{TABLET_WIDTH} px, {views} views, nothing to report. This pass never fails the check.']
+    return [f'{ADVISORY}{TABLET_WIDTH} px, {len(notes)} note(s) in {views} views. They do not fail the check.'] + [ADVISORY + n for n in notes]
+
+
+def advise(out):
+    """Print the tablet pass's lines (the first 16; all of them go in tablet-advisory.txt beside the screenshots). Never raises and never
+    changes the result."""
+    try:
+        lines = advisory_lines(tablet['notes'], tablet['views'])
+        shown = [l[:300] for l in lines[:16]]
+        if len(lines) > len(shown): shown.append(f'{ADVISORY}... and {len(lines) - len(shown)} more in {out / "tablet-advisory.txt"}')
+        print('\n'.join(shown), flush=True)
+        (out / 'tablet-advisory.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    except Exception as e:
+        try: print(f'{ADVISORY}could not be reported ({type(e).__name__})', flush=True)
+        except Exception: pass
 
 
 def run(out, chromium):
@@ -316,6 +424,9 @@ def run(out, chromium):
                     popup('tasks', 'status-popup-tasks', '#status-grid .stat-pop[aria-haspopup] >> nth=0')
                     for key in ('handoffs', 'limits', 'usage-days', 'usage-cost'):
                         popup(key, 'status-popup-' + key)
+                    # 1.114.0: the weekly digest's past digests, from its button on the Status page.
+                    page.wait_for_selector('#weekly-digest-past')
+                    popup('weekly-digest', 'status-popup-weekly-digest', '#weekly-digest-past')
                     # 1.75.0: the removal guard for several projects, from the button on the Projects page (the seed guards one project).
                     page.click('#projects-tab', force=True); page.wait_for_load_state('networkidle')
                     popup('removal-bulk', 'projects-popup-removal-bulk', '#removal-bulk-open')
@@ -330,6 +441,11 @@ def run(out, chromium):
                     else: page.click('#settings-toggle'); page.click('#settings-all')
                     page.wait_for_load_state('networkidle'); check('settings')
                     subtabs('settings-tabs', 'settings')
+                    # 1.115.0: each long Settings tab's parts (its submenu), every part after the first checked on its own.
+                    for tab in page.eval_on_selector_all('#settings-tabs [role=tab]', 'bs => bs.filter(b => !b.hidden).map(b => b.dataset.tab)'):
+                        if not page.query_selector(f'#settings-sub-{tab}'): continue
+                        page.click(f'#settings-tabs-{tab}'); page.wait_for_load_state('networkidle')
+                        subtabs(f'settings-sub-{tab}', f'settings-{tab}')
                     # 1.80.0: the weekly memory check's past checks, from its button on Settings, Skills and memories.
                     page.click('#settings-tabs-skills'); page.wait_for_selector('#memory-check-past')
                     popup('memory-check', 'settings-popup-memory-check', '#memory-check-past')
@@ -351,6 +467,9 @@ def run(out, chromium):
                     page.click('#close-diff')
                     page.close()
             glass_pass(browser, url, out, problems)
+            home_pass(browser, url, out, problems)
+            try: tablet['notes'], tablet['views'] = tablet_pass(browser, url, out)   # advisory: never part of problems
+            except Exception as e: tablet['notes'], tablet['views'] = [f'the pass did not run ({type(e).__name__})'], 0
             browser.close()
     finally:
         srv.should_exit = True
@@ -386,6 +505,7 @@ def main():
         import traceback
         report(out, 'Portal layout check CRASHED:', traceback.format_exc().splitlines())
         raise
+    advise(out)   # the tablet pass's notes first, so the result below stays the last thing printed (callers may keep only the end)
     views = checked[0]
     if problems:
         head = f'Portal layout check FAILED: {len(problems)} problem(s) in {views} views. Screenshots: {out}'

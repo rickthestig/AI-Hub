@@ -59,9 +59,11 @@ function allowLinkShow(p,v){
   info.append(head,el('small',[v.project_name,v.asked_by?'asked by '+v.asked_by:'',v.at?ago(v.at):'',allowLinkSpan(v)].filter(Boolean).join(' · '),'muted'));
   const ok=el('button','Allow','primary sm'),no=el('button','Dismiss','danger-ghost sm'),later=el('button','Not now','ghost sm');ok.type=no.type=later.type='button';
   ok.onclick=busyHandler(ok,async()=>{
-    const span=typeof approvalsMinutes==='function'?approvalsMinutes(v.allow_minutes||60):(v.allow_minutes||60)+' minutes';
-    if(!confirm(v.for_everyone?`Allow removals in ${v.project_name} for everyone for ${span}?`:`Let ${v.asked_by} remove files and restore revisions in ${v.project_name} for ${span}?`))return;
-    const r=await api('approval_link_allow',{token:allowLinkToken});
+    const span=typeof approvalsMinutes==='function'?approvalsMinutes(v.allow_minutes||60):(v.allow_minutes||60)+' minutes',asked=allowLinkToken;
+    if(!await askYesNo({title:'Allow removals?',text:v.for_everyone?`Allow removals in ${v.project_name} for everyone for ${span}?`:`Let ${v.asked_by} remove files and restore revisions in ${v.project_name} for ${span}?`,yes:'Allow removals'}))return;
+    // hub 1.226.0: the question no longer blocks the page, so another link may have opened meanwhile; a yes is only for the one it asked about
+    if(asked!==allowLinkToken)throw Error('This Allow link is no longer the one on the page, so nothing was allowed. Open it again and press Allow.');
+    const r=await api('approval_link_allow',{token:asked});
     allowLinkFinished(p,`Allowed: ${r.asked_by||v.asked_by} may remove files and restore revisions in ${v.project_name}`+(r.allowed_until?' until '+new Date(r.allowed_until*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'')+'. The agent can try again now.');
   });
   no.onclick=busyHandler(no,async()=>{

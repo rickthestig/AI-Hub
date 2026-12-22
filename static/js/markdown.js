@@ -230,7 +230,7 @@ function mdLink(s,ctx){
   }
   if(to.kind==='file'&&ctx.has&&ctx.has(to.path)){
     const b=el('button',undefined,'md-link');b.type='button';b.title='Open '+to.path;mdSpans(b,s.kids,ctx);
-    b.onclick=run(()=>ctx.open(to.path));return b;
+    b.onclick=run(()=>ctx.open(to.path,to.anchor));return b;   // the heading too (hub 1.225.0: the guides in Help open at it)
   }
   const span=el('span',undefined,'md-deadlink');span.title=to.kind==='file'?'Not in this revision: '+to.path:'Link not opened here: '+s.href;
   mdSpans(span,s.kids,ctx);return span;

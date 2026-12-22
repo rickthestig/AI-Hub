@@ -6,7 +6,7 @@
 const KEY_HYGIENE_FIELDS=[['max_days','Longest life of a computer\'s key (days, 0 for no limit)',3650],['app_max_days','Longest an app stays connected (days, 0 for no limit)',3650],
   ['remind_days','Remind this many days before a key stops (0 for no reminder)',90]];
 const KEY_HYGIENE_PEOPLE=[['people_max_days','Longest life of people\'s keys and apps (days, 0 for the same as above)',3650]];
-function keyHygieneDate(t){return new Date(t*1000).toLocaleDateString()}
+function keyHygieneDate(t){return fmtDate(t)}   // hub 1.217.0: static/js/display.js
 function keyHygieneBits(k){   // a key's last use, when to replace it, its networks and a replacement under way, as short phrases
   const bits=[];
   if(k.last_used)bits.push('last used '+ago(k.last_used)+(k.last_address?' from '+k.last_address:''));
@@ -25,10 +25,11 @@ function keyHygieneRow(k,head,info,more,reload,app){   // Connections: the key's
 }
 async function keyHygieneReplace(k,box,reload){
   const self=k.enrolled&&k.info&&k.info.client&&!olderVersion(k.info.client,'aihub-1.22.0');
-  if(self&&confirm(`Let ${k.label} replace its own key at its next check-in (within about ten minutes)? Nobody sees the new key.\n\nCancel to make the new key here instead, shown once.`)){
+  // hub 1.226.0: "no" (Make it here, or Escape) goes on to the second question, as Cancel did in the browser's own box
+  if(self&&await askYesNo({title:`Let ${k.label} replace its own key?`,text:`It does so at its next check-in (within about ten minutes). Nobody sees the new key.\n\nOr make the new key here instead, shown once.`,yes:'Let it replace',no:'Make it here'})){
     await api('key_rotate',{id:k.id,mode:'ask'});notice(`${k.label} replaces its key at its next check-in.`);await reload();return;
   }
-  if(!confirm(`Make a new key for ${k.label} now? It keeps the same name, permissions, projects and settings. Put it on that computer (aihub.py setup --paste); the old key stops ten minutes after the new one is first used, or in 7 days.`))return;
+  if(!await askYesNo({title:`Make a new key for ${k.label} now?`,text:'It keeps the same name, permissions, projects and settings. Put it on that computer (aihub.py setup --paste); the old key stops ten minutes after the new one is first used, or in 7 days.',yes:'Make new key'}))return;
   const r=await api('key_rotate',{id:k.id,mode:'now'});
   await reload();
   keyHygieneShow(r.token,`New key for ${r.label}. Copy it now: it is not shown again. On that computer run aihub.py setup --paste and paste it, or put it in its config.json as the token.`);
@@ -47,11 +48,11 @@ function keyHygieneShow(token,text){   // a new key's secret, once, at the top o
 }
 async function keyHygieneNets(k,reload){
   const now=(k.networks||[]).join(', '),name=k.label||k.name;
-  const text=prompt(`Where may ${name} be used from? Addresses or ranges (203.0.113.0/24), "local" for your own network, "anthropic" for Claude's connectors. Separate them with commas; leave it empty for anywhere.`,now);
+  const text=await askText({title:`Where may ${name} be used from?`,label:'Addresses or ranges, separated with commas',hint:`For example 203.0.113.0/24, "local" for your own network, "anthropic" for Claude's connectors. Leave it empty for anywhere.`,value:now,yes:'Save'});
   if(text===null)return;
   const networks=text.split(/[\s,]+/).map(s=>s.trim()).filter(Boolean);
   let r=await api('key_nets_set',{id:k.id,networks});
-  if(!r.saved){if(!confirm(r.warning))return;r=await api('key_nets_set',{id:k.id,networks,confirm:true})}
+  if(!r.saved){if(!await askYesNo({text:r.warning,yes:'Save anyway'}))return;r=await api('key_nets_set',{id:k.id,networks,confirm:true})}
   notice(r.networks.length?`${name} works only from ${r.networks.join(', ')}.`:`${name} works from anywhere again.`);
   await reload();
 }
@@ -59,7 +60,7 @@ async function keyHygieneRevokeAll(user,name,after){   // every key and app of a
   const p=await api('keys_revoke_all',{user,confirm:false});
   if(!p.count){notice((user?name:'The hub account')+' has no keys or apps to revoke.');return}
   const list=[p.computers.length?'computers: '+p.computers.join(', '):'',p.apps.length?'apps: '+p.apps.join(', '):'',p.portal?'their team sign-in (every browser of theirs signs out)':''].filter(Boolean).join('\n');
-  if(!confirm(`Revoke every key and app of ${user?name:'the hub account'}? ${p.count} in all:\n${list}${p.warnings.length?'\n\n'+p.warnings.join('\n'):''}\n\nThey stop at once. Computers sign in again with a code; apps connect again.`))return;
+  if(!await askYesNo({title:`Revoke every key and app of ${user?name:'the hub account'}?`,text:`${p.count} in all:\n${list}${p.warnings.length?'\n\n'+p.warnings.join('\n'):''}\n\nThey stop at once. Computers sign in again with a code; apps connect again.`,yes:'Revoke all',danger:true}))return;
   const r=await api('keys_revoke_all',{user,confirm:true});
   notice(`Revoked ${r.revoked} key${r.revoked===1?'':'s'} and app${r.revoked===1?'':'s'} of ${user?name:'the hub account'}.`);
   if(after)await after();

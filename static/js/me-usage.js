@@ -5,7 +5,7 @@
    ($, el, notice, api, act, row, button, when). Classic script, no inline code. */
 'use strict';
 (()=>{
-const money=x=>x>0&&x<0.01?'under $0.01':'$'+x.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=x=>fmtMoney(x,{under:true});   // hub 1.217.0: static/js/display.js
 const tokens=n=>n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'K':n.toLocaleString();
 const bytes=n=>{for(const u of ['bytes','KB','MB','GB','TB']){if(n<1000||u==='TB')return u==='bytes'?n+' bytes':n.toFixed(1)+' '+u;n/=1000}};
 const LEVEL={warn:['Near its limit','pill-warn'],over:['Over','pill-danger']};
@@ -44,7 +44,7 @@ $('me-usage-month').onchange=act(null,()=>show($('me-usage-month').value));
 const METERS=[['','Any limit'],['five_hour','The 5-hour limit'],['seven_day','The 7-day limit'],['spend_limit','A spend limit'],['monthly','A monthly limit'],['credits','Credits']];
 const FIELDS={
   left:[['percent','At or under this share left (%)','number',{min:1,max:99,step:1,value:10}],['agent','Agent (empty: any)','text',{maxlength:64}],['meter','Which limit','select',METERS]],
-  amount:[['metric','Measured in','select',[['cost','Dollars'],['tokens','Tokens']]],['amount','Amount','number',{min:0,step:'any',required:''}],['period','In','select',[['day','A day'],['week','A week (from Monday)'],['month','A month']]]],
+  amount:[['metric','Measured in','select',[['cost','US dollars'],['tokens','Tokens']]],['amount','Amount','number',{min:0,step:'any',required:''}],['period','In','select',[['day','A day'],['week','A week (from Monday)'],['month','A month']]]],
   quiet:[['hours','Not seen for this many hours','number',{min:1,max:720,step:1,value:24}]],
   busy:[['measure','Counting','select',[['saves','Saves'],['tokens','Tokens']]],['amount','This many or more in a day','number',{min:1,step:1,required:''}],['times','And this many times your usual day (empty: any)','number',{min:1.5,max:100,step:'any'}]]};
 function fields(kind){
@@ -76,8 +76,8 @@ async function alerts(){
   if([...about.options].some(o=>o.value===was))about.value=was;
   const rules=r.rules.map(x=>row(x.name,[x.kind_label,!x.enabled?'turned off':x.paused,x.crossed?'crossed now':''].filter(Boolean).join(' · '),
     button(x.enabled?'Turn off':'Turn on','',async()=>{await api('me_usage_alert_set',{id:x.id,kind:x.kind,scope:x.scope,target:x.target,settings:x.settings,enabled:!x.enabled});await alerts()}),
-    button('Remove','',async()=>{if(!confirm(`Remove your usage alert "${x.name}"?`))return;await api('me_usage_alert_remove',{id:x.id});notice('Usage alert removed.');await alerts()})));
-  $('me-ua-rules').replaceChildren(...(rules.length?rules:[el('p','None yet. For example: when your agents have 10% of a limit left, or when you pass $20 in a day.','muted small-note')]));
+    button('Remove','',async()=>{if(!await askYesNo({title:`Remove your usage alert "${x.name}"?`,yes:'Remove alert',danger:true}))return;await api('me_usage_alert_remove',{id:x.id});notice('Usage alert removed.');await alerts()})));
+  $('me-ua-rules').replaceChildren(...(rules.length?rules:[el('p','None yet. For example: when your agents have 10% of a limit left, or when you pass 20 US dollars in a day.','muted small-note')]));
   $('me-ua-add').hidden=r.rules.length>=r.max;
   const recent=r.recent.map(a=>row(a.title,when(a.at)+' · '+a.body));
   $('me-ua-recent').replaceChildren(...(recent.length?recent:[el('p','None yet.','muted small-note')]));

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]/'client'))
 from aihubclient import project_worker as worker
 from aihubclient import development as dev
+from aihubclient import worker_images
 from gateway import endpoint
 
 
@@ -84,6 +85,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-bridge',metavar='TRUSTED_SOURCE',help='Build the optional embedded Vibe gateway and exit')
     parser.add_argument('--build', action='store_true', help='Build OpenCode and pull the gateway and base profile')
+    parser.add_argument('--images', action='store_true', help='List the Hub-managed images on this computer and exit (hub 1.130.0)')
+    parser.add_argument('--rollback', action='store_true',
+                        help='Put back the worker image kept before the last --build and exit (hub 1.130.0)')
     parser.add_argument('--smoke', choices=(worker.LOW, *worker.MEDIUM), help='Run a billable synthetic test')
     args = parser.parse_args()
     cli, version = dev.check()
@@ -96,8 +100,22 @@ def main():
         build_bridge(cli,args.build_bridge)
         print('Embedded Vibe gateway built')
         return
+    if args.images or args.rollback:   # hub 1.130.0: client/aihubclient/worker_images.py
+        if args.build or args.smoke or (args.images and args.rollback):
+            parser.error('Run --images and --rollback on their own')
+        if args.rollback:
+            worker_images.rollback(cli, HERE)
+        found = worker_images.inventory(cli, HERE)
+        for row in found['images']:
+            print(('present ' if row['present'] else 'missing ')+row['image']+'  ('+row['role']
+                  +(', worker tools '+str(row['tools']) if 'tools' in row else '')+(', created '+row['created'][:19] if row['created'] else '')+')')
+        state = found['worker']
+        print('Worker image '+('up to date' if state['up_to_date'] else 'needs a rebuild: run provision.py --build')
+              +' (has worker tools '+str(state['tools'])+', this folder builds '+str(state['wanted'])+')')
+        return
     if args.build:
-        dev.docker(cli,'build','-t','aihub-opencode:2.2.6',str(HERE),timeout=900)
+        # Hub 1.130.0: build a candidate, check it, and only then make it the worker image; the one it replaces is kept for --rollback.
+        worker_images.rebuild(cli, HERE)
         for image in ('python:3.12-slim-bookworm',dev.IMAGES['base']):
             dev.docker(cli,'pull',image,timeout=600)
     # A targeted smoke test needs only its own provider. Normal receiver
