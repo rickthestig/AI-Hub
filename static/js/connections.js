@@ -52,6 +52,7 @@ function connComputerHead(pc,count){
   id.append(el('small',pc.id,'muted'));
   if(typeof copyButton==='function')id.append(copyButton(()=>pc.id,'computer id of '+pc.name));
   head.append(el('strong',pc.name),' ',id,' ',el('small',countNoun(count,'client'),'muted'));
+  if(window.wakeUp&&pc.id)head.append(window.wakeUp.slot(pc.id));   // hub 1.258.0: Wake it, on a computer that allows it (static/js/wake-up.js)
   return head;
 }
 // 1.231.0: loading and showing are two things: after a change the list loads again only while this page is on screen, so a slow answer never pulls
@@ -66,7 +67,7 @@ async function connectionsLoad(){
   latestClient=latest.client||'';
   $('tokens').replaceChildren();connDetails.clear();
   // Clients are listed under their computer: keys that presented the same signature belong to one computer.
-  const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[],shown=new Set();   // approved apps have their own panel; shown: computers with a head
+  const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[],shown=new Set(),placed=new Set();   // approved apps have their own panel; shown: computers with a head
   for(const pc of computers){
     const members=pc.clients.map(c=>byId[c.id]).filter(Boolean);
     if(pc.id&&members.length){const head=connComputerHead(pc,members.length);members[0].groupHead=head;
@@ -77,9 +78,11 @@ async function connectionsLoad(){
         head.append(b);fold(cv.lastChild,{keep:12,noun:'conversations',key});
       }
     }
-    list.push(...members);
+    list.push(...members);if(pc.id)for(const m of members)placed.add(m);
   }
   for(const t of Object.values(byId))if(!list.includes(t))list.push(t);
+  const loose=list.filter(t=>!placed.has(t));   // 1.258.1: keys no computer has used stood under the last computer as if they were its own
+  if(loose.length&&placed.size){const head=el('div',undefined,'computer-head');head.append(el('strong','Keys that are on no computer'),' ',el('small',countNoun(loose.length,'key'),'muted'));loose[0].groupHead=head}
   for(const t of list){
     if(t.groupHead)$('tokens').append(t.groupHead);
     const row=el('div',undefined,'token-row');
@@ -128,7 +131,7 @@ async function connectionsLoad(){
     row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
   }
-  connRedraw();
+  connRedraw();if(window.wakeUp)window.wakeUp.load();
   if(!list.length)$('tokens').append(typeof hvComputersEmpty==='function'&&hvComputersEmpty()||emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
   await Promise.all([connectors(),signinWaiting(),$('security-access')?null:accessSettings()]);   // with the Settings page, Security loads them
 }

@@ -227,7 +227,7 @@ function renderTasks(tasks,devices){
     }else if(t.waits)cell.append(el('span',t.waits,'muted'));   // 1.241.1: why a held one is held
     const st=el('td');st.append(pill(t.status));
     const when=el('td');when.append(timeEl(at));
-    tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name?' · '+t.name:''}`),st,when,cell);
+    tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':t.kind==='wake'?'None (a wake signal)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name&&t.kind!=='wake'?' · '+t.name:''}`),st,when,cell);
     body.append(tr);
   }
   table.append(thead,body);

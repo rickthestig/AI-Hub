@@ -72,9 +72,11 @@ def _fix_text(notes):
  lines=[_BULLET.sub('',x).strip() for x in notes.splitlines()]
  lines=[x for x in lines if x and not x.upper().startswith(('PASS','FIX:'))] or [x for x in lines if x]
  return ' '.join(lines[:4])
+_MARKS=re.compile(r'(?<![\w/])\*\*(?=\w)|(?<=[\w.,:;!?)])\*\*(?![\w/*])|`')
+def _plain(text): return _MARKS.sub('',text or '')   # 1.258.1: a name is no Markdown, and cut in the middle of `code` it kept one mark of the two; src/**/*.py stays
 def _suggest(c,project,title,detail,notes):
  fix=_cut(_fix_text(notes),700) or 'the review asked for a fix'
- name='Lesson: '+_cut(fix.rstrip('.'),LS_NAME_MAX-8)
+ name='Lesson: '+_cut(_plain(fix).rstrip('.'),LS_NAME_MAX-8)
  text=_cut(f'Reviews asked for this fix on board work ("{_cut(title,100)}"): {fix.rstrip(".")}. Check for it before you call similar work done.',LS_TEXT_MAX)
  about='\n'.join([title or '',detail or '',notes or ''])
  try: picked=board_skills.picks(c,about,board_skills.touches_ui(about),1)
@@ -149,6 +151,7 @@ def _view(c,r,now=None):
  now=now or time.time(); d=dict(r)
  for k in ('words','alerted'): d.pop(k,None)
  d['examples']=json.loads(d['examples'] or '[]'); d['state']=_state(r,now); d['project_name']=_pname(c,r['project'])
+ if d['state']=='offered': d['name']=_plain(d['name'])   # 1.258.1: also one that was offered before
  return d
 
 def board_lessons(state: str='offered',project_id: str='',limit: int=50):
@@ -200,7 +203,7 @@ def board_lessons_set(on: bool | None=None,auto: str | None=None,review: bool | 
 
 # ---- deciding ----
 def _clean_choice(r,name,text,target,skill):
- name=(name if isinstance(name,str) and name.strip() else r['name']).strip()
+ name=(name if isinstance(name,str) and name.strip() else _plain(r['name'])).strip()
  text=(text if isinstance(text,str) and text.strip() else r['text']).strip()
  target=target or r['target']; skill=(skill if isinstance(skill,str) and skill.strip() else r['skill']).strip()
  if len(name)>160: raise ValueError('name: up to 160 characters')
@@ -343,7 +346,7 @@ def lesson_lines(c,project,review=False):
 def _approval(c,r):
  where={'memory':'a memory of '+_pname(c,r['project']),'hub_memory':'a hub-wide memory','skill':'the skill '+(r['skill'] or '?')}[r['target'] if r['target'] in LS_TARGETS else 'memory']
  return dict(id='lesson:'+r['id'],kind='lesson',project=r['project'],project_name=_pname(c,r['project']),what=_cut(f'keep a lesson from board reviews as {where}',300),
-  asked_by=_cut(f"{r['who'] or 'a review'} on “{r['title']}”",160),at=r['last'],lesson=r['id'],name=r['name'],text=r['text'],target=r['target'],skill=r['skill'],
+  asked_by=_cut(f"{r['who'] or 'a review'} on “{r['title']}”",160),at=r['last'],lesson=r['id'],name=_plain(r['name']),text=r['text'],target=r['target'],skill=r['skill'],
   seen=r['seen'],decide=['approve','decline'])
 def _items():
  from hubstore.session_lessons import sug_items   # 1.253.0: suggestions from finished sessions, beside the lessons

@@ -202,6 +202,10 @@ def _stuck(c,now,names,cache,quick_open,projects_open):
  try: clashes=c.execute("SELECT count(*) FROM clashes WHERE state='open'").fetchone()[0]
  except Exception: clashes=0
  return dict(total=n+quick_open+projects_open+clashes,board=n,board_tasks=tasks,quick=quick_open,handoffs=projects_open,clashes=clashes)
+def _wd_what(x):
+ """What an approval is about, in one line. A lesson says its own name (1.261.1): twelve that wait all read "keep a lesson from board reviews as a memory of ..."."""
+ name=str(x.get('name') or '').removeprefix('Lesson: ').strip() if x.get('kind')=='lesson' else ''
+ return 'keep the lesson: '+name if name else str(x.get('what') or '')
 def _needs_you(c,names,cache):
  tasks=[]; n=0
  try:
@@ -213,7 +217,7 @@ def _needs_you(c,names,cache):
  try:
   from hubstore.approvals import approvals_inbox
   w=approvals_inbox()['waiting']; waiting=len(w)
-  approvals=[dict(kind=x.get('kind',''),project_name=names.get(x.get('project') or '',''),what=_cut(str(x.get('what') or ''),160),at=x.get('at')) for x in w[:WD_LIST]]
+  approvals=[dict(kind=x.get('kind',''),project_name=names.get(x.get('project') or '',''),what=_cut(_wd_what(x),160),at=x.get('at')) for x in w[:WD_LIST]]
  except Exception: pass
  asking=[]
  try:

@@ -179,13 +179,15 @@ def exchange_code(client,code,redirect_uri,verifier,resource=''):
 def refresh_token(client,refresh):
  """Rotate: the old refresh token dies with this call. Presenting an already-rotated one means it leaked, so the whole grant is revoked."""
  digest=_h(str(refresh)); failure=None; body=None
+ def end(failure,why=''):
+  store.app_refused(c,g['token_id'],client.get('name') or '',why or failure,time.time()); revoke(c,g['token_id']); return failure   # 1.258.1: What is wrong says it (hubstore/hub_health.py)
  with store.connect() as c:
   c.execute('BEGIN IMMEDIATE')
   g=c.execute('SELECT * FROM oauth_grants WHERE (refresh_hash=? OR prev_refresh_hash=?) AND client_id=?',(digest,digest,client['client_id'])).fetchone()
   if not g: failure='Refresh token is invalid'
-  elif g['refresh_hash']!=digest: revoke(c,g['token_id']); failure='Refresh token was reused; the connector was disconnected'
-  elif g['refresh_expires']<time.time() or not c.execute('SELECT 1 FROM tokens WHERE id=?',(g['token_id'],)).fetchone(): revoke(c,g['token_id']); failure='Refresh token expired or the key was revoked'
-  elif store.key_past_life(c,g['token_id']): failure=store.key_past_life(c,g['token_id']); revoke(c,g['token_id'])   # hub 1.51.0: the longest life an app may stay connected
+  elif g['refresh_hash']!=digest: failure=end('Refresh token was reused; the connector was disconnected','Its renewal was used a second time, so the hub took its access away. Somebody may have a copy of it.')
+  elif g['refresh_expires']<time.time() or not c.execute('SELECT 1 FROM tokens WHERE id=?',(g['token_id'],)).fetchone(): failure=end('Refresh token expired or the key was revoked','It had not renewed for 30 days.')
+  elif store.key_past_life(c,g['token_id']): failure=end(store.key_past_life(c,g['token_id']))   # hub 1.51.0: the longest life an app may stay connected
   else:
    body,new=_tokens(c,g['token_id'])
    c.execute('UPDATE oauth_grants SET refresh_hash=?,prev_refresh_hash=?,refresh_expires=? WHERE token_id=?',(_h(new),digest,time.time()+REFRESH_SECONDS,g['token_id']))

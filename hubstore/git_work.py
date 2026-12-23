@@ -25,6 +25,7 @@ Rules that hold everywhere here:
 Own tables; plain SQL (SQLite and PostgreSQL). They hold numbers, titles, addresses and states, never the token or a log. An older hub ignores them
 after a rollback."""
 import base64, hashlib, json, re, secrets, threading, time, unicodedata
+from hubstore.agent_asks import _AK_BLANK, _AK_PICKS
 from hubstore.db import connect
 from hubstore.event_rules import _during, _made_revision
 from hubstore.formats import _cut
@@ -121,20 +122,25 @@ def _remote(row): return WorkRemote(row['provider'],row['api'],row['repo'],row['
 def _place(row,ident): return '|'.join((row['provider'],row['api'],ident['id'] or row['repo'].lower()))
 
 # ---- text from the forge -----------------------------------------------------------------------------------------------------------------------
+# 1.258.2: what shows as nothing though its kind says mark (as hubstore/agent_asks.py knows it): a whole hidden text fits behind the letters of a harmless
+# one. It goes without a trace, and before secrets are looked for, which it could split.
+_UNSEEN=re.compile('['+''.join(map(chr,sorted(_AK_PICKS|{0x34F,0x2D7F,0x1107F,0x17B4,0x17B5,*range(0x180B,0x1810)})))+']')
 _ANSI=re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)'); _STAMP=re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?',re.M)
 def _blank(text,names=()):
  """`text` with what looks like a secret taken out, by both of the hub's readers of secrets."""
- text=redact(str(text or ''))
+ text=redact(_UNSEEN.sub('',str(text or '')))
  try:
   from hubstore.secret_checks import find
   for v in sorted({f[3] for f in find(text,markers=False,names=names) if f[3]},key=len,reverse=True): text=text.replace(v,'[redacted]')
  except Exception: pass
  return text
 _BREAKS=re.compile('\r\n|[\r\x0b\x0c\x1c-\x1e\x85'+chr(0x2028)+chr(0x2029)+']')   # every character that some program shows as a new line
+_EMPTY=re.compile('['+''.join(map(chr,sorted({0x13441,0x13442}|{n for n in _AK_BLANK if n<0xE0000})))+']')   # 1.258.2: what shows as an empty space, though its kind says letter or symbol
 def _plain(text):
- """Without control and invisible characters; lines and indents stay."""
- text=_BREAKS.sub('\n',str(text or '')).replace('\t','  ')
- return ''.join(ch if ch=='\n' or unicodedata.category(ch)[0]!='C' else ' ' for ch in text)
+ """Without control and invisible characters; lines and indents stay. Every kind of space is an ordinary one: which kind it was could say something too."""
+ text=_EMPTY.sub(' ',_UNSEEN.sub('',_BREAKS.sub('\n',str(text or '')).replace('\t','  ')))
+ return ''.join(ch if ch in '\n ' or unicodedata.category(ch) not in _NOT_PLAIN else ' ' for ch in text)
+_NOT_PLAIN=frozenset(('Cc','Cf','Cs','Co','Cn','Zs','Zl','Zp'))
 def _bound(text,most):
  """At most `most` characters of a text from outside, cut at a word, before the hub's readers of secrets go through it: it can be very long."""
  text=str(text or '')

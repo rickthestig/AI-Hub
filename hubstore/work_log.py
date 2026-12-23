@@ -108,8 +108,8 @@ def _attempt_view(c,t,h,a,now):
  try: shots=c.execute('SELECT count(*) FROM board_shots WHERE task=? AND handoff=?',(t['id'],h['id'])).fetchone()[0]
  except Exception: shots=0
  from hubstore.board_pickup import _provider
- return dict(handoff=h['id'],stage=(a or {}).get('stage') or '',agent=(a or {}).get('label') or _label(c,h['to_device'] or ''),model=h['model'] or '',
-  provider=_provider(h['model']),host=_label(c,h['claimed_by'] or h['to_device'] or ''),sent=h['created'],taken=h['claimed'],finished=h['finished'],
+ return dict(handoff=h['id'],stage=(a or {}).get('stage') or '',agent=(a or {}).get('label') or _label(c,h['to_device'] or ''),model=_model_of(c,h),
+  provider=_provider(_model_of(c,h)),host=_label(c,h['claimed_by'] or h['to_device'] or ''),sent=h['created'],taken=h['claimed'],finished=h['finished'],
   seconds=round(dur,1) if dur is not None else None,status=h['status'],reply=_cut(redact(h['reply'] or h['detail'] or ''),600),
   revisions=[_rev_change(c,t['project'],r) for r in revs[:10]],output_tail=_cut(redact((live['text'] or '')[-WL_TAIL:]),WL_TAIL) if live else '',
   shots=shots)
@@ -200,10 +200,19 @@ def _rows(device_id,c,f):
  return c.execute(f"SELECT * FROM board_tasks WHERE COALESCE(finished,updated)>=? AND created<=?{' AND kind=?' if kind else ''}{where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",
   (since,until,*([kind] if kind else []),*args,WL_SCAN)).fetchall()
 
+def _model_of(c,h):
+ """The model a hand-off ran with: the one asked for, else (any model was fine) the one its computer reported using most (the cost ledger's
+ reports, hub 1.258.1); '' when neither is known."""
+ if h['model']: return h['model']
+ r=c.execute("SELECT r.model FROM cl_reports r JOIN cl_attempts a ON a.id=r.attempt WHERE a.handoff=? AND r.model<>'' GROUP BY r.model ORDER BY sum(r.output) DESC,r.model LIMIT 1",(h['id'],)).fetchone()
+ return r[0] if r else ''
+def _one_spelling(models):
+ """Claude-Opus-5-5 and claude-opus-5-5 are one model: {the name in small letters: the name to show}."""
+ return {m.lower():m for m in sorted(models)}   # small letters sort last, so they win
 def _summary(c,t,attempts=None):
  hs=_handoff_rows(c,t)
  from hubstore.board_pickup import _provider
- models=sorted({h['model'] for h in hs if h['model']}); hosts=sorted({_label(c,h['claimed_by']) for h in hs if h['claimed_by']})
+ models=sorted(_one_spelling({_model_of(c,h) for h in hs}-{''}).values()); hosts=sorted({_label(c,h['claimed_by']) for h in hs if h['claimed_by']})
  agents=sorted({r['label'] for r in c.execute('SELECT label FROM board_attempts WHERE task=?',(t['id'],)) if r['label']})
  fail=c.execute('SELECT text FROM board_failures WHERE task=?',(t['id'],)).fetchone()
  failure=fail[0] if fail else next((e[0] for e in c.execute('SELECT text FROM board_events WHERE task=? ORDER BY id DESC LIMIT 20',(t['id'],)) if wl_kind(e[0])=='failure'),'')
@@ -348,9 +357,9 @@ def work_log_performance(device_id='web',days: int=30,by: str='model'):
   for t in c.execute(f"SELECT * FROM board_tasks WHERE kind='task' AND created>=?{where} ORDER BY created LIMIT ?",(since,*args,WL_SCAN)).fetchall():
    hs=_handoff_rows(c,t); meta={r['handoff']:dict(r) for r in c.execute('SELECT * FROM board_attempts WHERE task=?',(t['id'],))}
    work=[h for h in hs if (meta.get(h['id']) or {}).get('stage','work') in ('','work','fix')] or hs
-   first=work[0] if work else None
-   if by=='model': key=(first['model'] if first else '') or '(not recorded)'
-   elif by=='provider': key=_provider(first['model'] if first else '') or '(not recorded)'
+   first=work[0] if work else None; model=(_model_of(c,first) if first else '').lower() if by in ('model','provider') else ''   # 1.258.1: in small letters, one model is one row
+   if by=='model': key=model or '(not recorded)'
+   elif by=='provider': key=_provider(model) or '(not recorded)'
    elif by=='agent': key=((meta.get(first['id']) or {}).get('label') if first else '') or '(not recorded)'
    elif by=='computer': key=_label(c,first['claimed_by']) if first and first['claimed_by'] else '(not recorded)'
    else: key=t['size']+(' '+t['created_by'] if t['created_by'] not in ('web','controller','') else '')
@@ -381,7 +390,7 @@ def work_log_performance(device_id='web',days: int=30,by: str='model'):
    run_median_s=_median(g['run']),tokens=g['tokens'] or None,cost=round(g['cost'],4) if g['cost'] else None,cost_kind='reported' if g['cost_kinds'] else None,
    low_sample=n<5))
  out.sort(key=lambda x:-x['tasks'])
- return dict(days=days,by=by,groups=out,note='Groups with fewer than 5 tasks are marked low_sample: compare them with care. Costs are only those a tool reported for a board run; the Usage page estimates the rest from prices.')
+ return dict(days=days,by=by,groups=out,note='Groups with fewer than 5 tasks say "few samples": compare them with care. Costs are only those a tool reported for a board run; the Usage page estimates the rest from prices.')
 
 # ---- readable history (Work Log P1) ---------------------------------------------------------------------------------------------------------
 # Seven worker saves at r773-790 were titled only "worker_<hand-off> edits". History now shows the board task's title and what changed, keeps
@@ -389,10 +398,11 @@ def work_log_performance(device_id='web',days: int=30,by: str='model'):
 WL_GENERIC=re.compile(r'^(?:worker_([0-9a-f]{6,40}) edits|Changes from a task run that could not save them itself.*)$')
 def wl_title(task_title,added=(),removed=(),changed=(),most=200):
  """A readable one-line title for a worker's save: the task's title, then what changed."""
- bits=[]
+ bits=[]; names=[p.rsplit('/',1)[-1] for paths in (changed,added,removed) for p in paths]
+ short=lambda p: p if names.count(p.rsplit('/',1)[-1])>1 else p.rsplit('/',1)[-1]   # 1.258.1: two README.md of different folders are told apart
  for verb,paths in (('changed',changed),('added',added),('removed',removed)):
   paths=list(paths)
-  if paths: bits.append(verb+' '+', '.join(p.rsplit('/',1)[-1] for p in paths[:3])+(f' and {len(paths)-3} more' if len(paths)>3 else ''))
+  if paths: bits.append(verb+' '+', '.join(short(p) for p in paths[:3])+(f' and {len(paths)-3} more' if len(paths)>3 else ''))
  return _cut(' '.join((task_title or 'Board task').split())+(': '+'; '.join(bits) if bits else ''),most)
 
 def _task_of_handoff(c,handoff):

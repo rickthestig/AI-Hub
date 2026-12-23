@@ -21,7 +21,7 @@ KEEP_DAYS, FAILED_DAYS, KEEP_NEWEST = 14, 45, 20
 TALK_DAYS = 30   # aihub-1.93.0: the folder of a conversation, which its next message goes on in (the hub keeps the messages as long)
 LOG_MAX, LOG_KEEP = 5_000_000, 2
 END = '.aihub-end.json'   # how the run in this folder ended
-OURS = {'TASK.md', 'run.log', 'answer.txt', END, '.aihub-talk.json', '.aihub-files.json'}   # written by this client, not by the agent
+OURS = {'TASK.md', 'run.log', 'answer.txt', END, '.aihub-talk.json', '.aihub-files.json', '.aihub-folder.json'}   # written by this client, not by the agent
 OUR_FOLDERS = {'.claude', 'failed-run', 'shots'}
 SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 

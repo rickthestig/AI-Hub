@@ -266,7 +266,7 @@ def _may_go(c,t,group,e,now,given=False,text='',run=None):
  if _stop(c): return 'the stop switch is on'
  if not _bd._settings(c)['running']: return 'the board is stopped: turn on Hand board tasks to agents (Board, Leader and settings) first'
  if run and len(group)!=len([x for x in run['mates'].split(',') if x]): return 'its task group changed after it went out'
- return (_bd._paused(c,t) or note(lambda m: _bd._paused(c,m) and 'a task in its group is paused') or note(lambda m: 'it waits for a yes first' if m['needs_yes'] else '')
+ return (_bd._paused(c,t) or note(lambda m: _bd._paused(c,m) and 'a task in its group is paused') or note(lambda m: 'it waits for a yes first' if m['needs_yes'] else '') or (_bd._group_apart(c,all_) if group else '')
   or ('it waits for the tasks it depends on' if not (_bd._group_ready(c,all_) if group else _bd._ready(c,t)) else '') or _bd.send_later.not_before_wait(c,t,now,group)
   or note(lambda m: 'it waits for a folder you have not answered' if folders_wait(c,m) else '') or cloud_block(c,t,e,now,given,text,run) or _rr.blocks(c,t,e,now))
 def _task_person(c,t):
@@ -341,6 +341,8 @@ def cloud_prompt(c,t,product=None,group=()):
  parts=[f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)','']
  for i,m in enumerate(group,2): parts+=[f"Also part of this task, {i}. {m['title']}",'',_cut(m['detail'] or '',8000),'',*(['What was said about that part since:','',_cut(m['fix'],4000),''] if m['fix'] else [])]
  parts+=ac_prompt_lines(c,t)
+ from hubstore.people_tasks import people_answer_lines
+ parts+=people_answer_lines(c,t,group)   # 1.259.0: what a person wrote for this work
  if product: parts+=[f"It is part of a larger piece of work, \"{product['title']}\". That is background only: do this task and nothing more.",'',_cut(product['detail'] or '',4000),'']
  if t['stage']=='fix' and (t['fix'] or t['review']):
   parts+=['This was done before and needs another pass. The earlier work may already be in the repository. What to fix:','',_cut(t['fix'] or t['review'],12000),'']

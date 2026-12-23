@@ -249,19 +249,37 @@ def _hh_saves(c,now,keys=None):
    f"On {me['name']}, open that folder and run: python aihub.py push",'',project=dict(id=project,name=name) if r['pname'] else None,computer=me))
  return out
 def _hh_keys(c,now,keys=None):
- """Keys and apps that stop working within a week: their own end date, or the longest life the hub allows. One being replaced is left out."""
- where,args=_hh_mine(keys); soon=now+HH_KEY_DAYS*HH_DAY
- rows=[r for r in c.execute("SELECT id,label,fingerprint,info,expires,last_seen FROM tokens WHERE last_seen>=?"+where+' ORDER BY label',(now-UPDATE_SEEN_DAYS*HH_DAY,*args)).fetchall() if not r['id'].startswith('ps_')]
+ """Keys and apps that stop working within a week: their own end date, or the longest life the hub allows. One being replaced is left out.
+ 1.258.1: tokens.expires of a connected app is only its one-hour access token, which it renews by itself (hubweb/oauth_store.py); what counts is until when
+ it may renew. An app that ran out was last seen a month ago, so apps are looked at however long they are quiet."""
+ from hubweb import oauth_store   # here, not at the top: it is of the web layer, and makes the table
+ where,args=_hh_mine(keys); soon=now+HH_KEY_DAYS*HH_DAY; renews={r['token_id']:r['refresh_expires'] for r in c.execute('SELECT token_id,refresh_expires FROM oauth_grants').fetchall()}
+ rows=[r for r in c.execute("SELECT id,label,fingerprint,info,expires,last_seen FROM tokens WHERE (last_seen>=? OR (last_seen IS NOT NULL AND substr(id,1,3)='oc_'))"+where+' ORDER BY label',(now-UPDATE_SEEN_DAYS*HH_DAY,*args)).fetchall() if not r['id'].startswith('ps_')]
  view={}
  for i in range(0,len(rows),400): view.update(_hygiene_view(c,[r['id'] for r in rows[i:i+400]],now))
  out=[]
  for r in rows:
-  v=view.get(r['id'],{}); ends=[t for t in (r['expires'],v.get('replace_by')) if t]
+  v=view.get(r['id'],{}); own=renews.get(r['id'],r['expires']); ends=[t for t in (own,v.get('replace_by')) if t]
   if v.get('replaced') or not ends or not now-HH_DAY*HH_KEY_DAYS<min(ends)<soon: continue
   app=r['id'].startswith('oc_'); at=min(ends); gone=at<=now
-  out.append(_hh_problem('key-ends:'+r['id'],'warn',f"{'The app' if app else 'The key of'} {r['label']} "+('stopped working' if gone else 'stops working '+_hh_soon(at-now)),
-   'It cannot use the hub after that.' if not gone else 'It cannot use the hub.',None,'','Connect the app again.' if app else 'Replace the key, or give it more time.','#connections' if keys is None else '',
-   computer=None if app else _hh_computer(c,r)))
+  out.append(_hh_problem('key-ends:'+r['id'],'warn',f"{'The app '+_hh_app(r['label']) if app else 'The key of '+r['label']} "+('stopped working' if gone else 'stops working '+_hh_soon(at-now)),
+   'It cannot use the hub after that.' if not gone else 'It cannot use the hub.',None,'','Replace the key, or give it more time.' if not app else 'Use it once before then: that renews it. If it does not, connect the app again.' if not gone and at==own and r['id'] in renews else 'Connect the app again.',
+   '#connections' if keys is None else '',computer=None if app else _hh_computer(c,r)))
+ return out+(_hh_apps_refused(c,now) if keys is None else [])
+def _hh_app(label): return label[11:] if label.startswith('Connector: ') else label
+def app_refused(c,key,app,why,now):
+ """1.258.1, from hubweb/oauth_store.py: a connected app wanted to renew and was refused, which takes its key away. Kept a week, so that the page can say
+ why the app stopped. Not for one somebody disconnected: its key is gone already."""
+ r=c.execute('SELECT t.label,u.user FROM tokens t LEFT JOIN token_users u ON u.token=t.id WHERE t.id=?',(key,)).fetchone()
+ if r: _meta_set(c,'hh_refused',json.dumps([*_hh_refused(c,now),dict(id=key,label=r['label'],app=app,user=r['user'] or '',why=why,at=now)][-50:],ensure_ascii=False))
+def _hh_refused(c,now): return [x for x in _json_meta(c,'hh_refused',[]) if x['at']>now-HH_KEY_DAYS*HH_DAY]
+def _hh_apps_refused(c,now,user=None):
+ """Apps whose renewal was refused this week and that were not connected again since (user: one person's own)."""
+ out=[]
+ for x in _hh_refused(c,now):
+  if user is not None and x['user']!=user or x['user'] and not c.execute('SELECT 1 FROM users WHERE id=? AND disabled IS NULL',(x['user'],)).fetchone(): continue
+  if c.execute("SELECT 1 FROM tokens t LEFT JOIN token_users u ON u.token=t.id WHERE t.label IN (?,?) AND substr(t.id,1,3)='oc_' AND t.created>=? AND COALESCE(u.user,'')=?",(x['label'],('Connector: '+x['app'])[:100],x['at'],x['user'])).fetchone(): continue
+  out.append(_hh_problem('key-ends:'+x['id'],'warn',f"The app {_hh_app(x['label'])} stopped working",'It cannot use the hub.',x['at'],x['why'],'Connect the app again.','#connections' if user is None else ''))
  return out
 def _hh_waiting(c,now,keys=None):
  """Work that has waited a day for a computer that has not asked for a day."""
@@ -269,16 +287,22 @@ def _hh_waiting(c,now,keys=None):
  for t,sql in (('task',"SELECT target,count(*),min(created) FROM tasks WHERE status='pending' AND created<? GROUP BY target"),
   ('request',"SELECT to_device,count(*),min(created) FROM prompt_handoffs WHERE status='pending' AND to_device<>'' AND created<? AND created>? GROUP BY to_device")):
   for to,k,at in c.execute(sql,(old,) if t=='task' else (old,now-HANDOFF_DAYS*HH_DAY)).fetchall(): was=n.get(to,(0,at)); n[to]=(was[0]+k,min(was[1],at))
- if not n: return []
+ from hubstore.wake_up import WU_REASONS, _wu_target, wake_failed   # 1.258.0: a computer that may be woken gets a button, and one that did not wake up a line
+ failed=dict(wake_failed(c,now,keys)); wakes=lambda pc: bool(keys is None and (x:=_wu_target(c,pc)) and not x['person'])
+ if not n and not failed: return []
  pcs={}
  for r in c.execute('SELECT id,label,fingerprint,info,last_seen FROM tokens WHERE 1=1'+where,args).fetchall(): pcs.setdefault(_hh_pc(r),[]).append(r)
  out=[]
  for pc,rows in pcs.items():
-  mine=[n[k] for k in {pc,*(r['id'] for r in rows)} if k in n]; seen=max((r['last_seen'] or 0 for r in rows),default=0)
-  if not mine or seen>old: continue
+  mine=[n[k] for k in {pc,*(r['id'] for r in rows)} if k in n]; seen=max((r['last_seen'] or 0 for r in rows),default=0); tried=failed.get(pc) or []
+  if not tried and (not mine or seen>old): continue
   me=_hh_computer(c,rows[0]); k=sum(x[0] for x in mine)
+  if not mine or seen>old:
+   n_sent=sum(t['sent_at'] is not None for t in tried)
+   out.append(_hh_problem('wake-failed:'+pc,'warn',f"{me['name']} did not wake up",'Work waits for it. The hub does not try again before it was awake or you press the button.',tried[0]['at'],
+    f"{_hh_n(n_sent,'signal')} sent. The last try: {tried[-1]['note'] or 'sent, no answer within three minutes'}.",' '.join(WU_REASONS),'','wake' if wakes(pc) else '',pc if wakes(pc) else '',computer=me)); continue
   out.append(_hh_problem('work-waits:'+pc,'warn',f"{_hh_n(k,'thing')} to do {'waits' if k==1 else 'wait'} for {me['name']}",'It starts when that computer asks the hub for work again.',min(x[1] for x in mine),
-   f"{me['name']} was last here {_hh_n(int((now-seen)//HH_DAY),'day')} ago." if seen else f"{me['name']} has never asked for work.",f"Turn on {me['name']}, or send the work to another computer.",computer=me,many=k))
+   f"{me['name']} was last here {_hh_n(int((now-seen)//HH_DAY),'day')} ago." +(f" The hub tried to wake it {_hh_n(len(tried),'time')}." if tried else '') if seen else f"{me['name']} has never asked for work.",f"Turn on {me['name']}, or send the work to another computer.",'','wake' if wakes(pc) else '',pc if wakes(pc) else '',computer=me,many=k))
  return out
 def _hh_demo():
  from hubstore import demo
@@ -375,12 +399,13 @@ HH_FIXES=dict(
  peer=('peer_link_sync_now','Try again','Looks at the other hub now.'),
  tracker=('tracker_link_check','Try again','Asks the issue tracker now.'),
  update=('update_request','Update it','Asks that computer to install the client this hub has.'),
+ wake=('computer_wake','Wake it','Has another of your computers on its network send it a wake signal.'),   # 1.258.0 (hubstore/wake_up.py)
  job=('hub_health_fix','Run it now','Runs this job again now, as the hub does by itself every few minutes.'))
 def health_fix_op(id):
  """The operation behind the fix of this problem: its rules are the ones that count ('' when there is no button). From the start of the id
  alone, so it is known before anything runs."""
  w=_hh_words(id)[1] if isinstance(id,str) else None
- key=w.get('fix','') if w else {'client-old':'update','webhook':'webhook','git-link':'git','peer-link':'peer','tracker':'tracker','backup-small':'backup_test'}.get(str(id).split(':')[0],'')
+ key=w.get('fix','') if w else {'client-old':'update','webhook':'webhook','git-link':'git','peer-link':'peer','tracker':'tracker','backup-small':'backup_test','work-waits':'wake','wake-failed':'wake'}.get(str(id).split(':')[0],'')
  return HH_FIXES[key][0] if key else ''
 def _hh_update_keys(c,ref):
  return [r['id'] for r in _pc_clients(c,ref)] if ref.startswith('pc-') else [ref]
@@ -411,6 +436,9 @@ def _hh_do(fix,ref):
   if not update_request(device=ref)['queued']: raise ValueError('That computer keeps its version (it is pinned), so nothing was asked')
   with connect() as c: name=_pc_name(_pc_clients(c,ref),ref) if ref.startswith('pc-') else 'the computer'
   return f'Asked {name} to update. Waiting for it.'
+ if fix=='wake':   # 1.258.0: the hub account's computers; a co-owner's own are in Computers
+  from hubstore.wake_up import computer_wake_of
+  t=computer_wake_of(('',),ref,'What is wrong'); return f"{t['via']} is asked to wake {t['name']}. This can take a few minutes."
  if fix=='job':
   run=HH_JOBS.get(ref)
   if not run: raise ValueError('The hub runs this job by itself every few seconds')
@@ -440,6 +468,9 @@ def _hh_settle(c,a,here,now):
   if (last['finished'] or 0)<at: return None
   if last['status'] in ('failed','skipped'): return last['result'] or 'It did not do it'
   return None if now-last['finished']<600 else 'It says that it updated, but it still has the older client'
+ if fix=='wake':
+  t=c.execute('SELECT * FROM wake_tries WHERE pc=? AND at>=? ORDER BY at DESC LIMIT 1',(ref,at-5)).fetchone()
+  return None if not t or t['state'] in ('asked','sent') else True if t['state']=='awake' else t['note'] or 'It did not answer within three minutes'
  if fix=='job':
   p=next((p for p in loop_problems() if p['name']==ref),None)
   if not p: return None if loop_unsure(loop_alert_id(ref)) else True   # after a restart it has not run yet
@@ -531,6 +562,7 @@ def health_mine(user):
   keys=[r[0] for r in c.execute('SELECT token FROM token_users WHERE user=?',(user,)).fetchall()]; seen={r['id']:r['since'] for r in c.execute('SELECT id,since FROM hh_seen').fetchall()}
   if keys:
    for fn in (_hh_saves,_hh_keys,_hh_waiting,_hh_clients): out+=fn(c,now,keys)
+  out+=_hh_apps_refused(c,now,user)
  for p in out: p['since']=p['since'] or seen.get(p['id'],now)
  return dict(checked=now,problems=[{k:p[k] for k in ('id','level','title','means','since','detail','steps')} for p in sorted(out,key=lambda p:(-HH_RANK.get(p['level'],0),-(p['since'] or 0),p['id']))])
 
@@ -552,6 +584,7 @@ def health_tick(now=None):
   c.execute('BEGIN IMMEDIATE'); had={r[0] for r in c.execute('SELECT id FROM hh_seen').fetchall()}
   c.executemany('INSERT OR IGNORE INTO hh_seen(id,since,project) VALUES(?,?,?)',[(id,now,(p['project'] or {}).get('id','')) for id,p in found.items() if id not in had])
   if not blind: c.executemany('DELETE FROM hh_seen WHERE id=?',[(id,) for id in had-found.keys()])   # a check that could not run says nothing about what is over
+  if len(kept:=_hh_refused(c,now))<len(_json_meta(c,'hh_refused',[])): _meta_set(c,'hh_refused',json.dumps(kept,ensure_ascii=False))
   c.execute('DELETE FROM hh_quiet WHERE until<=?',(now,)); c.execute('DELETE FROM hh_asked WHERE at<?',(now-HH_ASKED_KEPT,))
   for t in ('hh_quiet','hh_asked','hh_seen'): c.execute(f"DELETE FROM {t} WHERE project<>'' AND project NOT IN (SELECT id FROM projects)")   # deleted by an older hub, which does not know these tables
   many={p['id']:p['many'] for _,_,ps,_ in own for p in ps}

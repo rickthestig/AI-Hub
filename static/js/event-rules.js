@@ -35,6 +35,7 @@ function eventRuleForm(r,got,io,done){
     const w=ch.when.find(x=>x.id===when.value),t=ch.then.find(x=>x.id===then.value);
     f.paths.hidden=when.value!=='saved';f.watch.hidden=when.value!=='routine_failed';f.days.hidden=when.value!=='quiet';
     f.title.hidden=f.priority.hidden=then.value!=='board';f.text.hidden=then.value==='routine'||then.value==='flow';f.routine.hidden=then.value!=='routine';f.flow.hidden=then.value!=='flow';
+    paths.required=!f.paths.hidden;text.required=!f.text.hidden;   // 1.258.1: the browser says it at the empty field and goes there
     title.placeholder=w.title;text.maxLength=then.value==='alert'?lim.alert:lim.text;
     text.placeholder=then.value==='alert'?'A short line for your phone or chat':'What should be done about it?';
     hint.textContent=then.value==='flow'?(flows.length?'It starts one run of the flow, with its own approvals and step limit. What a flow made never starts it. If its last run is still going, or it reached its limit in 24 hours, this time is left out.':'This project has no flow yet: Connect devices, Routines and saved prompts, a recipe\'s Flow.'):
@@ -61,7 +62,7 @@ function eventRuleForm(r,got,io,done){
     if(a.then==='routine')a.routine=routine.value;else if(a.then==='flow')a.flow=flow.value;else a.text=text.value;
     return a;
   };
-  if(typeof ruleTryControls==='function'&&io.past)acts.append(ruleTryControls(io,()=>{const {enabled,...a}=settings();return a},past));   // hub 1.242.0 (static/js/rule-tries.js)
+  if(typeof ruleTryControls==='function'&&io.past)acts.append(ruleTryControls(io,()=>{if(paths.required&&!paths.value.trim()&&paths.reportValidity){paths.reportValidity();return null}const {enabled,...a}=settings();return a},past));   // hub 1.242.0 (static/js/rule-tries.js)
   const submit=io.wait(save,async()=>{
     const a=settings();
     const saved=await io.call('save',a);

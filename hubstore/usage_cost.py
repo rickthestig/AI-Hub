@@ -192,7 +192,7 @@ def _may_use_project(c,key,pid):
  return theirs is None or pid in theirs
 def _entry(c,key,e,now,checked,max_back=UC_BACK,back_days=40):
  if not isinstance(e,dict): raise ValueError('Each entry must be an object')
- unknown=set(e)-{'input','output','cache_read','cache_write','model','cost','project_id','agent','session','event','at','handoff','attempt','seq','final'}   # 1.173.0: the last four are the cost ledger's
+ unknown=set(e)-{'input','output','cache_read','cache_write','model','cost','project_id','agent','session','event','at','handoff','attempt','seq','final','before'}   # 1.173.0: the last five are the cost ledger's (before: 1.257.0)
  if unknown: raise ValueError('Unknown field in an entry: '+sorted(unknown)[0])
  row=dict(input=_tokens('input',e.get('input')),output=_tokens('output',e.get('output')),cache_read=_tokens('cache_read',e.get('cache_read')),cache_write=_tokens('cache_write',e.get('cache_write')))
  model=e.get('model') or ''
@@ -210,6 +210,7 @@ def _entry(c,key,e,now,checked,max_back=UC_BACK,back_days=40):
  if event and (not isinstance(event,str) or len(event)>UC_EVENT_MAX or not event.isprintable()): raise ValueError(f'event must be text of at most {UC_EVENT_MAX} characters')
  at=e.get('at')
  if at is None: at=now
+ elif e.get('handoff') and not isinstance(at,bool) and isinstance(at,(int,float)) and at>now: at=now   # 1.257.0: a computer whose clock is ahead: what a run uses while it works is used now
  elif isinstance(at,bool) or not isinstance(at,(int,float)) or not now-max_back<=at<=now+60: raise ValueError(f'at must be a time in the last {back_days} days (seconds since 1970)')
  return dict(row,model=model,cost=None if cost is None else float(cost),project=pid,agent=_holder_text('agent',e.get('agent')),
   session=_holder_text('session',e.get('session')),event=event or 'r:'+secrets.token_hex(12),at=float(at))
@@ -217,7 +218,7 @@ def usage_tokens_report(device_id,entries,backfill: bool=False):
  """Device: report tokens this key's agents used. entries: up to 200 of {input, output, cache_read, cache_write (whole numbers of tokens),
  model, cost (dollars, when the agent knows it; otherwise the hub prices it), project_id, agent, session, event, at (seconds since 1970, at most
  40 days back; default now), and for the cost ledger (1.173.0) handoff (the board hand-off the tokens were for), seq (higher for a correction)
- and final (true on the last report of that hand-off)}. With backfill=True, `at` may reach back up to keep_days (for retroactive transcript backfill). The same event from
+ and final (true on the last report of that hand-off), and before (1.257.0: the tokens of that running total an earlier hand-off used)}. With backfill=True, `at` may reach back up to keep_days (for retroactive transcript backfill). The same event from
  the same key replaces its earlier numbers, so resending is safe. Returns {saved}."""
  if not device_id or device_id=='web': raise ValueError('Usage is reported by a client or app key')
  if not isinstance(backfill,bool): raise ValueError('backfill must be true or false')
@@ -230,6 +231,9 @@ def usage_tokens_report(device_id,entries,backfill: bool=False):
   user,_name=_person_of(c,device_id); label=_key_label(c,device_id); checked=set()
   for e in entries:
    r=_entry(c,device_id,e,now,checked,max_back,back_days)
+   if backfill:   # 1.257.0: a transcript read again later: what was counted during a run keeps the project and the run it was for (hubstore/cost_stops.py)
+    was=c.execute('SELECT project,session FROM usage_tokens WHERE key=? AND event=?',(device_id,r['event'])).fetchone()
+    if was and not r['project'] and (was['project'] or c.execute('SELECT 1 FROM cl_attempts WHERE handoff=? LIMIT 1',(was['session'],)).fetchone()): r.update(project=was['project'],session=was['session'])
    for hook in UC_ENTRY_HOOKS: hook(c,device_id,e,r,now)   # 1.173.0: a report that names a hand-off also goes to the cost ledger
    if not any(r[k] for k in ('input','output','cache_read','cache_write')) and not r['cost']: continue   # nothing used (a synthetic message)
    c.execute('''INSERT INTO usage_tokens(at,key,label,user,agent,session,project,model,input,output,cache_read,cache_write,cost,event) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)

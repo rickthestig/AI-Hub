@@ -664,12 +664,17 @@ def _known(wanted):
             raise RuntimeError('--for takes ' + ', '.join((*AGENTS, *NOT_YET)))
 
 
-def turn_on(hub, wanted, text=None):
-    """wanted: these agents and no others; without it those found here, beside those that are on. text: whether alerts say what is asked (None: as before)."""
+def by_a_person():
+    """For what only a person at this computer may switch on (here, and aihub.py wake on): stop when an agent or a program runs this."""
     if any(os.environ.get(k) for k in INSIDE):
         raise RuntimeError('An agent runs this. Switching it on is for you to do: run it yourself, in a terminal on this computer.')
     if not _terminal():
         raise RuntimeError('Switching this on is for a person to do, so it takes a terminal: run it yourself in one on this computer, with nothing piped in or out.')
+
+
+def turn_on(hub, wanted, text=None):
+    """wanted: these agents and no others; without it those found here, beside those that are on. text: whether alerts say what is asked (None: as before)."""
+    by_a_person()
     _known(wanted)
     had = settings(hub)
     text = had['text'] if text is None else text

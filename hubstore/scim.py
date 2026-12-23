@@ -23,6 +23,7 @@ from hubstore import hosted_limits
 from hubstore.groups import _gname, _scim_group_delete, _scim_group_new, _scim_members
 from hubstore.notify_events import alert_people
 from hubstore.offboard import _last_owner, offboard_alert, offboard_in
+from hubstore.people_store import pt_person_gone
 from hubstore.teamwork import hub_mode
 from hubstore.users import MAX_PEOPLE, PERSON_ROLES, _end_work, _keys_of_person, _row
 
@@ -223,7 +224,12 @@ def _turn_off(c,user,conf,by,why):
   try: return 'offboarded',offboard_in(c,user,by,why)
   except ValueError as e: raise ScimError(409,str(e))
  if person['disabled']: return '',None
- c.execute('UPDATE users SET disabled=? WHERE id=?',(time.time(),user)); _end_work(c,_keys_of_person(c,user),f"{person['name']} was turned off by the identity provider")
+ from hubstore.calendar_feed import cf_forget_person
+ c.execute('UPDATE users SET disabled=? WHERE id=?',(time.time(),user)); cf_forget_person(c,user)   # 1.255.0: as person_set does (hubstore/users.py)
+ pt_person_gone(c,user,person['name'],time.time())   # 1.259.0: the same
+ from hubstore.outside_store import od_person_gone
+ od_person_gone(c,user,time.time())   # 1.261.0
+ _end_work(c,_keys_of_person(c,user),f"{person['name']} was turned off by the identity provider")
  c.execute('DELETE FROM sso_sessions WHERE user=?',(user,))
  return 'disabled',None
 def _apply_user(c,user,old,new,conf,by,record):

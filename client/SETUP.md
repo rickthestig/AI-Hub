@@ -279,6 +279,18 @@ A person can go on from an answer on the portal's **Talk** page. Such a message 
 - Files sent with a task are put in `files/` in the task's folder and named in `TASK.md`. For board work in a project they are outside the project's files and are never saved into it. A file that cannot be fetched whole fails the task instead of running it without the file.
 - A client older than aihub-1.93.0 is never given a task with files, and the hub says that the computer needs an update.
 
+### Board work that stops at a price (client aihub-1.97.0, hub 1.257.0)
+
+When a board task has a price limit, or the hub counts all board work, this computer reads the tokens of that run from Claude Code's or Codex's own transcript every 15 seconds
+and reports them. Only numbers and the model's name leave the computer. The hub says when to stop. Then:
+
+- The agent is stopped, and the last thing it said goes back. A `hub-changes.patch` it had left stays in the task's folder and is not saved to the project.
+- When you let it go on and this computer takes it, it goes on in the same folder and the same conversation. The patch from before is `hub-changes.stopped.patch` then. The new task's own folder holds only `.aihub-folder.json`, which says where it runs: `task takeover` and `task save` find the way.
+- A limit set while a run is out is picked up within about 20 seconds, with what the run used already.
+- With a limit, only Claude Code or Codex runs here, or OpenCode in a project's Docker environment. A run that can't be counted is ended, also when none of its reports reached the hub for 3 minutes.
+
+Nothing to set. Without a limit runs go as before. The guide is `docs/stop-at-a-price.md` on the hub.
+
 ### Answer this computer's agents from a browser (client aihub-1.96.0, hub 1.251.0)
 
 Off until the computer's owner runs `python aihub.py answers on` here, in a terminal; an agent that runs it is refused, and so is anything with no terminal to read from and write to. Then the questions of this computer's agents, **and the commands they want to run**, also go to the hub, where that person can answer them and allow a command, once, from any browser they are signed in to ([docs/answer-an-agent.md](../docs/answer-an-agent.md)). The question stays on this screen too, and whoever answers first counts.
@@ -289,6 +301,20 @@ Off until the computer's owner runs `python aihub.py answers on` here, in a term
 - What looks like a password or key is blanked before it leaves this computer. A command is run only when the answer carries the fingerprint of the very command the agent asked about, and never as "always".
 - An answer to a turn that ended with a question is a quick task: `tasks` in `agent.json` decides whether it runs. It goes on in a copy of that session (`claude --resume <id> --fork-session`), by itself, in the project's folder, where it may change files. It runs only while that very question still stands here.
 - While a question waits, and after a no from the hub until that turn is over, a small file stands in the project's `.aihub/asks/`. It is never uploaded.
+
+## Wake a sleeping computer when work waits (client aihub-1.97.0, hub 1.258.0)
+
+Off until the computer's owner runs `python aihub.py wake on` here. Then the hub may have this computer woken when work waits for it, and this computer may wake the owner's other
+computers on the same network ([docs/other-computers.md](../docs/other-computers.md#wake-a-computer-when-work-waits)). It is the owner's choice, so `wake on` takes a
+person at a terminal and refuses inside an agent, as `answers on` does.
+
+- `wake on` switches on both. `wake on --only send` for a computer that never sleeps, such as a server; `wake on --only be-woken` for one that should wake no other. `wake off` ends it
+  for the whole computer, and the hub forgets its hardware address: a second AI Hub client here that still had it on switches itself off at its next check-in. `wake status` says what was found and what is missing.
+- The choice is `"wake": {"be_woken": true, "send": true}` in this computer's `agent.json`. The hub cannot change it.
+- With nobody there the hub wakes this computer for a quick task only when it runs that sender's tasks without asking (`"tasks": {"mode": "auto", "from": [...]}`). So while `be_woken`
+  is on the hub gets those names.
+- A signal goes out on this computer's own network only, by UDP to port 9 of its broadcast address, and only for one network card's hardware address.
+- While a job from the hub runs on a computer that may be woken, it stays awake: `systemd-inhibit` on Linux, `caffeinate` on a Mac, Windows' own call. It may sleep again when the job ends.
 
 ## Locks and the scratchpad from a terminal (client aihub-1.30.0)
 

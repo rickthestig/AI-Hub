@@ -156,15 +156,16 @@ def _cr_try(c,project_id,base_rev,edits):
  manifest,texts,done,conflicts,_=_apply(c,current,edits,base,others)
  return p['revision'],current,manifest,texts,done,conflicts
 def _candidate(c,project_id,base,auth,handoff,edits):
- # Never expose another key's unapproved edits to a receiver.
+ # Never expose another key's unapproved edits to a receiver. 1.257.0: nor the half change of a run that was stopped at its price.
  claim=c.execute("SELECT h.* FROM prompt_handoffs h JOIN board_tasks t ON t.handoff=h.id "
                  "WHERE h.id=? AND h.claimed_by=? AND h.project=? AND h.status='claimed' "
                  "AND h.worker_proposal='' AND (h.lease_until=0 OR h.lease_until>?) AND t.status='underway'",
-                 (handoff,auth,project_id,time.time())).fetchone()
+                 (handoff,auth,project_id,int(time.time()))).fetchone()
  if not claim or project(c,project_id)['revision']!=base:
   raise ValueError('Check needs a live worker and the current project revision')
  rows=c.execute("SELECT p.id,p.base_rev,p.edits FROM change_proposals p JOIN prompt_handoffs h ON h.worker_proposal=p.id "
-                "WHERE p.project=? AND p.key=? AND p.state IN ('open','landing') ORDER BY p.id LIMIT 21",(project_id,auth)).fetchall()
+                "WHERE p.project=? AND p.key=? AND p.state IN ('open','landing') "
+                "AND NOT EXISTS(SELECT 1 FROM cost_stops s WHERE s.handoff=h.id AND s.state IN ('stopped','on')) ORDER BY p.id LIMIT 21",(project_id,auth)).fetchall()
  if len(rows)>20 or sum(len(r['edits']) for r in rows)>PROPOSAL_BYTES:
   raise ValueError('Review pending worker changes before testing more')
  combined=[]; seen=set()
@@ -246,7 +247,7 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
        "UPDATE prompt_handoffs SET worker_proposal=? WHERE id=? AND project=? AND claimed_by=? "
        "AND status='claimed' AND worker_proposal='' AND lease_saved=0 AND (lease_until=0 OR lease_until>?) "
        "AND EXISTS(SELECT 1 FROM board_tasks WHERE handoff=? AND project=? AND status='underway' AND stage IN ('','work','fix'))",
-       (pid,worker_handoff,project_id,auth,time.time(),worker_handoff,project_id)).rowcount!=1:
+       (pid,worker_handoff,project_id,auth,int(time.time()),worker_handoff,project_id)).rowcount!=1:
     raise ValueError('Worker handoff expired, already staged or no longer assigned')
   if c.execute("SELECT count(*) FROM change_proposals WHERE state='open'").fetchone()[0]>=PROPOSALS_OPEN: raise ValueError(f'{PROPOSALS_OPEN} proposed changes already wait on this hub: ask the owner to decide some first')
   if c.execute("SELECT count(*) FROM change_proposals WHERE state='open' AND key=?",(auth,)).fetchone()[0]>=PROPOSALS_PER_KEY: raise ValueError(f'This key has {PROPOSALS_PER_KEY} proposed changes waiting already: withdraw some (proposal_withdraw) or wait for a decision')
@@ -337,7 +338,7 @@ def _cr_diff(ref):
  """What a yes would change against the latest revision (review_diff's shape), or the conflicts when it no longer applies."""
  with connect() as c:
   r=_cr_proposal(c,ref)
-  if not r or r['state']!='open': raise _gone()
+  if not r or r['state']!='open' and not (r['state']=='withdrawn' and r['edits']!='[]'): raise _gone()   # 1.257.0: one taken back with its edits kept (hubstore/cost_stops.py)
   item={k:v for k,v in _cr_item(c,r).items() if k!='_key'}
   latest,current,manifest,texts,done,conflicts=_cr_try(c,r['project'],r['base_rev'],json.loads(r['edits']))
   files=[]; out=dict(added=[],removed=[],changed=[])

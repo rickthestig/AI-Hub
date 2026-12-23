@@ -86,7 +86,7 @@ function againLine(p){
 }
 /* 14 small bars, today last. Read aloud as one sentence. */
 function againBars(p){
-  const box=el('span',undefined,'again-bars'),most=Math.max(1,...p.bars),n=p.bars.length,days=p.bars.map((x,i)=>x?`${x} ${i===n-1?'today':i===n-2?'yesterday':`${n-1-i} days ago`}`:'').filter(Boolean).reverse();
+  const box=el('span',undefined,'again-bars'),most=Math.max(1,...p.bars),n=p.bars.length,days=p.bars.map((x,i)=>x?`${x} ${i===n-1?'today':i===n-2?'yesterday':`from ${n-1-i} days ago`}`:'').filter(Boolean).reverse();
   box.setAttribute('role','img');box.setAttribute('aria-label','Runs in the last 14 days: '+(days.join(', ')||'none'));box.title=days.join(', ');
   for(const x of p.bars)box.append(el('i',undefined,'again-b'+(x?Math.max(1,Math.round(5*x/most)):0)));
   return box;

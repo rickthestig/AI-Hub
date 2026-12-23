@@ -85,7 +85,7 @@ function dataRulesBuild(){
   const copies=el('div',undefined,'actions start');copies.id='data-holds-copies';
   h.append(place,el('h4','Open holds'),open,copies,el('h4','Ended holds'),ended);
   // Export or delete
-  const x=settingsPanel('data','settings-data-export','Export or delete data','Everything the hub keeps about one project or one person, as a JSON file: history, memories, handoffs, tasks, scratchpad, locks, members, token reports, audit trail entries and holds. A project\'s files themselves are its ZIP download. Deleting cannot be undone, and a project or person under a legal hold cannot be deleted.');
+  const x=settingsPanel('data','settings-data-export','Export or delete data','Everything the hub keeps about one project or one person, as a JSON file: history, memories, handoffs, tasks, scratchpad, locks, members, token reports, audit trail entries and holds. A project\'s files themselves are its ZIP download. A security admin\'s file leaves out what only owners may read, and says so. Deleting cannot be undone, and a project or person under a legal hold cannot be deleted.');
   const prow=el('div',undefined,'actions start data-rules-row');prow.id='data-export-project-row';
   const pick=dataRulesSelect('data-export-project','Project');
   const pexp=el('button','Export data','sm');pexp.type='button';pexp.id='data-export-project-go';

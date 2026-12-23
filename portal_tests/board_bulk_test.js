@@ -33,9 +33,9 @@ const same=(a,b,m)=>assert.equal(JSON.stringify(a),JSON.stringify(b),m);
   only('n','m','q','a');await go('Review again');t=p.run('asked.pop().text');assert.match(t,/^Send 2 tasks back for review\? That starts 1 new review\./,'one review for the two tasks of one item');assert.match(t,/Task q \(it has no answer to review\)/);
   p.run(`boardSettingsState={review:'worker'}`);only('n','m');await go('Review again');assert.match(p.run('asked.pop().text'),/That starts 2 new reviews/);p.run('boardSettingsState=null');
   // Cancel: how many running tasks stop, those of an item too; a ticked task of a ticked item goes with it.
-  only('x','n','v','a');await go('Cancel');const c=p.run('asked.pop()');assert.match(c.text,/^Cancel 3 tasks\? 3 tasks of the chosen items go too\. 2 running tasks stop now, and what they did so far is not kept\./);assert.match(c.text,/Task n \(goes with its item\)/);
+  only('x','n','v','a');await go('Cancel tasks');const c=p.run('asked.pop()');assert.match(c.text,/^Cancel 3 tasks\? 3 tasks of the chosen items go too\. 2 running tasks stop now, and what they did so far is not kept\./);assert.match(c.text,/Task n \(goes with its item\)/);
   assert(c.danger);same([c.yes,c.no],['Cancel them','Keep them']);same(sets().slice(-3),[{id:'x',status:'cancelled'},{id:'v',status:'cancelled'},{id:'a',status:'cancelled'}]);assert.equal(picked(),'');
-  only('a');await go('Cancel');assert.match(p.run('asked.pop().text'),/^Cancel 1 task\? It is not running now\./);
+  only('a');await go('Cancel tasks');assert.match(p.run('asked.pop().text'),/^Cancel 1 task\? It is not running now\./);
   for(const no of ['Mark done','Remove','Approve'])assert(!p.button(bar(),no),'no bulk '+no);
   console.log('board bulk: ok');
 })().catch(e=>{console.error(e);process.exit(1)});

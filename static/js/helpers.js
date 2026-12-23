@@ -40,10 +40,17 @@ function choiceAsk(select,{ask,save}){
   });
   return select;
 }
+/* 1.258.1: a button that is off while it works loses the focus. A pop-up it opens meanwhile reads here who opened it (static/js/access-keys.js), and
+   the button takes the focus back when it is done, unless the focus went on to something else. */
+let busyPressed=null;
 async function withBusy(btn,fn){
-  const was=btn.disabled;
+  const was=btn.disabled,at=()=>typeof document==='object'?document.activeElement:null,had=at()===btn;
+  if(had)busyPressed=btn;
   btn.disabled=true;btn.setAttribute('aria-busy','true');
-  try{await fn()}finally{btn.disabled=was;btn.removeAttribute('aria-busy')}
+  try{await fn()}finally{
+    btn.disabled=was;btn.removeAttribute('aria-busy');if(busyPressed===btn)busyPressed=null;
+    if(had&&btn.isConnected!==false&&!btn.disabled&&(!at()||at()===document.body))btn.focus({preventScroll:true});
+  }
 }
 function busyHandler(btn,fn){return run(()=>withBusy(btn,fn))}
 // Figures count up from their previous value (or 0) the first time they are shown or when they change.
@@ -87,7 +94,8 @@ function listWant(key,start,cap){return Math.min(listN(key,start)+1,cap)}
 function listEnd(box,{key,start,cap,got,noun,foldKey,load}){
   if(box._listEnd){box._listEnd.remove();box._listEnd=null}
   const n=listN(key,start);
-  if(got<=n&&!(n>=cap&&got>=cap))return;
+  const paint=()=>{if(box._foldPaint)box._foldPaint()};   // 1.258.1: a folded list has one button, and does not call its newest rows all
+  if(got<=n&&!(n>=cap&&got>=cap)){paint();return}
   const line=el('div',undefined,'actions start list-end');
   if(n<cap){
     const b=el('button','Show more','sm');b.type='button';b.setAttribute('aria-label','Show more '+noun);
@@ -98,7 +106,7 @@ function listEnd(box,{key,start,cap,got,noun,foldKey,load}){
     });
     line.append(b,el('span',`Newest ${n} ${noun} shown.`,'muted small-note'));
   }else line.append(el('span',`Newest ${cap} ${noun} shown. Older ones are not listed here.`,'muted small-note'));
-  (box._foldBtn||box).after(line);box._listEnd=line;
+  (box._foldBtn||box).after(line);box._listEnd=line;paint();
 }
 /* ---- Long lists: show the first few rows and a button for the rest. The choice is kept per list while the page is open.
    rows: the rows to fold (default: the box's children); pin(row): rows always shown (a failed task, the open revision). ---- */
@@ -106,6 +114,7 @@ const foldOpen=new Set();
 function fold(box,{keep=2,rows,noun='items',key,pin}={}){
   if(!box)return;
   if(box._foldBtn){box._foldBtn.remove();box._foldBtn=null}
+  box._foldPaint=null;if(box._listEnd)box._listEnd.hidden=false;
   const list=rows||[...box.children];
   const extra=list.filter((r,i)=>i>=keep&&!(pin&&pin(r)));
   if(extra.length<2){for(const r of extra)r.hidden=false;return}   // one more row is shorter than a button
@@ -114,13 +123,14 @@ function fold(box,{keep=2,rows,noun='items',key,pin}={}){
   const paint=()=>{
     const open=foldOpen.has(k);
     for(const r of extra)r.hidden=!open;
-    btn.textContent=open?'Show fewer':`Show all ${list.length} ${noun}`;
+    btn.textContent=open?'Show fewer':`Show ${box._listEnd?'the newest':'all'} ${list.length} ${noun}`;
+    if(box._listEnd)box._listEnd.hidden=!open;
     btn.setAttribute('aria-expanded',String(open));
   };
   btn.onclick=()=>{if(foldOpen.has(k))foldOpen.delete(k);else foldOpen.add(k);paint()};
   paint();
   box.after(btn);
-  box._foldBtn=btn;
+  box._foldBtn=btn;box._foldPaint=paint;
 }
 /* ---- A panel that could not be read (hub 1.231.0, Q-07). It used to stay away with no word. Now it says "Couldn't load …" with a Retry,
    and what it already shows stays. No word where there is nothing to do about it: an older hub that has no such thing, a role that may not

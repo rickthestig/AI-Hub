@@ -46,7 +46,7 @@ function lessonsRow(o,s,skills,edit){
   target.onchange=()=>{skillField.hidden=target.value!=='skill'};
   const now=()=>JSON.stringify([name.value,text.value,target.value,skill.value]),drawn=now();
   row._dirty=()=>edit&&!row._done&&now()!==drawn;row._text=()=>name.value+'\n\n'+text.value;   // 1.231.0: edited and not kept or dropped yet
-  row.append(el('strong',o.name),el('small',lessonsFacts(o),'muted'),bField('Name',name),bField('Lesson',text),bField('Keep it in',target),skillField,lessonsExamples(o));
+  row.append(el('strong',o.name),' ',el('small',lessonsFacts(o),'muted'),bField('Name',name),bField('Lesson',text),bField('Keep it in',target),skillField,lessonsExamples(o));
   if(edit){
     const acts=el('div',undefined,'actions start');
     acts.append(lessonsButton('Keep','primary',async()=>{

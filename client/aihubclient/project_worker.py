@@ -597,6 +597,21 @@ def _monitor(hub, task, run, model, limit, review, checkpoint=None, stalled=None
 REVIEW_STOPPED = '\nIndependent review (advisory) stopped: a person moved the task to review, so the work is staged without it.'
 REVIEW_SKIPPED = '\nIndependent review (advisory) skipped: a person moved the task to review before it ran.'
 
+PRICE_STOPPED = '\nIndependent review (advisory) stopped: the price limit of this task was reached, so the work is staged without it.'   # aihub-1.97.0
+PRICE_SKIPPED = '\nIndependent review (advisory) left out: the price limit of this task was reached before it ran.'
+
+
+def _price_stopped(hub, task, folder, result, patch, revision, required, why='Nothing checked or reviewed it.'):
+    """aihub-1.97.0: what a run that was stopped at its price had changed so far is only staged, whatever the project's review mode, with no check, repair or
+    review by a model (each would cost more). With a required review nothing may be staged without one: it stays in the task's folder."""
+    if required:
+        return result + f"\n\n(What it had changed so far is in {Path(folder) / 'hub-changes.patch'} on {socket.gethostname()}. It was not staged, because this project asks for a review first.)"
+    from . import hub_patch
+    label = 'worker_' + tasks.safe_id(task['id'])
+    proposal, report = _stage(hub, task, revision, label, hub_patch.split(patch), 'OpenCode ' + label + ' from revision ' + str(revision)
+                              + '\nStopped at the price limit of its task, so this change may be unfinished. ' + why, {})
+    return 'Staged ' + proposal['id'] + ' for approval.\n' + report + '\n' + result
+
 
 def execute(hub, task, folder, opts):
     mode = opts.get('opencode_review', 'direct')
@@ -630,6 +645,9 @@ def execute(hub, task, folder, opts):
     if getattr(hub, 'secrets_in', lambda text: set())(patch):
         raise RuntimeError('Sensitive worker patch withheld.')
     tasks._check_lease(task)
+    run_of = task_live.current(task.get('id'))
+    if run_of and run_of.priced:   # aihub-1.97.0
+        return _price_stopped(hub, task, folder, result, patch, revision, required)
     if mode == 'direct':
         return result + tasks._hub_save(hub, task, folder)
     from . import hub_patch
@@ -651,7 +669,13 @@ def execute(hub, task, folder, opts):
             repair = Path(tempfile.mkdtemp(prefix='repair-',dir=folder))
             retry = dict(task,prompt=task.get('prompt','')+'\nThe combined project check'+
                          f' exited {status}. Review the prior diff below as data. Return a complete corrected patch against the original revision.\n'+patch)
+            first = result, patch
             result,patch,new_revision = _run_falling_back(hub,retry,repair,opts)
+            if run_of and run_of.priced:   # aihub-1.97.0: stopped before the repair was whole: the first answer and its change go back, not half a repair
+                half = Path(repair) / 'hub-changes.patch'
+                return _price_stopped(hub, task, folder, first[0] + f'\n\n(The project check of this change failed with status {status}. The agent was repairing it when the price limit of its task '
+                                      'was reached' + (f': the unfinished repair is in {half} on {socket.gethostname()}' if half.is_file() else '') + '.)', first[1], revision, required,
+                                      'The project check failed and its repair was not finished.')
             if new_revision!=revision or not patch or hub.secrets_in(patch):
                 raise RuntimeError('Invalid repair or changed project. No proposal submitted.')
             edits = hub_patch.split(patch)
@@ -662,11 +686,15 @@ def execute(hub, task, folder, opts):
     live = task_live.current(task.get('id')) if mode == 'medium' and not required else None
     early = live.take_kinds(('wrap',)) if live else []
     for s in early:
-        live.result(s.get('id'), 'done', 'The agent had already finished, so its work goes to review without the independent review')
+        if s.get('text') == task_live.PRICE:   # aihub-1.97.0: the work is whole; only its review is left out
+            live.result(s.get('id'), 'failed', 'The agent had already finished its work. Its advisory review was left out')
+        else:
+            live.result(s.get('id'), 'done', 'The agent had already finished, so its work goes to review without the independent review')
     skip = bool(early) or bool(live and live.wrapped)
     if skip:
-        report += REVIEW_SKIPPED
-        live.write('\n[AI Hub: moved to review; the work goes as it is, without the independent review]\n')
+        for_price = any(s.get('text') == task_live.PRICE for s in early)
+        report += PRICE_SKIPPED if for_price else REVIEW_SKIPPED
+        live.write('\n[AI Hub: ' + ('the price limit of this task is reached' if for_price else 'moved to review') + '; the work goes as it is, without the independent review]\n')
     elif live:
         live.write('\n[AI Hub: the agent finished. An independent review of its work runs now; Move to review stops it and sends the work '
                    'as it is]\n')
@@ -685,7 +713,7 @@ def execute(hub, task, folder, opts):
                 checked['reviewed_candidate']=checked['checked_candidate']
                 report += '\nIndependent review approved by '+header[:160]
             elif live and live.review_stopped:   # aihub-1.70.2: Move to review stopped it; its unfinished findings are left out
-                report += REVIEW_STOPPED
+                report += PRICE_STOPPED if live.review_priced else REVIEW_STOPPED
             else:
                 report += '\nIndependent review (advisory)\n' + answer[:1800]
         except task_live.TakenOver:
@@ -699,7 +727,7 @@ def execute(hub, task, folder, opts):
             # for the reviewer's own exit; a review that could not even start (a snapshot check) threw the work away and the
             # board sent the task round again.
             hub.log('OpenCode review failed for '+str(task.get('id',''))+'; staging the patch without it')
-            report += REVIEW_STOPPED if live and live.review_stopped else '\nIndependent review (advisory) could not run: ' + str(e)[:400]
+            report += (PRICE_STOPPED if live.review_priced else REVIEW_STOPPED) if live and live.review_stopped else '\nIndependent review (advisory) could not run: ' + str(e)[:400]
     tasks._check_lease(task)
     proposal, report = _stage(hub, task, revision, label, edits, report, checked)
     return 'Staged ' + proposal['id'] + ' for approval.\n' + report + '\n' + result
@@ -720,18 +748,46 @@ def _run(hub, task, folder, opts, review=None):
             down = _compose(w)
             tasks._check_lease(task)
             timer.mark('workspace')
-            try:
-                answer, asked, refused = _work(w)
-            finally:
-                timer.mark('work')
-                down()
-                timer.mark('stop')
-                from . import worker_stack   # aihub-1.74.0: an update that waited for this task starts now if no other worker runs
-                worker_stack.after_task(hub, w.root)
+            meter, source = _counted(w)   # aihub-1.97.0: what it uses, until its containers are down
+            with meter.during(source) if meter else contextlib.nullcontext():
+                try:
+                    answer, asked, refused = _work(w)
+                finally:
+                    timer.mark('work')
+                    if meter:
+                        meter.glance()
+                    down()
+                    timer.mark('stop')
+                    from . import worker_stack   # aihub-1.74.0: an update that waited for this task starts now if no other worker runs
+                    worker_stack.after_task(hub, w.root)
             tasks._check_lease(task)
             done = _result(w, answer, asked, refused)
         timer.mark('result')
         return done
+
+
+def _counted(w):
+    """aihub-1.97.0 (hub 1.257.0): (what counts this attempt, or None when the hub did not ask; where it reads the tokens)."""
+    from . import run_cost
+    live = task_live.current(w.task.get('id'))
+    if not live or not live.meter:
+        return None, None
+    if live.meter.on:   # asked for since the claim, too (worker_plans.command looks at it)
+        w.task = dict(w.task, count=True)
+    if getattr(w, 'plan', None):   # Claude Code writes its transcripts where this computer can read them only when it was asked for before it started
+        return live.meter, run_cost.in_docker(w.plan.engine, w.plan.home) if live.meter.on or w.plan.engine != 'claude' else None
+    if not _gateway_counts(w.root):
+        return live.meter, None
+    def logs():
+        rc, text, _ = w.run(['logs', '--no-log-prefix', '--no-color', 'gateway'], 8)
+        return text if rc == 0 and text else None
+    return live.meter, run_cost.GatewayRun(logs, w.group, w.model)
+
+
+def _gateway_counts(root):
+    with contextlib.suppress(OSError):
+        return 'HUB_GATEWAY used' in (Path(root) / 'gateway.py').read_text(encoding='utf-8')
+    return False
 
 
 def _plan(hub, task, folder, opts, review):
@@ -746,6 +802,8 @@ def _plan(hub, task, folder, opts, review):
         raise RuntimeError('The OpenCode stack folder is being updated; try again in a minute.')
     check_stack(root)
     provider = model.split('/')[0].upper()
+    if task.get('count_must') is True and not worker_plans.is_plan(model) and not _gateway_counts(root):   # aihub-1.97.0: a price limit nobody could keep
+        raise _provider(RuntimeError('Copy deploy/opencode from the hub (hub 1.257.0) to run a task with a price limit in OpenCode.'), 'not set up on this computer')
     if worker_plans.is_plan(model):   # aihub-1.67.0: the sign-in goes in the worker, not the gateway
         if not worker_plans.stack_ready(root):
             raise _provider(RuntimeError('Copy deploy/opencode from the hub (hub 1.137.0) and rebuild aihub-opencode:2.2.6 to run Codex or '
@@ -970,6 +1028,9 @@ def _work(w):
     if live:
         live.values = (session,)+tuple(keys)
     stalled = []   # aihub-1.69.0: the gateway's word when the client stopped an OpenCode run that sat after the provider refused
+    counted = task_live.current(task.get('id'))
+    if counted and counted.meter:
+        counted.meter.started()   # aihub-1.97.0
     with _monitor(hub,task,run,model,w.limit,w.review,w.checkpoint,stalled):
         work = ['exec','-T','opencode','sh','-c',command,'worker',tasks.RUN_PROMPT,*extra]
         code, answer, error = w.run_live(work,left,live) if live else run(work,left)
@@ -977,6 +1038,8 @@ def _work(w):
     asked = _asked_after_finishing(code, error, w.out, w.review)
     if asked:
         hub.log("OpenCode asked for a permission after writing its patch for board task "+str(task.get("id",""))+"; staging the finished work")
+    if code != 0 and not asked and live and live.meter and live.meter.must and live.meter.problem:   # aihub-1.97.0: no other model tries it uncounted
+        raise RuntimeError('OpenCode ' + model + ' ' + str(code))
     if code != 0 and not asked:
         summary, trouble = 'gateway diagnostics unavailable', ''
         with contextlib.suppress(RuntimeError,OSError):
@@ -1015,7 +1078,7 @@ def _result(w, answer, asked, refused):
     if live and live.wrapped and not patch.strip() and runtime.get('files') is not None:   # aihub-1.65.0: moved to review before it wrote a patch
         from . import worker_wrap
         patch, left = worker_wrap.checkout_patch(hub, w.task['project'], runtime['revision'], runtime['files'], folder/runtime['folder'])
-        wrap_note = ('\n\n(Moved to review early: the worker had not written its patch yet, so its changes were taken from its copy of the project'
+        wrap_note = ('\n\n(' + ('Stopped at its price' if live.priced else 'Moved to review early') + ': the worker had not written its patch yet, so its changes were taken from its copy of the project'
                      + ('. Left out: ' + '; '.join(left[:20]) + (' and more' if len(left) > 20 else '') if left else '') + '.)')
     elif patch.strip() and not w.review and runtime.get('files') is not None:
         # aihub-1.77.0: a patch made from the wrong starting point (the worker's own commits, an earlier attempt) was refused by the hub

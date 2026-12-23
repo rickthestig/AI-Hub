@@ -318,7 +318,8 @@ def _needs_newer(c,id,device_id):
  from hubstore.ask_files import files_for, files_key
  from hubstore.cloud_agents import cloud_not_for
  from hubstore.text_runs import text_not_for
- return bool(files_for(c,id)) and not files_key(c,device_id) or cloud_not_for(c,id,device_id) or text_not_for(c,id,device_id)   # 1.247.0: a cloud task; 1.252.0: a text run
+ from hubstore.cost_stops import cost_not_for
+ return bool(files_for(c,id)) and not files_key(c,device_id) or cloud_not_for(c,id,device_id) or cost_not_for(c,id,device_id) or text_not_for(c,id,device_id)   # 1.247.0: a cloud task; 1.252.0: a text run
 def _claim_environment(c,r,development=False,device_id=None):
  if r['from_device']=='web' and r['project']:
   from hubstore.environments import describe
@@ -371,6 +372,8 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
   if not replay:
    if not _addressed(c,r,device_id): raise ValueError('That prompt handoff is no longer waiting for you')
    from hubstore.cloud_agents import cloud_handoff
+   from hubstore.cost_stops import cost_not_for
+   if cost_not_for(c,handoff_id,device_id): raise ValueError('This task has a price limit, which only AI Hub client aihub-1.97.0 or newer can keep: update it here (aihub.py update)')   # 1.257.0
    if _needs_newer(c,handoff_id,device_id): raise ValueError('This computer cannot start a cloud agent now: see Board, Cloud agents' if cloud_handoff(c,handoff_id) else 'That is only for the computer it was given to, with AI Hub client aihub-1.96.0 or newer' if c.execute('SELECT 1 FROM text_runs WHERE handoff=?',(handoff_id,)).fetchone() else 'This task has files, which only AI Hub client aihub-1.93.0 or newer can take: update it here (aihub.py update)')
    c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
   task=_view(c,_row(c,handoff_id)); _with_talk(c,task,device_id,claiming=not replay)   # 1.241.0
@@ -384,6 +387,8 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
    if board:
     from hubstore.environments import worker_tier
     task['worker_tier']=worker_tier(board,env)
+  from hubstore.cost_stops import cost_claim
+  cost_claim(c,task,device_id)   # 1.257.0: whether to count what it uses while it works, and where it goes on
   if lease is True and r['lease_ttl']:
    task['lease_seconds']=int(r['lease_until']-now) if replay else r['lease_ttl']
    if not replay:

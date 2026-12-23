@@ -26,7 +26,7 @@ from hubstore.guardrails import key_own_pause
 from hubstore.policy import Forbidden
 from hubstore.sso import ADMIN_SYNC, sso_session
 from hubstore.teamwork import hub_mode
-from hubstore.users import ADMIN_ROLES, _audit, _key_person, _key_turned_away
+from hubstore.users import ADMIN_ROLES, _audit, _key_person, _key_turned_away, _projects_of
 from hubstore.notify_events import alert_admins
 
 ROLE_LABELS=dict(owner='Co-owner',security='Security admin',people='People admin',auditor='Auditor')
@@ -43,9 +43,9 @@ _READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','a
  'approvals_inbox','approvals_settings','deploys_held','guardrails_settings','people_list','tokens_list','sso_settings','notify_settings','login_status',
  'usage_list','usage_days','agent_status_list','backups_list','removal_guard_get','removal_guard_list','secret_check_project_get','planted_list','device_codes_waiting','inbox_list','routing_get','connectors_list',
  'groups_list','updates_status','key_hygiene_settings','review_diff',
- 'usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
+ 'plan_worth','cost_view','usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
  'deploy_pipelines','board_needs_preview','board_acceptance_get','board_preview_get','board_previews','board_eval_set_get','board_eval_sets','board_eval_compare','release_rules_get','release_status','install_check_plan','install_rehearsal_get','install_rehearsals','maint_tests_inventory','maint_tests_preview','maint_tests_get','maint_tests_runs','upcoming_runs','week_runs','setting_effective','maint_fix_get','maint_fix_view','run_live_get','run_live_list','cost_ledger','cost_ledger_attempt','task_templates_list','board_figures','decision_inbox','decision_page','control_get','control_dry_run','bisect_estimate','bisect_get','bisect_list','contracts_check','offline_devices','ext_check','ext_runs_list','ext_update_review','ext_settings','peer_jobs_list','peer_jobs_inbound','model_pool_view','model_pool_settings','continuity_status','drift_get','incident_get','incidents_list','release_set_get','release_sets','fixtures_list','fixture_instances','takeover_get','repro_plan','repro_get','repro_list','merge_queue_view','merge_queue_test','support_bundles','route_shadow_get','route_shadow_list','setup_package_imports','queue_view','queue_explain','queue_settings','decisions_list','decision_packet','graph_view','graph_trace','graph_compare','board_settings','board_list','board_stamp','board_pickup_timings','release_parts_list','work_log_task','work_log_search','work_log_export','work_log_filters','work_log_daily','work_log_performance','project_context_tidy','board_lesson_groups','board_preflight','project_health','board_capacity_view','board_replay_plan','board_replays','recipe_flow_get','recipe_flow_preview','recipe_flow_runs','impact_items','impact_trace','impact_portfolio','hub_assistant_ask','project_templates','project_template_export','project_template_preview','project_template_history','board_completed','board_task_get','board_agents','agent_results_list','admin_api_list','tracker_links_list','conversations_list','usage_alerts',
- 'approval_link','agent_keys_list','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get','project_secrets_get','hub_secrets_get','plugins_list','atrest_status','share_links_get','share_link_visits',
+ 'approval_link','agent_keys_list','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get','project_secrets_get','hub_secrets_get','plugins_list','atrest_status','share_links_get','share_link_visits','progress_pages_get',
  'compliance_report','compliance_reports_list','compliance_report_get','board_lessons','board_shot_read','board_live_get','board_skip_projects','impact_map','impact_check','impact_settings',
  'detection_settings','detection_cases','detection_case_get',
  'flight_settings','flight_list','flight_verify','flight_export','flight_case',
@@ -59,7 +59,7 @@ ROLE_OPS=dict(
   'audit_trail_forward_test','deploy_approve','deploy_reject','deploy_rule_set','device_restrict','device_code_deny','guardrail_key_set','guardrail_person_set',
   'guardrails_default_set','key_policy','key_wake','tokens_revoke','project_protect','removal_guard_set','removal_guard_set_many','removal_allow','secret_check_settings_set',
   'secret_check_project_set','sso_provider_check','key_hygiene_set','key_rotate','key_nets_set','keys_revoke_all',
-  'legal_hold_place','project_export','person_export','admin_api_revoke','conversation_fresh','approval_link_allow','approval_link_dismiss','change_review_set','live_checks_set','live_checks_hub_set','live_checks_run_now','clash_pick','project_secrets_set','hub_secrets_set','plugin_turn_off','plugins_hub_set','plugin_data_key_remove','share_links_hub_set','share_link_off','share_link_remove',
+  'legal_hold_place','project_export','person_export','admin_api_revoke','conversation_fresh','approval_link_allow','approval_link_dismiss','change_review_set','live_checks_set','live_checks_hub_set','live_checks_run_now','clash_pick','project_secrets_set','hub_secrets_set','plugin_turn_off','plugins_hub_set','plugin_data_key_remove','share_links_hub_set','share_link_off','share_link_remove','progress_off','progress_remove',
   'detection_settings_set','detection_case_set','detection_mute_remove','detection_test','provenance_signer_retire','policy_apply','market_hub_set','market_key_remove'}))   # 1.128.0: retiring a computer's signing key   # 1.126.0: detection cases (acknowledge, close, mute) and rules   # 1.72.0: an alert's Allow link (hubstore/allow_links.py)   # 1.55.0: placing a hold and exporting (hubstore/data_rules.py); ending one, retention and deletes are owners'
 OWNERS_ONLY=frozenset({'admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','scim_settings','scim_settings_set','scim_token_create','scim_token_revoke',
  'data_retention_set','legal_hold_end','legal_hold_copies_clear','project_data_delete','person_data_delete',
@@ -94,8 +94,17 @@ ADMIN_ACTOR_OPS|={'board_preview_page','board_preview_open','board_preview_enter
 ADMIN_ACTOR_OPS|={'bring_in_save'}   # 1.250.0: whose Undo it is (hubstore/bring_in.py)
 ADMIN_ACTOR_OPS|={'agent_asks_list','agent_ask_get','agent_ask_answer','agent_ask_allow'}   # 1.251.0: whose agents ask, and who answered (hubstore/agent_asks.py)
 ADMIN_ACTOR_OPS|={'suggestions','suggestion_ways','suggestion_look','suggestion_stop','suggestion_keep','suggestion_drop','suggestions_set'}   # 1.253.0: whose finished sessions, and whose suggestions (hubstore/session_lessons.py)
+ADMIN_ACTOR_OPS|={'calendar_feed_get','calendar_feed_make','calendar_feed_renew','calendar_feed_names','calendar_feed_off'}   # 1.255.0: whose calendar address (hubweb/calendar_ops.py)
+ADMIN_ACTOR_OPS|={'computer_wakes','computer_wake','computer_wake_set'}   # 1.258.0: whose computers (hubweb/wake_ops.py)
+ADMIN_ACTOR_OPS|={'people_tasks_list','people_task_get','people_task_add','people_task_set','people_task_done','people_task_back','people_task_cancel','people_task_let_go','people_task_remove'}   # 1.259.0: who gives it, and who "You" is (hubweb/people_ops.py)
+ADMIN_ACTOR_OPS|={'outside_get','outside_make','outside_set','outside_loosen','outside_renew','outside_on','outside_off','outside_remove','outside_look','outside_call_act'}   # 1.261.0: on whose word an address stands, and who may see what came (hubweb/outside_ops.py)
 ADMIN_ACTOR_OPS|={'notify_push_add','notify_desktop_add'}   # 1.251.0: whose phone or computer it is, for words meant for one person (hubstore/notify.py nt_private_to)
 ADMIN_ACTOR_OPS|={'project_rename'}   # 1.218.0: the audit log names the co-owner who renamed a project (hubstore/projects.py)
+ADMIN_ACTOR_OPS|={'project_ready_task','project_ready_set'}   # 1.254.0: whose files go with the task, and who took a line away (hubstore/project_ready.py)
+ADMIN_ACTOR_OPS|={'project_ready'}   # 1.254.0: which projects a narrower admin may read (admin_reads)
+ADMIN_ACTOR_OPS|={'project_copy'}   # 1.255.0: who made the copy (hubstore/project_copy.py)
+ADMIN_ACTOR_OPS|={'project_copy_of'}   # 1.255.0: the same
+ADMIN_ACTOR_OPS|={'progress_pages_get','progress_preview','progress_make','progress_set','progress_note','progress_renew','progress_copy','progress_off','progress_remove'}   # 1.260.0: who made a page for people outside, and who may see its words (hubweb/progress_ops.py)
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')
 _PERSON_ARGS=dict(person_set='id',guardrail_person_set='user',sso_identity_remove='user',sso_invite='user',project_member_set='user',tokens_create='user',
@@ -140,9 +149,18 @@ def _who(actor): return 'the hub account' if not actor else f"{actor['name']} ({
 ROLE_OPS.update({r:ROLE_OPS[r]|{'review_guide','review_file','review_mark','review_note_save','review_note_delete','review_drafts'} for r in ('auditor','security')})   # 1.243.0: reading a change, with marks and notes of their own
 ROLE_OPS.update(security=ROLE_OPS['security']|{'review_notes_send'})   # as Request changes, which they may; a reply on the board stays the owners' (checked in review_notes.py)
 ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'conversation_carry_get'},security=ROLE_OPS['security']|{'conversation_carry_get'})   # conversation carrying: reading the list (docs/conversation-carry.md); the setting is owners'
+ROLE_OPS.update({r:ROLE_OPS[r]|{'project_ready'} for r in ('auditor','security')})   # 1.254.0: what is missing in a project for agents (hubstore/project_ready.py); tasks and marks are owners'
+ROLE_OPS.update({r:ROLE_OPS[r]|{'project_copy_of'} for r in ('auditor','security')})   # 1.255.0: where a project was copied from (hubstore/project_copy.py); copying is owners'
+ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'outside_get'},security=ROLE_OPS['security']|{'outside_get','outside_off','outside_remove'})   # 1.261.0: seeing and closing an address for work from outside (hubstore/outside.py); opening one is owners'
 def admin_name(actor):
  """How the audit trail, the older log and alerts name a hub admin: 'Ann (security admin)'."""
  return _who(actor)
+def admin_reads(c,actor,project_id):
+ """Whether this portal session may read what stands in this project: an owner any, a narrower admin those they are a member of, as get_project has it. For
+ an operation of ADMIN that names a project's files, folders or name (1.254.0: project_ready, project_copy_of)."""
+ if not actor or actor.get('role')=='owner': return True
+ r=c.execute('SELECT * FROM users WHERE id=?',(actor.get('user') or '',)).fetchone()
+ return bool(r) and project_id in _projects_of(c,dict(r))
 def admin_may(role,op):
  return role=='owner' and op not in HUB_ACCOUNT_ONLY or op in ROLE_OPS.get(role,())
 def admin_refusal(role,op):
@@ -283,8 +301,16 @@ def admin_role_set(user: str,role: str='',confirm: bool=False,_actor=None):
    raise ValueError(f"{person['name']} is the last co-owner who can sign in: afterwards only the hub's own account is an owner. Send confirm true to go ahead")
   if role: c.execute('INSERT OR REPLACE INTO hub_admins(user,role,source,granted_by,since) VALUES(?,?,?,?,?)',(user,role,'hand',_who(_actor)[:120],time.time()))
   else: c.execute('DELETE FROM hub_admins WHERE user=?',(user,))
+  if role!='owner': _no_owner(c,user)
   if old!=role: _audit(c,'admin_role_set',f"{person['name']}: {old or 'none'} to {role or 'none'}",'web' if not _actor else _actor['name'])
  return admins_list()
+def _no_owner(c,user):
+ """Hub 1.255.0, in the transaction in which somebody stops being an owner: what stood open for them as one closes for good. Being made an owner again
+ brings none of it back, whether or not anything asked for it in between."""
+ from hubstore.calendar_feed import cf_forget_person
+ cf_forget_person(c,user)
+ from hubstore.outside_store import od_person_gone
+ od_person_gone(c,user,time.time())   # 1.261.0: the addresses for work from outside that stood on their word
 def approval_approve_as(id: str,revision: int=0,_actor=None):
  """Admin (portal), fresh sign-in only: say yes to one waiting item (hubstore/approvals.approval_approve), as the one who decided."""
  from hubstore.approvals import _approve
@@ -303,12 +329,13 @@ def _sso_sync(c,provider_id,user,name,wanted,sync):
   if row and row['role']=='owner' and user in _owners_who_can(c) and not _owners_who_can(c,without=user):
    return [f'kept co-owner {name}: sign-in groups would make them {ROLE_LABELS[wanted].lower()}, but they are the last co-owner who can sign in']
   c.execute('INSERT OR REPLACE INTO hub_admins(user,role,source,granted_by,since) VALUES(?,?,?,?,?)',(user,wanted,src,who,time.time()))
+  if wanted!='owner': _no_owner(c,user)
   _audit(c,'sso_admin_sync',f"{name}: {row['role'] if row else 'none'} to {wanted}",who)
   return [f"admin role {row['role'] if row else 'none'} to {wanted}"]
  if row and sync and row['source']==src:
   if row['role']=='owner' and user in _owners_who_can(c) and not _owners_who_can(c,without=user):
    return [f'kept co-owner {name}: their sign-in groups no longer make them an owner, but they are the last co-owner who can sign in']
-  c.execute('DELETE FROM hub_admins WHERE user=?',(user,)); _audit(c,'sso_admin_sync',f"{name}: {row['role']} to none",who)
+  c.execute('DELETE FROM hub_admins WHERE user=?',(user,)); _no_owner(c,user); _audit(c,'sso_admin_sync',f"{name}: {row['role']} to none",who)
   return [f"admin role {row['role']} removed"]
  return []
 ADMIN_SYNC[0]=_sso_sync

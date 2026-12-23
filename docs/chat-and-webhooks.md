@@ -10,6 +10,8 @@ Hub 1.59.0. Two things in **Settings, Integrations** (hub account and hub admins
 
 Both are off until you set them up. Nothing here needs a client update.
 
+The other way round, another tool that starts work on this hub, is [Start from outside](start-from-outside.md) (hub 1.261.0).
+
 ## Event webhooks
 
 ### Add one

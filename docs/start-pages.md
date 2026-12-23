@@ -66,6 +66,7 @@ They touch only the state page and the history archive. A real save in between s
 
 ## Things to know
 
+- Whether a project has one, and what else would help an agent there, stands on its Overview under [Ready for agents?](ready-for-agents.md).
 - On a project with a Git link, the hub's revision is pushed like any other. On a public repository the part shows the newest save summaries and
   the open board task titles; set such a project to `live` if those should stay on the hub.
 - A project whose home computer deploys on every revision deploys once more after each burst of work (when_quiet) or after each save (on_save).

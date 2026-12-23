@@ -456,8 +456,8 @@ def _whole(v,what,lo,hi,default):
  if v is None or v=='': return default
  if isinstance(v,bool) or not isinstance(v,int) or not lo<=v<=hi: raise ValueError(f'{what} is a whole number from {lo} to {hi}')
  return v
-def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow=''):
- """A rule's settings as stored, checked."""
+def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow='',need=True):
+ """A rule's settings as stored, checked. need=False (1.258.1): it is only tried over the past, so its text may still be empty."""
  if when not in ER_WHEN: raise ValueError('when is one of '+', '.join(ER_WHEN))
  if then not in ER_THEN: raise ValueError('then is one of '+', '.join(ER_THEN))
  why=_work_refused(c,user,then,project_id)
@@ -479,8 +479,8 @@ def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,pri
   p['flow']=flow
  elif then=='board':
   p['title']=_check_text('title',title or ER_TITLES[when],ER_TITLE,_title_places(when)); p['title']=' '.join(p['title'].split())
-  p['text']=_check_text('text',text,ER_TEXT,ER_PLACES[when]); p['priority']=_whole(priority,'priority',1,3,2)
- else: p['text']=' '.join(_check_text('text',text,ER_ALERT,_alert_places(when)).split())
+  p['text']=_check_text('text',text,ER_TEXT,ER_PLACES[when],need); p['priority']=_whole(priority,'priority',1,3,2)
+ else: p['text']=' '.join(_check_text('text',text,ER_ALERT,_alert_places(when),need).split())
  return p
 def _alerts_once(c):
  """The first alert rule of this hub: the owner's destinations that get the hub's own alerts get rules' alerts too (once; each can be unticked)."""

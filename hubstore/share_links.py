@@ -1,6 +1,6 @@
 """Read-only share links (hub 1.116.0; docs/share-links.md): a view-only page of one project for someone with no hub access, such as a recruiter.
 
-- Off by default. The hub-wide switch (Settings, Security, Share links) must be on before a link can be made or opened; turning it off stops
+- Off by default. The hub-wide switch (Settings, Security, Pages people outside can open; since 1.260.0 it holds for progress pages too, hubstore/progress_pages.py) must be on before a link can be made or opened; turning it off stops
   every link at once without removing them. Owners make, change and copy links (making and changing one asks for a fresh sign-in, like every
   other key); owners and security admins turn a link off or remove it; auditors and security admins read the list and its visits.
 - A link is a random token (shr_..., 256 bits). The hub keeps its SHA-256 to find it, and a copy sealed with the web token
@@ -177,16 +177,18 @@ def _sl_revision(c,project_id,revision):
 # ---- the portal's operations (server.py passes _actor) -------------------------------------------------------------------------------------
 def share_links_get(project_id: str='',_actor=None):
  """Admin (portal): whether share links are on for this hub, and its links (for one project when project_id is given): what each shows,
- when it ends, whether it is on, and how often it was opened. Never the link itself: share_link_copy gives an owner that."""
+ when it ends, whether it is on, and how often it was opened. Never the link itself: share_link_copy gives an owner that. reopens (1.260.0): how many
+ links and progress pages of the whole hub open again when the switch goes on."""
  with connect() as c:
   names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects')}
   if project_id: rows=c.execute('SELECT * FROM share_links WHERE project=? ORDER BY made DESC',(project_id,)).fetchall()
   else: rows=c.execute('SELECT * FROM share_links ORDER BY made DESC').fetchall()
-  return dict(on=_sl_on(c),links=[_sl_view(c,r,names) for r in rows],max=SL_MAX,days=list(SL_DAYS),default_days=SL_DEFAULT_DAYS,
+  now=time.time(); live="off IS NULL AND (expires IS NULL OR expires>?) AND project IN (SELECT id FROM projects)"; n=lambda t: c.execute(f'SELECT count(*) FROM {t} WHERE {live}',(now,)).fetchone()[0]
+  return dict(on=_sl_on(c),reopens=dict(links=n('share_links'),pages=n('progress_pages')),links=[_sl_view(c,r,names) for r in rows],max=SL_MAX,days=list(SL_DAYS),default_days=SL_DEFAULT_DAYS,
    may_make=_sl_role(_actor)=='owner',may_stop=_sl_role(_actor) in ('owner','security'))
 def share_links_hub_set(on: bool,_actor=None):
- """Admin (portal): turn share links on or off for the whole hub. Owners turn them on; owners and security admins turn them off. Off stops
- every link at once (each keeps its settings and works again once they are back on, unless it was turned off or has ended)."""
+ """Admin (portal): turn share links and progress pages on or off for the whole hub. Owners turn them on, with a fresh sign-in (1.260.0, hubweb/progress_ops.opens), since each
+ one that was not turned off by itself and has not ended opens again; owners and security admins turn them off, which stops every one at once."""
  if not isinstance(on,bool): raise ValueError('on must be true or false')
  if on: _owner_actor(_actor)
  else: _sl_owner_or_security(_actor,'turn share links off')
@@ -206,7 +208,7 @@ def share_link_create(project_id: str,label: str='',expires_days: int=SL_DEFAULT
  days=_sl_days(expires_days); inc,exc=_sl_rules(include,exclude)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  if not _sl_on(c): raise Forbidden('Share links are off on this hub: an owner turns them on in Settings, Security, Share links')
+  if not _sl_on(c): raise Forbidden('Share links are off on this hub: an owner turns them on in Settings, Security, Pages people outside can open')
   p=c.execute('SELECT id FROM projects WHERE id=?',(project_id,)).fetchone()
   if not p: raise ValueError('Project not found')
   rev=_sl_revision(c,project_id,revision)
@@ -241,7 +243,7 @@ def share_link_set(id: str,label: str | None=None,expires_days: int | None=None,
   if on is not None:
    if not isinstance(on,bool): raise ValueError('on must be true or false')
    if on:
-    if not _sl_on(c): raise Forbidden('Share links are off on this hub: an owner turns them on in Settings, Security, Share links')
+    if not _sl_on(c): raise Forbidden('Share links are off on this hub: an owner turns them on in Settings, Security, Pages people outside can open')
     sets['off']=None; sets['off_by']=''
    else: sets['off']=time.time(); sets['off_by']=_sl_by(_actor)[:120]
   cols=', '.join(f'{k}=?' for k in sets)

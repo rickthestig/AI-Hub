@@ -15,12 +15,12 @@ function projectsPage(pre='',stored){
 const list=n=>`projects=[...Array.from({length:${n}},(_,i)=>({id:'p-'+i,name:'Project '+i,description:i===2?'the Lab gateway':'',revision:i===5?99:i,updated:100-i})),{id:'old-1',name:'Old lab',archived:true,revision:1,updated:1}]`;
 (async()=>{
   { // Few projects: no extra row. Nine: a filter, in the hub's own order.
-    const p=projectsPage();p.run(list(8)+';renderProjects(false)');assert.equal(p.nodes['project-tools'].hidden,true);
-    p.run(list(12)+';renderProjects(false)');assert.equal(p.nodes['project-tools'].hidden,false);assert.equal(names(p),Array.from({length:12},(_,i)=>'Project '+i).join());
+    const p=projectsPage();p.run(list(8)+';renderProjects(false)');assert.equal(p.nodes['project-list-tools'].hidden,true);
+    p.run(list(12)+';renderProjects(false)');assert.equal(p.nodes['project-list-tools'].hidden,false);assert.equal(names(p),Array.from({length:12},(_,i)=>'Project '+i).join());
     p.type('PROJECT 1');assert.equal(names(p),'Project 1,Project 10,Project 11');assert.equal(p.nodes['project-filter-count'].textContent,'3 of 12');
     p.type('gateway project');assert.equal(names(p),'Project 2','every word, in any order, the description too');p.type('p-7');assert.equal(names(p),'Project 7');
     // Fewer than nine because of the filter: the box stays while it is in use.
-    p.run(list(8)+';renderProjects(false)');assert.equal(p.nodes['project-tools'].hidden,false);p.run(list(12));
+    p.run(list(8)+';renderProjects(false)');assert.equal(p.nodes['project-list-tools'].hidden,false);p.run(list(12));
     // Archived ones that match are offered, and nothing found offers the search through everything.
     p.type('lab');assert.equal(names(p),'Project 2');p.button('project-list','Show 1 in archived').onclick();assert.equal(names(p),'Project 2,Old lab');p.run('showArchived=false');
     p.type('nowhere');assert.match(p.flat('project-list'),/No project here is called that/);p.button('project-list','Search everything for "nowhere"').onclick();await settle();
@@ -29,7 +29,7 @@ const list=n=>`projects=[...Array.from({length:${n}},(_,i)=>({id:'p-'+i,name:'Pr
     // The sort menu, kept under the Animated look's key.
     const s=p.nodes['project-sort-plain'];assert.equal(s.value,'updated');s.value='saves';s.onchange();assert(names(p).startsWith('Project 5,Project 11,Project 10'));assert.equal(p.local.getItem('aihub-project-sort'),'"saves"');
     s.value='name';s.onchange();assert(names(p).startsWith('Project 0,Project 1,Project 2'));
-    assert.equal(p.walk(p.main).filter(n=>n.id==='project-tools').length,1);
+    assert.equal(p.walk(p.main).filter(n=>n.id==='project-list-tools').length,1);
   }
   { // The choice made in either look opens with it; the Animated look keeps its own menu, and its order.
     const p=projectsPage('','"name"');p.run(list(12)+';projects[0].name="Zed";renderProjects(false)');assert(names(p).endsWith('Zed'));

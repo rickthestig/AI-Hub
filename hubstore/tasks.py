@@ -113,7 +113,7 @@ def tasks_claim(device_id,limit=5,running=None):
                WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)"""+still,(now,device_id,now-CLAIM_TTL,*running))
   c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?"+still,(device_id,now-CLAIM_TTL,*running))
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)   # 1.55.0: retention and legal holds (hubstore/holds.py)
-  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
+  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse','wake')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
   for r in rows: c.execute("UPDATE tasks SET status='running',claimed=? WHERE id=?",(now,r['id'])); r['status']='running'
  return rows
 def tasks_report(device_id,task_id,status,result=''):
@@ -126,7 +126,7 @@ def tasks_report(device_id,task_id,status,result=''):
   _record(c,task_id,status,text)
   row=c.execute('SELECT * FROM tasks WHERE id=?',(task_id,)).fetchone()
   after=[got for fn in REPORTED if callable(got:=fn(c,row,status,text))]
-  t=dict(row) if status=='failed' and row['kind']!='check' else None   # a failed check is the checks' own alert (hubstore/live_checks.py)
+  t=dict(row) if status=='failed' and row['kind'] not in ('check','wake') else None   # a failed check is the checks' own alert (hubstore/live_checks.py); wake: 1.258.0, a try says itself what became of it (hubstore/wake_up.py)
  for fn in after:
   try: fn()
   except Exception: pass

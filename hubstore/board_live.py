@@ -26,7 +26,8 @@ from hubstore.db import connect
 from hubstore.redact import redact
 
 LIVE_KEEP=200_000; LIVE_PIECE=64*1024; LIVE_DAYS=2; LIVE_FAST=2; LIVE_SLOW=20; WATCHING=15; PAUSE_HOURS=2
-NOTE_MAX=4000; STEERS_WAITING=5; STEER_KINDS=('nudge','pause','resume','takeover'); CAN_KINDS=('wrap',)   # wrap: hub 1.134.0
+NOTE_MAX=4000; STEERS_WAITING=5; STEER_KINDS=('nudge','pause','resume','takeover'); CAN_KINDS=('wrap','price','count')   # wrap: hub 1.134.0; price, and count (it can start counting what the run uses now): 1.257.0
+PRICE='price'   # 1.257.0: the text of the wrap steer of hubstore/cost_stops.py: stop, and nothing unfinished goes in by itself
 STEER_RESULTS=('done','failed','taken_over')
 _PK_BEGIN=re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----'); _PK_END=re.compile(r'-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----')
 
@@ -75,11 +76,13 @@ def can(c,handoff,kind):
  r=c.execute('SELECT kinds FROM board_live_can WHERE handoff=?',(handoff,)).fetchone()
  return bool(r) and kind in r['kinds'].split(',')
 
+live_can=can   # 1.257.0: under a name prompt_handoff_live's own `can` does not hide
 def prompt_handoff_live(device_id,handoff_id: str,chunk: str='',state: str='',done: list | None=None,can: list | None=None):
  """Device (client aihub-1.60.0): what the agent on a handoff this computer has claimed printed since the last call (chunk, up to 64 KB; it is
  cleaned of secrets before it is kept), its state (running or paused), and the steers it has acted on (done: [{id, result done, failed or
  taken_over, detail}]). can (aihub-1.65.0, hub 1.134.0): the extra steer kinds it acts on (wrap: stop the agent and hand back what
- it has so far). Returns the steers waiting for it ([{id, kind, text}]), whether someone is watching, and how often to call again."""
+ it has so far; hub 1.257.0: price, stop at its price, and count, start counting now). Returns the steers waiting for it ([{id, kind, text}]), count and
+ count_must for work with a price limit (hubstore/cost_stops.py, cost_live), whether someone is watching, and how often to call again."""
  if not isinstance(chunk,str): raise ValueError('chunk is text')
  if state not in ('','running','paused','ended'): raise ValueError('state is running, paused or ended')
  if done is not None and not isinstance(done,list): raise ValueError('done is a list')
@@ -112,11 +115,14 @@ def prompt_handoff_live(device_id,handoff_id: str,chunk: str='',state: str='',do
    _steer_event(c,s,d['result'],detail,now)
    if d['result']=='taken_over' and s['kind']=='takeover': taken=(s,detail)
   if taken: _taken_over(c,h,taken[0],taken[1],now)
-  waiting=[dict(id=s['id'],kind=s['kind'],text=s['text']) for s in c.execute("SELECT * FROM board_steers WHERE handoff=? AND state IN ('waiting','sent') ORDER BY created",(handoff_id,))]
+  waiting=[dict(id=s['id'],kind=s['kind'],text=s['text']) for s in c.execute("SELECT * FROM board_steers WHERE handoff=? AND state IN ('waiting','sent') ORDER BY created",(handoff_id,))
+           if s['kind']!='wrap' or s['text']!=PRICE or live_can(c,handoff_id,PRICE)]   # 1.257.0: a client that does not know it would hand a half change back as finished work
   c.execute("UPDATE board_steers SET state='sent' WHERE handoff=? AND state='waiting'",(handoff_id,))
   watching=row['watched']>now-WATCHING
+  from hubstore.cost_stops import cost_live
+  more=cost_live(c,handoff_id,now)   # 1.257.0: count this run from here on, when its task got a price limit
  if taken: _wake()
- return {'steers':[] if taken else waiting,'watching':watching,'every':LIVE_FAST if watching or waiting else LIVE_SLOW,'pause_hours':PAUSE_HOURS}
+ return {'steers':[] if taken else waiting,'watching':watching,'every':LIVE_FAST if watching or waiting else LIVE_SLOW,'pause_hours':PAUSE_HOURS,**more}
 
 def _wake():
  from hubstore import board
@@ -127,6 +133,8 @@ def _steer_event(c,s,result,detail,now):
  from hubstore import board
  what={'nudge':'The note reached the agent','pause':'The agent is paused','resume':'The agent goes on','takeover':'The agent stopped for you to take over',
   'wrap':'The agent stopped and handed back what it has so far, for review'}[s['kind']]
+ if s['kind']=='wrap' and s['text']==PRICE:   # 1.257.0
+  board._event(c,s['task'],'The agent had ended by itself before it could be stopped at its price' if result=='failed' else 'The agent stopped at its price'); return
  if result=='failed': what={'nudge':'The note could not reach the agent','pause':'The agent could not be paused','resume':'The agent could not be resumed',
   'takeover':'The agent could not be stopped for you','wrap':'The agent could not be stopped to move it to review, so it goes on and is reviewed when it finishes'}[s['kind']]
  board._event(c,s['task'],what+(': '+detail[:300] if detail else ''),now)
@@ -203,12 +211,12 @@ def board_steer(task: str,kind: str,text: str='',_actor=None):
   v=live_view(c,r)
   if not v: raise ValueError('No work of this task is out on a computer now')
   if not v['steerable']: raise ValueError(v['why'])
-  open_=c.execute("SELECT kind FROM board_steers WHERE handoff=? AND state IN ('waiting','sent') ORDER BY created",(r['handoff'],)).fetchall()
+  open_=c.execute("SELECT kind,text FROM board_steers WHERE handoff=? AND state IN ('waiting','sent') ORDER BY created",(r['handoff'],)).fetchall()
   if len(open_)>=STEERS_WAITING: raise ValueError('The computer has not acted on the last few yet: wait a moment')
   if any(o['kind']=='takeover' for o in open_): raise ValueError('It is already being stopped for you to take over')
   if kind=='pause' and (v['state']=='paused' or any(o['kind']=='pause' for o in open_)): raise ValueError('It is already paused')
   if kind=='resume' and v['state']!='paused' and not any(o['kind']=='pause' for o in open_): raise ValueError('It is not paused')
-  if any(o['kind']=='wrap' for o in open_): raise ValueError('It is being moved to review')   # 1.134.0
+  if any(o['kind']=='wrap' for o in open_): raise ValueError('It is being stopped at its price' if any(o['text']==PRICE for o in open_) else 'It is being moved to review')   # 1.134.0
   sid=add_steer(c,r,kind,note,by,now)
  return {'id':sid,'task':r['id'],'kind':kind,'state':'waiting'}
 
@@ -220,5 +228,5 @@ def add_steer(c,r,kind,note,by,now):
  who='You' if by=='you' else by
  board._event(c,r['id'],{'nudge':f'{who} nudged the agent: '+board._cut(note,300),'pause':f'{who} paused the agent','resume':f'{who} let the agent go on',
   'takeover':f'{who} took it over: the agent stops and keeps its folder',
-  'wrap':f'{who} moved it to review: the agent stops and hands back what it has so far'}[kind],now)
+  'wrap':'Its price limit is reached: the agent is told to stop' if note==PRICE else f'{who} moved it to review: the agent stops and hands back what it has so far'}[kind],now)
  return sid

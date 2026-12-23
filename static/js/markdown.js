@@ -169,6 +169,11 @@ function mdBuild(blocks,ctx){
   for(const b of blocks)root.append(mdBlock(b,ctx,true));
   return root;
 }
+/* 1.258.1: a project's own page inside a panel (the Overview): rendered, without the hub's marker lines (<!-- aihub:start -->). */
+function mdInto(box,text){
+  const t=String(text||'').replace(/^[ \t]*<!-- \/?aihub:[^\n]*?-->[ \t]*(\n|$)/gm,'');
+  try{box.replaceChildren(mdBuild(mdParse(t),{has:()=>false}))}catch(e){box.textContent=t}
+}
 function mdBlock(b,ctx,top){
   switch(b.t){
     case 'front':{const n=el('pre',b.text,'md-front');n.title='Front matter';return n}

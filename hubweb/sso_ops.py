@@ -8,7 +8,7 @@ PERSON_STEPUP: the calls that admit a new client or decide for others, which nee
 Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
 import urllib.parse
 import store
-from hubweb import answer_ops, ask_ops, bring_ops, health_ops, preview_ops, suggest_ops, talk_ops
+from hubweb import answer_ops, ask_ops, bring_ops, health_ops, people_ops, preview_ops, suggest_ops, talk_ops, wake_ops
 from hubweb import oidc, oauth_store as o, portal_login
 from hubweb.device_signin import device_code_approve, device_code_lookup
 
@@ -333,3 +333,5 @@ PERSON.update(bring_ops.PERSON); PERSON_READS|=bring_ops.PERSON_READS   # 1.250.
 PERSON.update(ask_ops.PERSON); PERSON_READS|=ask_ops.PERSON_READS; PERSON_STEPUP|=ask_ops.PERSON_STEPUP   # 1.251.0: what the agents on their own computers ask them (hubweb/ask_ops.py)
 PERSON.update(answer_ops.PERSON); PERSON_READS|=answer_ops.PERSON_READS   # 1.252.0: what the hub holds about a question of theirs, within what they may read (hubweb/answer_ops.py)
 PERSON.update(suggest_ops.PERSON); PERSON_READS|=suggest_ops.PERSON_READS; PERSON_STEPUP|={'me_suggestions_set'}   # 1.253.0: suggestions from their finished sessions (hubweb/suggest_ops.py)
+PERSON.update(wake_ops.PERSON); PERSON_READS|=wake_ops.PERSON_READS   # 1.258.0: waking their own computers (hubweb/wake_ops.py)
+PERSON.update(people_ops.PERSON); PERSON_READS|=people_ops.PERSON_READS   # 1.259.0: the tasks they were given (hubweb/people_ops.py)

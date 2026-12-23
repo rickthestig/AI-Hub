@@ -36,10 +36,10 @@ function lockDetail(on){for(const n of document.querySelectorAll('#detail-view .
    button or field of the project before is on screen, or can be pressed, under the new project's name, not even when a read fails. Each
    part's own script shows its panel again. A panel whose rows are made afresh is emptied too (the second name). */
 const PROJECT_PANELS=[['project-access-panel','project-access'],['removal-guard-panel','removal-guard'],['change-review-panel','change-review'],['git-link-panel','git-link'],
-  ['peer-hubs-panel','peer-hubs'],['share-links-panel','share-links'],['readme-refresh-panel','readme-refresh'],['deps-panel','deps'],['live-checks-panel','live-checks'],['event-rules-panel','event-rules'],
+  ['peer-hubs-panel','peer-hubs'],['share-links-panel','share-links'],['progress-pages-panel','progress-pages'],['readme-refresh-panel','readme-refresh'],['deps-panel','deps'],['live-checks-panel','live-checks'],['event-rules-panel','event-rules'],['outside-panel','outside'],
   ['project-templates-panel','project-templates'],['project-secrets-panel','project-secrets'],['secret-checks-panel','secret-checks-project'],['impact-panel','impact'],
   ['project-members-panel','project-members-list'],['project-locks-panel','project-locks-list'],['project-scratch-panel','project-scratch-list'],
-  ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview']];   // widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
+  ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview'],['project-ready'],['project-copied-from'],['project-copy'],['settings-project-copy']];   // project-copied-from: 1.255.0 (static/js/project-copy.js); project-ready: 1.254.0 (static/js/project-ready.js); widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
 function projectPanelsBlank(){
   for(const id of ['overview-tools','project-environment','project-egress','history-older'])$(id)?.remove();
   for(const [id,body] of PROJECT_PANELS){const p=$(id);if(p)p.hidden=true;if(body)$(body)?.replaceChildren()}

@@ -18,7 +18,7 @@ On a hub for several people, each person adds their own phone on their own page 
 
 Each place that gets alerts has an **Alerts** list above its boxes:
 
-- **Only what needs me:** an agent waiting for your answer, something waiting for your yes (a deploy, a removal, a clash), a board task that needs you, and admin changes.
+- **Only what needs me:** an agent waiting for your answer, something waiting for your yes (a deploy, a removal, a clash), a board task that needs you, a person's task that is due, done or given back (1.259.0, [tasks-for-people.md](tasks-for-people.md)), and admin changes.
 - **What needs me and problems:** the above, plus failed deploys and handoffs, hub alerts (disk, backups, a silent computer), Git link and shared-hub trouble, new keys and networks, and updates.
 - **Everything:** every alert except the ones you have to tick yourself (locks, secrets, the daily digest).
 - **Security only:** admins, keys, networks, the one-person or several-people switch, and people changes.

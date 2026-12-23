@@ -44,7 +44,7 @@ next time. A clock that moves back adds nothing. While a run is still running, t
 | Timed out | The run passed its time limit; its container is removed by its unique name |
 | Infrastructure failure | Docker missing or its daemon down (exit 125 to 127), an image that cannot be pulled, a download that failed, a command not found, a client older than aihub-1.84.0, or a computer that took the run and went silent past the limit and 15 more minutes |
 | Skipped | The computer has no check of that name, the commands changed, or the previous run was still running |
-| Missed | No computer was online, or the computer did not pick it up within 15 minutes or before the next time |
+| Missed | No computer was online or could be [woken by the hub](other-computers.md#wake-a-computer-when-work-waits), or the computer did not pick it up within 15 minutes or before the next time |
 | Cancelled | The schedule was paused or turned off before a computer took the run |
 
 Each result names the revision it tested, the image digest, how long it took and the end of its output (secrets removed by the hub, about

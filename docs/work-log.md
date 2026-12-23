@@ -38,6 +38,7 @@ first action as a "Today" line. In the portal the list links to **Keeps coming b
 `work_log_performance(days, by)` groups board work by model, provider, agent, computer or task type: tasks (the sample count), first-pass
 success, fix rounds, times it needed you, retries, fallbacks, deployments, median wait and run time, and tokens and cost where a tool
 reported them (`cost_kind` reported; the Usage page estimates the rest). Groups with fewer than five tasks are marked `low_sample`.
+The model is the one asked for or, when any model would do, the one the computer reported using most for that work.
 
 Display latency (the board's "shown" timing) now counts only when the browser says which cards it drew (`board_shown`, called after each
 board refresh), not when the board is merely asked for.

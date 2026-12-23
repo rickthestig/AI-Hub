@@ -21,6 +21,7 @@ from hubstore.admins import ROLE_LABELS, _hub_account_can, _owners_who_can, _sto
 from hubstore.db import connect
 from hubstore.formats import _pc
 from hubstore.notify_events import alert_people
+from hubstore.people_store import pt_person_gone
 from hubstore.policy import Forbidden
 from hubstore.teamwork import hub_mode
 from hubstore.tokens import tokens_revoke_in
@@ -90,6 +91,11 @@ def offboard_in(c,user,by,why=''):
  c.execute("DELETE FROM token_users WHERE user=? AND token LIKE 'req:%'",(user,))
  c.execute('DELETE FROM sso_sessions WHERE user=?',(user,)); c.execute('DELETE FROM sso_invites WHERE user=?',(user,))
  c.execute('DELETE FROM hub_admins WHERE user=?',(user,))
+ from hubstore.calendar_feed import cf_forget_person
+ cf_forget_person(c,user)   # hub 1.255.0: their calendar address (hubstore/calendar_feed.py)
+ pt_person_gone(c,user,person['name'],now)   # hub 1.259.0: their open tasks go back to who gave them (hubstore/people_store.py)
+ from hubstore.outside_store import od_person_gone
+ od_person_gone(c,user,time.time())   # hub 1.261.0: the addresses for work from outside that stood on their word (hubstore/outside.py)
  c.execute('DELETE FROM notify_person_targets WHERE user=?',(user,))   # hub 1.49.0: their own alert destinations (hubstore/notify_people.py)
  summary=dict(plan,keys_revoked=len(plan['computers'])+len(plan['apps'])+int(plan['portal_key']))
  summary.pop('admin_role',None)

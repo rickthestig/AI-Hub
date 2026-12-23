@@ -61,6 +61,50 @@ hub's computer and restart the hub:
 A name without a port counts on every port. Wildcards are not taken. This adds names and nothing else: every request still needs a key, and who can
 reach the hub is up to where it listens and your network. It is empty by default.
 
+## Wake a computer when work waits
+
+Hub 1.258.0, client aihub-1.97.0. A computer that sleeps can be woken when work waits for it: another of your computers on the same network sends it a wake signal. Off everywhere until you
+switch it on at the computers themselves.
+
+1. On the computer that sleeps, in a terminal: `python aihub.py wake on`. It says which network card it found. This is yours to do: an agent cannot switch it on by itself.
+2. On one that is on all the time, such as a small server at home: `python aihub.py wake on --only send`. Without `--only` a computer may both be woken and wake others.
+3. In the portal, **Computers** (on a hub for more than one person also your own page) now shows **Wake it** under a computer that sleeps, and what became of it: "Signal sent from
+   server. Waiting for laptop", then "Awake, it took 48 seconds" or "No answer after 3 minutes". Try this once by hand before you let the hub do it.
+
+**When work waits** says who wakes it: *ask me* (as installed), or *wake it by itself*, except in the hours you give. By itself the hub wakes a computer only for work sent to that very
+computer that has waited two minutes: scheduled tests, actions, the steps of a deploy, and quick tasks.
+
+- Only work that came after the computer was last awake. What it had a chance to take and left, or what its key may not take, does not wake it again and again.
+- Quick tasks count only from senders whose tasks that computer runs without asking (`"tasks": {"mode": "auto", "from": [...]}` in its `agent.json`). As installed it asks first, and a
+  question on a screen with nobody there is no reason to wake it. The button works for all of them.
+- A [scheduled test](scheduled-tests.md) goes to a sleeping computer of its list when none of them is on and the hub may wake that one now.
+- Not for file syncs (a home computer that only pulls new saves), client updates or board work, which goes to computers that are awake. Not while the stop switch is on or the project's
+  automation is paused.
+- At most three signals, five minutes apart, then not again before the computer was awake or you pressed the button, and at most six tries a day. If none of them helped and work still
+  waits, one line in [What is wrong](hub-health.md) says so. Work that waits a day for a computer that can be woken has the button there too.
+
+`aihub.py wake status` shows how it stands. `aihub.py wake off` ends it for the whole computer: the hub forgets its hardware address and your choice, also what an earlier key or another AI
+Hub client on that computer said (that client switches itself off at its next check-in). A client that is simply gone is forgotten too, once that computer was on for some days without it.
+
+**What can work, and what can't.** The signal is a small packet that only machines on the same network hear.
+
+- Another of *your* computers on that network has to be on. The hub itself never sends one: it often runs in a container that cannot. On a hub for more than one person, nobody's computer
+  wakes somebody else's.
+- It works best over a cable. Few computers wake over Wi-Fi.
+- *Wake on LAN* has to be on in the computer's BIOS or UEFI, and in the settings of its network card. On Linux `wake status` says whether the system has it armed.
+- From switched off it works only where the BIOS allows it, and a laptop with an empty battery stays asleep. It does not work through a VPN or over the internet.
+  A computer that reaches the hub through a VPN is woken over its real network card, when it has one.
+- A virtual machine (WSL too) can't be woken this way. It can wake others, where it is on the same network as they are.
+- The hub can't see whether the signal arrived, only that the computer asks for work again. So the AI Hub receiver has to run there. On Windows a receiver
+  that was already running when the client was updated goes on as the older one until you sign out and in: until then it sends no signals, and the hub says so.
+- Two different networks with the same numbers (many home routers use 192.168.1.0/24) look like one to the hub. Then a sender in the wrong place is tried, and the next try goes to another.
+
+**Staying awake.** A computer woken with nobody at it soon falls asleep again. So while a job from the hub runs on a computer that may be woken, the client keeps it awake, and lets go when
+the job ends, whatever way it ends: `systemd-inhibit` on Linux, `caffeinate` on a Mac, Windows' own call. Where that is not possible, `wake status` says so and jobs run as before.
+
+For scripts: `computer_wakes`, `computer_wake`, `computer_wake_set` (portal, owners) and the same with `me_` for a person's own computers. Code: `hubstore/wake_up.py`,
+`client/aihubclient/wake.py`; tests: `hub_tests/wake_up_cases.py`, `client/tests/test_wake.py`.
+
 ## Checking a computer's connection
 
 `python3 aihub.py doctor` on that computer tries the name, the connection, its key and the agents' path (MCP), and says which of them fails and

@@ -5,7 +5,7 @@
 // portal_tests/layout_check.py does it once more in a real browser on the deploy gate.
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const {mk,walk}=require('./stand_in_dom.js')(),read=n=>fs.readFileSync(__dirname+'/../static/js/'+n+'.js','utf8');
-let WIDTH=1176,GAP=24;const NATURAL={'right-now':200,approvals:120,'agents-now':300,w_1:160,'home-totals':80,'home-queue':400,'home-recent':240};
+let WIDTH=1176,GAP=24,BAR=0;const NATURAL={'right-now':200,approvals:120,'agents-now':300,w_1:160,'home-totals':80,'home-queue':400,'home-recent':240};
 const body=mk('body'),listeners={},doc={},calls=[];let active=body,frames=[],scrolled=0;
 function node(tag){
   const n=mk(tag),on={};n.addEventListener=(t,f)=>{(on[t]=on[t]||[]).push(f)};n.fire=(t,e)=>{for(const f of on[t]||[])f(e)};
@@ -15,7 +15,7 @@ function node(tag){
   const slot=()=>n.dataset.widgetId,cell=()=>{const c=/^(\d+) \/ span (\d+)$/.exec(n.style.gridColumn||''),r=/^(\d+) \/ span (\d+)$/.exec(n.style.gridRow||'');return {x:c?+c[1]-1:0,w:c?+c[2]:12,top:r?(+r[1]-1)*4:0}};
   const col=()=>(WIDTH+GAP)/12;
   Object.defineProperties(n,{
-    offsetHeight:{get(){if(slot()){if(!n.children.some(c=>c.className!=='widget-frame'&&!c.hidden))return n.classList.contains('has-height')?parseInt(n.style['--wh'])+GAP:doc.arranging()?44+GAP:0;return n.classList.contains('has-height')?parseInt(n.style['--wh'])+GAP:NATURAL[slot()]+GAP}if(n.className==='widget-frame')return n.parentNode.offsetHeight-GAP;return 0}},
+    offsetHeight:{get(){if(slot()){if(!n.children.some(c=>c.className!=='widget-frame'&&!c.hidden))return n.classList.contains('has-height')?parseInt(n.style['--wh'])+GAP:doc.arranging()?44+GAP:0;return n.classList.contains('has-height')?parseInt(n.style['--wh'])+GAP:NATURAL[slot()]+GAP}if(n.className==='widget-frame')return n.parentNode.offsetHeight-GAP;return n.className==='widget-grip'?BAR:0}},
     offsetLeft:{get:()=>cell().x*col()},offsetTop:{get:()=>cell().top},clientWidth:{get:()=>WIDTH},offsetParent:{get:()=>body}});
   n.getBoundingClientRect=()=>{let l=0,t=100-scrolled,w=WIDTH,hh=0;if(slot()){const c=cell();l=c.x*col();t+=c.top;w=c.w*col()-GAP;hh=n.offsetHeight;const m=/translate\((-?\d+)px,(-?\d+)px\)/.exec(n.style.transform||'');if(m){l+=+m[1];t+=+m[2]}}return {left:l,top:t,width:w,height:hh,right:l+w,bottom:t+hh}};
   return n;
@@ -97,6 +97,10 @@ const press=async(id,key,more)=>{grip(id).onkeydown(Object.assign({key,preventDe
   await button('Undo').onclick({preventDefault(){}});await flush();assert.ok(!stored.removed.includes('approvals'));assert.deepEqual(stored.place.approvals,{x:0,w:6,h:8});
   for(let i=0;i<30&&!button('Undo').disabled;i++){await button('Undo').onclick({preventDefault(){}});await flush()}
   assert.equal(stored,null,'the last Undo is the page as it was');assert.ok(button('Put it all back').disabled);
+  // 1.258.1: the button rests now that nothing is left to undo, and the keyboard goes on to Done; the bar above a widget is no part of its height.
+  assert.ok(button('Undo').disabled);await press('home-totals','ArrowDown');const all=button('Put it all back');active=all;await all.onclick({preventDefault(){}});await flush();assert.ok(all.disabled);assert.ok(active===button('Done'),'Put it all back leaves the keyboard on Done');
+  await press('home-totals','ArrowDown');await press('home-queue','ArrowDown');const un=button('Undo');active=un;await un.onclick({preventDefault(){}});await flush();assert.ok(active===un,'one step is left: it stays on Undo');await un.onclick({preventDefault(){}});await flush();assert.ok(active===button('Done'));assert.equal(stored,null);
+  BAR=40;await press('home-recent','ArrowDown',{shiftKey:true});assert.equal(stored.place['home-recent'].h,6,'240 px with the bar is 200 without: one step more is 6');await button('Undo').onclick({preventDefault(){}});await flush();assert.equal(stored,null);BAR=0;
   button('Done').onclick({preventDefault(){}});await flush();assert.equal(A.arranged('projects'),false);assert.ok(!frame('approvals'),'the bars are gone');assert.ok(slotOf('approvals').children.every(n=>!n.inert));
   // A phone: one column, dragging changes the order, and the arranged page keeps its columns for wider screens.
   WIDTH=358;GAP=16;open.onclick();await flush();assert.ok(/is-one/.test(grid().className));

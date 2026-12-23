@@ -1,7 +1,8 @@
 /* Start page (1.123.0, hubstore/start_page.py, docs/start-pages.md): on a project's Overview, inside the Current state panel, the hub's part of the
    project's start page, "Where the work stands", worked out fresh (latest saves, next steps, open board work, what is held now), and whether the
    state page file holds it. Add it to the project, write it now, or let the hub take it over again after someone changed it by hand. How the hub
-   keeps it (start_page, start_quiet) is in the state settings form (static/js/state.js). The text comes from saves and the board: shown only as text. */
+   keeps it (start_page, start_quiet) is in the state settings form (static/js/state.js). The text comes from saves and the board: shown as Markdown (mdInto in
+   markdown.js), which never lets HTML through. */
 // A function, not a const: settings-page.js builds its form while the bundle loads, before this file's lines run (function declarations are hoisted).
 function startModes(){return [['when_quiet','After new work, once the project is quiet'],['on_save','Right after every save'],['live','Only show it here and to agents (leave the file alone)'],['off','Off']]}
 function startModeFill(select){if(select&&!select.options.length)for(const [v,t] of startModes()){const o=el('option',t);o.value=v;select.append(o)}}
@@ -9,7 +10,7 @@ function startPageBox(){
   let box=$('start-page-box');if(box)return box;
   box=el('details');box.id='start-page-box';box.open=true;
   const status=el('p');status.id='start-page-status';
-  const pre=el('pre',undefined,'resume');pre.id='start-page-text';
+  const pre=el('div',undefined,'resume md-panel');pre.id='start-page-text';
   const act=el('button','Write it now');act.id='start-page-act';act.type='button';
   box.append(el('summary','Start page: where the work stands'),status,act,pre);
   act.onclick=busyHandler(act,async()=>{
@@ -41,5 +42,5 @@ function renderStartPage(s){
   else if(sp.state==='new'){line=`The hub adds this part to the end of ${file} ${when}.`}
   else{line=`Kept in ${file} by the hub${sp.written_for?` (last brought up to date for revision ${sp.written_for})`:''}, ${when}. Text outside its two marker lines is yours.`}
   $('start-page-status').textContent=line;
-  $('start-page-text').textContent=sp.block||'';
+  mdInto($('start-page-text'),sp.block);
 }

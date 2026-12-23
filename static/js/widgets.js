@@ -58,7 +58,7 @@ const areas={},cards=new Map(),cache=new Map();   // cards: page+' '+id, so one 
 
 /* ---- small helpers of its own (the portal and a person's page have different globals) ---- */
 function h(tag,text,cls){const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n}
-function btn(text,cls,fn){const b=h('button',text,'sm'+(cls?' '+cls:''));b.type='button';if(fn)b.onclick=async e=>{e.preventDefault();b.disabled=true;try{await fn()}catch(x){say(x.message,true)}finally{b.disabled=false}};return b}
+function btn(text,cls,fn){const b=h('button',text,'sm'+(cls?' '+cls:''));b.type='button';if(fn)b.onclick=async e=>{e.preventDefault();const had=document.activeElement===b;b.disabled=true;try{await fn()}catch(x){say(x.message,true)}finally{b.disabled=false;if(had&&b.isConnected&&(!document.activeElement||document.activeElement===document.body))b.focus({preventScroll:true})}};return b}   // 1.258.1: resting for a moment does not lose the keyboard
 function say(text,bad){if(typeof notice==='function')notice(text,bad);else if(bad)console.warn('[widgets]',text)}
 function call(op,args){return api(op,args||{})}
 /* 1.214.0: 'Deleted "title".' with Undo for ten seconds (hubstore/undo.py). The portal shows it with its shared message helper
@@ -703,7 +703,8 @@ function frame(title,sub){
   const d=dlg(),head=h('div',undefined,'dialog-head'),t=h('h2',title);t.id='widgets-dialog-title';head.append(t);if(sub)head.append(h('p',sub,'muted'));
   const body=h('div',undefined,'dialog-body widgets-dialog-body'),actions=h('div',undefined,'actions');
   const close=btn('Close','ghost',()=>d.close());actions.append(close);
-  d.replaceChildren(head,body,actions);if(!d.open)d.showModal();
+  const was=d.open;d.replaceChildren(head,body,actions);if(!was)d.showModal();
+  else if(document.activeElement===document.body||document.activeElement&&!document.activeElement.isConnected){t.tabIndex=-1;t.focus({preventScroll:true})}   // 1.258.1: the pressed button went with the page before: the keyboard goes to the new heading
   return {d,body,actions};
 }
 const CAME={shared:"This is how its owner arranged it: your first change makes the layout yours.",yours:'This is your own layout.',group:"This is the layout the hub's owners set for your group: your first change makes it yours.",

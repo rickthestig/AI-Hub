@@ -24,6 +24,7 @@ function moveNavIndicator(){
 }
 function view(name){
   const prev=currentView;currentView=name;
+  if((prev!==name||name==='detail')&&typeof noticeSettled==='function')noticeSettled();   // 1.258.1: 'detail' is another project (openProject)
   for(const v of ['home','projects','detail','connections','board','talk','skills','memories','status','settings']){const n=$(v+'-view');if(n)n.hidden=v!==name}
   $('home-tab')?.classList.toggle('active',name==='home');
   if(name==='home'&&typeof homeRefresh==='function')homeRefresh();

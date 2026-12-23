@@ -1,7 +1,7 @@
 /* Project state (Overview): the project's short state page, the notes not merged into its history yet, and its memories nobody touched lately,
    all from one call (project_state, which brief-me style callers read too). Merge the notes now, or let the hub merge them after every save or
    after a home computer deploys; each project can name its own state page, history archive and notes folder. Page text is written by agents:
-   shown only as text. */
+   shown as Markdown (mdInto in markdown.js), never as HTML. */
 const MERGE_MODES=[['off','Only when I press Merge'],['on_save','After every save'],['on_deploy','After a home computer deploys']];
 function statePanel(){
   let p=$('project-state-panel');if(p)return p;
@@ -11,7 +11,7 @@ function statePanel(){
   const merge=el('button','Merge notes now');merge.id='state-merge';merge.type='button';
   head.append(titles,merge);
   const page=el('details');page.id='state-page';
-  const pre=el('pre',undefined,'resume');pre.id='state-text';
+  const pre=el('div',undefined,'resume md-panel');pre.id='state-text';
   page.append(el('summary','Read the state page'),pre);
   const notes=el('p');notes.id='state-notes';
   const mems=el('p');mems.id='state-memories';
@@ -63,7 +63,7 @@ async function renderProjectState(){
   $('state-source').textContent=st.exists?`From ${st.file} · ${fmtBytes(st.bytes)}${st.too_long?` · longer than the suggested ${fmtBytes(st.limit)}: move history into ${cfg.archive_file}`:''}`:`No ${st.file} yet. Agents read it first, so keep what is true now there.`;
   $('state-source').classList.toggle('warn',!!st.too_long);
   $('state-page').hidden=!st.exists;
-  $('state-text').textContent=st.text+(st.truncated?'\n…':'');
+  mdInto($('state-text'),st.text+(st.truncated?'\n…':''));
   const notes=s.notes;
   $('state-notes').textContent=notes.length?`${notes.length} note${notes.length===1?'':'s'} in ${cfg.notes_dir} not merged into ${cfg.archive_file} yet: ${notes.map(n=>n.title).join(', ')}.`:`No notes waiting in ${cfg.notes_dir}.`;
   $('state-merge').disabled=!notes.length;

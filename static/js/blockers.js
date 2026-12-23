@@ -15,6 +15,8 @@ function uxBlocker(t,now){
   const p=t.pickup||{},who=p.taken_by?p.computer||p.taken_by:'',beat=p.heartbeat||null,fresh=beat&&now-beat<15*60;
   const on=who?'on '+who:'';
   const reason=String(p.retry_reason||'');
+  if(t.waits_person)return {kind:'person',why:t.paused_too?'It is paused, and it waits for a person to do something first.':'It waits for a person to do something first.',age:uxAgo(p.since||t.updated,now),who:typeof pplWho==='function'&&pplWho(t.id)!=='a person'?pplWho(t.id).replace(/^you/,'You'):'The person it waits for',
+    action:t.paused_too?'Tick their task off under For people on the Board, and resume it.':'Tick their task off under For people on the Board, or press Resume to go on without it.',offline:'It does not run until then.'};   // hub 1.259.0
   if(t.paused)return {kind:'paused',why:'It is paused'+(typeof t.paused==='string'?': '+t.paused:'')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',
     action:'Resume it from its pop-up or the Board.',offline:'It does not run while paused.'};
   if(t.not_before&&t.not_before>now&&!t.needs_yes)return {kind:'later',why:'It does not go out before '+new Date(t.not_before*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.',

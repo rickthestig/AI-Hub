@@ -343,7 +343,7 @@ def project_archive(project_id: str,archived: bool=True):
 PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions','revision_names','review_reads','review_notes')   # the last three: 1.243.0 (hubstore/revision_names.py, review_guide.py)
 # Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
 # rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
-_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items','rule_misses','flow_start_log','task_templates','git_work','git_work_items','preview_openings','preview_open_projects','cloud_projects','lesson_more','session_looks','cloud_runs','hh_quiet','hh_asked','hh_seen','again','agent_asks')   # agent_asks: 1.251.0 (hubstore/agent_asks.py); provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0; rule_misses and flow_start_log: 1.242.0; task_templates: 1.244.0; git_work: 1.245.0; cloud_projects and cloud_runs: 1.247.0; hh_quiet, hh_asked and hh_seen: 1.248.0 (hubstore/hub_health.py); again: 1.249.0 (hubstore/again.py)
+_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items','rule_misses','flow_start_log','task_templates','git_work','git_work_items','preview_openings','preview_open_projects','cloud_projects','lesson_more','session_looks','cloud_runs','hh_quiet','hh_asked','hh_seen','again','agent_asks','ready_marks','project_copies','outside_calls','outside_doors')   # outside_calls and outside_doors: 1.261.0 (hubstore/outside_store.py); project_copies: 1.255.0 (hubstore/project_copy.py); ready_marks: 1.254.0 (hubstore/project_ready.py); agent_asks: 1.251.0 (hubstore/agent_asks.py); provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0; rule_misses and flow_start_log: 1.242.0; task_templates: 1.244.0; git_work: 1.245.0; cloud_projects and cloud_runs: 1.247.0; hh_quiet, hh_asked and hh_seen: 1.248.0 (hubstore/hub_health.py); again: 1.249.0 (hubstore/again.py)
 def _del_maybe(c,sql,args):
  try: c.execute(sql,args)
  except sqlite3.OperationalError: pass
@@ -354,6 +354,10 @@ def _project_delete_in(c,project_id):
  c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
  _del_maybe(c,"DELETE FROM blank_answers WHERE what IN (SELECT 'template:'||id FROM task_templates WHERE project=?)",(project_id,))   # 1.244.0: what people answered to its templates' blanks (hubstore/prompt_blanks.py), before the templates go
  _del_maybe(c,'DELETE FROM again_runs WHERE problem IN (SELECT id FROM again WHERE project=?)',(project_id,))   # 1.249.0: the runs of its problems, before those go
+ from hubstore.people_store import pt_forget
+ from hubstore.progress_store import pp_forget
+ pp_forget(c,'project=?',(project_id,))   # 1.260.0: its pages for people outside (hubstore/progress_store.py): their addresses open nothing any more
+ pt_forget(c,'project=?',(project_id,))   # 1.259.0: its tasks for people (hubstore/people_store.py); work elsewhere that waited for one stays held
  for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
  for table in _PROJECT_MAYBE: _del_maybe(c,f'DELETE FROM {table} WHERE project=?',(project_id,))
  _del_maybe(c,'DELETE FROM memory_marks WHERE scope=?',(project_id,))

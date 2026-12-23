@@ -307,7 +307,7 @@ function guards(){
   assert(risk('static/js/status.js','title:`Permanently delete'));
   assert(risk('static/js/widgets.js',"title:'Delete '+w.spec.title+'?'"));
   assert(risk('static/js/share-links.js','title:`Remove the link'));
-  assert(!risk('static/js/share-links.js',"title:'Turn share links off?'"));
+  assert(!risk('static/js/share-links.js',"title:'Turn these pages off?'"));
   assert(!risk('static/js/plugins.js','title:`Turn ${p.name} off?`'));
   assert(!risk('static/js/offsite.js',"title:'Turn off-disk copies off?'"));
   // widgets.js keeps its helpers to itself and reaches the shared askYesNo; a shared widget still asks, one's own does not

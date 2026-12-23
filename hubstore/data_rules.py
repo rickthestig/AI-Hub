@@ -36,6 +36,9 @@ from hubstore.lookups import project
 from hubstore.memory_versions import MV_DAYS, MV_KEEP, mv_tidy
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
+from hubstore.outside_store import od_forget_person
+from hubstore.people_store import pt_forget_person, pt_tidy
+import hubstore.progress_store   # noqa: F401  (its tables, for the triggers below)
 from hubstore.prompt_handoffs import _tidy as _prompt_tidy
 from hubstore.review_store import review_tidy
 from hubstore.revisions import _project_delete_in
@@ -76,7 +79,10 @@ _KEEP=(   # table, the copy's project, the copy's person, when a hold covers the
  ('agent_save_problems','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),   # 1.230.0
  ('agent_asks','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),   # 1.251.0
  ('review_notes','OLD.project',f"CASE WHEN OLD.account IN {HELD_USERS} THEN OLD.account ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.account IN {HELD_USERS}'),   # 1.243.0: notes on lines of a change
- ('hub_answers','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'))   # 1.252.0: questions, their sources and answers
+ ('hub_answers','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'),   # 1.252.0: questions, their sources and answers
+ ('people_tasks','OLD.project',f"CASE WHEN OLD.who IN {HELD_USERS} THEN OLD.who WHEN OLD.by_user IN {HELD_USERS} THEN OLD.by_user ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.who IN {HELD_USERS} OR OLD.by_user IN {HELD_USERS}'),   # 1.259.0: tasks for people (hubstore/people_store.py)
+ *((t,'OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}') for t in ('progress_pages','progress_steps','progress_notes')))   # 1.260.0: pages for people outside (hubstore/progress_store.py); never with what opens one
+_KEEP+=(('outside_calls','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.261.0: what came from outside (hubstore/outside_store.py)
 def _json(c,table,ref):
  return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
 def _copy(c,table,project_expr,user_expr,ref='OLD'):
@@ -238,17 +244,32 @@ def legal_hold_copies_clear(_actor=None):
  return dict(id='hold_copies',cleared=n,left=left)
 
 # ---- exports ------------------------------------------------------------------------------------------------------------------------------
+DR_OWNERS_ROWS={'people_tasks':'tasks_for_people','progress_pages':'progress_pages','progress_steps':'progress_steps','progress_notes':'progress_notes','outside_calls':'outside_calls'}   # 1.259.0 to 1.261.0: tables whose words are for owners alone: their kinds in an export
 class _Export:
- def __init__(self): self.data={}; self.cut=[]; self.count=0
+ """What an export holds. An owner's is whole; anybody else's (a security admin's) leaves out the rows only owners may read, kept copies of them too, and says how many."""
+ def __init__(self,actor=None): self.data={}; self.cut=[]; self.count=0; self.whole=((actor or {}).get('role') or 'owner')=='owner'; self.left={}
  def rows(self,c,name,sql,args=(),fix=None):
+  if not self.whole and name in DR_OWNERS_ROWS.values():
+   self.data[name]=[]; n=c.execute(f'SELECT count(*) FROM ({sql}) x',args).fetchone()[0]
+   if n: self.left[name]=n
+   return []
   got=[dict(r) for r in c.execute(sql+' LIMIT ?',(*args,DR_EXPORT_ROWS+1))]
   if len(got)>DR_EXPORT_ROWS: got=got[:DR_EXPORT_ROWS]; self.cut.append(name)
+  if name=='kept_copies' and not self.whole:
+   keep=[r for r in got if not _owners_copy(r)]
+   if len(keep)<len(got): self.left[name]=len(got)-len(keep); got=keep
   if fix: got=[fix(r) for r in got]
   self.data[name]=got; self.count+=len(got)
   return got
+def _owners_copy(r):
+ """Whether a copy kept for a legal hold is of a row only owners may read, or of one that waited in the bin of Undo (hubstore/undo.py)."""
+ if r['tbl']!='undo_bin': return r['tbl'] in DR_OWNERS_ROWS
+ try: return json.loads(r['row']).get('kind')=='person_task'
+ except (TypeError,ValueError,AttributeError): return True
 def _in(values): return ','.join('?'*len(values)) or "''"
 def _dump(head,ex,filename,what):
- head.update(ex.data,cut=ex.cut,note=f'Each kind of record holds at most {DR_EXPORT_ROWS:,} rows, newest first; cut names those that had more. {what}')
+ left={} if ex.whole else dict(left_out=ex.left,left_out_note='Only owners may read '+', '.join(DR_OWNERS_ROWS.values()).replace('_',' ')+'. This file was made by somebody who is not an owner, so it holds none of them; left_out says how many there are. An export that an owner makes is whole.')
+ head.update(ex.data,cut=ex.cut,**left,note=f'Each kind of record holds at most {DR_EXPORT_ROWS:,} rows, newest first; cut names those that had more. {what}')
  return dict(filename=filename,mime='application/json',content=json.dumps(head,ensure_ascii=False,indent=1,default=str),count=ex.count,truncated=ex.cut)
 def _stamp(): return time.strftime('%Y%m%d-%H%M%S',time.gmtime())
 def _log(r):
@@ -269,9 +290,10 @@ def project_export(project_id: str,_actor=None):
  """Admin (portal), owners and security admins: everything the hub keeps about one project as one JSON file (filename, mime, content,
  count, truncated): its history (each revision's details and file count), the files of its newest revision (path and hash; the files
  themselves are its ZIP download), memories and their kept earlier versions, handoffs with their reports, deploy tasks and logs, scratchpad, locks, members and groups,
- token reports, Agents now rows, audit trail entries, legal holds and kept copies. A legal hold does not stop an export."""
+ token reports, Agents now rows, audit trail entries, legal holds and kept copies. A legal hold does not stop an export. For a security admin
+ what only owners may read is left out, and the file says so (left_out)."""
  with connect() as c:
-  p=project(c,project_id); ex=_Export()
+  p=project(c,project_id); ex=_Export(_actor)
   flags=c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone()
   latest=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,p['revision'])).fetchone()
   head=dict(export='AI Hub project data',made=time.time(),made_by=admin_name(_actor),
@@ -312,6 +334,14 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'cloud_agents','SELECT * FROM cloud_projects WHERE project=?',(project_id,))   # 1.247.0 (hubstore/cloud_agents.py)
   _maybe(ex,c,'cloud_runs','SELECT * FROM cloud_runs WHERE project=? ORDER BY created DESC',(project_id,))
   _maybe(ex,c,'agent_questions','SELECT id,agent,session,kind,title,body,state,how,answer,by_who,created,decided,why FROM agent_asks WHERE project=? ORDER BY created DESC',(project_id,))   # 1.251.0 (hubstore/agent_asks.py)
+  _maybe(ex,c,'ready_marks','SELECT * FROM ready_marks WHERE project=? ORDER BY item',(project_id,))   # 1.254.0 (hubstore/project_ready.py)
+  _maybe(ex,c,'copied_from','SELECT * FROM project_copies WHERE project=?',(project_id,))   # 1.255.0 (hubstore/project_copy.py)
+  _maybe(ex,c,'tasks_for_people','SELECT * FROM people_tasks WHERE project=? ORDER BY made DESC',(project_id,))   # 1.259.0 (hubstore/people_tasks.py)
+  _maybe(ex,c,'progress_pages','SELECT id,title,about,label,made,by,expires,off,off_by,views,last_view,updated FROM progress_pages WHERE project=? ORDER BY made DESC',(project_id,))   # 1.260.0: never what opens one (hubstore/progress_store.py)
+  _maybe(ex,c,'progress_steps','SELECT * FROM progress_steps WHERE project=? ORDER BY page,n',(project_id,))
+  _maybe(ex,c,'progress_notes','SELECT * FROM progress_notes WHERE project=? ORDER BY at DESC',(project_id,))
+  _maybe(ex,c,'outside_addresses','SELECT id,name,by_name,proof,then_,work,fields,only_,ask,tools,max_day,state,off_why,last_at,made,updated FROM outside_doors WHERE project=? ORDER BY made DESC',(project_id,))   # 1.261.0: never what opens one (hubstore/outside.py)
+  _maybe(ex,c,'outside_calls','SELECT * FROM outside_calls WHERE project=? ORDER BY at DESC',(project_id,))
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
   _flight(ex,c,project=project_id)   # 1.127.0: the agent flight recorder's entries, opened (hubstore/flight_recorder.py)
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
@@ -340,10 +370,11 @@ def person_export(user: str,_actor=None):
  about one person as one JSON file (filename, mime, content, count, truncated): their account and admin role, keys (never a secret), the keys
  the hub can tie to them, memberships and groups, sign-in links and invites, their own alert destinations (no addresses), their guardrail rule,
  budgets and quotas, token reports, quick tasks and handoffs their keys sent or got, Agents now rows, audit trail entries, offboarding records,
- legal holds and kept copies, their own widgets and page layouts, and their synced look and view choices."""
+ legal holds and kept copies, their own widgets and page layouts, and their synced look and view choices. For a security admin the tasks for
+ people are left out, and the file says so (left_out)."""
  with connect() as c:
   if not _multi(c): raise ValueError('Exporting a person is for a hub for more than one person (Settings, Teamwork, Hub mode)')
-  u=_row(c,user); ex=_Export(); keys=_keys_ever(c,user); marks=_in(keys)
+  u=_row(c,user); ex=_Export(_actor); keys=_keys_ever(c,user); marks=_in(keys)
   admin=c.execute('SELECT role,source,granted_by,since FROM hub_admins WHERE user=?',(user,)).fetchone()
   head=dict(export='AI Hub person data',made=time.time(),made_by=admin_name(_actor),
    person=dict(id=u['id'],name=u['name'],role=u['role'],disabled=u['disabled'],created=u['created'],note=u['note'],admin=dict(admin) if admin else None,held=person_held(c,user)),
@@ -379,6 +410,13 @@ def person_export(user: str,_actor=None):
   _maybe(ex,c,'suggestions','SELECT * FROM lesson_more WHERE person=? ORDER BY at DESC',(user,))   # 1.253.0: from their finished sessions, and their switch (hubstore/session_lessons.py)
   _maybe(ex,c,'session_looks','SELECT * FROM session_looks WHERE person=? ORDER BY looked DESC',(user,))
   _maybe(ex,c,'session_look_settings','SELECT settings,updated FROM session_look_people WHERE person=?',(user,))
+  _maybe(ex,c,'computers_to_wake',f'SELECT device,pc,data,at FROM wake_cards WHERE device IN ({marks})',tuple(keys))   # 1.258.0: their own computers' network cards (hubstore/wake_up.py)
+  _maybe(ex,c,'computers_to_wake_rules',f'SELECT * FROM wake_rules WHERE pc IN (SELECT pc FROM wake_cards WHERE device IN ({marks}))',tuple(keys))
+  _maybe(ex,c,'computers_woken',f'SELECT pc,by_itself,by_name,at,sent_at,woke_at,state,note FROM wake_tries WHERE pc IN (SELECT pc FROM wake_cards WHERE device IN ({marks})) ORDER BY at DESC',tuple(keys))
+  _maybe(ex,c,'outside_addresses','SELECT id,project,name,proof,state,made,updated FROM outside_doors WHERE owner=? ORDER BY made DESC',(user,))   # 1.261.0
+  _maybe(ex,c,'calendar_feed','SELECT names,tz,made,read_at FROM calendar_feeds WHERE owner=?',(user,))   # 1.255.0: never what opens it (hubstore/calendar_feed.py)
+  _maybe(ex,c,'plans','SELECT * FROM plans WHERE person=? ORDER BY at',(user,))   # 1.256.0: what an owner wrote down of their plan (hubstore/plans.py)
+  _maybe(ex,c,'tasks_for_people','SELECT * FROM people_tasks WHERE who=? OR by_user=? ORDER BY made DESC',(user,user))   # 1.259.0: given to them, and by them (hubstore/people_tasks.py)
   _maybe(ex,c,'files_sent','SELECT id,place,name,mime,size,sha,created FROM ask_files WHERE owner=? ORDER BY created DESC',(user,))
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
@@ -504,6 +542,11 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    from hubstore.session_lessons import sug_forget_person
    sug_forget_person(c,user)
   except sqlite3.OperationalError: pass
+  c.execute('DELETE FROM calendar_feeds WHERE owner=?',(user,))   # 1.255.0 (hubstore/calendar_feed.py); offboarding removed it already
+  od_forget_person(c,user,time.time())   # 1.261.0: their name on addresses for work from outside, which are off until somebody else turns them on
+  pt_forget_person(c,user)   # 1.259.0: their name and what they wrote on tasks for people (hubstore/people_store.py)
+  try: c.execute('DELETE FROM plans WHERE person=?',(user,))   # 1.256.0 (hubstore/plans.py)
+  except sqlite3.OperationalError: pass
   try: c.execute('DELETE FROM undo_bin WHERE person=?',(user,))   # 1.214.0: a widget they deleted, kept for Undo (hubstore/undo.py)
   except sqlite3.OperationalError: pass
   for t in ('review_reads','review_notes'): c.execute(f'DELETE FROM {t} WHERE account=?',(user,))   # 1.243.0 (hubstore/review_store.py)
@@ -531,4 +574,5 @@ def data_rules_tick(now=None,force=False):
   review_tidy(c,now)   # 1.243.0: marks and notes on changes nobody looks at any more (hubstore/review_store.py)
   _problems_tidy(c)   # 1.230.0: what went wrong with a save goes with its agent's row
   _ak_tidy(c,now)   # 1.251.0: what agents asked their person (hubstore/agent_asks.py)
+  pt_tidy(c,now)   # 1.259.0: tasks for people that are done or cancelled (hubstore/people_store.py)
  return True

@@ -36,7 +36,7 @@ from hubweb.operations import UNAUDITED
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
 CHECKINS=frozenset({'device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
  'offsite_pending','skill_sync','client_files','client_latest','hub_status','blobs_missing','blob_parts','blob_signature','app_key_refreshed',
- 'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report','cloud_agents_report','cloud_report',
+ 'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report','cloud_agents_report','cloud_report','wake_report','wake_target',
  'agent_ask_open','agent_ask_look','agent_ask_close'})   # agent_ask_*: 1.251.0, a computer waiting for an answer; the answer itself is recorded
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',
@@ -110,6 +110,7 @@ def _paths(v):
  names=[n[:200] for n in names]
  return dict(count=len(names),first=names[:10]) if names else None
 PATH_ARGS=('files','deleted','edits','paths')
+PROGRESS_OPS=frozenset({'progress_make','progress_set','progress_note','progress_preview'})
 class _Names(dict): """File names already taken from an argument by prepare()."""
 def prepare(args):
  """The arguments as the trail needs them, taken before the operation runs: a save empties its files dict as it stores each file (to free the
@@ -126,6 +127,9 @@ def summary(op,args,result=None):
  detail={}
  for k,v in args.items():
   if not isinstance(k,str) or k in OWN_COLUMNS: continue
+  if op in PROGRESS_OPS and k not in ('id','expires_days','on','names_ok'):   # 1.260.0: how long a note is and how many steps, never a word that people outside read
+   if k in ('words','steps') and isinstance(v,(str,list)): detail['length' if k=='words' else k]=len(v)
+   continue
   low=k.lower()
   if k in PATH_ARGS:
    p=dict(v) if isinstance(v,_Names) else _paths(v)

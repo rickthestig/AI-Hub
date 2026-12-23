@@ -10,7 +10,8 @@
 const APPROVALS_WIDGET_FRONT=4,APPROVALS_WIDGET_EVERY=30000;   // rows on the front page; how often it looks again while Projects shows
 const APPROVALS_WIDGET_KINDS={deploy:['deploy','deploys'],removal:['removal','removals'],signin:['computer asking to sign in','computers asking to sign in'],
   update:['hub update','hub updates'],skill:['skill version','skill versions'],memory:['memory change','memory changes'],git:['pull request','pull requests'],
-  push:['Git push','Git pushes'],tracker:['issue','issues'],change:['proposed change','proposed changes'],clash:['clash to settle','clashes to settle']};
+  push:['Git push','Git pushes'],tracker:['issue','issues'],change:['proposed change','proposed changes'],clash:['clash to settle','clashes to settle'],
+  lesson:['lesson','lessons'],folder:['folder to allow','folders to allow'],tools:['request for tools','requests for tools'],peer:['change from another hub','changes from other hubs']};
 let approvalsWidgetBox=null,approvalsWidgetBusy=false,approvalsWidgetAllowed=null,approvalsWidgetShown=false;
 function approvalsWidgetKind(item){const k=item.kind==='git'&&item.offer===true?'push':item.kind;return [k,APPROVALS_WIDGET_KINDS[k]||[String(k),String(k)]]}
 // What waits, by kind, oldest kind first: "1 deploy, 2 removals".

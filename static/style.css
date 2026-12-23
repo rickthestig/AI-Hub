@@ -291,6 +291,7 @@ pre .skel{display:inline-block;margin:3px 0}
 .pane .columns{align-items:start}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:16px 18px;font:12.5px/1.7 var(--mono);color:var(--text-2);max-height:420px;overflow:auto;margin:var(--s3) 0}
 .resume{max-height:520px}
+.md-panel{overflow:auto;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 18px}
 #checkpoint-form>button{margin-top:var(--s1)}
 .file-list{display:flex;flex-direction:column;gap:2px}
 .file{display:flex;justify-content:flex-start;align-items:center;gap:10px;width:100%;margin:0;padding:9px 12px;white-space:normal;text-align:left;background:transparent;border-color:transparent;font-size:13.5px;font-weight:400;border-radius:var(--r-sm)}
@@ -345,6 +346,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 .row-info small{font-size:12.5px;color:var(--muted)}
 .row-info .note{color:var(--text-2);background:var(--sunken);border-left:2px solid var(--line-3);padding:4px 10px;margin-top:4px;border-radius:0 var(--r-xs) var(--r-xs) 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .row-actions{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end;max-width:60%}
+.panel>.row-actions,.panel>div:not([class])>.row-actions{max-width:none;justify-content:flex-start}   /* 1.258.1: a line of its own in a panel, not the end of a row */
 .mode-select{max-width:210px;font-size:12.5px;padding:4px 6px}
 .backup-line{display:flex;gap:10px;align-items:center;margin-top:8px}
 #new-token{border:1px solid var(--accent-line);background:var(--accent-soft);padding:var(--s4);border-radius:var(--r-md);margin-top:var(--s5);display:grid;gap:var(--s2);justify-items:start}
@@ -449,7 +451,7 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
 .diff-path{flex:1;min-width:0;font-family:var(--mono);overflow-wrap:anywhere}
 .diff-adds{color:var(--success);font-family:var(--mono)}.diff-dels{color:var(--danger);font-family:var(--mono)}
 .dl{display:grid;grid-template-columns:5ch 5ch minmax(0,1fr);padding-right:14px}
-.dl::before,.dl::after{content:attr(data-o);padding:0 8px 0 0;text-align:right;color:var(--faint);background:var(--diff-gutter);border-right:1px solid var(--line);user-select:none;-webkit-user-select:none;font-size:11.5px}
+.dl::before,.dl::after{content:attr(data-o);white-space:nowrap;padding:0 8px 0 0;text-align:right;color:var(--faint);background:var(--diff-gutter);border-right:1px solid var(--line);user-select:none;-webkit-user-select:none;font-size:11.5px}
 .dl::before{order:-2}
 .dl::after{content:attr(data-n);order:-1;margin-right:12px}
 .dl-add{background:var(--diff-add);color:var(--diff-add-ink)}
@@ -568,6 +570,7 @@ details>div p{margin:4px 0;font-size:var(--fs-sm)}
 .files-split{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,1.5fr);gap:var(--s4);align-items:start}
 .files-split #files{min-width:0}
 .file-pane{position:sticky;top:16px;min-width:0;margin-top:var(--s3);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+#file-pane{top:64px}   /* 1.258.1: below the project's tabs (.subnav-wrap), which stay at the top too; the file explorer has none */
 .file-pane-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3);padding:12px 14px;border-bottom:1px solid var(--line)}
 .file-pane-title{display:flex;flex-direction:column;gap:2px;min-width:0}
 .file-pane-title strong{font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
@@ -624,6 +627,7 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 
 @media (max-width:760px){
   #tokens>.token-row>.row-settings{padding-left:0}
+  #tokens>.token-row>.row-actions{max-width:100%;justify-content:flex-start}   /* 1.258.1: below the text, which then has the whole width */
   .conv-next{padding-left:0}
 }
 
@@ -714,7 +718,9 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .approvals-widget-row .row-actions{max-width:none;align-items:center}
 .approvals-widget-more{justify-self:start;margin:2px 0 0 4px}
 .approval-flash{animation:now-flash 1.6s var(--ease-out)}
-@media (max-width:760px){.approvals-widget-row{flex-wrap:wrap}.approvals-widget-row .row-actions{width:100%;justify-content:flex-start;padding:0 0 6px 8px}}
+/* 1.258.1: by the room of the list, not of the screen: a widget can be a third of a wide page */
+.approvals-widget-list{container-type:inline-size}
+@container (max-width:560px){.approvals-widget-row{flex-wrap:wrap}.approvals-widget-open{flex-basis:100%}.approvals-widget-row .row-actions{width:100%;justify-content:flex-start;padding:0 0 6px 8px}}
 @media (prefers-reduced-motion:reduce){.approval-flash{animation:none;outline:2px solid var(--accent);outline-offset:2px}}
 .now-more{justify-self:start;margin:2px 0 0 4px}
 /* Search across everything (static/js/search-all.js): a heading over each kind of hit. */
@@ -736,6 +742,33 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 #usage-cost details{margin-top:var(--s3)}
 #usage-cost details form{margin-top:var(--s2)}
 #usage-cost .small-note,#usage-cost .row-info small,#usage-cost .row-info strong{overflow-wrap:anywhere}  /* a model or agent name with no break points must not widen the page */
+/* Does my plan pay off?, hub 1.256.0 (static/js/plans.js): a card for each plan, under what was reported */
+#plans{margin-top:var(--s5);border-top:1px solid var(--line)}
+.plans-card{padding:var(--s3) 0;border-top:1px solid var(--line)}.plans-card:first-child{border-top:0}
+.plans-head{display:flex;flex-wrap:wrap;gap:4px var(--s3);align-items:baseline}.plans-head strong{overflow-wrap:anywhere}.plans-head .row-actions{margin-left:auto}
+.plans-verdict{margin:var(--s2) 0;overflow-wrap:anywhere}.plans-left{margin:0}
+.plans-table td{font-variant-numeric:tabular-nums}.plans-table small{display:block}
+/* Stop at a price (hub 1.257.0, static/js/cost-stop.js) */
+.cost-stop-line{margin:var(--s2) 0;font-variant-numeric:tabular-nums}
+.cost-stop-over{margin:var(--s2) 0 var(--s3);padding:var(--s3);border:1px solid var(--line-2);border-radius:var(--r-md)}.cost-stop-over p{margin:0 0 var(--s2)}
+.cost-stop-kept pre{overflow:auto;max-height:24rem;font-size:.85em}
+.cost-stop-add input,.cost-stop-over input{max-width:12rem}
+/* Tasks for people (hub 1.259.0, static/js/people-tasks.js): the strip over the board's columns, its rows on Home, and a person's own page */
+.ppl-strip{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:flex-start;margin-top:var(--s3);padding:var(--s2) var(--s3);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
+.ppl-strip[hidden]{display:none}.ppl-none{flex:1 1 auto;margin:0;padding:4px 0}.ppl-none strong{margin-right:var(--s2)}
+.ppl-fold{flex:1 1 20rem;min-width:0}.ppl-fold>summary{cursor:pointer;padding:4px 0}.ppl-name{font-weight:600}
+.ppl-row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start;border-top:1px solid var(--line)}
+.ppl-tick{width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent;display:grid;place-items:center;color:var(--text-2)}
+.ppl-tick::before{content:"";width:20px;height:20px;border:2px solid currentColor;border-radius:50%}
+.ppl-tick:hover::before,.ppl-tick:focus-visible::before{border-color:var(--accent);background:var(--accent-soft)}
+.ppl-busy .ppl-tick::before{background:currentColor;opacity:.5}
+.ppl-line{display:block;width:100%;min-height:44px;padding:8px 6px;text-align:left;white-space:normal;border:0;font-weight:400}
+.ppl-words{display:block;overflow-wrap:anywhere}.ppl-meta{display:block;font-size:.81rem;overflow-wrap:anywhere}
+.ppl-late{color:var(--warn);font-weight:600}
+.ppl-back{grid-column:2;padding:0 6px var(--s2)}.ppl-back p{margin:0 0 var(--s2);overflow-wrap:anywhere}
+.ppl-held{margin:var(--s2) 0 0}.ppl-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.ppl-by{border:0;margin:0;padding:0;min-width:0}.ppl-by legend{padding:0;font-size:var(--fs-sm);font-weight:500;color:var(--text-2);margin-bottom:var(--s2)}.ppl-quick{flex-wrap:wrap;margin-top:var(--s3)}
+.me-task{border-top:1px solid var(--line);padding:var(--s3) 0}.me-task:first-child{border-top:0}.me-task h3{margin:0;overflow-wrap:anywhere}
 /* Usage alerts on the Status page (static/js/usage-alerts.js, hub 1.71.0): the rules, adding one, and the latest alerts. */
 #usage-alerts h4{margin:var(--s5) 0 var(--s2)}
 #usage-alerts details{margin-top:var(--s3)}
@@ -935,6 +968,8 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-result{border-top:1px solid var(--line);padding:10px 0}
 .board-result summary{cursor:pointer;overflow-wrap:anywhere}
 .board-result textarea{width:100%}
+.lesson-row>strong,.lesson-row>small{display:block}   /* 1.258.1: the facts stand below the name, not run on from it */
+.board-review{max-height:320px;overflow:auto;white-space:pre-line}   /* a review keeps the line breaks it was written with */
 /* 1.64.0: the agents and models your computers report, and model fields with a list of them */
 .board-installed{margin-top:var(--s4)}
 .board-installed small,.board-model-list,.board-installed summary{overflow-wrap:anywhere}
@@ -950,7 +985,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 /* Widgets (static/js/widgets.js, hub 1.92.0): the section at the top of Projects, Status and a person's own page. Each slot is display:contents,
    so the panel in it is the grid item; a wide one spans the row, a small one takes a column. A panel someone took off is hidden, not removed. */
 .widgets-area{min-width:0;margin:0 0 var(--s2)}
-.widgets-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));column-gap:var(--s5);row-gap:0;align-items:start;min-width:0}
+.widgets-grid{--grip:36px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));column-gap:var(--s5);row-gap:0;align-items:start;min-width:0}
 .widget-slot{display:contents}
 .widget-slot>*{grid-column:auto;min-width:0}
 .widget-slot.is-wide>*{grid-column:1/-1}
@@ -1024,21 +1059,24 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .widgets-grid.is-free>.widget-slot>:not(.widget-frame){margin:0 0 var(--s5)!important;max-width:100%}
 .widgets-grid.is-free>.has-height{height:calc(var(--wh) + var(--s5))}
 .widgets-grid.is-free>.has-height>:not(.widget-frame){height:var(--wh);overflow:auto;overscroll-behavior:auto}
+.widgets-grid.is-free.is-arranging>.has-height{height:calc(var(--wh) + var(--s5) + var(--grip))}   /* 1.258.1: the bar has a place of its own above the widget, not on its heading */
+.widgets-grid.is-arranging>.widget-slot{padding-top:var(--grip)}
 .widgets-grid.is-free.is-one>.has-height{height:auto}
 .widgets-grid.is-free.is-one>.has-height>:not(.widget-frame){height:auto;max-height:var(--wh)}
 .widgets-grid.is-free>.widget-slot:focus-within{z-index:2}
 .widgets-bar{gap:var(--s2)}
+.widgets-grid.is-free~.widgets-bar{position:relative;z-index:1;margin-top:var(--s2)}   /* 1.258.1: below the last widget, never under it */
 .widgets-grid.is-arranging>.widget-slot{min-height:calc(44px + var(--s5));user-select:none;-webkit-user-select:none}
 .widgets-grid.is-arranging+*+.widgets-bar,.widgets-grid.is-arranging~.widgets-bar{display:none}
 .widgets-grid.is-arranging>.widget-slot{scroll-margin-block:16px 11rem}   /* clear of the bar that stays at the foot of the screen */
 .widget-frame{position:absolute;inset:0 0 var(--s5);z-index:3;border:1px dashed var(--line-3,var(--line-2));border-radius:var(--r-md);cursor:grab}
 .widget-frame:hover,.widget-frame:focus-within,.is-held>.widget-frame{border-color:var(--accent);border-style:solid}
-.widget-grip,.widget-more{position:absolute;top:0;min-height:36px;margin:0;border:0;border-radius:0;background:var(--surface-2,var(--surface));color:var(--text);box-shadow:none}
+.widget-grip,.widget-more{position:absolute;top:0;min-height:var(--grip);margin:0;border:0;border-radius:0;background:var(--surface-2,var(--surface));color:var(--text);box-shadow:none}
 .widget-grip{left:0;right:44px;display:flex;align-items:center;gap:8px;padding:0 10px;text-align:left;font-weight:600;font-size:var(--fs-sm);cursor:grab;touch-action:none;border-start-start-radius:var(--r-md);border-bottom:1px solid var(--line)}
 .widget-more{right:0;width:44px;padding:0;font-size:1.1rem;border-start-end-radius:var(--r-md);border-bottom:1px solid var(--line)}
 .widget-grip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .widget-dots{color:var(--muted);flex:none}
-.widget-grip:hover,.widget-more:hover{background:var(--accent-soft)}
+.widget-grip:hover,.widget-more:hover{background:linear-gradient(var(--accent-soft),var(--accent-soft)) var(--surface-2,var(--surface))}   /* the soft tone alone lets what is under it through */
 .widget-grip:active{transform:none}
 .widget-handle{position:absolute;touch-action:none}
 .widget-handle.at-e{top:36px;bottom:14px;right:-7px;width:14px;cursor:ew-resize}
@@ -1057,7 +1095,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .widgets-arrange-bar{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:25;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 0 var(--s4);padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-3)}
 .widgets-arrange-bar p:first-child{flex:1 1 16rem;margin:0;font-size:var(--fs-sm);min-width:0}
 @media (pointer:coarse){
-  .widget-grip,.widget-more{min-height:44px}
+  .widgets-grid{--grip:44px}
   .widgets-arrange-keys{display:none}
   .widget-handle.at-e{top:44px;right:-12px;width:24px}.widget-handle.at-e::after{left:10px}
   .widget-handle.at-s{bottom:-12px;height:24px}.widget-handle.at-s::after{top:10px;width:44px;left:calc(50% - 22px)}
@@ -1339,7 +1377,7 @@ dialog.ed-dialog{width:min(1180px,calc(100vw - 32px));height:calc(100vh - 48px)}
 .wl-choices button[aria-current]{background:var(--surface-3);color:var(--accent-ink)}
 .wl-choices button.wl-locked{color:var(--muted);cursor:pointer}
 .wl-reports{overflow:auto}
-@media(max-width:600px){.wl-choices button,.wl-tools summary{min-height:44px}.wl-tools{padding:8px}.wl-groups{grid-template-columns:1fr}}
+@media(max-width:600px){.wl-choices button{min-height:44px}.wl-tools summary{padding:12px 0}.wl-tools{padding:8px}.wl-groups{grid-template-columns:1fr}}
 
 .wl-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:start;margin:12px 0}
 .wl-bar .wl-more{margin:0;min-width:0;max-width:100%}
@@ -1348,7 +1386,10 @@ dialog.ed-dialog{width:min(1180px,calc(100vw - 32px));height:calc(100vh - 48px)}
 .wl-bar .actions input{max-width:22rem}
 .wl-group{margin:0}
 .wl-groups{padding-bottom:0}
-@media(max-width:600px){.wl-bar summary,.wl-bar>button{min-height:44px}.wl-bar .wl-more{padding:0 8px}}
+@media(max-width:600px){.wl-bar>button{min-height:44px}.wl-bar summary{padding:12px 0}.wl-bar .wl-more{padding:0 8px}}
+.wl-found{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.wl-found:first-child{border-top:0}
+.wl-found time,.wl-found .pill{white-space:nowrap}
 
 @media(min-width:360px) and (max-width:600px){
   .wl-search{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -1585,6 +1626,9 @@ body[data-nav=simple] #connections-tab,body[data-nav=simple] #skills-tab,body[da
    body that scrolls when it is long, and the buttons, which stay in view. */
 dialog.ask-dialog{width:min(480px,calc(100vw - 32px));padding:0}
 .ask-form{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;padding:var(--s6);margin:0}
+/* 1.258.1: a message raised while a question is open stands below its buttons, never on them */
+.ask-dialog>.toasts{position:static;flex:none;width:auto;align-items:stretch;gap:0}
+.ask-dialog>.toasts>.toast{width:auto;margin:0 var(--s4) var(--s4)}
 .ask-form>h2{margin:0 0 var(--s3)}
 .ask-body{min-height:0;flex:1 1 auto;overflow:auto;overflow-wrap:anywhere;padding:4px;margin:-4px}   /* room for the focus ring of a field at the edge */
 .ask-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -1741,7 +1785,7 @@ body.tp-open .toasts{right:calc(var(--tp-w) + 20px)}
 .memory-conflict{margin-top:var(--s3);padding:var(--s3) var(--s4);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--surface-2);min-width:0}
 .memory-conflict .columns{margin:var(--s2) 0}
 .memory-conflict .columns>div{min-width:0}
-@media (max-width:560px){.memory-history-diff .dl{grid-template-columns:3ch 3ch minmax(0,1fr)}}
+@media (max-width:560px){.memory-history-diff .dl{grid-template-columns:3.8ch 3.8ch minmax(0,1fr)}.memory-history-diff .dl::before,.memory-history-diff .dl::after{padding-right:4px}}
 /* ---- Model providers for Docker workers (hub 1.216.0) ---- */
 #settings-worker-providers .row-info,#settings-worker-providers .row-info small,#settings-worker-providers .row-info strong,#settings-worker-providers p,#settings-worker-providers label{min-width:0;overflow-wrap:anywhere}   /* an address or a model id has no break points */
 #settings-worker-providers #worker-providers-add{margin-top:var(--s3)}
@@ -1989,8 +2033,23 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .event-rule-run{margin:var(--s1) 0;overflow-wrap:anywhere}
 .event-rule-try pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:22em;overflow:auto;margin:var(--s2) 0 0}
 .event-rule-form{width:100%;min-width:0}
+.event-rule-new>.event-rule-form{padding-bottom:var(--s4)}   /* 1.258.1: the last row lay on the edge of the box */
+.live-checks-form+.actions{margin-top:var(--s3)}   /* Save checks touched Add check */
 .event-rule-form select,.event-rule-form textarea,.event-rule-form input{max-width:100%}
 .event-rule-editing{display:block}
+/* hub 1.261.0: start from outside (static/js/outside.js) */
+.outside-door{flex-wrap:wrap}
+.outside-door .row-info{min-width:min(100%,16rem);overflow-wrap:anywhere}
+.outside-door .row-info>small{display:block}
+.outside-door pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:22em;overflow:auto;margin:var(--s2) 0}
+.outside-form,.outside-setup{width:100%;min-width:0;display:grid;gap:var(--s2)}
+.outside-form>*,.outside-setup>*{min-width:0;margin:0}
+.outside-form [hidden],.outside-setup [hidden]{display:none}
+.outside-form select,.outside-form textarea,.outside-form input:not([type=checkbox]),.outside-pick select,.outside-pick textarea,.outside-pick input{max-width:100%}
+.outside-name{padding:var(--s1) 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.outside-pick{padding-left:var(--s4);display:grid;gap:var(--s2)}
+.outside-call{margin:var(--s2) 0;overflow-wrap:anywhere}
+.outside-editing{display:block}
 /* Texts to look at (hub 1.234.0, static/js/planted.js): what is hidden shows as text of its own and never widens the page */
 .planted-text{display:block;margin-top:var(--s1);white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm)}
 .planted-note{min-width:0;flex-basis:100%}
@@ -2225,6 +2284,7 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .week-grid{display:grid;gap:var(--s3);min-width:0}
 .week-day{min-width:0;display:grid;gap:var(--s2);align-content:start}
 .week-day>h3{margin:0;font-size:var(--fs-sm);position:sticky;top:0;background:var(--surface);padding:4px 0;border-bottom:1px solid var(--line)}
+:root:is([data-glass=light],[data-glass=medium],[data-glass=strong]) .week-day>h3{position:static;background:none}   /* 1.258.1: no white strips on a see-through pop-up */
 .week-today>h3{color:var(--accent-ink)}
 .week-item{display:grid;gap:2px;text-align:left;width:100%;min-width:0;min-height:0;font-weight:400;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-left:3px solid var(--line-2);border-radius:var(--r-sm);padding:var(--s2);white-space:normal;overflow-wrap:anywhere;justify-items:start}
 button.week-item{cursor:pointer}
@@ -2294,7 +2354,7 @@ button.week-item:hover{border-color:var(--accent-line)}
 .gv-send-row p{margin:0;flex:1 1 18rem;overflow-wrap:anywhere}
 .me-change{margin:0 0 var(--s3)}
 #diff-guided[hidden],#diff-paths[hidden]{display:none}
-@media (max-width:600px){.gv-file[open]>summary{margin-right:0;padding-right:5.2rem}.gv-diff{font-size:12px}.gv-diff .dl{grid-template-columns:3.4ch 3.4ch minmax(0,1fr)}.gv-body{padding:0 6px 8px}.gv-edit,.gv-note{margin:6px 4px}}
+@media (max-width:600px){.gv-file[open]>summary{margin-right:0;padding-right:5.2rem}.gv-diff{font-size:12px}.gv-diff .dl{grid-template-columns:4.6ch 4.6ch minmax(0,1fr)}.gv-diff .dl::before,.gv-diff .dl::after{padding-right:4px}.gv-body{padding:0 6px 8px}.gv-edit,.gv-note{margin:6px 4px}}
 @media (pointer:coarse){.gv-read,.gv-bar button,.gv-send button{min-height:44px}.gv-diff [role=button]{line-height:1.9}}
 /* Tables and notebooks in the file preview, hub 1.243.0 (static/js/file-views.js) */
 .fv-body{display:grid;gap:var(--s2);min-width:0}.fv-body>*{min-width:0}.fv-body>p{margin:0}
@@ -2460,30 +2520,30 @@ p.hh-wait{color:var(--info)}
 .ask-card h3:focus,.ask-say:focus{outline:none}
 .ask-card h3:focus-visible,.ask-say:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:2px}
 .ask-meta{margin:2px 0 0;overflow-wrap:anywhere}
-.ask-body{display:flex;flex-direction:column;gap:var(--s3);margin:var(--s3) 0;min-width:0}
-.ask-body p{margin:0;overflow-wrap:anywhere}
-.ask-label{font-size:var(--fs-sm);margin-bottom:2px;overflow-wrap:anywhere}
+/* 1.258.1: .ask-body, -label, -text, -option and -hint are the names of the questions in pop-ups too (static/js/ask.js, above), so these are the card's alone */
+.ask-card .ask-body{display:flex;flex-direction:column;gap:var(--s3);margin:var(--s3) 0;padding:0;overflow:visible;min-width:0}
+.ask-card .ask-body p{margin:0;overflow-wrap:anywhere}
+.ask-card .ask-label{font-size:var(--fs-sm);margin-bottom:2px;overflow-wrap:anywhere}
 .ask-card .ask-code{max-height:none;margin:0;padding:10px 12px;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
-.ask-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.ask-card .ask-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
 .ask-caution{border:1px solid var(--warn);border-radius:var(--r-sm);padding:8px 12px;color:var(--text)}
 .ask-cannot{color:var(--warn)}
 .ask-choice{border:1px solid var(--line);border-radius:var(--r-sm);padding:var(--s2) var(--s3) var(--s3);margin:0;min-width:0;display:flex;flex-direction:column;gap:4px}
 .ask-choice legend{font-weight:600;padding:0 4px;overflow-wrap:anywhere}
-.ask-option{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:6px 0;font-weight:400;min-width:0}
-.ask-option input{flex:none;width:auto;margin:3px 0 0}
-.ask-option span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
-.ask-option strong{font-weight:500;color:var(--text)}
+.ask-card .ask-option{min-width:0}
+.ask-card .ask-option span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.ask-card .ask-option strong{font-weight:500;color:var(--text)}
 .ask-choice>input{margin:0;width:100%}
 .ask-words{display:flex;flex-direction:column;gap:4px;margin:0}
 .ask-words textarea{width:100%;margin:0;resize:vertical}
 .ask-words small{font-weight:400}
 .ask-say{margin:0 0 var(--s3);color:var(--text);overflow-wrap:anywhere}
-.ask-hint{white-space:normal;max-width:18rem;text-align:left}
+:is(span,details).ask-hint{white-space:normal;max-width:18rem;text-align:left}
 .ask-hint summary{cursor:pointer}
 .ask-hint p{margin:4px 0}
 .ask-hint-line{display:flex;align-items:center;gap:var(--s2)}
 .ask-hint-line code{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
-@media (pointer:coarse){.ask-card button,.ask-row button{min-height:44px}.ask-option{padding:10px 0}.ask-card textarea,.ask-choice>input{font-size:16px}}
+@media (pointer:coarse){.ask-card button,.ask-row button{min-height:44px}.ask-card textarea,.ask-choice>input{font-size:16px}}
 /* ---- Suggestions from finished sessions (hub 1.253.0, static/js/suggestions.js; both pages) ---- */
 #suggestions{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);margin-top:var(--s4)}
 #suggestions h3{margin:0;font-size:1rem}
@@ -2504,3 +2564,52 @@ p.hh-wait{color:var(--info)}
 .suggest-session{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3);padding:var(--s2) 0;border-top:1px solid var(--line-2)}
 .suggest-session>span{display:grid;min-width:0;flex:1 1 16rem;overflow-wrap:anywhere}
 .suggest-projects{display:grid;gap:var(--s1);max-height:14rem;overflow:auto;margin:var(--s2) 0;border:1px solid var(--line-2);border-radius:var(--r-md);padding:var(--s2) var(--s3)}
+/* ---- Ready for agents? on a project's Overview (hub 1.254.0, static/js/project-ready.js); its lines are those of What is wrong (hh-) ---- */
+.project-ready{padding-block:0;margin:0 0 var(--s4)}
+.project-ready>summary{min-height:44px;overflow-wrap:anywhere}
+.project-ready>summary>span{margin-left:var(--s2);font-weight:400}
+.project-ready>div{padding-bottom:var(--s4)}
+.project-ready .hh-fold small{min-width:0;overflow-wrap:anywhere}
+/* ---- Copy this project (hub 1.255.0, static/js/project-copy.js); the box is that of Edit name and description (pr-) ---- */
+.project-copy select{width:100%;max-width:100%}
+.project-copy .project-copy-tick{display:flex;align-items:center;gap:var(--s2);min-height:44px}
+.project-copy-tick input{flex:none;width:20px;height:20px;margin:0}
+.project-copy-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:var(--s2) var(--s4);margin:var(--s2) 0 var(--s3)}
+.project-copy-lists>p{grid-column:1/-1;margin:0}
+.project-copy-lists h3{margin:0 0 var(--s1);font-size:1rem}
+.project-copy-lists ul{margin:0;padding-left:1.2em;font-size:var(--fs-sm)}
+.project-copy-lists li{overflow-wrap:anywhere}
+#project-copied-from{margin:var(--s1) 0 0;overflow-wrap:anywhere}
+/* Wake a sleeping computer (hub 1.258.0, static/js/wake-up.js): under a computer's name in Computers, and on a person's own page */
+.wake-up{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-sm)}
+.wake-up:empty{display:none}
+.wake-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--s3)}
+.wake-up summary{cursor:pointer;width:fit-content;max-width:100%}
+.wake-form{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--s3);padding:6px 0}
+.wake-form p{flex:1 1 100%;margin:0}
+.wake-hours{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.wake-hours input{width:auto}
+.wake-hours[hidden]{display:none}
+.wake-row{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px;min-width:0}
+.wake-how{margin-top:var(--s3)}
+/* Show progress to someone (hub 1.260.0, static/js/progress-page.js): the panel under Share links and the pop-up of the project's Tools */
+.progress-row .row-info,.progress-said{min-width:0;overflow-wrap:anywhere}
+.progress-row .row-actions{flex-wrap:wrap}
+.progress-said{white-space:pre-line}
+.progress-form{min-width:0}
+.progress-form input:not([type=checkbox]),.progress-form textarea,.progress-notes textarea{width:100%}
+.progress-steps{list-style:none;margin:0 0 var(--s3);padding:0}
+.progress-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px var(--s2);padding:8px 0;border-top:1px solid var(--line)}
+.progress-step:first-child{border-top:0}
+.progress-step.is-moving{background:var(--surface-2)}
+.progress-grip{cursor:grab;touch-action:none;user-select:none;padding:8px 6px;color:var(--muted)}
+.progress-step-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.progress-from{grid-column:2/-1;overflow-wrap:anywhere}
+.progress-pick{border:1px solid var(--line);border-radius:var(--r-xs);margin:var(--s3) 0;padding:8px 12px;min-width:0}
+.progress-pick-rows{max-height:16rem;overflow:auto}
+.progress-pick label.inline{display:flex;align-items:flex-start;gap:8px;padding:5px 0;overflow-wrap:anywhere}
+.progress-pick label.inline[hidden]{display:none}
+.progress-pick label.inline input{flex:none;margin-top:3px}
+.progress-look{border:1px solid var(--line);border-radius:var(--r-xs);overflow:hidden}
+@media (max-width:760px){.progress-step{grid-template-columns:auto minmax(0,1fr)}.progress-step-tools{grid-column:2}.progress-row .token-row{flex-wrap:wrap}.progress-row .row-actions{max-width:100%;justify-content:flex-start}}
+@media (pointer:coarse){.progress-pick label.inline{min-height:44px;align-items:center}.progress-grip{padding:12px 10px}}

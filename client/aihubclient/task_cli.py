@@ -37,7 +37,7 @@ def takeover(hub, task_id, agent=''):
     import subprocess
     import modelswitch as ms   # beside aihub.py
     base = hub.CONFIG.with_name('tasks').resolve()
-    folder = (base / tasks.safe_id(task_id)).resolve()
+    folder = tasks.run_folder(hub, task_id)   # aihub-1.97.0
     if folder.parent != base or not folder.is_dir():
         raise SystemExit(f'No folder for task {task_id} on this computer ({folder}). It ran on another computer, or it was cleaned up.')
     if not agent:

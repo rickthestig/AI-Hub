@@ -77,6 +77,8 @@ async function main(){
   g("inbox={count:0,decided:[],waiting:[]}");await g('approvalsWidgetLoad()');
   same(g("$('approvals-widget-summary').textContent"),'Nothing is waiting for your yes.','the clear state');
   same([g("$('approvals-widget-list').hidden"),g("$('approvals-widget').classList.contains('is-clear')")],[true,true],'no rows when clear');
+  // 1.258.1: every kind the inbox has is said in words, one or several.
+  same(g("approvalsWidgetSummary([...Array(12).fill({kind:'lesson'}),{kind:'folder'},{kind:'tools'},{kind:'peer'},{kind:'peer'}])"),'12 lessons, 1 folder to allow, 1 request for tools, 2 changes from other hubs','lessons, folders, tools and other hubs');
   // Away from Projects, or with the browser tab hidden, it does not read the inbox.
   g("calls.length=0;currentView='skills'");await g('approvalsWidgetLoad()');
   g("currentView='projects';document.hidden=true");await g('approvalsWidgetLoad()');g('document.hidden=false');

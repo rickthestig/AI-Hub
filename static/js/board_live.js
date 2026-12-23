@@ -2,7 +2,7 @@
 // In the task's pop-up while its work is out on a computer: what the agent prints, live, and the controls to nudge it with a note, pause it,
 // let it go on, or take it over. Watching needs read access to the task; steering is the hub owner's (the hub refuses anyone else).
 const BOARD_LIVE_STATES={running:['Running','success'],paused:['Paused','warn'],ended:['Ended','neutral']};
-const BOARD_STEER_WORDS={nudge:'Note',pause:'Pause',resume:'Go on',takeover:'Take over'};
+const BOARD_STEER_WORDS={nudge:'Note',pause:'Pause',resume:'Go on',takeover:'Take over',wrap:'Move to review'};
 let boardLiveTimer=null;
 
 function boardLivePart(t){
@@ -36,7 +36,7 @@ function boardLivePart(t){
     pause.hidden=v.state==='paused';resume.hidden=v.state!=='paused';
     history.replaceChildren();
     for(const s of v.steers||[]){
-      const li=el('li');li.append(timeEl(s.at),' '+(s.by||'Someone')+': '+(BOARD_STEER_WORDS[s.kind]||s.kind)+(s.text?' "'+s.text+'"':'')+' ('+(s.state==='waiting'?'waiting for the computer':s.state==='sent'?'with the computer':s.state)+(s.result?': '+s.result:'')+')');
+      const li=el('li');li.append(timeEl(s.at),' '+(s.by||'Someone')+': '+(s.kind==='wrap'&&s.text==='price'?'Stop at its price':(BOARD_STEER_WORDS[s.kind]||s.kind)+(s.text?' "'+s.text+'"':''))+' ('+(s.state==='waiting'?'waiting for the computer':s.state==='sent'?'with the computer':s.state)+(s.result?': '+s.result:'')+')');
       history.append(li);
     }
     history.previousSibling.hidden=!(v.steers||[]).length;

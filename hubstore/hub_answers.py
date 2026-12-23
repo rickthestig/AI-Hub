@@ -25,7 +25,7 @@ from hubstore.text_runs import TEXT_DONE, TEXT_PROMPT, text_clean, text_run_resu
 ASK_MAX=4000; ASK_KIND=3; ASK_ALL=12; ASK_SHOWN=300; ASK_SENT=900; ASK_TERMS=24; ASK_SCAN=2000; ASK_THREADS=200; ASK_TURNS=20; ASK_OPEN=20000; ASK_FILE_TERMS=6
 ASK_KINDS=dict(memory='Memory',save='Save',task='Board task',quick='Quick task',skill='Skill',file='File')
 _MORE_STOP=set('did does say said says tell show give get got please know knew find where much many more most any some all about again still ever never just also would should only really actually '
- 'happen happened again am been being because before after during between each few other such no nor off out over under up down very'.split())
+ 'happen happened again am been being because before after during between each few other such no nor off out over under up down very go goes going gone went'.split())
 _CJK=re.compile('['+chr(0x3040)+'-'+chr(0x30ff)+chr(0x3400)+'-'+chr(0x4dbf)+chr(0x4e00)+'-'+chr(0x9fff)+chr(0xac00)+'-'+chr(0xd7af)+']')
 _NEWS=set('left todo next change changed changes lately recently recent latest newest status state progress new news open remaining finished done update updates'.split())
 _KIND_LOOK=dict(memory='memory',skill='skill',quick='handoff')
@@ -245,7 +245,7 @@ def _find(owner,sender,question,project,before=''):
   have={(d['kind'],d['project'],d['ref']):d for d in got}; got+=_find_meaning(c,owner,sender,scope,project,question,have)
   about=named or ({project} if project and all(w in _NEWS for w,_ in mine) else set()); got+=_newest(docs,about,{(d['kind'],d['project'],d['ref']) for d in got}) if len(about)<4 else []
   for d in got: d['score']+=0.05*0.5**(max(0,now-(d['at'] or 0))/86400/90)
-  out=[]; kinds={}; said=set()
+  out=[]; kinds={}; said=set(); looks=set()
   for d in sorted(got,key=lambda d:(-round(d['score'],3),-(d['at'] or 0))):
    if len(out)>=ASK_ALL: break
    if kinds.get(d['kind'],0)>=ASK_KIND: continue
@@ -253,8 +253,10 @@ def _find(owner,sender,question,project,before=''):
    if same in said: continue
    text=_around(d.get('about') or d['body'] or d['title'],d['hits'],ASK_SENT)
    if _holds_secret(d['title']+'\n'+text): continue
-   said.add(same); kinds[d['kind']]=kinds.get(d['kind'],0)+1
-   out.append(_kept(d,len(out)+1,d['hits'],text))
+   kept=_kept(d,len(out)+1,d['hits'],text); look=(d['project'],_digest(kept['text'])) if d['kind']=='save' else ''   # 1.258.1: saves of a project with one and the same excerpt are one source, the best of them
+   if look in looks: continue
+   if look: looks.add(look)
+   said.add(same); kinds[d['kind']]=kinds.get(d['kind'],0)+1; out.append(kept)
  return out
 def _kept(d,n,hits,text=''):
  """What is kept of a source."""

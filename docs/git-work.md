@@ -90,7 +90,7 @@ and some of them may not see its issues, do not switch issues on, or take those 
 
 ## How it treats what people wrote there
 
-Anyone may write an issue on a public repository. So the text reaches an agent only as a quoted block marked as data, with a note above it when it has signs of
+Anyone may write an issue on a public repository. So the text reaches an agent only as a quoted block marked as data, without the characters nobody sees, and with a note above it when it has signs of
 [planted instructions](planted-instructions.md). The title is in that block too: a task's own line only says "Issue #12", while you see the real title on
 the board. It cannot change a setting, an approval, a tool or where work goes. Comments of people who do not belong to
 the repository are left out, and so are those of bots. A label or an assignee is something only people of the repository can set; with

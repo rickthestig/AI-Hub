@@ -71,7 +71,7 @@ hooks in hubstore/routines.py; tests: hub_tests/recipe_cases.py.
 ## Flows
 
 Hub 1.157.0 (Work Log P2). A recipe can carry a flow: up to 20 steps that run as board tasks in the recipe's project. Open it with **Flow**
-on the recipe's row (Settings, Routines): steps are drawn in columns, so steps in the same column run side by side.
+on the recipe's row (Connect devices, Tasks, Routines and saved prompts): steps are drawn in columns, so steps in the same column run side by side.
 
 - A step is a **task** (an agent does what its title and detail say), an **approval** (waits for you to press Approve in the flow's run;
   no agent takes it) or a **deploy** (an agent prepares the work, then the board's usual deployment follows, held for approval as always).
@@ -141,7 +141,7 @@ Add milestone also lists success-path deployments that lack a direct approval pr
 
 ## Plan with the controller
 
-In Settings > Routines, open Flow on a project recipe. Expand Plan with the controller. Describe the goal and how to verify it, then choose Request a plan. Confirmation submits one planning item to the board. The usual controller routing, retries and provider charges apply. Keep credentials out of goals. The board must be running and have a suitable controller available.
+In Connect devices, Tasks, Routines and saved prompts, open Flow on a project recipe. Expand Plan with the controller. Describe the goal and how to verify it, then choose Request a plan. Confirmation submits one planning item to the board. The usual controller routing, retries and provider charges apply. Keep credentials out of goals. The board must be running and have a suitable controller available.
 
 Leave the editor while the controller works. Reopen it or use Refresh drafts. The five newest non-cancelled planning requests are shared across recipes for this project. A completed planning request means a draft is ready, not that the proposed work ran.
 

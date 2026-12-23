@@ -45,7 +45,10 @@ function laterPicker(o={}){
   own.append(l('Day',day),l('Time ('+zone+')',time));
   const sync=()=>{own.hidden=pick.value!=='own'};pick.onchange=sync;pick.value=o.at>now?'own':o.none?'':quick[0].id;sync();
   box.append(l(o.label||'When',pick),own);
-  return {box,pick,day,time,get(){
+  // keep() and put() (1.258.1): what is picked, as it stands, for a form that is opened again; null is no time.
+  return {box,pick,day,time,keep:()=>pick.value?{pick:pick.value,day:day.value,time:time.value}:null,put(d){
+    pick.value=d&&[...pick.options].some(x=>x.value===d.pick)?d.pick:'';if(d&&d.pick==='own'){day.value=d.day;time.value=d.time}sync();
+  },get(){
     if(!pick.value)return null;
     if(pick.value.startsWith('reset'))return {kind:'reset',tz:zone,agent:o.resets[+pick.value.slice(5)].agent};
     const at=pick.value==='own'?laterEpoch(day.value,time.value,zone):quick.find(q=>q.id===pick.value).at;
@@ -135,7 +138,7 @@ async function laterRefresh(now){
   box.children[1].replaceChildren(...g.waiting.map(x=>laterRow(x)),...g.past.slice(0,5).map(x=>laterRow(x)));
 }
 /* ---- board work with "not before" ---- */
-function laterTaskField(){const p=laterPicker({none:'As soon as its turn comes',label:'Goes out'});return {box:p.box,get:()=>{const w=p.get();return w?{not_before:w.at,not_before_tz:w.tz}:{}}}}
+function laterTaskField(){const p=laterPicker({none:'As soon as its turn comes',label:'Goes out'});return {box:p.box,keep:p.keep,put:p.put,get:()=>{const w=p.get();return w?{not_before:w.at,not_before_tz:w.tz}:{}}}}
 function laterTaskPart(t,after){
   if(!(t.status==='todo'||t.kind==='product'&&t.status==='underway'&&t.not_before))return [];
   const p=laterPicker({none:'As soon as its turn comes',at:t.not_before,label:'Goes out'}),row=el('div',undefined,'actions board-group-edit');

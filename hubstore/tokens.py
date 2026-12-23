@@ -60,6 +60,8 @@ def tokens_revoke_in(c,id):
  for table in ('key_net_limits','key_use','key_life'): c.execute(f'DELETE FROM {table} WHERE key=?',(id,))
  from hubstore.agent_keys import _agent_keys_drop
  _agent_keys_drop(c,id)   # 1.115.0: its agents' own keys go with it
+ from hubstore.wake_up import wu_forget_key
+ wu_forget_key(c,id)   # 1.258.0: its card's hardware address (hubstore/wake_up.py)
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """(device_id, None, None) or (None, http_status, message): token_auth_full without the agent."""
@@ -102,6 +104,8 @@ def token_auth_full(token,fingerprint=''):
 def token_valid(token): return token_auth(token)[0] is not None
 def device_unbind(id):
  """Admin: forget a device's fingerprint so the key can be bound to a replacement computer."""
+ from hubstore.wake_up import wu_forget_key
  with connect() as c:
   if c.execute('UPDATE tokens SET fingerprint=NULL,enrolled=NULL WHERE id=?',(id,)).rowcount!=1: raise ValueError('Device not found')  # the replacement computer enrolls again
+  wu_forget_key(c,id)   # 1.258.0: the hardware address was the old computer's
  return {'unbound':True}

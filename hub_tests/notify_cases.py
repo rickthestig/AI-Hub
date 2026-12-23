@@ -130,7 +130,7 @@ class NotifyStoreTests(unittest.TestCase):
   self.assertEqual(list(presets),['needs_me','problems','everything','security'])
   for p in presets.values():
    self.assertTrue(set(p['events'])<=set(_nt.NT_EVENTS),p['id']); self.assertFalse(set(p['events'])&set(_nt.NT_OPT_IN),p['id'])
-  self.assertEqual(presets['needs_me']['events'],['asking','approvals','removal_asked','admins','board'])
+  self.assertEqual(presets['needs_me']['events'],['asking','approvals','removal_asked','admins','board','person_tasks'])
   self.assertIn('board_done',presets['everything']['events']); self.assertNotIn('board_done',presets['needs_me']['events'])
   sub,key,auth=subscription(); t=store.notify_push_add(sub,name='Pixel')['id']; store.notify_configure(enabled=True)
   self.assertEqual(store.notify_target_set(t,events=presets['needs_me']['events'])['events'],presets['needs_me']['events'])

@@ -26,7 +26,7 @@ const box=()=>nodes['home-catchup'];
   prefs['aihub.catchup.seen']={at,prev:null};
   await env.cuRefresh();
   const t=text(box());
-  for(const want of ['4 new','1 task finished: Fix login','Pick a plan','It asks: Which plan?','Next step: Reply to the agent in its pop-up.','1 decision made','Incident opened for App','Spending: $1.50 reported, $0.25 more estimated (2 runs)'])assert(t.includes(want),want);
+  for(const want of ['4 new','1 task finished: Fix login','Pick a plan','It asks: Which plan?','Next step: Reply to the agent in its pop-up.','1 decision made','Incident opened for App','Board spending: $1.50 reported, $0.25 more estimated (2 runs)'])assert(t.includes(want),want);
   assert(!t.includes('Old')&&!t.includes('$9'),'only what happened after the point');
   // What runs next.
   for(const want of ['What runs next (48 hours): 1, 1 on the same computer at once','Same computer at the same time as lint','The clocks in UTC move forward','Length unknown','Reading this sends nothing.'])assert(t.includes(want),want);
@@ -37,6 +37,11 @@ const box=()=>nodes['home-catchup'];
   assert(prefs['aihub.catchup.seen'].at>at&&prefs['aihub.catchup.seen'].prev===at);
   walk(box()).find(n=>n.tag==='button'&&n.textContent==='Undo').onclick();await new Promise(r=>setTimeout(r,10));
   assert.equal(prefs['aihub.catchup.seen'].at,at);
+  // 1.258.1: the hub sends the newest decisions only. When all of them are new and it has older ones, the count says "or more"; past three, "and more".
+  const four=[1,2,3,4].map(i=>({at:at+i,decision:'approved',what:'r'+i})),got=x=>({decisions:{status:'fulfilled',value:x}}),line=x=>text(env.cuCatchUp({...env.cuSummary(at,got(x)),failed:[]},{at,prev:null},now));
+  assert.match(line({decided:four,decided_more:true}),/: 4 or more new.*4 or more decisions made: approved r1; approved r2; approved r3 and more/);
+  assert.match(line({decided:[...four.slice(0,3),{at:at-9,decision:'declined',what:'old'}],decided_more:true}),/: 3 new.*3 decisions made: approved r1; approved r2; approved r3(?! and more)/);
+  assert.match(line({decided:four}),/: 4 new.*4 decisions made/);
   // A part that fails: said, Retry offered, and Mark reviewed waits.
   fail=true;await env.cuRefresh(true);
   assert(text(box()).includes('Could not load the Board')&&mark().disabled);

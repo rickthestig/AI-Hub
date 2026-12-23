@@ -17,7 +17,7 @@ from hubstore.undo import _undo_portal, undo_keep, undo_kind, undo_put
 from hubstore import board as _bd
 
 TT_MAX=200; TT_NAME_MAX=80
-TT_ADD=('project_id','priority','depends','ask','use_tools','deploy_after','skip_review','deploy_target','files','not_before','not_before_tz')
+TT_ADD=('project_id','priority','depends','ask','use_tools','deploy_after','skip_review','deploy_target','files','not_before','not_before_tz','stop_at')
 TT_FILL=('text','path','contains','check')   # what of a criterion may hold blanks
 with connect() as c:
  c.executescript('''

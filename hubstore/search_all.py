@@ -18,7 +18,7 @@ from hubstore.search import search_files
 from hubstore.skills import skill_search
 from hubstore.meaning import meaning_catch_up, meaning_hits, meaning_model, meaning_part
 
-SEARCH_KINDS=('projects','files','notes','memories','skills','handoffs','board')
+SEARCH_KINDS=('projects','files','notes','memories','skills','handoffs','board','people')   # people: 1.259.0, tasks for people: only here, for owners in the portal; no search with a key looks there
 HISTORY_KIND='old_files'   # older versions of files: searched only when asked (history=True, or named in kinds)
 ALL_KINDS=SEARCH_KINDS+(HISTORY_KIND,)
 SEARCH_SCAN=2000          # newest checkpoints, quick tasks and handoffs looked at per search
@@ -26,7 +26,7 @@ SEARCH_SNIPPET=220
 SEARCH_TOP=20             # default length of the ranked list (at most 100)
 HISTORY_VERSIONS=5000     # older file versions read per search, at most
 HISTORY_BYTES=64*1024*1024   # and at most this many bytes of them
-KIND_WEIGHT={'projects':1.15,'files':1.0,'memories':1.0,'skills':1.0,'notes':0.85,'handoffs':0.75,'board':0.95,HISTORY_KIND:0.6}
+KIND_WEIGHT={'projects':1.15,'files':1.0,'memories':1.0,'skills':1.0,'notes':0.85,'handoffs':0.75,'board':0.95,'people':0.95,HISTORY_KIND:0.6}
 RECENT_DAYS=30            # a hit this old gets half the recency bonus
 
 def _find_words(query):
@@ -119,6 +119,13 @@ def _find_board(c,words,names,now,key='web'):
  return len(hits),[(dict(id=r['id'],title=r['title'],item=r['kind']=='product',status=r['status'],project=r['project'],name=names.get(r['project'],r['project']),updated=r['updated'],
   snippet=_find_snippet(r['detail'],words) if r['detail'] else ''),
   _rank('board',words,r['title'],r['detail'],r['updated'],now)*(0.8 if r['status'] in ('done','cancelled') else 1)) for r in hits]
+def _find_people(c,words,names,now):
+ """1.259.0: tasks for people (hubstore/people_tasks.py) by what there is to do and what came of it, the open ones first."""
+ rows=[r for r in c.execute('SELECT * FROM people_tasks ORDER BY updated DESC LIMIT ?',(SEARCH_SCAN,)).fetchall() if _find_all('\n'.join((r['words'],r['more'],r['answer'],r['who_name'])),words)]
+ rows.sort(key=lambda r:(r['state'] not in ('open','back'),-r['updated']))
+ return len(rows),[(dict(id=r['id'],words=r['words'],state=r['state'],project=r['project'],name=names.get(r['project'],r['project']),updated=r['updated'],
+  snippet=_find_snippet(r['answer'] or r['more'],words) if r['answer'] or r['more'] else ''),
+  _rank('people',words,r['words'],r['more']+' '+r['answer'],r['updated'],now)*(1 if r['state'] in ('open','back') else 0.8)) for r in rows]
 def _find_old_files(c,words,names,now):
  """Older versions of files: each (project, path, version) kept in the newest SEARCH_SCAN checkpoints that is not that path's current version,
  named by the newest revision that still holds it (open that revision to see it). Text files up to SEARCH_FILE_BYTES only; stops after
@@ -215,7 +222,7 @@ def search_similar(query: str,kinds: list | None=None,limit: int=SIMILAR_LIMIT):
 def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=SEARCH_TOP,history: bool=False,similar: bool=True):
  """Admin (portal): search projects, current files, checkpoint notes, memories, skills, handoffs and board tasks at once. Every word of the query must
  appear in a hit (files match whole words through the full-text index). `kinds` limits it to some of: projects, files, notes, memories, skills,
- handoffs, board, old_files. Each group holds at most `limit` hits (1 to 25, default 6); `counts` says how many each group found (files and skills stop
+ handoffs, board, people (tasks for people), old_files. Each group holds at most `limit` hits (1 to 25, default 6); `counts` says how many each group found (files and skills stop
  counting at 50). `ranked` is one list of the best `top` hits (1 to 100, default 20) from every group, best first: each {kind, score, hit}.
  history=True also searches older versions of files (group old_files, with `history` saying how much was read and whether it stopped early).
  With the hub's search by meaning on, `similar` lists memories, skills and files about the query in other words that the words did not
@@ -238,6 +245,7 @@ def search_everything(query: str,limit: int=6,kinds: list | None=None,top: int=S
   if 'memories' in kinds: counts['memories'],found['memories']=_find_memories(c,words,names,now)
   if 'handoffs' in kinds: counts['handoffs'],found['handoffs']=_find_handoffs(c,words,names,now)
   if 'board' in kinds: counts['board'],found['board']=_find_board(c,words,names,now)
+  if 'people' in kinds: counts['people'],found['people']=_find_people(c,words,names,now)
   if HISTORY_KIND in kinds: counts[HISTORY_KIND],found[HISTORY_KIND],scanned=_find_old_files(c,words,names,now)
   updated=_find_updated(c) if 'files' in kinds else {}
  if 'files' in kinds:

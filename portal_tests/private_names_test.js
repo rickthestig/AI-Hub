@@ -44,6 +44,12 @@ assert(srcs.length>80,'index.html lists its scripts');
 const got=privateCalls(srcs.map(f=>[f,read(f)]));
 assert(got.wrapped.includes('static/js/widgets.js'),'widgets.js still keeps its helpers to itself (if not, this test needs another look)');
 assert.deepEqual(got.bad,[],got.bad.join('\n'));
+// Hub 1.261.2: no two scripts give the same id to a thing they make. The filter over the Projects list and the Tools button of a project's page were both
+// project-tools: a project opened by its link made the button first, and the list then took it for its own and stopped with an error.
+const ids=new Map(),both=new Set(['project-shortcuts']);   // detail.js makes the row, project-tools.js only when it is not there
+for(const f of srcs)for(const m of read(f).matchAll(/\.id\s*=\s*'([a-z][\w-]*)'(?!\s*\+)/g)){if(!ids.has(m[1]))ids.set(m[1],new Set());ids.get(m[1]).add(f)}
+assert(ids.size>200,'the ids that scripts give are found');
+for(const [id,where] of ids)assert(where.size<2||both.has(id),`${id} is given by ${[...where].join(' and ')}: two things with one id`);
 // The shared way to count things: "1 file", "3 files", "2 memories".
 const helpers=read('static/js/helpers.js');
 const countNoun=new Function(helpers.slice(helpers.indexOf('function countNoun'),helpers.indexOf('function dur('))+';return countNoun')();

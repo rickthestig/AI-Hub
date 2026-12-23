@@ -29,7 +29,7 @@ routines, detections, deploys that wait, the stop switch, silent home computers,
 | Git links, links to other hubs | one waits for your choice, or fails for over an hour |
 | Stored secrets | one no longer opens, because the hub's token was replaced |
 | Saves of your agents | a save at the end of a turn failed over an hour ago, and that computer has not saved the project since |
-| Keys | one stops working within 7 days |
+| Keys and connected apps | one stops working within 7 days, or did in the last 7. An app renews its access by itself each time it is used, so it is only listed when it was quiet for most of the 30 days it has for that, when the longest life you set for apps ends, or when the hub refused to renew it (since 1.258.1) |
 | Work that waits | something waits for a day for a computer that has not asked for a day |
 | Backups | they are switched off, the newest is less than half the size of the one before, or all of them are on the hub's own disk |
 | The disk | it is full within 14 days at the pace of the last 7 |
@@ -52,4 +52,4 @@ A check that breaks becomes a line of its own, "The hub could not check ...". No
 `static/js/hub-health.js`, `static/js/me-health.js`. A new alert in `hubstore/alerts.py` needs words in `HEALTH_WORDS`: `hub_tests/hub_health_cases.py`
 fails without. The page sends the id of a problem, never an operation. Kept: lines left (until then, with how many things stood under
 them), what a fix started (a day), since when a problem is
-there, and one row of sizes a day (60 days). Rows about a project go with it.
+there, one row of sizes a day (60 days), and an app whose renewal was refused (its name, whose it was and why, 7 days). Rows about a project go with it.

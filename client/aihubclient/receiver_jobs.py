@@ -234,7 +234,7 @@ def rest(hub, seconds):
 def _load_all(hub):
     """Everything a job may need, now: an update that replaces the client's files while it runs then changes nothing under it."""
     for name in ('projects', 'delta', 'transfer', 'docker_deploy', 'maint_tests', 'rehearsal', 'token_usage', 'token_backfill', 'secrets_local', 'signing',
-                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox'):
+                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox', 'wake'):
         with contextlib.suppress(Exception):
             hub.client_part(name)
 

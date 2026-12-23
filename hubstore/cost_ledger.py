@@ -24,6 +24,7 @@ UNKNOWN_LOOK=2*86400   # an attempt that ended with no report is looked at this 
 FIRST_LOOK=45*86400     # on the first look, attempts from this far back are taken
 SEQ_MAX=10**9
 LEDGER_STATES=('held','settled','unknown')
+CL_HOOKS=[]             # 1.257.0: called inside the report's transaction with (c, attempt, now) once a report on it was kept (hubstore/cost_stops.py)
 
 with connect() as c:
  c.executescript('''
@@ -137,6 +138,13 @@ def _attempt_for(c,key,e):
  try: routed=c.execute('SELECT routed_to FROM prompt_handoffs WHERE id=?',(a['handoff'],)).fetchone()['routed_to']
  except Exception: routed=None
  return dict(a) if key in (h['to_device'],h['claimed_by'],routed) else None
+def _since(e,r):
+ """Hub 1.257.0: a run that goes on in an earlier run's conversation reports that conversation's running total, and in `before` what of it was there when
+ it began ([input, output, cache_read, cache_write]): only the rest is this attempt's. Usage and cost keep the total."""
+ b=e.get('before')
+ if b is None: return r
+ if not isinstance(b,list) or len(b)!=4 or any(isinstance(x,bool) or not isinstance(x,int) or x<0 for x in b): raise ValueError('before must be four whole numbers of tokens')
+ return dict(r,**{k:max(0,r[k]-x) for k,x in zip(('input','output','cache_read','cache_write'),b)})
 def _record(c,key,e,r,now):
  """usage_cost hook: one usage report that names a hand-off or attempt. Returns 'kept', 'duplicate', 'late' or 'unmatched'."""
  if e.get('handoff') in (None,'') and e.get('attempt') in (None,''): return None
@@ -146,6 +154,7 @@ def _record(c,key,e,r,now):
  if isinstance(seq,bool) or not isinstance(seq,int) or not 0<=seq<=SEQ_MAX: raise ValueError('seq must be a whole number, higher for a correction')
  final=e.get('final',False)
  if not isinstance(final,bool): raise ValueError('final must be true or false')
+ r=_since(e,r)
  old=c.execute('SELECT seq FROM cl_reports WHERE attempt=? AND key=? AND event=?',(a['id'],key,r['event'])).fetchone()
  if old and seq<=old['seq']: return 'duplicate' if seq==old['seq'] else 'late'
  c.execute('''INSERT INTO cl_reports(attempt,key,event,seq,model,input,output,cache_read,cache_write,cost,final,at,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -153,6 +162,7 @@ def _record(c,key,e,r,now):
   cache_write=excluded.cache_write,cost=excluded.cost,final=excluded.final,at=excluded.at,updated=excluded.updated''',
   (a['id'],key,r['event'],seq,r['model'],r['input'],r['output'],r['cache_read'],r['cache_write'],r['cost'],int(final),r['at'],now))
  _settle(c,a,now)
+ for hook in CL_HOOKS: hook(c,a,now)
  return 'kept'
 
 def _hook():
@@ -168,7 +178,8 @@ def _row(r):
 def cost_ledger(month: str='',project: str='',limit: int=200):
  """Admin: the cost ledger of a month (YYYY-MM in the Usage and cost months; '' this month), for the hub or one project. totals keeps
  estimated (every attempt's estimate), held (estimates of work still out, whatever its month), settled (reported or priced cost) and unknown
- (work that ended with nothing reported, and its estimate) apart; carried lists unknown attempts of earlier months. attempts: newest first."""
+ (work that ended with nothing reported, and its estimate) apart; carried lists unknown attempts of earlier months. attempts: newest first,
+ with the task's title ('' once the task is gone) and label, the agent it went to."""
  from hubstore.usage_cost import _month
  if not isinstance(limit,int) or isinstance(limit,bool) or not 1<=limit<=1000: raise ValueError('limit is 1 to 1000')
  cl_sweep()
@@ -180,6 +191,9 @@ def cost_ledger(month: str='',project: str='',limit: int=200):
   pw,pa=('AND project=?',[str(project)]) if project else ('',[])
   held=[dict(r) for r in c.execute(f"SELECT * FROM cl_attempts WHERE state='held' {pw}",pa)]
   carried=[dict(r) for r in c.execute(f"SELECT * FROM cl_attempts WHERE state='unknown' AND month<? {pw} ORDER BY id",[label]+pa)]
+  shown=rows[:limit]; asked=list({x['task'] for x in shown+carried[:50]}); titles={}   # 1.258.1: a task by its name
+  for k in range(0,len(asked),400): part=asked[k:k+400]; titles.update((x['id'],x['title']) for x in c.execute(f"SELECT id,title FROM board_tasks WHERE id IN ({','.join('?'*len(part))})",part))
+ named=lambda x:dict(_row(x),title=titles.get(x['task'],''))
  est=lambda xs:round(sum(x['estimate'] or 0 for x in xs),6)
  settled=[x for x in rows if x['state']=='settled']; unknown=[x for x in rows if x['state']=='unknown']
  totals=dict(attempts=len(rows),estimated=est(rows),no_estimate=sum(1 for x in rows if x['estimate'] is None),
@@ -187,8 +201,8 @@ def cost_ledger(month: str='',project: str='',limit: int=200):
              unpriced_tokens=sum(x['unpriced'] for x in settled),adjusted_attempts=sum(1 for x in settled if x['adjustments']),
              unknown_attempts=len(unknown),unknown_estimate=est(unknown))
  return dict(month=label,project=project,totals=totals,
-             carried=dict(attempts=len(carried),estimate=est(carried),oldest=carried[0]['month'] if carried else '',items=[_row(x) for x in carried[:50]]),
-             attempts=[_row(x) for x in rows[:limit]],more=max(0,len(rows)-limit),
+             carried=dict(attempts=len(carried),estimate=est(carried),oldest=carried[0]['month'] if carried else '',items=[named(x) for x in carried[:50]]),
+             attempts=[named(x) for x in shown],more=max(0,len(rows)-limit),
              how='A report names its hand-off (usage reports with handoff, seq and final). Duplicates and late reports change nothing; a higher seq corrects.')
 def cost_ledger_attempt(id: str):
  """Admin: one attempt of the cost ledger, with every kept report."""

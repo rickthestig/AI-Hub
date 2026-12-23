@@ -49,6 +49,7 @@ from .task_cli import wait_for, _print_task, main, takeover  # noqa: F401  (move
 from .task_agents import candidates, _limit_hit, run_agent, _files_note, _changed, wanted_model  # noqa: F401  (moved to task_agents.py in client aihub-1.57.0; still found here)
 from . import task_live  # aihub-1.60.0: watch and steer (hub 1.122.0)
 from . import task_files, task_talk  # aihub-1.93.0: files that came with a task, and conversations (hub 1.241.0)
+from . import run_cost  # aihub-1.97.0: what a run uses, while it runs (hub 1.257.0)
 from . import receiver_outbox as outbox, receiver_tidy  # aihub-1.90.0: answers kept until the hub has them; how a run ended
 
 try:
@@ -103,6 +104,12 @@ ASKING_DIR = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 
 RUN_PROMPT = ('A task was handed to this computer through AI Hub. It is in TASK.md in the current folder: read it and do it. '
               'Nobody can answer questions while you work. Your final message is sent back to the sender as the answer, so make it the complete '
               'answer itself, not a description of what you did. If you cannot do the task, say why. Work in this folder.')
+CARRY_PROMPT = ('You were stopped in the middle of this task because it had used the amount it was allowed. It may use more now. The task is in TASK.md in the '   # aihub-1.97.0
+                'current folder (it was written anew): read it and go on from where you were. As before, nobody can answer questions while you work, and your '
+                'final message is sent back as the answer, so make it the complete answer itself.')
+CARRY_PATCH = (' The change you had written down before you were stopped is in %s now. Nobody saves that file: use what is right in it, and write the whole change anew '
+               'when you hand it in as a patch.')
+FOLDER_NOTE = '.aihub-folder.json'   # aihub-1.97.0: in tasks/<id>/ of a run that went on in the folder of an earlier one: which folder that is
 
 
 def _cut(text, limit):
@@ -319,6 +326,51 @@ def execute(hub, t, opts, ms=None):
     if talk and (there := task_talk.elsewhere(hub, t, folder)): return there(ms, entries, reg, opts)   # aihub-1.96.0: it goes on from a session of a project (answers_go_on.py)
     if talk and talk.get('resume'):
         entries = task_talk.prepare(t, folder, entries, reg)
+    if t.get('count_must') is True:   # aihub-1.97.0 (hub 1.257.0): a task with a price limit: only an agent whose tokens can be read while it works
+        entries = [e for e in entries if e['agent'] in run_cost.AGENTS]
+        if not entries:
+            raise RuntimeError('This task has a price limit, and no agent here can be counted while it works: that is Claude Code or Codex. Nothing was run')
+    carried = carry_folder(hub, t)
+    mine = [e for e in entries if e['agent'] == t['carry_on'].get('agent')] if carried else []
+    if mine:   # aihub-1.97.0: it was stopped at its price and may use more: on in the same conversation
+        folder.mkdir(parents=True, exist_ok=True)
+        hub.save(folder / FOLDER_NOTE, {'folder': carried.name})   # for take over, save by hand, and an answer the hub no longer takes
+        try:
+            return _in_folder(hub, t, ms, mine, reg, carried, opts, True)
+        except task_talk.Gone as e:
+            (folder / FOLDER_NOTE).unlink(missing_ok=True)
+            hub.log(f'Board task {tid}: {e} It starts again from its last answer')
+            _report(hub, tid, 'running', 'Its conversation is gone here, so it starts again from its last answer')
+    return _in_folder(hub, t, ms, entries, reg, folder, opts)
+
+
+def carry_folder(hub, t):
+    """aihub-1.97.0: the folder of the run a price limit stopped here, when the hub says to go on in it and it is still there; else None."""
+    carry = t.get('carry_on')
+    if not isinstance(carry, dict):
+        return None
+    with contextlib.suppress(ValueError, OSError):
+        base = hub.CONFIG.with_name('tasks').resolve()
+        folder = (base / safe_id(carry.get('folder'))).resolve()
+        if folder.parent == base and folder.is_dir():
+            return folder
+    return None
+
+
+def run_folder(hub, task_id):
+    """aihub-1.97.0: the folder a task ran in here: its own, or the one of the run it went on from (FOLDER_NOTE)."""
+    base = hub.CONFIG.with_name('tasks').resolve()
+    own = (base / safe_id(task_id)).resolve()
+    with contextlib.suppress(ValueError, OSError, AttributeError):
+        there = (base / safe_id(hub.load(own / FOLDER_NOTE).get('folder'))).resolve()
+        if own.parent == base and there.parent == base and there.is_dir():
+            return there
+    return own
+
+
+def _in_folder(hub, t, ms, entries, reg, folder, opts, carry=False):
+    """The run itself, in its folder."""
+    tid = safe_id(t.get('id'))
     folder.mkdir(parents=True, exist_ok=True)
     minutes = float(opts.get('minutes', MINUTES))
     runtime = None
@@ -336,15 +388,16 @@ def execute(hub, t, opts, ms=None):
                 from . import worker_shots
                 worker_shots.fetch(hub, t.get('id'), folder, t.get('prompt'))
         allow = _tools(hub, t, folder, runtime['name'] if runtime else '')
-        return _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime)
+        return _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, carry)
 
 
-def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
+def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, carry=False):
     busy = []
     project = t.get('project') if isinstance(t.get('project'), str) else ''
     talk = task_talk.of(t)   # aihub-1.93.0: a message of a conversation
-    going_on = bool(talk and talk.get('resume'))
-    prompt = task_talk.NEXT_PROMPT if going_on else task_talk.RUN_PROMPT if talk else RUN_PROMPT
+    going_on = carry or bool(talk and talk.get('resume'))
+    aside = _hp(hub).set_aside(folder) if carry else ''   # aihub-1.97.0: what the stopped run had left is never taken for this run's
+    prompt = CARRY_PROMPT + (CARRY_PATCH % aside if aside else '') if carry else task_talk.NEXT_PROMPT if going_on else task_talk.RUN_PROMPT if talk else RUN_PROMPT
     began = time.time() if going_on else 0
 
     def command(entry):
@@ -374,8 +427,9 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
         if live:   # aihub-1.60.0: what it prints goes to the task's pop-up, and a person may nudge, pause or take over the run
             live.values = values
             spec = reg[entry['agent']]
-            code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
-                                           else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, env, live)
+            with live.meter.during(run_cost.on_computer(entry['agent'], folder, env)) if live.meter else contextlib.nullcontext():   # aihub-1.97.0
+                code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
+                                               else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, env, live)
         else:
             code, out, err = run_agent(command(entry), folder, minutes, env)
         out, err = _scrub(hub, out, values), _scrub(hub, err, values)
@@ -383,8 +437,14 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
         if talk and not task_talk.lost(code, out, err):
             task_talk.remember(ms, reg, entry, folder, out, err)
-        elif going_on:
+        elif talk and going_on:
             raise task_talk.Gone(f"{reg[entry['agent']].get('name', entry['agent'])} no longer has this conversation on the computer.")
+        if carry and task_talk.lost(code, out, err):
+            raise task_talk.Gone(f"{reg[entry['agent']].get('name', entry['agent'])} no longer has this conversation on the computer.")
+        if live and live.priced:   # aihub-1.97.0: stopped at its price: nothing unfinished is saved by itself
+            left = folder / 'hub-changes.patch'
+            return out.strip() + _files_note(folder, runtime['folder'] if runtime else None, began) + (
+                f'\n\n(It had left {left} on {socket.gethostname()}. That was not saved to the project.)' if left.is_file() else '')
         if code == 0:
             answer = out.strip() or err.strip()[-4000:] or '(The agent finished without an answer.)'
             return answer + _files_note(folder, runtime['folder'] if runtime else None, began) + _hub_save(hub, t, folder)
@@ -495,8 +555,10 @@ def _run(hub, task_id, ask, ms):
     if t.get('from_device') == 'web':   # aihub-1.59.0: the worker's screenshots for the board's UI review, while the claim is still ours
         with contextlib.suppress(Exception):
             from . import worker_shots
-            worker_shots.send(hub, task_id, hub.CONFIG.with_name('tasks').resolve() / safe_id(task_id))
+            worker_shots.send(hub, task_id, carry_folder(hub, t) or hub.CONFIG.with_name('tasks').resolve() / safe_id(task_id))
     receiver_tidy.ended(hub, task_talk.folder_id(t), 'answered')
+    if carry_folder(hub, t):   # aihub-1.97.0: its days begin again
+        receiver_tidy.ended(hub, carry_folder(hub, t).name, 'answered')
     # aihub-1.90.0: written down first, so an outage no longer loses it: the receiver sends it once the hub is back. The hub has the last word
     # on a leased claim (aihub-1.53.1): an answer it refuses stays in this task's folder (answer.txt, and the run's output in run.log).
     if _answered(hub, task_id, answer) != 'sent':

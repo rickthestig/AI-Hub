@@ -125,7 +125,8 @@ def decision_packet(project_id: str,task: str='',max_chars: int=PACKET_DEFAULT,a
 def _work_lines(c,t):
  """board.WORK_PROMPT_EXTRAS: the packet for a board task, as prompt lines."""
  if not t['project']: return []
- got=_packet(c,t['project'],(t['title'] or '')+'\n'+(t['detail'] or ''),PACKET_DEFAULT,time.time())
+ from hubstore.board import _own_words   # 1.261.0
+ got=_packet(c,t['project'],(t['title'] or '')+'\n'+_own_words(t),PACKET_DEFAULT,time.time())
  return [got['text'],''] if got['text'] else []
 def _hook():
  from hubstore import board as _board

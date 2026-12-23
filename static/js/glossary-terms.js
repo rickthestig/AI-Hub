@@ -173,6 +173,10 @@ const GLOSSARY=[
   {id:'audit-trail',term:'Audit trail',
     short:'The hub\'s record of every change and every refused call, newest first.',
     long:'It says who or which key did what and when. It is in Settings, Security, and it is where you look after something unexpected happened.',
-    also:['audit log'],match:['audit trail'],doc:'docs/security-overview.md',anchor:'what-guards-each-request'}
+    also:['audit log'],match:['audit trail'],doc:'docs/security-overview.md',anchor:'what-guards-each-request'},
+  {id:'progress-page',term:'Progress page',
+    short:'A page that shows someone without an account how work stands, in words you wrote for them.',
+    long:'An owner makes it in the project\'s Settings tab or Tools and chooses the steps. Whether a step is not started, in progress or done follows the board; nothing else from the hub gets on the page. Whoever has its address can read it until it ends or you turn it off.',
+    also:['show progress to someone'],match:['progress page','progress pages'],doc:'docs/progress-page.md',anchor:''}
 ];
 if(typeof module!=='undefined'&&module.exports)module.exports={GLOSSARY};

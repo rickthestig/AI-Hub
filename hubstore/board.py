@@ -865,11 +865,17 @@ def _resets_note(c,s,now):
  return '. It goes out by itself once an agent has usage again: the first resets at '+time.strftime('%H:%M UTC',time.gmtime(min(rs)))+(time.strftime(' on %Y-%m-%d',time.gmtime(min(rs))) if min(rs)-now>20*3600 else '')
 PAUSED='Paused: it waits in To do until you resume it'   # 1.108.0
 PAUSED_ITEM='Paused with its item: it waits in To do until you resume the item'
+WAITS_PERSON='Waits for a person. It goes on when their task is done'; WAITS_PERSON_ITEM='Its item waits for a person. It goes on when their task is done'   # 1.259.0 (hubstore/people_tasks.py): said to agents too, so never who or what
 GROUP_MAX=60
+def _person_holds(c,id): return bool(c.execute("SELECT 1 FROM people_waits WHERE work=? AND state='waits'",(id,)).fetchone())   # 1.259.0: also under a pause of yours
+def _person_said(c,t,group=()):
+ """Hub 1.259.0: what people wrote for this work, for the leader that plans it and whoever reviews it, as its agent gets it (hubstore/people_tasks.py)."""
+ from hubstore.people_tasks import people_answer_lines
+ return people_answer_lines(c,t,group)
 def _paused(c,t):
  """Hub 1.108.0: why a task or item waits paused ('' when it does not): it was paused, or its item was."""
- if c.execute('SELECT 1 FROM board_paused WHERE task=?',(t['id'],)).fetchone(): return PAUSED
- if t['product'] and c.execute('SELECT 1 FROM board_paused WHERE task=?',(t['product'],)).fetchone(): return PAUSED_ITEM
+ if r:=c.execute('SELECT by FROM board_paused WHERE task=?',(t['id'],)).fetchone(): return WAITS_PERSON if r[0]=='person' else PAUSED
+ if r:=t['product'] and c.execute('SELECT by FROM board_paused WHERE task=?',(t['product'],)).fetchone(): return WAITS_PERSON_ITEM if r[0]=='person' else PAUSED_ITEM
  return ''
 def _group_scope(t): return t['product'] or 'project:'+(t['project'] or '')
 def _group_of(c,t):
@@ -888,6 +894,11 @@ def _clean_group(name):
 def _set_group(c,t,name):
  c.execute('DELETE FROM board_groups WHERE task=?',(t['id'],))
  if name: c.execute('INSERT INTO board_groups(task,scope,name) VALUES(?,?,?)',(t['id'],_group_scope(t),name))
+def _group_not(c,ts):
+ """1.258.2: why these tasks may not go out as one group, or '': one agent does them in one run, so a task that waits for a yes would go without it."""
+ return next((f"\"{_cut(m['title'],80)}\" waits for a yes first" for m in ts if m['needs_yes']),'')
+GROUP_HOLDS=[]   # 1.261.0: function(c, tasks) -> why these tasks may not go out as one group at all, or '' (hubstore/outside.py)
+def _group_apart(c,ts): return next((w for h in GROUP_HOLDS for w in [h(c,ts)] if w),'')
 def _group_follows(c,now):
  """Hub 1.108.0: a group's lead does the whole group's work in one run, so the group's other tasks that never ran on their own follow it:
  finished together when the lead is done, or waiting with it for the item's review."""
@@ -901,6 +912,7 @@ def _group_follows(c,now):
   batch=lead['status']=='review' and lead['stage']=='batch'
   if lead['status']!='done' and not batch: leads[lead['id']]=(lead,mine,g['name']); continue
   for m in mine:
+   if m['needs_yes']: _set_group(c,m,''); _event(c,m['id'],f"Taken out of task group {g['name']}: it still waits for a yes, and the others are finished",now); continue   # 1.258.2
    why=f"Done together with \"{_cut(lead['title'],80)}\" (task group {g['name']})"
    _set(c,m['id'],now,result=why,assignee=lead['assignee'],note='')
    if batch: _set(c,m['id'],now,status='review',stage='batch',note=WAIT_ITEM); _event(c,m['id'],why+': waits for the item\'s review',now)
@@ -924,6 +936,9 @@ def _who(c,key):
  if key.startswith('rule:'): return 'an event rule'   # hub 1.233.0: hubstore/event_rules.py, a project's "When this happens, do that"
  if key.startswith('flow:'): return 'a flow that started by itself'   # hub 1.242.0: hubstore/flow_starts.py
  if key.startswith('git-work:'): return 'the Git link'   # hub 1.245.0: hubstore/git_work.py, an issue, a failed check or a pull request
+ if key.startswith('outside:'):   # hub 1.261.0: hubstore/outside.py, an address that somebody outside called
+  from hubstore.outside import outside_label
+  return outside_label(c,key)
  return _label(c,key)
 def _job_label(job,c=None):
  if job in REPEATING_JOBS: return REPEATING_JOBS[job]
@@ -963,7 +978,8 @@ def _view(c,r,full=False,agents=None,s=None):
  d['tools']=tools_view(c,d['id'],full)   # 1.87.0: the tools it named
  d['folders']=folders_view(c,d['id'],r['product'])   # 1.98.0: folders outside its own, asked for or allowed
  d['use_tools']=tools_use(c,r,s)
- d['paused']=bool(c.execute('SELECT 1 FROM board_paused WHERE task=?',(d['id'],)).fetchone())   # 1.108.0
+ pz=c.execute('SELECT by FROM board_paused WHERE task=?',(d['id'],)).fetchone(); d['paused']=bool(pz)   # 1.108.0
+ d['paused_too']=bool(pz) and pz[0]=='web' and _person_holds(c,d['id']); d['waits_person']=bool(pz) and pz[0]=='person' or d['paused_too']   # 1.259.0: that much and no more: agents read this too. paused_too: you paused it as well
  d['group']=_group_of(c,r) if d['kind']=='task' else ''
  nb=send_later.not_before_at(c,d['id'],r['product'],time.time()) if d['status']=='todo' or d['kind']=='product' and d['status']=='underway' else None
  d['not_before']=nb[0] if nb else None   # 1.242.0: it stays in To do until then (its item's time holds it too)
@@ -973,6 +989,8 @@ def _view(c,r,full=False,agents=None,s=None):
  d['took_over']=_takeover(c,d['id'])   # 1.117.0: another agent took over from the one that let it go, and why
  d['skip_review']=board_fast.skip_view(c,r,full)   # 1.134.0: skip review, its own choice (and, in full, whether it applies)
  d['early']=board_fast.early_view(c,r)   # 1.134.0: being moved to review, or reviewed after it was stopped early
+ from hubstore.cost_stops import _cost_view
+ d['cost']=_cost_view(c,r,full)   # 1.257.0: its price limit and what it used of it, None without one
  d['pickup']=board_pickup.pickup_view(c,r,time.time(),s or _settings(c),paused=_paused(c,r) if r['status']=='todo' else '',
   failure=_last_failure(c,d['id']) if r['status']=='todo' and r['tries'] else None)   # 1.141.0: who has the work, and how far it got
  d['verified']=_verify_view(c,d['id'],full)   # 1.154.0: its claims checked against what it saved
@@ -1023,7 +1041,7 @@ def _may_add(c,key,project_id,s):
  return bool(s['people_need_yes'] and role!='maintainer')
 def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
  ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None,deploy_after: bool=False,profile_only: bool=False,
- skip_review: bool=False,deploy_target: str='',*,_flow_gate=False,plan_only: bool=False,_files=(),_owner='',not_before: float | None=None,not_before_tz: str='',_also=None):
+ skip_review: bool=False,deploy_target: str='',*,_flow_gate=False,plan_only: bool=False,_files=(),_owner='',not_before: float | None=None,not_before_tz: str='',_also=None,stop_at: float | None=None):
  """Add an item to the board (device, connector or portal). kind item (the default; "product" is its older name): the leader breaks it into
  tasks before they reach the board, sized (small for a worker on a lesser model, big for the supervisor) and in order; a small item stays one
  task. kind task: add it as one ready task as written, skipping the leader (for an agent that already has one exact task; size says who takes
@@ -1068,6 +1086,10 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
   if not_before not in (None,0):   # 1.242.0 (hubstore/send_later.py): in the same transaction, or it could go out before its time was set
    if device_id!='web': raise ValueError('Only the portal sets not before')
    _event(c,id,'Not before '+send_later.not_before_put(c,id,not_before,not_before_tz,now)+': set by you',now)
+  if stop_at not in (None,0):   # 1.257.0 (hubstore/cost_stops.py): in the same transaction, or it could go out without it
+   if device_id!='web': raise ValueError('Only the portal sets a price limit')
+   from hubstore.cost_stops import cost_put
+   cost_put(c,_row(c,id),stop_at,now)
   if _flow_gate:
    c.execute('INSERT INTO board_paused(task,at,by) VALUES(?,?,?)',(id,now,'recipe flow'))
   _event(c,id,('Added by ' if item else 'Added as one ready task by ')+_who(c,device_id)+('; waits for a maintainer\'s yes' if wait else '; the leader breaks it into tasks' if item else ''),now)
@@ -1111,15 +1133,15 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
  return out
 def board_task_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
  ask: bool | None=None,tools: list | None=None,repeating: str='',use_tools: bool | None=None,deploy_after: bool=False,profile_only: bool=False,
- skip_review: bool=False,deploy_target: str='',plan_only: bool=False,files: list | None=None,_actor=None,not_before: float | None=None,not_before_tz: str=''):
- """Admin (portal): not_before (1.242.0): it stays in To do until this time (seconds since 1970, picked in the zone not_before_tz). plan_only requests a milestone draft with no child task dispatch. Otherwise add an item to the board; the leader breaks it into tasks (kind task adds one ready task as written). ask: true asks on
+ skip_review: bool=False,deploy_target: str='',plan_only: bool=False,files: list | None=None,_actor=None,not_before: float | None=None,not_before_tz: str='',stop_at: float | None=None):
+ """Admin (portal): stop_at (1.257.0): about how many US dollars it may use, all its tasks together, before it stops and needs you. not_before (1.242.0): it stays in To do until this time (seconds since 1970, picked in the zone not_before_tz). plan_only requests a milestone draft with no child task dispatch. Otherwise add an item to the board; the leader breaks it into tasks (kind task adds one ready task as written). ask: true asks on
  the computer before its work runs, false runs it in the background; left out, the board's setting decides. tools (kind task, hub 1.87.0):
  what it needs, added to its project's list (hub 1.98.0). use_tools (hub 1.98.0): false gives it no tools beyond its folder. repeating (hub 1.89.0): the repeating job it is
  a run of, so it waits in the board's Repeating jobs group instead of the columns. skip_review (hub 1.134.0): its finished work goes straight
  to Done once its checks pass, with no review (not in a project that requires review). deploy_target (hub 1.153.0, with deploy_after): where it
  deploys, a candidate from Deploy targets; it becomes the project's target now. files (hub 1.241.0): ids talk_file_put gave; whoever works on it gets
  them in a folder beside the task, and only computers with client aihub-1.93.0 or newer take it."""
- return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools,deploy_after,profile_only,skip_review,deploy_target,plan_only=plan_only,_files=files or (),_owner=(_actor or {}).get('user') or '',not_before=not_before,not_before_tz=not_before_tz)
+ return board_add('web',title,detail,project_id,size,priority,depends,kind,ask,tools,repeating,use_tools,deploy_after,profile_only,skip_review,deploy_target,plan_only=plan_only,_files=files or (),_owner=(_actor or {}).get('user') or '',not_before=not_before,not_before_tz=not_before_tz,stop_at=stop_at)
 def _readable(c,key):
  if not key or key=='web': return None
  from hubstore.access import _readable as _r
@@ -1237,14 +1259,14 @@ def board_task_get(device_id='web',id: str=''):
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
  depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None,
  paused: bool | None=None,group: str | None=None,restart: bool | None=None,to_review: bool | None=None,skip_review: str | None=None,
- was: dict | None=None,with_tasks: bool | None=None):
+ was: dict | None=None,with_tasks: bool | None=None,stop_at: float | None=None):
  """Admin: change a board task. status: todo (back to To do, from Needs you, Done or Cancelled; its count of tries starts again; an item that
  has tasks goes on with them, hub 1.228.0), cancelled
  (withdraws work out now), done (you accept it as it is), review (hub 1.82.1: a task in Needs you that has an answer goes back to Review, and
  for an item, each of its tasks in Needs you that has an answer does, so the leader or a reviewer looks again). approve=true: a person's task that waits for a yes may go ahead. as_task=true (hub
  1.73.0): an item the leader has not broken down yet (waiting, or in Needs you) goes on the board as one task, as written. ask (hub 1.76.0):
  true asks on the computer before its work runs (an item's tasks follow it), false runs it in the background; work already out keeps how it
- was sent. paused (hub 1.108.0): true keeps a task (or an item, with its tasks) in To do until it is resumed with false; work already out
+ was sent. paused (hub 1.108.0): true keeps a task (or an item, with its tasks) in To do until it is resumed with false (work that waits for a person as well then still waits: false once more lets it go); work already out
  finishes. group (hub 1.108.0): a task-group name for a task still in To do, or '' for none: a group's tasks go to one agent as one
  prompt, are done in one copy of the project and saved once. restart (hub 1.112.0): true withdraws the work out now (underway, or
  out for review) and puts it back in line as it was before it went, so the next agent gets a fresh prompt with the project's settings as they
@@ -1253,7 +1275,8 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
  early (hubstore/board_fast.py). skip_review (hub 1.134.0): 'skip' (its finished work goes to Done once its checks pass, with no review),
  'review' (always reviewed, whatever its item or project says) or '' (follow its item, then its project). was (hub 1.239.0): the title, detail,
  size, priority, depends or status as you read them before you changed them: the save is refused, with nothing changed, when one of them is
- another one now. with_tasks (hub 1.239.0, with priority): true gives an item's tasks that still wait in To do the item's new priority too."""
+ another one now. with_tasks (hub 1.239.0, with priority): true gives an item's tasks that still wait in To do the item's new priority too. stop_at (hub
+ 1.257.0): about how many US dollars it may use before it stops, 0 for no limit (cost_limit_set)."""
  _NO_LOOP.clear()   # 1.228.0: your change may move a circle of dependencies
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id); now=time.time(); sets={}; withdraw=''; more=[]
@@ -1285,16 +1308,21 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
    _event(c,id,('Uses tools' if use_tools else 'Uses no tools beyond its folder and the hub')+': set by you',now)
   if paused is not None:   # hub 1.108.0
    if not isinstance(paused,bool): raise ValueError('paused is true or false')
-   was=bool(c.execute('SELECT 1 FROM board_paused WHERE task=?',(id,)).fetchone())
-   if paused and not was:
+   was=c.execute('SELECT by FROM board_paused WHERE task=?',(id,)).fetchone(); was=was and was[0] or ''; cleared=''
+   if paused and was in ('','person'):   # 1.259.0: work that waits for a person can be paused as well: that pause is yours and stays when they are done
     if r['status'] in ('done','cancelled'): raise ValueError('That is already finished')
-    c.execute('INSERT INTO board_paused(task,at,by) VALUES(?,?,?)',(id,now,'web')); sets['updated']=now
+    if was: c.execute("UPDATE board_paused SET at=?,by='web' WHERE task=?",(now,id)); cleared=was
+    else: c.execute('INSERT INTO board_paused(task,at,by) VALUES(?,?,?)',(id,now,'web'))
+    sets['updated']=now
     _event(c,id,'Paused by you'+(': its tasks wait in To do' if r['kind']=='product' else '')+(' (the work out now finishes first)' if _out(r) else ''),now)
    elif was and not paused:
-    c.execute('DELETE FROM board_paused WHERE task=?',(id,)); sets['updated']=now
-    if r['note'] in (PAUSED,PAUSED_ITEM): sets['note']=''
-    if r['kind']=='product': c.execute('UPDATE board_tasks SET note=? WHERE product=? AND note=?',('',id,PAUSED_ITEM))
-    _event(c,id,'Resumed by you',now)
+    still=was=='web' and _person_holds(c,id); cleared=was; sets['updated']=now
+    if still: c.execute("UPDATE board_paused SET at=?,by='person' WHERE task=?",(now,id))   # 1.259.0: only your own pause ends; a second Resume lets it go without the person
+    else: c.execute('DELETE FROM board_paused WHERE task=?',(id,)); c.execute("UPDATE people_waits SET state='let_go' WHERE work=? AND state='waits'",(id,))
+    _event(c,id,'Resumed by you'+(': it still waits for a person' if still else ''),now)
+   if cleared:
+    if r['note'] in (PAUSED,PAUSED_ITEM,WAITS_PERSON,WAITS_PERSON_ITEM): sets['note']=''
+    if r['kind']=='product': c.execute('UPDATE board_tasks SET note=? WHERE product=? AND note IN (?,?)',('',id,PAUSED_ITEM,WAITS_PERSON_ITEM))
   if group is not None:   # hub 1.108.0
    name=_clean_group(group)
    if r['kind']!='task': raise ValueError('Only a task goes in a group')
@@ -1303,6 +1331,10 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
     if name and c.execute("SELECT 1 FROM board_groups g JOIN board_tasks t ON t.id=g.task WHERE g.scope=? AND g.name=? AND t.kind='task' "
       "AND NOT (t.status IN ('todo','cancelled') AND t.handoff='') LIMIT 1",(_group_scope(r),name)).fetchone():
      raise ValueError('That group\'s work has already gone out: give a new group name')
+    there=c.execute("SELECT t.* FROM board_tasks t JOIN board_groups g ON g.task=t.id WHERE g.scope=? AND g.name=? AND t.id<>? AND t.status='todo' ORDER BY t.created,t.id",(_group_scope(r),name,id)).fetchall() if name else []
+    if name and (no:=_group_apart(c,[r,*there])): raise ValueError(no)
+    if name and r['needs_yes'] and approve is not True: raise ValueError('It waits for a yes first: say it, then put the task in a group. A group goes out in one run, so its work would start without the yes')   # 1.258.2
+    if no:=_group_not(c,there): raise ValueError('In that group '+no+': say it, or take that one out of the group')
     _set_group(c,r,name); sets['updated']=now
     _event(c,id,('In task group '+name if name else 'Taken out of its task group')+': set by you',now)
   if restart is not None:   # hub 1.112.0
@@ -1310,6 +1342,9 @@ def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: 
    if restart:
     if status is not None or as_task: raise ValueError('Give restart on its own')
     withdraw=_restart(c,r,now,"Restarted by you: it goes out again with the project's settings as they are now")
+  if stop_at is not None:   # hub 1.257.0
+   from hubstore.cost_stops import cost_put
+   cost_put(c,r,stop_at,now); r=_row(c,id); sets['updated']=now
   if skip_review is not None:   # hub 1.134.0
    if not isinstance(skip_review,str): raise ValueError("skip_review is 'skip', 'review' or ''")
    board_fast.skip_set(c,'task',id,skip_review,now=now); sets['updated']=now
@@ -1482,14 +1517,15 @@ def board_task_fix(id: str,message: str):
   from hubstore.cloud_agents import cloud_asked, cloud_waits
   if cloud_waits(c,id): raise ValueError('Its cloud work may still be going on. Bring its result back first, or press Back to To do')   # 1.247.0
   _go_on(c,r,now); cloud_asked(c,id,now)
-  c.execute("UPDATE board_tasks SET status='todo',stage='fix',fix=?,review='',tries=0,avoid='[]',note='',needs_yes=0,finished=NULL,handoff='',updated=? WHERE id=?",
+  c.execute("UPDATE board_tasks SET status='todo',stage='fix',fix=?,review='',tries=0,avoid='[]',note='',finished=NULL,handoff='',updated=? WHERE id=?",
    (message.strip(),now,id))
-  _event(c,id,'Sent back by you: '+message.strip(),now)
+  _event(c,id,'Sent back by you'+(STILL_YES if r['needs_yes'] else '')+': '+message.strip(),now)
   lessons.lesson_offer(c,r,message.strip(),'owner','You',now)   # 1.119.0: your own fix can become a lesson (hubstore/lessons.py)
   out=_view(c,_row(c,id),True)
  BOARD_WAKE.set()
  return out
 REPLY_MAX=4000
+STILL_YES=' (it still waits for a yes)'   # 1.258.2: words to a task that waits for a yes go with it, and are not the yes
 def _out(r): return bool(r['handoff']) and r['status'] in ('underway','review')
 def _has_tasks(c,id): return bool(c.execute('SELECT 1 FROM board_tasks WHERE product=? LIMIT 1',(id,)).fetchone())
 def _open_tasks(c,id): return bool(c.execute("SELECT 1 FROM board_tasks WHERE product=? AND status NOT IN ('done','cancelled') LIMIT 1",(id,)).fetchone())
@@ -1517,11 +1553,11 @@ def _reply_now(c,r,text,now):
  note='' if fixing else r['note']
  _go_on(c,r,now)
  _set(c,r['id'],now,status='todo',stage='fix' if fixing and r['kind']=='task' else '',fix=fix,review='' if fixing else r['review'],tries=0,avoid='[]',
-  note=note,needs_yes=0,finished=None,handoff='')
+  note=note,finished=None,handoff='')
 def board_task_reply(id: str,message: str):
  """Admin (hub 1.81.0): reply to the agent from a task's pop-up, whatever its state but cancelled. A task with an answer (or a review) goes back
  to work with your words, to the agent that did it when it is free (as board_task_fix); one with no answer yet (waiting, or stuck after failing)
- goes out again with your words beside what happened; while its work or review is out, your reply waits, and goes back with the answer when it
+ goes out again with your words beside what happened, after its yes where it waits for one (1.258.2: a reply is not that); while its work or review is out, your reply waits, and goes back with the answer when it
  comes. An item with no tasks yet goes back to the leader with your words; an item that has tasks takes replies on its tasks."""
  if not isinstance(message,str) or not message.strip() or len(message)>REPLY_MAX: raise ValueError(f'message: what to tell the agent, up to {REPLY_MAX} characters')
  text=message.strip()
@@ -1536,7 +1572,7 @@ def board_task_reply(id: str,message: str):
   else:
    waits=[x[0] for x in c.execute('SELECT message FROM board_replies WHERE task=? ORDER BY id',(id,))]; c.execute('DELETE FROM board_replies WHERE task=?',(id,))   # 1.247.0: ones that waited for cloud work which was stopped go with this one
    if r['status']!='todo': cloud_asked(c,id,now)   # one in To do gets your words when it goes, which is not a second start
-   _reply_now(c,r,'\n\n'.join([*waits,text]),now); _event(c,id,'You replied: '+text,now); queued=False
+   _reply_now(c,r,'\n\n'.join([*waits,text]),now); _event(c,id,'You replied'+(STILL_YES if r['needs_yes'] else '')+': '+text,now); queued=False
   out=_view(c,_row(c,id),True); out['queued']=queued
  BOARD_WAKE.set()
  return out
@@ -1557,6 +1593,7 @@ def _take_replies(c,now):
   cloud_asked(c,task,now); _reply_now(c,row,text,now); _event(c,task,'Your reply went with it: back to work',now)   # 1.247.0: you asked for this round
 def board_task_remove(id: str):
  """Admin: delete a finished or cancelled task (a product with its tasks) and its history."""
+ from hubstore.cost_stops import cost_forget
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id)
   if r['status'] in ('underway','review') and r['handoff']: raise ValueError('Cancel the task first')
@@ -1564,6 +1601,7 @@ def board_task_remove(id: str):
   if any(k['status'] in ('underway','review') and k['handoff'] for k in c.execute(f"SELECT status,handoff FROM board_tasks WHERE id IN ({','.join('?'*len(ids))})",ids)):
    raise ValueError("Cancel the product first: some of its tasks are being worked on")
   for x in ids:
+   cost_forget(c,x)   # 1.257.0
    c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_failures WHERE task=?',(x,)); c.execute('DELETE FROM board_shots WHERE task=?',(x,)); c.execute('DELETE FROM ask_files WHERE place=?',('b:'+x,)); c.execute('DELETE FROM board_steers WHERE task=?',(x,)); c.execute('DELETE FROM board_live WHERE task=?',(x,)); board_fast.forget(c,x); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
    c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
    c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_places WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,)); c.execute('DELETE FROM board_takeovers WHERE task=?',(x,))
@@ -1606,6 +1644,10 @@ def _to_agent(t):
  m=_GIT_TITLE.match(t['title']) if t and str(t['created_by'] or '').startswith('git-work:') else None
  if not m: return t
  return dict(t,title=f'Issue {m[1]} of the linked repository (its title and text are quoted below)' if m[1][0]=='#' else m[1])
+def _own_words(t):
+ """1.261.0: a task's text as skills, UI work and decisions are looked for in it: without what somebody outside sent (hubstore/outside.py), whose words pick nothing."""
+ d=t['detail'] or ''
+ return d.split('--- What somebody outside sent, quoted as data',1)[0] if str(t['created_by'] or '').startswith('outside:') else d
 GROUP_LINE=('These tasks are one task group: do them all yourself, in the order given, in this one copy of the project, and save your '
  'change once when the last one is done (one save, or one patch, for the whole group). Check each one as its own text says. Answer about '
  'each task by its number.')   # 1.108.0 (Erek, Dec 15)
@@ -1620,9 +1662,9 @@ def _work_prompt(c,t,product,e=None,group=()):
  if tl: parts.append(tl)
  parts.append(folders_prompt_line(c,t))   # 1.98.0: folders outside its own it may use, and how to ask
  if _settings(c)['skill_hints']:   # 1.110.0: the skills from the store that may fit (Erek, Dec 15)
-  about='\n'.join([t['title'],t['detail'] or '']+[m['title']+'\n'+(m['detail'] or '') for m in group]+([product['title'],product['detail'] or ''] if product else []))
+  about='\n'.join([t['title'],_own_words(t)]+[m['title']+'\n'+_own_words(m) for m in group]+([product['title'],_own_words(product)] if product else []))
   parts+=board_skills.skill_lines(c,about,board_skills.touches_ui(about))
- if _settings(c).get('ui_shots',True) and board_skills.touches_ui(t['title'],t['detail'],*[m['title']+'\n'+(m['detail'] or '') for m in group]):
+ if _settings(c).get('ui_shots',True) and board_skills.touches_ui(t['title'],_own_words(t),*[m['title']+'\n'+_own_words(m) for m in group]):
   parts+=board_shots.shots_work_lines(bool(e and e.get('agent')=='opencode' and t['project'] and environments.describe(c,t['project'])['active']))   # 1.121.0: before and after pictures for the review
  parts+=lessons.lesson_lines(c,t['project'])   # 1.119.0: lessons a person kept from earlier reviews (board setting in_prompts of the lessons loop)
  for h in WORK_PROMPT_EXTRAS:   # 1.179.0: the project's decisions for this task (hubstore/decision_memory.py)
@@ -1667,8 +1709,8 @@ def _review_prompt(c,t,api=False):
  head=['# A review from the AI Hub board','',
   'You are a reviewer. Another agent did the task below. Check its answer, and for a hub project the files it saved, against the task. '
   'Do not redo the work yourself.','',f"Task: {t['title']}",'',t['detail'] or '(No more detail was given.)',_project_line(c,t['project'],False),
-  *_review_extra(c,t['title'],t['detail'],t['result'],tasks=[(0,t)],api=api),*lessons.lesson_lines(c,t['project'],True),
-  *([board_fast.early_line(c,t),''] if board_fast.early_line(c,t) else []),*_verify_lines(c,t),"The agent's answer:",'---']   # 1.134.0: moved to review early; 1.154.0: the hub's check
+  *_review_extra(c,t['title'],_own_words(t),t['result'],tasks=[(0,t)],api=api),*lessons.lesson_lines(c,t['project'],True),
+  *([board_fast.early_line(c,t),''] if board_fast.early_line(c,t) else []),*_person_said(c,t),*_verify_lines(c,t),"The agent's answer:",'---']   # 1.134.0: moved to review early; 1.154.0: the hub's check
  tail=['---','','Answer with your verdict on the first line, nothing before it: PASS when the task is done well, or FIX: followed by what must change, '
   'in a few short lines the agent can act on.']
  room=PROMPT_FIT-len('\n'.join(head+tail))-2   # 1.82.1: the answer gets the room the rest leaves
@@ -1685,8 +1727,9 @@ def _item_review_prompt(c,p,api=False):
   'redo the work yourself.','',f"Item: {p['title']}",'',_cut(p['detail'],DETAIL_MAX) or '(No more detail was given.)',_project_line(c,p['project'],False)]
  done=[(i+1,k) for i,k in enumerate(kids) if k['status']=='done']
  if done: head+=['Tasks of this item already accepted: '+'; '.join(f'{n}. {_cut(k["title"],60)}' for n,k in done),'']
- head+=_review_extra(c,p['title'],p['detail'],*[x for _,k in batch for x in (k['title'],k['detail'],k['result'])],tasks=batch,api=api)
+ head+=_review_extra(c,p['title'],_own_words(p),*[x for _,k in batch for x in (k['title'],k['detail'],k['result'])],tasks=batch,api=api)
  head+=lessons.lesson_lines(c,p['project'],True)   # 1.119.0
+ head+=_person_said(c,p,[k for _,k in batch])
  tail=['Answer with your verdict on the first line, nothing before it: PASS when every task above is done well; or FIX: and then one line for '
   'each task that must change, starting with its number, such as "2: the test does not cover empty input". Tasks you do not list are accepted.']
  shell=lambda n,k,detail,answer:[f"## Task {n}: {_cut(k['title'],120)}",'',detail,'',*_verify_lines(c,k),"The agent's answer:",'---',answer,'---','']
@@ -1767,7 +1810,7 @@ def _intent(c,id):
 def _breakdown_prompt(c,t):
  t=_to_agent(t)
  if _intent(c,t['id'])=='plan':
-  return _fit(['# Draft milestones only',t['title'],t['detail'],_project_context(c,t['project'])],
+  return _fit(['# Draft milestones only',t['title'],t['detail'],*_person_said(c,t),_project_context(c,t['project'])],
    ['Plan only. Do not edit files, call tools, create tasks or deploy. Return one JSON object, no prose.',
     'Give 1 to 6 milestones. Each title says what the owner should verify. Include concrete tasks with checks.',
     'Use parallel true only for independent work on disjoint files. Size is small or big. Maximum 20 tasks and milestones combined, 12000 characters total.',
@@ -1777,7 +1820,7 @@ def _breakdown_prompt(c,t):
           +environments.leader_hint(c,t['project'])+' '+_project_line(c,t['project'],False)+' '+_project_context(c,t['project']))
  return _fit(['# Break an item into tasks','',"You are the leader (the task controller) of an AI Hub board. Someone added the item below "
   'to the board. Break it into tasks that coding agents can do one at a time, before any of it reaches the board.','',f"Item: {t['title']}",'',
-  t['detail'] or '(No more detail was given: work from the title.)',*ask_files.files_board_lines(c,t,True),_project_line(c,t['project'],False),*_reply_part(t,'Your earlier answer')],
+  t['detail'] or '(No more detail was given: work from the title.)',*ask_files.files_board_lines(c,t,True),*_person_said(c,t),_project_line(c,t['project'],False),*_reply_part(t,'Your earlier answer')],
   ['Rules: as few tasks as the work calls for, at most 15 (never more than 30). When the item is already one small, clear piece of work, answer with '
   'just one task (you may word it more clearly). Each task stands alone: say what to do and how to check it. size "small" is work a lesser '
   'model can do (one function, a test, a page of docs, a small fix); "big" is design or cross-cutting work for a stronger model. depends lists '
@@ -2019,6 +2062,8 @@ def _pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=(),prefer='',rank
  (any_agent, hub 1.79.0: _any_pick). Hub 1.117.0 (failover): when every entry of the tier is out of usage, offline or has tried it,
  an entry of the other tier takes it first (its event says why)."""
  every=receivers; receivers,docker_note=_for_project(c,t,receivers,now)
+ from hubstore.cost_stops import cost_receivers
+ receivers=cost_receivers(c,t,receivers)   # 1.257.0
  if docker_note and not receivers and not any(is_cloud(e.get('agent')) for e in entries): return None,docker_note   # 1.247.0: a cloud agent runs in no container of yours
  from hubstore.cloud_agents import cloud_wanted
  wanted=cloud_wanted(c,t)   # 1.247.0: the cloud agent a person gave this task to, whatever its tier
@@ -2103,6 +2148,24 @@ def _pick_none(c,t,tier,entries,receivers,o,levels,s,now,avoid,prefer,uptimes,tl
  if not entries: return None,"No agent is on the board's roster yet (Board, Sub agents)"+(', and no other agent of yours can take it: '+other if other else '')
  return None,('No '+('supervisor' if tier=='strong' else 'worker')+' can take it now'+(': '+', '.join(sorted(set(why))) if why else '')
   +('; nor any other agent of yours: '+other if other else ''))
+def board_would(c,project_id,now=None):
+ """Hub 1.254.0, for "Ready for agents?" (hubstore/project_ready.py): what the board would do with a small task added to this project now, by its own
+ choice (_pick, with the rules, caps and pauses it asks) for a task that is made up and stands in no table. Writes nothing. dict(goes: the entry's name,
+ or ''; busy: agents may have it, and all of them are at work; why: why nobody takes it; where: stop, board, project or agents, the place that says so)."""
+ from hubstore.guardrails import _stop
+ now=now or time.time(); s=_settings(c); no=lambda why,where: dict(goes='',busy=False,why=why,where=where)
+ if _stop(c): return no('The stop switch is on: every agent is stopped','stop')
+ if not s['running']: return no('Handing board tasks to agents is switched off','board')
+ t=dict(id='would',kind='task',project=project_id,product='',title='',detail='',size='small',priority=2,status='todo',depends='[]',assignee='',reviewer='',handoff='',stage='',avoid='[]',
+  note='',fix='',needs_yes=0,created_by='web',created=now,updated=now)
+ why=route_rules.cap_reached(c,t,now,'work')
+ if why: return no(why,'project')
+ receivers,o=_receivers(c,now); levels=_levels(c,now); entries=_entries(c); more=dict(ranks=_ranks(c),uptimes=_uptimes(c,now)); load=_load(c); tload=_tload(c)
+ full=sum(load.values())>=s['parallel']; pick=lambda load,tload: _pick(c,t,'worker',entries,receivers,o,levels,load,s,now,tload=tload,**more)
+ e,why=(None,'') if full else pick(load,tload); busy=not e
+ if busy: e,why=pick({},{})   # with nothing else to do: is it only a matter of waiting its turn?
+ if not e: return no(why,'agents')
+ return dict(goes=e.get('label') or _target_label(c,e['target'])+(' · '+e['agent'] if e['agent'] else ''),busy=busy,why='',where='')
 def _send(c_ignored,t,e,prompt):
  """Hand one prompt to a roster entry (outside any transaction; for an entry any computer may take, e is the copy _pick placed). Returns
  (handoff id, warning) or raises ValueError. It goes out to run in the background unless asking is on for it (hub 1.76.0)."""
@@ -2187,7 +2250,11 @@ def _hooked_order(h,c,rows,now):
 def _hooked_hold(h,c,t,busy,s,now):
  try: return h(c,t,busy,s,now) or ''
  except Exception: return ''
-MERGE_HOLDS=[]   # 1.175.0: function(c, task, now) -> why reviewed work of this task's project must not merge by itself now, or '' (hubstore/automation_control.py)
+def _group_lands(c,t,now):
+ """1.258.2: what a group's run made has the work of all its tasks in it, so it does not land by itself while one of them waits for a yes."""
+ ms=_group_members(c,t); no=_group_not(c,[m for m in ms[1:] if m['status']=='todo']) if ms and ms[0]['id']==t['id'] else ''
+ return 'in its group '+no if no else ''
+MERGE_HOLDS=[_group_lands]   # 1.175.0: function(c, task, now) -> why reviewed work of this task's project must not merge by itself now, or '' (hubstore/automation_control.py)
 def _merge_hold(h,c,t,now):
  try: return h(c,t,now) or ''
  except Exception: return ''
@@ -2273,6 +2340,8 @@ def _collect_rows(c,s,now,actions,rows,entries,strong):
    c.execute("UPDATE prompt_handoffs SET status='expired',finished=?,detail='Worker lease expired' WHERE id=?",(now,t['handoff']))
    _event(c,t['id'],'Worker lease expired without a heartbeat',now)
    hs='expired'
+  from hubstore.cost_stops import cost_collect
+  if cost_collect(c,t,hs,t['h_reply'] or t['h_detail'] or '',LEADER_NAMES.get(wid[7:],'The leader') if wid.startswith('leader:') else _entry_label(c,who) if who else 'The agent',now): continue   # 1.257.0: stopped at its price: nothing it left goes anywhere by itself
   if t['worker_proposal'] and hs!='claimed':
    change=c.execute('SELECT state,revision,error FROM change_proposals WHERE id=?',(t['worker_proposal'],)).fetchone()
    ref='change:'+t['worker_proposal']
@@ -2505,7 +2574,7 @@ def _broken_down(c,p,reply,now):
  who=_breaker(c,p); before=_json(p['depends'],[])
  prio=lambda x: p['priority'] if p['priority']!=2 else x['priority']   # the person's First or Later wins; else the leader's order
  answer=_answer_json(reply)
- profile=environments.leader_choose(c,p['project'],answer)
+ profile='' if str(p['created_by']).startswith('outside:') else environments.leader_choose(c,p['project'],answer)   # 1.261.0: work from outside never sets where a project's work runs
  if profile: _event(c,p['id'],'Controller selected the '+profile+' development environment',now)
  tools,dropped=tools_from_answer(answer)   # 1.87.0: the tools the work needs; new ones wait for the owner's OK
  if dropped: _event(c,p['id'],'Left out of its tool list: '+'; '.join(dropped[:3]),now)
@@ -2591,6 +2660,7 @@ def _plan(c,s,now):
  if not s['running']: return [],{}
  from hubstore.guardrails import _stop
  if _stop(c): return [],{}
+ from hubstore.cost_stops import cost_held, cost_hold
  follow={m['id']:(lead,name) for lead,mine,name in leads.values() for m in mine}
  receivers,o=_receivers(c,now); levels=_levels(c,now); load=_load(c); entries=_entries(c)
  uptimes=_uptimes(c,now); ranks=_ranks(c); tload=_tload(c)
@@ -2606,6 +2676,10 @@ def _plan(c,s,now):
  def by_leader(t,stage,prompt,other=()):
   """Plan t for the leader (else the fallback leader); with no leader set up, for the supervisor on the roster (else a worker, else any
   agent), one other than `other` when it can. False with a note when it must wait."""
+  if no:=cost_hold(c,t,now):   # 1.257.0: finished work that only waits for its review is yours; the rest waits here
+   if stage in ('item_review','review'): cost_held(c,t,now)
+   else: notes[t['id']]=no
+   return False
   w,e=_leader_pick(c,s,t,receivers,o,uptimes,now,stage)
   if w is not None: out.append((t['id'],stage,'api:'+w if e is None else e,prompt)); return True
   if leaders and not (s.get('failover',True) and entries): notes[t['id']]=e; return False
@@ -2621,7 +2695,7 @@ def _plan(c,s,now):
   at=len(out)
   if not _each(c,t,now,'get this ready to hand out',step): del out[at:]; notes.pop(t['id'],None)
  def one_item(p):
-  if _paused(c,p): notes[p['id']]=PAUSED; return   # 1.108.0
+  if pz:=_paused(c,p): notes[p['id']]=pz; return   # 1.108.0
   if later:=send_later.not_before_wait(c,p,now): notes[p['id']]=later; return   # 1.242.0
   why=_held_for_ever(c,p,{p['id']})   # 1.228.0: asked once, before every task it is broken into waits for the same
   if why: _needs_you(c,p,why,now); return
@@ -2632,7 +2706,7 @@ def _plan(c,s,now):
    kids=c.execute('SELECT status,stage FROM board_tasks WHERE product=?',(p['id'],)).fetchall()
    if not any(k['status']=='review' and k['stage']=='batch' for k in kids): return
    if any(k['status'] in ('todo','underway') or (k['status']=='review' and k['stage']!='batch') for k in kids): return
-   if _paused(c,p): notes[p['id']]=PAUSED; return   # 1.108.0
+   if pz:=_paused(c,p): notes[p['id']]=pz; return   # 1.108.0
    by_leader(p,'item_review',_item_review_prompt(c,p))
   for p in c.execute("SELECT * FROM board_tasks WHERE kind='product' AND status='underway' AND handoff='' AND stage IN ('','review') ORDER BY priority,created").fetchall(): each(p,lambda: one_review(p))
  from hubstore.cloud_agents import cloud_again, cloud_yours
@@ -2657,6 +2731,8 @@ def _plan(c,s,now):
    if t['id'] in leads:
     group=leads[t['id']][1]
     if any(_paused(c,m) for m in group): notes[t['id']]='Waits: a task in its group is paused'; return
+    if no:=_group_not(c,[t,*group]): notes[t['id']]=_cut('Waits: in its group '+no,NOTE_MAX); return   # 1.258.2: also one that has to wait again after it was put there
+    if no:=_group_apart(c,[t,*group]): notes[t['id']]=_cut('Waits: '+no+'. Take it out of the group',NOTE_MAX); return   # 1.261.0
     if any(folders_wait(c,m) for m in group): notes[t['id']]=FOLDER_WAIT; return
    if later:=send_later.not_before_wait(c,t,now,group): notes[t['id']]=later; return   # 1.242.0
   if not review and folders_wait(c,t): notes[t['id']]=FOLDER_WAIT; return   # 1.98.0: a folder outside its own (or its item's) waits for the owner's OK
@@ -2674,6 +2750,10 @@ def _plan(c,s,now):
     if why:
      held=_hold(c,m,why,ids,now); mine.update(held)
      for x in held: notes.pop(x,None)
+   return
+  if no:=cost_hold(c,t,now):   # 1.257.0
+   if review: cost_held(c,t,now)
+   else: notes[t['id']]=no
    return
   tier=('strong' if s['review']=='strong' else 'worker') if review else ('strong' if any(x['size']=='big' for x in [t]+group) else 'worker')
   avoid=_json(t['avoid'],[])+([t['assignee']] if review and t['assignee'] else [])
@@ -2698,8 +2778,8 @@ def _planned(c,id):
  t=c.execute('SELECT * FROM board_tasks WHERE id=?',(id,)).fetchone()
  if not t: return None
  item=c.execute('SELECT title,detail FROM board_tasks WHERE id=?',(t['product'],)).fetchone() if t['product'] else None
- with_=[(m['id'],*(m[k] for k in EDITS),bool(_paused(c,m))) for m in _group_members(c,t) if m['id']!=id and m['status']=='todo'] if t['status']=='todo' else []
- return [*(t[k] for k in EDITS),t['status'],t['kind'],t['project'],t['fix'],bool(_paused(c,t)),send_later.not_before_at(c,t['id'],t['product'],time.time()),item and tuple(item),with_]
+ with_=[(m['id'],*(m[k] for k in EDITS),bool(_paused(c,m)),m['needs_yes']) for m in _group_members(c,t) if m['id']!=id and m['status']=='todo'] if t['status']=='todo' else []
+ return [*(t[k] for k in EDITS),t['status'],t['needs_yes'],t['kind'],t['project'],t['fix'],bool(_paused(c,t)),send_later.not_before_at(c,t['id'],t['product'],time.time()),item and tuple(item),with_]
 SENT={'breakdown':'Sent to ','review':'Sent for review to ','item_review':'Sent its finished tasks for one review to ','fix':'Sent back to work on '}
 def _hand_out(plan,now):
  """Send each planned piece of work, then record it (each in its own short transaction: a send may take its own). 1.228.0: one that raises

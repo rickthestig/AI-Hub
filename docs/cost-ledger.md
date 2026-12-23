@@ -35,11 +35,14 @@ for it (they still count in Usage and cost).
 
 ## Where
 
-Board, Work Log, **Cost ledger**: the month's totals, the unknown attempts carried from earlier months, and each attempt with its estimate,
-state, cost and number of reports. Ops (admin): `cost_ledger(month, project)` and `cost_ledger_attempt(id)`.
+Board, Work Log, **Cost ledger**: the month's totals, the unknown attempts carried from earlier months, and each attempt with its task, the agent it
+went to, its estimate, state, cost and number of reports. Ops (admin): `cost_ledger(month, project)` and `cost_ledger_attempt(id)`.
 
-## Not yet
+## What reports by itself
 
-The AI Hub client does not yet send `handoff` with the token reports it reads from transcripts, so board work reported by the client alone
-lands as unknown in the ledger (it still counts in Usage and cost). Agents and harnesses that know their hand-off can report with
+From client aihub-1.97.0 a computer reports a board run under its hand-off while it works, when the task has a price limit or **Count it from now on** is
+switched on ([stop-at-a-price.md](stop-at-a-price.md)). A limit set while the run is out is asked for in the hub's answer to its live view (`count`). A time ahead of the hub's clock counts as now. Its `seq` rises with every report and the last one is `final`. When a run goes on in an earlier conversation, the entry
+carries `before`: what the conversation had used until then, which belongs to the earlier hand-off and is taken off for this one.
+
+Other board work is not reported, so it is unknown in the ledger and missing from Usage and cost. Agents and harnesses that know their hand-off can report with
 `report_usage` and `handoff`.

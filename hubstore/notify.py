@@ -43,7 +43,8 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'impact':'Impact map: a change in one project may affect another project that uses it (the flagged project\'s Overview, Impact map)',   # hub 1.124.0 (hubstore/impact.py)
  'detections':'A detection rule opened a case: many files deleted, a key used from another computer or a new network, and the like (Settings, Security, Detections)',   # hub 1.126.0 (hubstore/detections.py)
  'rules':'A rule of a project sent an alert, or turned itself off after failing (a project\'s Settings tab, When this happens, do that)',   # hub 1.233.0 (hubstore/event_rules.py)
- 'again':'The same failure keeps coming back, or is back after it was fixed (Status, Keeps coming back; only where you tick it)'}   # hub 1.249.0 (hubstore/again.py)
+ 'again':'The same failure keeps coming back, or is back after it was fixed (Status, Keeps coming back; only where you tick it)',   # hub 1.249.0 (hubstore/again.py)
+ 'person_tasks':'A task for a person is due, late, done or came back (Board, For people)'}   # hub 1.259.0 (hubstore/people_tasks.py)
 NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
 # Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
 NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
@@ -54,14 +55,15 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
  'memories':'Your weekly memory check: memories of your projects that may be stale, unused or doubled up (your own page, Memories to check)',   # hub 1.80.0
  'dependencies':'Dependency checks: a new known security issue (or a newer version) in a project you maintain',   # hub 1.90.0
  'impact':'Impact map: a change in a project you are in may affect another project you are in',   # hub 1.124.0
- 'rules':'A rule in a project you maintain sent an alert, or turned itself off after failing'}   # hub 1.233.0
+ 'rules':'A rule in a project you maintain sent an alert, or turned itself off after failing',   # hub 1.233.0
+ 'person_tasks':'You were given a task, or one of yours is due or late (your own page, Your tasks)'}   # hub 1.259.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
 NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons','planted','again')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
 # Hub 1.109.0: ready-made choices of events for a destination, so a phone can be set to buzz only for what needs you. The portal shows them
 # as a list above each destination's boxes; a destination whose events match none of them shows Custom. Opt-in events are never in one.
-NT_PRESET_EVENTS={'needs_me':('asking','approvals','removal_asked','board','admins'),
- 'problems':('asking','approvals','removal_asked','board','admins','deploys','alerts','git','peers','handoffs','keys','networks','updates','detections'),
+NT_PRESET_EVENTS={'needs_me':('asking','approvals','removal_asked','board','admins','person_tasks'),
+ 'problems':('asking','approvals','removal_asked','board','admins','person_tasks','deploys','alerts','git','peers','handoffs','keys','networks','updates','detections'),
  'security':('admins','keys','networks','mode','people','detections')}   # 1.126.0: detections (hubstore/detections.py adds it once to destinations that had keys or networks)
 NT_PRESET_NAMES={'needs_me':'Only what needs me','problems':'What needs me and problems','everything':'Everything','security':'Security only'}
 def _nt_presets(person=False):

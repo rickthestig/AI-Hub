@@ -10,7 +10,7 @@
      the cards in the order they show; the history folds; on a wide screen it sits at the side, with the board left in view. If the full
      detail cannot be read, the pop-up still opens with what the board already knows and a Retry.
    - Select: tick cards (Select all in a column, or a run of them with Shift), then Set task group, Pause or Resume them, and since hub 1.239.0
-     Set priority, Back to To do, Review again or Cancel; a preview says which change and which are left out and why, how many running tasks
+     Set priority, Back to To do, Review again or Cancel tasks; a preview says which change and which are left out and why, how many running tasks
      stop or runs start, and the ones that fail stay ticked. No bulk approvals, deploys, Remove or Mark done.
    Nothing here uses innerHTML. */
 const BV_VIEW_KEY='aihub.board.view',bvSelected=new Set();
@@ -25,6 +25,7 @@ function bvMins(at){
   const m=Math.max(0,Math.round((Date.now()/1000-at)/60));
   return m<1?'just now':m<60?m+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d';
 }
+function bvAgo(at){const m=bvMins(at);return m&&m!=='just now'?m+' ago':m}
 function bvProject(t){
   if(!t.project)return '';
   if(t.project_name)return t.project_name;
@@ -41,8 +42,9 @@ function bvWho(t){
 function bvStatus(t){
   const p=t.pickup||{},since=bvMins(p.since||t.updated);
   const open=t.depends&&typeof boardTasks!=='undefined'?t.depends.filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)}).length:0;
-  if(t.status==='done')return {text:'Finished'+(t.updated?' · '+bvMins(t.updated)+' ago':''),kind:'success'};
+  if(t.status==='done')return {text:'Finished'+(t.updated?' · '+bvAgo(t.updated):''),kind:'success'};
   if(t.status==='cancelled')return {text:'Cancelled',kind:'neutral'};
+  if(t.waits_person)return {text:(t.paused_too?'Paused, and waits for ':'Waits for ')+(typeof pplWho==='function'?pplWho(t.id):'a person'),kind:'neutral'};   // hub 1.259.0 (static/js/people-tasks.js)
   if(t.paused)return {text:'Paused · resume it to go on',kind:'neutral'};
   if(t.not_before&&t.not_before>Date.now()/1000&&typeof laterWhen==='function')return {text:'Not before '+laterWhen(t.not_before),kind:'neutral'};   // hub 1.242.0
   if(t.needs_yes)return {text:'Waits for your yes',kind:'warn'};
@@ -60,7 +62,7 @@ function bvStatus(t){
   if(t.status==='review')return {text:(t.stage==='batch'?'Waiting to be reviewed with its item':'Being reviewed')+(since?' · '+since:''),kind:'info'};
   if(t.status==='underway'){
     if(p.alert==='unclaimed')return {text:'Waiting for a worker · '+since,kind:'warn'};
-    if(p.alert==='stalled')return {text:'The agent has gone quiet · last check-in '+(bvMins(p.heartbeat)||since)+' ago',kind:'warn'};
+    if(p.alert==='stalled')return {text:'The agent has gone quiet · last check-in '+(bvAgo(p.heartbeat)||bvAgo(p.since||t.updated)),kind:'warn'};
     if(p.lease==='lost')return {text:'The agent lost its hold on it · '+since,kind:'warn'};
     if(p.alert==='quiet')return {text:'Running, no output for '+bvMins(p.progress||p.since)+' (maybe a long build)',kind:'info'};
     return {text:'Running'+(p.taken_by?' on '+(p.computer||p.taken_by):'')+(since?' · '+since:''),kind:'info'};
@@ -179,7 +181,9 @@ function bvBulkPlan(kind,tasks,priority){
     else if(kind==='review'&&t.kind!=='product'&&t.status!=='needs_you')why='only a task in Needs you goes back to review';
     else if(kind==='review'&&!answered(t))why='it has no answer to review';
     else if(kind==='group'&&(t.kind!=='task'||t.status!=='todo'||t.handoff))why='only a waiting task joins a task group';
-    else if(kind==='pause'&&t.paused)why='already paused';
+    else if(kind==='group'&&t.needs_yes&&!t.group)why='it waits for your yes first';   // hub 1.258.2: a group goes out in one run
+    else if(kind==='pause'&&t.paused&&(!t.waits_person||t.paused_too))why='already paused';
+    else if(kind==='resume'&&t.waits_person&&!t.paused_too)why="waits for a person: open it to let it go without them";   // hub 1.259.0
     else if(kind==='resume'&&!t.paused)why='not paused';
     if(why)skip.push([t,why]);else change.push(t);
   }
@@ -204,7 +208,7 @@ function bvBulkBar(){
     let group='';
     if(kind==='group'){group=await askText({title:'Set task group',label:'Task group name for '+plan.change.length+' task'+(plan.change.length===1?'':'s'),hint:'Leave it empty to take them out of their group.',maxlength:60,yes:'Next'});if(group===null)return;group=group.trim().slice(0,60)}
     const left=plan.skip.length?'\n\nLeft out: '+plan.skip.map(([t,why])=>t.title+' ('+why+')').join('; '):'';
-    if(!await askYesNo({text:ask(plan.change.length,group||priority,bvBulkEffect(kind,plan.change),plan.change)+left,yes:label==='Cancel'?'Cancel them':label,...(danger?{danger:true,no:'Keep them'}:{})}))return;
+    if(!await askYesNo({text:ask(plan.change.length,group||priority,bvBulkEffect(kind,plan.change),plan.change)+left,yes:kind==='cancel'?'Cancel them':label,...(danger?{danger:true,no:'Keep them'}:{})}))return;
     const failed=[];
     for(const t of plan.change){
       const args=kind==='group'?{group}:kind==='priority'?{priority,...(t.kind==='product'?{with_tasks:true}:{})}:kind==='todo'?{status:'todo',was:{status:t.status}}:kind==='review'?{status:'review'}:kind==='cancel'?{status:'cancelled'}:{paused:kind==='pause'};
@@ -223,7 +227,7 @@ function bvBulkBar(){
     act('Set priority','priority',(k,p,x,change)=>`Give ${n(k)} the priority ${BOARD_PRIORITY.find(o=>o[0]===String(p))[1]}?`+(change.some(t=>t.kind==='product')?" An item's waiting tasks get it too.":'')),
     act('Back to To do','todo',(k,_,x)=>`Put ${n(k)} back in To do? ${x.start?'That starts '+countNoun(x.start,'new run')+', as agents are free.':'Nothing starts: '+(k===1?'it is':'they are')+' paused.'}`+(x.cloud?` The cloud work of ${n(x.cloud)} may still be going on. The hub no longer waits for its result, and the work is done again, which can use your plan a second time.`:'')),
     act('Review again','review',(k,_,x)=>`Send ${n(k)} back for review? ${x.start?'That starts '+countNoun(x.start,'new review')+'.':'Nobody reviews on this board, so '+(k===1?'it goes':'they go')+' to Done.'}`),
-    act('Cancel','cancel',(k,_,x)=>`Cancel ${n(k)}?`+(x.with?` ${countNoun(x.with,'task')} of the chosen items ${x.with===1?'goes':'go'} too.`:'')+(x.stop?` ${countNoun(x.stop,'running task')} ${x.stop===1?'stops':'stop'} now, and what ${x.stop===1?'it':'they'} did so far is not kept.`:(k===1?' It is not running now.':' None of them is running now.')),true),
+    act('Cancel tasks','cancel',(k,_,x)=>`Cancel ${n(k)}?`+(x.with?` ${countNoun(x.with,'task')} of the chosen items ${x.with===1?'goes':'go'} too.`:'')+(x.stop?` ${countNoun(x.stop,'running task')} ${x.stop===1?'stops':'stop'} now, and what ${x.stop===1?'it':'they'} did so far is not kept.`:(k===1?' It is not running now.':' None of them is running now.')),true),
     bButton('Clear','sm ghost',()=>{bvSelected.clear();bvLastTick='';for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
   if(had)[...bar.children].find(b=>b.textContent===had)?.focus({preventScroll:true});   // 1.231.0
 }
@@ -239,13 +243,13 @@ function bvSummary(t,acts){
   const s=bvStatus(t),p=t.pickup||{},box=el('section',undefined,'bv-summary');box.setAttribute('aria-label','Summary');
   const part=(h,...nodes)=>{const d=el('div',undefined,'bv-part');d.append(el('h3',h),...nodes);box.append(d)};
   const happened=el('p');happened.append(bvChip(s.text,s.kind));
-  if(t.updated)happened.append(' ',el('span','Last change '+bvMins(t.updated)+' ago','muted small-note'));
+  if(t.updated&&t.status!=='done')happened.append(' · ',el('span','Last change '+bvAgo(t.updated),'muted small-note'));   // Finished says when by itself
   part('What happened',happened);
   const blocks=[];
   if(t.needs_yes)blocks.push('It waits for your yes before it runs.');
   if(t.tools?.state==='needs_ok')blocks.push('It needs your OK on the tools it asked for.');
-  if(t.paused)blocks.push('It is paused.');
-  const open=(t.depends||[]).filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)});
+  if(t.waits_person)blocks.push('It waits for a person to do something first.');if(t.paused&&(!t.waits_person||t.paused_too))blocks.push('It is paused.');
+  const open=(['done','cancelled'].includes(t.status)?[]:t.depends||[]).filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)});
   if(open.length)blocks.push('It waits for '+open.length+' prerequisite'+(open.length===1?'':'s')+' to finish.');
   if(p.blocking?.length)blocks.push('It waits for '+p.blocking.map(b=>b.title||b.id).join(', ')+'.');
   if(p.alert==='unclaimed')blocks.push('No worker has taken it yet. Check that a computer with its agent is online and listening.');
@@ -256,17 +260,18 @@ function bvSummary(t,acts){
   part('What is blocking it',blocks.length?el('ul',undefined,'bv-list'):el('p','Nothing is blocking it.','muted'));
   if(blocks.length)box.lastChild.lastChild.append(...blocks.map(x=>el('li',x)));
   if(p.heartbeat||p.progress){   // a quiet agent may still be alive: say both apart
-    box.lastChild.append(el('p',[p.heartbeat&&'Last check-in '+bvMins(p.heartbeat)+' ago',p.progress?'last output '+bvMins(p.progress)+' ago':'no output yet'].filter(Boolean).join(' · '),'muted small-note'));
+    box.lastChild.append(el('p',[p.heartbeat&&'Last check-in '+bvAgo(p.heartbeat),p.progress?'last output '+bvAgo(p.progress):'no output yet'].filter(Boolean).join(' · '),'muted small-note'));
   }
   if(typeof uxBlockerBlock==='function'){const ux=uxBlockerBlock(t);if(ux)part('Next step',ux)}   // 1.206.0 (UX-19): the same explanation as Home (static/js/blockers.js)
   const names=[...acts.querySelectorAll('button')].map(b=>b.textContent).filter(x=>x&&!['Close','Previous','Next','Check again'].includes(x));
-  part('What you can do',el('p',names.length?'Use '+names.slice(0,4).join(', ')+(names.length>4?' and more':'')+' below, or reply to the agent.':'Nothing to do now. Close this or check again later.','muted'));
+  const kids=t.kind==='product'&&!!(t.tasks?t.tasks.length:Object.keys(t.parts||{}).length),reply=t.status==='cancelled'?'.':kids?'. To reply to an agent, open one of its tasks.':', or reply to the agent.';   // 1.258.1: as the end of the window says it
+  part('What you can do',el('p',names.length?'Use '+names.slice(0,4).join(', ')+(names.length>4?' and more':'')+' below'+reply:'Nothing to do now. Close this or check again later.','muted'));
   return box;
 }
-function bvEnhance(id){
+function bvEnhance(id,read){   // read (1.258.1): the task as boardOpen just read it. The board may not have loaded it: a link, a reload, a finished one
   const d=$('board-task-dialog'),body=$('board-task-body'),acts=$('board-task-actions');
   if(!d||!body||!acts)return;
-  const t=boardTasks.get(id)||{id,status:''};
+  const t={id,status:'',...boardTasks.get(id),...read};
   body.prepend(bvSummary(t,acts));
   // The history folds: it is there when wanted and does not push the actions down.
   for(const h of [...body.querySelectorAll('h3')]){
@@ -310,7 +315,7 @@ function bvFallback(id,err){
     let r;
     try{r=await f.call(this,id,...a)}catch(e){bvFallback(id,e);return}
     if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn
-    try{bvEnhance(id)}catch(e){}
+    try{bvEnhance(id,r)}catch(e){}
     return r;
   });
 }

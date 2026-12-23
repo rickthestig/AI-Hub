@@ -31,7 +31,7 @@ class SearchEverythingTests(unittest.TestCase):
   kinds={h['kind']:h for h in g['handoffs']}
   self.assertEqual(kinds['prompt']['id'],task); self.assertEqual(kinds['prompt']['from_label'],'Web portal'); self.assertFalse(kinds['prompt']['answered'])
   self.assertEqual((kinds['project']['project'],kinds['project']['name']),(p,'Atlas '+w))
-  self.assertEqual(got['counts'],{'projects':1,'files':1,'notes':1,'memories':2,'skills':1,'handoffs':2,'board':0})
+  self.assertEqual(got['counts'],{'projects':1,'files':1,'notes':1,'memories':2,'skills':1,'handoffs':2,'board':0,'people':0})
  def test_every_word_must_appear_in_a_hit_and_case_does_not_matter(self):
   w=word(); p=store.create_project('Words '+w)['id']
   store.memory_save(p,'m-'+w,'Alpha BRAVO '+w)

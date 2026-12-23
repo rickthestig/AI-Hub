@@ -152,10 +152,10 @@ def approvals_inbox():
  with connect() as c:
   going=deploys_by_themselves(c); deploys=_deploy_items(c)
   by_itself=[i for i in deploys if i['id'][7:] in going]; waiting=[i for i in deploys if i['id'][7:] not in going]+_removal_items(c)
-  decided=[dict(r) for r in c.execute('SELECT at,kind,project,item,what,asked_by,decided_by,decision FROM approval_decisions ORDER BY at DESC,id DESC LIMIT ?',(DECISIONS_SHOWN,))]
+  decided=[dict(r) for r in c.execute('SELECT at,kind,project,item,what,asked_by,decided_by,decision FROM approval_decisions ORDER BY at DESC,id DESC LIMIT ?',(DECISIONS_SHOWN+1,))]
  waiting+=_source_items()
  waiting.sort(key=lambda i:i.get('at') or 0)
- return dict(waiting=waiting,by_itself=by_itself,decided=decided,count=len(waiting))
+ return dict(waiting=waiting,by_itself=by_itself,decided=decided[:DECISIONS_SHOWN],decided_more=len(decided)>DECISIONS_SHOWN,count=len(waiting))   # decided_more: 1.258.1, there are older ones
 
 # ---- deciding ---------------------------------------------------------------------------------------------------------------------------
 def _split(id):

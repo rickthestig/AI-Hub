@@ -22,7 +22,7 @@ demo.prepare_at_start()
 from hubstore import start_from   # 1.106.0: a new hub whose owner chose a saved backup in setup takes it as its database here, before it is opened
 start_from.apply_at_start()
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, extra_hosts, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, plugin_data_web, preview_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, calendar_web, chat_web, desktop_web, device_signin_web, extra_hosts, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, outside_web, plugin_data_web, preview_web, progress_ops, progress_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
 from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
@@ -39,7 +39,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.253.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.261.2'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -59,7 +59,7 @@ def hub_status(include_storage: bool=True):
 OPS['hub_status']=hub_status
 OPS['demo_info']=demo.demo_info   # 1.125.0: whether this is the demo hub and when it next resets (the portal's banner)
 
-COMPUTER_ONLY=frozenset({'agent_key_issue','key_rotate_own','device_enroll','agent_keys_mine','signing_key_set','opencode_worker_config','opencode_key_fetch','worker_stack_files','plan_signin_fetch','plan_signin_return','plan_signin_login_report','setup_found_report'})   # 1.115.0: refused to an agent's own key (rpc below); 1.128.0: registering signing keys (hubstore/provenance.py)
+COMPUTER_ONLY=frozenset({'agent_key_issue','key_rotate_own','device_enroll','agent_keys_mine','signing_key_set','opencode_worker_config','opencode_key_fetch','worker_stack_files','plan_signin_fetch','plan_signin_return','plan_signin_login_report','setup_found_report','wake_report','wake_target'})   # 1.115.0: refused to an agent's own key (rpc below); 1.128.0: registering signing keys (hubstore/provenance.py)
 COMPUTER_ONLY|=frozenset({'conversation_key_set','handoff_conversation_keys','handoff_conversation_put','handoff_conversation_get'})   # conversation carrying: only the computer's own key holds the sealing keys (docs/conversation-carry.md)
 SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
 # 1.228.0: always a 503 when the database is at fault, since a client older than this hub gives up on any code it does not try again: it stops the
@@ -150,7 +150,7 @@ async def rpc(request):
    else:
     await run_in_threadpool(audit_web.done,audit_web.of(request.scope),op,args,None,PermissionError(why or 'Not allowed for your admin role'))
     return JSONResponse({'error':why or 'Not allowed for your admin role'},status_code=403)
-  rules=health_ops.behind(op,args)   # 1.248.0: whose fresh sign-in counts: the operation behind a fix, else the call itself
+  rules=progress_ops.opens(op,args) or health_ops.behind(op,args)   # 1.260.0: what of a change to a progress page opens something; 1.248.0: whose fresh sign-in counts: the operation behind a fix, else the call itself
   if person and ((op in PERSON_STEPUP and op in PERSON) or (actor and rules in portal_login.STEPUP)) and not person['fresh']:   # team sign-in's step-up: sign in with the provider again first
    await run_in_threadpool(audit_web.done,audit_web.of(request.scope),*health_ops.audited(op,args),None,PermissionError('Needs a fresh sign-in first'))
    url=f"{oauth_store.ISSUER}/oauth/sso-start?p={urllib.parse.quote(person['provider'],safe='')}&stepup=1"
@@ -188,7 +188,7 @@ STYLE_BUNDLE_FILES=('style.css','palettes.css','settings-menu.css')
 CORE_WAVE2_3_FILES=('js/locks.js','js/scratchpad.js','js/people.js','js/state.js','js/start-page.js','js/task-inbox.js','js/routines.js','js/offsite.js','js/sso.js','js/admins.js','js/groups.js','js/scim.js')
 UI_CSS_BUNDLE_FILES=('ui/ui.css','ui/extras.css')
 UI_JS_BUNDLE_FILES=tuple('ui/'+n+'.js' for n in ('core','spark-cards','file-map','change-bars','computer-strip','storage-chart','glance','checks','newest-skills','handoff-target','save-facts','memory-scopes','prune-preview','bursts','command-palette','project-order','skill-groups','client-versions','start'))
-_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-previews.js','js/me-event-rules.js','js/me-git-work.js','js/me-health.js','js/again.js','js/me-memories.js')
+_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-previews.js','js/me-event-rules.js','js/me-git-work.js','js/me-health.js','js/again.js','js/me-people-tasks.js','js/me-memories.js')
 _DEFER_SCRIPT_RE=re.compile(r'<script src="static/([^"]+)" defer></script>')
 _ASSET_LOCK=threading.Lock()
 _ASSET_STATE=None
@@ -420,7 +420,7 @@ async def lifespan(app):
   preview_web.relay.on_stop()   # 1.246.0: a stop ends the computers' waiting calls at once
   async with mcp.session_manager.run(): yield
  finally: stop.set()
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,*preview_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,*calendar_web.ROUTES,*outside_web.ROUTES,*progress_web.ROUTES,*preview_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
 _NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/','/client/aihub-client.zip')
 class _SelectiveGZip:
@@ -497,6 +497,21 @@ class Guard:
    scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong links are capped per address; a working one lifts it
    await self.app(scope,receive,sent)
    if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
+  if calendar_web.is_calendar(path):   # 1.255.0: a calendar app reading an owner's calendar feed, proven by the feed's own token (hubstore/calendar_feed.py), never by the portal's token, a session or a computer's key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,'/remote/calendar/')   # never the path: it holds the token
+   return
+  if progress_web.is_progress(path):   # 1.260.0: a progress page for someone without an account, proven by the page's own token (hubstore/progress_pages.py), never by the portal's token, a session or a computer's key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,'/remote/progress/')   # never the path: it holds the token
+   return
+  if outside_web.is_outside(path):   # 1.261.0: a script or a service that starts work an owner prepared, proven by the address's own token or signature (hubstore/outside.py), never by the portal's token, a session or a computer's key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,'/remote/in/')   # never the path: it holds the token
    return
   if admin_api_web.is_admin_api(path):   # 1.65.0: the admin API and metrics, protected by an admin API key (aia_...), never by the portal's token, a session or a computer's key
    scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # refused calls are capped per address; a good key lifts it

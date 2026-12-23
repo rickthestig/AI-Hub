@@ -305,7 +305,7 @@ function btViewShow(text){   // show a view's layout; '' goes back to what was t
   wrap('boardDraw',f=>function(...a){
     if(!btOn())return f.apply(this,a);
     const b=boardLast,on=typeof bfOn==='function'&&bfOn(),pick=l=>on?(l||[]).filter(bfFits):l||[];
-    boardRunsDraw(on&&b.repeating?{...b.repeating,open:pick(b.repeating.open)}:b.repeating);boardDependenciesDraw();
+    boardRunsDraw(on&&b.repeating?{...b.repeating,open:pick(b.repeating.open),open_all:(b.repeating.open||[]).length}:b.repeating);boardDependenciesDraw();
     btDraw();if(typeof bfDrawn==='function')bfDrawn();
   });
   wrap('bvSetMode',f=>function(box,mode,save){

@@ -118,6 +118,7 @@ def handle_task(hub,task,conf):
  if task['kind']=='deploy_observe': return hub.client_part('docker_deploy').observe_task(hub,task,conf)   # aihub-1.82.0: a live deploy watched
  if task['kind']=='deploy_rollback': return hub.client_part('docker_deploy').rollback_task(hub,task,conf)   # aihub-1.82.0: back to a known version
  if task['kind']=='maint_test': return hub.client_part('maint_tests').task(hub,task,conf)   # aihub-1.84.0: a scheduled test on a pinned revision
+ if task['kind']=='wake': return hub.client_part('wake').task(hub,task,conf)   # aihub-1.97.0: wake another computer on this network, only where its owner allowed it (hub 1.258.0)
  if task['kind']=='fixture_cleanup': return hub.client_part('maint_tests').cleanup_task(hub,task,conf)   # aihub-1.88.0: a fixture instance's volumes removed (hub 1.186.0)
  entry=conf['projects'].get(task['project'])
  if not entry: return 'skipped','This device has no local folder for the project (agent.json)'
@@ -237,6 +238,8 @@ def agent_loop(hub,once=False,interval=30):
   if docker_stacks and not once: docker_stacks()
   secrets=getattr(hub,'report_secrets',None)   # hub 1.99.0: which secret names this computer has, never a value (at most every 10 minutes, or on change)
   if secrets: secrets()
+  waking=getattr(hub,'report_wake',None)   # hub 1.258.0: this computer may be woken, or wake others, only while its owner allows it here (aihub.py wake on)
+  if waking: waking()
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()
  def look_in():

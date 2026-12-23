@@ -57,6 +57,10 @@ class WeeklyDigestBuildTests(unittest.TestCase):
   with store.connect() as c: c.execute(f"INSERT INTO board_tasks({','.join(row)}) VALUES({','.join('?'*len(row))})",tuple(row.values()))
   self.rows.append(('board_tasks','id',id)); return id
  def build(self): return wd._wd_build(self.W,self.W+7*DAY,self.W+7*DAY,datetime.timezone.utc)
+ def test_a_lesson_that_waits_says_its_own_name(self):
+  """Hub 1.261.1: eight that waited were eight times the same line."""
+  self.assertEqual(wd._wd_what(dict(kind='lesson',name='Lesson: say the unit',what='keep a lesson from board reviews as a memory of P')),'keep the lesson: say the unit')
+  for x in (dict(kind='lesson',name='',what='keep a lesson'),dict(kind='memory',name='N',what='change N')): self.assertEqual(wd._wd_what(x),x['what'])
  def test_the_week_is_summed_up(self):
   before=self.build()
   self.task('Write the parser '+self.t,'done',finished=self.W+2*DAY)

@@ -34,7 +34,7 @@ Connections are hidden) and only the calls on the demo's list (`VISITOR_READS` a
 - **Limits:** 1 MiB per request (so no large uploads), 120 changes an hour from one address, and 20 MiB of changes a day for the whole
   hub (`AI_DEMO_WRITES_PER_HOUR`, `AI_DEMO_BYTES_PER_DAY`, `AI_DEMO_MAX_PROJECTS`).
 - **Paths:** only the portal, its files and downloads, `/api/rpc` and `/mcp` are served. Sign-in, setup, connectors (OAuth), team
-  sign-in, SCIM, chat, tracker and desktop alert endpoints, share links, the admin API and off-disk copies answer 404.
+  sign-in, SCIM, chat, tracker and desktop alert endpoints, share links, progress pages, the admin API and off-disk copies answer 404.
 - A banner at the top says it is a demo, that anyone can see and change it, when it next resets, and not to put anything private in it.
 
 ## What else is different

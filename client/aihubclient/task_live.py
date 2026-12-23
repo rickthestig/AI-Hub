@@ -9,7 +9,10 @@ it again), and the steers a person sends from the task's pop-up come back:
 - take over: the run stops, its folder stays, the hub moves the task to Needs you, and `aihub.py task takeover --id ID` opens the agent there;
 - wrap (aihub-1.65.0, hub 1.134.0: Move to review): the run stops and what it has so far goes back as a finished run (its answer, a patch it
   wrote, or for a Docker OpenCode worker a patch of its checkout as the agent left it: worker_wrap.py), and the hub sends it to review. The
-  client tells the hub it can do this (prompt_handoff_live can=['wrap']); an older hub that does not take can gets the call without it.
+  client tells the hub it can do this (prompt_handoff_live can=['wrap']); an older hub that does not take can gets the call without it;
+- the same with the text price (aihub-1.97.0, hub 1.257.0: stop at a price; run_cost.py): the run stops, what the agent said last goes back, and
+  nothing unfinished is saved by itself. A run that had ended by itself says so instead. A limit set while the run is out: the hub's answer says count,
+  and the run's meter wakes up (`count` in what the client says it can, while that is possible).
 
 An older hub (no prompt_handoff_live) turns all of this off for the run: the agent runs as before."""
 import contextlib
@@ -25,6 +28,7 @@ from .task_claims import claim_child
 from .task_lease import _LeaseLost
 
 FAST, SLOW, PIECE, HOLD = 2, 20, 64 * 1024, 4096
+PRICE = 'price'   # aihub-1.97.0: the text of the wrap steer that stops a run at its task's price limit
 _current = {}
 _lock = threading.Lock()
 
@@ -43,7 +47,9 @@ class Live:
         self.text, self.done, self.steers, self.seen = '', [], [], set()
         self.state, self.values, self.off, self.every = 'running', (), False, SLOW
         self.pause_hours = 2.0
-        self.wrapped, self.can = False, ['wrap']   # aihub-1.65.0: Move to review
+        self.wrapped, self.can = False, ['wrap', 'price']   # aihub-1.65.0: Move to review; aihub-1.97.0: stop at a price
+        self.priced, self.meter = False, None   # aihub-1.97.0: stopped at the task's price limit; what counts this run (run_cost.py)
+        self.review_priced = False   # aihub-1.97.0: the price limit stopped that review
         self.review_stopped = False   # aihub-1.70.2: Move to review stopped the advisory review (ReviewLive below)
         self.wake, self.stop = threading.Event(), threading.Event()
 
@@ -57,6 +63,11 @@ class Live:
         with self.lock:
             self.done.append({'id': steer_id, 'result': result, 'detail': str(detail)[:1000]})
         self.wake.set()
+
+    def halt(self, why):
+        """aihub-1.97.0: end the run from here, as a run that failed for this reason."""
+        with self.lock:
+            self.steers.append({'id': '', 'kind': 'halt', 'text': why})
 
     def take(self):
         """The steers that came in and are not acted on yet, oldest first."""
@@ -86,7 +97,7 @@ class Live:
         if piece and self.values:
             from .task_save import _scrub
             piece = _scrub(self.hub, piece, self.values)
-        extra = {'can': self.can} if self.can else {}
+        extra = {'can': self.can + (['count'] if self.meter and self.meter.ready else [])} if self.can else {}
         try:
             r = self.hub.api('prompt_handoff_live', _retries=False, _timeout=10, handoff_id=self.id, chunk=piece,
                              state='ended' if final else self.state, done=done, **extra)
@@ -106,6 +117,12 @@ class Live:
         self.every = FAST if r.get('every') == FAST or r.get('watching') else SLOW
         with contextlib.suppress(TypeError, ValueError):
             self.pause_hours = float(r.get('pause_hours') or self.pause_hours)
+        if self.meter and ('count' in r or 'count_must' in r):   # aihub-1.97.0
+            if r.get('count') is True:
+                with contextlib.suppress(Exception):
+                    self.meter.wake(r.get('count_must'))
+            else:
+                self.meter.must = False   # its limit was taken off
         new = [s for s in r.get('steers') or [] if isinstance(s, dict) and s.get('id') not in self.seen]
         if new:
             with self.lock:
@@ -130,6 +147,9 @@ def watch(hub, task):
     live = Live(hub, task['id'])
     with _lock:
         _current[task['id']] = live
+    if task.get('from_device') == 'web' and not task.get('talk') and not task.get('text_run'):   # aihub-1.97.0 (hub 1.257.0): counts only when the hub asks, now or while it runs
+        from . import run_cost
+        live.meter = run_cost.Meter(hub, task, live)
     worker = threading.Thread(target=live.loop, name='task-live', daemon=True)
     worker.start()
     finished = False
@@ -140,6 +160,10 @@ def watch(hub, task):
         live.stop.set()
         live.wake.set()
         worker.join(timeout=12)
+        if live.meter:   # aihub-1.97.0: the last report first, then hear whether it was one too many
+            with contextlib.suppress(Exception):
+                live.meter.finish()
+                live.flush()
         with contextlib.suppress(Exception):
             settle(live, finished)
         with contextlib.suppress(Exception):
@@ -159,7 +183,11 @@ def settle(live, finished):
     after a finished run is done (the work goes back as it is and the hub sends it to review); anything else could not be done."""
     for s in live.take():
         kind, sid = s.get('kind'), s.get('id')
-        if kind == 'wrap' and finished:
+        if kind == 'halt':
+            continue
+        if kind == 'wrap' and s.get('text') == PRICE:   # aihub-1.97.0: nothing was stopped, so this is finished work
+            live.result(sid, 'failed', 'The agent had already finished its run')
+        elif kind == 'wrap' and finished:
             live.result(sid, 'done', 'The agent had already finished, so its work goes to review as it is')
         else:
             live.result(sid, 'failed', 'The agent had already finished its run' if finished else 'The run ended before this could be done')
@@ -174,15 +202,20 @@ class ReviewLive:
 
     def __init__(self, live):
         self.live, self.id, self.values = live, live.id, ()
+        self.meter, self._price = None, set()   # aihub-1.97.0
 
     def write(self, text):
         pass
 
     def result(self, steer_id, result, detail=''):
+        if steer_id in self._price and result == 'done':   # aihub-1.97.0: the work itself was finished; only its advisory review was stopped
+            result, detail = 'failed', 'The agent had already finished its work. Its advisory review was stopped'
         self.live.result(steer_id, result, detail)
 
     def take(self):
-        return self.live.take_kinds(self.KINDS)
+        got = self.live.take_kinds(self.KINDS)
+        self._price.update(s.get('id') for s in got if s.get('kind') == 'wrap' and s.get('text') == PRICE)
+        return got
 
     @property
     def state(self):
@@ -197,6 +230,14 @@ class ReviewLive:
         return self.live.pause_hours
 
     @property
+    def priced(self):   # aihub-1.97.0
+        return self.live.review_priced
+
+    @priced.setter
+    def priced(self, value):
+        self.live.review_priced = bool(value)
+
+    @property
     def wrapped(self):
         return self.live.review_stopped
 
@@ -204,7 +245,7 @@ class ReviewLive:
     def wrapped(self, value):
         self.live.review_stopped = bool(value)
         if value:
-            self.live.write('\n[AI Hub: a person moved this task to review; the independent review stopped and the work goes as it is]\n')
+            self.live.write('\n[AI Hub: ' + ('the price limit of this task is reached' if self.priced else 'a person moved this task to review') + '; the independent review stopped and the work goes as it is]\n')
 
 
 def review_live(task_id):
@@ -337,7 +378,13 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
             live.write(f'\n[AI Hub: a person sent a note; the agent carries on with it]\n')
             continue
         if outcome[0] == 'wrap':   # aihub-1.65.0: Move to review: what it has so far goes back as a finished run
+            live.priced = outcome[2] == PRICE
             live.wrapped = True
+            if live.priced:   # aihub-1.97.0: what it had said so far is in its transcript (claude -p prints nothing before it is done)
+                from .run_cost import PRICE_NOTE
+                live.write('\n[AI Hub: the price limit of this task is reached; the agent stopped]\n')
+                said = live.meter.last_text() if live.meter else ''
+                return 0, (said or ''.join(out).strip()) + PRICE_NOTE, ''.join(errs)
             live.write('\n[AI Hub: a person moved this task to review; the agent stopped and hands back what it has so far]\n')
             note = ('\n\n(A person stopped this run early to move it to review, so the work may be unfinished. The output above is what the '
                     'agent had printed when it was stopped.)')
@@ -353,7 +400,8 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
 
 
 def _watch(proc, controls, live, budget):
-    """Wait for the run, acting on steers: ('exit', code or reason), ('nudge', note, budget left), ('takeover', steer id) or ('wrap', steer id)."""
+    """Wait for the run, acting on steers: ('exit', code or reason), ('nudge', note, budget left), ('takeover', steer id) or
+    ('wrap', steer id, its text)."""
     started, paused_at, paused_for = time.monotonic(), None, 0.0
     while True:
         try:
@@ -396,7 +444,10 @@ def _watch(proc, controls, live, budget):
                 elif kind == 'wrap':   # aihub-1.65.0
                     controls.stop(proc)
                     live.result(sid, 'done')
-                    return ('wrap', sid)
+                    return ('wrap', sid, s.get('text') or '')
+                elif kind == 'halt':   # aihub-1.97.0: this client ends it itself (run_cost.py)
+                    controls.stop(proc)
+                    return ('exit', str(s.get('text') or 'stopped'))
                 elif kind not in ('pause', 'resume'):
                     raise OSError('Unknown steer ' + str(kind))
                 live.result(sid, 'done')

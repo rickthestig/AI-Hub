@@ -6,7 +6,7 @@ docs/history.md. Keep an item here until what it still needs is done; then move 
 
 ## DASH
 
-Owner: Claude Duet. Latest version: 1.253.0.
+Owner: Claude Duet. Latest version: 1.261.2.
 
 What came after SOLID (Erek, Dec 22: "Let's keep going with the hub work, start with the Git ignore change then keep working on improvements, like draggable and
 resizable widgets like in service now").
@@ -31,6 +31,18 @@ resizable widgets like in service now").
 - 1.251.0 with client aihub-1.96.0: A waiting agent answered from any device, off until switched on at the computer (releases/1.251.0.md, pending/answer-an-agent-2026-12-22.md, answer-an-agent.md).
 - 1.252.0: Ask the hub a question: its sources, and an answer written from them on request (releases/1.252.0.md, pending/ask-the-hub-2026-12-22.md, ask-the-hub.md).
 - 1.253.0: Suggestions from finished work, kept only by the person they are for (releases/1.253.0.md, pending/suggestions-from-sessions-2026-12-22.md, lessons.md).
+- 1.254.0: What would help an agent find its way in a project, with one button for each missing thing (releases/1.254.0.md, pending/ready-for-agents-2026-12-22.md, ready-for-agents.md).
+- 1.255.0: A project copied from any revision with every limit, and what runs next as a calendar feed, off until made (releases/1.255.0.md, pending/copy-a-project-2026-12-22.md, copy-a-project.md).
+- 1.256.0: What a plan costs beside what the same work would have cost by use (releases/1.256.0.md, pending/plan-worth-2026-12-23.md, does-my-plan-pay-off.md).
+- 1.257.0 with client aihub-1.97.0: A price limit on a board task or item: the agent stops at about that price and waits (releases/1.257.0.md, pending/stop-at-a-price-2026-12-23.md, stop-at-a-price.md).
+- 1.258.0: A sleeping computer woken when work waits, off until switched on at the computers (releases/1.258.0.md, pending/wake-2026-12-22.md, other-computers.md).
+- 1.258.1: 39 faults found by looking through the signed-in portal at 1440, 900 and 500 px on Dec 23 (releases/1.258.1.md).
+- 1.258.2: Work that waits for a yes really waits: in a task group, at landing and after a reply; text from GitHub loses every hidden character (releases/1.258.2.md, pending/waits-for-a-yes-2026-12-23.md, git-work.md).
+- 1.259.0: Tasks for people: given by a day with reminders, ticked off, and agent work that waits until the person is done (releases/1.259.0.md, pending/tasks-for-people-2026-12-23.md, tasks-for-people.md).
+- 1.260.0: A page that shows someone without an account how work stands, in the words an owner wrote; none exists until one is made (releases/1.260.0.md, pending/progress-page-2026-12-23.md, progress-page.md).
+- 1.261.0: Start from outside: an address an owner makes starts work the owner wrote, each behind a yes; none exists until one is made (releases/1.261.0.md, pending/start-from-outside-2026-12-23.md, start-from-outside.md).
+- 1.261.1: small things seen on the newest screens in the signed-in portal (releases/1.261.1.md).
+- 1.261.2: a project opened by its link showed an error, because two scripts gave one id to two things (releases/1.261.2.md).
 
 What it still needs: `aihub.py update` on each computer; a real Windows folder; Arrange on a real phone, in Safari and Firefox.
 

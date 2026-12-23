@@ -27,8 +27,8 @@ function ruleTryWhy(g,io){
   for(const x of g.rows){const p=eventRuleNode('p',undefined,'small-note event-rule-run');p.append(ruleTryPill(x.state),' ',io.time(x.at),' · '+x.what+(x.detail?'. '+x.detail:''));box.append(p)}
   return box;
 }
-/* The days to look back, and the button that does it. args(): what the hub is asked about (a rule's id, or the settings in the form). */
+/* The days to look back, and the button that does it. args(): what the hub is asked about (a rule's id, or the settings in the form); null when something is missing there. */
 function ruleTryControls(io,args,out){
   const n=eventRuleSelect([['7','the last 7 days'],['14','the last 14 days'],['30','the last 30 days'],['60','the last 60 days']],'14'),wrap=eventRuleNode('span',undefined,'rule-try-controls');n.setAttribute('aria-label','How far back to try it');
-  wrap.append(eventRuleButton('Try it over','',io,async()=>{out.replaceChildren(ruleTryPast(await io.call('history',{...args(),back:Number(n.value)}),io))}),' ',n);return wrap;
+  wrap.append(eventRuleButton('Try it over','',io,async()=>{const a=args();if(a)out.replaceChildren(ruleTryPast(await io.call('history',{...a,back:Number(n.value)}),io))}),' ',n);return wrap;
 }

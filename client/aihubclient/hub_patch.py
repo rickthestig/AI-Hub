@@ -10,11 +10,13 @@ Only plain text changes are taken: a changed file becomes a diff edit, a new fil
 copies, binary changes and paths that leave the project (absolute, drive letters, ..) are refused, and nothing is saved then.
 """
 import json
+import os
 import re
 from pathlib import Path, PurePosixPath
 
 PATCH_FILE = 'hub-changes.patch'
 NOTE_FILE = 'hub-changes.json'
+ASIDE = 'hub-changes.stopped'   # aihub-1.97.0: the start of the name of a change that a stopped run left (set_aside)
 MAX_BYTES = 3_500_000  # one save over the hub's API is at most 4 MiB, with room for the rest of the call
 MAX_FILES = 500        # the hub's patch_files takes at most 500 edits
 HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
@@ -184,7 +186,23 @@ def others(folder):
     folder = Path(folder)
     if not folder.is_dir():
         return []
-    return sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix in ('.patch', '.diff') and p.name != PATCH_FILE)
+    return sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix in ('.patch', '.diff') and p.name != PATCH_FILE and not p.name.startswith(ASIDE))
+
+
+def set_aside(folder):
+    """aihub-1.97.0: before work goes on in the folder of a run that was stopped: the unfinished change it left gets another name, so only one written from here
+    on is saved. Returns that name, or '' when there was none."""
+    folder, kept = Path(folder), ''
+    for name in (PATCH_FILE, NOTE_FILE):
+        old = folder / name
+        if old.is_symlink() or old.exists():
+            n, new = 1, folder / (ASIDE + old.suffix)
+            while new.exists() or new.is_symlink():
+                n += 1
+                new = folder / f'{ASIDE}-{n}{old.suffix}'
+            os.replace(old, new)
+            kept = kept or (new.name if name == PATCH_FILE else '')
+    return kept
 
 
 def revision(hub, project_id):

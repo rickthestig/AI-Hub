@@ -153,7 +153,7 @@ const load=(env,...files)=>{for(const f of files)vm.runInContext(read(f),env,{fi
 /* ---- 1. The words ---- */
 const {GLOSSARY}=require(path.join(top,'static/js/glossary-terms.js'));
 const md=require(path.join(top,'static/js/markdown.js'));
-assert(GLOSSARY.length>=25&&GLOSSARY.length<=40,'about 25 to 40 words: '+GLOSSARY.length);
+assert(GLOSSARY.length>=25&&GLOSSARY.length<=45,'about 25 to 45 words: '+GLOSSARY.length);
 const ids=new Set(),claimed=new Map();
 function slugs(text){   // the heading addresses markdown.js gives a guide, repeats numbered as mdBuild numbers them
   const seen=new Map(),out=new Set();

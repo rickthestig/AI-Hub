@@ -325,8 +325,8 @@ async function setupDiscoveryRulesLoad(v){
     const reason=u.month_incomplete?'Usage records may have expired':u.month_unpriced?u.month_unpriced+' unpriced tokens':
       u.month_spend>=limit?'Limit reached':Number((u.month_spend+held+reserve).toFixed(10))>limit?'Insufficient funds for the next assignment':'';
     const status=reason?'New board work paused. '+reason:fmtMoney(left,{min:4,max:4})+' remaining';
-    const detail=reserve?' $'+held.toFixed(4)+' held for '+active+' active.':'';
-    out.push(el('p',label+' ('+u.month+') $'+u.month_spend.toFixed(4)+' of $'+limit+' used.'+detail+' '+status+'.',reason?'small-note warn-text':'small-note'));
+    const detail=reserve?' $'+held.toFixed(4)+' held for '+active+' active.':'',apart=u.month_unpriced_apart?' Not in it: '+u.month_unpriced_apart+' tokens without a price of work that has a price limit. They stop no other work.':'';   // hub 1.257.0
+    out.push(el('p',label+' ('+u.month+') $'+u.month_spend.toFixed(4)+' of $'+limit+' used.'+detail+' '+status+'.'+apart,reason?'small-note warn-text':'small-note'));
   }
   if(setupDiscoveryMay('setup_route_rules_set'))out.push(...setupDiscoveryRulesForm(v,r,scope));
   out.push(...setupDiscoveryDryRun(v,scope));

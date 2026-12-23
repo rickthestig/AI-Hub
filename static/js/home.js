@@ -70,7 +70,8 @@ async function homeRefresh(){
     const sources=[
       ['board','board_list','Tasks',{done:0}],['inbox','approvals_inbox','Approvals'],['incidents','decision_inbox','Decisions'],
       ['insights','board_insights','Workers and runs'],['list','list_projects','Projects'],
-      ['deploys','deploy_pipelines','Deployments'],...(typeof agentAskOpen==='function'?[['asks','agent_asks_list','Waiting agents']]:[])   // 1.251.0 (static/js/agent-asks.js)
+      ['deploys','deploy_pipelines','Deployments'],...(typeof agentAskOpen==='function'?[['asks','agent_asks_list','Waiting agents']]:[]),   // 1.251.0 (static/js/agent-asks.js)
+      ...(typeof pplRow==='function'?[['people','people_tasks_list','Tasks for people',{done:0}]]:[])   // 1.259.0 (static/js/people-tasks.js)
     ].filter(([,op])=>portalMay(op,who));
     let pending=sources.length;
     state.textContent='Updating Home...';
@@ -87,7 +88,7 @@ async function homeRefresh(){
     };
     function paint(){
       if(generation!==homeGeneration||currentView!=='home'||document.hidden)return;
-      const {board,inbox,insights,list,deploys,incidents,asks}=data;
+      const {board,inbox,insights,list,deploys,incidents,asks,people}=data;
       const content=document.createDocumentFragment(),grid=el('div',undefined,'home-grid');
       const openBoard=()=>view('board'),openProjects=()=>$('projects-tab').click();
       const main=el('div',undefined,'home-stack'),seen=$('home-view')||box;   // what was open before, in Home or in the widgets
@@ -98,11 +99,13 @@ async function homeRefresh(){
       }
       for(const r of (asks?.rows||[]).filter(r=>r.mine&&r.state==='open'))   // 1.251.0: an agent waits for an answer that can be given here
         decision('Agents',homeRow(agentAskTitle(r),[r.computer,r.project_name||r.folder].filter(Boolean).join(' / '),pill('Answer','warn'),()=>agentAskOpen(r.id)));
+      if(people)for(const t of pplDue(people.tasks))decision('For you',pplRow(t,'group'));   // 1.259.0: your own tasks that are due or late, with their tick, and what came back to you
       // 1.174.0: one entry per incident (hubstore/decision_inbox.py), opening its review page; the plain list when it cannot be read
       if(incidents&&typeof approvalsDecisionOpen==='function'){
         for(const e of incidents.incidents){
           const detail=[e.project_name!==e.what&&e.project_name,e.asked_by,e.repeats?`came ${e.repeats+1} times`:'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' / ');
-          decision('Approvals',homeRow(e.what||'Approval requested',detail,pill(e.kind,e.invalidated?'danger':'warn'),()=>approvalsDecisionOpen(e.key)));
+          const many=e.kind==='lesson'&&e.waiting>1;   // 1.261.2: sixteen different lessons read as one that "came 33 times"
+          decision('Approvals',homeRow(many?`${e.waiting} lessons to keep or drop`:e.what||'Approval requested',many?[e.project_name,'from board reviews'].filter(Boolean).join(' / '):detail,pill(e.kind,e.invalidated?'danger':'warn'),()=>approvalsDecisionOpen(e.key)));
         }
         for(const e of incidents.deferred)
           decision('Deferred',homeRow(e.what||'Deferred decision',`until ${new Date(e.deferred_until*1000).toLocaleString()}`,pill(e.kind),()=>approvalsDecisionOpen(e.key)));

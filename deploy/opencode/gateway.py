@@ -12,7 +12,10 @@ Hub 1.216.0: a provider from the hub's list (Settings, Infrastructure, Model pro
 receiver passes its base address in PROVIDER_BASE_URL and the endpoint's own model id in UPSTREAM_MODEL, and this container forwards the
 worker's chat requests to that address with the provider's key file, exactly as it does for the models in MODELS. The address is https
 and must resolve to public addresses only, unless PROVIDER_ALLOW_LOCAL is 1 (a model server on the owner's own network, which may also
-be plain http). With PROVIDER_BASE_URL empty nothing here changes."""
+be plain http). With PROVIDER_BASE_URL empty nothing here changes.
+
+Hub 1.257.0 (docs/stop-at-a-price.md): after an answer that says how many tokens it took, one fixed line with three numbers goes to the log
+(HUB_GATEWAY used <in> <of it from cache> <out>), so the receiver can count a run while it goes on. The answer itself passes on unchanged."""
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -87,6 +90,49 @@ def listed_endpoint(base, allow_local=False):
     return url
 
 
+class Used:
+    """Hub 1.257.0: finds the token counts in an answer that streams past: the last "usage" of an event stream, or that of a JSON answer. It only
+    looks; what it cannot read it leaves uncounted."""
+    MOST = 16*1024*1024   # an answer longer than this is not looked at whole
+
+    def __init__(self, stream):
+        self.stream, self.rest, self.found = stream, b'', None
+
+    def feed(self, chunk):
+        if self.rest is None:
+            return
+        self.rest += chunk
+        if self.stream:
+            *lines, self.rest = self.rest.split(b'\n')
+            for line in lines:
+                if line.startswith(b'data:') and b'"usage"' in line:
+                    self._read(line[5:])
+        if len(self.rest) > self.MOST:
+            self.rest = None
+
+    def _read(self, raw):
+        try:
+            usage = json.loads(raw).get('usage')
+            if not isinstance(usage, dict):
+                return
+            details = usage.get('prompt_tokens_details')
+            cached = details.get('cached_tokens') if isinstance(details, dict) else None
+            if cached is None:
+                cached = usage.get('prompt_cache_hit_tokens')   # DeepSeek's own name
+            counts = [n if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 10**12 else 0
+                      for n in (usage.get('prompt_tokens'), cached, usage.get('completion_tokens'))]
+        except (ValueError, AttributeError, RecursionError):
+            return
+        if any(counts):
+            self.found = counts
+
+    def end(self):
+        if self.rest:
+            self._read(self.rest[5:] if self.stream and self.rest.startswith(b'data:') else self.rest)
+        if self.found:
+            print('HUB_GATEWAY used', *self.found, flush=True)
+
+
 class Gateway(BaseHTTPRequestHandler):
     timeout = 30
 
@@ -107,6 +153,7 @@ class Gateway(BaseHTTPRequestHandler):
             return self.send_error(429)
         upstream = None
         started = False
+        used = None
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if self.headers.get("Transfer-Encoding") or not 0 < length <= 12*1024*1024:
@@ -141,7 +188,9 @@ class Gateway(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime)
             self.send_header("Cache-Control","no-store")
             self.end_headers()
+            used = Used(mime == "text/event-stream")   # hub 1.257.0
             while chunk := response.read1(65536):
+                used.feed(chunk)
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (ValueError, OSError, http.client.HTTPException, RecursionError) as exc:
@@ -150,6 +199,8 @@ class Gateway(BaseHTTPRequestHandler):
             if not started:
                 self.send_error(502)
         finally:
+            if used:
+                used.end()
             if upstream:
                 upstream.close()
             SLOTS.release()

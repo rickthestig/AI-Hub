@@ -18,13 +18,14 @@ function cuPoint(){const v=typeof prefGet==='function'?prefGet(CU_SEEN,null):nul
 function cuMoney(x){return typeof fmtMoney==='function'?fmtMoney(x||0):'$'+(Math.round((x||0)*100)/100).toFixed(2)}   // hub 1.217.0: static/js/display.js
 // What happened since `at`, from the answers that came back (pure: exported for the node test). failed: the parts that did not load.
 function cuSummary(at,got){
-  const out={done:[],doneMore:false,blockers:[],decisions:[],incidents:[],spend:null,failed:[]};
+  const out={done:[],doneMore:false,blockers:[],decisions:[],decisionsMore:false,incidents:[],spend:null,failed:[]};
   const ok=k=>got[k]&&got[k].status==='fulfilled',v=k=>got[k].value;
   for(const k of ['done','board','decisions','incidents','spend'])if(!ok(k))out.failed.push(k);
   if(ok('done'))out.done=(v('done').rows||[]).filter(r=>r.status==='done'&&(r.finished||r.updated||0)>at);
   if(ok('done')){const rows=v('done').rows||[];out.doneMore=!!v('done').more&&rows.length>0&&rows.every(r=>(r.finished||r.updated||0)>at)}   // 1.231.0: the page the hub sent is full of new ones, so there may be more
   if(ok('board'))out.blockers=(v('board').tasks||v('board').columns&&Object.values(v('board').columns).flat()||[]).filter(t=>t&&t.status!=='done'&&t.status!=='cancelled'&&(t.updated||0)>at&&(t.status==='needs_you'||t.needs_yes||(t.pickup&&(t.pickup.alert||t.pickup.lease==='lost'))));
   if(ok('decisions'))out.decisions=(v('decisions').decided||[]).filter(d=>(d.at||0)>at);
+  out.decisionsMore=ok('decisions')&&!!v('decisions').decided_more&&out.decisions.length===v('decisions').decided.length;   // 1.258.1: the hub sends the newest ones only, and all of these are new
   if(ok('incidents'))out.incidents=(v('incidents').incidents||[]).filter(i=>(i.created||0)>at);
   if(ok('spend')){
     const rows=(v('spend').attempts||[]).filter(a=>(a.at||0)>at);
@@ -70,7 +71,7 @@ function cuPut(box,parts,gen,now){
 function cuCatchUp(s,point,loadedAt){
   const d=el('details',undefined,'cu-panel');d.dataset.cu='seen';
   const since=point.first?'the last day':new Date(point.at*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  d.append(el('summary',s.count?`Since you last looked (${since}): ${s.count}${s.doneMore?' or more':''} new`:`Since you last looked (${since}): nothing new`));
+  d.append(el('summary',s.count?`Since you last looked (${since}): ${s.count}${s.doneMore||s.decisionsMore?' or more':''} new`:`Since you last looked (${since}): nothing new`));
   const list=el('ul',undefined,'bv-list');
   if(s.done.length)list.append(el('li',s.done.length+(s.doneMore?' or more':'')+' task'+(s.done.length===1&&!s.doneMore?'':'s')+' finished: '+s.done.slice(0,3).map(r=>r.title).join(', ')+(s.done.length>3?' and more':'')));
   for(const t of s.blockers.slice(0,5)){
@@ -78,9 +79,9 @@ function cuCatchUp(s,point,loadedAt){
     const b=typeof uxBlocker==='function'?uxBlocker(t):null;li.append(b?b.why+' Next step: '+b.action:'Needs you.');list.append(li);
   }
   if(s.blockers.length>5)list.append(el('li',(s.blockers.length-5)+' more blocked: see the Board.'));
-  if(s.decisions.length)list.append(el('li',s.decisions.length+' decision'+(s.decisions.length===1?'':'s')+' made: '+s.decisions.slice(0,3).map(x=>(x.decision||'')+' '+(x.what||x.item||'')).join('; ')));
+  if(s.decisions.length)list.append(el('li',s.decisions.length+(s.decisionsMore?' or more':'')+' decision'+(s.decisions.length===1?'':'s')+' made: '+s.decisions.slice(0,3).map(x=>(x.decision||'')+' '+(x.what||x.item||'')).join('; ')+(s.decisions.length>3?' and more':'')));
   for(const i of s.incidents.slice(0,3))list.append(el('li','Incident opened for '+(i.projects||[]).join(', ')+(i.state==='closed'?' (closed since)':'')+'.'));
-  if(s.spend&&s.spend.attempts)list.append(el('li',`Spending: ${cuMoney(s.spend.settled)} reported, ${cuMoney(s.spend.estimated)} more estimated (${s.spend.attempts} run${s.spend.attempts===1?'':'s'}).`));
+  if(s.spend&&s.spend.attempts)list.append(el('li',`Board spending: ${cuMoney(s.spend.settled)} reported, ${cuMoney(s.spend.estimated)} more estimated (${s.spend.attempts} run${s.spend.attempts===1?'':'s'}).`));
   if(!list.children.length&&!s.failed.length)list.append(el('li','Nothing new.'));
   d.append(list);
   const acts=el('div',undefined,'actions start');
@@ -120,7 +121,7 @@ function cuNext(up){
   }
   if(items.length>10)list.append(el('li',(items.length-10)+' more later.'));
   d.append(list,el('p','Reading this sends nothing.','muted small-note'));
-  if(typeof weekOpen==='function'&&(typeof portalMay!=='function'||portalMay('week_runs'))){const w=el('div',undefined,'actions start'),b=el('button','See the next seven days','sm');b.type='button';b.onclick=run(()=>weekOpen());w.append(b);d.append(w)}   // hub 1.242.0 (static/js/week.js)
+  if(typeof weekOpen==='function'&&(typeof portalMay!=='function'||portalMay('week_runs'))){const w=el('div',undefined,'actions start'),b=el('button','See the next seven days','sm');b.type='button';b.onclick=run(()=>weekOpen());w.append(b);const f=typeof calendarFeedLink==='function'?calendarFeedLink():null;if(f)w.append(f);d.append(w)}   // hub 1.242.0 (static/js/week.js)
   return d;
 }
 {

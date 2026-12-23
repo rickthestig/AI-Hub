@@ -7,9 +7,10 @@ Share links are **off** until an owner turns them on.
 
 ## Turn them on
 
-Settings, Security, Access and API, **Share links**: press **Turn share links on** (owners). The same panel lists every link on the hub, and
-**Turn every link off** stops all of them at once. Owners and security admins can turn them off; only owners turn them on. Turning them
-back on brings back each link that was not turned off by itself and has not ended.
+Settings, Security, Access and API, **Pages people outside can open**: press **Turn them on** (owners). The same panel lists every link on the hub, and
+**Turn all of them off** stops all of them at once. Since hub 1.260.0 this one switch also holds for [progress pages](progress-page.md), which show how work stands
+and no files. No link and no page exists until an owner makes one. Owners and security admins can turn them off; only owners turn them on, with a fresh sign-in since hub 1.260.0. Turning them
+back on opens each link and each progress page again that was not turned off by itself and has not ended. The hub says how many first.
 
 ## Make a link
 
@@ -60,7 +61,7 @@ is not part of what the link shows answers "Not found", so a visitor can't tell 
   of the same link, and raw HTML is dropped.
 - A wrong or stopped link is written to the audit trail as a refused call (capped per address). With 256 random bits, a link can't be
   guessed.
-- Making and changing a link need a fresh sign-in; turning share links on, making, changing, turning off and removing links are in the audit
+- Making and changing a link, and turning share links on, need a fresh sign-in; turning them on, making, changing, turning off and removing links are in the audit
   trail. Roles: owners do everything; security admins turn links and the hub switch off, remove links and read the list and views; auditors
   read the list and views.
 

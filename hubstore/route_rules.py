@@ -185,11 +185,13 @@ def usage_today(c, project, now=None, monthly=False):
  for r in uc._sums(c, start, start + 86400, (), where, args):
   tokens += r['input'] + r['output'] + r['cache_read'] + r['cache_write']
   cost, un = uc._cost_of(r, prices, cache); spend += cost; unpriced += un
+ apart = _apart(c, start, start + 86400, where, args); unpriced = max(0, unpriced - apart)
  sql = ("SELECT sum(bt.seconds) AS s FROM board_timings bt JOIN board_tasks t ON t.id=bt.task WHERE bt.kind='work' AND bt.at>=?"
         + (' AND t.project=?' if project else ''))
  secs = c.execute(sql, (start,) + args).fetchone()['s'] or 0
  result = dict(day=day, requests=sum(by_role.values()), by_role=by_role, tokens=tokens, spend=round(spend, 4), unpriced_tokens=unpriced,
              minutes=round(secs / 60, 1))
+ if apart: result['unpriced_apart'] = apart
 
  if monthly:
   conf = uc._uc_conf(c)
@@ -200,6 +202,8 @@ def usage_today(c, project, now=None, monthly=False):
   for row in uc._sums(c, first, end, (), where, args):
    cost, un = uc._cost_of(row, prices, cache)
    total += cost; missing += un
+  apart = _apart(c, first, end, where, args); missing = max(0, missing - apart)
+  if apart: result['month_unpriced_apart'] = apart
   # A handoff becomes active in the transaction that removes its short send lease.
   # Terminal tasks may keep their handoff for history and must not consume a slot.
   active = c.execute("SELECT count(*) FROM board_tasks WHERE ("
@@ -280,7 +284,13 @@ def blocks_leader(c, t, ctl, target='', now=None, role='delegation'):
   route = dict(id='', agent='', model=ctl.get('model', ''), machine='', destination=_destination('', '', ctl.get('base_url', '')))
  else:
   route = dict(id='', agent=ctl.get('agent', ''), model=ctl.get('computer_model', ''), machine=_machine_of(c, target))
+  for h in ENTRY_HOOKS:   # 1.257.0: a leader on a computer is an agent too
+   why = h(c, t, dict(route, target=target), now or time.time()) if t is not None else ''
+   if why: return why
  return _check(c, t, route, now or time.time(), role)
+
+UNPRICED_HOOKS = []   # 1.257.0: function(c, start, end, where, args) -> tokens without a price in that time that no cap waits for (hubstore/cost_stops.py)
+def _apart(c, start, end, where, args): return sum(h(c, start, end, where, args) for h in UNPRICED_HOOKS)
 
 RANK_HOOKS = []   # 1.191.0: function(c, task, entry) -> 0 to 9, lower first, among routes of the same preference (hubstore/model_pool.py)
 def rank(c, t, e):

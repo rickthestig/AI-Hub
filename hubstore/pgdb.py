@@ -15,7 +15,7 @@ Chosen by AI_DB_URL (hubstore/settings.py); without it the hub stays on SQLite a
 
 Needs PostgreSQL 14 or later. Never logs the database URL or its password.
 """
-import sqlite3, sys, threading
+import sqlite3, sys, threading, time
 from hubstore import pgwire, pgsql
 
 PG_MIN = 140000
@@ -434,6 +434,7 @@ class Connection:
   self._tx = False        # inside a transaction (BEGIN sent)
   self._gated = False     # holds the writer lock in this transaction
   self._ddl = False       # this transaction changed the schema (not committed yet)
+  self._wait = 30000      # PRAGMA busy_timeout, in ms: under a second BEGIN IMMEDIATE does not queue for the writer lock
   self.row_factory = None
   self.total_changes = 0
   self._changes_at_checkout = 0
@@ -482,6 +483,7 @@ class Connection:
    schema_changed()
 
  def _begin(self, immediate):
+  if immediate and self._wait < 1000: self._look(self._wait / 1000)
   run = [('BEGIN', ())]
   if immediate: run.append(('SELECT hub_gate($1)', (gate_epoch(),)))
   try:
@@ -493,6 +495,13 @@ class Connection:
     except Exception: pass
    raise
   self._tx = True; self._gated = immediate
+
+ def _look(self, seconds):
+  """Wait this long at most until nobody holds the writer lock, or raise what SQLite raises: for a caller that would rather come back later."""
+  end = time.monotonic() + seconds
+  while self._query(f'SELECT count(*) FROM pg_locks WHERE locktype=\'advisory\' AND objid={WRITE_LOCK} AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())', ())[0][0]:
+   if time.monotonic() >= end: raise sqlite3.OperationalError('database is locked')
+   time.sleep(0.02)
 
  def close(self):
   try: changed = self.total_changes != self._changes_at_checkout
@@ -774,6 +783,9 @@ class Connection:
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
     WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum""", (arg or '',))
    rows = [(r[0], r[1], pgsql.sqlite_type(r[2]), r[3], r[4], r[5]) for r in raw]
+  elif name == 'busy_timeout':
+   if arg is not None: self._wait = int(arg)
+   rows = [(self._wait,)]
   elif name == 'journal_mode': rows = [('wal',)]
   elif name in ('integrity_check', 'quick_check'): rows = [('ok',)]
   elif name == 'data_version': rows = [(write_seq(),)]

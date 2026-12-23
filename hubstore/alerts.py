@@ -28,7 +28,7 @@ def alerts():
   for a in offsite_alerts(c,now): add(*a)   # off-disk copies: failed, overdue, drill failed, not fetched, recovery key not written down
   for a in atrest_alerts(c,now): add(*a)   # 1.102.0: encrypted values do not open, recovery key not written down, keys over plain HTTP
   for a in nr_alerts(c,now): add(*a)   # 1.238.0: an alert destination that fails, or that the hub paused (hubstore/notify_retry.py)
-  failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(now-7*86400,)).fetchone()[0]
+  failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND kind<>'wake' AND finished>?",(now-7*86400,)).fetchone()[0]
   if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
   try:

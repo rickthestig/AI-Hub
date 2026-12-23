@@ -78,6 +78,7 @@ def _routines(stop):
  while not stop.wait(ROUTINE_TICK):
   with store.loop_step('Routines'): store.routines_tick()   # a busy database: the routine is still due at the next look
   with store.loop_step('Sent later'): store.later_tick()   # 1.242.0: quick tasks and saved prompts kept for a time or a usage reset (hubstore/send_later.py)
+  with store.loop_step('Tasks for people'): store.people_tick()   # 1.259.0: reminders, and what became of a task (hubstore/people_tasks.py); one read on a hub without any
   with store.loop_step('Flows that start by themselves'): store.flow_starts_tick()   # 1.242.0: on a schedule or after a save, where a person turned it on (hubstore/flow_starts.py)
   with store.loop_step('Event rules'): store.event_rules_tick()   # 1.233.0: a project's "when this happens, do that" rules (hubstore/event_rules.py); none on a new hub
   with store.loop_step('Plugin jobs'): store.plugins_tick()   # 1.100.0: plugins' board jobs that are due (hubstore/plugins.py)
@@ -132,7 +133,8 @@ BOARD_TICK=15          # seconds between looks at the agent board (a change on t
 SWEEPS=(('pv_sweep','Docker previews'),('eval_sweep','Evaluations'),('rg_sweep','Release stages'),('mt_sweep','Scheduled tests'),('mf_sweep','Repair proposals'),('rl_sweep','Live demonstrations'),
  ('cl_sweep','Cost ledger'),('ac_sweep','Automation control'),('bs_sweep','Breaking revision searches'),('mq_sweep','Merge queue'),('rp_sweep','Replay previews'),('fx_sweep','Test fixtures'),
  ('rs_sweep','Release sets'),('mp_sweep','Model pool'),
- ('sug_sweep','Finished sessions'),('again_sweep','Failures that keep coming back'))   # 1.249.0: again_sweep (hubstore/again.py)
+ ('wake_up_sweep','Waking computers'),('sug_sweep','Finished sessions'),('again_sweep','Failures that keep coming back'),
+ ('outside_sweep','Start from outside'))   # 1.249.0: again_sweep (hubstore/again.py); 1.261.0: outside_sweep, at once after a call (hubstore/outside.py)
 def _board(stop):
  """Background thread (1.61.0): the agent board (hubstore/board.py) collects answers, checks in on work out and hands ready tasks to agents.
  Its own thread, because asking an API task controller to break a product into tasks can take a minute."""

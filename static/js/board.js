@@ -164,6 +164,7 @@ function boardLabel(t){
   else if(t.kind==='product'&&t.stage==='review'&&t.reviewer_label)bits.push('Reviewing its tasks: '+t.reviewer_label);   // hub 1.79.0: one review of the whole item
   else if(t.status==='review'&&t.reviewer_label)bits.push('Review: '+t.reviewer_label);
   else if(t.assignee_label)bits.push(t.assignee_label);
+  if(typeof outsideFrom==='function'&&outsideFrom(t))bits.push(outsideFrom(t));   // hub 1.261.0 (static/js/outside.js)
   if(t.needs_yes)bits.push('Waits for your yes');
   if(t.paused)bits.push('Paused');   // hub 1.108.0
   if(t.not_before&&typeof laterWhen==='function')bits.push('Not before '+laterWhen(t.not_before));   // hub 1.242.0
@@ -178,6 +179,7 @@ function boardCard(t){
   const meta=boardLabel(t);if(meta)b.append(el('small',meta,'muted'));
   if(t.depends?.length)b.append(el('small',t.depends.length+' prerequisite'+(t.depends.length===1?'':'s'),'muted'));
   if(t.note)b.append(el('small',t.note,'board-note'));
+  if(t.cost&&typeof costStopCard==='function'){const c=costStopCard(t);if(c)b.append(c)}   // hub 1.257.0
   if(t.settings_newer)b.append(el('small','Settings changed since it started ('+t.settings_newer+'): open it to restart with them','board-note board-note-settings'));   // hub 1.112.0
   if(t.took_over&&['underway','review'].includes(t.status))b.append(el('small',boardTakeover(t.took_over),'muted board-takeover'));   // hub 1.117.0
   if(t.pickup){
@@ -396,6 +398,7 @@ let boardPressAt=0;
 async function boardPressOver(){while((boardPressAt&&Date.now()-boardPressAt<2000)||boardHeld())await new Promise(r=>setTimeout(r,50))}
 function boardHeld(moving){return typeof baHolding==='function'&&baHolding(moving)}   // 1.239.0: a card's ⠿ is pressed, or (moving) the card is being dragged (static/js/board-arrange.js)
 let boardDrawnAt=0;   // when the board was last drawn from an answer
+let boardAsked=false;   // 1.258.1: whether it was ever asked for
 let boardLast=null;   // 1.239.0: that answer, to draw it again when only the filter or the order changed
 /* To do in the order the hub tries its tasks (1.239.0; board_list's queue, hubstore/board_places.py). What is not in that line (it waits for your
    yes) comes after, as before; an answer without a queue keeps its own order. */
@@ -409,7 +412,7 @@ function boardDraw(){   // the items, the repeating jobs and the columns, from b
   items.hidden=!all.length||(on&&!live.length);items.querySelector('.board-count').textContent=count(live.length,all.length);
   boardKeepFocus(()=>{
   boardPut(items.querySelector('.board-item-list'),live.map(boardCard));
-  boardRunsDraw(on&&b.repeating?{...b.repeating,open:pick(b.repeating.open||[])}:b.repeating);
+  boardRunsDraw(on&&b.repeating?{...b.repeating,open:pick(b.repeating.open||[]),open_all:(b.repeating.open||[]).length}:b.repeating);
   boardDependenciesDraw();
   for(const [k] of BOARD_OPEN_COLS){
     const col=box.querySelector(`.board-col[data-col="${k}"]`),rows=k==='todo'?boardInLine(pick(b.columns[k]||[])):pick(b.columns[k]||[]);
@@ -421,10 +424,13 @@ function boardDraw(){   // the items, the repeating jobs and the columns, from b
   });
   if(typeof baDrawn==='function')baDrawn();
   if(typeof bfDrawn==='function')bfDrawn();
+  if(typeof pplDraw==='function'&&$('ppl-strip'))pplDraw();   // hub 1.259.0: the filter holds for these too
 }
 async function boardRefresh(drawSettings){
   if(boardBusy||boardHeld(true)||document.hidden||currentView!=='board')return;
-  boardBusy=true;const moves=typeof baMoves==='number'?baMoves:0;
+  boardBusy=true;const moves=typeof baMoves==='number'?baMoves:0,tabs=typeof viewTabSets==='object'?viewTabSets.board:null;
+  if(!boardAsked&&tabs?.waiting)tabs.waiting(true);   // 1.258.1: the first read: "Nothing here yet." is not known yet
+  boardAsked=true;
   try{
     const w=typeof portalWho==='function'?await portalWho():null;
     if(typeof portalMay==='function'&&!portalMay('board_list',w))return;
@@ -439,6 +445,7 @@ async function boardRefresh(drawSettings){
     boardTasks=new Map();for(const t of b.items||[])boardTasks.set(t.id,t);for(const k in b.columns)for(const t of b.columns[k])boardTasks.set(t.id,t);
     if(moves!==(typeof baMoves==='number'?baMoves:0)&&boardLast?.queue)b.queue=boardLast.queue;   // 1.239.0: asked before a move whose answer is here already: the newer order stays
     boardLast=b;boardDraw();
+    if(typeof pplBoard==='function')pplBoard();   // hub 1.259.0: For people, over the columns (static/js/people-tasks.js)
     boardDrawnAt=Date.now();
     api('board_shown',{cards:[...boardTasks.values()].slice(0,500).map(t=>({id:t.id,updated:t.updated}))}).catch(()=>{});   // hub 1.155.0: the cards this browser drew
     const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),broken=ic.todo||0;
@@ -448,14 +455,14 @@ async function boardRefresh(drawSettings){
     if(typeof portalMay!=='function'||portalMay('agent_results_list',w))await boardResults();
     boardInsights(w);
     return true;
-  }finally{boardBusy=false}
+  }finally{boardBusy=false;if(tabs?.waiting)tabs.waiting(false)}
 }
 /* hub 1.108.0 (Erek, Dec 15: "To do's need to scale better"): To do folds by item, and inside an item by task group, so a long To do
    stays readable. A fold shows its first few cards and Show more opens the rest; a fold you close stays closed across refreshes. A short To do
    with tasks of one item only stays a plain list. Hub 1.112.0: Underway, Review and Needs you fold the same way, each column on its own. */
 function boardFoldWhy(col,ts,it){
   const n=(f)=>ts.filter(f).length,say=(k,w)=>k?k+' '+w:'';
-  if(col==='todo'){const paused=n(t=>t.paused||/^Paused/.test(t.note||''));return [it?.paused?'paused':'',paused&&!it?.paused?paused+' paused':'',say(n(t=>/^Waits for the tasks/.test(t.note||'')),'waiting on others')]}
+  if(col==='todo'){const paused=n(t=>!t.waits_person&&(t.paused||/^Paused/.test(t.note||'')));return [it?.waits_person?'waits for a person':it?.paused?'paused':'',paused&&!it?.paused?paused+' paused':'',it?.waits_person?'':say(n(t=>t.waits_person),'waiting for a person'),say(n(t=>/^Waits for the tasks/.test(t.note||'')),'waiting on others')]}
   if(col==='underway')return [say(n(t=>t.settings_newer),'on older settings'),say(n(t=>/^Still running/.test(t.note||'')),'running long')];
   if(col==='review')return [say(n(t=>t.stage==='batch'),'waiting to be reviewed together'),say(n(t=>t.settings_newer),'on older settings')];
   return [say(n(t=>t.result),'with an answer to look at')];
@@ -549,6 +556,16 @@ function boardResultRow(r){
   return boardInsightRow(r.label,r.completed+' completed \u00b7 '+r.first_pass+' on first pass \u00b7 '+duration+' average');
 }
 /* ---- one task ---- */
+/* One long text of a task (1.258.1). The leader's answer to a new item is JSON for the board: what it holds is listed below it (Its tasks, the tools), so
+   the text itself is folded. A review is written in Markdown and shown as such. */
+function boardText(label,text){
+  if(label==="The leader's answer"){
+    let sent=null;try{sent=JSON.parse(text.trim().replace(/^```\w*\s*|\s*```$/g,''))}catch(e){}
+    if(sent&&typeof sent==='object'){const d=el('details',undefined,'bv-history');d.append(el('summary','What the leader sent'),bPre(text));return [d]}
+  }
+  if(label==='Review'&&typeof mdParse==='function'){const n=mdBuild(mdParse(text),{});n.classList.add('board-review');return [el('h3',label),n]}
+  return [el('h3',label),bPre(text)];
+}
 function boardDialog(){
   let d=$('board-task-dialog');
   if(d)return d;
@@ -576,8 +593,8 @@ async function boardOpen(id,{again:redo=false}={}){
   if(seq!==boardOpenSeq||(typeof currentView!=='undefined'&&currentView!==place))return false;
   const d=boardDialog();boardToolsOpen=false;
   $('board-task-title').textContent=t.title;
-  const meta=$('board-task-meta');meta.replaceChildren(pill(BOARD_COLS.find(c=>c[0]===t.status)?.[1]||t.status,BOARD_PILL[t.status]));
-  const bits=[boardLabel(t),'added by '+t.created_by_label].filter(Boolean);
+  const meta=$('board-task-meta'),where=BOARD_COLS.find(c=>c[0]===t.status)?.[1]||t.status;meta.replaceChildren(pill(where,BOARD_PILL[t.status]));
+  const bits=[...boardLabel(t).split(' · ').filter((x,i)=>i||x!==where),'added by '+t.created_by_label].filter(Boolean);
   if(t.intent==='deploy')bits.push('Deployment requires approval');
   if(t.intent==='plan')bits.push('Planning only');
   if(t.intent==='profile')bits.push('Profile selection only');
@@ -586,10 +603,11 @@ async function boardOpen(id,{again:redo=false}={}){
   const body=$('board-task-body');body.replaceChildren();
   if(t.note)body.append(el('p',t.note,'note'));
   if(t.git_work&&typeof gitWorkOut==='function'){const w=t.git_work,p=el('p',undefined,'small-note');p.append('Came from '+w.forge+': ',gitWorkOut(w.url,gitWorkName(w)),w.note?'. '+w.note:'');body.append(p)}   // hub 1.245.0 (static/js/git-work.js)
+  if(typeof outsideFrom==='function'&&outsideFrom(t))body.append(el('p','The quoted part of the text was written by somebody outside. Read it before you say yes.','small-note'));   // hub 1.261.0
   const item=t.kind==='product';
   if(t.cloud&&typeof caTaskPart==='function')body.append(...caTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.247.0
   if(t.early?.state==='review')body.append(el('p','Moved to review early: the reviewer is told the work may be unfinished.','muted small-note'));   // hub 1.134.0
-  for(const [label,text] of [[item?'What you asked for':'What to do',t.detail],[item?'The leader\'s answer':'Result',t.result],['Review',t.review],['What it goes back with',t.fix]])if(text)body.append(el('h3',label),bPre(text));
+  for(const [label,text] of [[item?'What you asked for':'What to do',t.detail],[item?'The leader\'s answer':'Result',t.result],['Review',t.review],['What it goes back with',t.fix]])if(text)body.append(...boardText(label,text));
   if(item&&t.tasks?.length){
     const list=el('ul',undefined,'board-item-tasks');
     for(const k of t.tasks){const li=el('li'),go=el('button',k.title,'link-button');go.type='button';go.onclick=()=>boardOpen(k.id);   // 1.81.0: open a task to reply to its agent
@@ -614,12 +632,14 @@ async function boardOpen(id,{again:redo=false}={}){
   related('Prerequisites',t.depends||[]);
   related('Depends on this task',[...boardTasks.values()].filter(task=>task.depends?.includes(id)).map(task=>task.id));
   if(t.kind==='task'&&(t.status==='todo'&&!t.handoff||t.group)){   // hub 1.108.0: a task group goes to one agent as one prompt
-    const g=bInput(t.group,'none',60),fixed=t.status!=='todo'||!!t.handoff;g.disabled=fixed;
+    const g=bInput(t.group,'none',60),alone=typeof outsideFrom==='function'&&!!outsideFrom(t),fixed=t.status!=='todo'||!!t.handoff||(alone||!!t.needs_yes)&&!t.group;g.disabled=fixed;
     const row=el('div',undefined,'actions board-group-edit');row.append(bField('Task group',g));
     if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id,{again:true})}));
-    body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.','muted small-note'),row);
+    body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.'+(alone?' This one came from outside, so it goes out by itself.':t.needs_yes?' This one waits for your yes: say it first, then put it in a group.':''),'muted small-note'),row);
   }
   if(typeof laterTaskPart==='function')body.append(...laterTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.242.0
+  if(typeof pplTaskPart==='function')body.append(...pplTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.259.0: wait for a person (static/js/people-tasks.js)
+  if(typeof costStopPart==='function')body.append(...costStopPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.257.0
   if(t.skip_review&&!['done','cancelled'].includes(t.status))body.append(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.134.0
   if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.87.0: the tools it needs
   if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.98.0
@@ -648,11 +668,11 @@ async function boardOpen(id,{again:redo=false}={}){
   if(t.status!=='cancelled'&&!split){   // hub 1.81.0: reply to the agent from any task (or an item not broken down yet), whatever its state
     const answered=!!(t.result||t.review);
     const waits=out||boardInCloud(t);   // hub 1.247.0: a reply to a cloud task goes with its result
-    const msg=bArea('',waits?'Your words go to the agent with the answer that is out now':answered?'What should be fixed or done next, in your words':t.note?'What to tell the agent before it tries again, for example where to look':'What to tell the agent when it picks this up',4000);msg.id='board-reply-text';
-    const send=bButton(waits?'Send with the answer':answered?'Send back with this':'Send to the agent','sm primary',async()=>{
+    const msg=bArea('',waits?'Your words go to the agent with the answer that is out now':t.needs_yes?'What to tell the agent when it starts. It still waits until you press Approve':answered?'What should be fixed or done next, in your words':t.note?'What to tell the agent before it tries again, for example where to look':'What to tell the agent when it picks this up',4000);msg.id='board-reply-text';
+    const send=bButton(waits?'Send with the answer':t.needs_yes?'Keep this for the agent':answered?'Send back with this':'Send to the agent','sm primary',async()=>{
       if(!msg.value.trim())throw Error('Write your reply first.');
       const r=await api('board_task_reply',{id,message:msg.value});msg.value='';   // 1.213.0: sent, so no longer a reply being written
-      notice(r.queued?'Saved: it goes to the agent with the answer that is out now.':'Sent: the board hands it out again with your reply.');await after()});
+      notice(r.queued?'Saved: it goes to the agent with the answer that is out now.':r.needs_yes?'Saved: it goes with the task. Nothing starts before your yes (Approve).':'Sent: the board hands it out again with your reply.');await after()});
     const f=el('div',undefined,'board-fix');
     if(t.replies?.length){
       const w=el('ul',undefined,'board-events');for(const x of t.replies){const li=el('li');li.append(timeEl(x.at),' '+x.message);w.append(li)}
@@ -678,7 +698,9 @@ async function boardOpen(id,{again:redo=false}={}){
   if(out&&!boardInCloud(t))acts.append(bButton('Restart with current settings',t.settings_newer?'sm primary':'sm',async()=>{if(await boardRestart(id))await after()}));   // hub 1.112.0
   if(typeof beOpen==='function'&&BE_OPEN.includes(t.status))acts.append(bButton('Edit','sm',()=>beOpen(t,after)));   // hub 1.239.0 (static/js/board-edit.js)
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.paused?'Resume':'Pause','sm',async()=>{   // hub 1.108.0
-    await api('board_task_set',{id,paused:!t.paused});notice(t.paused?'Resumed: it goes out when its turn comes.':item?'Paused: its tasks wait in To do until you resume it. Work out now finishes.':'Paused: it waits in To do until you resume it. Work out now finishes.');await after()}));
+    const r=await api('board_task_set',{id,paused:!t.paused});notice(t.paused?(r?.waits_person?'Your pause is over. It still waits for a person.':'Resumed: it goes out when its turn comes.'):item?'Paused: its tasks wait in To do until you resume it. Work out now finishes.':'Paused: it waits in To do until you resume it. Work out now finishes.');await after()}));
+  if(t.waits_person&&!t.paused_too&&['todo','underway'].includes(t.status))acts.append(bButton('Pause it too','sm',async()=>{   // hub 1.259.0
+    await api('board_task_set',{id,paused:true});notice('Paused: when the person is done it stays here until you resume it.');await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.ask?'Run in the background':'Ask before it runs','sm',async()=>{   // hub 1.76.0
     await api('board_task_set',{id,ask:!t.ask});notice(t.ask?'Its work runs in the background from now on.':'Its computer asks before its work runs from now on.');await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status)&&typeof t.use_tools==='boolean')acts.append(bButton(t.use_tools?"Don't use tools":'Use tools','sm',async()=>{   // hub 1.98.0
@@ -697,6 +719,7 @@ async function boardOpen(id,{again:redo=false}={}){
     await api('board_task_remove',{id});if(boardWanted===id)shut(d);await boardRefresh()}));
   const close=el('button','Close','sm');close.type='button';close.onclick=()=>shut(d);acts.append(close);
   boardShow(d);boardOpenPast=false;
+  return t;   // 1.258.1: what was read, for the summary at its top (board-views.js)
 }
 /* ---- skip review (hub 1.134.0, hubstore/board_fast.py): put working code first ---- */
 function boardSkipPart(t,id,after){
@@ -842,10 +865,11 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
     kept.append(given.note||'');kept.hidden=!given.note;
   }else if(boardAddDraft){
     title.value=boardAddDraft.title||'';detail.value=boardAddDraft.detail||'';
-    const clear=el('button','Start fresh','sm');clear.type='button';clear.onclick=()=>{boardAddDraft=null;title.value='';detail.value='';kept.hidden=true;title.focus()};
+    const clear=el('button','Start fresh','sm');clear.type='button';clear.onclick=()=>{boardAddDraft=null;title.value='';detail.value='';later?.put(null);stopAt?.put('');kept.hidden=true;title.focus()};
     kept.append('What you typed before is back. ',clear);kept.hidden=false;
   }
-  const keepDraft=()=>{if(!given)boardAddDraft=title.value||detail.value?{title:title.value,detail:detail.value}:null};
+  let later=null,stopAt=null;   // 1.258.1: when it goes out and its limit are kept with the text
+  const keepDraft=()=>{if(given)return;const at=later?.keep()||null,stop=stopAt?.keep()||'';boardAddDraft=title.value||detail.value||at||stop?{title:title.value,detail:detail.value,at,stop}:null};
   title.addEventListener('input',keepDraft);detail.addEventListener('input',keepDraft);
   const h=el('h2',fromHome?'Continue a project':'Add to the board');h.id='board-add-title';
   // hub 1.160.0: a "Needs:" line in the detail is read back the way the board reads it (hubstore/board_capacity.py board_needs_preview)
@@ -887,14 +911,17 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
   form.append(deployLabel,note,whereL,whereNote);
   tpl?.oneTask(one=>{deployLabel.hidden=one;if(one&&deploy.checked){deploy.checked=false;deploy.onchange()}});   // one ready task cannot ask for a deploy
   if(open.length)form.append(bField('Waits for these (optional)',deps));
-  const later=typeof laterTaskField==='function'?laterTaskField():null;if(later)form.append(later.box);   // hub 1.242.0: not before a time (static/js/send-later.js)
+  later=typeof laterTaskField==='function'?laterTaskField():null;if(later)form.append(later.box);   // hub 1.242.0: not before a time (static/js/send-later.js)
+  stopAt=typeof costStopField==='function'?costStopField():null;if(stopAt)form.append(stopAt.box);   // hub 1.257.0: stop at a price (static/js/cost-stop.js)
+  if(!given&&boardAddDraft){if(boardAddDraft.at)later?.put(boardAddDraft.at);if(boardAddDraft.stop)stopAt?.put(boardAddDraft.stop)}
+  for(const x of [later,stopAt])if(x)x.box.addEventListener('input',keepDraft);
   const acts=el('div',undefined,'actions'),cancel=el('button','Cancel');cancel.type='button';cancel.onclick=()=>shut(d);
   const go=el('button','Add','primary');go.type='submit';acts.append(cancel,go);form.append(acts);
   form.onsubmit=run(()=>withBusy(go,async()=>{
     if(files&&files.busy())throw Error('A file is still being added. Press Add again in a moment.');
     const ids=files?files.ids():[];
     const sent={...(ids.length?{files:ids}:{}),title:title.value,detail:detail.value,project_id:proj.value,priority:+prio.value,
-      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(deploy.checked?{deploy_after:true}:{}),...(deploy.checked&&!whereL.hidden&&where.value?{deploy_target:where.value}:{}),...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{}),...(skipC.checked?{skip_review:true}:{}),...(later?later.get():{})};
+      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(deploy.checked?{deploy_after:true}:{}),...(deploy.checked&&!whereL.hidden&&where.value?{deploy_target:where.value}:{}),...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{}),...(skipC.checked?{skip_review:true}:{}),...(later?later.get():{}),...(stopAt?stopAt.get():{})};
     if(given){const t=await given.send(sent);shut(d);return given.done(t)}
     const t=tpl?.on()?await tpl.add(sent):await api('board_task_add',sent);
     boardAddDraft=null;shut(d);notice(tpl?.on()&&t.kind==='task'?'Added as one ready task.':t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');if(fromHome){
@@ -1122,7 +1149,7 @@ async function boardSkipProjects(edit){   // hub 1.134.0: projects whose tasks s
   box.append(list);
   const free=bProjects().filter(([id])=>!(r.projects||[]).some(x=>x.project===id));
   if(edit&&free.length){
-    const pick=bSelect([['','Choose a project'],...free],''),row=el('div',undefined,'actions board-group-edit');
+    const pick=bSelect([['','Choose a project'],...free],''),row=el('div',undefined,'actions start board-group-edit');
     row.append(bField('Add a project',pick),bButton('Skip review there','sm',async()=>{
       if(!pick.value)throw Error('Choose a project first.');
       const got=await api('board_skip_project_set',{project_id:pick.value,skip:true});notice(got.note||'Its tasks go to Done once their checks pass.');await boardSettings()}));
@@ -1223,7 +1250,7 @@ function boardRunsDraw(r){
   const jobs=r?.jobs||[],open=r?.open||[];
   d.hidden=!jobs.length;if(!jobs.length)return;
   const you=r.counts?.needs_you||0;
-  d.querySelector('summary .board-count').textContent=(open.length?`${open.length} open`:'nothing open')+(you?` · ${you} need${you===1?'s':''} you`:'');
+  d.querySelector('summary .board-count').textContent=(r.open_all?`${open.length} of ${r.open_all} open`:open.length?`${open.length} open`:'nothing open')+(you?` · ${you} need${you===1?'s':''} you`:'');
   d.classList.toggle('board-runs-you',!!you);
   boardPut(d.querySelector('.board-run-jobs'),jobs.map(j=>{
     const box=el('section',undefined,'board-run-job');box._k='j:'+j.job;box._list=true;box.setAttribute('aria-label',j.label);
@@ -1627,7 +1654,7 @@ async function workLogOpen(){
     catch(err){if(version===searchVersion)status.textContent='Search failed. Try Search again. '+(err.message||'');return}
     if(version!==searchVersion)return;
     status.textContent=got.total?`${got.total} found`+(got.total>got.items.length?`, ${got.items.length} shown`:''):'Nothing matches.';
-    results.replaceChildren(...got.items.map(x=>{const r=el('div',undefined,'row'),go=el('button',x.title,'link-button');go.type='button';go.onclick=run(()=>workLogTask(x.id));
+    results.replaceChildren(...got.items.map(x=>{const r=el('div',undefined,'row wl-found'),go=el('button',x.title,'link-button');go.type='button';go.onclick=run(()=>workLogTask(x.id));
       const meta=el('small',[x.project&&(bProjects().find(p=>p[0]===x.project)?.[1]||x.project),x.models.join(', '),x.agents.join(', '),x.failure].filter(Boolean).join(' · '),'muted');
       r.append(pill(WL_OUTCOMES.find(o=>o[0]===x.outcome)?.[1]||x.outcome,WL_PILL[x.outcome]),' ',go,' ',timeEl(x.finished||x.created),el('br'),meta);return r}));
   }
@@ -1791,7 +1818,7 @@ async function wlRelease(out,projectId){
   const save=bButton('Save','sm',async()=>{const services={};for(const part of per.value.split(',').map(s=>s.trim()).filter(Boolean)){const [k,x]=part.split('=').map(s=>s.trim());services[k]=x}
     await api('release_rules_set',{project_id:projectId,stage_device:stage.value,observe_minutes:+watch.value,default_rule:rule.value,services});notice('Release safeguards saved.');await wlRelease(out,projectId)});
   const form=el('div',undefined,'actions');form.append(bField('Stage computer',stage),bField('Watch after going live (minutes)',watch),bField('An unhealthy service',rule),per,save);
-  const nodes=[el('h4','Release safeguards'),el('p',`Each new revision can run first on a stage computer (a disposable one is best), only on its own address. After a home goes live it can be watched; a service that turns unhealthy is rolled back only to a revision that passed its watch with the same compose file and data schema (${v.release_file}), otherwise releases pause for you.`,'muted small-note'),form];
+  const nodes=[el('p',`Each new revision can run first on a stage computer (a disposable one is best), only on its own address. After a home goes live it can be watched; a service that turns unhealthy is rolled back only to a revision that passed its watch with the same compose file and data schema (${v.release_file}), otherwise releases pause for you.`,'muted small-note'),form];
   if(v.paused){nodes.push(el('p',`Paused after revision ${v.paused.revision}: ${v.paused.reason}`,'small-note warn'),
     bButton('Resume releases','sm',async()=>{if(!await askYesNo({title:'Resume releases?',text:'Deploys that waited go now.',yes:'Resume releases'}))return;await api('release_resume',{project_id:projectId});await wlRelease(out,projectId)}))}
   else if(v.waiting)nodes.push(el('p',`${v.waiting} deploy(s) wait for a stage.`,'small-note'),bButton('Send them anyway','sm ghost',async()=>{if(!await askYesNo({title:'Send the waiting deploys anyway?',text:'They go to the homes without a stage.',yes:'Send them anyway',danger:true}))return;await api('release_send_anyway',{project_id:projectId});await wlRelease(out,projectId)}));
@@ -1832,7 +1859,7 @@ async function wlRepairs(out,projectId,s){
 async function wlTests(out,projectId){
   const [v,inv]=await Promise.all([api('maint_tests_get',{project_id:projectId}),api('maint_tests_inventory',{project_id:projectId})]);
   const age=s=>s==null?'':s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' days ago';
-  const nodes=[el('h4','Scheduled tests'),el('p','A test of this project runs on a schedule, also on days without saves, on the newest revision at that time, pinned so a save during the run changes nothing. The hub only names the check: the computer runs the commands it keeps itself ('+inv.how+') Results never change the checks before going live or a deploy.','muted small-note')];
+  const nodes=[el('p','A test of this project runs on a schedule, also on days without saves, on the newest revision at that time, pinned so a save during the run changes nothing. The hub only names the check: the computer runs the commands it keeps itself. '+inv.how+' Results never change the checks before going live or a deploy.','muted small-note')];
   for(const s of v.schedules){
     const box=el('div',undefined,'wl-attempt');
     const last=s.last?`${MT_WORDS[s.last.state]||s.last.state} on revision ${s.last.revision}${s.result_age!=null?', '+age(s.result_age):''}${s.duration!=null?', took '+Math.round(s.duration)+' s':''}`:'No result yet';
@@ -1871,9 +1898,9 @@ async function wlTests(out,projectId){
     items.push(bButton('Approve and turn on','sm',async()=>{if(!await askYesNo({title:'Approve this scheduled test?',text:p.approves,yes:'Approve and turn on'}))return;
       await api('maint_tests_set',Object.assign(args(),{approve:true}));notice('Scheduled test approved.');await wlTests(out,projectId)}));
     prev.replaceChildren(...items)});
-  const form=el('div',undefined,'actions');
-  form.append(bField('Check',check),dl,...hostSel.map((x,i)=>bField(i?'Then':'Computer',x)),bField('When',when),bField('Time zone',tz),bField('Image',image),bField('Minutes at most',limit),bField('A missed time',missed),netL,show);
-  nodes.push(el('h4','Add a scheduled test'),form,prev);
+  const form=el('div',undefined,'field-pair board-settings-grid'),go=el('div',undefined,'actions start');
+  form.append(bField('Check',check),...hostSel.map((x,i)=>bField(['Computer','Second computer','Third computer'][i],x)),bField('When',when),bField('Time zone',tz),bField('Image',image),bField('Minutes at most',limit),bField('A missed time',missed));go.append(netL,show);
+  nodes.push(el('h4','Add a scheduled test'),form,dl,go,prev);
   if(inv.workflows.length)nodes.push(el('p','This project\'s own CI: '+inv.workflows.map(w=>`${w.name} (${w.triggers.join(', ')||'no triggers found'}${w.crons.length?'; cron '+w.crons.join(', '):''})`).join('; '),'muted small-note'));
   out.replaceChildren(...nodes);
 }
@@ -1922,7 +1949,7 @@ async function wlGraph(out,projectId,opts={}){
   for(const e of v.edges)ul.append(el('li',`${e.source} ${e.kind} ${e.target} · ${grEvidence(e)}`));list.append(ul);
   const form=el('div',undefined,'actions');form.append(bField('Revision',revSel),bField('Show',filt),bField('Compare',cmp),paths,go);
   const focusBar=typeof grFocusBar==='function'?grFocusBar(whole,v,opts,o=>run(()=>wlGraph(out,projectId,Object.assign({},opts,o)))()):'';
-  out.replaceChildren(el('h4','Project graph'),focusBar,el('p',`${Object.entries(v.counts).map(([k,n])=>n+' '+(GR_WORDS[k]||k).toLowerCase()).join(', ')}. Every edge says the file and revision, or the hub record, it comes from. Projects you may not read are left out.`+(v.cut?' The graph is cut at its node limit.':''),'muted small-note'),
+  out.replaceChildren(focusBar,el('p',`${Object.entries(v.counts).map(([k,n])=>n+' '+(GR_WORDS[k]||k).toLowerCase()).join(', ')}. Every edge says the file and revision, or the hub record, it comes from. Projects you may not read are left out.`+(v.cut?' The graph is cut at its node limit.':''),'muted small-note'),
     form,svg,list,res);
 }
 
@@ -1946,10 +1973,12 @@ async function wlLive(out){
       box.append(el('h5',`Demonstration ${r.id}`),facts,ol,acts);return box}):[el('p','No demonstration yet.','muted small-note')]))};
   const start=bButton('Start the demonstration','sm',async()=>{if(!who.value)throw new Error('Pick a computer that is on');
     await api('run_live_start',{computer:who.value,image:img.value.trim()});show()});
-  out.replaceChildren(el('h4','Live demonstration'),
-    el('p','Runs the roadmap\'s first demonstration on one Docker computer that is on, with your desktop off: a disposable project with a regression, a scheduled test (approved by pressing Start) that catches it, a repair reproduced and verified on that computer, a dropped reply that must change nothing, then one decision for you in Approvals. You may restart the computer\'s receiver or the hub meanwhile. The computer needs client aihub-1.87.0 and "allow_drills": true in its agent.json. No agent or model is used; nothing deploys. Clean up deletes what it made.','muted small-note'),
-    el('label','Computer'),who,el('label','Image'),img,' ',start,list);
+  out.replaceChildren(el('p','Runs the roadmap\'s first demonstration on one Docker computer that is on, with your desktop off: a disposable project with a regression, a scheduled test (approved by pressing Start) that catches it, a repair reproduced and verified on that computer, a dropped reply that must change nothing, then one decision for you in Approvals. You may restart the computer\'s receiver or the hub meanwhile. The computer needs client aihub-1.87.0 and "allow_drills": true in its agent.json. No agent or model is used; nothing deploys. Clean up deletes what it made.','muted small-note'),
+    bField('Computer',who),bField('Image',img),' ',start,list);
   await show();
+}
+function wlLedgerTask(a){   // 1.258.1: the task, with the agent it went to below it
+  const td=el('td',a.title||a.task);if(a.label)td.append(el('br'),el('small',a.label,'muted'));return td;
 }
 // hub 1.173.0: the cost ledger (hubstore/cost_ledger.py, docs/cost-ledger.md): estimated, held, settled and unknown kept apart, per attempt
 const CL_STATE={held:'Held',settled:'Settled',unknown:'Unknown'};
@@ -1958,12 +1987,13 @@ async function wlLedger(out,month=''){
   const m=el('input');m.type='month';m.value=v.month;m.setAttribute('aria-label','Month');m.onchange=run(()=>wlLedger(out,m.value));
   const tbl=el('table',undefined,'data');const head=el('tr');for(const h of ['When','Task','Stage','Estimate','State','Cost','Reports'])head.append(el('th',h));tbl.append(head);
   for(const a of v.attempts){const tr=el('tr');
-    tr.append(el('td',new Date(a.at*1000).toLocaleString()),el('td',a.label||a.task),el('td',a.stage),el('td',a.estimate==null?'none':$$(a.estimate)),
-      el('td',(CL_STATE[a.state]||a.state)+(a.adjustments?` (corrected ${a.adjustments}x)`:'')),el('td',a.cost==null?'unknown':$$(a.cost)+(a.unpriced_tokens?` + ${a.unpriced_tokens} unpriced tokens`:'')),el('td',String(a.reports)));tbl.append(tr)}
-  const nodes=[el('h4','Cost ledger'),el('p','Each hand-out of board work is one attempt (a retry is its own). Its estimate is held while the work is out; reports that name the hand-off settle it once. Estimates are never added to costs.','muted small-note'),m,
+    tr.append(el('td',new Date(a.at*1000).toLocaleString()),wlLedgerTask(a),el('td',a.stage),el('td',a.estimate==null?'none':$$(a.estimate)),
+      el('td',(CL_STATE[a.state]||a.state)+(a.adjustments?` (corrected ${a.adjustments}x)`:'')),el('td',a.cost==null?a.state==='held'?'not reported yet':'unknown':$$(a.cost)+(a.unpriced_tokens?` + ${a.unpriced_tokens} unpriced tokens`:'')),el('td',String(a.reports)));tbl.append(tr)}
+  const nodes=[el('p','Each hand-out of board work is one attempt (a retry is its own). Its estimate is held while the work is out; reports that name the hand-off settle it once. Estimates are never added to costs.','muted small-note'),m,
     el('p',`Estimated ${$$(t.estimated)} over ${t.attempts} attempt(s)${t.no_estimate?` (${t.no_estimate} without an estimate)`:''}. Held now ${$$(t.held)} for ${t.held_attempts}. Settled ${$$(t.settled)} for ${t.settled_attempts}${t.unpriced_tokens?`, plus ${t.unpriced_tokens} tokens without a price`:''}${t.adjusted_attempts?`, ${t.adjusted_attempts} corrected after settling`:''}. Unknown: ${t.unknown_attempts} attempt(s), estimated ${$$(t.unknown_estimate)}.`)];
   if(v.carried.attempts)nodes.push(el('p',`Still unknown from earlier months: ${v.carried.attempts} attempt(s) since ${v.carried.oldest}, estimated ${$$(v.carried.estimate)}.`,'note'));
   nodes.push(v.attempts.length?tbl:el('p','No attempts this month.','muted small-note'));
+  if(v.attempts.some(a=>a.state==='unknown'&&!a.reports))nodes.splice(-1,0,el('p','Cost unknown means that no usage report named that hand-off, so its cost cannot be told apart from the rest of Usage and cost. A computer names it for tasks with a price limit, and for all board work once Count it from now on is pressed under Does my plan pay off?','muted small-note'));
   if(v.more)nodes.push(el('p',`${v.more} older attempts not shown.`,'muted small-note'));
   out.replaceChildren(...nodes);
 }
@@ -1989,7 +2019,7 @@ async function wlControl(out,projectId){
   const [eodL,eod]=bCheck('Until the end of the day',w.end==='24:00');end.disabled=eod.checked;eod.onchange=()=>{end.disabled=eod.checked;if(!eod.checked&&!end.value)end.value='23:59'};
   const zones=[...(here?[['zone:'+here,"This browser's time zone ("+here+'), following its clock changes']]:[]),...(w.tz&&w.tz!==here?[['zone:'+w.tz,w.tz+', following its clock changes']]:[]),['fixed','A fixed offset from UTC (does not follow clock changes)']];
   const zone=bSelect(zones,w.tz?'zone:'+w.tz:(p.window||!here?'fixed':'zone:'+here));
-  const tzL=el('label','Minutes east of UTC');const showTz=()=>{tzL.hidden=tz.hidden=zone.value!=='fixed'};zone.onchange=showTz;showTz();
+  const tzL=el('label','Minutes east of UTC');tz.setAttribute('aria-label','Minutes east of UTC');const showTz=()=>{tzL.hidden=tz.hidden=zone.value!=='fixed'};zone.onchange=showTz;showTz();
   const sd=inp(String(p.spending.spend_day),'number'),sm=inp(String(p.spending.spend_month),'number');
   const fr=inp(String(p.stop.failures_in_row),'number'),uc=inp(String(p.stop.unknown_cost_usd),'number');const [fdl,fd]=bCheck('Stop when a deploy fails',p.stop.failed_deploy);
   const res=el('div');
@@ -2019,11 +2049,10 @@ async function wlControl(out,projectId){
       if(!x.resumed&&await askYesNo({title:'Resume anyway?',text:'Not resumed: '+x.why.join(' ')+' Resuming anyway goes past the window and spending checks.',yes:'Resume anyway',danger:true}))await api('control_resume',{project_id:projectId,anyway:true});wlControl(out,projectId)}));
   else acts2.append(bButton('Pause','sm danger',()=>wlPause(out,projectId)));
   const hist=el('ul');for(const h of v.history.slice(0,8))hist.append(el('li',`${new Date(h.at*1000).toLocaleString()}: ${h.what}`));
-  out.replaceChildren(el('h4','Automation control'),
-    el('p',v.state==='paused'?`Paused${v.reason?': '+v.reason:''}. Nothing new happens by itself; work already out keeps running.`:v.set?'On: the policy below decides what happens by itself.':'No policy: everything the board does by itself is allowed, as before.','muted small-note'),
-    actBox,wl,dayBox,el('label','From'),start,el('label','To'),end,eodL,el('label','Time zone'),zone,tzL,tz,
-    el('label','Spend cap a day ($, 0 none)'),sd,el('label','Spend cap a month ($, 0 none)'),sm,
-    el('label','Stop after this many failures in a row (0 off)'),fr,el('label','Stop at this much unknown cost ($, 0 off)'),uc,fdl,
+  out.replaceChildren(el('p',v.state==='paused'?`Paused${v.reason?': '+v.reason:''}. Nothing new happens by itself; work already out keeps running.`:v.set?'On: the policy below decides what happens by itself.':'No policy: everything the board does by itself is allowed, as before.','muted small-note'),
+    actBox,wl,dayBox,bField('From',start),bField('To',end),eodL,bField('Time zone',zone),tzL,tz,
+    bField('Spend cap a day ($, 0 none)',sd),bField('Spend cap a month ($, 0 none)',sm),
+    bField('Stop after this many failures in a row (0 off)',fr),bField('Stop at this much unknown cost ($, 0 off)',uc),fdl,
     acts2,res,running,...(v.history.length?[el('h5','History'),hist]:[]));
 }
 // hub 1.176.0: find the revision that broke a scheduled test (hubstore/regress_bisect.py, docs/bisect.md)
@@ -2043,9 +2072,8 @@ async function wlBisect(out,projectId){
     box.append(el('h5',`${BS_STATE[b.state]||b.state}: ${b.good} to ${b.bad}`),el('p',`${head} ${b.why} Runs used: ${b.used} of ${b.budget}.`,'muted small-note'),u);
     if(b.state==='running')box.append(bButton('Cancel','sm ghost',async()=>{await api('bisect_cancel',{id:b.id});wlBisect(out,projectId)}),' ',bButton('Refresh','sm ghost',()=>wlBisect(out,projectId)));
     return box});
-  out.replaceChildren(el('h4','Find the breaking revision'),
-    el('p','Runs a scheduled test on the saved revisions between one it passed on and one it fails on, halving the range each time. It names a revision only when both ends and the answer were each run twice; otherwise it gives the range and why.','muted small-note'),
-    ...(mt.schedules.length?[el('label','Scheduled test'),sched,el('label','Good revision'),good,el('label','Bad revision'),bad,' ',est,res]:[el('p','This project has no scheduled test yet (Scheduled tests).','muted small-note')]),...rows);
+  out.replaceChildren(el('p','Runs a scheduled test on the saved revisions between one it passed on and one it fails on, halving the range each time. It names a revision only when both ends and the answer were each run twice; otherwise it gives the range and why.','muted small-note'),
+    ...(mt.schedules.length?[bField('Scheduled test',sched),bField('Good revision',good),bField('Bad revision',bad),' ',est,res]:[el('p','This project has no scheduled test yet (Scheduled tests).','muted small-note')]),...rows);
 }
 // hub 1.178.0: the fair queue (hubstore/fair_queue.py, docs/fair-queue.md)
 async function wlQueue(out){
@@ -2063,9 +2091,8 @@ async function wlQueue(out){
           el('p',e.waiting?`Held by ${e.limiting}. About ${e.estimated_minutes} minutes at the board's pace (${e.average_task_minutes} minutes a task, ${e.busy} of ${e.slots} slots busy). ${e.what_if}.`:(e.note||e.state)),u)}));
     tbl.append(tr)});
   const run=v.running;
-  out.replaceChildren(el('h4','Queue'),
-    el('p','The board tries waiting work in this order: anything waiting longer than the aging time first, then work a person asked for before maintenance, then by priority, with projects taking turns. Some slots stay for work a person asked for.','muted small-note'),
-    onL,el('label','Slots kept for work a person asked for'),reserve,el('label','Most of the slots maintenance may hold (0.1 to 1)'),share,el('label','Hours after which a waiting task goes first (0: never)'),aging,' ',save,
+  out.replaceChildren(el('p','The board tries waiting work in this order: anything waiting longer than the aging time first, then work a person asked for before maintenance, then by priority, with projects taking turns. Some slots stay for work a person asked for.','muted small-note'),
+    onL,bField('Slots kept for work a person asked for',reserve),bField('Most of the slots maintenance may hold (0.1 to 1)',share),bField('Hours after which a waiting task goes first (0: never)',aging),' ',save,
     el('p',`Running now: ${run.by_kind.interactive} asked for, ${run.by_kind.maintenance} maintenance, of ${v.parallel} slots. `+Object.entries(run.by_project).map(([p,n])=>`${p}: ${n}`).join(', '),'muted small-note'),
     v.waiting.length?tbl:el('p','Nothing waits.','muted small-note'),res);
 }
@@ -2085,8 +2112,8 @@ async function wlDecisions(out,projectId,history=false){
   const show=bButton('Show packet','sm ghost',async()=>{const p=await api('decision_packet',{project_id:projectId,task:task.value});
     pk.replaceChildren(el('pre',p.text||'(No active decision.)'),el('p',`${p.decisions} decision(s), about ${p.tokens} tokens instead of ${p.tokens_without} for every decision and memory (${p.tokens_saved} saved)${p.left_out?`; ${p.left_out} left out to fit`:''}.`,'muted small-note'))});
   const [hl,hc]=bCheck('Show replaced, withdrawn and expired too',history);hc.onchange=run(()=>wlDecisions(out,projectId,hc.checked));
-  out.replaceChildren(el('h4','Decisions'),el('p',`${v.active} active of ${v.total}. Board work gets the ones that fit its task, each with its source. Replacing one keeps it in the history and leaves it out of new packets.`,'muted small-note'),
-    text,ev,owner,el('label','Expires after days (0: never)'),days,repl,' ',add,hl,list,el('h5','Packet'),task,' ',show,pk);
+  out.replaceChildren(el('p',`${v.active} active of ${v.total}. Board work gets the ones that fit its task, each with its source. Replacing one keeps it in the history and leaves it out of new packets.`,'muted small-note'),
+    text,ev,owner,bField('Expires after days (0: never)',days),repl,' ',add,hl,list,el('h5','Packet'),task,' ',show,pk);
 }
 async function wlPackage(out,projectId){
   // hub 1.180.0 (hubstore/setup_package.py, docs/setup-packages.md): export one project as a setup package, or preview, import and undo one
@@ -2115,7 +2142,7 @@ async function wlPackage(out,projectId){
       el('p',`Needs: ${[v.needs.docker?'Docker':'',v.needs.browser?'a browser':'',...(v.needs.agents||[])].filter(Boolean).join(', ')||'nothing special'}`,'small-note'),
       wlUl(fits),el('p',v.rehearse,'muted small-note'),imp)});
   const list=el('div');
-  out.replaceChildren(el('h4','Setup package'),el('p','One project carried to another hub: its files at the latest revision, its setup as a template, its decisions and automation policy, and the profile if you tick it. No keys, computer ids or history go in.','muted small-note'),
+  out.replaceChildren(el('p','One project carried to another hub: its files at the latest revision, its setup as a template, its decisions and automation policy, and the profile if you tick it. No keys, computer ids or history go in.','muted small-note'),
     pl,' ',exp,expOut,el('h5','Import'),text,file,name,map,al,' ',preview,pv,el('h5','Imports on this hub'),list);
   wlPackageImports(list);
 }
@@ -2134,8 +2161,8 @@ async function wlShadow(out,projectId){
   const res=el('div'),runs=el('div');
   const go=bButton('Run shadow','sm',async()=>{let pr;try{pr=JSON.parse(rules.value)}catch(e){notice('The rules are not JSON.',true);return}
     const r=await api('route_shadow_run',{proposed:pr,project_id:projectId||'',days:+days.value||14});wlShadowShow(res,r);wlShadowRuns(runs,projectId,res)});
-  out.replaceChildren(el('h4','Routing shadow'),el('p',`Edit the routing rules for ${projectId?'this project':'the hub'} and replay the board's recorded hand-outs under them. Nothing is called or handed out, and no rule changes until you adopt.`,'muted small-note'),
-    rules,el('label','Days of hand-outs to replay (1 to 90)'),days,' ',go,res,el('h5','Recent shadow runs'),runs);
+  out.replaceChildren(el('p',`Edit the routing rules for ${projectId?'this project':'the hub'} and replay the board's recorded hand-outs under them. Nothing is called or handed out, and no rule changes until you adopt.`,'muted small-note'),
+    rules,bField('Days of hand-outs to replay (1 to 90)',days),' ',go,res,el('h5','Recent shadow runs'),runs);
   wlShadowRuns(runs,projectId,res);
 }
 function wlShadowShow(res,r){
@@ -2171,8 +2198,8 @@ async function wlSupport(out,projectId){
       const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([e.text],{type:'application/json'}));a.download=e.name;document.body.append(a);a.click();a.remove();
       res.append(el('p',`${e.sections.length} section(s), ${Math.round(e.size/1024)} KiB. ${e.note}`,'small-note'))});
     res.replaceChildren(el('p',pv.note,'muted small-note'),...boxes.map(b=>b[2]),dl)});
-  out.replaceChildren(el('h4','Support bundle'),el('p',`A redacted incident bundle for a bug report${projectId?' for this project':''}: the hub's version, worker versions, the flight recorder, the deployment gate and a task's Work Log. Keys, private paths, emails and this hub's names are replaced; sections that can hold prompts or file contents are off unless you tick them. The hub never sends it.`,'muted small-note'),
-    task,el('label','Hours to look back (1 to 336)'),hours,' ',go,res);
+  out.replaceChildren(el('p',`A redacted incident bundle for a bug report${projectId?' for this project':''}: the hub's version, worker versions, the flight recorder, the deployment gate and a task's Work Log. Keys, private paths, emails and this hub's names are replaced; sections that can hold prompts or file contents are off unless you tick them. The hub never sends it.`,'muted small-note'),
+    task,bField('Hours to look back (1 to 336)',hours),' ',go,res);
 }
 async function wlMergeQueue(out,projectId){
   // hub 1.183.0 (hubstore/merge_queue.py, docs/merge-queue.md): queued changes tested alone and together on temporary revisions
@@ -2190,8 +2217,8 @@ async function wlMergeQueue(out,projectId){
     li.append(' ',bButton('Remove','sm ghost',async()=>{await api('merge_queue_remove',{project_id:projectId,proposal_id:e.proposal});wlMergeQueue(out,projectId)}));return li});
   const tests=v.tests.map(t=>{const li=el('li',`${t.changes.join(' + ')}: ${t.outcome}${t.detail?' · '+t.detail:''}`);
     li.append(' ',bButton('Evidence','sm ghost',async()=>{const x=await api('merge_queue_test',{project_id:projectId,id:t.id});li.append(el('pre',JSON.stringify(x,null,1)))}));return li});
-  out.replaceChildren(el('h4','Merge queue'),el('p',`Revision ${v.revision}. ${v.note}${v.stale_results?` ${v.stale_results} result(s) from older revisions are stale.`:''}`,'muted small-note'),
-    el('label','Scheduled test that runs the queue'),pick,' ',on,' ',off,el('h5','Queue, first to land first'),rows.length?wlUl(rows):el('p','Empty.','muted small-note'),add,' ',addB,
+  out.replaceChildren(el('p',`Revision ${v.revision}. ${v.note}${v.stale_results?` ${v.stale_results} result(s) from older revisions are stale.`:''}`,'muted small-note'),
+    bField('Scheduled test that runs the queue',pick),' ',on,' ',off,el('h5','Queue, first to land first'),rows.length?wlUl(rows):el('p','Empty.','muted small-note'),add,' ',addB,
     el('h5','Tests on this revision'),tests.length?wlUl(tests):el('p','None yet.','muted small-note'));
 }
 async function wlRepro(out,projectId){
@@ -2206,8 +2233,8 @@ async function wlRepro(out,projectId){
     res.replaceChildren(el('p',`${pl.source}: revision ${pl.revision}, check ${pl.check}, image ${pl.image||'none'} (${pl.image_from}).`,'small-note'),
       el('p',`Lockfiles: ${pl.lockfiles.join(', ')||'none'}. Fixtures: ${pl.fixtures.length}.`,'small-note'),
       ...(pl.missing.length?[el('h5','Missing inputs'),wlUl(pl.missing.map(m=>el('li',m)))]:[]),el('p',pl.note,'muted small-note'),
-      el('label','Computer'),host,el('label','Expires after hours'),hours,' ',go)});
-  out.replaceChildren(el('h4','Reproduce'),el('p','Reopen a failed attempt\'s exact revision, image digest, lockfiles, test and fixtures on another computer. No secrets, agents or models go with it.','muted small-note'),src,' ',plan,res,el('h5','Recent reproductions'),list);
+      bField('Computer',host),bField('Expires after hours',hours),' ',go)});
+  out.replaceChildren(el('p','Reopen a failed attempt\'s exact revision, image digest, lockfiles, test and fixtures on another computer. No secrets, agents or models go with it.','muted small-note'),src,' ',plan,res,el('h5','Recent reproductions'),list);
   wlReproList(list,projectId);
 }
 async function wlReproList(list,projectId){
@@ -2239,7 +2266,7 @@ async function wlTakeover(out,id){
     const r=await api('takeover_begin',{task:which});wlTk={id:r.id,token:r.token};show(await api('takeover_get',{id:r.id}))});
   const open=bButton('Open its takeover','sm ghost',async()=>show(await api('takeover_get',{task:task.value.trim()})));
   if(!wlTkTimer)wlTkTimer=setInterval(()=>{if(wlTk)api('takeover_heartbeat',{id:wlTk.id,token:wlTk.token}).catch(()=>{wlTk=null})},60000);
-  out.replaceChildren(el('h4','Take over'),el('p','Stop an agent\'s task, correct it here and hand it back. Its worker can no longer save, its unsaved work comes along, one person edits at a time, and the next worker starts from your correction.','muted small-note'),task,' ',go,' ',open,res);
+  out.replaceChildren(el('p','Stop an agent\'s task, correct it here and hand it back. Its worker can no longer save, its unsaved work comes along, one person edits at a time, and the next worker starts from your correction.','muted small-note'),task,' ',go,' ',open,res);
 }
 async function wlFixtures(out,projectId){
   // hub 1.186.0 (hubstore/fixtures.py, docs/fixtures.md): fixtures/<name>/fixture.json in the project; one private instance per piece of work
@@ -2251,7 +2278,7 @@ async function wlFixtures(out,projectId){
   const rows=v.instances.map(i=>{const li=el('li',`${i.name} · ${i.owner||i.id} · ${i.state}${i.changed.length?' · changed '+i.changed.join(', '):''} · volumes ${i.volumes.join(', ')||'none'} · expires ${new Date(i.expires*1000).toLocaleString()}`);
     if(i.state==='ready'){li.append(' ',bButton('Run the test','sm ghost',async()=>{const r=await api('fixture_test',{id:i.id});li.append(el('small',' sent as '+r.run,'muted'))}),
       ' ',bButton('Reset','sm ghost',async()=>{await api('fixture_instance_reset',{id:i.id});wlFixtures(out,projectId)}))}return li});
-  out.replaceChildren(el('h4','Fixtures'),el('p',`Revision ${f.revision} declares ${f.fixtures.length} fixture(s) in fixtures/<name>/fixture.json. Each instance is a private copy with its own volumes, its services on an internal network with no way out, removed when it expires.`,'muted small-note'),
+  out.replaceChildren(el('p',`Revision ${f.revision} declares ${f.fixtures.length} fixture(s) in fixtures/<name>/fixture.json. Each instance is a private copy with its own volumes, its services on an internal network with no way out, removed when it expires.`,'muted small-note'),
     ...f.fixtures.filter(x=>x.error).map(x=>el('p',`${x.name}: ${x.error}`,'note')),
     name,host,owner,' ',make,el('h5','Instances'),rows.length?wlUl(rows):el('p','None yet.','muted small-note'));
 }
@@ -2268,7 +2295,7 @@ async function wlReleaseSet(out,openId){
       if(s.state==='needs_decision')x.append(' ',bButton('Go ahead','sm',async()=>{if(await askYesNo({title:'Rehearse this step anyway?',text:'This step cannot be rolled back.',yes:'Rehearse anyway',danger:true})){await api('release_set_decide',{id,step:s.n,decision:'go'});show(id)}}),' ',bButton('Stop here','sm ghost',async()=>{await api('release_set_decide',{id,step:s.n,decision:'stop'});show(id)}));return x}));li.append(ul);return li});
     view.replaceChildren(el('h5',`${p.name}, version ${p.version}`),wlUl(steps),el('p',p.note,'muted small-note'),bButton('Rehearse','sm',async()=>{await api('release_set_rehearse',{id});show(id)}),' ',bButton('Refresh','sm ghost',()=>show(id)),
       el('h5','Rehearsals'),reh.length?wlUl(reh):el('p','None yet.','muted small-note'))};
-  out.replaceChildren(el('h4','Release set'),el('p','One versioned plan for releasing several projects together: providers first, with owners, contract users, rollback limits and gates. A rehearsal runs each project\'s scheduled test in order and deploys nothing.','muted small-note'),
+  out.replaceChildren(el('p','One versioned plan for releasing several projects together: providers first, with owners, contract users, rollback limits and gates. A rehearsal runs each project\'s scheduled test in order and deploys nothing.','muted small-note'),
     name,...picks.map(x=>x[0]),make,el('h5','Plans'),plans.plans.length?wlUl(plans.plans.map(p=>{const li=el('li',`${p.name} v${p.version}: ${p.projects.join(' then ')}`);li.append(' ',bButton('Open','sm ghost',()=>show(p.id)));return li})):el('p','None yet.','muted small-note'),view);
   if(openId)show(openId);
 }
@@ -2283,7 +2310,7 @@ async function wlOfflineSync(){const st=odState();if(!st||!st.queue.length||!nav
 window.addEventListener('online',()=>{wlOfflineSync().catch(()=>{})});
 async function wlOffline(out){
   let st=odState();const online=navigator.onLine;const when=t=>t?new Date(t*1000).toLocaleString():'';
-  const head=[el('h4','Offline'),el('p','Keep summaries of chosen projects on this desktop, and queue comments, task edits and plans while the connection is gone. They are sent when it is back; anything that changed on the hub meanwhile becomes a conflict to settle once. Approvals and running work stay on the hub.','muted small-note'),
+  const head=[el('p','Keep summaries of chosen projects on this desktop, and queue comments, task edits and plans while the connection is gone. They are sent when it is back; anything that changed on the hub meanwhile becomes a conflict to settle once. Approvals and running work stay on the hub.','muted small-note'),
     el('p',(online?'Connected.':'Offline: drafts wait on this desktop.')+(typeof odStatusLine==='function'?' '+odStatusLine(odState()):''),'small-note')];   // 1.209.0 (UX-OFFLINE): drafts and last contact
   if(!st){if(!online){out.replaceChildren(...head,el('p','This desktop has no offline pack.','muted small-note'));return}
     const ps=await api('list_projects');const box=el('div');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const l=el('label',' '+p.name);const cb=el('input');cb.type='checkbox';cb.value=p.id;l.prepend(cb);box.append(l,el('br'))});
@@ -2320,7 +2347,7 @@ async function wlExtLab(out){
       ...(r.installed?[el('p',`Installed: ${r.installed.version}. New permissions: ${r.installed.added.map(x=>x.text).join('; ')||'none'}${r.installed.words_changed?' · its words changed':''}`,'small-note')]:[]))};
   const ups=pl.plugins.filter(p=>p.pending).map(p=>{const li=el('li',`${p.name||p.id}: an update waits`);li.append(' ',bButton('Review','sm ghost',async()=>{const r=await api('ext_update_review',{id:p.id});
     li.append(el('p',`${r.version} → ${r.new_version} from ${r.source} · new access: ${r.added.map(x=>x.text).join('; ')||'none'} · removed: ${r.removed.join(', ')||'none'}${r.words_changed?' · its words changed':''} · ${r.goes_in_by_itself?'goes in by itself':'waits for your yes'}${r.blocked_here?' · '+r.blocked_here:''} · lab: ${r.evidence?(r.evidence.ok?'passed':'failed'):'not tried'}. ${r.keeps_running}`,'small-note'))}));return li});
-  out.replaceChildren(el('h4','Plugin lab'),el('p','Check a plugin before installing it, try it in a test hub of its own (nothing here changes), and review waiting updates with what they add.','muted small-note'),
+  out.replaceChildren(el('p','Check a plugin before installing it, try it in a test hub of its own (nothing here changes), and review waiting updates with what they add.','muted small-note'),
     text,bButton('Check','sm',async()=>{const m=parsed();if(m)show(await api('ext_check',{manifest:m}))}),' ',
     bButton('Try in the lab','sm ghost',async()=>{const m=parsed();if(!m)return;try{const r=await api('ext_lab_run',{manifest:m,timeout:120});await tell({title:r.ok?'The lab run passed':'The lab run failed',lines:r.steps.map(s=>`${s.step} ${s.ok?'ok':'failed'} (${s.detail})`)});show(await api('ext_check',{manifest:m}))}catch(e){notice(e.message,true)}}),res,
     el('h5','Hub versions to check against'),vers,' ',bButton('Save','sm ghost',async()=>{try{await api('ext_settings_set',{versions:vers.value.split(',').map(x=>x.trim()).filter(Boolean)})}catch(e){notice(e.message,true)}wlExtLab(out)}),
@@ -2330,7 +2357,7 @@ async function wlExtLab(out){
 async function wlPeerJobs(out){
   // hub 1.192.0 (hubstore/peer_jobs.py, docs/peer-jobs.md): offer a job on approved files; take one from another hub
   const [mine,inbound,ps]=await Promise.all([api('peer_jobs_list',{}),api('peer_jobs_inbound',{}),api('list_projects')]);const when=t=>t?new Date(t*1000).toLocaleString():'';
-  const projSel=el('select');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
+  const projSel=el('select');projSel.setAttribute('aria-label','Project');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
   const partner=el('input');partner.placeholder='Partner hub name';const files=el('input');files.placeholder='Approved files, comma separated';
   const instr=el('textarea');instr.rows=3;instr.placeholder='Instructions';const fields=el('input');fields.placeholder='Result fields, e.g. passed,failures,summary';
   const hours=el('input');hours.type='number';hours.min='1';hours.max='72';hours.value='24';const codeBox=el('div');
@@ -2346,8 +2373,8 @@ async function wlPeerJobs(out){
   const inb=inbound.map(j=>{const li=el('li',`${j.name} from ${j.from_hub} · ${j.state} · until ${when(j.expires)} · result fields ${(j.contract.fields||[]).join(', ')}`);
     if(j.state==='working'){const res=el('textarea');res.rows=2;res.placeholder='Result as JSON, with exactly those fields';
       li.append(res,' ',bButton('Send result','sm',async()=>{try{await api('peer_job_submit',{id:j.id,result:JSON.parse(res.value)})}catch(e){notice(e.message,true)}wlPeerJobs(out)}))}return li});
-  out.replaceChildren(el('h4','Jobs between hubs'),el('p','Offer another hub one time-limited job on the files you approve; its key can only fetch that job and send one result, which you review before anything is published. Or take a job another hub offered.','muted small-note'),
-    el('h5','Offer a job'),projSel,' ',partner,' ',files,instr,fields,' ',el('label','Hours'),hours,' ',offer,codeBox,
+  out.replaceChildren(el('p','Offer another hub one time-limited job on the files you approve; its key can only fetch that job and send one result, which you review before anything is published. Or take a job another hub offered.','muted small-note'),
+    el('h5','Offer a job'),projSel,' ',partner,' ',files,instr,fields,' ',bField('Hours',hours),' ',offer,codeBox,
     el('h5','Jobs this hub offered'),rows.length?wlUl(rows):el('p','None.','muted small-note'),
     el('h5','Jobs from other hubs'),code,' ',bButton('Take the job','sm ghost',async()=>{try{await api('peer_job_accept',{code:code.value.trim()})}catch(e){notice(e.message,true)}wlPeerJobs(out)}),inb.length?wlUl(inb):el('p','None.','muted small-note'));
 }
@@ -2359,7 +2386,7 @@ async function wlModelPool(out){
   const comp=el('input');comp.placeholder='Computer id from Setup and routing';
   const reqs=v.requests.map(r=>{const li=el('li',`${r.model} for ${r.project} · ${r.interactive?'interactive':'maintenance'}${r.private?' · stays local':''} · ${r.state}${r.host?' on '+r.host:''}${r.moved?' · moved '+r.moved:''}${r.reason?' · '+r.reason:''}`);
     if(r.state==='waiting'||r.state==='placed')li.append(' ',bButton('Cancel','sm ghost',async()=>{await api('model_pool_cancel',{id:r.id});wlModelPool(out)}));return li});
-  out.replaceChildren(el('h4','Model pool'),el('p','Computers you let share their local models run local work for the hub. A request goes where its model is already loaded, else where it fits; when a host goes away its work moves to another allowed host or waits. Nothing is ever sent to a cloud service instead.','muted small-note'),
+  out.replaceChildren(el('p','Computers you let share their local models run local work for the hub. A request goes where its model is already loaded, else where it fits; when a host goes away its work moves to another allowed host or waits. Nothing is ever sent to a cloud service instead.','muted small-note'),
     bButton(v.on?'Turn the pool off':'Turn the pool on','sm',async()=>{await api('model_pool_settings_set',{on:!v.on});wlModelPool(out)}),' ',bButton('Place waiting work now','sm ghost',async()=>{await api('model_pool_tick',{});wlModelPool(out)}),
     el('h5','Hosts'),hosts.length?wlUl(hosts):el('p','No computer shares its models yet.','muted small-note'),comp,' ',bButton('Share this computer','sm ghost',async()=>{try{await api('model_pool_host_set',{computer:comp.value.trim(),consent:true})}catch(e){notice(e.message,true)}wlModelPool(out)}),
     el('h5','Requests'),reqs.length?wlUl(reqs):el('p','None.','muted small-note'));
@@ -2367,13 +2394,13 @@ async function wlModelPool(out){
 async function wlContinuity(out){
   // hub 1.190.0 (hubstore/continuity.py, docs/continuity.md): targets per project; a rehearsal runs on a copy of the newest backup, never on this hub
   const v=await api('continuity_status',{});const when=t=>t?new Date(t*1000).toLocaleString():'never';
-  const ps=await api('list_projects');const projSel=el('select');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
+  const ps=await api('list_projects');const projSel=el('select');projSel.setAttribute('aria-label','Project');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
   const rto=el('input');rto.type='number';rto.min='1';rto.value='60';const rpo=el('input');rpo.type='number';rpo.min='1';rpo.value='1440';
   const rows=v.projects.map(p=>{const m=p.measured;const li=el('li',`${p.name}: ${p.state==='meets'?'meets its targets':p.state==='misses'?'would miss':'cannot tell yet'} · recovery ${m.recovery_minutes??'?'} of ${p.rto_minutes} min · work at risk ${m.loss_minutes??'?'} of ${p.rpo_minutes} min`);
     li.append(wlUl([...p.misses.map(x=>el('li',x)),...p.notes.map(x=>el('li',x,'muted small-note'))]),bButton('Remove targets','sm ghost',async()=>{await api('continuity_clear',{project_id:p.project});wlContinuity(out)}));return li});
   const last=v.rehearsals[0];
-  out.replaceChildren(el('h4','Recovery targets'),el('p','How long a recovery may take and how much recent work may be lost, per project, against the newest backup and the last rehearsal. A rehearsal opens a copy of the newest backup in a folder of its own and never touches this hub.','muted small-note'),
-    projSel,' ',el('label','Recovery time (min)'),rto,' ',el('label','Data loss (min)'),rpo,' ',bButton('Set targets','sm',async()=>{try{await api('continuity_set',{project_id:projSel.value,rto_minutes:+rto.value,rpo_minutes:+rpo.value})}catch(e){notice(e.message,true)}wlContinuity(out)}),
+  out.replaceChildren(el('p','How long a recovery may take and how much recent work may be lost, per project, against the newest backup and the last rehearsal. A rehearsal opens a copy of the newest backup in a folder of its own and never touches this hub.','muted small-note'),
+    projSel,' ',bField('Recovery time (min)',rto),' ',bField('Data loss (min)',rpo),' ',bButton('Set targets','sm',async()=>{try{await api('continuity_set',{project_id:projSel.value,rto_minutes:+rto.value,rpo_minutes:+rpo.value})}catch(e){notice(e.message,true)}wlContinuity(out)}),
     el('div',''),bButton('Rehearse losing the host','sm',async()=>{if(!await askYesNo({text:'Open a copy of the newest backup in an isolated folder and measure the recovery?',yes:'Rehearse'}))return;try{const r=await api('continuity_rehearse',{timeout:300});await tell(r.ok?{title:'The rehearsal passed',text:`Recovered: first verified task after ${r.first_task_seconds} s`}:{title:'The rehearsal failed',lines:r.steps.filter(s=>!s.ok).map(s=>s.detail)})}catch(e){notice(e.message,true)}wlContinuity(out)}),
     el('p',`Newest backup: ${v.newest_backup?v.newest_backup.name+' ('+when(v.newest_backup.created)+')':'none'} · backups every ${v.backup_hours} h${v.standby?' · standby hub on':''} · last rehearsal: ${last?when(last.started)+(last.ok?`, first verified task after ${last.first_task_seconds} s`:', failed'):'never'}`,'small-note'),
     v.projects.length?wlUl(rows):el('p','No project has recovery targets yet.','muted small-note'));
@@ -2385,7 +2412,7 @@ async function wlDrift(out,fresh){
     if(f.exception)li.append(el('span',` · exception until ${when(f.exception.until)}: ${f.exception.reason}`,'muted small-note'));
     else if(f.state==='open')li.append(' ',bButton('Add exception','sm ghost',async()=>{const x=await askForm({title:'Add an exception',yes:'Add exception',fields:[{name:'reason',label:'Why accept this for now?',required:true},{name:'days',label:'For how many days (1 to 30)?',type:'number',value:'7',required:true,min:1,max:30,whole:true}]});if(!x)return;const reason=x.reason,days=+x.days;
       try{await api('drift_exception_add',{kind:f.kind,subject:f.subject,reason,days});wlDrift(out,await api('drift_check',{}))}catch(e){notice(e.message,true)}}));return li};
-  const projSel=el('select');const ps=await api('list_projects');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
+  const projSel=el('select');projSel.setAttribute('aria-label','Project');const ps=await api('list_projects');(Array.isArray(ps)?ps:(ps.projects||[])).forEach(p=>{const o=el('option',p.name);o.value=p.id;projSel.append(o)});
   const plan=v.plans.find(p=>p.state==='proposed');let planBox=el('div');
   if(plan){const picks={};planBox=el('div');planBox.append(el('h5','Proposed reconciliation'));
     plan.steps.forEach(s=>{const sel=el('select');s.options.forEach(o=>{const x=el('option',o);x.value=o;if(o===s.suggested)x.selected=true;sel.append(x)});picks[s.id]=sel;
@@ -2393,7 +2420,7 @@ async function wlDrift(out,fresh){
     planBox.append(bButton('Approve plan','sm',async()=>{if(!await askYesNo({text:'Carry out these steps now?',yes:'Carry them out'}))return;const choices={};for(const k in picks)choices[k]=picks[k].value;
       const r=await api('drift_plan_decide',{id:plan.id,choices});await tell({title:'What was done',lines:r.steps.map(s=>`${s.name||s.subject}: ${s.result}`)});wlDrift(out)}),' ',
       bButton('Decline','sm ghost',async()=>{await api('drift_plan_decide',{id:plan.id,approve:false});wlDrift(out)}))}
-  out.replaceChildren(el('h4','Drift'),el('p','Compares each project\'s desired environment (Docker profile, internet allow list) and each computer\'s client, worker stack and worker image with what the hub hands out. Secret values are never read.','muted small-note'),
+  out.replaceChildren(el('p','Compares each project\'s desired environment (Docker profile, internet allow list) and each computer\'s client, worker stack and worker image with what the hub hands out. Secret values are never read.','muted small-note'),
     bButton('Check now','sm',async()=>wlDrift(out,await api('drift_check',{}))),' ',
     bButton('Propose a plan','sm ghost',async()=>{try{await api('drift_plan',{})}catch(e){notice(e.message,true)}wlDrift(out)}),
     el('div','',''),projSel,' ',bButton('Record as desired','sm ghost',async()=>{await api('drift_baseline_set',{project_id:projSel.value});wlDrift(out,await api('drift_check',{}))}),
@@ -2421,8 +2448,8 @@ async function wlIncidents(out,openId){
       ...(v.state==='open'?[note,bButton('Close with this follow-up','sm',async()=>{await api('incident_close',{id,follow_up:note.value});show(id)})]:[el('p','Follow-up: '+v.follow_up,'small-note')]))};
   const scan=bButton('Look for incidents','sm',async()=>{await api('incident_scan',{hours:+hours.value||24});wlIncidents(out)});
   const list=await api('incidents_list',{state:'all'});
-  out.replaceChildren(el('h4','Incidents'),el('p','Failures, paused releases and alerts of services that use one another, grouped into one incident. It changes nothing until you approve a remediation.','muted small-note'),
-    el('label','Hours to look back'),hours,' ',scan,list.incidents.length?wlUl(list.incidents.map(i=>{const li=el('li',`${new Date(i.created*1000).toLocaleString()} · ${i.state} · ${i.projects.join(', ')}`);li.append(' ',bButton('Open','sm ghost',()=>show(i.id)));return li})):el('p','None.','muted small-note'),view);
+  out.replaceChildren(el('p','Failures, paused releases and alerts of services that use one another, grouped into one incident. It changes nothing until you approve a remediation.','muted small-note'),
+    bField('Hours to look back',hours),' ',scan,list.incidents.length?wlUl(list.incidents.map(i=>{const li=el('li',`${new Date(i.created*1000).toLocaleString()} · ${i.state} · ${i.projects.join(', ')}`);li.append(' ',bButton('Open','sm ghost',()=>show(i.id)));return li})):el('p','None.','muted small-note'),view);
   if(openId)show(openId);
 }
 const IR_WORDS={waiting:'Waiting for the computer',passed:'Ready',needs_work:'Not ready',failed:'Failed',skipped:'Skipped (older client)'};
@@ -2443,7 +2470,7 @@ async function wlInstall(out){
       d.append(s);const u=el('ul');for(const l of r.result.summary||[])u.append(el('li',l));d.append(u);return d}))}
   who.onchange=run(draw);
   const row=el('div',undefined,'actions');row.append(bField('Computer',who),bField('Setup',from),offL,map,go);
-  out.replaceChildren(el('h4','Installation check'),el('p','Maps what a setup needs on a computer (providers, local folders, secrets by name, plugins, GPU, Docker) and where its work would go. A rehearsal runs on that computer in a blank folder, changes nothing and records every connection that tries to leave it.','muted small-note'),row,file,res,el('h4','Rehearsals'),list);
+  out.replaceChildren(el('p','Maps what a setup needs on a computer (providers, local folders, secrets by name, plugins, GPU, Docker) and where its work would go. A rehearsal runs on that computer in a blank folder, changes nothing and records every connection that tries to leave it.','muted small-note'),row,file,res,el('h4','Rehearsals'),list);
   await draw();
 }
 

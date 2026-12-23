@@ -29,7 +29,13 @@ class WrapTests(unittest.TestCase):
     def test_the_client_says_it_can_wrap_up(self):
         hub = Hub(); live = task_live.Live(hub, 'bt_1')
         live.write('x\n'); live.flush()
-        self.assertEqual(hub.calls[-1][1]['can'], ['wrap'])
+        self.assertEqual(hub.calls[-1][1]['can'], ['wrap', 'price'])
+        from aihubclient import run_cost   # aihub-1.97.0: it can start counting, until it is known that this agent cannot be counted
+        live.meter = run_cost.Meter(hub, {'id': 'bt_1'}, live); live.flush()
+        self.assertEqual(hub.calls[-1][1]['can'], ['wrap', 'price', 'count'])
+        with live.meter.during(None):
+            live.flush()
+        self.assertEqual(hub.calls[-1][1]['can'], ['wrap', 'price'])
 
     def test_an_older_hub_gets_the_call_without_it(self):
         hub = OldHub(); live = task_live.Live(hub, 'bt_2')

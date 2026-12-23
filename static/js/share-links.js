@@ -1,6 +1,6 @@
 /* Read-only share links (hub 1.116.0, hubstore/share_links.py, hubweb/share_web.py, docs/share-links.md): a view-only page of one project for
    someone with no hub access. Two places: the project Settings tab's Share links panel (this project's links, a new link, Preview) and
-   Settings, Security, Share links (the hub-wide switch and every link). Owners turn links on, make, change and copy them; owners and security
+   Settings, Security, Pages people outside can open (the hub-wide switch, which since 1.260.0 holds for progress pages too, and every link and page). Owners turn links on, make, change and copy them; owners and security
    admins turn a link off or remove it; auditors read. Every top-level name starts with shareLinks or SHARE_LINKS. */
 const SHARE_LINKS_DAYS=[[1,'1 day'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[365,'1 year'],[0,'Never']];
 let shareLinksSeq=0,shareLinksHubSeq=0;
@@ -68,7 +68,7 @@ async function renderShareLinks(){
   if(panel)panel.hidden=false;
   const out=[];
   if(!g.on){
-    const p=el('p','Share links are off on this hub, so no link works. They are turned on in Settings, Security, Share links.','muted small-note');
+    const p=el('p','Pages people outside can open are off on this hub, so no link works. They are turned on in Settings, Security.','muted small-note');
     if(typeof openHubSettings==='function'){const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');p.append(' ',go)}
     out.push(p);
   }
@@ -118,10 +118,10 @@ async function renderShareLinksRowsOnly(){
   const g=await api('share_links_get',{project_id:current.id}).catch(()=>null);if(!g)return;
   rows.replaceChildren(...g.links.map(l=>shareLinksRow(l,w,renderShareLinks,false)));
 }
-/* Settings, Security, Share links: the switch and every link on the hub. */
+/* Settings, Security, Pages people outside can open: the switch, and every share link and progress page of the hub (static/js/progress-page.js). */
 function shareLinksBuild(){
   if($('settings-share-links')||!$('settings-pane-security'))return null;
-  const p=settingsPanel('security','settings-share-links','Share links','Read-only links to one project, for someone with no access to this hub, like a client, a reviewer or a recruiter. Off by default: while off, no link works. Make a link in a project\'s Settings tab.');
+  const p=settingsPanel('security','settings-share-links','Pages people outside can open','Pages for someone with no access to this hub, like a client, a reviewer or a recruiter: a share link shows a project\'s files, a progress page shows how it goes. Off by default: while off, none opens. Make one in a project\'s Settings tab.');
   const body=el('div');body.id='share-links-hub';p.append(body);
   return p;
 }
@@ -133,16 +133,21 @@ async function shareLinksLoad(){
   const g=await api('share_links_get',{}).catch(()=>null);
   if(seq!==shareLinksHubSeq)return;
   p.hidden=!g;if(!g)return;
-  const line=el('p','','small-note');line.append(el('span','Share links: ','muted'),el('strong',g.on?'on':'off'));
+  const line=el('p','','small-note');line.append(el('span','Pages people outside can open: ','muted'),el('strong',g.on?'on':'off'));
   const out=[line];
-  if(!g.on&&portalMay('share_links_hub_set',w)&&(!w||w.hub_account||w.role==='owner'))out.push(shareLinksButton('Turn share links on','primary',async()=>{await api('share_links_hub_set',{on:true});await shareLinksLoad();notice('Share links are on. Make one in a project\'s Settings tab.')}));
-  if(g.on&&portalMay('share_links_hub_set',w))out.push(shareLinksButton('Turn every link off','',async()=>{
-    if(!await askYesNo({title:'Turn share links off?',text:'Every link stops at once. Each keeps its settings and works again when they are turned back on.',yes:'Turn links off'}))return;
-    await api('share_links_hub_set',{on:false});await shareLinksLoad();notice('Share links are off. No link works now.');
+  if(!g.on&&portalMay('share_links_hub_set',w)&&(!w||w.hub_account||w.role==='owner'))out.push(shareLinksButton('Turn them on','primary',async()=>{
+    const {links=0,pages=0}=(await api('share_links_get',{})).reopens||{},open=[links?countNoun(links,'share link'):'',pages?countNoun(pages,'progress page'):''].filter(Boolean).join(' and ');   // hub 1.260.0: nothing opens again by surprise
+    if(open&&!await askYesNo({title:'Turn these pages on?',text:`${open} ${links+pages===1?'opens':'open'} again. Anyone who has the address can read ${links+pages===1?'it':'them'}.`,yes:'Turn them on'}))return;
+    await api('share_links_hub_set',{on:true});await shareLinksLoad();notice('They are on. Make a share link or a progress page in a project\'s Settings tab.')}));
+  if(g.on&&portalMay('share_links_hub_set',w))out.push(shareLinksButton('Turn all of them off','',async()=>{
+    if(!await askYesNo({title:'Turn these pages off?',text:'Every share link and every progress page stops at once. Each keeps its settings and works again when they are turned back on.',yes:'Turn them off'}))return;
+    await api('share_links_hub_set',{on:false});await shareLinksLoad();notice('They are off. No share link and no progress page opens now.');
   }));
   const rows=el('div',undefined,'rows');
   for(const l of g.links)rows.append(shareLinksRow(l,w,shareLinksLoad,true));
-  if(!g.links.length)rows.append(el('p','No links yet.','muted small-note'));
-  out.push(rows);
+  if(!g.links.length)rows.append(el('p','No share links yet.','muted small-note'));
+  out.push(el('h4','Share links'),rows);
+  const pages=typeof progressHubRows==='function'?await progressHubRows(w,shareLinksLoad):null;if(seq!==shareLinksHubSeq)return;
+  if(pages)out.push(el('h4','Progress pages'),pages);
   body.replaceChildren(...out);
 }

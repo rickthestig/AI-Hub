@@ -15,7 +15,7 @@ from aihubclient import task_agents, task_claims, task_cli, task_lease, task_rep
 AIHUB_VERBS = {'setup', 'enroll', 'computers', 'update', 'init', 'mcp', 'install', 'list', 'pull', 'retry', 'status', 'whoami', 'unlink',
                'rotate-key', 'agent', 'receive', 'link', 'checks', 'headless', 'docker-host', 'doctor', 'preview', 'push', 'sync', 'notice',
                'task', 'skills', 'backups', 'usage', 'lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'hook',
-               'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'repair', 'answers'}   # answers aihub-1.96.0; aihub-1.66.0; plan-login aihub-1.70.0; worker-timings aihub-1.71.0; deploys aihub-1.78.0; rehearse aihub-1.83.0
+               'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'repair', 'answers', 'wake'}   # wake aihub-1.97.0; answers aihub-1.96.0; aihub-1.66.0; plan-login aihub-1.70.0; worker-timings aihub-1.71.0; deploys aihub-1.78.0; rehearse aihub-1.83.0
 MODELSWITCH_VERBS = {'detect', 'choose', 'install', 'hook', 'now', 'back', 'back-wait', 'sent', 'send', 'pickup', 'overflow', 'handoff-model',
                      'inbox', 'run', 'launch', 'statusline', 'guard', 'status', 'usage', 'carry'}
 

@@ -134,7 +134,7 @@ function apiUnreachable(e){
 /* Reads that timers make over and over (hub 1.231.0, N7): each gives up after 20 seconds, so a connection that died while the laptop slept
    cannot hold a panel still until the page is loaded again. Reads only, by name: a change is never cut off, it may have been made. */
 const API_READ_MS=20000,API_TIMED=new Set(['board_list','board_stamp','board_task_get','board_completed','board_agents','board_settings','board_lessons','agent_results_list',
-  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get','agent_asks_list']);
+  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get','agent_asks_list','people_tasks_list']);
 function apiLate(){const e=Error('The hub has not answered for 20 seconds.');e.name='TimeoutError';return e}
 async function api(op,args={},signal){
   if(typeof reauthHeld==='function'&&reauthHeld(op))throw reauthError(true);   // 1.231.0: signed out, and nobody pressed anything (static/js/reauth.js)
@@ -195,16 +195,23 @@ function runButton(e){
   const b=e&&(e.submitter||e.currentTarget);
   return b&&/^(BUTTON|FORM)$/i.test(b.tagName||'')?b:null;
 }
+/* 1.258.1: an error that a press raised stays until it is read, but not once it is no longer true: it leaves when the same button succeeds (btn),
+   or when you go to another page (nothing given, views.js). Other errors stay as they were. */
+function noticeSettled(btn){
+  const box=$('notice');if(!box||!box.querySelectorAll)return;
+  for(const t of box.querySelectorAll('.toast.error'))if(t._from&&(!btn||t._from===btn))dismissToast(t);
+}
 function runPlace(){return typeof currentView==='string'?currentView:''}
 function run(fn,again){return async e=>{
   if(e)e.preventDefault();
-  const b=again?null:runButton(e),was=b&&runBusy.get(b),mine={place:'',at:Date.now()};
+  const from=runButton(e),b=again?null:from,was=b&&runBusy.get(b),mine={place:'',at:Date.now()};
   if(was&&was.place===runPlace()&&mine.at-was.at<RUN_BUSY_MS)return;
   try{
     const going=fn(e);
     if(b&&going&&typeof going.then==='function'){mine.place=runPlace();runBusy.set(b,mine)}   // the place after the press: a tab has moved by now
     await going;
-  }catch(err){notice(err.message,true)}
+    if(from)noticeSettled(from);
+  }catch(err){const t=notice(err.message,true);if(t)t._from=from||true}
   finally{if(b&&runBusy.get(b)===mine)runBusy.delete(b)}
 }}
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */

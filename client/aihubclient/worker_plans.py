@@ -264,6 +264,8 @@ def command(w):
                 '[ -f /task/plan-home/.api-key ] && export CODEX_API_KEY="$(cat /task/plan-home/.api-key)"; '
                 'exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox' + pick + ' "$1"'), model
     tier = w.model.split('/', 1)[1]
-    return ('cd /task/source && if [ -f /task/plan-home/.oauth-token ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat /task/plan-home/.oauth-token)"; '
+    # aihub-1.97.0: when the run is counted (run_cost.py), its transcripts go to the sign-in folder, which this computer can read
+    keep = 'export CLAUDE_CONFIG_DIR=/task/plan-home/claude; ' if getattr(w, 'task', None) and w.task.get('count') is True else ''
+    return ('cd /task/source && ' + keep + 'if [ -f /task/plan-home/.oauth-token ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat /task/plan-home/.oauth-token)"; '
             'else export ANTHROPIC_API_KEY="$(cat /task/plan-home/.api-key)"; fi; '
             'exec claude -p "$1" --model "$2" --dangerously-skip-permissions --output-format text'), tier

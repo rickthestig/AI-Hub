@@ -56,10 +56,12 @@ window.AIHubArrange=function(kit){
     tip.id='widgets-arrange-tip';
     tip.append(h('span','Drag a widget by its bar, and its edges to resize it. '),h('span','With the keys: the arrows move it, Shift and the arrows resize it.','widgets-arrange-keys'));
     on.said=h('p','','sr-only');on.said.setAttribute('role','status');
-    on.undo=btn('Undo','ghost',()=>undo());on.back=btn('Put it all back','ghost',()=>back());
-    box.append(tip,on.said,on.undo,on.back,btn('Add or take off','ghost',()=>kit.customize(on.page)),btn('Done','primary',()=>stop()));
+    on.undo=stay(btn('Undo','ghost',()=>undo()));on.back=stay(btn('Put it all back','ghost',()=>back()));on.done=btn('Done','primary',()=>stop());
+    box.append(tip,on.said,on.undo,on.back,btn('Add or take off','ghost',()=>kit.customize(on.page)),on.done);
     on.bar=box;grid().after(box);buttons();
   }
+  /* 1.258.1: Undo and Put it all back rest again when nothing is left to undo; the keyboard then goes on to Done beside them, not to nowhere. */
+  function stay(b){const go=b.onclick;b.onclick=async e=>{const had=document.activeElement===b;await go(e);if(!on)return;buttons();if(had&&b.disabled)on.done.focus({preventScroll:true})};return b}
   function buttons(){on.undo.disabled=!on.past.length;on.back.disabled=!on.changed}
   /* Every slot on show has its bar and handles, and what is in it rests. Called after each drawing, since panels come and go. */
   function dress(page){
@@ -144,7 +146,7 @@ window.AIHubArrange=function(kit){
       if(arrow[0]){
         if(mode==='one'){announce('On this screen every widget has the whole width. Options sets it for wider screens.');return}
         const w=mode==='mid'?(arrow[0]>0===p.w>6?p.w:arrow[0]>0?G.COLS:6):p.w+arrow[0];if(!change(id,{w}))announce(arrow[0]>0?'As wide as it goes':'As narrow as it goes');
-      }else{const now=p.h||Math.round((kit.slot(on.page,id).offsetHeight-gapBelow(id))/G.STEP);if(!change(id,{h:Math.max(G.MIN_H,now+arrow[1])}))announce('No further')}
+      }else{const now=p.h||Math.round((kit.slot(on.page,id).offsetHeight-gapBelow(id)-barOf(id))/G.STEP);if(!change(id,{h:Math.max(G.MIN_H,now+arrow[1])}))announce('No further')}
       return;
     }
     if(arrow[1]){
@@ -157,6 +159,7 @@ window.AIHubArrange=function(kit){
     const got=G.drop(items,id,to,where(id).top,mode);commit(withPlace(id,to,got.map(i=>i.id)));announce(describe(id,to));see(id);
   }
   function gapBelow(id){const s=kit.slot(on.page,id),f=s.querySelector('.widget-frame');return f?s.offsetHeight-f.offsetHeight:0}
+  function barOf(id){const b=kit.slot(on.page,id).querySelector('.widget-grip');return b&&b.offsetHeight||0}   // 1.258.1: the bar stands above the widget and is no part of its height
   function see(id){const s=kit.slot(on.page,id);if(typeof s.scrollIntoView==='function')s.scrollIntoView({block:'nearest',behavior:calm()?'auto':'smooth'})}
 
   /* ---- Options: everything dragging does, without dragging ---- */
@@ -195,7 +198,7 @@ window.AIHubArrange=function(kit){
   }
   function lift(){
     const g=grid().getBoundingClientRect(),r=hold.s.getBoundingClientRect(),mode=kit.modeOf(on.page),p=mine(hold.id);
-    Object.assign(hold,{live:true,mode,p,to:p,items:kit.itemsOf(on.page),lay:copy(kit.layout(on.page)),grab:[hold.from[0]-r.left,hold.from[1]-r.top],col:(g.width+gapOf())/G.COLS,seen:where(hold.id).x,wide:r.width+gapOf(),tall:r.height-gapBelow(hold.id),scroll:scrollY});
+    Object.assign(hold,{live:true,mode,p,to:p,items:kit.itemsOf(on.page),lay:copy(kit.layout(on.page)),grab:[hold.from[0]-r.left,hold.from[1]-r.top],col:(g.width+gapOf())/G.COLS,seen:where(hold.id).x,wide:r.width+gapOf(),tall:r.height-gapBelow(hold.id)-barOf(hold.id),scroll:scrollY});
     hold.mark=h('div',undefined,'widget-landing');hold.mark.setAttribute('aria-hidden','true');
     try{hold.s.setPointerCapture(hold.pointer)}catch(x){}
     hold.s.classList.add('is-held');grid().classList.add('has-held');

@@ -61,7 +61,7 @@ def _places_next(c,rows,now):
   group=_board._group_members(c,t); lead=len(group)<2 or group[0]['id']==t['id']
   if not lead and not t['stage']: continue   # goes with its group's first task
   rest=[m for m in group[1:] if m['status']=='todo' and not m['stage'] and not m['handoff']] if lead else []
-  if any(_board._paused(c,m) or _board.folders_wait(c,m) for m in rest): continue
+  if any(_board._paused(c,m) or m['needs_yes'] or _board.folders_wait(c,m) for m in rest): continue
   if _board.send_later.not_before_wait(c,t,now,rest): continue   # 1.242.0
   if not (_board._group_ready(c,[t]+rest) if rest else _board._ready(c,t)): continue
   if t['id'] in runs: ahead+=1; continue

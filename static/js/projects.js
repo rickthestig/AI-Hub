@@ -158,9 +158,9 @@ function projectSorted(list){   // Last updated is the hub's own order
   return [...list].sort(by);
 }
 function projectTools(count,all){
-  let box=$('project-tools');
+  let box=$('project-list-tools');   // 1.261.2: not project-tools, which is the Tools button of a project's page (project-tools.js): a project opened by its link had that one first
   if(!box){
-    box=el('div',undefined,'list-tools');box.id='project-tools';box.setAttribute('role','search');box.setAttribute('aria-label','Projects on this page');
+    box=el('div',undefined,'list-tools');box.id='project-list-tools';box.setAttribute('role','search');box.setAttribute('aria-label','Projects on this page');
     const f=el('input');f.type='search';f.id='project-filter';f.placeholder='Name or description';f.autocomplete='off';f.spellcheck=false;
     f.oninput=()=>{projectFilter=f.value.trim();renderProjects(false)};
     const fl=el('label','Filter ');fl.append(f);

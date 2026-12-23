@@ -35,6 +35,8 @@ vm.runInContext(read('home-calm'),env);
   assert.equal(plan.recent[0].title,'Done one');
   assert.equal(plan.fresh,1,'only a fresh report counts as reporting');
   assert.equal(plan.caughtUp,false);
+  const lessons=env.hcPlan({board:{columns:{}},list:[],incidents:{incidents:[{key:'lesson:p',what:'keep a lesson from board reviews as a memory of P',project_name:'P',kind:'lesson',waiting:16,repeats:32}]}},{board:true,list:true,incidents:true});
+  assert.match(JSON.stringify(lessons),/16 lessons to keep or drop/);assert.doesNotMatch(JSON.stringify(lessons),/came 33 times/);   // 1.261.2
   const empty=env.hcPlan({board:{columns:{}},list:[],incidents:{incidents:[]}},{board:true,list:true,incidents:true});
   assert(empty.firstUse&&empty.caughtUp,'a new hub: first use, nothing waiting');
   assert(!env.hcPlan({board:{columns:{}},list:[]},{board:true,list:true},new Set(['board','list','incidents'])).caughtUp,'no "caught up" before the decisions are read');

@@ -253,6 +253,19 @@ from hub_tests.bring_in_cases import *  # noqa: F401,F403  (hub 1.250.0: rules a
 from hub_tests.text_run_cases import *  # noqa: F401,F403  (hub 1.252.0: a text for a model with no tools, and its answer)
 from hub_tests.answers_cases import *  # noqa: F401,F403  (hub 1.252.0: Ask the hub)
 from hub_tests.session_lessons_cases import *  # noqa: F401,F403  (hub 1.253.0: suggestions from finished sessions)
+from hub_tests.project_ready_cases import *  # noqa: F401,F403  (hub 1.254.0: is this project ready for agents)
+from hub_tests.project_copy_cases import *  # noqa: F401,F403  (hub 1.255.0: copy a project)
+from hub_tests.calendar_feed_cases import *  # noqa: F401,F403  (hub 1.255.0: a calendar feed of what runs next)
+from hub_tests.cost_stops_cases import *  # noqa: F401,F403  (hub 1.257.0: stop at a price)
+from hub_tests.plans_cases import *  # noqa: F401,F403  (hub 1.256.0: does my plan pay off)
+from hub_tests.wake_up_cases import *  # noqa: F401,F403  (hub 1.258.0: a sleeping computer woken when work waits)
+from hub_tests.look_live_cases import *  # noqa: F401,F403  (hub 1.258.1: faults seen on the live hub)
+from hub_tests.waits_yes_cases import *  # noqa: F401,F403  (hub 1.258.2: work that waits for a yes, in a group and after a reply)
+from hub_tests.look_two_cases import *  # noqa: F401,F403  (hub 1.258.1: faults seen on the live hub, Board to Settings)
+from hub_tests.look_three_cases import *  # noqa: F401,F403  (hub 1.258.1: steady times in the week and the calendar, and faults seen on the live hub)
+from hub_tests.people_tasks_cases import *  # noqa: F401,F403  (hub 1.259.0: tasks for people)
+from hub_tests.progress_pages_cases import *  # noqa: F401,F403  (hub 1.260.0: a page that shows someone without an account how work stands)
+from hub_tests.outside_cases import *  # noqa: F401,F403  (hub 1.261.0: start from outside)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

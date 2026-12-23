@@ -295,7 +295,7 @@ function fxHubInit(){
 }
 function fxHubMode(mode){
   if(!fxh)return;
-  $('project-list').classList.toggle('fx-off',mode==='explorer');fxh.panel.classList.toggle('fx-off',mode!=='explorer');$('project-tools')?.classList.toggle('fx-off',mode==='explorer');
+  $('project-list').classList.toggle('fx-off',mode==='explorer');fxh.panel.classList.toggle('fx-off',mode!=='explorer');$('project-list-tools')?.classList.toggle('fx-off',mode==='explorer');
   if(mode==='explorer')fxh.view.render();
 }
 function fxHubRows(){

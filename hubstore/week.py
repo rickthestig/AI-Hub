@@ -15,7 +15,7 @@ def wk_once(c,now,end,actor=None):
  words=not actor or actor.get('role')=='owner'
  names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects')}; out=[]
  for r in c.execute("SELECT * FROM later_sends WHERE state='waiting' AND at<=? ORDER BY at",(end,)).fetchall():
-  v=_ls_view(c,r,now,False); out.append(dict(kind='later',id=v['id'],name=v['name'] if words or v['routine'] else 'A quick task',project='',project_name='',at=max(v['at'],now),zone=v['tz'],hosts=[v['to_label']],when='When the usage limit resets' if v['kind']=='reset' else 'Once',reason=v['detail']))
+  v=_ls_view(c,r,now,False); out.append(dict(kind='later',id=v['id'],name=v['name'] if words or v['routine'] else 'A quick task',project='',project_name='',at=max(v['at'],now),zone=v['tz'],hosts=[v['to_label']],when='When the usage limit resets' if v['kind']=='reset' else 'Once',reason=v['detail'],saved=bool(v['routine'])))   # saved: 1.255.0, a saved prompt's name is no quick task's words (hubstore/calendar_feed.py)
  for r in c.execute("SELECT t.id,t.title,t.project,n.at,n.tz FROM board_not_before n JOIN board_tasks t ON t.id=n.task WHERE n.at>? AND n.at<=? AND (t.status='todo' OR (t.kind='product' AND t.status='underway')) ORDER BY n.at",(now,end)).fetchall():
   out.append(dict(kind='task',id=r['id'],name=r['title'],project=r['project'],project_name=names.get(r['project'],''),at=r['at'],zone=r['tz'],hosts=[],when='Goes out from this time on, when its turn comes',reason=''))
  for r in c.execute("SELECT s.*,r.name,x.project FROM flow_starts s JOIN routines r ON r.id=s.routine JOIN recipes x ON x.routine=s.routine WHERE s.enabled=1 AND s.pending>0").fetchall():
@@ -24,7 +24,7 @@ def wk_once(c,now,end,actor=None):
   if at<=end: out.append(dict(kind='flow',id=r['routine'],name=r['name'],project=r['project'],project_name=names.get(r['project'],''),at=at,zone='',hosts=[],when=f"After the save of revision {r['pending']}, once the project is quiet",reason=''))
  return out
 def wk_flows(c,now,end):
- """The flows with a schedule: [(item without at, first time, schedule, zone)]."""
+ """The flows with a schedule: [(item without at, its planned time, which may have passed, schedule, zone)]."""
  from hubstore.flow_starts import _fs_flow, _fs_wait
  from hubstore.routines import _parse, _when, _zone
  names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects')}; out=[]
@@ -32,12 +32,14 @@ def wk_flows(c,now,end):
   f=_fs_flow(c,r['routine'])
   if not f: continue
   zone,name,_=_zone(r['tz'],r['utc_offset']); p=_parse(r['schedule'])
-  out.append((dict(kind='flow',id=f['id'],name=f['name'],project=f['project'],project_name=names.get(f['project'],''),zone=r['tz'],hosts=[],when=_when(p,name),reason=_fs_wait(c,f,now)),max(r['next_run'],now),p,zone))
+  out.append((dict(kind='flow',id=f['id'],name=f['name'],project=f['project'],project_name=names.get(f['project'],''),zone=r['tz'],hosts=[],when=_when(p,name),reason=_fs_wait(c,f,now)),r['next_run'],p,zone))
  return out
-def _wk_times(p,zone,first,end):
+def _wk_times(p,zone,due,now,end):
+ """The runs up to end. One that is due already counts as now, and the ones after it keep the rhythm of the planned time, as the hub starts them
+ (1.258.1: counted from now, each later run stood at another time at every look, and the calendar feed gave each a new id)."""
  from hubstore.routines import _next
- out=[]; t=first
- while t is not None and t<=end and len(out)<WK_RUNS: out.append(t); t=_next(p,zone,t,t)
+ out=[]; t=max(due,now)
+ while t is not None and t<=end and len(out)<WK_RUNS: out.append(t); t=_next(p,zone,t,due)
  return out
 def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
  """Admin (portal): everything that is due in the next days (7, 1 to 14), on the day it falls on in your zone (tz, else utc_offset in minutes east of UTC,
@@ -53,10 +55,10 @@ def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
  found=[]   # (item, its times)
  for r in routines_list().get('routines',[]):
   if r['enabled'] and r['schedule'] and r.get('next_run'):
-   found.append((dict(kind='routine',id=r['id'],name=r['name'],project='',project_name='',zone=r['tz'],hosts=[r.get('to_label') or 'any computer or app'],when=r['when'],reason=''),_wk_times(_parse(r['schedule']),_zone(r['tz'],r['utc_offset'])[0],max(r['next_run'],now),end)))
+   found.append((dict(kind='routine',id=r['id'],name=r['name'],project='',project_name='',zone=r['tz'],hosts=[r.get('to_label') or 'any computer or app'],when=r['when'],reason=''),_wk_times(_parse(r['schedule']),_zone(r['tz'],r['utc_offset'])[0],r['next_run'],now,end)))
  with connect() as c:
   names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects')}; archived={x[0] for x in c.execute('SELECT project FROM project_flags')}
-  for it,first,p,z in wk_flows(c,now,end): found.append((it,_wk_times(p,z,first,end)))
+  for it,due,p,z in wk_flows(c,now,end): found.append((it,_wk_times(p,z,due,now,end)))
   for it in wk_once(c,now,end,_actor): found.append((it,[it.pop('at')]))
   from hubstore.maint_tests import _occurrences, _row as _mt_row
   for x in c.execute("SELECT * FROM mt_schedules WHERE state='on'").fetchall():
@@ -64,7 +66,7 @@ def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
    if s['project'] not in names: continue
    from hubstore.lookups import _label
    found.append((dict(kind='test',id=s['id'],name=s['name'],project=s['project'],project_name=names[s['project']],zone=s['tz'],hosts=[_label(c,h) for h in s['hosts']],when=_when(_parse(s['schedule']),_zone(s['tz'],s['utc_offset'])[1]),reason=''),
-    _occurrences(s,max(now,s['last_planned'] or 0),end,WK_RUNS)))
+    _occurrences(dict(s,last_planned=s['last_planned'] or s['created']),max(now,s['last_planned'] or 0),end,WK_RUNS)))   # counted from when it was made while nothing was planned, as the hub does
   pols=[(x[0],json.loads(x[1])) for x in c.execute('SELECT project,policy FROM ac_policies')]
   from hubstore.updates import _up_settings
   from hubstore.lookups import _multi_user

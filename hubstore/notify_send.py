@@ -25,7 +25,7 @@ _NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']; _NT_RETRY=[
 NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1.72.0)
 # Hub 1.109.0: where a tapped push alert opens on the portal (static/js/route.js addresses). An alert may name its own (open=, such as a
 # project); otherwise its event's page here; otherwise the portal's home.
-NT_ROUTES={'board':'#board','board_done':'#board','approvals':'#approvals','removal_asked':'#approvals','alerts':'#status',
+NT_ROUTES={'board':'#board','board_done':'#board','person_tasks':'#board','approvals':'#approvals','removal_asked':'#approvals','alerts':'#status',
  'usage':'#status','budgets':'#status','storage':'#status','memories':'#settings/skills','weekly':'#status','updates':'#settings/updates','keys':'#connections','networks':'#connections',
  'lessons':'#board','impact':'#projects','detections':'#settings/security'}
 NT_OPEN_RE=re.compile(r"#[A-Za-z0-9_./%-]{1,160}")   # also checked again in static/sw.js
@@ -40,29 +40,31 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None):
+def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None):
  msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
  if isinstance(open,str) and NT_OPEN_RE.fullmatch(open) and '..' not in open: msg['open']=open   # 1.109.0: the page a tapped push alert opens
  if isinstance(allow,str) and NT_ALLOW_RE.fullmatch(allow): msg['allow']=allow   # 1.72.0: the alert's Allow button
  if also: msg['also']=[e for e in also if e in NT_EVENTS]
  if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
  if only_people: msg['only_people']=True
+ if only_for is not None: msg['only_for']=only_for   # 1.259.0
  if private: msg['private']=dict({k:v for k,v in _nt_message(event,private['title'],private['body'],open=private.get('open','')).items() if k in ('title','body','open')},user=private.get('user',''))   # 1.251.0
  return msg
-def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None):
+def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None):
  """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
  the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
  whose own destinations get it too when they chose the event. only_people (1.71.0: a person's own usage alert): their destinations alone,
  never the owner's. allow (1.72.0): the token of an Allow link (hubstore/allow_links.py), shown as a button or a link. open (1.109.0): the
  portal page a tapped push alert opens (#project/<id> and the like); by default its event's (NT_ROUTES). private (1.251.0): {user, title, body, open}, other words for the phones, computers and desktop
  apps of one person alone (user '': the hub's own account), those known to be theirs (notify.nt_private_to); every other destination, a co-owner's
- phone and chat channels above all, gets title and body. Never raises and never waits: an
+ phone and chat channels above all, gets title and body. only_for (1.259.0): the one person whose places among the hub's own destinations get it (a co-owner's id: what they
+ added; '' the hub's own account: also places nobody knows whose they are; anybody else has none there). Never raises and never waits: an
  alert must not break what it reports."""
  try:
   if only_people and not people: return False
   wanted=notify_wanted_people if only_people else notify_wanted
   if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open,private)); return True
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open,private,only_for)); return True
  except Exception: return False   # a full queue drops the alert
 def nt_queue_retry():
  """Have the worker send what waits (hubstore/notify_retry.py), once however often this is asked: one thread sends, so no alert goes twice."""
@@ -101,10 +103,11 @@ def notify_deliver(msg,only=None,force=False,person=False):
   else:
    rows=c.execute('SELECT * FROM notify_targets WHERE id=?',(only,)).fetchall() if only else c.execute('SELECT * FROM notify_targets WHERE enabled=1 ORDER BY created').fetchall()
    if msg.get('only_people') and not (only or force): rows=[]   # 1.71.0: a person's own alert never reaches the owner's destinations
+   if 'only_for' in msg and not (only or force): rows=[r for r in rows if (nt_private_to(r) or '')==msg['only_for']]   # 1.259.0
    people=msg.get('people') or []
    theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
   vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None; held=set() if force else nr_held(c)
- out=[]; now=time.time(); msg=dict(msg); private=msg.pop('private',None)   # 1.251.0: not kept for later either: an alert sent late says that it asked
+ out=[]; now=time.time(); msg=dict(msg); msg.pop('only_for',None); private=msg.pop('private',None)   # 1.251.0: not kept for later either: an alert sent late says that it asked
  for table,group in (('notify_targets',rows),('notify_person_targets',theirs)):
   for r in group:
    chosen=json.loads(r['events'])

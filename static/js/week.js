@@ -66,7 +66,7 @@ async function weekOpen(){
   if(!d){
     d=el('dialog',undefined,'wide');d.id='week-dialog';d.setAttribute('aria-labelledby','week-title');
     const head=el('div',undefined,'dialog-head'),t=el('h2','The next seven days'),body=el('div',undefined,'dialog-body'),acts=el('div',undefined,'actions'),again=el('button','Check again','sm'),x=el('button','Close','sm');
-    t.id='week-title';body.id='week-body';again.type=x.type='button';x.onclick=()=>shut(d);again.onclick=busyHandler(again,()=>weekLoad());head.append(t);acts.append(again,x);
+    t.id='week-title';body.id='week-body';again.type=x.type='button';x.onclick=()=>shut(d);again.onclick=busyHandler(again,()=>weekLoad());head.append(t);const f=typeof calendarFeedLink==='function'?calendarFeedLink():null;acts.append(...(f?[f]:[]),again,x);   // hub 1.255.0 (static/js/calendar-feed.js)
     d.append(head,body,acts);d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});document.body.append(d);
   }
   if(!d.open)$('week-body').replaceChildren(el('p','Loading…','muted small-note'));

@@ -30,9 +30,9 @@ KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_sta
  ('routing_seen','device'),('rp_runs','host'),('secret_presence','device'),('setup_found','device'),('setup_jobs','device'),('setup_managed','device'),
  ('setup_tests','device'),('skill_installs','caller'),('skill_subscriptions','by'),('skill_usage','caller'),('skill_use_log','caller'),('staged_by','device'),('usage_alert_rules','target'),
  ('usage_alert_state','who'),('usage_budget_alerts','who'),('usage_budgets','target'),('usage_reports','device'),('usage_tokens','key'),
- ('worker_autodeploy','device'),('worker_status','device'),('session_looks','device'),('lesson_more','device'),
+ ('worker_autodeploy','device'),('worker_status','device'),('wake_cards','device'),('wake_tries','via'),('session_looks','device'),('lesson_more','device'),
  ('agent_asks','device'))   # agent_asks: 1.251.0, so a computer whose key is replaced while it waits still hears the answer
-KM_LISTS=(('secret_names','computers'),('inbox_rules','allowed'))
+KM_LISTS=(('secret_names','computers'),('inbox_rules','allowed'),('plans','keys'))   # plans: 1.256.0 (hubstore/plans.py)
 KM_TEXT_EARLY=(('live_checks','settings'),('mt_schedules','hosts'),('release_rules','rules'))
 KM_TEXT=(('board_tasks','avoid'),('conv_carry','recipients'),('conv_carry','wrapped'),('eval_runs','variants'),('event_rules','params'),('git_links','settings'),
  ('meta','value'),('recipe_flows','steps'),('route_rules','rules'),('tasks','actors'),('tracker_links','settings'))
@@ -59,7 +59,8 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'peer_links.settings','git_work.settings','plugins.settings','planted_texts.rules','project_state_settings.settings','readme_refresh.settings','recipe_runs.proposal_key','recipe_runs.run_key','release_part_holds.owner','relset_plans.steps',
   'relset_runs.steps','rl_runs.steps','skill_tags.rules','sso_sessions.key','approval_rules.subject','storage_alerts.target','storage_measure.target','storage_quotas.target',
   'tk_sessions.holder','tracker_items.issue_key','tracker_items.key','usage_alert_log.owner','usage_alert_rules.owner','usage_alert_rules.settings','webhooks.host',
-  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings')}}
+  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
+  'people_tasks.who','outside_doors.owner')}}
 
 with connect() as c: c.execute('CREATE TABLE IF NOT EXISTS key_moved(old TEXT NOT NULL,new TEXT NOT NULL,what TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(old,new,what))')
 def _km_is(c,old,new,what): return c.execute('SELECT 1 FROM key_moved WHERE old=? AND new=? AND what=?',(old,new,what)).fetchone() is not None

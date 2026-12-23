@@ -110,7 +110,7 @@ def _rt_history(project_id,user,id,back,given):
   if given.get('when'):
    import json
    keys=('when','then','paths','watch','days','title','text','routine','priority','flow')
-   p=er._cleaned(c,project_id,user,*(given.get(k) for k in keys[:3]),given.get('watch') or '',given.get('days'),given.get('title') or '',given.get('text') if given.get('text') is not None else '',given.get('routine') or '',given.get('priority'),given.get('flow') or '')
+   p=er._cleaned(c,project_id,user,*(given.get(k) for k in keys[:3]),given.get('watch') or '',given.get('days'),given.get('title') or '',given.get('text') if given.get('text') is not None else '',given.get('routine') or '',given.get('priority'),given.get('flow') or '',need=False)   # 1.258.1: when it would have run does not hang on the text
    r=dict(id=id or '',project=project_id,trigger=given['when'],action=given['then'],params=json.dumps(p),cooldown=er._whole(given.get('cooldown'),'cooldown (minutes)',*er.ER_COOLDOWN),max_day=er._whole(given.get('max_day'),'max_day',*er.ER_DAY),since=0)
   elif not r: raise ValueError('Name a rule, or give its when and then')
   return _rt_walk(c,r,back,now)

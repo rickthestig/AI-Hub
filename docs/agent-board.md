@@ -186,6 +186,9 @@ installs or downloads a model by itself.
 - The hub adds work itself for the README refresh (hub 1.84.0, docs/readme-refresh.md): when a save raises a project's version, a small
   task created by *README refresh* asks a worker to bring the README up to date, and a big one asks the supervisor for a rebuild when needed.
   Since hub 1.89.0 these wait in **Repeating jobs**, not in the columns (below).
+- **From outside** (hub 1.261.0, [start-from-outside.md](start-from-outside.md)): an address an owner made adds work when a script or a service calls it. Its card says
+  "From outside" with the address's name, and as installed it waits for your yes before it runs. What a Docker worker makes of it waits for you too. It joins no
+  task group with other work.
 - **Repeating jobs** (hub 1.89.0): work that comes back again and again, such as README refreshes and dependency scans, is grouped in one
   folded **Repeating jobs** section above the columns instead of crowding them. It shows each job (open runs, how many need you, done and
   cancelled, the last one finished) and its open runs as cards; a run that needs you still counts in the board's summary. Each run still
@@ -238,7 +241,8 @@ already does this. Longer details and answers are cut to share the room, and eve
 Every task's card has **Reply to the agent**, whatever its state but cancelled. With an answer to fix, your reply sends it back to the agent
 that did it, as a fix. With no answer yet (waiting, or stuck after failing), it goes out again with your words beside what happened. While
 its work or review is out, your reply waits on the card and goes back with the answer as soon as it comes. An item not broken into tasks
-yet takes your reply to the leader; an item that has tasks lists them, and you open one to reply to its agent.
+yet takes your reply to the leader; an item that has tasks lists them, and you open one to reply to its agent. On a card that waits for a yes
+a reply is not that yes (since hub 1.258.2): your words are kept with the task, and it starts when you press **Approve**.
 
 ### Changes an agent could not save (hub 1.81.0, client aihub-1.34.0)
 
@@ -307,7 +311,8 @@ hand.
   (**Task group**, **Save group**) while it is still in To do and nothing of its group has gone out. The group goes out when every task
   it waits on outside the group is finished; a big task in it sends the whole group to a strong agent. The first task (the lead) carries
   the run; the others wait beside it and finish with it ("Done together with ..."), or wait for the item's review with it. A lone task
-  left in a group runs as usual. Tasks without a group still run side by side, up to the container limit.
+  left in a group runs as usual. Tasks without a group still run side by side, up to the container limit. A task that waits for a yes joins no
+  group before you said it (since hub 1.258.2), and a group with one in it neither goes out nor lands by itself.
 - **Pause and Resume**: **Pause** in a task's pop-up keeps a To do task from going out until you press **Resume**. Pausing an item holds
   all of its tasks (and its breakdown and review). Work already out finishes first; only the next hand-out waits. A group waits while any
   of its tasks is paused.
@@ -316,6 +321,14 @@ hand.
   The folds you close stay closed while the page is open.
 - Agents with the hub's tools see `paused` and `group` on each task (board_list, board_task_get). Setting them is the portal's (and the
   admin API's `board_task_set`: `paused` true or false, `group` a name of up to 60 characters or empty).
+
+### Work that waits for a person (hub 1.259.0)
+
+A task or item that is still in To do can wait until a person has done something: **Let it wait for a person** in its pop-up, or pick it when you press
+**Give someone a task** above the columns. The card says who it waits for. It goes on when that task is ticked, and its agent gets what the person wrote, as a
+quote; so do the leader that plans an item and whoever reviews the work. **Resume** lets it go without them, but **Resume** on many cards at once leaves such work out and says so.
+You can pause it too: that pause stays when the person is done, and Resume ends it before it lets the work go. Agents see `waits_person` and `paused_too` on the task, and
+never who or what. The whole guide: [tasks-for-people.md](tasks-for-people.md).
 
 ### Code and UI review, your skills, and internet for Docker workers (hub 1.110.0, client aihub-1.55.0)
 
@@ -461,7 +474,7 @@ order too.
 
 ### Many at once, and finding work (hub 1.239.0)
 
-- **Select** also has Set priority, Back to To do, Review again and Cancel. The question says how many change, which are left out and why, how many
+- **Select** also has Set priority, Back to To do, Review again and Cancel tasks. The question says how many change, which are left out and why, how many
   running tasks stop or how many new runs or reviews start. Those that fail stay ticked. Back to To do leaves a task alone that has left Needs you
   while the question was open. **Select all** beside a column's name takes the whole column
   (what the filter shows of it), and Shift takes every card between two ticks. Approving, deploying, Remove and Mark done stay one at a time.
@@ -469,7 +482,7 @@ order too.
   the hub's search looks at all of it), note, group, item and project, **Needs me**,
   **Stuck** (nobody took it, its agent went quiet or stopped, or its last try failed), and under **More filters** the project, agent, computer and
   priority. Each column says "4 of 31", and **Clear** shows everything. A card the filter hides is no longer ticked. Finished work is on the
-  Completed tab, which has its own search.
+  Completed tab, which has its own search by title; **Search finished tasks** beside your words takes them there.
 - The filter is part of the page's address, so a reload keeps it and **Copy link** shares it (it opens the hub to nobody). **Save view** names it: up
   to 12 views, kept with your account when its choices are synced, else in this browser. Jump to lists them.
 - The hub's search (Projects, Everything) and Jump to find board tasks and items by title and detail, finished ones too, within what the board
@@ -534,6 +547,8 @@ days.
 Anyone who may read the task can watch; only the hub owner (and co-owners) can steer. A computer on an older client shows why there is no
 live view (it needs aihub-1.60.0: `aihub.py update`), and its runs go on as before. A Docker OpenCode worker can be watched, paused and
 taken over, but not sent a note yet. On Windows a pause stops the agent's own process; programs it started go on.
+
+To have a run stop by itself once it has used about so many dollars, see [Stop at a price](stop-at-a-price.md) (hub 1.257.0).
 
 ## 9. Move to review and skip review
 

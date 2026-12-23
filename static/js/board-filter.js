@@ -68,9 +68,11 @@ function bfBar(){
   const picks=el('div',undefined,'bf-picks');picks.id='bf-picks';
   for(const [key,any,name] of BF_PICKS){const s=el('select');s.dataset.key=key;s.setAttribute('aria-label',name);s.append(new Option(any,''));s.onchange=()=>bfSet({...bfNow,[key]:s.value});picks.append(s)}
   const said=el('span','','bf-said muted small-note');said.id='bf-said';said.setAttribute('role','status');
+  const past=el('button','Search finished tasks','link-button');past.type='button';past.id='bf-past';past.hidden=true;   // 1.258.1: Find looks only at open work
+  past.onclick=()=>{const f=bfNow.q||'';boardPagePanel();$('board-page-query').value=f;return boardPageShow('all')};
   const clear=el('button','Clear','sm');clear.type='button';clear.id='bf-clear';clear.onclick=()=>{bfSet({});q.focus()};
   const views=el('div',undefined,'bf-views');views.id='bf-views';
-  bar.append(q,flip('me','Needs me','Waits for your answer, your yes or your review'),flip('stuck','Stuck','Nobody took it, its agent went quiet or stopped, or its last try failed'),more,said,clear,picks,views);
+  bar.append(q,flip('me','Needs me','Waits for your answer, your yes or your review'),flip('stuck','Stuck','Nobody took it, its agent went quiet or stopped, or its last try failed'),more,said,past,clear,picks,views);
   before.before(bar);bfLoad();return bar;
 }
 function bfChoices(){   // what there is to pick among the open tasks
@@ -95,9 +97,9 @@ function bfDraw(){   // the bar as the filter is now; only what changed is touch
       s.classList.toggle('bf-set',!!f[key]);
     }
   }
-  const on=bfOn(),said=on?cols.filter(bfFits).length+' of '+countNoun(cols.length,'task')+(f.q&&cols.some(t=>/…$/.test(t.detail||'')&&t.detail.length>BF_SEEN-100)?`. Of a long detail, only the first ${BF_SEEN} characters are searched here; Search everything looks at all of it.`:''):'';
+  const on=bfOn(),fit=on?cols.filter(bfFits).length:0,said=on?(fit?fit+' of '+countNoun(cols.length,'task'):'No open task matches')+(f.q&&cols.some(t=>/…$/.test(t.detail||'')&&t.detail.length>BF_SEEN-100)?`. Of a long detail, only the first ${BF_SEEN} characters are searched here; Search everything looks at all of it.`:''):'';
   if($('bf-said').textContent!==said)$('bf-said').textContent=said;
-  $('bf-clear').hidden=!on;$('board-panel').classList.toggle('bf-on',on);
+  $('bf-past').hidden=!f.q||typeof boardPageShow!=='function';$('bf-clear').hidden=!on;$('board-panel').classList.toggle('bf-on',on);
   bfViewsDraw();
 }
 function bfDrawn(){bfDraw()}

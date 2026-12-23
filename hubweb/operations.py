@@ -737,3 +737,36 @@ ADMIN.update(_answer_ops.ADMIN); UNAUDITED+=_answer_ops.UNAUDITED
 # theirs on their own page. Switching on that the hub looks by itself needs a fresh sign-in (portal_login.STEPUP), since it uses a plan.
 from hubweb import suggest_ops as _suggest_ops   # noqa: E402
 ADMIN.update(_suggest_ops.ADMIN); UNAUDITED+=_suggest_ops.UNAUDITED
+# 1.254.0: is this project ready for agents (hubweb/ready_ops.py, hubstore/project_ready.py, docs/ready-for-agents.md): owners', auditors and security
+# admins read it, and so does a key for a project it may read. Making a task and taking a line away are audited, looking is not.
+from hubweb import ready_ops as _ready_ops   # noqa: E402
+ADMIN.update(_ready_ops.ADMIN); UNAUDITED+=_ready_ops.UNAUDITED
+DEVICE.update(_ready_ops.DEVICE)
+# 1.255.0: copy a project (hubweb/copy_ops.py, hubstore/project_copy.py, docs/copy-a-project.md): owners only. project_copy writes its own audit line, with
+# both projects in it.
+from hubweb import copy_ops as _copy_ops   # noqa: E402
+ADMIN.update(_copy_ops.ADMIN); UNAUDITED+=_copy_ops.UNAUDITED
+# 1.255.0: the calendar feed of what runs next (hubweb/calendar_ops.py, hubstore/calendar_feed.py, docs/week.md): owners', each their own. The feed itself
+# opens only with its own token over GET /remote/calendar/<token>.ics (hubweb/calendar_web.py), never here.
+from hubweb import calendar_ops as _calendar_ops   # noqa: E402
+ADMIN.update(_calendar_ops.ADMIN); UNAUDITED+=_calendar_ops.UNAUDITED
+# 1.256.0: what a plan costs a month beside what the same work would have cost by use (hubweb/price_ops.py, hubstore/plans.py,
+# docs/does-my-plan-pay-off.md): owners write their plans down, every admin role that reads Usage and cost reads them. Reading is not audited.
+from hubweb import price_ops as _price_ops   # noqa: E402
+ADMIN.update(_price_ops.ADMIN); UNAUDITED+=_price_ops.UNAUDITED
+# 1.258.0: waking a sleeping computer when work waits (hubweb/wake_ops.py, hubstore/wake_up.py, docs/other-computers.md): owners in the portal, people on
+# their own page, each their own computers, and only those whose owner switched it on there.
+from hubweb import wake_ops as _wake_ops   # noqa: E402
+ADMIN.update(_wake_ops.ADMIN); DEVICE.update(_wake_ops.DEVICE); UNAUDITED+=_wake_ops.UNAUDITED
+# 1.259.0: tasks for people (hubweb/people_ops.py, hubstore/people_tasks.py, docs/tasks-for-people.md): owners give them, and a person has theirs on their own
+# page. No key, no MCP tool and not the admin API: they are personal words. Reading is not audited; the rest is, without a word of them.
+from hubweb import people_ops as _people_ops   # noqa: E402
+ADMIN.update(_people_ops.ADMIN); UNAUDITED+=_people_ops.UNAUDITED
+# 1.260.0: a page that shows someone without an account how work stands (hubweb/progress_ops.py, hubstore/progress_pages.py, docs/progress-page.md): owners make
+# them, security admins may close them, auditors see that they exist. The page itself opens only with its own token (hubweb/progress_web.py), never here.
+from hubweb import progress_ops as _progress_ops   # noqa: E402
+ADMIN.update(_progress_ops.ADMIN); UNAUDITED+=_progress_ops.UNAUDITED
+# 1.261.0: Start from outside (hubweb/outside_ops.py, hubstore/outside.py, docs/start-from-outside.md): owners make a project's addresses, security admins may
+# close them, auditors see that they exist. An address itself is called at POST /remote/in (hubweb/outside_web.py), never here. No key and no MCP tool.
+from hubweb import outside_ops as _outside_ops   # noqa: E402
+ADMIN.update(_outside_ops.ADMIN); UNAUDITED+=_outside_ops.UNAUDITED

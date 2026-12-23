@@ -77,7 +77,7 @@ const nowKey=r=>[r.client,r.agent,r.session].join('|');
 function nowLive(rows,now){return rows.filter(r=>nowUnsaved(r)||now-r.updated<(r.state==='stopped'?NOW_STOPPED_FOR:r.stale?NOW_STALE_FOR:Infinity))}
 function nowSummary(p,live){
   const busy=live.filter(r=>!r.stale&&r.state==='working').length,asking=live.filter(r=>!r.stale&&r.state==='asking').length,unsaved=live.filter(nowUnsaved).length;
-  p.box.querySelector('.now-summary').textContent=busy||asking||unsaved?[unsaved?unsaved+(unsaved===1?' save failed':' saves failed'):'',busy?busy+' working':'',asking?asking+' waiting for you':''].filter(Boolean).join(' · '):'No agent is working right now.';
+  p.box.querySelector('.now-summary').textContent=busy||asking||unsaved?[unsaved?unsaved+(unsaved===1?' save failed':' saves failed'):'',busy?busy+' working':'',asking?asking+' waiting for you':''].filter(Boolean).join(' · '):'No agent reports work right now.';
 }
 // When the next stopped row is due to leave: fade the rows that are due, then redraw from the same answer (no extra request).
 function nowSchedule(p,live,compact,now){

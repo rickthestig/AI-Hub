@@ -85,6 +85,7 @@ function viewTabs(name,label,tabs,classify){
     sort();
     if(changed)for(const n of view.children)if(n!==t.wrap&&!n.classList.contains('tab-off')&&!n.hidden)anim(n,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
   });
+  t.waiting=on=>{const s=on?'Loading…':'Nothing here yet.';if(empty.textContent!==s)empty.textContent=s};   // 1.258.1: while the view's first read is on its way (board.js)
   view.prepend(t.wrap);t.wrap.after(empty);view.classList.add('has-tabs');
   // Panels arrive and show themselves later (task inbox, routines, agents now ...): place them when they do.
   const inColumns=n=>n&&n.parentNode===view&&n.classList.contains('columns');
@@ -669,7 +670,7 @@ function settingsBuild(){
   multi.append(mform,mnote);
   // 1.74.0: a place on its tab for each settings panel another script builds (SETTINGS_SLOTS), after the panels the tab's own scripts made.
   for(const [id,pane] of SETTINGS_SLOTS){const d=el('div',undefined,'settings-slot');d.id='settings-slot-'+id;$('settings-pane-'+pane).append(d)}
-  for(const [pane,text] of [['tasks','How the hub hands out work: tasks sent to Auto, and the agent board\'s leader and settings. Which agents take board work stays on the Board, under Agents.'],
+  for(const [pane,text] of [['tasks','How the hub hands out work: tasks sent to Auto, and the agent board\'s leader and settings. Which agents take board work stays on the Board, under Sub agents.'],
     ['skills','Which computers and apps get which skills, and when a memory nobody touched is flagged.'],
     ['usage','Alerts, budgets, quotas, prices, and when usage is flagged. What was used is on Status: press a figure there for the breakdown.']]){
     const p=el('p',text,'muted small-note settings-intro');$('settings-pane-'+pane).prepend(p);

@@ -17,7 +17,8 @@ const PT_TOOLS=[
   {key:'release',label:'Release safeguards',about:'Stage, watch and roll back',op:'release_status',open:(o,p)=>wlRelease(o,p)},
   {key:'decisions',label:'Decisions',about:"The project's decisions for agents",op:'decisions_list',open:(o,p)=>wlDecisions(o,p)},
   {key:'fixtures',label:'Fixtures',about:'Private test data and services',op:'fixtures_list',open:(o,p)=>wlFixtures(o,p)},
-  {key:'why',label:'Why a setting wins',about:'Spending caps, internet and automation: what holds and why',op:'setting_effective',open:(o,p)=>typeof seTool==='function'&&seTool(o,p)}];   // 1.208.0 (UX-21)
+  {key:'why',label:'Why a setting wins',about:'Spending caps, internet and automation: what holds and why',op:'setting_effective',open:(o,p)=>typeof seTool==='function'&&seTool(o,p)},   // 1.208.0 (UX-21)
+  {key:'progress',label:'Show progress to someone',about:'A page they open without an account',op:'progress_preview',open:(o,p)=>progressInto(o,p)}];   // 1.260.0 (static/js/progress-page.js)
 let ptGen=0;
 function ptPins(){   // 1.205.0 (UX-16): static/js/prefs.js keeps them per account, for this visit when the browser will not
   let v=typeof prefGet==='function'?prefGet(PT_PINS,[]):null;

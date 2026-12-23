@@ -129,7 +129,7 @@ def _collect(project=''):
    except ValueError: continue
    if not 0<=now-observed<=240: d=dict(d,ready=False,reason='stale')
    reports[dev]=d
-  machines={}; seen={}
+  machines={}; seen={}; here={}; newest={}; last={k:t for k,t in c.execute('SELECT id,last_seen FROM tokens')}   # last: any contact, as Connect devices says it (1.258.1)
   for x in receivers:
    if x['expired']: continue
    tgt=x['pc'] or x['id']
@@ -141,7 +141,8 @@ def _collect(project=''):
    m['keys'].append(x['id'])
    m['listening']=m['listening'] or bool(x['app']) or b._listens(x,o,now)
    if x['seen']: seen[tgt]=max(seen.get(tgt,0),x['seen']); m['seen_ago']=min(m['seen_ago'] if m['seen_ago'] is not None else 1e12,max(0,int(now-x['seen'])))
-   m['client']=m['client'] or clients.get(x['id'],'')
+   at=last.get(x['id']) or 0; here[tgt]=max(here.get(tgt,0),at); has=clients.get(x['id'],'')
+   if has and at>=newest.get(tgt,0): m['client']=has; newest[tgt]=at   # 1.258.1: of two clients the one that was here last, not the first one found
    m['restricted']=m['restricted'] or x['restricted']; m['routing_off']=m['routing_off'] or x['mode']=='off'
    r=reports.get(x['id'])
    f=found.get(x['id'])   # 1.144.0: what the computer found when it looked for AI on itself (hubstore/setup_found.py)
@@ -159,6 +160,7 @@ def _collect(project=''):
     vals=[v[0] for k in {tgt,x['id']} for ag in (a,'') for v in levels.get((k,ag),[])]
     if vals: g['left']=min(vals+([g['left']] if g['left'] is not None else []))
   for m in machines.values():
+   if not m['listening'] and here.get(m['id'],0)>seen.get(m['id'],0): seen[m['id']]=here[m['id']]; m['seen_ago']=max(0,int(now-here[m['id']]))   # 1.258.1: it no longer listens for work, but was here since
    f=m.get('found')
    if f:
     m['found']={k:f.get(k) for k in ('gpus','gpu_containers','services','os','arch','age','stale','cpus','memory_mb','disk_free_gb')}
@@ -177,7 +179,7 @@ def _collect(project=''):
    machines_hidden=max(0,len(machines)-MAX_MACHINES),
    leaders={w:dict(backend=s[w]['backend'],host=_host(s[w]['base_url']),model=s[w]['model'],computer=s[w]['computer'],agent=s[w]['agent'],
      computer_model=s[w]['computer_model'],key_stored=bool(b._key_stored(c,w))) for w in b.LEADERS},
-   roster=[dict(id=e['id'],label=e['label'],tier=e['tier'],target=e['target'],agent=e['agent'],model=e['model'],projects=b._json(e['projects'],[]),
+   roster=[dict(id=e['id'],label=e['label'],tier=e['tier'],target='*' if e['target']==b.ANY else e['target'],agent=e['agent'],model=e['model'],projects=b._json(e['projects'],[]),
      max_parallel=e['max_parallel'],busy=load.get(e['id'],0),rank=ranks.get(e['id'])) for e in entries][:MAX_ROSTER],
    settings={k:s[k] for k in ('running','review','leader_order','pick_by','min_left','usually_on','mostly_online','any_agent','failover')})
   board={}

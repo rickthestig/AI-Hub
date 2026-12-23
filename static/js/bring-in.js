@@ -310,7 +310,10 @@
     const old=S.step==='check'&&ui.cards&&ui.cards.get(p.id);if(!old||p.editing)return;
     const had=old.contains(document.activeElement)&&document.activeElement.type==='checkbox',c=cardOf(p);old.replaceWith(c);ui.cards.set(p.id,c);if(had)focusTick(p);
   }
-  function focusTick(p){const c=p&&ui.cards.get(p.id),b=c&&c.querySelector('input');if(b)b.focus()}
+  function focusTick(p){   // 1.258.1: its tick, or its first button when the tick rests, or the title when no piece is left
+    const c=p&&ui.cards.get(p.id),b=c&&[...c.querySelectorAll('input'),...c.querySelectorAll('button')].find(n=>!n.disabled);
+    if(b)b.focus();else if(!S.pieces.length)ui.title.focus();
+  }
   function shownText(text,cls){
     const pre=node('pre',undefined,cls||'bring-in-text');pre.textContent=bringInSeen(text);if(text.length>1200){pre.tabIndex=0;pre.setAttribute('aria-label','The text, whole')}return pre;
   }

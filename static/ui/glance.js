@@ -58,7 +58,9 @@ function waitingTile(status, codes) {
   if (status.tasks_failed_7d) items.push([`${plural(status.tasks_failed_7d, 'device task')} failed this week`, 'Status', openView('status-tab')]);
   const bk = status.backup;
   if (bk && (bk.last_error || (bk.enabled && (!bk.last_ok || Date.now() / 1000 - bk.last_ok > 2 * 3600 * (bk.hours || 24))))) items.push([bk.last_error ? 'The last backup failed' : 'No recent backup', 'What is wrong', openWrong]);
-  for (const w of (status.warnings || []).slice(0, 2)) items.push([String(w), 'What is wrong', openWrong]);
+  // 1.258.1: what has a line of its own above is not said again; the hub's alerts come first in warnings, in the same order
+  const said = new Set((status.alerts || []).filter(a => (a.id === 'tasks-failed' && status.tasks_failed_7d) || (/^backup-(failed|stale)$/.test(a.id) && bk)).map(a => a.text));
+  for (const w of (status.warnings || []).filter(w => !said.has(w)).slice(0, 2)) items.push([String(w), 'What is wrong', openWrong]);
   const big = el('p', 'glance-big');
   big.append(el('strong', '', String(items.length)), el('span', 'muted', items.length === 1 ? ' item' : ' items'));
   t.append(big);

@@ -135,7 +135,7 @@ class AgentAskTests(_Http):
   _sql('UPDATE agent_asks SET decided=?,looked=? WHERE id=?',time.time()-3000,time.time()-3000,a['id']); self.assertEqual(self.call('agent_asks_list')['rows'],[])
   for _ in range(3): self.call('agent_ask_close',self.pc['auth'],id=a['id'],why='ran')
   [r]=self.call('agent_asks_list')['rows']; self.assertEqual((r['state'],r['how'],r['why']),('taken','deny','ran'))
-  [e]=store.audit_trail_list(op='agent_ask_overtaken')['entries'][:2]; d=e['detail'] if isinstance(e['detail'],dict) else json.loads(e['detail']); self.assertEqual((e['target'],e['agent'],e['session'],d['answer'],d['was'],d['on']),(a['id'],'claude','s1','deny','may I run npm install?','desk-'+self.t)); self.assertIn('it ran',d['why'])
+  [e]=[x for x in store.audit_trail_list(op='agent_ask_overtaken')['entries'] if x['target']==a['id']]; d=e['detail'] if isinstance(e['detail'],dict) else json.loads(e['detail']); self.assertEqual((e['target'],e['agent'],e['session'],d['answer'],d['was'],d['on']),(a['id'],'claude','s1','deny','may I run npm install?','desk-'+self.t)); self.assertIn('it ran',d['why'])
  def goes_on(self,**kw):
   a=self.ask(kind='turn',tool='',what={'question':'Update the docs?'},**kw); s=self.call('agent_ask_answer',id=a['id'],fp=a['fp'],action='go_on',words='Yes'); [w]=self.call('prompt_handoffs_poll',self.pc['auth'])['waiting']; return a,s,w['id']
  def refused(self,talk,handoff,why):

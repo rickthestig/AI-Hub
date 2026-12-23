@@ -56,8 +56,9 @@ ul.saves{list-style:none;padding:0;margin:0}ul.saves li{padding:8px 0;border-top
 footer{margin-top:24px;border-top:1px solid var(--line);padding-top:10px}
 @media (max-width:600px){main{padding:14px 10px 30px}h1{font-size:1.2rem}ol.lines{padding-left:3em;font-size:12px}section.doc{padding:2px 12px 8px}}
 '''
-_CSS_HASH="'sha256-"+base64.b64encode(hashlib.sha256(CSS.encode()).digest()).decode()+"'"
-PAGE_CSP=f"default-src 'none'; style-src {_CSS_HASH}; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+def _csp(css,pictures="img-src 'self'; "):
+ return f"default-src 'none'; style-src 'sha256-{base64.b64encode(hashlib.sha256(css.encode()).digest()).decode()}'; {pictures}base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+PAGE_CSP=_csp(CSS)
 HEADERS={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
  'X-Robots-Tag':'noindex, nofollow, noarchive','Cross-Origin-Resource-Policy':'same-origin'}
 PICTURES=('png','jpg','jpeg','gif','webp')   # as hubstore/share_links.py SL_PICTURES
@@ -72,11 +73,11 @@ def _size(n):
  for unit in ('bytes','KB','MB','GB'):
   if n<1024 or unit=='GB': return f'{n} {unit}' if unit=='bytes' else f'{n:.1f} {unit}'
   n/=1024
-def _page(title,body,status=200):
+def _page(title,body,status=200,css=None):   # css: a page with a style of its own and no picture (1.260.0, hubweb/progress_web.py)
  doc=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
   '<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">'
-  f'<title>{_e(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>')
- return HTMLResponse(doc,status_code=status,headers=dict(HEADERS,**{'Content-Security-Policy':PAGE_CSP}))
+  f'<title>{_e(title)}</title><style>{css or CSS}</style></head><body><main>{body}</main></body></html>')
+ return HTMLResponse(doc,status_code=status,headers=dict(HEADERS,**{'Content-Security-Policy':_csp(css,'') if css else PAGE_CSP}))
 def _plain(status,words):
  return _page(words[0],f'<h1>{_e(words[0])}</h1><p class="note">{_e(words[1])}</p>',status)
 

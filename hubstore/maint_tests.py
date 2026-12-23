@@ -203,7 +203,7 @@ def maint_tests_inventory(project_id: str):
   checks=[dict(name=ch.get('check') or '',label=ch.get('name') or '',computer=ch.get('computer') or '') for _,ch in _effective(c,project_id) if ch['kind']=='computer']
   seen=sorted({r[0] for r in c.execute("SELECT name FROM tasks WHERE project=? AND kind='check'",(project_id,)) if r[0] and NAME_RE.fullmatch(r[0])})
   return dict(project=project_id,checks=checks,seen=seen,workflows=_workflows(c,project_id),hosts=_hosts_view(c,project_id),
-              how='On a computer, in the project folder: aihub.py checks add NAME "COMMAND" (the hub never sends a command).')
+              how='To add one, on a computer in the project folder: aihub.py checks add NAME "COMMAND". The hub never sends a command.')
 
 def maint_tests_preview(project_id: str,schedule: dict):
  """Admin: what a schedule would do before it is turned on: the next three runs (in its time zone), the computers in order, image, network
@@ -314,15 +314,18 @@ def _insert(c,s,occurrence,how,now,state='planned',detail=''):
  return rid if got else None
 def _pick_host(c,s,now):
  """The first computer of the schedule that is online and still holds the project; with why the others were not."""
- why=[]
+ why=[]; sleeps=[]
  for h in s['hosts']:
   t=c.execute('SELECT last_seen FROM tokens WHERE id=?',(h,)).fetchone()
   if not t: why.append(f'{h} is gone'); continue
   if not c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(h,s['project'])).fetchone(): why.append(f'{_label(c,h)} no longer holds the project'); continue
   if not t['last_seen'] or now-t['last_seen']>ONLINE:
    ago='never checked in' if not t['last_seen'] else f"last checked in {int((now-t['last_seen'])//60)} minutes ago"
-   why.append(f'{_label(c,h)} is offline ({ago})'); continue
+   why.append(f'{_label(c,h)} is offline ({ago})'); sleeps.append(h); continue
   return h,why
+ from hubstore.wake_up import wake_can   # 1.258.0: none is on, but the owner lets the hub wake one when work waits: it goes there, and CLAIM_WAIT is long enough for all three signals
+ for h in sleeps:
+  if wake_can(c,h,now): return h,why+['the hub wakes it for this']
  return None,why
 def _plan(c,s,occurrence,how,now=None,revision=None,overlay=None,check=None,commands=None,extra=None):
  """Record one occurrence and send it to a computer, inside the caller's transaction. Returns the run's id, or None when that occurrence

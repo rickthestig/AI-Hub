@@ -398,6 +398,8 @@ function gvDialogOff(){const b=$('diff-guided');if(b){b._gvSeq=(b._gvSeq||0)+1;b
 async function gvDialog(q,o={}){
   const b=gvDialogBox();b.hidden=false;b.replaceChildren(el('p','Putting the files in order…','muted small-note'));$('diff-paths').hidden=true;$('diff-file').hidden=true;
   try{await gvMount(b,q,o)}catch(x){if(b.hidden)return false;if(o.must)throw x;gvDialogOff();notice(x.message,true);return false}
+  const at=document.activeElement;   // 1.258.1: the list that had the focus is hidden now, which left it on the page behind the pop-up
+  if((!at||at===document.body)&&!b.hidden)b.querySelector('button,summary')?.focus();
   return true;
 }
 async function gvTaskOpen(t){

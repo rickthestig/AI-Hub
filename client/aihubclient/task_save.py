@@ -57,7 +57,7 @@ def save_left(hub, task_id, project='', base=None, file='', summary='', dry_run=
     project. Returns what to print."""
     tid = tasks.safe_id(task_id)
     hp = tasks._hp(hub)
-    folder = (hub.CONFIG.with_name('tasks').resolve() / tid)
+    folder = tasks.run_folder(hub, tid)   # aihub-1.97.0
     if file:
         given = Path(file).expanduser()
         found = [p for p in ([given] if given.is_absolute() else [Path.cwd() / given, folder / given]) if p.is_file()]

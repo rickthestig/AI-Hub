@@ -105,7 +105,7 @@ async function building(){
   const custom=()=>t.all(t.body).find(n=>/widgets-customize/.test(n.className)).onclick();
   await custom();await t.press(t.find(t.dialog(),'Duplicate My projects'));
   const saved=()=>t.calls.filter(c=>c[0]==='widget_save').pop()[1];same([saved().beside,saved().page,saved().spec.title,saved().spec.source],['w_0','projects','My projects (copy)','projects']);
-  await t.press(t.find(t.dialog(),'Build a widget'));same(t.links(t.dialog()).filter(n=>/widget-ready-one/.test(n.className)).map(n=>t.text(n.children[0])),['Empty','Board by status','Failed calls this week']);
+  const asked=t.find(t.dialog(),'Build a widget');t.document.activeElement=asked;await t.press(asked);assert(t.links(t.dialog()).concat(t.dialog().querySelectorAll('h2')).some(n=>n.id==='widgets-dialog-title'&&n.focused),'1.258.1: the keyboard is on the new heading, not on a button that is gone');same(t.links(t.dialog()).filter(n=>/widget-ready-one/.test(n.className)).map(n=>t.text(n.children[0])),['Empty','Board by status','Failed calls this week']);
   await t.press(t.links(t.dialog()).find(n=>t.text(n).startsWith('Failed calls')));await t.advance(500);
   assert.match(t.text(t.dialog()),/2\+ entries that match ▲ Warning/);   // the hub has more than it sent
   assert.ok(!t.links(t.all(t.dialog()).find(n=>/widget-preview/.test(n.className))).length,'a preview opens nothing');

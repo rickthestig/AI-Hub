@@ -186,8 +186,14 @@ def cmd_mcp(hub, args):
     hub.mcp_bridge()
 
 
+def _held(hub, on, fn):
+    """aihub-1.97.0: a computer that may be woken stays awake while a job from the hub runs with nobody at it (wake.py)."""
+    if not on: return fn()
+    with hub.client_part('wake').awake(hub): return fn()
+
+
 def cmd_receive(hub, args):
-    _logged(hub, lambda: hub.receive_handoff(args.id, args.ask, args.headless))
+    _logged(hub, lambda: _held(hub, args.headless, lambda: hub.receive_handoff(args.id, args.ask, args.headless)))
 
 
 def _module_main(hub, loader, needs):
@@ -197,7 +203,8 @@ def _module_main(hub, loader, needs):
 
 
 def cmd_task(hub, args):
-    _module_main(hub, hub.prompt_tasks, 'Prompt handoffs').main(hub, args.rest or ['-h'])
+    rest = args.rest or ['-h']; tasks = _module_main(hub, hub.prompt_tasks, 'Prompt handoffs')
+    _held(hub, rest[0] == 'job' or rest[0] == 'run' and '--ask' not in rest, lambda: tasks.main(hub, rest))
 
 
 def cmd_skills(hub, args):
@@ -279,6 +286,7 @@ STANDALONE = {
     'deploys': lambda hub, args: sys.exit(hub.client_part('docker_deploy').main(hub, args.rest)),   # aihub-1.78.0: aihub.py deploys docker on|off|status
     'rehearse': lambda hub, args: sys.exit(hub.client_part('rehearsal').main(hub, args.rest)),   # aihub-1.83.0: aihub.py rehearse [--online] [--json]
     'answers': lambda hub, args: hub.client_part('answers').main(hub, args.rest or []),   # aihub-1.96.0: aihub.py answers on|off|status
+    'wake': lambda hub, args: hub.client_part('wake').main(hub, args.rest or []),   # aihub-1.97.0: aihub.py wake on|off|status
     'plan-login': lambda hub, args: sys.exit(hub.client_part('plan_login').main(hub, args.rest or [])),   # aihub-1.70.0
     'worker-timings': lambda hub, args: sys.exit(hub.client_part('worker_timings').main(hub, args.rest or [])),   # aihub-1.71.0
     **{verb: (lambda hub, args: hub.client_part('teamwork').main(hub, args.cmd, args.rest)) for verb in ('lock', 'unlock', 'locks', 'scratchpad')},   # aihub-1.30.0

@@ -60,7 +60,7 @@ def upcoming_runs(hours: float=48,_actor=None):
                                           until=x.get('closes'),zone=w.get('tz') or '',hosts=[],host_keys=[],estimate=None,when=''))
  from hubstore.week import wk_flows, wk_once
  with connect() as c:
-  extra=[dict(i,at=first) for i,first,_,_ in wk_flows(c,now,end) if first<=end]+wk_once(c,now,end,_actor)   # 1.242.0
+  extra=[dict(i,at=max(due,now)) for i,due,_,_ in wk_flows(c,now,end) if due<=end]+wk_once(c,now,end,_actor)   # 1.242.0
  items+=[dict(i,host_keys=[],estimate=None) for i in extra]
  for it in items:
   it['estimate_label']=('About %d min (the last run took that long; an estimate)'%max(1,round(it['estimate']/60))) if it.get('estimate') else ('' if it['kind'] in ('window','flow','later','task') else 'Length unknown')

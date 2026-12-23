@@ -19,7 +19,7 @@ class _Api(http.server.BaseHTTPRequestHandler):
   if '/messages' not in self.path: return self._send(b'{}')
   if d.get('tools'): self.server.seen.append(d)
   blocks=self.server.script(d) if d.get('tools') else [dict(type='text',text='{"title":"x"}')]
-  stop='tool_use' if any(b['type']=='tool_use' for b in blocks) else 'end_turn'; use=dict(input_tokens=5,output_tokens=5)
+  stop='tool_use' if any(b['type']=='tool_use' for b in blocks) else 'end_turn'; use=getattr(self.server,'use',None) or dict(input_tokens=5,output_tokens=5)   # use: what each answer says it took (hub 1.257.0)
   msg=dict(id='msg_%d'%time.time_ns(),type='message',role='assistant',model=d.get('model'),content=blocks,stop_reason=stop,stop_sequence=None,usage=use)
   if not d.get('stream'): return self._send(json.dumps(msg).encode())
   ev=[('message_start',dict(message=dict(msg,content=[],stop_reason=None)))]
@@ -27,7 +27,7 @@ class _Api(http.server.BaseHTTPRequestHandler):
    text=b['type']=='text'
    ev+=[('content_block_start',dict(index=i,content_block=dict(type='text',text='') if text else dict(b,input={}))),
     ('content_block_delta',dict(index=i,delta=dict(type='text_delta',text=b['text']) if text else dict(type='input_json_delta',partial_json=json.dumps(b['input'])))),('content_block_stop',dict(index=i))]
-  ev+=[('message_delta',dict(delta=dict(stop_reason=stop,stop_sequence=None),usage=dict(output_tokens=5))),('message_stop',{})]
+  ev+=[('message_delta',dict(delta=dict(stop_reason=stop,stop_sequence=None),usage=dict(output_tokens=use['output_tokens']))),('message_stop',{})]
   self._send(''.join(f'event: {e}\ndata: {json.dumps(dict(x,type=e))}\n\n' for e,x in ev).encode(),'text/event-stream')
 def said(message):
  """The person's words in one message of a request (what a tool gave back is not theirs)."""

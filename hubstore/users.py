@@ -25,6 +25,7 @@ from hubstore import hosted_limits
 from hubstore.holders import _key_label
 from hubstore.lookups import _key_person, project
 from hubstore.memory import MEMORY_OPS
+from hubstore.people_store import pt_person_gone
 from hubstore.review_rules import review_mode
 from hubstore.policy import Forbidden
 from hubstore.save_hooks import Refused, register_check
@@ -230,7 +231,13 @@ def person_set(id: str,name: str | None=None,role: str | None=None,disabled: boo
    if not isinstance(note,str): raise ValueError('note must be text')
    r['note']=' '.join(note.split())[:NOTE_MAX]
   c.execute('UPDATE users SET name=?,role=?,disabled=?,note=? WHERE id=?',(r['name'],r['role'],r['disabled'],r['note'],id))
-  if r['disabled'] and not before['disabled']: _end_work(c,_keys_of_person(c,id),f"{r['name']} was disabled on this hub")
+  if r['disabled'] and not before['disabled']:
+   from hubstore.calendar_feed import cf_forget_person   # here: it comes later (store.py MODULES)
+   cf_forget_person(c,id)   # 1.255.0: their calendar address opens without a sign-in, so it stops for good and does not come back with them
+   pt_person_gone(c,id,r['name'],time.time())   # 1.259.0: their open tasks go back to who gave them
+   from hubstore.outside_store import od_person_gone
+   od_person_gone(c,id,time.time())   # 1.261.0: nor do the addresses for work from outside that stood on their word
+   _end_work(c,_keys_of_person(c,id),f"{r['name']} was disabled on this hub")
   elif r['role']=='viewer' and before['role']!='viewer': _end_work(c,_keys_of_person(c,id),f"{r['name']} became a viewer on this hub")
   return _view(c,_row(c,id))
 def _turned_off(c):
@@ -254,6 +261,9 @@ def hub_mode_set(mode: str,confirm: bool=False):
   else: c.execute("DELETE FROM meta WHERE key='teamwork'")
   off=off if was=='multi' and mode=='single' else []
   if off: _end_work(c,[k['id'] for k in off],'the hub was switched to one person, which turned this key off')
+  if mode=='single':
+   from hubstore.outside_store import od_one_person
+   od_one_person(c,time.time())   # 1.261.0: other people's addresses for work from outside stop too, and do not come back by themselves
   if mode!=was: _audit(c,'hub_mode_set',f"{mode}-user"+(f", {len(off)} key{'s' if len(off)!=1 else ''} of other people turned off" if off else ''),'web')
  if mode!=was:
   from hubstore.notify import _nt_forget   # here, not at the top (see person_add)

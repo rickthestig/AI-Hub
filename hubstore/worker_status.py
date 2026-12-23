@@ -105,7 +105,7 @@ def snapshot(c, now):
                         ORDER BY w.observed DESC,w.device LIMIT 50""", (now,)).fetchall()
     busy = dict(c.execute("""SELECT claimed_by,count(*) FROM prompt_handoffs
                               WHERE status='claimed' AND created>=? AND (lease_until=0 OR lease_until>?)
-                              GROUP BY claimed_by""", (now - HANDOFF_DAYS * 86400, now)))
+                              GROUP BY claimed_by""", (now - HANDOFF_DAYS * 86400, int(now))))   # 1.254.0: a whole number, as the column is on PostgreSQL
     out = []
     for label, key, observed, report in rows:
         data = json.loads(report)

@@ -46,6 +46,7 @@ function hcNewMenu(){
     const who=typeof portalWho==='function'?await portalWho():null,items=[];
     if(!who||typeof portalMay!=='function'||portalMay('board_task_add',who))items.push(item('New task','Ask an agent to do something in a project',()=>homeContinueProject()));
     items.push(item('New project','A place for your files, notes and tasks',()=>$('new-project').click()));
+    if(typeof pplGive==='function'&&(!who||portalMay('people_task_add',who)))items.push(item('Task for a person','For you, somebody here or somebody without an account',()=>pplGive()));   // 1.259.0
     if(typeof exampleOpen==='function')items.push(item('Try an example','A practice project in this browser: nothing is saved or spent',()=>exampleOpen()));
     menu.replaceChildren(...items);menu.hidden=false;b.setAttribute('aria-expanded','true');items[0]?.focus();
   };
@@ -69,7 +70,8 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
   const tasks=hcOpenTasks(d.board),open=tasks.filter(t=>!['done','cancelled'].includes(t.status));
   const attention=[];
   for(const r of (d.asks?.rows||[]).filter(r=>r.mine&&r.state==='open'))attention.push({kind:'ask',id:r.id,title:agentAskTitle(r),why:[r.computer,r.project_name||r.folder].filter(Boolean).join(' · '),urgent:true});   // 1.251.0
-  if(d.incidents)for(const e of d.incidents.incidents||[])attention.push({kind:'decision',key:e.key,title:e.what||'Approval requested',why:[e.project_name!==e.what&&e.project_name,e.repeats?'came '+(e.repeats+1)+' times':'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' · ')||'Waiting for your decision',urgent:true});
+  if(typeof pplDue==='function')for(const t of pplDue(d.people?.tasks))attention.push({kind:'person',id:t.id,title:t.words,why:pplWhen(t),t,urgent:true});   // 1.259.0: your own tasks that are due, and what came back to you
+  if(d.incidents)for(const e of d.incidents.incidents||[])attention.push({kind:'decision',key:e.key,title:e.kind==='lesson'&&e.waiting>1?e.waiting+' lessons to keep or drop':e.what||'Approval requested',why:[e.project_name!==e.what&&e.project_name,e.kind==='lesson'&&e.waiting>1?'from board reviews':e.repeats?'came '+(e.repeats+1)+' times':'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' · ')||'Waiting for your decision',urgent:true});
   else if(d.inbox)for(const w of d.inbox.waiting||[])attention.push({kind:'approval',id:w.id,title:w.what||w.title||w.project_name||'Approval requested',why:[w.project_name,w.asked_by].filter(Boolean).join(' · ')||'Waiting for your yes',urgent:true});
   for(const t of open){
     if(t.status==='needs_you')attention.push({kind:'task',id:t.id,title:t.title,why:t.result?'Ready for your review':t.note||'Needs your answer',urgent:true});
@@ -91,7 +93,7 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
   return {attention,active,continueWith:pick?{kind:'task',id:pick.id,title:pick.title,status:pick.status,t:pick}:projectsList[0]?{kind:'project',id:projectsList[0].id,title:projectsList[0].name}:null,
     recent:recent.slice(0,3),recentTotal:recent.length,fresh,workers,control:d.insights?.control,
     firstUse:!!(ok.list&&ok.board&&!(d.list||[]).length&&!tasks.length),
-    caughtUp:!attention.length&&!!ok.board&&['incidents','inbox','deploys','asks'].every(k=>!asked.has(k)||ok[k])};
+    caughtUp:!attention.length&&!!ok.board&&['incidents','inbox','deploys','asks','people'].every(k=>!asked.has(k)||ok[k])};
 }
 /* ---- drawing ---- */
 function hcOpen(x){
@@ -115,6 +117,7 @@ function hcFailed(name,source,again){
   return n;
 }
 function hcRow(x){
+  if(x.kind==='person')return pplRow(x.t,'group');   // 1.259.0: with its tick (static/js/people-tasks.js)
   const s=typeof bvStatus==='function'&&x.t?bvStatus(x.t):null;
   const badge=x.at?timeEl(x.at):s&&typeof bvChip==='function'?bvChip(s.text,s.kind):el('span');
   return homeRow(x.title,x.why||'',badge,()=>hcOpen(x));
@@ -151,8 +154,8 @@ function hcPaint(sources,again){
     for(const x of plan.attention.slice(0,3))att.append(hcRow(x));
     if(plan.attention.length>3){const more=el('details',undefined,'home-more');more.append(el('summary','View all '+plan.attention.length),...plan.attention.slice(3).map(hcRow));att.append(more)}
   }
-  for(const k of ['incidents','inbox','deploys','insights','asks'])if(fail.has(k))att.append(hcFailed(name[k],src[k],again));
-  if(!plan.attention.length&&![...fail].some(k=>['incidents','inbox','deploys','insights','asks'].includes(k))){
+  for(const k of ['incidents','inbox','deploys','insights','asks','people'])if(fail.has(k))att.append(hcFailed(name[k],src[k],again));
+  if(!plan.attention.length&&![...fail].some(k=>['incidents','inbox','deploys','insights','asks','people'].includes(k))){
     if(plan.caughtUp)att.append(el('p',"You're caught up.",'muted hc-caught'));else att.append(el('p','Loading…','muted'));
   }
   root.append(att);
@@ -208,7 +211,7 @@ async function hcRefresh(){
     const who=await portalWho();
     if(!who){box.replaceChildren();state.textContent='Could not verify your session. Refresh to reconnect.';return}
     const sources=[['board','board_list','Tasks',{done:5}],['incidents','decision_inbox','Decisions'],['inbox','approvals_inbox','Approvals'],
-      ['insights','board_insights','Computers'],['list','list_projects','Projects'],['deploys','deploy_pipelines','Deployments'],...(typeof agentAskOpen==='function'?[['asks','agent_asks_list','Waiting agents']]:[])]   // 1.251.0
+      ['insights','board_insights','Computers'],['list','list_projects','Projects'],['deploys','deploy_pipelines','Deployments'],...(typeof agentAskOpen==='function'?[['asks','agent_asks_list','Waiting agents']]:[]),...(typeof pplRow==='function'?[['people','people_tasks_list','Tasks for people',{done:0}]]:[])]   // 1.251.0; people: 1.259.0
       .filter(([,op])=>portalMay(op,who));
     const use=sources.filter(s=>!(s[0]==='inbox'&&sources.some(x=>x[0]==='incidents')));   // the decision inbox, where it can be read, holds the approvals
     const paint=()=>{if(gen!==hcGen||currentView!=='home')return;if(box.childElementCount&&(typeof homeFocused==='function'?homeFocused():box.contains(document.activeElement)))return;hcPaint(use,again)};

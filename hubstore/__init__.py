@@ -236,6 +236,9 @@ Module map, in import order (each imports only modules above it, so there are no
                  corrected reports, unknown cost kept visible across restarts and months (docs/cost-ledger.md)
   revision_names a short name on a revision (hub 1.243.0): shown in History, found by search, never pruned
   review_store   the tables of the two below, made early: files a person marked as read, and their notes on lines
+  people_store   the tables of people_tasks, made early for holds and a project's deletion, and how long a finished one stays (hub 1.259.0)
+  progress_store the tables of progress_pages, made early for holds and a project's deletion (hub 1.260.0)
+  outside_store  the tables of outside, made early for the same reason (hub 1.261.0)
   review_guide   a change in the order to read it (hub 1.243.0), by rules: core, what uses it, tests, documents, folded; reading marks
   review_notes   notes on a line, sent together to the agent that made the change, and what became of their place in the next version
   decision_inbox the decision inbox (hub 1.174.0): one review page per incident from Approvals, with evidence, risk, cost, owner and next
@@ -286,6 +289,22 @@ Module map, in import order (each imports only modules above it, so there are no
                    both stay (hubweb/answer_ops.py, static/js/hub-answers.js, docs/ask-the-hub.md)
   session_lessons  what a finished session taught, offered to its person to keep as a memory or in a skill (hub 1.253.0, docs/lessons.md): by a press, by
                    itself where they switched it on, or by an agent (suggest_keep); nothing is kept without them
+  project_ready    what helps an agent find its way in a project, and what is missing (hub 1.254.0, docs/ready-for-agents.md), from what the hub holds:
+                   no program runs; after the board, the start page, scheduled tests and checks before going live, which it reads
+  project_copy     a new project from a revision of another (hub 1.255.0, docs/copy-a-project.md), in one transaction: every table that names a project is
+                   either copied or left with a reason, and no limit gets lost
+  calendar_feed    what runs next as a calendar feed (hub 1.255.0, docs/week.md): an address a calendar app reads without a sign-in, off until an owner
+                   makes it, without names unless they say so (hubweb/calendar_web.py, hubweb/calendar_ops.py)
+  plans            what a plan costs a month beside what the same work would have cost by use, per period from its renewal day (hub 1.256.0,
+                   docs/does-my-plan-pay-off.md); no figure where too little is known
+  cost_stops       a price limit on a board task or item (hub 1.257.0, docs/stop-at-a-price.md): what its runs use is counted while they work, and at the
+                   limit the agent is stopped and the task needs a person; nothing unfinished goes in by itself
+  wake_up          a sleeping computer woken when work waits for it (hub 1.258.0, docs/other-computers.md): by another of its person's computers on the
+                   same network, only where both were switched on at the computer itself (hubweb/wake_ops.py, client/aihubclient/wake.py)
+  people_tasks     tasks for people (hub 1.259.0, docs/tasks-for-people.md): yours, somebody's on this hub or somebody's without an account, with reminders, and
+                   agent work that waits for them; no key and no model reads them (hubweb/people_ops.py)
+  outside          Start from outside (hub 1.261.0, docs/start-from-outside.md): an address a script or another service calls to start work an owner wrote;
+                   each start waits for a yes, and the words that come are quoted data (hubweb/outside_web.py, hubweb/outside_ops.py)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

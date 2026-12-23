@@ -109,6 +109,7 @@ def _module_verbs(sub, status_hooks):
                        ('worker-stack', 'Docker workers: bring the OpenCode stack folder and worker image up to date, or show how the last update went (aihub.py worker-stack -h)'),
                        ('deploys', 'Docker deploys: let the hub\'s owner deploy projects into Docker stacks on this computer, or stop it (aihub.py deploys docker on|off|status); let previews here be opened on other devices (aihub.py deploys previews on|off|status)'),
                        ('answers', 'answer the agents on this computer from any browser you are signed in to: their questions, and the commands they want to run (aihub.py answers on|off|status)'),
+                       ('wake', 'let the hub have this computer woken when work waits for it, and let it wake your other computers on this network (aihub.py wake on|off|status)'),
                        ('rehearse', 'look at this computer as a setup would need it, in a blank folder, changing nothing; offline lets no connection leave it (aihub.py rehearse [--online] [--json])'),
                        ('plan-login', "Docker workers: sign Codex in with a device code, a ChatGPT sign-in of the worker's own kept on the hub (aihub.py plan-login -h)"),
                        ('worker-timings', 'Docker workers: how long attempts here spent in each step, median and 95th percentile (aihub.py worker-timings -h)'),

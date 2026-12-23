@@ -60,7 +60,7 @@ function accBackTarget(saved,doc){
   if(saved.id){const n=doc.getElementById(saved.id);if(accShown(n))return n}
   if(!saved.row&&saved.label&&saved.parentId){const p=doc.getElementById(saved.parentId);const n=p&&byLabel(p,saved.index);if(n)return n}
   if(saved.row&&saved.listId){   // the row is gone: the next row that is still there, else the list's heading
-    const list=doc.getElementById(saved.listId);if(!list)return null;
+    const list=doc.getElementById(saved.listId);if(!accShown(list))return null;   // 1.258.1: you are on another page, so nothing is known about the list
     const at=saved.rows.indexOf(saved.row.value);
     for(const v of saved.rows.slice(at+1).concat(saved.rows.slice(0,Math.max(0,at)).reverse())){
       const r=accKids(list).find(x=>x.dataset&&x.dataset[saved.row.attr]===v);const n=r&&byLabel(r,0);if(n){n.accGone=true;return n}
@@ -83,7 +83,10 @@ const accOpeners=new WeakMap();
     for(const m of ['showModal','show']){
       const f=P[m];if(typeof f!=='function')continue;
       P[m]=function(...a){
-        if(!this.open){const at=document.activeElement;if(at&&at!==document.body&&!this.contains(at))accOpeners.set(this,accRemember(at))}
+        if(!this.open){
+          let at=document.activeElement;if((!at||at===document.body)&&typeof busyPressed!=='undefined')at=busyPressed;   // 1.258.1: a busy button is off, so it has no focus (withBusy in helpers.js)
+          if(at&&at!==document.body&&!this.contains(at))accOpeners.set(this,accRemember(at));
+        }
         return f.apply(this,a);
       };
     }
@@ -95,6 +98,7 @@ const accOpeners=new WeakMap();
     setTimeout(()=>{
       const at=document.activeElement;
       if(at&&at!==document.body&&!d.contains(at))return;   // the page already moved focus somewhere on purpose
+      if(saved.node.getAttribute&&saved.node.getAttribute('aria-busy')==='true')return;   // 1.258.1: still at work: it takes the focus back itself when it is done
       const back=accBackTarget(saved,document);if(!back)return;
       const gone=back.accGone;delete back.accGone;
       try{back.focus({preventScroll:true})}catch(x){}

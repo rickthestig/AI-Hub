@@ -10,8 +10,8 @@
      asked again, once a minute at most (every two minutes in a hidden tab), and only the ones this person may make. Nothing is asked while
      the hub cannot be reached. */
 const WAITING_FRESH_MS=60000,WAITING_HIDDEN_MS=120000,WAITING_TICK_MS=30000;
-const WAITING_READS=[['approvals','approvals_inbox',{}],['board','board_list',{done:0}]];
-const waitingState={approvals:null,board:null,at:{approvals:0,board:0},busy:false,shown:-1,icons:null};
+const WAITING_READS=[['approvals','approvals_inbox',{}],['board','board_list',{done:0}],...(typeof pplDue==='function'?[['people','people_tasks_list',{done:0}]]:[])];   // people: hub 1.259.0, your own tasks that are due
+const waitingState={approvals:null,board:null,people:null,at:{approvals:0,board:0,people:0},busy:false,shown:-1,icons:null};
 /* The board's tasks that need you, counted the way Home's strip counts them (home.js groupHome). */
 function waitingBoard(b){
   if(!b||typeof b.columns!=='object'||!b.columns)return null;
@@ -19,12 +19,13 @@ function waitingBoard(b){
   const rows=[...Object.values(b.columns).flat(),...((b.repeating&&b.repeating.open)||[]),...(b.items||[])];
   return rows.filter(t=>t&&t.status==='needs_you').length;
 }
-function waitingTotal(){return (waitingState.approvals||0)+(waitingState.board||0)}
+function waitingTotal(){return (waitingState.approvals||0)+(waitingState.board||0)+(waitingState.people||0)}
 /* An answer the page got: keep its number. Returns true when it was one of the two reads. */
 function waitingHeard(op,args,r){
   let key='',n=null;
   if(op==='approvals_inbox'&&r){key='approvals';n=Number.isFinite(r.count)?r.count:Array.isArray(r.waiting)?r.waiting.length:null}
   else if(op==='board_list'&&r&&!(args&&args.project_id)){key='board';n=waitingBoard(r)}   // one project's board is not the whole count
+  else if(op==='people_tasks_list'&&r&&typeof pplDue==='function'&&!(args&&args.project_id)){key='people';n=pplDue(r.tasks).length}
   if(!key||n===null)return false;
   waitingState[key]=Math.max(0,n);waitingState.at[key]=Date.now();
   waitingPaint();

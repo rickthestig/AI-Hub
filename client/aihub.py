@@ -70,7 +70,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.96.0'
+CLIENT='aihub-1.97.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
@@ -533,6 +533,7 @@ FORWARDED={
  'transfer':'_put_blob _put_parts _download _fetch_blob',
  'agent_keys':'agent_of_run hook_agent agent_keys_wanted agent_keys_ensure',
  'signing':'signing_register signature_header',
+ 'wake':'report_wake',
  'receiver':('command_list receiver_python receiver_argv receiver_spawn run_commands project_root update_task usage_backfill_task '
    'handle_task check_task scope_prefix agent agent_loop restart_receiver apply_modes split_command install_agent'),
  'receiver_desktop':('receiver_options receiver_gui_env receiver_message close_note receiver_can_ask alert_options receiver_notice '

@@ -54,6 +54,7 @@ function usageCostPanel(){
   const quotas=el('div',undefined,'rows');quotas.id='usage-cost-quotas';
   box.append(head,el('p','Tokens and cost your agents reported, priced at list prices (on a subscription plan: what the same work would cost through the API). Budgets alert; they never stop an agent.','muted small-note'),
     sum,acts,list);
+  if(typeof plansMount==='function')plansMount(box);   // hub 1.256.0: Does my plan pay off? (static/js/plans.js)
   const limits=[el('h4','Monthly budgets'),budgets,usageCostBudgetForm(),el('h4','Storage quotas'),quotas,usageCostQuotaForm(),usageCostSettingsForm()];
   // 1.74.0: the report opens from its figure on Status, in a pop-up; budgets, quotas, prices and settings are on Settings, Usage and alerts.
   // An older page keeps them all in this one panel on Status.
@@ -263,4 +264,5 @@ async function usageCostRefresh(){
     $('usage-cost-own').closest('label').hidden=s.mode!=='multi';
     const tzm=s.settings.tz_minutes;$('usage-cost-tz').textContent=`Months start at midnight ${tzm?'UTC'+(tzm>0?'+':'-')+String(Math.floor(Math.abs(tzm)/60)).padStart(2,'0')+':'+String(Math.abs(tzm)%60).padStart(2,'0'):'UTC'}.`;
   }finally{usageCostBusy=false}
+  if(typeof plansRefresh==='function')await plansRefresh();
 }
