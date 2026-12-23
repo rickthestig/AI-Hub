@@ -3,7 +3,7 @@
    the project's own routines are offered. Hidden for someone who maintains no project. Classic script, no inline code. */
 'use strict';
 (()=>{
-const OPS={save:'me_event_rule_save',switch:'me_event_rule_switch',delete:'me_event_rule_delete',try:'me_event_rule_try'};
+const OPS={save:'me_event_rule_save',switch:'me_event_rule_switch',delete:'me_event_rule_delete',try:'me_event_rule_try',history:'me_event_rule_history',why:'me_event_rule_decisions'};
 let seq=0;
 async function show(project){
   const mine=++seq;let g;
@@ -15,7 +15,7 @@ async function show(project){
   const pick=$('me-rules-project');
   pick.replaceChildren(...g.projects.map(p=>{const o=el('option',p.name);o.value=p.id;return o}));pick.value=g.project;pick.hidden=g.projects.length<2;
   const again=()=>show(g.project);
-  eventRulesDraw($('me-rules'),g,{edit:true,call:(op,a)=>api(OPS[op],{project_id:g.project,...a}),again,wait:act,say:t=>notice(t),time:t=>el('span',when(t)),
+  eventRulesDraw($('me-rules'),g,{edit:true,past:true,call:(op,a)=>api(OPS[op],{project_id:g.project,...a}),again,wait:act,say:t=>notice(t),time:t=>el('span',when(t)),
     undone:(t,d)=>{
       const p=el('p',t+' ','small-note'),b=button('Undo','',async()=>{await api('me_undo_restore',{id:d.undo});p.remove();notice('The rule is back.');await again()});
       p.append(b);$('me-rules-undo').replaceChildren(p);setTimeout(()=>p.remove(),20000);

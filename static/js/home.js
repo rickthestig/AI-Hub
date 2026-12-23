@@ -50,6 +50,7 @@ async function homeContinueProject(project=''){
   boardAdd({available,queue,settings,project});
 }
 async function homeRefresh(){
+  if(typeof wpShowing==='function'&&wpShowing())return;   // 1.244.0: a page of widgets is open over Home (static/js/widget-pages.js)
   if(typeof hcMode==='function'&&hcMode()==='simple')return hcRefresh();   // 1.196.0: Simpler Home (static/js/home-calm.js)
   if(homeBusy||currentView!=='home'||document.hidden)return;
   const box=$('home-overview'),state=$('home-state'),reload=$('home-refresh');
@@ -69,7 +70,7 @@ async function homeRefresh(){
     const sources=[
       ['board','board_list','Tasks',{done:0}],['inbox','approvals_inbox','Approvals'],['incidents','decision_inbox','Decisions'],
       ['insights','board_insights','Workers and runs'],['list','list_projects','Projects'],
-      ['deploys','deploy_pipelines','Deployments']
+      ['deploys','deploy_pipelines','Deployments'],...(typeof agentAskOpen==='function'?[['asks','agent_asks_list','Waiting agents']]:[])   // 1.251.0 (static/js/agent-asks.js)
     ].filter(([,op])=>portalMay(op,who));
     let pending=sources.length;
     state.textContent='Updating Home...';
@@ -86,7 +87,7 @@ async function homeRefresh(){
     };
     function paint(){
       if(generation!==homeGeneration||currentView!=='home'||document.hidden)return;
-      const {board,inbox,insights,list,deploys,incidents}=data;
+      const {board,inbox,insights,list,deploys,incidents,asks}=data;
       const content=document.createDocumentFragment(),grid=el('div',undefined,'home-grid');
       const openBoard=()=>view('board'),openProjects=()=>$('projects-tab').click();
       const main=el('div',undefined,'home-stack'),seen=$('home-view')||box;   // what was open before, in Home or in the widgets
@@ -95,6 +96,8 @@ async function homeRefresh(){
         if(!sections.has(group))sections.set(group,[]);
         sections.get(group).push(row);
       }
+      for(const r of (asks?.rows||[]).filter(r=>r.mine&&r.state==='open'))   // 1.251.0: an agent waits for an answer that can be given here
+        decision('Agents',homeRow(agentAskTitle(r),[r.computer,r.project_name||r.folder].filter(Boolean).join(' / '),pill('Answer','warn'),()=>agentAskOpen(r.id)));
       // 1.174.0: one entry per incident (hubstore/decision_inbox.py), opening its review page; the plain list when it cannot be read
       if(incidents&&typeof approvalsDecisionOpen==='function'){
         for(const e of incidents.incidents){
@@ -191,10 +194,11 @@ async function homeRefresh(){
         const word={done:'done',passed:'passed',skipped:'skipped',failed:'failed',running:'running',waiting:'waiting'};
         for(const p of deploys.projects){
           for(const h of p.homes){
-            const steps=(h.steps||[]).map(x=>x.step+' '+(word[x.state]||x.state)).join(' · ');
+            const coming=h.state==='approval'&&h.parts;   // 1.241.1: a save still coming in parts asks nothing of anybody
+            const steps=coming?coming.words:(h.steps||[]).map(x=>x.step+' '+(word[x.state]||x.state)).join(' · ');
             const detail=(h.failed_step?'Failed at '+h.failed_step+' · ':'')+'Revision '+p.revision+(p.homes.length>1?' on '+h.label:'')+(steps?' · '+steps:'');
             const kind=h.state==='live'?'success':h.state==='failed'?'warn':'info';
-            const row=homeRow(p.name,detail,pill(h.state,kind),()=>openProject(p.project));
+            const row=homeRow(p.name,detail,pill(coming?'saving':h.state,kind),()=>openProject(p.project));
             if(h.state==='failed')decision('Failed deployments',row);
             else if(panel.childElementCount<=5)panel.append(row);
           }

@@ -2,7 +2,7 @@
    devices, Skills or Settings after the # as you move, and opens the same
    place again when the page loads: a reload, a sign-in that comes back (base.js stepUp and the sign-in after a session ends pass the whole
    address as next), or an address someone kept. #project/<id>/<tab>/<revision> (the tab and revision only when not the overview or the
-   latest), #connections/<tab>, #board/<tab>, #board/find/<filter> (1.239.0, static/js/board-filter.js), #board/task/<id> (1.223.0: a board task's pop-up while it is open), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status; Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
+   latest), #connections/<tab>, #board/<tab>, #board/find/<filter> (1.239.0, static/js/board-filter.js), #talk[/new or /<conversation>] (1.241.0, static/js/talk.js), #talk/ask/<id> (1.251.0: a waiting agent's question, static/js/agent-asks.js), #board/task/<id> (1.223.0: a board task's pop-up while it is open), #page/<id> (1.244.0: a page of widgets over Home), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status, #status/wrong and #status/tasks (1.248.0: What is wrong, static/js/hub-health.js, and the device tasks); Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
    1.72.0) is a removal alert's Allow link: allow-link.js opens it on Settings, Approvals and it stays in the address while its panel is open. Loaded before app.js, which calls
    routeStart once the page is set up. Every top-level name here starts with route.
    Back and Forward (1.231.0; Q-06 in docs/audits/qol-2026-12-21/usability.md): each page, project, board task, decision and Help gets a history
@@ -23,6 +23,7 @@ function routeHash(){
 }
 function routeViewHash(){   // the page itself, whatever is open over it
   const v=currentView;
+  if(v==='home'&&typeof wpHash==='function'&&wpHash())return wpHash();   // 1.244.0: a page of widgets over Home
   if(v==='detail'){
     if(!current||!current.id)return null;
     const old=current.selected_revision!==current.revision;
@@ -36,6 +37,9 @@ function routeViewHash(){   // the page itself, whatever is open over it
     const part=sub&&sub.current&&sub.current!==sub.buttons[0].dataset.tab?'/'+encodeURIComponent(sub.current):'';
     return '#settings'+(tab!==SETTINGS_TABS[0][0]||part?'/'+encodeURIComponent(tab):'')+part;
   }
+  if(v==='status'&&typeof statusAt==='string'&&statusAt)return '#status/'+statusAt;   // 1.248.0: What is wrong
+  if(v==='talk'&&typeof agentAskHash==='function'&&agentAskHash())return agentAskHash();   // 1.251.0: a waiting agent's question, open at the top of Talk
+  if(v==='talk'&&typeof talkHash==='function')return talkHash();   // 1.241.0: the list, a new one, or one conversation
   const t=typeof viewTabSets==='object'?viewTabSets[v]:null;
   if(v==='board'&&typeof bfHash==='function'&&bfHash()&&(!t||t.current===t.buttons[0].dataset.tab))return bfHash();   // 1.239.0
   if(t)return '#'+v+(t.current!==t.buttons[0].dataset.tab?'/'+encodeURIComponent(t.current):'');
@@ -46,6 +50,9 @@ function routePlace(hash){
   const [kind,one,two]=String(hash||'').replace(/^#/,'').split('/');
   if(!kind)return 'home';
   if(kind==='project')return 'project/'+(one||'');
+  if(kind==='talk'&&one==='ask')return 'talk/ask/'+(two||'');   // 1.251.0 (static/js/agent-asks.js)
+  if(kind==='talk')return 'talk/'+(one||'');   // 1.241.0: each conversation is a place, so Back on a phone goes to the list
+  if(kind==='page')return 'page/'+(one||'');   // 1.244.0
   if(kind==='board'&&one==='task')return 'board/task/'+(two||'');
   if(kind==='decision')return 'decision/'+(one||'');
   return kind==='allow'||kind==='approvals'?'settings':kind;   // both open Settings, Approvals
@@ -167,6 +174,7 @@ async function routeGo(hash){
     if(b&&!b.hidden&&detailPane!==two)showPane(two);
     return true;
   }
+  if(kind==='page'&&one&&typeof wpGo==='function'){await wpGo(one);return true}   // 1.244.0: a page of widgets over Home (static/js/widget-pages.js)
   if(kind==='allow'&&typeof allowLinkOpen==='function'){await allowLinkOpen(one);return true}
  if(kind==='decision'&&one&&typeof approvalsDecisionOpen==='function'){view('home');await approvalsDecisionOpen(one);return true}   // 1.174.0: one incident's review page
   if(kind==='approvals'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,'approvals');return true}
@@ -178,9 +186,12 @@ async function routeGo(hash){
     if(one==='account'&&two==='signin'&&three&&typeof signinSettingsGo==='function')signinSettingsGo(three);   // a sign-in comes back to its section
     return true;
   }
+  if(kind==='talk'&&one==='ask'&&typeof agentAskOpen==='function'&&agentAskOpen(two))return true;   // 1.251.0 (static/js/agent-asks.js)
+  if(kind==='talk'&&typeof agentAskGo==='function')agentAskGo('');
+  if(kind==='talk'&&typeof talkShow==='function'){talkShow(one);return true}   // 1.241.0 (static/js/talk.js)
   if(kind==='board'&&one==='task'&&two&&typeof boardOpen==='function'){view('board');await boardOpen(two);return true}   // 1.223.0: a board task's pop-up
   if(kind==='board'&&one==='find'&&typeof bfGo==='function'){bfGo(two);return true}   // 1.239.0: the board with a filter
-  const open={home:()=>view('home'),projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>statusPage()}[kind];
+  const open={home:()=>view('home'),projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>typeof statusGo==='function'?statusGo(one):statusPage()}[kind];
   if(!open)return false;
   const p=open();   // each view shows at once and fills in when the hub answers
   Promise.resolve(p).catch(e=>notice(e.message,true));

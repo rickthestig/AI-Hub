@@ -29,7 +29,8 @@ def report_status(hub,root,agent,state,session='',task='',changed_only=False,res
   except (OSError,ValueError): seen={}
   if changed_only and seen.get(key,state)==state: return   # same state, or a session that never reported a prompt: nothing to correct
   result=str(result or '').strip()[:4000] if state=='stopped' else ''
-  hub.api_opt('agent_status_report',{'result':result} if result else {},_retries=False,_timeout=3,agent=agent,state=state,session=session,
+  turns=hub.client_part('session_excerpt').turns(hub,root,agent,session,state,task)   # aihub-1.96.0: how long the session was, for Worth keeping?
+  hub.api_opt('agent_status_report',{**({'result':result} if result else {}),**({'turns':turns} if turns else {})},_retries=False,_timeout=3,agent=agent,state=state,session=session,
    project_id=hub.load(root/'.aihub'/'state.json')['project'],folder=root.name,task=' '.join(str(task).split())[:200])
   seen.pop(key,None); seen[key]=state; hub.save(seen_path,dict(list(seen.items())[-50:]))
 def agent_of(hub,payload,default):
@@ -40,11 +41,19 @@ def status_hook(hub,client,root,payload,session):
  if client=='claude-notify':
   kind=payload.get('notification_type') or ('permission_prompt' if 'permission' in str(payload.get('message','')).lower() else '')
   if kind in hub.ASKING: hub.report_status(root,hub.agent_of(payload,'claude'),'asking',session)
+  if kind=='idle_prompt': answers_part(hub,'idle',root,hub.agent_of(payload,'claude'),session)   # aihub-1.96.0: a turn that ended with a question (aihubclient/answers.py)
  elif client=='claude-tool':
   hub.report_status(root,hub.agent_of(payload,'claude'),'working',session,changed_only=True)   # back to work after an approval
   tool_input=payload.get('tool_input') if isinstance(payload.get('tool_input'),dict) else {}
+  answers_part(hub,'went_on',root,session,str(payload.get('tool_name') or ''),tool_input,str(payload.get('tool_use_id') or ''))   # aihub-1.96.0: answered here
   if payload.get('tool_name')=='Skill' and isinstance(tool_input.get('skill'),str) and hub.skills_module(): hub.skills_module().used(hub,tool_input['skill'])   # only skills the hub sync installed
  elif payload.get('state') in ('working','asking','stopped'): hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
+def answers_part(hub,name,root,*args):
+ """aihub-1.96.0: a function of aihubclient/answers.py, for a computer that sends its agents' questions to the hub. Nothing at all where it never was
+ switched on (no .aihub/asks and no "answers" in agent.json), and never in a hook's way."""
+ with contextlib.suppress(Exception):
+  if not (root/'.aihub'/'asks').is_dir() and not hub.agent_config().get('answers'): return
+  getattr(hub.client_part('answers'),name)(hub,root,*args)
 def remember_conversation(hub,root,agent,session,cwd='',transcript='',prompt=''):
  """Note this computer's latest conversation of `agent` in the project folder (.aihub/conversations.json, which is never uploaded), so a handoff
  picked up here later carries on in it (modelswitch pickup). Leaves out unattended runs (AIHUB_UNATTENDED is set for them), ids an agent
@@ -70,6 +79,8 @@ def remember_conversation(hub,root,agent,session,cwd='',transcript='',prompt='')
   if not same:
    with contextlib.suppress(Exception): hub.report_conversations(quick=True)
 def hook(hub,client,payload):
+ if client in ('claude-ask','opencode-ask'):   # aihub-1.96.0: a question that may be answered on the hub: this waits (aihubclient/answers.py)
+  part=hub.client_part('answers'); (part.claude if client=='claude-ask' else part.opencode)(hub,payload); return
  try: root=hub.root_at(payload.get('cwd') or payload.get('directory'))
  except RuntimeError: return
  hub.remember_folder(root)
@@ -81,6 +92,7 @@ def hook(hub,client,payload):
  if client=='claude-prompt':
   prompt=payload.get('prompt','')
   hub.save(root/'.aihub'/'prompt.json',{'prompt':prompt})
+  answers_part(hub,'went_on',root,session)   # aihub-1.96.0
   # Claude Code also sends its own notices (<task-notification>, <system-reminder>, ...) as prompts: still working, but keep the last real task.
   hub.report_status(root,hub.agent_of(payload,'claude'),'working',session,'' if re.match(r'\s*<[a-z][\w-]*>',prompt) else prompt); return
  prompt=payload.get('prompt','')
@@ -90,6 +102,7 @@ def hook(hub,client,payload):
   summary=payload.get('last_assistant_message','')
   if not prompt and (root/'.aihub'/'prompt.json').exists(): prompt=hub.load(root/'.aihub'/'prompt.json').get('prompt','')
  hub.report_status(root,hub.agent_of(payload,client),'stopped',session,prompt if client=='codex' else '',changed_only=client=='opencode',result=summary)   # before the push: a slow push must not hide it
+ if client=='claude': answers_part(hub,'went_on',root,session); answers_part(hub,'turn_ended',root,hub.agent_of(payload,client),session,summary,str(payload.get('cwd') or ''))   # aihub-1.96.0
  if client in ('claude','codex'): hub.report_tokens(root,client,payload,session)   # tokens this turn used (client aihub-1.24.0); never fails the hook
  if not summary: summary='Agent finished; inspect project files for changes.'
  next_steps=''
@@ -187,6 +200,28 @@ def codex_mcp_add(hub,argv):
  subprocess.run(['codex','mcp','remove','ai-workspace'],capture_output=True,text=True)
  r=subprocess.run(add,capture_output=True,text=True)
  if r.returncode: raise RuntimeError('codex mcp add failed: '+(r.stderr or r.stdout).strip())
+def hook_command(hub,mode):
+ """The command line of a hook, for an agent's settings."""
+ import shlex
+ parts=[sys.executable,str(Path(hub.__file__).resolve()),'hook',mode]
+ return ' '.join('"'+p.replace('\\','/').replace('"','\\"')+'"' for p in parts) if os.name=='nt' else shlex.join(parts)
+def opencode_plugin_put(hub,asks=None):
+ """Write the plugin OpenCode loads. asks (aihub-1.96.0): whether it sends OpenCode's questions to the hub; None keeps what agent.json says. Where the
+ plugin installed here knows of that already, only its line is changed; else the hub's plugin is fetched, as install does."""
+ import shutil
+ plugin=Path.home()/'.config'/'opencode'/'plugins'/'ai-workspace.js'; line_of=re.compile(r'^const ASK_HUB = .*;$',re.M)
+ line='const ASK_HUB = '+('true' if (asks if asks is not None else 'opencode' in hub.client_part('answers').settings(hub)['for']) else 'false')+';'
+ old=plugin.read_text(encoding='utf-8') if plugin.exists() else ''
+ if asks is not None and line_of.search(old): source=line_of.sub(line,old)
+ elif asks is False: return   # an older plugin sends none
+ else:
+  with urllib.request.urlopen(urllib.request.Request(hub.load(hub.CONFIG)['url'].rstrip('/')+'/remote/client-plugin',headers=hub.auth_headers(hub.load(hub.CONFIG))),timeout=30) as r: source=r.read().decode()
+  source=source.replace("process.env.AIHUB_CLIENT",json.dumps(str(Path(hub.__file__).resolve()))).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(sys.executable))
+  if asks and not line_of.search(source): raise RuntimeError('This hub is older than answers from the hub for OpenCode: update it first')
+  source=line_of.sub(line,source)
+ if source==old: return
+ if old: shutil.copy2(plugin,plugin.with_name(plugin.name+'.aihub-backup-'+str(time.time_ns())))
+ plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
 def install(hub,which):
  import shutil, shlex
  script=str(Path(hub.__file__).resolve()); python=sys.executable
@@ -224,10 +259,7 @@ def install(hub,which):
   else:
    cfg=hub.load(path) if path.exists() else {}; backup(path)
    cfg.setdefault('mcp',{})['ai-workspace']={'type':'local','command':[python,script,'mcp','--agent','opencode'],'enabled':True}; hub.save(path,cfg)
-  plugin=Path.home()/'.config'/'opencode'/'plugins'/'ai-workspace.js'; backup(plugin)
-  with urllib.request.urlopen(urllib.request.Request(hub.load(hub.CONFIG)['url'].rstrip('/')+'/remote/client-plugin',headers=hub.auth_headers(hub.load(hub.CONFIG))),timeout=30) as r: source=r.read().decode()
-  source=source.replace("process.env.AIHUB_CLIENT",json.dumps(script)).replace("process.env.AIHUB_PYTHON || 'python3'",json.dumps(python))
-  plugin.parent.mkdir(parents=True,exist_ok=True); plugin.write_text(source,encoding='utf-8')
+  opencode_plugin_put(hub)
  elif which=='agy':
   r=subprocess.run(['agy','mcp','add','ai-workspace','--',python,script,'mcp','--agent','agy'],capture_output=True,text=True)
   if r.returncode: raise RuntimeError('agy mcp add failed: '+(r.stderr or r.stdout).strip())

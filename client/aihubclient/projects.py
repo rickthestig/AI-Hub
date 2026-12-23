@@ -509,11 +509,12 @@ def fetch_file(hub,project,name,h,revision,dest,caps,part=None,basis=None):
  f=hub.api_opt('read_file',{'include_text':False},_timeout=300,project_id=project,path=name,revision=revision); data=base64.b64decode(f['content_base64']); del f
  if hashlib.sha256(data).hexdigest()!=h: raise RuntimeError('Download checksum mismatch: '+name)
  dest.write_bytes(data)
-def pull(hub,root,after_restore=False):
+def pull(hub,root,after_restore=False,revision=None):
  """Make this folder the hub's latest revision; refuses when that would overwrite local edits (sync combines them). Files ignored here stay
  this computer's own, and paths computers never hold are skipped and named (sync_rules.py). after_restore: the hub was put back from a backup
  and its version is to win; what differs here is copied to .aihub/kept first. A computer that deploys by itself has nobody to choose, so evidence
- of a restore that is not certain (HubRestored.sure) stops it only when files were edited here."""
+ of a restore that is not certain (HubRestored.sure) stops it only when files were edited here. revision (a home computer's sync task): stop at
+ this revision instead of the latest, which may still wait for its other parts, for checks or for a yes (rules.no_further)."""
  with hub.Lock(root):
   state=hub.settle_pending(root,folder_state(hub,root)); remote=rules.get_latest(hub,state); unsure=None
   try: unmatched=rules.check_restored(hub,state,remote)
@@ -522,6 +523,7 @@ def pull(hub,root,after_restore=False):
    unsure=e; unmatched=e.differ
   else:
    if after_restore: raise RuntimeError('This hub still has the revision this folder is based on, so it was not put back from a backup: run aihub.py pull, or aihub.py sync to keep local edits')
+  if revision: remote=rules.no_further(hub,state,remote,revision)
   rules.finish_writing(hub,root,state); unmatched={*unmatched,*(state.pop('unmatched',None) or ())}; theirs,skipped=rules.split_paths(hub,remote['manifest']); ignored=state.get('ignored') or {}; base=state['manifest']
   targets=set(theirs)|set(base)|set(ignored); extra=set(hub.scan(root,True,{})) if after_restore else set(); disk=rules.Disk(root,targets|extra)
   aside=rules.left_here(hub,root,targets,None,disk); expect={}; get=[]; edits=[]; own=[]; gone=[]; fresh={}; unread=[]

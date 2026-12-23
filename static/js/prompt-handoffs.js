@@ -23,13 +23,20 @@ function promptPanel(){
   const text=document.createElement('textarea');text.id='prompt-text';text.required=true;text.maxLength=20000;text.placeholder='What should it do, and what should it answer with?';
   const l3=el('label','Task');l3.append(text);
   const send=el('button','Send task','primary');
-  form.append(pair,l3,send);
+  // hub 1.241.0: pictures and files go along (static/js/request-files.js), and a conversation is a press away (static/js/talk.js)
+  const files=typeof rfBox==='function'&&(typeof portalMay!=='function'||portalMay('talk_file_put'))?rfBox({put:(name,data)=>api('talk_file_put',{name,data}),drop:id=>api('talk_file_drop',{id})}):null;
+  const line=el('div',undefined,'actions start');line.append(send);if(files){line.prepend(files.button);files.on(form,text)}
+  form.append(pair,l3,...(files?[files.node]:[]),line);
+  if(typeof talkNew==='function'){const p=el('p','To go back and forth with an agent, ','muted small-note'),b=el('button','start a conversation','link-button');b.type='button';b.onclick=()=>talkNew();p.append(b,'.');form.append(p)}
+  if(typeof laterAttach==='function')laterAttach(form,()=>({prompt:text.value,to:to.value==='auto'&&needs.value.trim()?'auto:'+needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):to.value,agent:agent.value.trim()}),()=>{text.value=''});   // hub 1.242.0 (static/js/send-later.js)
   const list=el('div',undefined,'rows');list.id='prompt-list';
   box.append(form,list);
   form.onsubmit=busyHandler(send,async()=>{
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
-    const made=await api('prompt_handoff_send',{prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim()});
-    text.value='';
+    if(files&&files.busy())throw Error('A file is still being added. Send again in a moment.');
+    const ids=files?files.ids():[];
+    const made=await api('prompt_handoff_send',{prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),...(ids.length?{files:ids}:{})});
+    text.value='';if(files)files.clear();
     // A warning (an old client, a receiver that is not running) stays until closed: the task waits until that is fixed (hub 1.53.0).
     if(made.warning)notice('Task sent to '+made.to_label+', but it cannot be taken yet. '+made.warning,true);
     else notice(made.note||'Task sent to '+made.to_label+'.');
@@ -89,14 +96,23 @@ function promptRow(h){
   info.append(head,meta,task);
   if(h.caution&&typeof plantedCaution==='function')info.append(plantedCaution(h.caution));   // 1.234.0 (static/js/planted.js)
   if(h.hint){const why=el('p',h.hint,'small-note warn-text prompt-hint');why.style.overflowWrap='anywhere';info.append(why)}   // why it still waits (hub 1.53.0)
+  const files=typeof rfShown==='function'?rfShown(h.files,id=>api('talk_file_read',{id})):null;if(files)info.append(files);   // hub 1.241.0
   if(h.reply)info.append(promptAnswer(h));
   row.append(icon('handoff','row-ico'),info);
+  const on=promptContinue(h);if(on){const a=el('span',undefined,'row-actions');a.append(on);row.append(a);
+    const keep=!h.talk&&typeof suggestButton==='function'&&(typeof portalMay!=='function'||portalMay('suggestion_look'))?suggestButton({task:h.id,client:h.claimed_by},'sm'):null;if(keep)a.append(' ',keep)}   // hub 1.253.0: what is worth keeping from it (static/js/suggestions.js)
   if(h.status==='pending'||h.status==='claimed'){
     const c=el('button','Withdraw','sm');c.type='button';
     c.onclick=busyHandler(c,async()=>{if(!await askYesNo({title:'Withdraw this task?',yes:'Withdraw task'}))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await promptRefresh()});
     const a=el('span',undefined,'row-actions');a.append(c);row.append(a);
   }
   return row;
+}
+/* hub 1.241.0: go on from a finished quick task (goes_on), or open the conversation it is a message of (talk); null when neither. */
+function promptContinue(h){
+  if(typeof talkOpen!=='function'||!(h.talk||h.goes_on)||(typeof portalMay==='function'&&!portalMay('talk_send')))return null;
+  const b=el('button',h.talk?'Open conversation':'Continue','sm');b.type='button';b.title=h.talk?'It is a message of a conversation':'Write back: the agent goes on from its answer';
+  b.onclick=busyHandler(b,()=>h.talk?talkOpen(h.talk):talkFromTask(h.id));return b;
 }
 let promptBusy=false;
 async function promptRefresh(full){

@@ -170,6 +170,10 @@ async function main(){
     g("view('projects');settingsTabs.current='general';viewTabSets.connections.current='computers';calls.length=0");await g(`routeRun(${JSON.stringify(hash)})`);
     same(g('calls.filter(c=>!c.startsWith("url"))'),want,'opens '+hash);same(g('location.hash'),hash,'keeps '+hash);
   }
+  // Hub 1.251.0: a waiting agent's question is a place of its own over Talk; other parts of Talk close it.
+  g("var asked='',told=[];function talkShow(x){currentView='talk';told.push(x||'')}function talkHash(){return '#talk'}function agentAskHash(){return asked?'#talk/ask/'+asked:''}function agentAskGo(x){asked=x}function agentAskOpen(x){if(!/^aq_/.test(x||''))return false;asked=x;currentView='talk';return true}");
+  await g("routeRun('#talk/ask/aq_1')");same(g('asked'),'aq_1','opens the question');same(g('location.hash'),'#talk/ask/aq_1','and keeps it');same(g("[routePlace('#talk/ask/aq_1'),routePlace('#talk/ask-hub'),routePlace('#talk/tk_1')]"),['talk/ask/aq_1','talk/ask-hub','talk/tk_1'],'places of Talk');
+  await g("routeRun('#talk')");same(g('[asked,location.hash].join()'),',#talk','Talk alone has none');await g("routeRun('#talk/ask-hub')");same(g("told.pop()"),'ask-hub','what is not a question goes to Talk');
   // A link inside the page (the skip link's #main) opens nothing and the address goes back to the place.
   g("viewTabSets.connections.current='computers';connections();calls.length=0;location.hash='#main'");await g("listeners.hashchange()");await new Promise(r=>setTimeout(r,0));
   same(g('calls.filter(c=>!c.startsWith("url"))'),[],'#main opens nothing');same(g('location.hash'),'#connections','#main is put back');

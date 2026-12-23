@@ -27,6 +27,12 @@ computer saves that patch on the project with its own key after the run and says
 Before a board task for a project runs, the tools its project's owner approved in the portal go into the task's folder as Claude Code allow
 rules, nothing wider (client aihub-1.36.0, hub 1.87.0, aihubclient/task_tools.py). An unattended Claude Code run here has the claude.ai
 account's connectors turned off, so it uses this computer's own ai-workspace server that its rule allows (client aihub-1.40.1).
+A task may be the next message of a conversation: it then runs in the folder of the first one, in the agent's same conversation (client aihub-1.93.0,
+aihubclient/task_talk.py). Files that came with a task are in the folder files beside TASK.md (aihubclient/task_files.py).
+A board task may go to a provider's cloud instead of an agent here (client aihub-1.95.0, hub 1.247.0, aihubclient/cloud_agents.py): this computer starts
+it with the provider's own command and sign-in and brings the result back. "tasks": {"cloud": "off"} says no to that here.
+A task may be a text run (client aihub-1.96.0, hub 1.252.0, aihubclient/text_runs.py): one agent or local model, with every tool shut off, reads a text
+and writes one back. "tasks": {"text": "off"} says no to that here.
 """
 import contextlib
 import os
@@ -40,8 +46,9 @@ from .task_replies import reply_path, _stamp, save_reply, _arrived  # noqa: F401
 from .task_save import _secret_env, _scrub, _hub_save, save_left  # noqa: F401  (moved to task_save.py in client aihub-1.57.0; still found here)
 from .task_lease import _LeaseLost, _check_lease, _heartbeat  # (moved to task_lease.py in client aihub-1.57.0; still found here)
 from .task_cli import wait_for, _print_task, main, takeover  # noqa: F401  (moved to task_cli.py in client aihub-1.57.0; still found here)
-from .task_agents import candidates, _limit_hit, run_agent, _files_note, wanted_model  # (moved to task_agents.py in client aihub-1.57.0; still found here)
+from .task_agents import candidates, _limit_hit, run_agent, _files_note, _changed, wanted_model  # noqa: F401  (moved to task_agents.py in client aihub-1.57.0; still found here)
 from . import task_live  # aihub-1.60.0: watch and steer (hub 1.122.0)
+from . import task_files, task_talk  # aihub-1.93.0: files that came with a task, and conversations (hub 1.241.0)
 from . import receiver_outbox as outbox, receiver_tidy  # aihub-1.90.0: answers kept until the hub has them; how a run ended
 
 try:
@@ -203,6 +210,10 @@ def poll(hub, seen):
     for tid, v in kept.items():  # asked before this receiver started: a restart does not ask again at once
         if tid not in seen and isinstance(v, dict) and isinstance(v.get('at'), (int, float)) and isinstance(v.get('count'), int):
             seen[tid] = {'at': v['at'], 'count': v['count'], 'proc': None, 'auto': False}
+    if r.get('cloud'):   # aihub-1.95.0: the hub uses cloud agents: say what this computer can start
+        with contextlib.suppress(Exception):
+            from . import cloud_agents
+            cloud_agents.tick(hub, r['cloud'])
     waiting = r.get('waiting') or []
     for t in waiting:
         try:
@@ -242,8 +253,9 @@ def _can_ask(hub):
 
 
 def question(t):
+    files = [task_files.plain_name(f.get('name')) for f in t.get('files') or [] if isinstance(f, dict)]
     return (f"{t.get('from_label') or 'Another computer'} sent a task to this computer:\n\n{_cut(t.get('prompt', ''), QUESTION_CHARS)}\n\n"
-            'Run it here and send back the answer?')
+            + (f"With {'1 file' if len(files) == 1 else f'{len(files)} files'}: {', '.join(files)}\n\n" if files else '') + 'Run it here and send back the answer?')
 
 
 def task_text(t):
@@ -264,6 +276,19 @@ def execute(hub, t, opts, ms=None):
     """Run the task with the first agent here that works and return its answer. Raises RuntimeError when it cannot be done."""
     if ms is None:
         import modelswitch as ms  # beside aihub.py; it shares this connection through AIHUB_CONFIG
+    if str(t.get('prompt') or '').startswith(task_talk.ANSWER_LINE):   # aihub-1.96.0: a hub put back to an older version hands an answer to a session out as a task of its own: nothing runs then
+        if not (task_talk.of(t) or {}).get('go_on'):
+            raise RuntimeError('this is the answer to a session on this computer, and this hub does not say to which any more. Nothing was run')
+        t = dict(t, prompt=t['prompt'][len(task_talk.ANSWER_LINE):].lstrip('\n'))
+    if isinstance(t.get('text_run'), dict):   # aihub-1.96.0: a text in, a text out: no tools, no folder, and only the writer it names (hub 1.252.0)
+        from . import text_runs
+        return text_runs.execute(hub, t, opts, ms)
+    from .text_runs import LINE
+    if str(t.get('prompt') or '').startswith(LINE):   # aihub-1.96.0: a hub put back to an older version hands it out as an ordinary task: never with tools
+        raise RuntimeError('this is a text for a model with no tools, and this hub does not say so any more. Nothing was run')
+    if isinstance(t.get('cloud'), dict):   # aihub-1.95.0: a provider's cloud does it, on this computer's plan (hub 1.247.0)
+        from . import cloud_agents
+        return cloud_agents.execute(hub, t, hub.CONFIG.with_name('tasks').resolve() / safe_id(t.get('id')))
     isolated = (opts.get('opencode_stack') and t.get('from_device') == 'web' and t.get('project')
                 and (t.get('environment') or {}).get('active'))
     if isolated:
@@ -287,14 +312,19 @@ def execute(hub, t, opts, ms=None):
                            '"headless" command in switch.json (agents.<name>.headless)')
     tid = safe_id(t.get('id'))
     base = hub.CONFIG.with_name('tasks').resolve()
-    folder = (base / tid).resolve()
+    folder = (base / task_talk.folder_id(t)).resolve()   # aihub-1.93.0: a conversation's later messages run in its first one's folder
     if folder.parent != base:
         raise ValueError('Unsafe task id: ' + repr(t.get('id')))
+    talk = task_talk.of(t)
+    if talk and (there := task_talk.elsewhere(hub, t, folder)): return there(ms, entries, reg, opts)   # aihub-1.96.0: it goes on from a session of a project (answers_go_on.py)
+    if talk and talk.get('resume'):
+        entries = task_talk.prepare(t, folder, entries, reg)
     folder.mkdir(parents=True, exist_ok=True)
     minutes = float(opts.get('minutes', MINUTES))
     runtime = None
     with contextlib.ExitStack() as stack:
-        text = task_text(t)
+        stack.enter_context(task_talk.alone(hub, t))
+        text = task_text(t) + task_files.lines(task_files.fetch(hub, t, folder))
         if (t.get('environment') or {}).get('active') and t.get('from_device') == 'web' and t.get('project'):
             dev = hub.client_part('development')
             _report(hub, tid, 'running', 'Preparing Docker development environment')
@@ -312,6 +342,15 @@ def execute(hub, t, opts, ms=None):
 def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
     busy = []
     project = t.get('project') if isinstance(t.get('project'), str) else ''
+    talk = task_talk.of(t)   # aihub-1.93.0: a message of a conversation
+    going_on = bool(talk and talk.get('resume'))
+    prompt = task_talk.NEXT_PROMPT if going_on else task_talk.RUN_PROMPT if talk else RUN_PROMPT
+    began = time.time() if going_on else 0
+
+    def command(entry):
+        spec = reg[entry['agent']]
+        return task_talk.argv(ms, spec, entry, folder, prompt) if going_on else ms.headless_argv(spec, entry, prompt)
+
     use = 'board' if t.get('background') is True or str(t.get('id') or '').startswith('bt_') else 'tasks'
     for entry in entries:
         label = ms.entry_label(entry, reg)
@@ -330,20 +369,25 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime):
         env = dict(os.environ if env is None else env)
         env['AIHUB_TASK_ID'] = t['id']   # aihub-1.53.1: the MCP bridge tags the worker's own saves so the hub can fence them by the lease
         _check_lease(t)
+        task_talk.tell(hub, t, agent=entry['agent'])
         live = task_live.current(t['id'])
         if live:   # aihub-1.60.0: what it prints goes to the task's pop-up, and a person may nudge, pause or take over the run
             live.values = values
             spec = reg[entry['agent']]
-            code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: ms.headless_argv(spec, entry, RUN_PROMPT) if note is None
+            code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
                                            else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, env, live)
         else:
-            code, out, err = run_agent(ms.headless_argv(reg[entry['agent']], entry, RUN_PROMPT), folder, minutes, env)
+            code, out, err = run_agent(command(entry), folder, minutes, env)
         out, err = _scrub(hub, out, values), _scrub(hub, err, values)
         with (folder / 'run.log').open('a', encoding='utf-8') as f:
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
+        if talk and not task_talk.lost(code, out, err):
+            task_talk.remember(ms, reg, entry, folder, out, err)
+        elif going_on:
+            raise task_talk.Gone(f"{reg[entry['agent']].get('name', entry['agent'])} no longer has this conversation on the computer.")
         if code == 0:
             answer = out.strip() or err.strip()[-4000:] or '(The agent finished without an answer.)'
-            return answer + _files_note(folder, runtime['folder'] if runtime else None) + _hub_save(hub, t, folder)
+            return answer + _files_note(folder, runtime['folder'] if runtime else None, began) + _hub_save(hub, t, folder)
         if isinstance(code, int) and ms.OUT_OF_USAGE.search((out + err)[-4000:]):
             busy.append(label)
             _limit_hit(ms, entry['agent'], out + err)
@@ -439,9 +483,12 @@ def _run(hub, task_id, ask, ms):
         return False
     except Exception as e:
         hub.log(f'Prompt handoff {task_id} failed: {e}')
-        receiver_tidy.ended(hub, safe_id(task_id), 'failed')
+        receiver_tidy.ended(hub, task_talk.folder_id(t), 'failed')
+        gone = isinstance(e, task_talk.Gone)
+        if gone:
+            task_talk.tell(hub, t, gone=str(e))   # aihub-1.93.0: the hub offers a new start
         with contextlib.suppress(Exception):
-            _answered(hub, task_id, f'Could not do it on {socket.gethostname()}: {e}', 'failed')
+            _answered(hub, task_id, str(e) if gone else f'Could not do it on {socket.gethostname()}: {e}', 'failed')
         if ask:  # a task run in the background tells only its sender (the board), never this screen
             hub.receiver_notice('The task from ' + (t.get('from_label') or 'another computer') + ' did not finish:\n\n' + str(e)[:400])
         return False
@@ -449,7 +496,7 @@ def _run(hub, task_id, ask, ms):
         with contextlib.suppress(Exception):
             from . import worker_shots
             worker_shots.send(hub, task_id, hub.CONFIG.with_name('tasks').resolve() / safe_id(task_id))
-    receiver_tidy.ended(hub, safe_id(task_id), 'answered')
+    receiver_tidy.ended(hub, task_talk.folder_id(t), 'answered')
     # aihub-1.90.0: written down first, so an outage no longer loses it: the receiver sends it once the hub is back. The hub has the last word
     # on a leased claim (aihub-1.53.1): an answer it refuses stays in this task's folder (answer.txt, and the run's output in run.log).
     if _answered(hub, task_id, answer) != 'sent':

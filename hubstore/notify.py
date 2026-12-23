@@ -42,7 +42,8 @@ NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','aski
  'lessons':'A lesson from board reviews waits for you to keep or drop (Board, Lessons; only where you tick it)',   # hub 1.119.0 (hubstore/lessons.py)
  'impact':'Impact map: a change in one project may affect another project that uses it (the flagged project\'s Overview, Impact map)',   # hub 1.124.0 (hubstore/impact.py)
  'detections':'A detection rule opened a case: many files deleted, a key used from another computer or a new network, and the like (Settings, Security, Detections)',   # hub 1.126.0 (hubstore/detections.py)
- 'rules':'A rule of a project sent an alert, or turned itself off after failing (a project\'s Settings tab, When this happens, do that)'}   # hub 1.233.0 (hubstore/event_rules.py)
+ 'rules':'A rule of a project sent an alert, or turned itself off after failing (a project\'s Settings tab, When this happens, do that)',   # hub 1.233.0 (hubstore/event_rules.py)
+ 'again':'The same failure keeps coming back, or is back after it was fixed (Status, Keeps coming back; only where you tick it)'}   # hub 1.249.0 (hubstore/again.py)
 NT_SECURITY=('keys','networks','mode','people')   # hub 1.49.0: given once to every destination made before them (meta notify_security), so nobody misses them
 # Hub 1.49.0: what a person may get on their own page, about their own work. Never another person's, never the hub's own alerts.
 NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'One of your agents is waiting for your answer',
@@ -55,7 +56,7 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
  'impact':'Impact map: a change in a project you are in may affect another project you are in',   # hub 1.124.0
  'rules':'A rule in a project you maintain sent an alert, or turned itself off after failing'}   # hub 1.233.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
-NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons','planted')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
+NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons','planted','again')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
 NT_ALWAYS=('admins',)   # hub 1.45.0 (hubstore/admins.py): every destination that is on gets these, whatever events it chose, and no rate limit drops them
 # Hub 1.109.0: ready-made choices of events for a destination, so a phone can be set to buzz only for what needs you. The portal shows them
 # as a list above each destination's boxes; a destination whose events match none of them shows Custom. Opt-in events are never in one.
@@ -113,6 +114,24 @@ with connect() as c:
    try: c.execute(f"ALTER TABLE {table} ADD COLUMN quiet TEXT NOT NULL DEFAULT ''")
    except Exception:   # another process added it first
     if 'quiet' not in [r[1] for r in c.execute(f'PRAGMA table_info({table})')]: raise
+def _nt_added_by(c):
+ """Hub 1.251.0, once: who added one of the hub's own destinations: '' the hub's account, a co-owner's id, '?' nobody knows. Those that are there already are the
+ hub account's only when nobody else is on the hub at that moment. That is asked here alone: later the last other person may have been deleted."""
+ if 'added_by' in [r[1] for r in c.execute('PRAGMA table_info(notify_targets)')]: return
+ try: c.execute("ALTER TABLE notify_targets ADD COLUMN added_by TEXT NOT NULL DEFAULT '?'")
+ except Exception:   # another process added it first, and says whose they are
+  if 'added_by' not in [r[1] for r in c.execute('PRAGMA table_info(notify_targets)')]: raise
+  return
+ if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone(): c.execute("UPDATE notify_targets SET added_by='' WHERE added_by='?'")
+with connect() as c: _nt_added_by(c)
+def _nt_by(_actor):
+ """For added_by: the person behind a portal call (server.py's _actor: None for the hub's own account)."""
+ return '' if not _actor else '?' if _actor.get('role')=='api' else _actor.get('user') or '?'
+def nt_private_to(r):
+ """Hub 1.251.0: whose phone, computer or desktop app a destination (its row) is: a person's id, '' for the hub's own account, or None when that is not
+ known: then an alert's private words (notify_send, private=) are not for it."""
+ if 'user' in r.keys(): return r['user']
+ return r['added_by'] if 'added_by' in r.keys() and r['added_by']!='?' else None
 def _nt_board_done(c):
  """Hub 1.109.0, once: an item done on the board became its own event (board_done), so every destination that had board alerts keeps
  getting it."""
@@ -243,8 +262,9 @@ def notify_wanted(event):
 def notify_wanted_people(event):
  """Whether some person's own destination wants this event now (hub 1.49.0): only then is it worth working out whom an alert is about."""
  return event in _nt_wants()[2]
-def _nt_add(kind,name,endpoint,keys,events,user=''):
- """Add a destination, or update the one with this address. user: a person's own (notify_person_targets, hub 1.49.0); '' the owner's."""
+def _nt_add(kind,name,endpoint,keys,events,user='',by=''):
+ """Add a destination, or update the one with this address. user: a person's own (notify_person_targets, hub 1.49.0); '' the owner's. by: who added one
+ of the owner's (1.251.0, _nt_by)."""
  table='notify_person_targets' if user else 'notify_targets'
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -255,6 +275,7 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
    tid=r['id']
    c.execute(f"UPDATE {table} SET kind=?,name=?,keys=?,events=?,enabled=1,last_error='',failures=0 WHERE id=?",(kind,name,json.dumps(keys),json.dumps(events),tid)); nr_again(c,tid)
    if user: c.execute('UPDATE notify_person_targets SET user=? WHERE id=?',(user,tid))
+   else: c.execute('UPDATE notify_targets SET added_by=? WHERE id=?',(by,tid))   # 1.251.0: whoever sits at it now
   else:
    most=NT_PERSON_MAX if user else NT_MAX
    if (c.execute('SELECT COUNT(*) FROM notify_person_targets WHERE user=?',(user,)) if user else c.execute('SELECT COUNT(*) FROM notify_targets')).fetchone()[0]>=most:
@@ -264,7 +285,7 @@ def _nt_add(kind,name,endpoint,keys,events,user=''):
     from hubstore.sealed import seal
     endpoint=seal(endpoint,'alert-hook:'+tid)   # 1.99.0: never stored plain (SealError when the hub cannot read its web token)
    if user: c.execute('INSERT INTO notify_person_targets(id,user,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?,?)',(tid,user,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
-   else: c.execute('INSERT INTO notify_targets(id,kind,name,endpoint,keys,events,created) VALUES(?,?,?,?,?,?,?)',(tid,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time()))
+   else: c.execute('INSERT INTO notify_targets(id,kind,name,endpoint,keys,events,created,added_by) VALUES(?,?,?,?,?,?,?,?)',(tid,kind,name,endpoint,json.dumps(keys),json.dumps(events),time.time(),by))
   r=c.execute(f'SELECT * FROM {table} WHERE id=?',(tid,)).fetchone()
  _nt_forget()
  return _nt_view(r)
@@ -316,11 +337,11 @@ def notify_configure(enabled=None,contact=None,people=None):
   c.execute("INSERT INTO meta(key,value) VALUES('notify',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(conf),))
  _nt_forget()
  return notify_settings()
-def notify_push_add(subscription,name='',events=None):
+def notify_push_add(subscription,name='',events=None,_actor=None):
  """Admin (portal): make this phone or computer an alert destination. subscription: what its browser's push subscription gives (endpoint, and
  keys p256dh and auth). The same subscription again updates its name and events. events: any of the events (all but the opt-in ones by default)."""
  endpoint,keys=_nt_push_endpoint(subscription)
- return _nt_add('push',_nt_name(name,'This device'),endpoint,keys,_nt_events(events))
+ return _nt_add('push',_nt_name(name,'This device'),endpoint,keys,_nt_events(events),by=_nt_by(_actor))
 def notify_webhook_add(kind,url,name='',events=None):
  """Admin (portal): send alerts to a Discord, Slack or Teams channel through a webhook address made there (kind: discord, slack or teams; for
  Teams, the channel's Workflows webhook). The address works like a password for posting in that channel, so the hub shows only its last four

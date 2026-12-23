@@ -243,7 +243,7 @@ class ApprovalsServerTests(unittest.TestCase):
   key=store.tokens_create('Inbox http '+tag()); h={'Authorization':'Bearer '+key['token']}
   for op in ops:
    r=self.rpc(h,op); self.assertEqual((r.status_code,r.json()),(400,{'error':'Unknown operation'}),op)
-  r=self.rpc(self.web,'approvals_inbox'); self.assertEqual(r.status_code,200,r.text); self.assertEqual(set(r.json()),{'waiting','decided','count'})
+  r=self.rpc(self.web,'approvals_inbox'); self.assertEqual(r.status_code,200,r.text); self.assertEqual(set(r.json()),{'waiting','by_itself','decided','count'})
   r=self.rpc(self.web,'approval_rule_set',kind='nothing'); self.assertEqual(r.status_code,400)
  def test_the_portal_has_the_tab(self):
   html=(ROOT/'static/index.html').read_text()

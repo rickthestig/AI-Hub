@@ -4,7 +4,8 @@
      decisions made, incidents opened (one line each, however many failures it groups) and spending, since the point you last marked
      reviewed (the day before your first visit). Only Mark reviewed moves that point, never opening Home, another tab or a part that failed
      to load (Mark reviewed waits until every part has loaded); Undo puts the previous point back. The point is kept per account (prefs.js).
-   - What runs next: routines, scheduled tests and automation windows of the next 48 hours from upcoming_runs, in your time and the
+   - What runs next: routines, flows, scheduled tests, automation windows, tasks sent later and board work with "not before" of the next 48 hours from
+     upcoming_runs, in your time and the
      schedule's own zone when it differs, with the computer, an estimate only when a past run gives one, clock changes and two runs on one
      computer at once. Reading it sends nothing.
    Both stay open while they refresh, at most once a minute and only while Home is on screen (hub 1.231.0; Retry, Mark reviewed, Undo and
@@ -112,11 +113,14 @@ function cuNext(up){
     const bits=[i.hosts&&i.hosts.length?'on '+i.hosts.join(', '):'',i.estimate_label,i.until?'until '+cuWhen(i.until,i.zone):''].filter(Boolean);
     if(bits.length)li.append(el('span',' · '+bits.join(' · '),'muted'));
     if(i.note)li.append(el('p',i.note,'note small-note'));
+    if(i.reason)li.append(el('p',(i.kind==='later'?'':'Would not run now: ')+i.reason,'note small-note'));   // hub 1.242.0
+    if(i.kind==='later'&&typeof laterOpen==='function'&&(typeof portalMay!=='function'||portalMay('later_list'))){const b=el('button','Change, send now or cancel','link-button');b.type='button';b.onclick=run(()=>laterOpen(i.id,()=>cuRefresh(true)));li.append(' ',b)}
     if(i.conflict&&i.conflict.length)li.append(el('p','Same computer at the same time as '+i.conflict.join(', ')+'.','note small-note cu-conflict'));
     list.append(li);
   }
   if(items.length>10)list.append(el('li',(items.length-10)+' more later.'));
   d.append(list,el('p','Reading this sends nothing.','muted small-note'));
+  if(typeof weekOpen==='function'&&(typeof portalMay!=='function'||portalMay('week_runs'))){const w=el('div',undefined,'actions start'),b=el('button','See the next seven days','sm');b.type='button';b.onclick=run(()=>weekOpen());w.append(b);d.append(w)}   // hub 1.242.0 (static/js/week.js)
   return d;
 }
 {

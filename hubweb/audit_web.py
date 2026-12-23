@@ -36,10 +36,11 @@ from hubweb.operations import UNAUDITED
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
 CHECKINS=frozenset({'device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
  'offsite_pending','skill_sync','client_files','client_latest','hub_status','blobs_missing','blob_parts','blob_signature','app_key_refreshed',
- 'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report'})
+ 'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report','cloud_agents_report','cloud_report',
+ 'agent_ask_open','agent_ask_look','agent_ask_close'})   # agent_ask_*: 1.251.0, a computer waiting for an answer; the answer itself is recorded
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',
- 'skill_follow','skill_unfollow','skill_used','offsite_received','offsite_held','key_rotate_own'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
+ 'skill_follow','skill_unfollow','skill_used','offsite_received','offsite_held','key_rotate_own','me_preview_open','me_preview_close'})   # key_rotate_own: hub 1.51.0, a computer replacing its own key
 READS=frozenset((set(READ_OPS)-_ACTS-CHECKINS)|(set(UNAUDITED)-{'hub_mode_set'})|{'handoffs_waiting','handoffs_sent','handoff_result','skill_get',
  'skill_read_file','skill_search','prompt_handoff_get','prompt_handoffs_sent','audit_trail_list','audit_trail_settings','audit_trail_verify','audit_trail_problems','memory_stale'})
 SIGN_IN=frozenset({'sign_in','sign_in_denied','portal_sign_out','app_register','app_connected','computer_key_asked','computer_key_issued','key_check','break_glass','chat_signature','admin_api_key','tracker_signature'})   # break_glass: hub 1.45.0; chat_signature: 1.59.0; admin_api_key: 1.65.0; tracker_signature: 1.66.0
@@ -48,7 +49,8 @@ READ_REPEAT=600
 # Argument names whose values are never kept (any name containing one of these words), and the arguments that become their own columns.
 SECRET_WORDS=('password','secret','token','code','otp','body','content','prompt','reply','note','text','changelog','subscription','url','header',
  'signature','base64','credential','info','question','answer','fingerprint','webhook','auth','_session_fresh',
- 'message','detail','result','signing_key')   # 1.61.0: board task details, fix messages and agents' results (hubstore/board.py, agent_status.py)
+ 'message','detail','result','signing_key','words')   # 1.61.0: board task details, fix messages and agents' results (hubstore/board.py, agent_status.py)
+ASK_OPS=('agent_ask_answer','agent_ask_allow','me_agent_ask_answer','me_agent_ask_allow')   # 1.251.0
 LINK_OPS=('approval_link_allow','approval_link_dismiss','me_approval_link_decide')   # 1.72.0 (hubstore/allow_links.py)
 OWN_COLUMNS=('project_id','session','agent','device','created_by','by','author','model','event_id','next_steps')
 FAILED=[0]   # entries that could not be written since the hub started
@@ -130,7 +132,7 @@ def summary(op,args,result=None):
    if p: detail[k]=p
    continue
   if k=='hashes' and isinstance(v,(dict,list,int)) and not isinstance(v,bool): detail['hashes']=v if isinstance(v,int) else len(v); continue
-  if any(w in low for w in SECRET_WORDS): continue
+  if any(w in low for w in SECRET_WORDS) or (op=='suggest_keep' and k in ('name','why')): continue   # 1.253.0: a suggestion is its person's alone until they keep it
   if isinstance(v,list) and all(_plain(x) is not None for x in v) and v: detail[k]=[_plain(x) for x in v[:5]]+([f'and {len(v)-5} more'] if len(v)>5 else []); continue
   pv=_plain(v)
   if pv is not None and pv!='': detail[k]=pv
@@ -149,6 +151,8 @@ def summary(op,args,result=None):
   if isinstance(result.get('project'),str): project=result['project']
  session=args.get('session') if isinstance(args.get('session'),str) else ''
  agent=args.get('agent') if isinstance(args.get('agent'),str) else ''
+ if op in ASK_OPS and isinstance(result,dict):   # 1.251.0: whose agent was answered, on which computer (hubstore/agent_asks.py)
+  project,session,agent=(str(result.get(k) or '') for k in ('project','session','agent')); detail['on']=str(result.get('computer') or '')[:120]; detail.pop('fp',None)
  return target[:200],project,session,agent,detail
 
 # ---- caps: refused calls per address, and repeated reads ---------------------------------------------------------------------------------

@@ -11,7 +11,8 @@ for approval, or the revisions it saved) in a private, expiring Docker preview o
 - A preview expires (1 to 72 hours, default 4). On expiry, on Stop, when the task is cancelled, or when the candidate changes (a new round
   stages another change), the hub asks the computer to take the stack down with its volumes (deploy_teardown) and then deletes the preview
   project. A preview of an earlier candidate is marked stale at once, so nobody approves what they did not see.
-- Nothing is public: the hub never opens a port, a proxy route or a share link for a preview.
+- Nothing is public: the hub never opens a port, a proxy route or a share link for a preview. A signed-in person may open one on another device for a
+  while where that is turned on (hub 1.246.0, hubstore/preview_open.py): its computer calls out for it, so this still holds.
 
 New table only; plain SQL (SQLite and PostgreSQL)."""
 import json, secrets, time
@@ -167,4 +168,6 @@ def pv_sweep(now=None):
    if why.startswith('The candidate') and r['state']!='stale':
     with connect() as c: c.execute("UPDATE board_previews SET state='stale',why=? WHERE id=?",(why,r['id']))
    _stop(r['id'],why); n+=1
+ from hubstore.preview_open import po_sweep   # 1.246.0: a preview opened on another device closes with it
+ po_sweep(now)
  return n

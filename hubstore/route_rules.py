@@ -45,6 +45,7 @@ with connect() as c:
  ''')
 
 _cache = {}; _ucache = {}
+ENTRY_HOOKS = []   # 1.247.0: function(c, task, entry, now) -> why this entry may not have this task, or '' (hubstore/cloud_agents.py)
 BLOCK_HOOKS = []   # 1.175.0: function(c, task, now) -> why a project's own automation policy keeps the board from handing it out now, or '' (hubstore/automation_control.py)
 def _hooked(c, t, now):
  for h in BLOCK_HOOKS:
@@ -265,6 +266,9 @@ def blocks(c, t, e, now=None):
  if t is None or e is None: return ''
  why = _hooked(c, t, now or time.time())
  if why: return why
+ for h in ENTRY_HOOKS:
+  why = h(c, t, e, now or time.time())
+  if why: return why
  return _check(c, t, dict(id=_f(e, 'id'), agent=_f(e, 'agent'), model=_f(e, 'model'), machine=_machine_of(c, _f(e, 'target'))), now or time.time())
 
 def blocks_leader(c, t, ctl, target='', now=None, role='delegation'):

@@ -9,12 +9,15 @@ r640 and r646, and from the provenance release, needed later saves because an ea
   steps; each must be in the assembled revision. A part that never came, or an expected file that is missing, keeps the deploy waiting and
   tells the owner once; the owner can still send it from Settings, Approvals.
 - The checks before going live (hubstore/live_checks.py) then run on the assembled revision as on any other, and hold it until they pass.
+- While parts still come (the last one under PARTS_QUIET seconds ago), nothing is asked of anybody: the waiting deploy is listed apart in
+  Settings, Approvals ("Still coming in", with a button to send it early) and is in no count, and an owner whose deploys always wait for a yes
+  is alerted once the change is whole, not at its first part (hub 1.241.1).
 - A series nobody finished in PARTS_HOURS hours is marked expired: the owner hears once, and later saves are not held by it.
 
 New tables only; plain SQL (SQLite and PostgreSQL)."""
 import json, re, secrets, time
 from hubstore import deploys as _deploys, tasks as _tasks
-from hubstore.approvals import DEPLOY_NOTES
+from hubstore.approvals import DEPLOY_NOTES, SELF_GOING
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _manifest
@@ -23,7 +26,7 @@ from hubstore.save_hooks import register_after
 
 RP_RE=re.compile(r'\bpart\s+(\d{1,2})\s+of\s+(\d{1,2})\b',re.I)
 RP_EXPECTED=re.compile(r'(?im)^\s*expected files?\s*:\s*(.+)$')
-PARTS_HOURS=12; RP_EXPECTED_MAX=200
+PARTS_HOURS=12; PARTS_QUIET=3600; RP_EXPECTED_MAX=200
 
 with connect() as c:
  c.executescript('''
@@ -107,6 +110,15 @@ def _note(c,project_id,rev,now=None):
  if state=='incomplete': _tell(c,r,f"The last part of a save in {total} parts came at revision {rev}, but {why}. Its deploy waits in Settings, Approvals.")
  return r
 
+def _coming(r,now):
+ """Whether more parts of this series are still on their way: open, and its last part came within PARTS_QUIET seconds."""
+ return r['state']=='open' and r['updated']>=now-PARTS_QUIET
+def _missing_words(r):
+ have={int(k) for k in json.loads(r['parts'])}; left=[i for i in range(1,r['total']+1) if i not in have]
+ if len(left)==1: return f'part {left[0]}'
+ if left and left==list(range(left[0],left[-1]+1)): return f'parts {left[0]} to {left[-1]}'
+ return 'parts '+', '.join(map(str,left))
+
 def _held_by_parts(c,project_id,now):
  """Whether a deploy of the project's newest revision must wait for more parts."""
  rev=c.execute('SELECT revision FROM projects WHERE id=?',(project_id,)).fetchone()
@@ -121,16 +133,19 @@ def _rp_gated(c,task_id,project_id,owner_hold,was_held,gate):
  if not _rp_gate(c,project_id): return
  r=c.execute('SELECT owner FROM release_part_holds WHERE task=?',(task_id,)).fetchone()
  if r is None:
-  owner=owner_hold or (was_held and not _tasks.gate_others(c,task_id,'parts'))
-  c.execute('INSERT INTO release_part_holds(task,project,owner,since) VALUES(?,?,?,?)',(task_id,project_id,int(bool(owner)),time.time()))
- elif owner_hold and not r['owner']: c.execute('UPDATE release_part_holds SET owner=1 WHERE task=?',(task_id,))
-_tasks.GATES.append(_rp_gate); _tasks.GATED.append(_rp_gated)
+  owner=(1 if was_held else 2) if owner_hold else int(bool(was_held and not _tasks.gate_others(c,task_id,'parts')))   # 2: the owner's alert is still owed (_rp_late)
+  c.execute('INSERT INTO release_part_holds(task,project,owner,since) VALUES(?,?,?,?)',(task_id,project_id,owner,time.time()))
+ elif owner_hold and not r['owner']: c.execute('UPDATE release_part_holds SET owner=2 WHERE task=?',(task_id,))
+_tasks.GATES.append(_rp_gate); _tasks.GATED.append(_rp_gated); _tasks.ALERT_LATER.append(_rp_gate)
 _tasks.GATE_HOLDS['parts']=lambda c,task_id:bool(c.execute('SELECT 1 FROM release_part_holds WHERE task=?',(task_id,)).fetchone())
 
 def _release(c,project_id):
- for h in c.execute('SELECT h.task,h.owner,t.status FROM release_part_holds h LEFT JOIN tasks t ON t.id=h.task WHERE h.project=?',(project_id,)).fetchall():
+ for h in c.execute('SELECT h.task,h.owner,t.status,t.target,t.kind,t.name,t.revision,t.actors FROM release_part_holds h LEFT JOIN tasks t ON t.id=h.task WHERE h.project=?',(project_id,)).fetchall():
   c.execute('DELETE FROM release_part_holds WHERE task=?',(h['task'],))
   if h['status']=='held' and not h['owner']: _tasks.gate_release(c,h['task'],'parts')
+  elif h['status']=='held' and h['owner']==2 and not _tasks._board_wait(c,project_id):   # whole now: the yes it needs is asked for once, here
+   keys=_tasks._actors_parse(h['actors'])[0]
+   _tasks._alert_held(c,project_id,h['target'],h['kind'],h['name'],h['revision'],keys[-1] if keys else 'web')
 
 @register_after
 def _rp_after(c,project_id,revision,old,new,holder):
@@ -141,13 +156,28 @@ def _rp_after(c,project_id,revision,old,new,holder):
  if not _open(c,project_id,now): _release(c,project_id)
 
 def _rp_hold_view(c,task):
- if not c.execute('SELECT 1 FROM release_part_holds WHERE task=?',(task['id'],)).fetchone(): return {}
+ h=c.execute('SELECT owner FROM release_part_holds WHERE task=?',(task['id'],)).fetchone()
+ if not h: return {}
  rows=c.execute("SELECT * FROM release_parts WHERE project=? AND state IN ('open','incomplete','expired') ORDER BY updated DESC LIMIT 1",(task['project'],)).fetchall()
  if not rows: return dict(parts=dict(state='waiting'))
- r=rows[0]; got=sorted(int(k) for k in json.loads(r['parts']))
- return dict(parts=dict(state=r['state'],total=r['total'],saved=got,revisions=json.loads(r['parts']),why=r['why'] or None,
-  words=(f"Waits for the rest of a save in {r['total']} parts (saved: {', '.join(map(str,got))})" if r['state']=='open' else
+ r=rows[0]; got=sorted(int(k) for k in json.loads(r['parts'])); now=time.time(); coming=_coming(r,now)
+ if r['state']=='open' and not coming:
+  ago=int((now-r['updated'])//3600)
+  return dict(parts=dict(state='open',total=r['total'],saved=got,revisions=json.loads(r['parts']),why=r['why'] or None,coming=False,
+   words=f"A save in {r['total']} parts stopped: nothing came for {ago} hour{'' if ago==1 else 's'}, and {_missing_words(r)} of {r['total']} {'is' if r['total']-len(got)==1 else 'are'} missing"))
+ return dict(parts=dict(state=r['state'],total=r['total'],saved=got,revisions=json.loads(r['parts']),why=r['why'] or None,coming=coming,
+  words=(f"Waits for {_missing_words(r)} of {r['total']} of a save that is still coming in; after the last one it {'asks for a yes' if h['owner'] else 'goes by itself'}" if r['state']=='open' else
    f"A save in {r['total']} parts is not whole: {r['why']}")))
+def _rp_by_itself(c):
+ """Held deploys nobody needs to decide on: the rest of the save they belong to is still coming in (SELF_GOING, hubstore/approvals.py)."""
+ now=time.time(); ids=set(); seen={}
+ for h in c.execute("SELECT h.task,h.project FROM release_part_holds h JOIN tasks t ON t.id=h.task WHERE t.status='held'").fetchall():
+  if h['project'] not in seen:
+   r=c.execute("SELECT * FROM release_parts WHERE project=? AND state IN ('open','incomplete','expired') ORDER BY updated DESC LIMIT 1",(h['project'],)).fetchone()
+   seen[h['project']]=bool(r) and _coming(r,now)
+  if seen[h['project']]: ids.add(h['task'])
+ return ids
+SELF_GOING.append(_rp_by_itself)
 DEPLOY_NOTES.append(lambda c,item,task:_rp_hold_view(c,task)); _deploys.HELD_NOTES.append(_rp_hold_view)
 _deploys.MESSAGES['parts']=('Waiting for the rest of a save in parts: what a part sends to the home computers waits until its final part is saved '
  '(`parts` on each home says which parts came). The owner can send it anyway from the portal (Settings, Approvals).')

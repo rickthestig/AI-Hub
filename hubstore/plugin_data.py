@@ -125,7 +125,7 @@ def _pd_handoffs(c,scope,since,limit,names,replies):
   projects.append(dict(id=d['id'],project=d['project'],project_name=d.get('project_name',''),from_=d['from_label'],to=d['to_label'],agent=d['agent'],status=d['status'],
    progress=d.get('progress',''),note=_pd_text(d['note'],PROMPT_MAX),created=d['created'],claimed=d['claimed']))
  quick=[]
- for r in c.execute(f'SELECT * FROM prompt_handoffs WHERE {cond} AND (created>? OR COALESCE(finished,0)>? OR COALESCE(claimed,0)>?) ORDER BY created DESC LIMIT ?',(*vals,since,since,since,limit)).fetchall():
+ for r in c.execute(f'SELECT * FROM prompt_handoffs WHERE {cond} AND id NOT IN (SELECT handoff FROM text_runs) AND (created>? OR COALESCE(finished,0)>? OR COALESCE(claimed,0)>?) ORDER BY created DESC LIMIT ?',(*vals,since,since,since,limit)).fetchall():
   d=ph._view(c,r,full=True)
   q=dict(id=d['id'],project=d.get('project') or '',project_name=names.get(d.get('project') or '',''),from_=d['from_label'],to=d.get('to_label',''),agent=d['agent'],
    status=d['status'],progress=_pd_text(d.get('progress'),PROMPT_MAX),prompt=_pd_text(d['prompt'],PROMPT_MAX),prompt_length=len(d['prompt'] or ''),created=d['created'],

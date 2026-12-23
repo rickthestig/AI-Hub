@@ -1,6 +1,6 @@
 """Background work: scheduled backups and their off-disk copies, retention, alert bookkeeping, the optional alert webhook, the audit trail's
 forwarding and retention, (1.59.0) the event webhooks and the daily digest, (1.60.0) the two-way Git links and (1.66.0) the issue tracker links."""
-import contextlib, os, time
+import contextlib, os, threading, time
 
 import store
 
@@ -40,6 +40,9 @@ def _maintenance(stop):
  with store.loop_step('Leftover backup files'): store.partials_tidy()   # 1.228.0: what a hub that was killed mid-backup left behind (hubstore/partials.py)
  while not stop.wait(wait):
   wait=300
+  with ROUND: _maintenance_round()
+ROUND=threading.Lock()   # 1.248.0: one round, or one job of it that Status runs again (hub_health.HH_JOBS), at a time
+def _maintenance_round():
   # 1.228.0: each on its own, so a backup that fails never keeps the off-disk copies, the pruning or the alerts from running
   with store.loop_step('Backups'): _backup()
   with store.loop_step('Off-disk copies'): _offsite()
@@ -57,11 +60,25 @@ def _maintenance(stop):
   with store.loop_step('Opened restore copies'): store.restore_tick()   # 1.56.0: off-disk copies opened for a restore go 30 minutes after their last use (hubstore/restores.py)
   with store.loop_step('Plugin updates'): store.plugins_update_tick()   # 1.100.0: newer releases of plugins with a GitHub source, as often as the owner set (hubstore/plugins.py)
   with store.loop_step('Marketplace updates'): store.market_tick()   # 1.138.0: newer versions of what was installed from other hubs' marketplaces, as often as the owner set (hubstore/marketplace.py)
+  with store.loop_step('What is wrong'): store.health_tick()   # 1.248.0: since when, today's sizes and what is over, for Status (hubstore/hub_health.py)
+def _again(name,job):
+ """What runs one job of the round again now, from Status, never beside the round itself."""
+ def run():
+  with ROUND:
+   with store.loop_step(name): job()
+ return run
+store.HH_JOBS.update({name:_again(name,job) for name,job in {'Backups':lambda:_backup(),'Off-disk copies':lambda:_offsite(),'Backup restore test':lambda:store.backup_test_tick(),
+ 'Pruning old revisions':lambda:store.retention_tick(),'Alerts':lambda:_alerts(),'File history backfill':lambda:store.file_versions_backfill(),'Sealing old secrets':lambda:store.plain_secrets_seal(),
+ 'File locks':lambda:store.locks_tick(),'Scratchpad':lambda:store.scratch_tick(),'Key hygiene':lambda:store.key_hygiene_tick(),'Usage and cost':lambda:store.usage_cost_tick(),
+ 'Usage alerts':lambda:store.usage_alerts_tick(),'Retention':lambda:store.data_rules_tick(),'Opened restore copies':lambda:store.restore_tick(),'Plugin updates':lambda:store.plugins_update_tick(),
+ 'Marketplace updates':lambda:store.market_tick(),'What is wrong':lambda:store.health_tick()}.items()})   # hub_health_cases.py: every job of the round is here
 ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
 def _routines(stop):
  """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""
  while not stop.wait(ROUTINE_TICK):
   with store.loop_step('Routines'): store.routines_tick()   # a busy database: the routine is still due at the next look
+  with store.loop_step('Sent later'): store.later_tick()   # 1.242.0: quick tasks and saved prompts kept for a time or a usage reset (hubstore/send_later.py)
+  with store.loop_step('Flows that start by themselves'): store.flow_starts_tick()   # 1.242.0: on a schedule or after a save, where a person turned it on (hubstore/flow_starts.py)
   with store.loop_step('Event rules'): store.event_rules_tick()   # 1.233.0: a project's "when this happens, do that" rules (hubstore/event_rules.py); none on a new hub
   with store.loop_step('Plugin jobs'): store.plugins_tick()   # 1.100.0: plugins' board jobs that are due (hubstore/plugins.py)
   with store.loop_step('Start pages'): store.start_page_tick()   # 1.123.0: start pages of projects quiet since their newest work (hubstore/start_page.py)
@@ -102,6 +119,7 @@ def _git(stop):
   store.GL_WAKE.wait(GIT_TICK); store.GL_WAKE.clear()
   if stop.is_set(): break
   with store.loop_step('Git links'): store.git_links_tick()   # a link's fault is recorded on the link; a busy database is tried again at the next tick
+  with store.loop_step('Work from Git'): store.git_work_tick()   # 1.245.0: issues, failed checks and pull requests as board work (hubstore/git_work.py); nothing until a project switches it on
 TRACKER_TICK=15        # seconds between looks at the issue tracker links (a webhook, a decision or a change wakes it at once)
 def _trackers(stop):
  """Background thread (1.66.0): the issue tracker links (hubstore/trackers.py) poll, read new issues, start work, see what ended and post it
@@ -113,7 +131,8 @@ def _trackers(stop):
 BOARD_TICK=15          # seconds between looks at the agent board (a change on the board wakes it at once)
 SWEEPS=(('pv_sweep','Docker previews'),('eval_sweep','Evaluations'),('rg_sweep','Release stages'),('mt_sweep','Scheduled tests'),('mf_sweep','Repair proposals'),('rl_sweep','Live demonstrations'),
  ('cl_sweep','Cost ledger'),('ac_sweep','Automation control'),('bs_sweep','Breaking revision searches'),('mq_sweep','Merge queue'),('rp_sweep','Replay previews'),('fx_sweep','Test fixtures'),
- ('rs_sweep','Release sets'),('mp_sweep','Model pool'))
+ ('rs_sweep','Release sets'),('mp_sweep','Model pool'),
+ ('sug_sweep','Finished sessions'),('again_sweep','Failures that keep coming back'))   # 1.249.0: again_sweep (hubstore/again.py)
 def _board(stop):
  """Background thread (1.61.0): the agent board (hubstore/board.py) collects answers, checks in on work out and hands ready tasks to agents.
  Its own thread, because asking an API task controller to break a product into tasks can take a minute."""

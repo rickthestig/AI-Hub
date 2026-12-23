@@ -52,7 +52,7 @@ class EventRuleTests(_Base):
   self.failed_deploy()
   self.assertEqual(er.event_rules_tick(),[]); self.assertEqual(self.items(),[]); self.assertEqual(self.sent,[])
   g=store.event_rules_get(self.p); self.assertEqual((g['on'],g['rules']),(True,[]))
-  self.assertEqual([w['id'] for w in g['choices']['when']],list(er.ER_WHEN)); self.assertEqual([t['id'] for t in g['choices']['then']],['board','routine','alert'])
+  self.assertEqual([w['id'] for w in g['choices']['when']],list(er.ER_WHEN)); self.assertEqual([t['id'] for t in g['choices']['then']],['board','routine','flow','alert'])
  def test_a_failed_deploy_adds_an_item_once_and_quotes_the_output(self):
   before=self.failed_deploy()   # from before the rule: never looked at
   r=self.rule('deploy_failed',title='Fix revision {revision} of {project}',text='Find out why ({error}) and fix it.')

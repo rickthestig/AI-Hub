@@ -49,6 +49,7 @@ def destination(agent='',model='',base_url=''):
   except ValueError: host=''
   return 'network' if _private_host(host) else 'cloud'
  a=(agent or '').lower(); m=(model or '').lower()
+ if a in ('codex-cloud','claude-cloud'): return 'cloud'   # 1.247.0: whatever its model is called (hubstore/cloud_agents.py)
  if a in LOCAL_AGENTS or m.startswith(LOCAL_MODEL_PREFIXES): return 'local'
  return 'cloud'
 def _host(url):

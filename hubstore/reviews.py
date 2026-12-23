@@ -76,16 +76,15 @@ def _udiff(old,new,path):
  lines=list(difflib.unified_diff(old.splitlines(),new.splitlines(),'a/'+path,'b/'+path,n=3,lineterm=''))
  cut=len(lines)>DIFF_MAX_LINES
  return '\n'.join(lines[:DIFF_MAX_LINES])+'\n' if lines else '',cut
-def _review_diff(c,r):
- item,_=_review_item(c,r)
+def _review_sides(c,r):
+ """({path: text} now, {path: text} a yes would leave) of one waiting skill version or memory change."""
  if r['kind']=='skill':
   body=json.loads(r['body']); latest=_review_latest(c,r['name'])
-  old=json.loads(_skill_blob(c,r['name'],latest) or '{}') if latest else {}
-  new=body.get('files') or {}
- else:
-  now=_memory_now(c,r['name'])
-  old={r['name']:now[0]} if now else {}
-  new={} if r['action']=='delete' else {r['name']:r['body']}
+  return json.loads(_skill_blob(c,r['name'],latest) or '{}') if latest else {},body.get('files') or {}
+ now=_memory_now(c,r['name'])
+ return {r['name']:now[0]} if now else {},{} if r['action']=='delete' else {r['name']:r['body']}
+def _review_diff(c,r):
+ item,_=_review_item(c,r); old,new=_review_sides(c,r)
  files=[]; out=dict(added=[],removed=[],changed=[])
  for path in sorted(set(old)|set(new)):
   if old.get(path)==new.get(path): continue

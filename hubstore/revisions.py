@@ -1,5 +1,6 @@
 """Checkpoints (new revisions), diffs, restore, pruning, project archive and delete."""
 import base64, hashlib, json, sqlite3, time
+from hubstore.answers_store import answers_project_gone
 from hubstore.blobs import _b64_size, _check_hash, _drop_blobs, _sizes, _unreferenced
 from hubstore.db import connect
 from hubstore.deploys import _forget
@@ -7,6 +8,7 @@ from hubstore.formats import _cut, clean_path
 from hubstore.holds import hold_refuse, project_held
 from hubstore.holders import _key_label, holder as _holder
 from hubstore.lookups import _manifest, project
+from hubstore.revision_names import rev_names
 from hubstore.removal_guard import removal_gate, removal_what_checkpoint
 from hubstore.save_hooks import Refused, answer_details, kept_clash, run_after, run_checks
 from hubstore.secret_checks import secret_gate, with_secrets
@@ -298,7 +300,7 @@ def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_r
  """Admin: thin out a project's old history. The newest keep_last revisions (at least 1, always including the current one) and anything saved in the last
  keep_days days are kept in full. Older revisions are reduced to a one-line digest (summary, model, device, date): their file lists and full notes are
  deleted, and so are stored files that no remaining revision of any project uses. Pruned revisions can no longer be opened, compared or restored.
- Defaults to a dry run that reports what would go."""
+ A named revision (revision_name_set) is kept whole. Defaults to a dry run that reports what would go."""
  keep_last=max(1,int(keep_last)); cutoff=time.time()-max(0.0,float(keep_days))*86400
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
@@ -312,7 +314,9 @@ def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_r
    for row in rows: preserved[int((row['created']+3*86400)//604800)]=row['revision']
    anchors=set(preserved.values())
    rows=[r for r in rows if r['revision'] not in anchors]
+  names=rev_names(c,project_id); kept=[r['revision'] for r in rows if r['revision'] in names]; rows=[r for r in rows if r['revision'] not in names]   # 1.243.0: a named revision is never pruned
   out=dict(project=project_id,revisions=len(rows),first=rows[0]['revision'] if rows else None,last=rows[-1]['revision'] if rows else None,pruned=False,bytes=0)
+  if kept: out['named_kept']=len(kept)
   if not rows: return out
   hashes=set()
   for r in rows: hashes.update(json.loads(r['manifest']).values())
@@ -336,10 +340,10 @@ def project_archive(project_id: str,archived: bool=True):
   if archived: c.execute('INSERT OR IGNORE INTO project_flags VALUES(?,?)',(project_id,time.time()))
   else: c.execute('DELETE FROM project_flags WHERE project=?',(project_id,))
  return {'archived':bool(archived)}
-PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions')
+PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions','revision_names','review_reads','review_notes')   # the last three: 1.243.0 (hubstore/revision_names.py, review_guide.py)
 # Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
 # rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
-_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items')   # provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0
+_PROJECT_MAYBE=('project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items','rule_misses','flow_start_log','task_templates','git_work','git_work_items','preview_openings','preview_open_projects','cloud_projects','lesson_more','session_looks','cloud_runs','hh_quiet','hh_asked','hh_seen','again','agent_asks')   # agent_asks: 1.251.0 (hubstore/agent_asks.py); provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0; rule_misses and flow_start_log: 1.242.0; task_templates: 1.244.0; git_work: 1.245.0; cloud_projects and cloud_runs: 1.247.0; hh_quiet, hh_asked and hh_seen: 1.248.0 (hubstore/hub_health.py); again: 1.249.0 (hubstore/again.py)
 def _del_maybe(c,sql,args):
  try: c.execute(sql,args)
  except sqlite3.OperationalError: pass
@@ -348,10 +352,14 @@ def _project_delete_in(c,project_id):
  hold_refuse(c,project_id,'deleted'); hashes=set()
  for (m,) in c.execute('SELECT manifest FROM checkpoints WHERE project=?',(project_id,)): hashes.update(json.loads(m).values())
  c.execute('DELETE FROM handoff_reports WHERE handoff IN (SELECT id FROM handoffs WHERE project=?)',(project_id,))
+ _del_maybe(c,"DELETE FROM blank_answers WHERE what IN (SELECT 'template:'||id FROM task_templates WHERE project=?)",(project_id,))   # 1.244.0: what people answered to its templates' blanks (hubstore/prompt_blanks.py), before the templates go
+ _del_maybe(c,'DELETE FROM again_runs WHERE problem IN (SELECT id FROM again WHERE project=?)',(project_id,))   # 1.249.0: the runs of its problems, before those go
  for table in PROJECT_TABLES: c.execute(f'DELETE FROM {table} WHERE project=?',(project_id,))
  for table in _PROJECT_MAYBE: _del_maybe(c,f'DELETE FROM {table} WHERE project=?',(project_id,))
  _del_maybe(c,'DELETE FROM memory_marks WHERE scope=?',(project_id,))
  for table in ('memory_versions','memory_writers'): _del_maybe(c,f'DELETE FROM {table} WHERE scope=?',(project_id,))   # 1.229.0 (hubstore/memory_versions.py)
+ _del_maybe(c,"DELETE FROM ask_files WHERE place IN (SELECT 'b:'||id FROM board_tasks WHERE project=?)",(project_id,))   # 1.241.0: files that came with its board items (hubstore/ask_files.py)
+ answers_project_gone(c,project_id)   # 1.252.0 (hubstore/answers_store.py): questions asked in it, and its words among the sources of others
  _del_maybe(c,'DELETE FROM undo_bin WHERE project=?',(project_id,))   # 1.214.0: what a delete kept for Undo (hubstore/undo.py)
  _del_maybe(c,"DELETE FROM usage_budget_alerts WHERE budget IN (SELECT id FROM usage_budgets WHERE scope='project' AND target=?)",(project_id,))
  _del_maybe(c,"DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))

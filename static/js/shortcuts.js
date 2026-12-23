@@ -71,7 +71,7 @@ function shortcutsParse(spec,mac){
 function shortcutsSay(spec,mac){
   return shortcutsParse(spec,mac).map(c=>c.map(p=>p.map(k=>k.say).join(' ')).join(', then ')).join(', or ');
 }
-const SHORTCUTS_GOTO=[['h','home','Home'],['p','projects','Projects'],['b','board','Board'],['c','connections','Connect devices'],['s','skills','Skills'],['m','memories','Memories'],['t','status','Status'],[',','settings','Settings']];
+const SHORTCUTS_GOTO=[['h','home','Home'],['p','projects','Projects'],['b','board','Board'],['a','talk','Talk'],['c','connections','Connect devices'],['s','skills','Skills'],['m','memories','Memories'],['t','status','Status'],[',','settings','Settings']];
 function shortcutsCanGo(place){
   const b=document.getElementById(place+'-tab');
   if(!b||b.hidden)return false;
@@ -101,6 +101,10 @@ function shortcutsGroups(){
     ['A project\'s files',[
       ['Up / Down','Move through the rows of the file explorer'],                                       // file-explorer.js
       ['Backspace','Go up one folder'],
+    ]],
+    ['Reading a change',[                                                                               // guided-review.js
+      ...(single?[['n / p','Go to the next or the previous file you have not read'],['r','Mark the open file as read and go on']]:[]),
+      ['Up / Down','Move through the lines of a file'],['Enter','Write a note on the line'],
     ]],
     ['The file editor',[
       ['Mod+S','Review your changes before saving'],                                                    // file-editor.js

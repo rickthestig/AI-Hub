@@ -2,7 +2,9 @@
 blob ids (so the hub's own blob ids match) and made-up 40-hex tree and commit ids. Tests swap it in for git_remote._git_http. It is not a
 forge: just enough of each API to make commits, move branches, open, merge and close pull requests and report checks the way they do.
 1.86.0: a signed commit gets its real Git id and GitHub's verification (the signature is checked against signing_keys, the account's signing
-keys); GitLab's commit call takes force."""
+keys); GitLab's commit call takes force.
+1.245.0 (hubstore/git_work.py): issues with labels, assignees and comments, comments and conflicts on pull requests, their files, the jobs of a failed
+check with a log behind a redirect to another host, permissions a token lacks (lacks), a repository that was renamed (was) and pages of 100."""
 import base64, hashlib, json, struct
 from urllib.parse import parse_qs, unquote, urlsplit
 from cryptography.exceptions import InvalidSignature
@@ -44,6 +46,7 @@ class FakeForge:
   self.calls=[]; self.fail=None   # fail: (status, message) for the next calls, or a function(method, path) returning one or None
   self.signing_keys=[]            # the account's SSH signing keys (OpenSSH public key lines), for GitHub's verification
   self.token='tok-'+repo.replace('/','-')
+  self.id=4711; self.was=[]; self.lacks=set(); self.issues={}; self.notes={}; self.logs={}; self.left=None; self.members={}; self.no_issues=False   # 1.245.0
   if files is not None: self.branches[branch]=self._commit(None,{p:(self._blob(d),'100644') for p,d in files.items()},'Initial commit','Repo Owner','owner@example.com')
  # ---- the repository ----
  def _blob(self,data):
@@ -76,7 +79,10 @@ class FakeForge:
   return out
  # ---- the network ----
  def http(self,method,url,headers,body,allow_local):
-  u=urlsplit(url); assert url.startswith(self.api),url
+  u=urlsplit(url)
+  if u.hostname=='logs.example.com':   # GitHub's log store: a signed address, never the token
+   assert 'Authorization' not in headers and 'PRIVATE-TOKEN' not in headers; self.calls.append((method,url)); return self._answer(200,None,raw=self.logs[int(u.path[1:])].encode())
+  assert url.startswith(self.api),url
   path=unquote(u.path[len(urlsplit(self.api).path):]); q={k:v[0] for k,v in parse_qs(u.query).items()}
   self.calls.append((method,path))
   auth=headers.get('Authorization','')[7:] if self.provider=='github' else headers.get('PRIVATE-TOKEN','')
@@ -84,8 +90,94 @@ class FakeForge:
   fail=self.fail(method,path) if callable(self.fail) else self.fail
   if fail: return self._answer(fail[0],{'message':fail[1]})
   data=json.loads(body) if body else None
+  if self.left is not None and self.left<=0: return self._answer(403,{'message':'API rate limit exceeded'},head={'x-ratelimit-remaining':'0','x-ratelimit-reset':str(int(self.reset))})
+  old=next((r for r in self.was if path.startswith(('/repos/' if self.provider=='github' else '/projects/')+r)),None)
+  if old: return self._answer(301,{'message':'Moved Permanently'},head={'location':self.api+(f'/repositories/{self.id}' if self.provider=='github' else f'/projects/{self.id}')})
+  if path in (f'/repositories/{self.id}',f'/projects/{self.id}'): return self._answer(200,dict(id=self.id,full_name=self.repo,path_with_namespace=self.repo))
+  try:
+   got=self._work(method,path[len(('/repos/' if self.provider=='github' else '/projects/')+self.repo):],q,data)
+   if got: return got if self.left is None else (got[0],dict(got[1],**{'x-ratelimit-remaining':str(self.left)}),got[2])
+  except KeyError: return self._answer(404,{'message':'Not Found'})
   try: return (self._github if self.provider=='github' else self._gitlab)(method,path,q,data)
   except KeyError: return self._answer(404,{'message':'Not Found'})
+ # ---- 1.245.0: issues, comments, jobs and logs ----
+ def issue(self,title,body='',labels=(),author='dana',assignees=()):
+  n=len(self.issues)+len(self.prs)+101; self.issues[n]=dict(title=title,body=body,labels=list(labels),author=author,assignees=list(assignees),state='open',updated=1,pr=False); return n
+ def edit(self,n,**f): self.issues[n].update(f,updated=self.issues[n]['updated']+1)
+ def say(self,where,text,who='dana',role='MEMBER',**f):
+  """A comment: where is an issue's number, or ('line'|'review'|'talk', a pull request's number)."""
+  self.n+=1; self.notes.setdefault(where,[]).append(dict(id=self.n,body=text,user=dict(login=who),author=dict(username=who,id=who.__hash__()%10**6),author_association=role,created_at=f'2026-12-22T00:00:{self.n%60:02d}Z',**f)); self.members[who.__hash__()%10**6]=30 if role!='NONE' else 0
+  if where in self.issues: self.edit(where)
+  return self.n
+ def _page(self,rows,q):
+  per=int(q.get('per_page','30')); at=(int(q.get('page','1'))-1)*per; return self._answer(200,rows[at:at+per])
+ def _issue_row(self,n):
+  i=self.issues[n]; when=f"2026-12-22T00:00:{i['updated']:02d}Z"
+  if self.provider=='github': return dict(number=n,title=i['title'],body=i['body'],html_url=f'https://github.com/{self.repo}/issues/{n}',user=dict(login=i['author']),updated_at=when,state=i['state'],labels=[dict(name=l) for l in i['labels']],
+   assignees=[dict(login=a) for a in i['assignees']],comments=len(self.notes.get(n,[])),**(dict(pull_request={}) if i['pr'] else {}))
+  return dict(iid=n,title=i['title'],description=i['body'],web_url=f'https://gitlab.com/{self.repo}/-/issues/{n}',author=dict(username=i['author']),updated_at=when,state='opened' if i['state']=='open' else 'closed',labels=i['labels'],
+   assignees=[dict(username=a) for a in i['assignees']],user_notes_count=len(self.notes.get(n,[])))
+ def _work(self,method,rest,q,data):
+  gh=self.provider=='github'; no=lambda need: self._answer(403,{'message':'Resource not accessible by personal access token'}) if need in self.lacks else None
+  if rest=='' and method=='GET':
+   perm=dict(permissions=dict(push=self.push_ok) if gh else dict(project_access=dict(access_level=40 if self.push_ok else 20)))
+   return self._answer(200,dict(id=self.id,full_name=self.repo,path_with_namespace=self.repo,default_branch='main',html_url='https://github.com/'+self.repo,web_url='https://gitlab.com/'+self.repo,has_issues=not self.no_issues,issues_enabled=not self.no_issues,private=True,**perm))
+  if rest.startswith('/issues'):
+   assert method=='GET','the hub writes nothing to an issue'
+   if (e:=no('Issues')): return e
+   parts=rest.split('/')
+   if len(parts)==2:
+    want=q.get('labels'); who=q.get('assignee') or q.get('assignee_username')
+    return self._page([self._issue_row(n) for n,i in sorted(self.issues.items()) if i['state']=='open' and (not want or want in i['labels']) and (not who or who in i['assignees'])],q)
+   n=int(parts[2])
+   if len(parts)==4: return self._page(self.notes.get(n,[])+self.notes.get(('talk',n),[]),q)
+   return self._answer(200,self._issue_row(n))
+  if rest.startswith('/members/all/'): return self._answer(200,dict(access_level=self.members[int(rest.split('/')[3])]))
+  if gh and rest.startswith('/commits/') and rest.endswith('/check-runs'):
+   if (e:=no('Checks')): return e
+   sha=rest.split('/')[2]; self.jobs=getattr(self,'jobs',{})
+   return self._answer(200,dict(check_runs=[dict(id=self._job(sha,k),name=k,status='completed' if v!='pending' else 'in_progress',conclusion=v if v!='pending' else None,html_url=f'https://github.com/{self.repo}/runs/{self._job(sha,k)}',app=dict(slug='github-actions'),output=dict(title=None,summary=None)) for k,v in self._checks(sha).items()]))
+  if gh and rest.startswith('/commits/') and rest.endswith('/status'): return no('Commit statuses')
+  if gh and rest=='/actions/runs':
+   if (e:=no('Actions')): return e
+   st=self._checks(q.get('head_sha',''))
+   return self._answer(200,dict(workflow_runs=[dict(id=int(q['head_sha'][:8],16),name='CI',status='completed' if 'pending' not in st.values() else 'in_progress',conclusion='failure' if 'failure' in st.values() else 'success')] if st else []))
+  if gh and rest.startswith('/actions/runs/'):
+   sha=next(x for x in self.statuses if int(x[:8],16)==int(rest.split('/')[3]))
+   return self._answer(200,dict(jobs=[dict(id=self._job(sha,k),name=k,status='completed',conclusion=v,html_url='') for k,v in self._checks(sha).items()]))
+  if gh and rest.startswith('/actions/jobs/'): return no('Actions') or self._answer(302,None,head={'location':'https://logs.example.com/'+rest.split('/')[3]+'?sig=x'})
+  if not gh and rest.startswith('/pipelines/') and rest.endswith('/jobs'):
+   sha=self.asked; return self._page([dict(id=self._job(sha,k),name=k,web_url='',failure_reason='script_failure') for k,v in self._checks(sha).items() if v=='failure'],q)
+  if not gh and rest=='/pipelines' and q.get('sha'): self.asked=q['sha']; return None
+  if not gh and rest=='/pipelines': return self._answer(200,[])
+  if not gh and rest.startswith('/jobs/'): return self._answer(200,None,raw=self.logs[int(rest.split('/')[2])].encode())
+  if rest in ('/pulls','/merge_requests') and method=='GET' and 'head' not in q and 'source_branch' not in q:
+   return no('Pull requests') or self._page([self._pr_row(n) for n,p in sorted(self.prs.items(),reverse=True) if p['state']=='open' or q.get('state')=='all'],q)
+  if rest=='/pulls/comments': return no('Pull requests') or self._answer(200,[])
+  parts=rest.split('/')
+  if len(parts)>=3 and parts[1] in ('pulls','merge_requests') and method=='GET':
+   n=int(parts[2]); self.prs[n]
+   if len(parts)==3: return self._answer(200,self._pr_row(n))
+   if parts[3]=='comments': return self._page(self.notes.get(('line',n),[]),q)
+   if parts[3]=='reviews': return self._page(self.notes.get(('review',n),[]),q)
+   if parts[3]=='notes': return self._page([x for k in ('line','review','talk') for x in self.notes.get((k,n),[])],q)
+   if parts[3] in ('files','diffs'):
+    p=self.prs[n]; a=self.trees[self.commits[p['base_sha']]['tree']]; b=self.trees[self.commits[self.branches[p['head']]]['tree']]; rows=[]
+    for f in sorted(set(a)|set(b)):
+     if a.get(f)!=b.get(f): t='@@\n'+'\n'.join('+'+l for l in (self.blobs[b[f][0]].decode() if f in b else '').split('\n')); rows.append(dict(filename=f,new_path=f,status='modified' if f in a else 'added',new_file=f not in a,patch=t,diff=t))
+    return self._page(rows,q)
+  return None
+ def _job(self,sha,name): return int(hashlib.sha1((sha+name).encode()).hexdigest()[:7],16)
+ def fail_check(self,sha,name,log): self.set_check(sha,'failure',name); self.logs[self._job(sha,name)]=log
+ def _pr_row(self,n):
+  p=self.prs[n]; sha=self.branches.get(p['head'],''); clash=bool(p.get('conflict')); st=p['state']
+  return dict(number=n,iid=n,title=p['title'],body=p['body'],description=p['body'],state=st if self.provider=='github' and st=='open' else 'closed' if self.provider=='github' else {'open':'opened'}.get(st,st),merged=st=='merged',head=dict(sha=sha,ref=p['head']),base=dict(ref=p['base']),sha=sha,
+   source_branch=p['head'],target_branch=p['base'],user=dict(login=p.get('author','dana')),author=dict(username=p.get('author','dana')),mergeable=not clash,mergeable_state='dirty' if clash else 'clean',has_conflicts=clash,
+   html_url=f'https://github.com/{self.repo}/pull/{n}',web_url=f'https://gitlab.com/{self.repo}/-/merge_requests/{n}')
+ def pull(self,title,changes,author='dana',body='',head=None):
+  """Someone opens a pull request of their own."""
+  head=head or 'feature-'+str(len(self.prs)+1); self.branches[head]=self.branches['main']; self.push(changes,title,branch=head); n=len(self.prs)+1
+  self.prs[n]=dict(title=title,head=head,base='main',body=body,state='open',base_sha=self.branches['main'],author=author); return n
  def _answer(self,status,data,head=None,raw=None):
   return status,dict(head or {}),raw if raw is not None else (json.dumps(data).encode() if data is not None else b'')
  def _apply(self,base_tree,entries):

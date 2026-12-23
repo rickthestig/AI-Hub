@@ -66,7 +66,8 @@ function checks(s, pcs, latest) {
   for (const u of usage) {
     if (u.resets && u.resets > now) out.push(['warn', `${u.agent} on ${u.label} hit its usage limit`, `Expected to reset ${new Date(u.resets * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}`]);
   }
-  for (const w of s.warnings || []) out.push(['warn', String(w), '']);
+  const wrong = $('hub-health');   // 1.248.0: What is wrong at the top of the page says them, with a button for each
+  if (!wrong || wrong.hidden) for (const w of s.warnings || []) out.push(['warn', String(w), '']);
   // Problems first, then the rest in the order above.
   const rank = {bad: 0, warn: 1, ok: 2};
   return out.map((c, i) => [c, i]).sort((a, b) => rank[a[0][0]] - rank[b[0][0]] || a[1] - b[1]).map(x => x[0]);

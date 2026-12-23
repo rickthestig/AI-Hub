@@ -109,10 +109,20 @@ def _pm_shown(found,notes=False):
  out=[]
  for some in texts.values(): out+=_pt.shown([f for f in some if f['rule'] not in _PM_NOTES])+([f for f in some if f['rule'] in _PM_NOTES] if notes else [])
  return out
-def planted_look(c,parts,kind,clock=None):
- """The open findings to show in parts [(path, text)]: [{path, hash, rule, why, line, col}]. Reads only; never raises, since a mark is a courtesy."""
- try: return _pm_shown(_pm_open(c,_pm_all(c,parts,kind,clock)))
- except Exception: return []
+def planted_look(c,parts,kind,clock=None,notes=False):
+ """The open findings to show in parts [(path, text)]: [{path, hash, rule, why, line, col}]. Reads only; never raises, since a mark is a courtesy.
+ notes (1.250.0): for a person who decides on the text right now: that a text could not be looked through is named too (rule TOO_LARGE), also when the
+ look failed, and one whose time ran out before is tried again."""
+ try:
+  if notes: _pm_again(parts,kind)
+  return _pm_shown(_pm_open(c,_pm_all(c,parts,kind,clock,notes)),notes)
+ except Exception: return [dict(path='',hash='',rule=_pt.TOO_LARGE,why='too large to look through fully',line=1,col=0)] if notes else []
+def _pm_again(parts,kind):
+ """Forget the half looks of these texts: nothing in the background finishes one of a text that is not kept."""
+ spoken=int(kind in _pt.SPOKEN); keys=[(_pm_text_hash(t),spoken) for _,t in _pm_texts(parts)]
+ with _PM_LOCK:
+  for k in keys:
+   if not _PM_SEEN.get(k,(None,True))[1]: _PM_SEEN.pop(k,None)
 def planted_name(s,limit=PM_NAME):
  """A file's or memory's name for an agent's caution. Whoever sent the text chose it, so it stands in quotation marks: one short line, without
  anything that ends the quotation or that nobody sees."""

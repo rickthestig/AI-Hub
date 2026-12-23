@@ -354,6 +354,14 @@ RESTORED=('Nothing was changed here or on the hub. Choose one:\n'
  '  aihub.py push --after-restore --summary "..."   sends this folder\'s version to the hub as a new save (files only the hub has are kept and fetched)\n'
  '  aihub.py pull --after-restore                   takes the hub\'s version (files here that differ are first copied to .aihub/kept)')
 def get_latest(hub,state,**kw): return hub.api_opt('get_project',{'history':False},project_id=state['project'],**kw)
+def no_further(hub,state,remote,revision):
+ """The hub's answer for `revision`, in the form of get_latest's, when the hub is further on than that (aihub-1.94.0). Never one below what this
+ folder already has. `remote`, the latest, stays when it is no newer than that, as on a hub put back from a backup, and when an old hub does not
+ say which revision it answered with. A revision whose files the hub no longer keeps is an error: a later save has a task of its own."""
+ n=max(revision,state['revision'])
+ if n>=remote['revision']: return remote
+ at=hub.api_opt('get_project',{'history':False},project_id=state['project'],revision=n)
+ return {**at,'revision':n} if at.get('selected_revision')==n else remote
 ASK_AGAIN=2   # seconds
 def check_restored(hub,state,remote):
  """_went_back, but one answer is not enough to stop a deploy: the hub is asked once more after a moment, and only a second answer that says the

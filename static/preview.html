@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="robots" content="noindex"><title>Preview · AI Hub</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="palettes.css"><link rel="stylesheet" href="login-setup.css"><link rel="stylesheet" href="preview.css"><script src="js/theme-boot.js"></script><link rel="icon" href="../oauth/assets/favicon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="../oauth/assets/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#1e7a4c"></head><body class="pv">
+<!-- A running preview on this device (hub 1.246.0; static/preview-page.js, hubweb/preview_web.py, docs/open-previews.md). The preview itself is shown in a frame that has no rights here. -->
+<header class="pv-bar"><a class="button ghost sm" href="../" id="pv-back">&larr; <span>Back to the hub</span></a><h1 id="pv-title">Preview</h1><span id="pv-state" class="pill pill-neutral">&hellip;</span>
+<div class="pv-acts" id="pv-acts" hidden><button type="button" class="sm ghost" id="pv-reload">Reload</button><button type="button" class="sm ghost" id="pv-more" aria-expanded="false" aria-controls="pv-panel">Time and phone</button><button type="button" class="sm" id="pv-close" title="Ends it on every device you opened it on">Close everywhere</button></div></header>
+<p id="pv-note" class="pv-note" role="status" aria-live="polite" hidden></p>
+<main class="login-setup" id="pv-panel" tabindex="-1">
+<section class="panel" aria-labelledby="pv-h"><h2 id="pv-h">Loading&hellip;</h2><p id="pv-what" class="muted"></p><div id="pv-why" class="banner banner-warn" hidden></div>
+<form id="pv-form" hidden><div class="ls-add"><label>Keep it open for<select id="pv-hours"></select></label><label id="pv-service-l" hidden>Part to open<select id="pv-service"></select></label></div>
+<label class="inline pv-out"><input type="checkbox" id="pv-outside"> Let it load scripts, styles and pictures from other sites</label><p class="muted small-note">Needed when the app uses a CDN. The page can then also tell those sites what it shows.</p>
+<div class="actions start"><button type="submit" class="primary" id="pv-open">Open on this device</button></div></form>
+<p class="muted small-note" id="pv-warn">This is work nobody has reviewed yet. It runs apart from the hub and cannot use your sign-in. Do not type a password or anything private into it.</p>
+<div id="pv-others" class="muted small-note"></div></section>
+<section class="panel" aria-labelledby="pv-ph"><h2 id="pv-ph">On your phone</h2><div class="ls-totp"><div class="ls-totp-text"><p class="muted" id="pv-ph-text">Point your phone's camera at this code. It opens this page, where you sign in and press Open.</p><p><button type="button" class="sm" id="pv-copy">Copy link</button></p></div><div class="ls-qr" id="pv-qr"></div></div></section>
+</main>
+<div id="pv-frame" class="pv-frame" hidden></div>
+<script src="qr-code.js" defer></script><script src="js/display.js" defer></script><script src="preview-page.js" defer></script></body></html>

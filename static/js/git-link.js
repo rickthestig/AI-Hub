@@ -4,7 +4,7 @@
    on a hub for more than one person, person or group). The token is sealed on the hub and never shown again. */
 // 1.81.0: the choices say where a save goes: a key set to propose has its saves turned away from the hub, and only a merged pull request brings them back
 const GIT_ACTION_WORDS={commit:'Save on the hub (Git gets them as commits)',propose:'Pull request only (nothing saved on the hub)',block:'No saves at all'};
-const GIT_STATE_WORDS={passed:'Checks passed',failed:'Checks failed',pending:'Checks running',none:'No checks',not_sent:'Not in Git yet'};
+const GIT_STATE_WORDS={passed:'Checks passed',failed:'Checks failed',pending:'Checks running',none:'No checks',unread:'Checks cannot be read',not_sent:'Not in Git yet'};
 function gitField(text,control){const l=el('label',text);l.append(control);return l}
 function gitInput(id,type,max,value){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;if(value!==undefined&&value!==null)i.value=value;return i}
 function gitSelect(id,options,value){const s=el('select',undefined,'sm');s.id=id;for(const [v,t] of options){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}return s}
@@ -25,10 +25,11 @@ async function renderGitLink(){
   if(panel)panel.hidden=false;
   const edit=typeof portalMay!=='function'||portalMay('git_link_set',w);
   box.replaceChildren(...(g.linked?gitLinked(g,project,edit):gitNew(g,project,edit)));
+  if(typeof renderGitWork==='function'&&g.linked)renderGitWork().catch(()=>{});   // hub 1.245.0: issues, failed checks and pull requests as work (static/js/git-work.js)
   const rl=$('git-requests');if(rl&&typeof fold==='function')fold(rl,{keep:4,noun:'pull requests',key:'git-requests'});
 }
 function gitNew(g,project,edit){
-  const out=[el('p','Not linked. Link this project to a branch on GitHub or GitLab: each save becomes a commit under the name of who saved it, commits made in Git come back here as revisions, and agents you allow only to propose open pull requests instead.','muted small-note')];
+  const out=[el('p','Not linked. Link this project to a branch on GitHub or GitLab: each save becomes a commit under the name of who saved it, commits made in Git come back here as revisions, and agents you allow only to propose open pull requests instead. Once linked, issues, failed checks and comments on pull requests there can become work for your agents too, if you switch that on.','muted small-note')];
   if(!edit)return out;
   const provider=gitSelect('git-provider',[['github','GitHub'],['gitlab','GitLab']],'github');
   const repo=gitInput('git-repo','text',200),branch=gitInput('git-branch','text',200,'main'),token=gitInput('git-token','password',500),folder=gitInput('git-folder','text',200);
@@ -97,6 +98,7 @@ function gitLinked(g,project,edit){
   const twins=g.skipped_names||[],large=(g.skipped||[]).filter(x=>!twins.includes(x)),some=l=>l.slice(0,10).join(', ')+(l.length>10?` and ${l.length-10} more`:'');
   if(large.length)out.push(el('p','Left in Git (too large for the hub): '+some(large),'muted small-note'));
   if(twins.length)out.push(el('p','Left in Git (the name differs from another file\'s only in capital letters, and Windows and macOS keep only one of them): '+some(twins)+'. Rename one of them in Git and it comes in.','muted small-note'));
+  const work=el('div',undefined,'git-work');work.id='git-work';work.hidden=true;out.push(work);   // 1.245.0
   out.push(gitRules(g,project,edit),gitChecks(g,project,edit),gitStage(g,project,edit),gitSign(g,project,edit));   // 1.86.0
   if(g.requests&&g.requests.length){
     out.push(el('h4','Pull requests from the hub'));

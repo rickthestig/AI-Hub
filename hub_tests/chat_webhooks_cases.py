@@ -368,7 +368,7 @@ class ChatDigestTests(ChatBase):
   store.chat_settings_set(digest_on=True,digest_hour=0,digest_minute=0,digest_tz='UTC')
   self.assertFalse(store.chat_digest_tick(now))   # set after today's time: tomorrow's is the first
   self.assertTrue(store.chat_digest_tick(now+86400)); self.assertEqual(self.alerts[-1][0],'digest')
-  self.assertFalse(store.chat_digest_tick(now+86400+60)); self.assertEqual(len([a for a in self.alerts if a[0]=='digest']),1)
+  self.assertFalse(store.chat_digest_tick(now+86400+min(60,(86400-now%86400)/2))); self.assertEqual(len([a for a in self.alerts if a[0]=='digest']),1)
   self.assertIsNotNone(store.chat_settings()['digest']['next'])
   out=store.chat_digest_send_now(); self.assertEqual(set(out),{'title','body','counts','sent'})
  def test_the_tick_forgets_old_replay_marks_and_codes(self):

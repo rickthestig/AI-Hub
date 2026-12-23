@@ -302,7 +302,7 @@ def tasks_waiting_note(ms):
         polled = ms.hub('prompt_handoffs_poll', since=time.time())
     except Exception:
         return ''
-    rows = [*(polled.get('waiting') or []), *(polled.get('nearby') or [])]
+    rows = [d for d in [*(polled.get('waiting') or []), *(polled.get('nearby') or [])] if not d.get('text_run') and not d.get('go_on')]   # aihub-1.96.0: a text for a model is not for an agent, nor the answer to a session
     if not rows:
         return ''
     lines = ['Tasks are waiting instead (pickup takes projects; run a task with: aihub.py task run --id ID):']

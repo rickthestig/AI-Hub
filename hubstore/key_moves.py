@@ -18,19 +18,20 @@ and COPIED and MOVED in key_hygiene): a new table says here what happens to it. 
 import json, time
 from hubstore.db import connect
 
-KM_SHARED=(('skill_subscriptions','subscriber'),('conversations','device'),('conv_carry_keys','device'),('agent_models','device'),('usage_levels','target'),
+KM_SHARED=(('skill_subscriptions','subscriber'),('conversations','device'),('conv_carry_keys','device'),('agent_models','device'),('text_agents','device'),('cloud_ready','device'),('usage_levels','target'),
  ('setup_limits','computer'),('mp_hosts','computer'),('detection_mutes','subject'))
 KM_EARLY=(('board_agents','target'),('deploy_targets','device'))
 KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_status','device'),('board_disk_holds','target'),('board_live','device'),
- ('board_previews','device'),('board_uptime','target'),('change_proposals','key'),('clashes','key'),('conv_carry','sender'),('conv_carry','fetched_by'),
- ('create_receipts','caller'),('deploy_found','device'),('dr_findings','device'),('fx_instances','host'),('git_proposals','key'),
- ('handoff_reports','device'),('handoffs','claimed_by'),('install_rehearsals','computer'),('mp_loaded','computer'),('mp_requests','host'),('mt_runs','device'),
+ ('board_previews','device'),('preview_openings','device'),('board_uptime','target'),('change_proposals','key'),('clashes','key'),('cloud_runs','device'),('conv_carry','sender'),('conv_carry','fetched_by'),
+ ('create_receipts','caller'),('deploy_found','device'),('dr_findings','device'),('fx_instances','host'),('git_proposals','key'),('git_proposal_saves','key'),
+ ('handoff_reports','device'),('handoffs','claimed_by'),('talks','device'),('talks','target'),('install_rehearsals','computer'),('mp_loaded','computer'),('mp_requests','host'),('mt_runs','device'),
  ('opencode_key_uses','device'),('opencode_setup_runs','computer'),('peer_shares','key'),('pj_jobs','key'),('plan_signin_holds','device'),
  ('plan_signin_logins','device'),('release_good','home'),('release_runs','home'),('release_runs','stage_device'),('removal_asks','key'),('rl_runs','host'),('rl_runs','drill_key'),
  ('routing_seen','device'),('rp_runs','host'),('secret_presence','device'),('setup_found','device'),('setup_jobs','device'),('setup_managed','device'),
  ('setup_tests','device'),('skill_installs','caller'),('skill_subscriptions','by'),('skill_usage','caller'),('skill_use_log','caller'),('staged_by','device'),('usage_alert_rules','target'),
  ('usage_alert_state','who'),('usage_budget_alerts','who'),('usage_budgets','target'),('usage_reports','device'),('usage_tokens','key'),
- ('worker_autodeploy','device'),('worker_status','device'))
+ ('worker_autodeploy','device'),('worker_status','device'),('session_looks','device'),('lesson_more','device'),
+ ('agent_asks','device'))   # agent_asks: 1.251.0, so a computer whose key is replaced while it waits still hears the answer
 KM_LISTS=(('secret_names','computers'),('inbox_rules','allowed'))
 KM_TEXT_EARLY=(('live_checks','settings'),('mt_schedules','hosts'),('release_rules','rules'))
 KM_TEXT=(('board_tasks','avoid'),('conv_carry','recipients'),('conv_carry','wrapped'),('eval_runs','variants'),('event_rules','params'),('git_links','settings'),
@@ -47,18 +48,18 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'detection_cases.computer','detection_evidence.target','detection_hits.subject','file_versions.key','flight_records.key','flight_records.computer','flight_seen.device',
   'hold_keys.key','key_rotations.old','key_rotations.new','provenance_records.device','pruned.device','task_logs.target','transport_seen.who','account_prefs.device',
   'od_drafts.target','board_failure_causes.who','board_failures.who','board_lessons.who','memory_versions.who','release_parts.who','undo_bin.who','change_proposals.who',
-  'clashes.who','git_proposals.who','removal_asks.who','tracker_items.who','board_early.by_who','board_skip.by_who','board_steers.by_who','board_takeovers.gone','board_takeovers.took','recipe_flow_runs.steps')},
+  'clashes.who','git_proposals.who','removal_asks.who','tracker_items.who','board_early.by_who','cloud_projects.by_who','board_skip.by_who','board_steers.by_who','board_takeovers.gone','board_takeovers.took','recipe_flow_runs.steps')},
  **{x:_ENDS for x in ('key_life.key','key_use.key','key_moved.old','key_moved.new','big_uploads.device_id','big_uploads.device','big_blobs.device','big_finishing.device_id','big_upload_parts.device_id')},
  **{x:_OTHER for x in ('account_prefs.value','board_lessons.target','board_live.in_key','change_review.settings','cl_reports.key','cl_state.value','cn_rehearsals.steps','content_reviews.key',
-  'conv_carry_rules.allowed','dep_cache.key','dep_projects.settings','dev_egress.hosts','dev_fallback_steps.steps','di_events.key','di_items.key','di_pages.key',
+  'conv_carry_rules.allowed','cloud_projects.allowed','dep_cache.key','dep_projects.settings','dev_egress.hosts','dev_fallback_steps.steps','di_events.key','di_items.key','di_pages.key',
   'dr_exceptions.subject','dr_findings.subject','dr_plans.steps','ext_runs.steps','fq_settings.value','fx_instances.owner','git_ci_holds.owner','git_link_signing.key','git_stages.key',
   'git_stages.parent','hub_update_reports.target_key','hub_update_requests.target','hub_update_requests.target_key','impact_flags.target','legal_holds.target',
   'live_check_holds.owner','login_passkeys.public_key','market_sources.new_key','meaning_vectors.key','meta.key','notify_desktop_inbox.target','notify_desktop_seen.target','notify_failing.target','notify_waiting.target','od_conflicts.device','od_drafts.device',
   'od_plans.device','offsite_copies.target','opencode_config_active.owner','opencode_config_tests.owner','opencode_configs.owner','opencode_keys.value',
-  'peer_links.settings','plugins.settings','planted_texts.rules','project_state_settings.settings','readme_refresh.settings','recipe_runs.proposal_key','recipe_runs.run_key','release_part_holds.owner','relset_plans.steps',
+  'peer_links.settings','git_work.settings','plugins.settings','planted_texts.rules','project_state_settings.settings','readme_refresh.settings','recipe_runs.proposal_key','recipe_runs.run_key','release_part_holds.owner','relset_plans.steps',
   'relset_runs.steps','rl_runs.steps','skill_tags.rules','sso_sessions.key','approval_rules.subject','storage_alerts.target','storage_measure.target','storage_quotas.target',
   'tk_sessions.holder','tracker_items.issue_key','tracker_items.key','usage_alert_log.owner','usage_alert_rules.owner','usage_alert_rules.settings','webhooks.host',
-  'widget_defs.owner','work_log_filters.owner','dm_decisions.owner','skill_subscriptions.value')}}
+  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings')}}
 
 with connect() as c: c.execute('CREATE TABLE IF NOT EXISTS key_moved(old TEXT NOT NULL,new TEXT NOT NULL,what TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(old,new,what))')
 def _km_is(c,old,new,what): return c.execute('SELECT 1 FROM key_moved WHERE old=? AND new=? AND what=?',(old,new,what)).fetchone() is not None

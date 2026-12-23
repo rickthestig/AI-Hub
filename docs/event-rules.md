@@ -13,6 +13,18 @@ Each rule is one sentence, with a switch, **Edit**, **Try it**, **Delete** (with
 rule would do with the latest event of its kind, or with a made-up example when there is none, down to the exact item or alert. It starts and
 sends nothing.
 
+### Try it over the past
+
+Hub 1.242.0. **Try it over** the last 7 to 60 days lists each time the rule would have run and the exact item or alert, and each time its own pause or limit would
+have held it back. It is in the form too, so you can try a rule before you add it. It starts, sends and keeps nothing. It says how far back it could
+look: it reads what the hub still has (saves that were not pruned, board tasks that were not deleted, the last 50 runs of a routine), the newest 200 at most.
+What was paused or turned off back then is not known, so it is not counted.
+
+### Why it did or did not run
+
+**Why** on a rule says whether it would run now, and lists what it decided: each run, each time it was held back, and what it looked at that did not match,
+such as a save that changed other files or checks that passed. Runs are kept 30 days, the rest 14 days (100 a rule at most).
+
 ## When
 
 | When | What counts |
@@ -35,6 +47,8 @@ down is seen when it is back.
 - **Run a routine now.** The routine runs as it is; nothing about the event is added to its prompt. It is left out while its last run is still going,
   while every agent is stopped, while the project's [automation](automation-control.md) is paused or outside its window, or when the routine is
   turned off. An owner's rule may run any routine of the hub; a maintainer's only those whose recipe is for the project.
+- **Start a flow** (1.242.0). One run of a [recipe's flow](recipes.md#let-a-flow-start-by-itself) of this project, with its own approvals and step limit. It is left out while the
+  flow's last run is still going, over the flow's own limit in 24 hours, and for the same reasons as a routine. It never starts on something a flow made.
 - **Send an alert** to the destinations in **Settings, Alerts and notifications** that take alerts from rules, and to the project's maintainers who
   ticked them on their own page.
 
@@ -79,7 +93,7 @@ Every change to a rule and every run is in the audit trail, without the rule's t
 ## For scripts and developers
 
 Portal operations: `event_rules_get`, `event_rule_save`, `event_rule_switch`, `event_rule_delete`, `event_rule_try`, `event_rules_hub_get`,
-`event_rules_hub_set`; on a person's own page the same with `me_` in front. Code: `hubstore/event_rules.py` (tables `event_rules` and
+`event_rules_hub_set`, `event_rule_history` and `event_rule_decisions` (1.242.0, `hubstore/rule_tries.py`, `static/js/rule-tries.js`); on a person's own page the same with `me_` in front. Code: `hubstore/event_rules.py` (tables `event_rules` and
 `event_rule_runs`), `static/js/event-rules.js`, `static/js/me-event-rules.js`; tests: `hub_tests/event_rules_cases.py`. Runs are kept 30 days, at most about 200 a
 rule, longer only under a legal hold. A rule about quiet projects keeps its runs as long as the rule is there (200 at most): they are what says that it
 already ran. A project's export has its rules and runs, and deleting the project deletes them. A rule deleted while a legal hold covers the project, or

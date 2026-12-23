@@ -321,13 +321,12 @@ def arrange_pass(browser, url, out, problems):
             slot = lambda i: page.locator(f'{area}[data-widget-id="{i}"]')
             grip = lambda i: slot(i).locator('.widget-grip')
             if not touch:
-                grip('agents-now').scroll_into_view_if_needed(); b = grip('agents-now').bounding_box(); up = slot('home-totals').bounding_box()
+                grip('agents-now').scroll_into_view_if_needed(); b = grip('agents-now').bounding_box(); top = lambda: page.locator(area + '.widgets-grid').bounding_box()['y']
                 page.mouse.move(b['x'] + 60, b['y'] + 12); page.mouse.down(); page.mouse.move(b['x'] + 60, b['y'] - 60, steps=6)
-                for _ in range(60):   # near the top edge the page scrolls by itself until Home's first widget is in reach
-                    up = slot('home-totals').bounding_box()
-                    if up['y'] > 60: break
+                for _ in range(250):   # near the top edge the page scrolls by itself until Home's top is in reach: a slow computer needs its time. The top of the page, not its first widget: that one makes room and moves away
+                    if top() > 60: break
                     page.mouse.move(b['x'] + 60, 20); page.wait_for_timeout(60)
-                page.mouse.move(b['x'] + 60, up['y'] + 6, steps=8); page.wait_for_timeout(120)
+                for _ in range(2): page.mouse.move(b['x'] + 60, top() + 6, steps=8); page.wait_for_timeout(120)   # twice: it may have scrolled on
                 expect(page.locator(area + '.widget-landing').count() == 1, 'no box shows where the widget lands')
                 page.screenshot(path=str(out / f'{width}-arrange-held.png'))
                 page.mouse.up()
@@ -443,6 +442,31 @@ def widgets_pass(browser, url, out):
             page.locator('dialog.widgets-dialog[open] a.widget-go').first.click(); page.wait_for_timeout(600); notes.append('a row led to ' + page.evaluate('location.hash'))
         except Exception as e: notes.append(f'stopped early ({type(e).__name__}: {str(e).strip().splitlines()[0][:200]})')
         page.close(); arranged.extend(f'{width}px widgets: {n}' for n in notes)
+
+
+def talk_pass(browser, url, out):
+    # hub 1.241.0: the conversation page, wide and on a phone: nothing sticks out, and the box to write in is in view. Advisory: printed only.
+    for width, height, scheme in ((1400, 900, 'dark'), (390, 740, 'light')):
+        page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=scheme); page.set_default_timeout(10000); notes = []
+        try:
+            page.on('pageerror', lambda e: notes.append('script error: ' + str(e)))
+            page.goto(url); page.wait_for_load_state('networkidle')
+            page.evaluate("async () => { if (!(await api('talks_list')).rows.length) await api('talk_send', {message: 'What is new in this project?\\n' + 'A long line of words. '.repeat(40)}) }")
+            page.evaluate("location.hash = '#talk'"); page.wait_for_selector('.talk-item'); page.wait_for_timeout(400); page.screenshot(path=str(out / f'{width}-talk-list.png'), full_page=True)
+            page.locator('.talk-item').first.click(); page.wait_for_selector('.talk-turn'); page.wait_for_timeout(600); page.screenshot(path=str(out / f'{width}-talk.png')); checked[0] += 2
+            notes += page.evaluate(PROBE, [MIN_CONTROL, ROWS])
+            box = page.locator('.talk-box').bounding_box()
+            if not box or box['y'] + box['height'] > height + 1 or box['y'] < 0: notes.append(f'the box to write in is not in view: {box}')
+            if width == 390 and page.is_visible('.talk-side'): notes.append('the list shows beside an open conversation')
+            page.fill('.talk-box textarea', 'A thought not sent yet'); page.reload(); page.wait_for_selector('.talk-turn')
+            if page.input_value('.talk-box textarea') != 'A thought not sent yet': notes.append('the draft is gone after a reload')
+            page.fill('.talk-box textarea', '')
+            page.evaluate("location.hash = '#talk/ask-hub'"); page.wait_for_selector('.askhub-form'); page.fill('.askhub-form textarea', 'What is new in this project?'); page.click('.askhub-form button[type=submit]')   # hub 1.252.0
+            page.wait_for_selector('.askhub-question'); page.wait_for_timeout(600); page.screenshot(path=str(out / f'{width}-ask-hub.png'), full_page=True); checked[0] += 1; notes += page.evaluate(PROBE, [MIN_CONTROL, ROWS])
+            if page.locator('.askhub-source').count():
+                page.locator('.askhub-source').first.click(); page.wait_for_selector('.askhub-sheet[open]'); page.wait_for_timeout(500); page.screenshot(path=str(out / f'{width}-ask-hub-source.png'))
+        except Exception as e: notes.append(f'stopped early ({type(e).__name__}: {str(e).strip().splitlines()[0][:200]})')
+        page.close(); arranged.extend(f'{width}px talk: {n}' for n in notes)
 
 
 def glass_pass(browser, url, out, problems):
@@ -647,6 +671,7 @@ def run(out, chromium):
             arrange_pass(browser, url, out, problems)
             board_drag_pass(browser, url, out, arranged)   # advisory the first time it runs: printed, never part of problems
             widgets_pass(browser, url, out)
+            talk_pass(browser, url, out)
             browser.close()
     finally:
         srv.should_exit = True

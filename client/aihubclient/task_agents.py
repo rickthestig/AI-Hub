@@ -77,17 +77,24 @@ def run_agent(argv, cwd, minutes, env=None):
     except OSError as e:
         return 'could not start', '', str(e)
 
-def _files_note(folder, workspace=None):
+def _files_note(folder, workspace=None, since=0):
+    """The files the agent made there. since (aihub-1.93.0): in a conversation's folder, only what changed since this message began."""
     made = []
     for base, dirs, files in os.walk(folder):
         if Path(base) == folder and workspace in dirs:
             dirs.remove(workspace)
-        made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log', 'answer.txt', '.aihub-end.json'))
-    made.sort()
+        made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log', 'answer.txt', '.aihub-end.json', '.aihub-talk.json', '.aihub-files.json'))
+    sent = tasks.task_files.known(folder)   # aihub-1.93.0: files that came with it
+    made = sorted(m for m in made if not (m.startswith('files/') and m[6:] in sent) and (not since or _changed(folder / m) >= since - 2))
     made = [m for m in made if m != '.claude/settings.local.json']   # written by this client (task_tools), not by the agent
     if not made:
         return ''
     return f"\n\n(Files it made are in {folder} on {socket.gethostname()}: {', '.join(made[:20])}{' …' if len(made) > 20 else ''})"
+
+def _changed(path):
+    with contextlib.suppress(OSError):
+        return os.lstat(path).st_mtime
+    return 0
 
 def wanted_model(ms, spec, wanted):
     """The model of this agent that a task asks for: one its list names (resolve_model: the exact id, or every word of the hint), else, for an

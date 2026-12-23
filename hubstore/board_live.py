@@ -123,6 +123,7 @@ def _wake():
  board.BOARD_WAKE.set()
 
 def _steer_event(c,s,result,detail,now):
+ if not s['task']: return   # 1.241.0: a message of a conversation that a person stopped (hubstore/talks.py), no board task
  from hubstore import board
  what={'nudge':'The note reached the agent','pause':'The agent is paused','resume':'The agent goes on','takeover':'The agent stopped for you to take over',
   'wrap':'The agent stopped and handed back what it has so far, for review'}[s['kind']]
@@ -137,7 +138,7 @@ def _steer_event(c,s,result,detail,now):
 def _taken_over(c,h,s,detail,now):
  """The client stopped the run and kept its folder: the work is no longer out, and the task waits in Needs you for the person who took it."""
  from hubstore import board
- c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=?,detail='Taken over by a person' WHERE id=? AND status='claimed'",(now,h['id']))
+ c.execute("UPDATE prompt_handoffs SET status='cancelled',finished=?,detail=? WHERE id=? AND status='claimed'",(now,'Taken over by a person' if s['task'] else 'Stopped',h['id']))
  r=c.execute('SELECT * FROM board_tasks WHERE handoff=?',(h['id'],)).fetchone()
  if not r: return
  note=f"Taken over by {s['by_who'] or 'you'}. "+(detail or f"Continue it by hand on that computer: aihub.py task takeover --id {h['id']}")
@@ -153,6 +154,8 @@ def _task_for(c,device_id,task):
 def live_view(c,r):
  """For a task's view: {out, state, steerable, why} about its work out now, or None when none is out."""
  if r['kind']!='task' or not r['handoff'] or r['status'] not in ('underway','review'): return None
+ from hubstore.cloud_agents import cloud_handoff
+ if cloud_handoff(c,r['handoff']): return None   # 1.247.0: it runs at the provider: the task's cloud part has its page and Stop
  h=c.execute('SELECT status FROM prompt_handoffs WHERE id=?',(r['handoff'],)).fetchone()
  row=c.execute('SELECT state,client FROM board_live WHERE handoff=?',(r['handoff'],)).fetchone()
  claimed=bool(h and h['status']=='claimed')

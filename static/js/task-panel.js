@@ -80,12 +80,12 @@ function tpShow(d){
 }
 function tpCard(id){
   if(!id||!document.querySelectorAll)return null;
-  return [...document.querySelectorAll('#board-panel .board-card')].find(b=>b.dataset&&b.dataset.id===id)||null;
+  return [...document.querySelectorAll('#board-panel .board-card, #board-panel .bt-open')].find(b=>b.dataset&&b.dataset.id===id)||null;
 }
 // The card whose task is open says so (aria-current), and shows it; cards are redrawn every few seconds, so this runs after each redraw.
 function tpMark(id){
   if(!document.querySelectorAll)return;
-  for(const b of document.querySelectorAll('#board-panel .board-card')){
+  for(const b of document.querySelectorAll('#board-panel .board-card, #board-panel .bt-open')){   // 1.244.0: or the task's row in the table
     const on=!!id&&!!b.dataset&&b.dataset.id===id;
     b.classList.toggle('board-card-open',on);
     if(on)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');

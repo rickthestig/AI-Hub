@@ -278,6 +278,7 @@ STANDALONE = {
     'worker-stack': lambda hub, args: sys.exit(hub.client_part('worker_stack').main(hub, args.rest or ['status'])),   # aihub-1.66.0
     'deploys': lambda hub, args: sys.exit(hub.client_part('docker_deploy').main(hub, args.rest)),   # aihub-1.78.0: aihub.py deploys docker on|off|status
     'rehearse': lambda hub, args: sys.exit(hub.client_part('rehearsal').main(hub, args.rest)),   # aihub-1.83.0: aihub.py rehearse [--online] [--json]
+    'answers': lambda hub, args: hub.client_part('answers').main(hub, args.rest or []),   # aihub-1.96.0: aihub.py answers on|off|status
     'plan-login': lambda hub, args: sys.exit(hub.client_part('plan_login').main(hub, args.rest or [])),   # aihub-1.70.0
     'worker-timings': lambda hub, args: sys.exit(hub.client_part('worker_timings').main(hub, args.rest or [])),   # aihub-1.71.0
     **{verb: (lambda hub, args: hub.client_part('teamwork').main(hub, args.cmd, args.rest)) for verb in ('lock', 'unlock', 'locks', 'scratchpad')},   # aihub-1.30.0

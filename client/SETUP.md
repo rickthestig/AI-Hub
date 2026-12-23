@@ -123,6 +123,8 @@ python "/path/to/aihub.py" agent --once       # try once; `install agent` writes
 
 `link` records the folder, `--after-pull` commands and named `--action`s in `~/.config/ai-hub/agent.json` (`unlink` reverses it). The hub only sends a task kind and an action name, never a command, so a compromised hub cannot run anything the device didn't configure. Conflicting pulls fail with a reason rather than overwriting local edits. Results are readable with `tasks_list`. Design details: `docs/design.md`.
 
+**A deploy stops at its own revision (aihub-1.94.0).** The receiver pulls the revision that its task names, also when the hub has a newer one by then: that one may still wait for its other parts, for checks or for a yes, and has a task of its own. It never goes back below what the folder already has. `aihub.py pull` and `aihub.py sync` by hand still bring the newest.
+
 **Deploys that fail or are cut off (aihub-1.90.0).** When the `--after-pull` commands fail, or the computer stops half way, the folder remembers that they are still owed (`.aihub/after-pull.json`) and the next sync of the same revision, such as Deploy again, runs them again. Folders linked earlier owe nothing after the update. A revision you save from this folder, or pull by hand, still runs no commands.
 
 **Long jobs (aihub-1.90.0).** Deploys, actions, checks, scheduled tests and the watch after a deploy each run in a process of their own, so check-ins, quick tasks and handoffs go on meanwhile. One job that runs commands runs at a time on the computer, in order, and never two in one project folder; the next deploy waits for the watch of the last one. A receiver that restarts or updates itself leaves its jobs running and finds them again.
@@ -247,6 +249,47 @@ Since aihub-1.33.0 (hub 1.76.0) work from the portal's agent board runs in the b
 
 **Permissions in unattended runs.** A run with nobody at the screen (`claude -p`, `codex exec`, `agy -p`, `gemini -p`) cannot answer a permission prompt, so the agent refuses AI Hub tool calls and commands that are not already allowed. The Agent Kit's `install_kit.py`, which `aihub.py update` runs, allows the hub's own MCP server (`ai-workspace`) and nothing else in Claude Code, Antigravity and Gemini CLI; `install_kit.py --no-allow-hub-tools` turns that off. Test with `claude -p "Call the ai-workspace list_projects tool and print the project names"`. Commands a board task needs, such as `python3` or `uv`, stay unallowed unless you name them: `install_kit.py --allow-commands python3,uv --commands-in <project folder>` (Claude Code, one folder; read the trade-off in the kit's README first). The kit's README covers the other agents. A task that stays at `shown` on a computer nobody is watching is waiting for a question that nobody answers there: set `"mode": "auto"` with the sender in `from` on that computer, as above.
 
+### Cloud agents (client aihub-1.95.0, hub 1.247.0)
+
+When the hub's owner has turned cloud agents on, the receiver looks at most every 15 minutes at what this computer can start: the version and help of `codex`, whether `codex login status` names a ChatGPT sign-in, the version of `claude`, and whether git is there. It tells the hub only that: no sign-in, path or account. With cloud agents off (as shipped) it looks at nothing.
+
+Right before it starts one, this computer asks the hub and starts nothing without the answer, so a lost connection never starts a task twice.
+
+A board task for Codex Cloud is started here with `codex exec --cloud --json` (Codex 0.175.0 or newer, signed in with ChatGPT). It runs in an empty folder that only names the project's GitHub repository, with the sign-in Codex already has and without API keys from the environment. When the cloud agent is done, this computer reads its branch from GitHub with its own git over https and stages the difference as a change on the hub. It checks nothing out and runs nothing from the repository. Git must be able to read that repository without asking (a credential helper, for example `gh auth setup-git`).
+
+`"tasks": {"cloud": "off"}` in `agent.json` says no for this computer. See `docs/cloud-agents.md` on the hub.
+
+### Writing a text for the hub (client aihub-1.96.0, hub 1.252.0)
+
+When you press **Write an answer** on the portal's **Ask the hub** page, one computer is given a text and gives a text back. It is a quick task, so `tasks` in `agent.json` holds; from the portal it runs without a question on screen, as board work does (`"board": "ask"` asks for it too).
+
+- Only the writer you chose runs, never the next one in the chain: a model of a service on this computer (Ollama, LM Studio, llama.cpp, vLLM, as the hub's search for AI finds them), or `claude`, `codex` or `opencode`.
+- It has no tools, no files, no hub key and no project folder. The agents run in an empty folder with every tool shut off. The receiver checks in the program itself whether its version can be run so, and does not report one that cannot. One that gives no answer in time is asked again at the next check-in.
+- `claude` runs with `--setting-sources ""`, so your own Claude Code settings, hooks and MCP servers do not count in such a run.
+- A model on this computer is called at the loopback address, never through a proxy. One that the service only passes on to a cloud (Ollama's `:cloud` models) is refused.
+- `"tasks": {"text": "off"}` in `agent.json` says no for this computer. See `docs/ask-the-hub.md` on the hub.
+
+### Conversations and files (client aihub-1.93.0, hub 1.241.0)
+
+A person can go on from an answer on the portal's **Talk** page. Such a message is a quick task like any other: `tasks` in `agent.json` decides whether it runs, asks or waits (`"from": ["web"]` for messages from the portal), and the agent may use what it may use in any quick task.
+
+- The first message runs in the task's own folder, `~/.config/ai-hub/tasks/<id>/`. A later one runs in that same folder with the same agent, with the agent's own way to go on: `claude --resume` (or `--continue`), `codex exec resume`, `opencode run --session`. Only one message runs in a folder at a time.
+- When the conversation, its folder or the agent is no longer here, nothing runs: the hub is told why, and the person can start afresh there.
+- The folder of a conversation stays 30 days after its last message (`"keep_days"` in `tasks` counts when it is longer; 0 removes nothing).
+- Files sent with a task are put in `files/` in the task's folder and named in `TASK.md`. For board work in a project they are outside the project's files and are never saved into it. A file that cannot be fetched whole fails the task instead of running it without the file.
+- A client older than aihub-1.93.0 is never given a task with files, and the hub says that the computer needs an update.
+
+### Answer this computer's agents from a browser (client aihub-1.96.0, hub 1.251.0)
+
+Off until the computer's owner runs `python aihub.py answers on` here, in a terminal; an agent that runs it is refused, and so is anything with no terminal to read from and write to. Then the questions of this computer's agents, **and the commands they want to run**, also go to the hub, where that person can answer them and allow a command, once, from any browser they are signed in to ([docs/answer-an-agent.md](../docs/answer-an-agent.md)). The question stays on this screen too, and whoever answers first counts.
+
+- `answers on [--for claude,opencode] [--no-text | --text]`, `answers off`, `answers status`. `--for` switches it on for these agents alone. `--no-text` stays until `--text`. The choice is `"answers"` in this computer's `agent.json`; the hub cannot change it.
+- Claude Code: `on` adds one `PermissionRequest` hook (`aihub.py hook claude-ask`) to `~/.claude/settings.json`, beside your own hooks and with a backup; `off` takes out only that one. The hook asks the hub every 3 seconds, after five minutes every 10, for at most four hours (30 minutes on Windows when it cannot see that Claude Code has ended). It leaves as soon as the question is answered here. When the hub cannot be reached it says nothing and the dialog here decides.
+- OpenCode: the AI Hub plugin sends its questions and gives it the answer, when this OpenCode offers a way to. Codex: answer it here.
+- What looks like a password or key is blanked before it leaves this computer. A command is run only when the answer carries the fingerprint of the very command the agent asked about, and never as "always".
+- An answer to a turn that ended with a question is a quick task: `tasks` in `agent.json` decides whether it runs. It goes on in a copy of that session (`claude --resume <id> --fork-session`), by itself, in the project's folder, where it may change files. It runs only while that very question still stands here.
+- While a question waits, and after a no from the hub until that turn is over, a small file stands in the project's `.aihub/asks/`. It is never uploaded.
+
 ## Locks and the scratchpad from a terminal (client aihub-1.30.0)
 
 When several people or agents change one project, the hub's locks and scratchpad (Settings, Teamwork) keep them out of each other's way. Agents reach them as MCP tools; these commands do the same from a terminal, run inside the project folder (or anywhere with `--project ID`):
@@ -307,6 +350,7 @@ A handoff picked up on a computer carries on that computer's latest conversation
 What reaches the hub: a short fingerprint of the conversation (never its id), the folder relative to the project folder, the times and the title, with secrets stripped by the hub. The transcript, its path, the prompt and absolute folders stay on the computer. The client reports when a new conversation starts and at its check-ins when something changed (otherwise every 6 hours). Settings in `agent.json`:
 
 - `"report_conversations": false` reports nothing, and the hub forgets what it had for this computer.
+- `"session_suggestions": false` refuses every look through a finished session for something worth keeping (aihub-1.96.0, hub 1.253.0), and the prompts of a session are not counted either. Without it, a look happens when you press Worth keeping? in the portal, or by itself where you switched that on. A model or agent on this computer reads the excerpt; the hub gets only its suggestions. See [docs/lessons.md](../docs/lessons.md).
 - `"conversation_titles": false` leaves the titles out.
 - `"remote_fresh": false` refuses Start fresh on this computer.
 
@@ -459,3 +503,9 @@ Off until you allow it on this computer. With Docker installed, run this as the 
     python aihub.py deploys docker on
 
 The receiver then lists this computer's Compose stacks for the hub's owners (stack and service names and status only). In the portal, Settings, Tasks and board, Deploy targets, an owner picks a new stack of its own or an existing stack to join for a project. This computer makes a folder for the project under ~/aihub-deploys (agent.json "deploys": {"docker_dir": ...} to change it), pulls it and checks its compose file, and starts nothing. Each later sync of the project runs `docker compose up -d --build --wait` for that project's services only, and puts the previous images back if the start fails. The check refuses privileged containers, the host's namespaces, added capabilities, devices and anything read from outside the project's folder. `python aihub.py deploys docker status` shows what deploys where; `python aihub.py deploys docker off` stops it (what runs keeps running). Details: docs/deploy-targets.md.
+
+With client aihub-1.94.0, previews that run on this computer can also be opened on other devices, such as a phone, once an owner turned that on in the hub (Settings, Projects) and you allow it here:
+
+    python aihub.py deploys previews on
+
+This computer then keeps one waiting call open to the hub while a preview runs here, and passes on that preview's own page alone, 8 requests at once for each preview. No port is opened here or on your router. `python aihub.py deploys previews off` stops it. Details: docs/open-previews.md.

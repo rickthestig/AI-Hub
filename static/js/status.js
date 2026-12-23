@@ -58,15 +58,27 @@ function statusTools(may){
 }
 // 1.231.0: loading and showing are two things: after Back up now the page loads again only while it is on screen.
 async function statusPage(){view('status');await statusLoad()}
-async function statusAgain(){if(currentView==='status')await statusLoad()}
+// 1.248.0: a place on the page by its address: #status/wrong (static/js/hub-health.js) and #status/tasks, the device tasks.
+let statusAt='',statusKnown=false;   // statusKnown: the page is read again after a fix, which told what is wrong already
+async function statusGo(at){
+  statusAt=at==='wrong'||at==='again'?at:'';
+  view('status');await statusLoad();if(currentView!=='status')return;
+  if(at==='wrong'&&typeof hubHealthShow==='function')hubHealthShow();
+  else if(at==='again'&&typeof againShow==='function')againShow();   // 1.249.0: Keeps coming back (static/js/again.js)
+  else if(at==='tasks'&&typeof popupOpen==='function')popupOpen('tasks');
+}
+async function statusAgain(known){if(currentView!=='status')return;statusKnown=known===true;await statusLoad()}
 async function statusLoad(){
+  const known=statusKnown;statusKnown=false;
   const who=typeof portalWho==='function'?await portalWho():null;
   const may=op=>typeof portalMay!=='function'||portalMay(op,who);
   statusTools(may);
   const gcBtn=$('gc-preview');
   if(gcBtn){const canGc=may('gc_blobs');gcBtn.hidden=!canGc;const p=gcBtn.closest('.panel');if(p)p.hidden=!canGc}
   // 1.74.0: usage by day and usage and cost open in a pop-up from their figures; usage alerts are on Settings, Usage and alerts.
-  const seq=++statusSeq,jobs=[];
+  const seq=++statusSeq,jobs=[],wrong=typeof hubHealthRefresh==='function'&&may('hub_health');   // 1.248.0: What is wrong takes the place of the warnings
+  if(wrong&&!known)jobs.push(hubHealthRefresh());
+  if(typeof againRefresh==='function'&&may('again_list'))jobs.push(againRefresh());   // static/js/again.js (hub 1.249.0)
   if(typeof usageDaysRefresh==='function'&&may('usage_days'))jobs.push(usageDaysRefresh());   // static/js/usage-days.js
   if(typeof usageCostRefresh==='function'&&may('usage_cost'))jobs.push(usageCostRefresh());   // static/js/usage-cost.js (hub 1.54.0)
   if(typeof usageAlertsRefresh==='function'&&may('usage_alerts'))jobs.push(usageAlertsRefresh());   // static/js/usage-alerts.js (hub 1.71.0)
@@ -111,7 +123,7 @@ async function statusLoad(){
   if(ha&&ha.failover)$('status-grid').append(stat('standby hubs',ha.standbys?`${ha.standbys} waiting`:'none waiting',ha.standbys?'':'warn',{count:false,sub:`active: ${ha.active||ha.node} · takes over within ${Math.round(ha.lease_seconds||15)} s`}));
   const warn=$('status-warnings');
   warn.replaceChildren();
-  for(const w of s.warnings||[]){
+  for(const w of wrong?[]:s.warnings||[]){
     const b=el('div',undefined,'warn banner banner-warn');b.append(icon('alert'),el('span',w));warn.append(b);
     const id=((s.alerts||[]).find(a=>a.text===w)?.id||'').match(/^notify-(?:failing|paused):(.+)$/)?.[1];   // 1.238.0: an alert destination that fails or was paused (hubstore/notify_retry.py)
     if(id&&may('notify_target_set')){
@@ -130,7 +142,7 @@ async function statusLoad(){
     }
     line.append(el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
   }
-  warn.hidden=!(bk||(s.warnings&&s.warnings.length));
+  warn.hidden=!(bk||(!wrong&&s.warnings&&s.warnings.length));
   statusTasksDraw(tasks,devices);
   statusHandoffsDraw(handoffs);
   await usageDone;statusUsageTiles(seq);
@@ -212,7 +224,7 @@ function renderTasks(tasks,devices){
       d.append(el('summary',tail.split('\n').filter(Boolean).pop()?.slice(0,60)||'result'),pre);
       if(t.status!=='pending'&&t.status!=='running')d.append(fullLogButton(t.id,pre));
       cell.append(d);
-    }
+    }else if(t.waits)cell.append(el('span',t.waits,'muted'));   // 1.241.1: why a held one is held
     const st=el('td');st.append(pill(t.status));
     const when=el('td');when.append(timeEl(at));
     tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name?' · '+t.name:''}`),st,when,cell);
@@ -240,7 +252,7 @@ $('gc-run').onclick=busyHandler($('gc-run'),async()=>{
   $('gc-result').textContent=`Removed ${r.orphans} file(s), freed ${fmtBytes(r.bytes)}.`;
   await statusAgain();
 });
-$('status-tab').onclick=run(statusPage);
+$('status-tab').onclick=run(()=>{statusAt='';return statusPage()});
 $('status-refresh').onclick=busyHandler($('status-refresh'),statusPage);
 // Off-disk copies (hub 1.26): its own script, loaded here so both looks have it (skipped when bundled).
 if(!window.__AIHUB_BUNDLED){const s=document.createElement('script');s.src=new URL('offsite.js',document.currentScript.src).href;s.async=false;document.head.append(s)}

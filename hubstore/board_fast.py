@@ -48,6 +48,8 @@ def to_review(c,r,now,by='you'):
  h=c.execute('SELECT status,worker_proposal,lease_saved FROM prompt_handoffs WHERE id=?',(r['handoff'],)).fetchone()
  if not h or h['status']=='pending': raise ValueError('No computer has started it yet, so there is nothing to review. Pause or cancel it instead')
  if h['status']!='claimed' or h['worker_proposal']: raise ValueError('Its run has already finished: its answer goes to review at the board\'s next look')
+ from hubstore.cloud_agents import cloud_handoff
+ if cloud_handoff(c,r['handoff']): raise ValueError('It works in the cloud: stop it, or wait and bring its result back')   # 1.247.0
  early=c.execute('SELECT * FROM board_early WHERE task=?',(r['id'],)).fetchone()
  if early and early['handoff']==r['handoff']: raise ValueError('It is already being moved to review')
  v=board_live.live_view(c,r)

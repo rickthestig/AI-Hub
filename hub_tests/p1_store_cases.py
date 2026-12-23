@@ -49,7 +49,7 @@ class P1AuthzAndGuardrailsTests(_ServerMixin,unittest.TestCase):
   except Exception: pass
   try: _lc._put('portal_login',{'on':False})
   except Exception: pass
-  try: store.hub_mode_set(self._old_mode)
+  try: store.hub_mode_set(self._old_mode,confirm=True)
   except Exception: pass
 
  def test_home_claim_and_release_blocked_on_protected_project(self):
@@ -174,7 +174,7 @@ class P1StatusLimitsAndSSRFTests(_ServerMixin,unittest.TestCase):
   except Exception: pass
   try: store.audit_trail_settings_set(webhook=False,syslog=False)
   except Exception: pass
-  try: store.hub_mode_set(self._old_mode)
+  try: store.hub_mode_set(self._old_mode,confirm=True)
   except Exception: pass
 
  def test_hub_status_strips_alerts_and_counts_for_restricted_and_multiuser_keys(self):

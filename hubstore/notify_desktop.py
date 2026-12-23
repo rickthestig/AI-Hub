@@ -29,7 +29,7 @@ def _nd_hash(token): return 'desktop:'+hashlib.sha256(token.encode()).hexdigest(
 def _nd_install(install):
  if not (isinstance(install,str) and ND_INSTALL_RE.fullmatch(install)): raise ValueError('Open this page in the AI Hub desktop app to get alerts in it')
  return install
-def nd_add(install,name,events,user=''):
+def nd_add(install,name,events,user='',by=''):
  """A destination for the desktop app with this install id: a new token each time; the app's earlier destination, if any, keeps its id,
  name and choices (events None) and gets the new token. Returns the destination's view and the token, which is never shown again."""
  from hubstore.notify import _nt_add, _nt_forget, _nt_view
@@ -42,11 +42,12 @@ def nd_add(install,name,events,user=''):
   if old:
    c.execute(f"UPDATE {table} SET endpoint=?,name=?,enabled=1,failures=0,last_error=''"+(',events=?' if events is not None else '')+' WHERE id=?',
              (endpoint,name,*((json.dumps(events),) if events is not None else ()),old['id']))
+   if not user: c.execute('UPDATE notify_targets SET added_by=? WHERE id=?',(by,old['id']))   # 1.251.0: whoever sits at it now
    c.execute('DELETE FROM notify_desktop_inbox WHERE target=?',(old['id'],))
    view=_nt_view(c.execute(f'SELECT * FROM {table} WHERE id=?',(old['id'],)).fetchone())
  if old: _nt_forget(); return dict(view,token=token)
  from hubstore.notify import _nt_events
- return dict(_nt_add('desktop',name,endpoint,{'install':install},events if events is not None else _nt_events(None,person=bool(user)),user=user),token=token)
+ return dict(_nt_add('desktop',name,endpoint,{'install':install},events if events is not None else _nt_events(None,person=bool(user)),user=user,by=by),token=token)
 def _nd_keys(r):
  try: k=json.loads(r['keys'])
  except (ValueError,TypeError): return {}
@@ -111,13 +112,13 @@ def nd_seen(ids):
   rows=c.execute(f"SELECT target,at,app FROM notify_desktop_seen WHERE target IN ({','.join('?'*len(ids))})",ids).fetchall()
  return {r['target']:{'at':r['at'],'app':r['app']} for r in rows}
 
-def notify_desktop_add(install,name='',events=None):
+def notify_desktop_add(install,name='',events=None,_actor=None):
  """Admin (portal, inside the AI Hub desktop app): get the hub's alerts in this desktop app. install: the app's install id (the app tells
  its page). The answer carries the app's alert token once, which the page hands straight to the app; the hub keeps only its hash. The same
  app again gets a new token and keeps its name and choices unless they are given."""
- from hubstore.notify import _nt_events, _nt_name
+ from hubstore.notify import _nt_by, _nt_events, _nt_name
  chosen=_nt_events(events) if events is not None else None
- return nd_add(install,_nt_name(name,'Desktop app'),chosen)
+ return nd_add(install,_nt_name(name,'Desktop app'),chosen,by=_nt_by(_actor))
 def notify_mine_desktop_add(key,install,name='',events=None):
  """A person's own alerts in the AI Hub desktop app (their own page, inside the app), when the owner allows their phones and computers."""
  from hubstore.notify import _nt_events, _nt_name

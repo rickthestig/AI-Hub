@@ -69,10 +69,16 @@ Module map, in import order (each imports only modules above it, so there are no
              filters, export, retention and forwarding to syslog or a webhook (hubweb/audit_web.py decides what is recorded)
   computers  computers, enrollment, home devices
   agent_status  what each agent is doing now (working, asking, stopped), what it last did (results) and the owner's reply to it
+  agent_asks  what an agent on a computer waits for its person to answer (hub 1.251.0): shown to that person alone, answered once, a command
+             allowed only as it was shown (hubweb/ask_ops.py, static/js/agent-asks.js, docs/answer-an-agent.md)
   conversation_carry  a handoff that takes the sending computer's agent conversation along, sealed for the receiving computer (off
              by default; docs/conversation-carry.md)
   handoffs   continue a project on another computer
+  ask_files  pictures and files sent with a quick task, a message of a conversation or a board item (hub 1.241.0): sizes, names, the secret check, who
+             gets them (docs/talk-with-an-agent.md)
   prompt_handoffs  hand a task (a prompt alone) to a computer or a connector and get its reply back
+  talks      conversations with an agent (hub 1.241.0): each message is a quick task, and the next one goes on where the last one ran
+             (hubweb/talk_ops.py, static/js/talk.js, docs/talk-with-an-agent.md)
   task_routing  route tasks sent to "auto": who listens, their tags, agents, usage left and load, and the owner's rules
                 (prompt_handoffs calls it from inside its functions, never at import, so the order above still holds)
   task_inbox the owner's side of routing: the inbox, routing options, per-key settings and rules
@@ -228,6 +234,10 @@ Module map, in import order (each imports only modules above it, so there are no
                  the owner in Approvals; Clean up deletes what it made (docs/run-live.md)
   cost_ledger    the cost ledger (hub 1.173.0): each board attempt's estimate, hold and reported cost reconciled once; duplicate, late and
                  corrected reports, unknown cost kept visible across restarts and months (docs/cost-ledger.md)
+  revision_names a short name on a revision (hub 1.243.0): shown in History, found by search, never pruned
+  review_store   the tables of the two below, made early: files a person marked as read, and their notes on lines
+  review_guide   a change in the order to read it (hub 1.243.0), by rules: core, what uses it, tests, documents, folded; reading marks
+  review_notes   notes on a line, sent together to the agent that made the change, and what became of their place in the next version
   decision_inbox the decision inbox (hub 1.174.0): one review page per incident from Approvals, with evidence, risk, cost, owner and next
                  safe action; defer keeps its place and a newer revision voids an earlier look (docs/decision-inbox.md)
   automation_control  automation control per project (hub 1.175.0): hand-outs, merges and deploys by themselves or not, a time window,
@@ -257,6 +267,25 @@ Module map, in import order (each imports only modules above it, so there are no
                    a cool-down, a cap, no loops, and events' text quoted as data; board items, routines and alerts through their own paths
   setup_package    setup packages (hub 1.180.0): one project's files, template, decisions and policy carried to another hub, preview, import, undo
                  in history, a small packet per task with sources and token savings, access checked on every read (docs/project-decisions.md)
+  widget_pages     pages of widgets people make (hub 1.244.0): name, icon, ready-made ones, copies, tabs, sharing and removing with Undo
+  prompt_blanks    blanks such as {{goal}} in saved prompts and routines (hub 1.244.0): their kinds, filling them in, and each person's last answers
+  task_templates   board tasks kept for later (hub 1.244.0): title, detail, size, priority, criteria, first choice of agent, blanks
+  git_work_remote, git_work  work from GitHub and GitLab (hub 1.245.0): a linked repository's issues, failed checks and the hub's own pull requests
+                   as board work, each once, quoted as data, read at intervals with the link's token; "Fixes #12" in the commit that closes an issue
+  board_table      what the board's table shows that the board does not carry (hub 1.244.0): runs, and reported cost and tokens, per open task
+  cloud_agents     board tasks handed to a provider's cloud on a person's own plan (hub 1.247.0): the switches, what a computer can start, one
+                 run per task, and its result back as a staged change; the computer talks to the provider, the hub never does
+  hub_health       what is wrong with this hub (hub 1.248.0): the alerts in plain words and checks of its own, each with one fix that runs what a
+                   button elsewhere does, "fixed" only after a new look, and lines left for a while; after everything it looks at
+  again_key, again the same failure in several runs (hub 1.249.0): which line tells what went wrong and what of it stays the same (pure), and the
+                   problems made of them, with their runs, the board task that looks at one, and whether it came back
+  bring_in         rules and chats a person already has, compared and saved as memories one by one, with one Undo (hub 1.250.0, docs/bring-in.md)
+  text_runs        a model gets a text and gives a text back, with no tools (hub 1.252.0): who can write, by the routing rules of the projects the text is
+                   from; a quick task given to exactly that writer (client/aihubclient/text_runs.py)
+  hub_answers      Ask the hub (hub 1.252.0): the sources for a question that its asker may read, an answer written from them on request, and how long
+                   both stay (hubweb/answer_ops.py, static/js/hub-answers.js, docs/ask-the-hub.md)
+  session_lessons  what a finished session taught, offered to its person to keep as a memory or in a skill (hub 1.253.0, docs/lessons.md): by a press, by
+                   itself where they switched it on, or by an agent (suggest_keep); nothing is kept without them
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

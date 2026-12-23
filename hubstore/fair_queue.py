@@ -96,7 +96,8 @@ def queue_settings_set(on: bool | None=None,reserve_interactive: int | None=None
  return cur
 
 # ---- why it waits ---------------------------------------------------------------------------------------------------------------------------
-def _resource(note,status):
+def _resource(note,status,later=''):
+ if later: return 'the time set for it ('+later[0].lower()+later[1:]+')'   # 1.242.0: hubstore/send_later.py
  n=(note or '').lower()
  if 'kept for work a person asked for' in n or 'maintenance already has' in n: return 'reserved room for work a person asked for'
  if 'tasks at once' in n: return 'the board\'s slots (Board settings, parallel)'
@@ -106,6 +107,12 @@ def _resource(note,status):
  if 'depends' in n: return 'the tasks it depends on'
  if 'busy' in n or 'no agent' in n or 'nobody' in n or 'free agent' in n: return 'agents busy or none listening'
  return 'a free agent' if status=='todo' else 'its review'
+def _later(c,t,now):
+ """1.242.0: (when, in words) this waiting task may go out, with its group's, or None when it may now."""
+ if t['status']!='todo': return None
+ group=[m for m in _board._group_members(c,t) if m['id']!=t['id'] and m['status']=='todo' and not m['handoff']] if not t['stage'] else []
+ at=[x[0] for m in (t,*group) for x in [_board.send_later.not_before_at(c,m['id'],m['product'],now)] if x]
+ return (max(at),_board.send_later.not_before_wait(c,t,now,group)) if at else None
 def _avg(c):
  r=c.execute("SELECT avg(finished-sent) FROM (SELECT finished,sent FROM board_tasks WHERE status='done' AND sent IS NOT NULL AND finished IS NOT NULL AND finished>sent ORDER BY finished DESC LIMIT 50)").fetchone()[0]
  return float(r) if r else float(AVG_DEFAULT)
@@ -141,8 +148,9 @@ def queue_explain(task_id: str):
   pos=ids.index(t['id'])+1; avg=_avg(c); slots=max(1,s['parallel']); busy=sum(per.values())
   hosts=_hosts(c,t); free=[h for h in hosts if not h['blocks']]
   waves=math.ceil(max(0,pos-max(0,slots-busy))/slots)
-  est=round(waves*avg)
-  limiting=_resource(t['note'],t['status'])
+  est=round(waves*avg); nb=_later(c,t,now)
+  if nb: est=max(est,round(nb[0]-now))
+  limiting=_resource(t['note'],t['status'],nb[1] if nb else '')
   if limiting.startswith("a computer") or limiting.startswith('agents'):
    more=round(math.ceil(max(0,pos-max(0,slots-busy)-1)/slots)*avg)
    what_if=f'One more eligible computer that is on and free could take it about {max(0,est-more)//60} minutes sooner'+(' (it could start at once)' if pos==1 else '')
@@ -165,7 +173,7 @@ def queue_view():
   order=_waiting(c,now); per,kinds,maint=_running(c); conf=_conf(c); names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects')}; placed={r[0] for r in c.execute('SELECT task FROM board_places')}
   items=[dict(id=t['id'],title=t['title'],project=names.get(t['project'],t['project'] or ''),kind=_kind(t,maint),priority=t['priority'],placed=t['id'] in placed,
               waited_minutes=round((now-t['created'])/60),aged=bool(conf['aging_hours'] and now-t['created']>=conf['aging_hours']*3600),
-              limiting=_resource(t['note'],t['status']),note=_cut(t['note'] or '',160)) for t in order[:50]]
+              limiting=_resource(t['note'],t['status'],(_later(c,t,now) or ('',''))[1]),note=_cut(t['note'] or '',160)) for t in order[:50]]
   s=_board._settings(c)
  return dict(settings=conf,parallel=s['parallel'],running=dict(by_project={names.get(k,k) or '(no project)':v for k,v in per.items()},by_kind=kinds),
              waiting=items,more=max(0,len(order)-50))

@@ -111,5 +111,5 @@ def me_undo_restore_of(device_id,id):
  def ctx(c):
   from hubstore.sso import _me
   p=_me(c,device_id)
-  return dict(person=p['id'],owner=False,name=p['name'])
+  return dict(person=p['id'],owner=False,name=p['name'],key=device_id)   # key: 1.250.0, a restore that asks what they may do now (hubstore/bring_in.py)
  return _undo_restore(id,ctx)

@@ -190,7 +190,7 @@ class HubAssistantTests(_Base):
   self.assertIn('Assist '+self.t,a['answer'])
   with self.assertRaises(ValueError): store.hub_assistant_ask('web','')
  def test_a_key_sees_only_projects_it_may_read(self):
-  store.hub_mode_set('multi'); self.addCleanup(store.hub_mode_set,'single')
+  store.hub_mode_set('multi'); self.addCleanup(store.hub_mode_set,'single',True)
   sam=store.person_add('Sam '+self.t,'member'); k=store.tokens_create('Sam laptop '+self.t,sam['id'])['id']
   self.assertNotIn(self.tid,[e['ref'] for e in store.hub_assistant_ask(k,'what is running')['evidence']])
   self.assertIn('not one you may read',store.hub_assistant_ask(k,f'who changed src/app.py in Assist {self.t}')['answer'])

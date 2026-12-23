@@ -33,10 +33,15 @@ A phone or computer can have **Quiet hours**: two times in that device's own clo
 
 Tapping an alert opens the hub where you act on it: a board alert opens the Board, something waiting for your yes opens Approvals, a failed deploy opens its project, a hub alert opens Status, and an update opens Settings, Updates. An alert with an **Allow** button opens that one ask. If the hub is already open, it moves there instead of opening a second window.
 
+An alert that an agent waits for you opens its question, when that computer sends its agents' questions to the hub ([answer-an-agent.md](answer-an-agent.md), 1.251.0). On the phones, computers and desktop apps you added yourself such an alert says what is asked, for example "may I run npm install?", at most 300 characters and with what looks like a password blanked. Chat channels, other people and co-owners only get that an agent asks. So does a phone added before 1.251.0 on a hub with other people: press **Update this device** on it once. `aihub.py answers on --no-text` on that computer leaves the question out everywhere, until `--text`. No alert has a button that allows a command.
+
 The same alert twice (the same kind and title) replaces the first on the phone instead of piling up. Alerts that need you are sent as urgent, so a phone that is asleep shows them at once; the rest may wait for the phone's next wake.
 
 ## When something is off
 
+- **What is wrong with the hub, and a button for it (1.248.0):** the top of **Status** ([hub-health.md](hub-health.md)). It shows more than what is sent as an alert.
+- **The same failure keeps coming back (1.249.0):** only for a place where you tick it. Once when a problem is listed and once each time it is back
+  after it was fixed ([problems-that-come-back.md](problems-that-come-back.md)).
 - **Nothing arrives on iPhone:** the hub must be opened from the Home Screen icon, not from Safari, when you press Get alerts on this device. iOS 16.4 or later is needed.
 - **Nothing arrives on Android:** check that notifications are allowed for the installed app (Android Settings, Apps) and that battery saving is not stopping it.
 - **A place shows "last try failed" or that alerts wait for it (1.238.0):** the hub could not reach it (no internet, a busy or broken service). Its alerts are kept and go again by themselves, after waits that grow from 15 seconds to half an hour, also after the hub restarts. At most 50 wait for a place, none longer than 3 days. When the place answers again, up to three go one by one and more than that as one summary, so nothing floods your phone. A chat service that does not take the summary gets them one by one instead, a few at a time; an alert it refuses even then is gone, and the page says how many were. **Try again** sends them now.

@@ -122,11 +122,16 @@ async function approvals(){
   panel.hidden=!r.allowed;if(!r.allowed)return;
   const rows=[];
   for(const i of r.waiting){
-    const content=i.kind==='skill'||i.kind==='memory'||i.kind==='change',shown=el('pre',undefined,'me-diff');shown.hidden=true;
+    const content=i.kind==='skill'||i.kind==='memory'||i.kind==='change',shown=el('div',undefined,'me-change');shown.hidden=true;   // 1.243.0: in the order to read it (static/js/guided-review.js)
     const look=content?[button('Show changes','ghost',async()=>{   // 1.52.0: what a yes to a skill version or hub-wide memory change would change
       if(!shown.hidden){shown.hidden=true;return}
       const d=await api('me_review_diff',{id:i.id});
-      shown.textContent=(d.planted||[]).map(f=>`To look at: ${f.why} (${f.path?f.path+' ':''}line ${f.line})${f.excerpt?': '+f.excerpt:''}\n`).join('')+(d.conflicts&&d.conflicts.length?'It no longer applies to the latest revision: '+d.conflicts.map(x=>x.path+' ('+x.reason+')').join('; '):d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.');
+      const seen=(d.planted||[]).map(f=>el('p',`To look at: ${f.why} (${f.path?f.path+' ':''}line ${f.line})${f.excerpt?': '+f.excerpt:''}`,'note small-note'));
+      if(d.files.length&&!(d.conflicts&&d.conflicts.length)&&typeof gvMount==='function'){
+        const host=el('div');shown.replaceChildren(...seen,host);shown.hidden=false;
+        if(await gvMount(host,{item:i.id},{ops:{guide:'me_review_guide',file:'me_review_file',mark:'me_review_mark'},args:{id:i.id},notes:false}).catch(()=>null))return;
+      }
+      shown.replaceChildren(...seen,el('pre',(d.conflicts&&d.conflicts.length?'It no longer applies to the latest revision: '+d.conflicts.map(x=>x.path+' ('+x.reason+')').join('; '):d.files.length?d.files.map(f=>f.diff+(f.truncated?'… diff cut here\n':'')).join('\n'):'Nothing would change: it matches what is there now.'),'me-diff'));
       shown.hidden=false;
     })]:[];
     rows.push(row(`${i.project_name}: ${i.what}`,[`asked by ${i.asked_by}`,when(i.at),i.summary||'',i.kind==='tracker'&&i.excerpt?'“'+i.excerpt+'”':'',i.kind==='tools'?(i.tools||[]).map(x=>x.name+': '+(x.reason||'no reason given')).join('; '):'',i.stale?'changed since it was proposed':'',i.checks?(i.checks.note||'checks '+i.checks.state):'',i.live_checks?i.live_checks.note:''].filter(Boolean).join(' · '),...look,

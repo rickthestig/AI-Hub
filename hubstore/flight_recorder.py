@@ -48,7 +48,8 @@ FR_CASE_PAD=3600        # a detection case's window is widened this much each si
 FR_SOURCES=('audit','board','status','result')
 FR_KINDS=('change','read','refused','board','status','result')
 FR_PORTAL_OPS=frozenset({'agents_stop','agents_resume','tokens_revoke','agent_key_revoke','guardrail_key_set','handoff_prompt','handoff_to_device',
- 'prompt_handoff_create','approval_approve','approval_decline','deploy_approve','deploy_reject','conversation_fresh'})   # plus every board_ change
+ 'prompt_handoff_create','approval_approve','approval_decline','deploy_approve','deploy_reject','conversation_fresh','talk_send','talk_stop',
+ 'agent_ask_answer','agent_ask_allow','me_agent_ask_answer','me_agent_ask_allow'})   # plus every board_ change; agent_ask_*: 1.251.0, who answered or allowed what an agent asked, a person on their own page too
 FR_SAVE_OPS=('checkpoint','patch_files','restore_revision')
 FR_SKIP_OPS=('key_check','request_refused','refused_calls_left_out')   # a key turned away at the door is the audit trail's and the detections', not an agent's work
 _FR_LOCK=threading.Lock()
@@ -181,7 +182,7 @@ def _fr_save_facts(c,project,revision):
 def _fr_from_audit(c,r,s,cache):
  """One audit trail entry as a recorder entry, or None when the recorder leaves it out."""
  op=r['op']; key=r['key']
- if op.startswith(('flight_','detection_','me_')) or op in FR_SKIP_OPS or r['kind']=='sign-in': return None
+ if (op.startswith(('flight_','detection_','me_')) and op not in FR_PORTAL_OPS) or op in FR_SKIP_OPS or r['kind']=='sign-in': return None
  if op=='agent_status' and r['outcome']=='ok': return None   # Agents now changes are recorded from the states themselves
  if key=='web' or not key or key.startswith('ps_'):   # the portal, or a person's own browser: only what steers agents
   if not key or r['kind']!='change' or not (op.startswith('board_') or op in FR_PORTAL_OPS): return None

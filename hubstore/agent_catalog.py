@@ -8,6 +8,8 @@ import json, re, time
 from hubstore.db import connect
 
 AGENT_RE=re.compile(r'[a-z0-9][a-z0-9._-]{0,39}')
+CLOUD_AGENTS=('codex-cloud','claude-cloud')   # hub 1.247.0: agents a provider runs in its cloud (hubstore/cloud_agents.py), never one a computer reports as installed
+def is_cloud(agent): return agent in CLOUD_AGENTS
 AGENTS_MAX=40; MODELS_MAX=400; MODELS_TOTAL=2000; MODEL_MAX=120; NAME_MAX=60
 MODEL_OK=re.compile(r'[^\x00-\x1f\x7f]+')
 with connect() as c:
@@ -22,6 +24,7 @@ def _clean(agents):
   raise ValueError(f'agents: {{agent: {{"name": ..., "models": [...], "unattended": true}}}} for up to {AGENTS_MAX} agents')
  out={}; total=0
  for k,v in agents.items():
+  if k in CLOUD_AGENTS: continue   # 1.247.0
   if not isinstance(k,str) or not AGENT_RE.fullmatch(k): raise ValueError('agents: an agent is a short lower-case name such as claude or opencode')
   if isinstance(v,list): v={'models':v}
   if not isinstance(v,dict): raise ValueError(f'agents: {k} is {{"name": ..., "models": [...], "unattended": true}}')
@@ -53,6 +56,8 @@ def agent_models_report(device_id,agents: dict):
   c.execute('DELETE FROM agent_models WHERE device=?',(device_id,))
   for k,(name,models,unattended) in got.items():
    c.execute('INSERT INTO agent_models VALUES(?,?,?,?,?,?)',(device_id,k,name,json.dumps(models),int(unattended),now))
+  from hubstore.text_runs import text_agents_saved
+  text_agents_saved(c,device_id,agents,now)   # 1.252.0: which of them can write a text with their tools shut off
  return {'saved':len(got)}
 def _catalog(c):
  """{key id: {agent: dict(name, models, unattended)}} of what each key's client last reported."""

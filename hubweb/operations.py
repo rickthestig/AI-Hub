@@ -44,11 +44,16 @@ def handoff_send(project_id,to='',note='',agent=''):
  """Admin (portal): hand a project to a device; recorded as coming from the web portal."""
  return store.handoff_create('web',project_id,to,note,agent)
 ADMIN['handoff_send']=handoff_send
-def prompt_handoff_send(prompt,to='',agent=''):
+def prompt_handoff_send(prompt,to='',agent='',files=None,_actor=None):
  """Admin (portal): hand a task (a prompt alone) to a computer or a connector; recorded as coming from the web portal, which shows the reply."""
- return store.prompt_handoff_create('web',prompt,to,agent)
+ if not files: return store.prompt_handoff_create('web',prompt,to,agent)
+ from hubstore import ask_files   # 1.241.0: ids talk_file_put gave; the task goes only to a computer that can take them
+ files=ask_files.files_check(files); owner=(_actor or {}).get('user') or ''
+ return dict(store.prompt_new('web',prompt,to,agent,files=True,link=lambda c,id: ask_files.files_attach(c,owner,files,'h:'+id)),files=len(files))
 def prompt_handoff_read(id):
  """Admin (portal): one prompt handoff with its whole prompt and reply."""
+ with store.connect() as c:
+  if c.execute('SELECT 1 FROM text_runs WHERE handoff=?',(id,)).fetchone(): raise ValueError('No such prompt handoff')   # 1.252.0: a text run holds what one person may read; its own page shows it to them
  return store.prompt_handoff_get('web',id)
 ADMIN.update(prompt_handoff_send=prompt_handoff_send,prompt_handoff_read=prompt_handoff_read)
 ADMIN.update(LOGIN_OPS); ADMIN.update(PORTAL_OPS)  # connector sign-in setup (password + TOTP, passkeys): the portal only
@@ -98,11 +103,20 @@ UNAUDITED+=('backup_full_get',)
 # and reads the recovery key (fresh sign-in for both changes and the key).
 ADMIN.update({f.__name__:f for f in (store.atrest_status,store.atrest_set,store.atrest_recovery_key)})
 UNAUDITED+=('atrest_status',)
-def prompt_handoffs_list(limit: int=30,waiting_first: bool=False):
+def prompt_handoffs_list(limit: int=30,waiting_first: bool=False,_actor=None):
  """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply; one a routine sent names it (routine)."""
  rows=store.prompt_handoffs_list(limit,waiting_first); names=store.routine_names([r['id'] for r in rows])
  for r in rows:
   if r['id'] in names: r['routine']=names[r['id']]
+ from hubstore import ask_files, talks   # 1.241.0: the conversation of yours it is in, whether you may go on from it, and its files
+ mine=talks.talk_ids((_actor or {}).get('user') or '',[r['id'] for r in rows])
+ with store.connect() as c:
+  board={r[0] for r in c.execute("SELECT handoff FROM board_tasks WHERE handoff<>''")}; taken={r[0] for r in c.execute('SELECT handoff FROM talk_turns')}
+  for r in rows:
+   if r['id'] in mine: r['talk']=mine[r['id']]
+   elif r['from_device']=='web' and not r['project'] and not r['background'] and r['status'] in ('answered','failed') and r['id'] not in board and r['id'] not in taken: r['goes_on']=True
+   files=ask_files.files_view(c,'h:'+r['id'])
+   if files: r['files']=files
  return rows
 ADMIN['prompt_handoffs_list']=prompt_handoffs_list
 # Search across everything (hubstore/search_all.py): the portal's Projects search ("Everything") and Jump to. A read, so not audit-logged.
@@ -316,6 +330,10 @@ DEVICE.update(project_deps_get=store.project_deps_get)
 ADMIN.update({f.__name__:f for f in (store.widgets_get,store.widget_save,store.widget_delete,store.widget_layout_set,store.widget_layout_reset,
  store.widget_share,store.widgets_hub_set)})
 UNAUDITED+=('widgets_get','widget_layout_set','widget_layout_reset')
+# 1.244.0: pages of widgets people make (hubstore/widget_pages.py, static/js/widget-pages.js): every admin role makes, names, orders and removes its
+# own; sharing one is owners' (deny by default). The order of your tabs is a view setting, not written to the older portal log.
+ADMIN.update({f.__name__:f for f in (store.widget_page_save,store.widget_page_tabs,store.widget_page_remove,store.widget_page_share)})
+UNAUDITED+=('widget_page_tabs',)
 # 1.214.0: Undo for deletes (hubstore/undo.py, static/js/undo.js): what the portal's delete of a memory, routine, widget or lesson kept comes
 # back with undo_restore. Any admin role may call it (admins._EVERY) and the store decides: a widget only for the person who deleted it,
 # the rest only for owners. It changes things, so it is written to the audit log like the delete it takes back.
@@ -637,6 +655,10 @@ ADMIN.update(decision_request_changes=store.decision_request_changes)
 ADMIN.update(setting_effective=store.setting_effective)
 UNAUDITED+=('setting_effective',)
 UNAUDITED+=('upcoming_runs',)
+# 1.242.0: the same as days of a week (hubstore/week.py, docs/week.md); a quick task or saved prompt sent once, later (hubstore/send_later.py,
+# docs/send-later.md), and board work that does not go out before a time. Owners only, like quick tasks, routines and the board.
+ADMIN.update({f.__name__:f for f in (store.week_runs,store.send_later,store.later_list,store.later_read,store.later_options,store.later_change,store.later_cancel,store.later_now,store.board_not_before_set)})
+UNAUDITED+=('week_runs','later_list','later_read','later_options')
 # 1.216.0: the provider list for Docker workers (hubstore/worker_providers.py, docs/worker-providers.md, static/js/worker-providers.js;
 # Settings, Infrastructure, Model providers for Docker workers). Owners only (no narrower admin role lists them). A provider names a key
 # file, never a key. A worker's computer reads which listed models it may be asked to run (DEVICE; names only, no address, no key).
@@ -652,6 +674,66 @@ ADMIN.update({f.__name__:f for f in (store.event_rules_get,store.event_rule_save
  store.event_rules_hub_get,store.event_rules_hub_set,store.project_event_rules)})
 DEVICE.update(project_event_rules=store.project_event_rules)
 UNAUDITED+=('event_rules_get','event_rule_try','event_rules_hub_get','project_event_rules')
+# 1.241.0: conversations with an agent, and files with a request (hubweb/talk_ops.py, hubstore/talks.py, hubstore/ask_files.py,
+# docs/talk-with-an-agent.md). Owners' in the portal, each their own; people have theirs on their own page (hubweb/sso_ops.py). A computer reads
+# the files of a task it has taken and says which agent runs a conversation. Reading is not audited, sending is (never the words).
+from hubweb import talk_ops as _talk_ops   # noqa: E402
+ADMIN.update(_talk_ops.ADMIN); UNAUDITED+=_talk_ops.UNAUDITED
+DEVICE.update(_talk_ops.DEVICE)
+# 1.246.0: a running preview opened on another device (hubweb/preview_ops.py, hubstore/preview_open.py, docs/open-previews.md): the switches and opening
+# are the owners'; people open those of their projects from their own page (hubweb/sso_ops.py). Opening and closing are audited, looking is not.
+from hubweb import preview_ops as _preview_ops   # noqa: E402
+ADMIN.update(_preview_ops.ADMIN); UNAUDITED+=_preview_ops.UNAUDITED
+# 1.242.0: a rule tried over the past and why it did or did not run (hubstore/rule_tries.py; auditors and security admins read them too), and how a
+# recipe's flow starts by itself (hubstore/flow_starts.py, docs/recipes.md): owners only, like routines and flows. Reading and trying are not audited.
+ADMIN.update({f.__name__:f for f in (store.event_rule_history,store.event_rule_decisions,store.flow_starts_get,store.flow_starts_set,store.flow_starts_log,store.flow_starts_try)})
+UNAUDITED+=('event_rule_history','event_rule_decisions','flow_starts_get','flow_starts_log','flow_starts_try')
 # 1.224.0: What's new after an update: the hub's own release notes since a version, for the portal's card (hubstore/release_notes.py)
 ADMIN.update(release_notes=store.release_notes)
 UNAUDITED+=('release_notes',)
+# 1.243.0: a change in the order to read it, with reading marks and notes on a line that go to its agent (hubstore/review_guide.py,
+# hubstore/review_notes.py, docs/reviewing-changes.md, static/js/guided-review.js), and a name for a revision (hubstore/revision_names.py).
+# Auditors and security admins read, mark and keep notes of their own; who may send them follows Request changes and a reply on the board
+# (checked inside). A person reads the changes waiting for their yes the same way on their own page (hubweb/sso_ops.py me_review_*).
+ADMIN.update({f.__name__:f for f in (store.review_guide,store.review_file,store.review_mark,store.review_note_save,store.review_note_delete,store.review_drafts,store.review_notes_send,store.revision_name_set)})
+UNAUDITED+=('review_guide','review_file','review_mark','review_note_save','review_note_delete','review_drafts')
+# 1.244.0: the board as a table (hubstore/board_table.py): how often each open task went out, and its reported cost and tokens
+ADMIN.update(board_figures=store.board_figures)
+UNAUDITED+=('board_figures',)
+# 1.244.0: prompts with blanks and task templates (hubstore/prompt_blanks.py, hubstore/task_templates.py): owners', as routines and adding to the
+# board are (deny by default); reading the templates is every admin role's. What someone last answered is only told to them.
+ADMIN.update({f.__name__:f for f in (store.routine_blanks_save,store.routine_blanks_last,store.routine_run_filled,store.task_templates_list,store.task_template_save,
+ store.task_template_delete,store.task_template_last,store.task_template_use)})
+UNAUDITED+=('routine_blanks_last','task_templates_list','task_template_last')
+# 1.245.0: work from GitHub and GitLab (hubstore/git_work.py, docs/git-work.md, static/js/git-work.js): a project's Settings tab, under its Git link.
+# Owners' in the portal (auditors and security admins read it, deny by default for the rest); on a hub for more than one person a project's maintainers
+# on their own page (hubweb/sso_ops.py me_git_work_*). No key switches it on or picks: it starts paid work. Reading and trying are not audited.
+ADMIN.update({f.__name__:f for f in (store.git_work_get,store.git_work_set,store.git_work_try,store.git_work_list,store.git_work_take,store.git_work_item_set,store.git_work_look)})
+UNAUDITED+=('git_work_get','git_work_try','git_work_list')
+# 1.247.0: cloud agents (hubstore/cloud_agents.py, docs/cloud-agents.md, static/js/cloud-agents.js): owners' (they use a plan and send words to a
+# provider); auditors and security admins read the settings. A computer says what it can start and how the cloud task it took is going.
+ADMIN.update({f.__name__:f for f in (store.cloud_agents_get,store.cloud_agents_set,store.cloud_project_set,store.cloud_look_again,store.cloud_give,store.cloud_result,store.cloud_stop)})
+DEVICE.update({f.__name__:f for f in (store.cloud_agents_report,store.cloud_report)})
+UNAUDITED+=('cloud_agents_get','cloud_agents_report','cloud_report')
+# 1.248.0: what is wrong with this hub, with one button that fixes it (hubweb/health_ops.py, hubstore/hub_health.py, docs/hub-health.md): owners,
+# security admins and auditors read it, owners press the buttons. A fix is audited as the operation behind it (server.py); reading is not audited.
+from hubweb import health_ops as _health_ops   # noqa: E402
+ADMIN.update(_health_ops.ADMIN); UNAUDITED+=_health_ops.UNAUDITED
+DEVICE.update(_health_ops.DEVICE)   # 1.249.0: the failures that keep coming back in a project, for an agent that met one (hubstore/again.py); the rest of them is in ADMIN
+# 1.250.0: Bring in (hubweb/bring_ops.py, hubstore/bring_in.py, docs/bring-in.md): rules and chats a person has, picked and saved as memories. Owners',
+# as the import on Memories is; people have theirs on their own page (hubweb/sso_ops.py). Saving is audited, looking is not.
+from hubweb import bring_ops as _bring_ops   # noqa: E402
+ADMIN.update(_bring_ops.ADMIN); UNAUDITED+=_bring_ops.UNAUDITED
+# 1.251.0: answering an agent that waits on a computer, from the portal or a phone (hubweb/ask_ops.py, hubstore/agent_asks.py, docs/answer-an-agent.md):
+# each owner their own computers' agents; people have theirs on their own page. Every answer is audited, looking is not. A computer asks and hears.
+from hubweb import ask_ops as _ask_ops   # noqa: E402
+ADMIN.update(_ask_ops.ADMIN); UNAUDITED+=_ask_ops.UNAUDITED
+DEVICE.update(_ask_ops.DEVICE)
+# 1.252.0: Ask the hub (hubweb/answer_ops.py, hubstore/hub_answers.py, docs/ask-the-hub.md): owners' in the portal, each their own; people have theirs on
+# their own page (hubweb/sso_ops.py). No operation for a key: an agent has brief_me and memory_find.
+from hubweb import answer_ops as _answer_ops   # noqa: E402
+ADMIN.update(_answer_ops.ADMIN); UNAUDITED+=_answer_ops.UNAUDITED
+# 1.253.0: suggestions from finished work (hubweb/suggest_ops.py, hubstore/session_lessons.py, docs/lessons.md): owners', each their own; people have
+# theirs on their own page. Switching on that the hub looks by itself needs a fresh sign-in (portal_login.STEPUP), since it uses a plan.
+from hubweb import suggest_ops as _suggest_ops   # noqa: E402
+ADMIN.update(_suggest_ops.ADMIN); UNAUDITED+=_suggest_ops.UNAUDITED

@@ -184,7 +184,7 @@ class AfterPullTests(Base):
         super().setUp(); self.root = self.folder(after_pull=[['deploy']], revision=4)
 
     def sync(self, ran, revision=5, ok=True, pull=None):
-        def do_pull(root):
+        def do_pull(root, revision=None):
             state = aihub.load(root / '.aihub' / 'state.json')
             if pull: raise pull
             aihub.save(root / '.aihub' / 'state.json', {**state, 'revision': max(state['revision'], 5)})

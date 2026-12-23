@@ -306,7 +306,7 @@ class BackgroundJobTests(unittest.TestCase):
   look(False); self.assertEqual(len(told),2); self.assertIn('working again',told[1])
  def test_every_sweep_of_the_board_thread_exists(self):
   from hubweb import maintenance
-  self.assertEqual([n for n,_ in maintenance.SWEEPS if not callable(getattr(store,n,None))],[]); self.assertEqual(len({x for _,x in maintenance.SWEEPS}),14)
+  self.assertEqual([n for n,_ in maintenance.SWEEPS if not callable(getattr(store,n,None))],[]); self.assertEqual(len({x for _,x in maintenance.SWEEPS}),16)
 
 class PartialBackupTests(unittest.TestCase):
  def setUp(self):
@@ -411,7 +411,7 @@ class DatabaseFaultTests(unittest.TestCase):
   for op in ('prompt_handoff_report','prompt_handoff_reply','tasks_report','propose_change','patch_files','plan_signin_return'): self.assertEqual(self.raised('database or disk is full',op)[0].status_code,503)
  @unittest.skipIf(_dbm.PG,'SQLite only')
  def test_a_disk_that_is_really_full(self):
-  p=store.create_project('Full '+tag())['id']; real=sqlite3.connect
+  p=store.create_project('Full '+tag())['id']; real=sqlite3.connect; _dbm.close_cached(); c=real(_dbm.DB,timeout=30); c.execute('VACUUM'); c.close()   # room that earlier tests freed would take the file
   class Full(_dbm.Connection):
    def __init__(s,*a,**k): super().__init__(*a,**k); s.execute(f"PRAGMA max_page_count={s.execute('PRAGMA page_count').fetchone()[0]}")
   own=_dbm.Connection

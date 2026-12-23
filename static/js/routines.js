@@ -173,12 +173,15 @@ function routineForm(r,done){
   const save=el('button',r?'Save routine':'Add routine','primary'),cancel=el('button','Cancel','sm ghost');cancel.type='button';cancel.onclick=finish;
   const actions=el('div',undefined,'row-actions');actions.append(save,cancel);
   const recipe=recipeFields(r);recipe.kind.addEventListener('change',()=>{text.required=!recipe.kind.value});
-  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),recipe.box,onL,actions);
+  const blanks=typeof pbEditor==='function'?pbEditor({text:()=>text.value,fields:r?.blanks,fresh:!r,alone:()=>!!kind.value}):null;   // 1.244.0: blanks such as {{goal}} (static/js/prompt-blanks.js)
+  if(blanks){text.addEventListener('input',blanks.sync);kind.addEventListener('change',blanks.sync)}
+  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),...(blanks?[blanks.box]:[]),recipe.box,onL,actions);
   form.onsubmit=busyHandler(save,async()=>{
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
-    const saved=await api('routine_save',{id:r?.id||'',name:name.value,prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),
+    const sent={id:r?.id||'',name:name.value,prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),
       schedule:routineSchedule(kind.value,every,unit,at,days),tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'',utc_offset:-new Date().getTimezoneOffset(),enabled:on.checked,
-      ...(recipe.get()!==null?{recipe:recipe.get()}:{})});
+      ...(recipe.get()!==null?{recipe:recipe.get()}:{})};
+    const saved=await (blanks?.any()?api('routine_blanks_save',{routine:sent,fields:blanks.fields()}):api('routine_save',sent));
     notice(`Saved "${saved.name}": ${saved.when.toLowerCase()}`+(saved.note?'. '+saved.note:'.'));
     finish();await routinesRefresh(true);
   });
@@ -215,8 +218,9 @@ function routineRow(r){
     runs.ontoggle=run(async()=>{if(runs.open)box.replaceChildren(...(await api('recipe_runs',{id:r.id,limit:20})).map(x=>recipeRun(r,x)))});
     if(rec.last){const last=el('span');last.append(el('small','Last run: ','muted'),recipeRun(r,rec.last));info.append(last)}
     info.append(runs);
-    if(typeof recipeFlowOpen==='function'){const f=el('button','Flow','link-button');f.type='button';f.onclick=run(()=>recipeFlowOpen(r));info.append(f)}   // hub 1.157.0: steps, approvals and recovery
+    if(typeof recipeFlowOpen==='function'){const f=el('button','Flow','link-button');f.type='button';f.onclick=run(()=>recipeFlowOpen(r));info.append(f);if(r.flow_starts)info.append(el('small',' starts by itself: '+r.flow_starts,'muted'))}   // hub 1.157.0: steps, approvals and recovery
   }else info.append(task);
+  if(r.blanks)info.append(el('small','Asks for '+r.blanks.map(f=>f.name).join(', '),'muted'));   // 1.244.0
   if(r.note)info.append(el('small',r.note,'muted'));
   if(r.last_run&&!rec){
     const last=el('span');last.append(el('small','Last run: ','muted'),routineRunLine(r.last_run));info.append(last);
@@ -235,7 +239,9 @@ function routineRow(r){
   const a=el('span',undefined,'row-actions');
   const send=el('button',rec?'Run now':'Send now','sm');send.type='button';
   send.onclick=busyHandler(send,async()=>{
-    const x=await api('routine_run',{id:r.id});
+    const values=r.blanks&&typeof pbAsk==='function'?await pbAsk({title:(rec?'Run ':'Send ')+'"'+r.name+'"',fields:r.blanks,answers:()=>api('routine_blanks_last',{id:r.id}),texts:[['What goes out',r.prompt]],yes:rec?'Run now':'Send now'}):undefined;   // 1.244.0
+    if(values===null)return;
+    const x=values?await api('routine_run_filled',{id:r.id,values}):await api('routine_run',{id:r.id});
     notice(x.outcome==='failed'?'Not sent: '+x.detail:x.outcome==='done'?`"${r.name}" ran: see Recipe runs.`:x.outcome==='skipped'?x.detail:(x.detail||`Sent "${r.name}" to ${r.to_label}.`),x.outcome==='failed');
     await routinesRefresh(true);if(typeof promptRefresh==='function')await promptRefresh();
   });
@@ -251,7 +257,8 @@ function routineRow(r){
   del.onclick=busyHandler(del,async()=>{   // 1.214.0: at once, with Undo for ten seconds (static/js/undo.js)
     const got=await api('routine_delete',{id:r.id,undo:true});undoOffer(undoText(r.name),got,()=>routinesRefresh(true));await routinesRefresh(true);
   });
-  a.append(send,edit,toggle,del);row.append(a);
+  a.append(send);if(typeof laterRoutine==='function')a.append(laterRoutine(r));   // hub 1.242.0: once, later (static/js/send-later.js)
+  a.append(edit,toggle,del);row.append(a);
   return row;
 }
 async function routinesRefresh(full){

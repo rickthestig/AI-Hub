@@ -10,7 +10,7 @@
 
 /* ---- 1. Page title ---- */
 let polishHub='',polishCount=0;
-const POLISH_PLACES={home:'',projects:'Projects',connections:'Connect devices',board:'Board',skills:'Skills',memories:'Memories',status:'Status',settings:'Settings'};
+const POLISH_PLACES={home:'',projects:'Projects',connections:'Connect devices',board:'Board',talk:'Talk',skills:'Skills',memories:'Memories',status:'Status',settings:'Settings'};
 function polishPlace(){
   const v=typeof currentView==='string'?currentView:'home';
   if(v==='detail')return typeof current==='object'&&current&&current.name?String(current.name):'Project';

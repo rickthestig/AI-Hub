@@ -144,6 +144,19 @@ next look. The same goes for a file with the name of a folder (`Tool` and `tool/
 - Agent rules use the name an agent gives `agent_status` for its session. Any agent can choose that name, so a rule that must hold should name
   the key or the computer, which the hub can prove.
 
+- Since hub 1.245.0, `git_propose` with `update` (the id of an open request of the agent's own, or of one the board gave it to follow up) replaces what
+  that request holds: the whole change once more, on top of the linked branch as it is now, which also settles a conflict. `git_link_status` with
+  `request` shows what it changes now.
+- Since hub 1.245.0 a yes merges the version of the request that Approvals showed. If it changed since, nothing is merged and the list shows the new one.
+- With a GitHub token that lacks **Checks: read** (hub 1.245.0) the hub goes by GitHub Actions and commit statuses, for which the token needs
+  **Actions: read**. It does not see the checks of other apps then, so make those required in GitHub's branch protection if you use branch mode.
+  When it can read neither, the panel and one alert name the missing permission.
+
+## Work from GitHub or GitLab
+
+Issues, failed checks and comments on the hub's own pull requests can become work on the agent board (hub 1.245.0). It is off until you switch it on,
+in this panel under *Work from GitHub*. See [git-work.md](git-work.md).
+
 ## Limits and timing
 
 The hub looks at each linked branch every 60 seconds by default (30 seconds to 1 hour), and at once after a save. A link that fails waits

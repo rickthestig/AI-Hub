@@ -59,6 +59,8 @@ def takeover_begin(task: str,_actor=None):
   if t['kind']!='task' or not t['project']: raise ValueError('Only a task with a project can be taken over')
   if t['status'] in ('done','cancelled'): raise ValueError('That task is finished')
   if c.execute("SELECT 1 FROM tk_sessions WHERE task=? AND state='held'",(task,)).fetchone(): raise ValueError('It is already taken over')
+  from hubstore.cloud_agents import cloud_waits
+  if cloud_waits(c,task): raise ValueError('It works in the cloud, so there is nothing here to take over. Stop waiting for it first')   # 1.247.0
   draft=''; staged=[]
   h=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(t['handoff'],)).fetchone() if t['handoff'] and t['handoff']!='api' else None
   if h:
@@ -164,6 +166,8 @@ def takeover_return(id: str,token: str,instructions: str='',_actor=None):
   c.execute("UPDATE tk_sessions SET state='returned',instructions=?,returned=?,lease_until=0,token_hash='',updated=? WHERE id=?",(ins,now,now,id))
   c.execute("DELETE FROM board_paused WHERE task=? AND by='takeover'",(r['task'],))
   board._set(c,r['task'],now,status='todo',handoff='',note='')
+  from hubstore.cloud_agents import cloud_asked
+  cloud_asked(c,r['task'],now)   # 1.247.0: you sent it to the next worker (one of yours: a cloud agent would not get the correction)
   board._event(c,r['task'],f"{by} handed it back"+(f" with a correction to {len(json.loads(r['files']))} file(s)" if r['diff'] else '')+(' and instructions' if ins else ''),now)
   r=_session(c,id)
  return _view(r,now)

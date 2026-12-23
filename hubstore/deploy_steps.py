@@ -106,5 +106,6 @@ def deploy_pipelines(limit: int = 12):
         except Exception: continue
         out.append(dict(project=pid, name=names.get(pid, pid), revision=st['revision'], state=st['state'],
                         homes=[dict(device=h['device'], label=h.get('label') or h['device'], state=h['state'], steps=h.get('steps', []),
-                                    failed_step=h.get('failed_step', '')) for h in st['homes']]))
+                                    failed_step=h.get('failed_step', ''),
+                                    parts=h.get('parts') if (h.get('parts') or {}).get('coming') else None) for h in st['homes']]))
     return dict(projects=out)

@@ -35,7 +35,8 @@ secrets, no members, no other home), makes a computer that allows Docker deploys
 - `AIHUB_PREVIEW=1` and `AIHUB_SYNTHETIC_DATA=1` in each service, so the project can seed sample data instead of real data.
 
 The deploy's answer names the local addresses (`Preview at http://127.0.0.1:PORT (service)`), shown in the pop-up. Open one on that
-computer, or through a tunnel you set up yourself; the hub opens no port, proxy route or share link.
+computer. Since hub 1.246.0 you can also open it on another device for a while, through the hub and after signing in, once you turn that on
+([open-previews.md](open-previews.md)). The hub still opens no port, proxy route or share link: the computer calls out for it.
 
 A preview is taken down (`deploy_teardown`: `docker compose down --volumes`, then its folder and agent.json entry go) and its project
 deleted when it expires, when you press Stop, when its task ends, or when the candidate changes (it shows Out of date at once). A computer

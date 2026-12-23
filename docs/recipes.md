@@ -60,6 +60,8 @@ answer comes. It is refused when:
 Preview, in the form or for a saved routine, shows the source revision, the files it would show and the ones it leaves out with why, and the
 text it would write or the prompt it would send. It sends and saves nothing.
 
+Your own words in a recipe may hold blanks such as `{{goal}}` (hub 1.244.0, [prompt-blanks.md](prompt-blanks.md)).
+
 ## Operations
 
 `routine_save(..., recipe={kind, project, trigger, paths, exclude, role, approval, destination, output, max_day, quiet})` ({} removes it),
@@ -83,8 +85,41 @@ on the recipe's row (Settings, Routines): steps are drawn in columns, so steps i
 - **Run it now** starts a run on the project's latest revision; Runs shows each step's state with Approve on approval steps.
 
 Operations: `recipe_flow_get`, `recipe_flow_set`, `recipe_flow_preview`, `recipe_flow_run`, `recipe_flow_runs`, `recipe_flow_approve`
-(portal). Code: hubstore/recipe_flows.py; tests: hub_tests/worklog_p2b_cases.py. A flow runs when you start it; the recipe's own
-trigger still runs the recipe's job, not the flow.
+(portal). Code: hubstore/recipe_flows.py; tests: hub_tests/worklog_p2b_cases.py. The recipe's own schedule or trigger
+runs the recipe's job, not the flow. The flow has its own, below.
+
+### Let a flow start by itself
+
+Hub 1.242.0. A flow starts only when you press Run it now, until you turn on more. Open the flow and unfold **Start by itself**:
+
+- **On a schedule:** every so often, or at a time of day on chosen days, in your time zone. "Leave a planned time out when nothing new was saved" skips a time when
+  nobody saved anything since the last run.
+- **After a save** to its project, once nobody saved for the quiet minutes (10, or what you set; 6 hours of steady saving at most). Several saves start one run,
+  and a step's Paths are compared with all of them. You can name the files that count.
+- **An event rule** can start it too: in the project's Settings tab, [When this happens, do that](event-rules.md), pick **Start a flow**.
+
+Press **Try it over** first: it lists when these settings would have started the flow over the last days, from the saves the hub still has, and the next planned
+times. It starts nothing.
+
+What always holds:
+
+- The run is the one Run it now makes. Approvals, the step limit, the project's policy, pause and budgets, and the rules for where work goes hold the same.
+- One run at a time. A planned time during a run is left out; a save waits and starts one run afterwards.
+- At most 4 starts in 24 hours, or what you set (1 to 24). Event rules count too. At the limit a planned time is left out; a save waits until the limit lets it
+  start, with the saves after it, and the flow says so.
+- A run starts whole: when one of its steps cannot be added to the board, none stays there.
+- No loops: a save that any flow or event rule made never starts a flow, also when you started that run by hand. A save by a key or an app while an agent
+  works for this flow counts as its own too, since an agent may save with another key. A save you make in the portal always counts.
+- While every agent is stopped, the project is archived, paused or outside its window, or the routine is turned off, a planned time is left out and a save waits.
+- A time missed while the hub was off starts one run when it is back, not one for each.
+- Three starts in a row that fail turn it off, and it says why.
+
+A run that ends well says nothing. A step that waits for your approval sends one alert (Alerts, "A task on the agent board needs you"), and a step that fails
+shows on the board as always. **What it decided lately** lists each start with how it ended, and each time or save that did not start one, with why (kept 30 days).
+[The next seven days](week.md) shows its planned times.
+
+Operations: `flow_starts_get`, `flow_starts_set`, `flow_starts_try`, `flow_starts_log` (portal, owners). Code: hubstore/flow_starts.py, static/js/flow-starts.js; tests:
+hub_tests/flows_cases.py.
 
 ## Not built yet
 

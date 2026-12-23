@@ -296,7 +296,8 @@ def work_log_export(device_id='web',format: str='md',filters: dict | None=None,l
 # ---- the daily list -------------------------------------------------------------------------------------------------------------------------
 def wl_daily(c,since,now,scope=('',[])):
  where,args=scope
- approvals=c.execute(f"SELECT count(*) FROM tasks WHERE status='held'{where}",args).fetchone()[0]   # the same project scope as the board's
+ from hubstore.approvals import deploys_held_count
+ approvals=deploys_held_count(c,where,args)   # the same project scope as the board's
  try: approvals+=c.execute(f"SELECT count(*) FROM change_proposals WHERE state='open'{where}",args).fetchone()[0]
  except Exception: pass
  stalled=[dict(id=r['id'],kind=r['kind'],title=r['title'])

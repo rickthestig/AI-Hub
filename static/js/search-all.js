@@ -12,7 +12,7 @@ function searchHitLines(kind,h){
     case 'projects':return [h.name,'Revision '+h.revision+(h.archived?' · archived':'')];
     case 'files':return [h.path,h.name+' · revision '+h.revision];
     case 'old_files':return [h.path,'Older version · '+h.name+' · revision '+h.revision];
-    case 'notes':return [h.name+' · revision '+h.revision,h.summary||''];
+    case 'notes':return h.label?[h.label,`Named revision ${h.revision} of ${h.name}`+(h.summary?' · '+h.summary:'')]:[h.name+' · revision '+h.revision,h.summary||''];   // label: hub 1.243.0, a revision someone named
     case 'memories':return [h.name,h.hub_wide?'Hub-wide memory':'Memory in '+h.project_name];
     case 'skills':return [h.name,'Skill · version '+h.version+(h.uses?' · used '+h.uses+(h.uses===1?' time':' times'):'')];
     case 'board':return [h.title,(h.item?'Board item':'Board task')+' · '+(BOARD_COLS.find(c=>c[0]===h.status)?.[1]||h.status)+(h.name?' · '+h.name:'')];   // hub 1.239.0
@@ -44,7 +44,8 @@ function everythingResults(res,words){
   const counts=res.counts||{},ranked=res.ranked||[],history=res.history;
   const total=Object.values(counts).reduce((a,b)=>a+b,0);
   const similar=searchSimilarSection(res.similar,words,true);   // 1.169.0: search by meaning, under the word results
-  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true),...similar];
+  const ask=searchAskThis();
+  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true),...ask,...similar];
   const many=k=>counts[k]>=50&&(k==='files'||k==='skills');   // those two stop counting at 50
   const rows=ranked.map(r=>{const b=searchHitButton(r.kind,r.hit,words,true);b.dataset.kind=r.kind;return b});
   const note=el('p','','results-note');
@@ -60,7 +61,13 @@ function everythingResults(res,words){
     chips.append(c);
   }
   say('');
-  return [note,...(kinds.length>1?[chips]:[]),...rows,...similar];
+  return [note,...(kinds.length>1?[chips]:[]),...ask,...rows,...similar];
+}
+/** Hub 1.252.0: what is typed, as a question to the hub (static/js/hub-answers.js), which looks for any of its words. */
+function searchAskThis(){
+  if(typeof askHubOpen!=='function'||!askHubOpen.may()||!$('search')||$('search').value.trim().length<3)return [];
+  const box=el('p',undefined,'small-note search-ask'),b=el('button','Ask this','sm');b.type='button';b.onclick=()=>askHubOpen($('search').value);
+  box.append(b,' ',el('span','Ask the hub looks for any of the words, and an agent can write an answer from what it finds.','muted'));return [box];
 }
 /* ---- Similar results (hub 1.169.0): what search by meaning (hubstore/meaning.py) finds that the words did not, under the word results of the
    Projects search and of the Skills and Memories filters. Empty, with no heading, while search by meaning is off or finds nothing close. ---- */
@@ -126,6 +133,14 @@ async function showFoundTask(id){
     body.append(el('h3',label),pre);
   }
   if(!t.reply)body.append(el('p','No answer yet.','muted'));
+  const seen=typeof rfShown==='function'?rfShown(t.files,x=>api('talk_file_read',{id:x})):null;if(seen)body.insertBefore(seen,body.children[2]||null);   // hub 1.241.0: what came with it
+  // hub 1.241.0: go on from it, or open the conversation it is in. Only your own quick tasks: not the board's, and not another person's
+  const acts=d.querySelector('.actions');acts.querySelector('.found-task-on')?.remove();
+  if(typeof promptContinue==='function'&&(typeof portalMay!=='function'||portalMay('talk_links'))){
+    const links=await api('talk_links',{handoffs:[id]}).catch(()=>null),talk=links&&links[id];
+    const on=links&&promptContinue({id,talk,goes_on:!talk&&!t.talk&&t.from_device==='web'&&!t.project&&!t.board&&!t.background&&['answered','failed'].includes(t.status)});
+    if(on){on.classList.add('found-task-on');on.addEventListener('click',()=>shut(d));acts.prepend(on)}
+  }
   openDialog(d);
 }
 /** Open a hit where it lives: a project or one of its revisions, the file preview, the memory or skill dialog, or the handoff. */

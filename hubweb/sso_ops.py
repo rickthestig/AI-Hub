@@ -8,6 +8,7 @@ PERSON_STEPUP: the calls that admit a new client or decide for others, which nee
 Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
 import urllib.parse
 import store
+from hubweb import answer_ops, ask_ops, bring_ops, health_ops, preview_ops, suggest_ops, talk_ops
 from hubweb import oidc, oauth_store as o, portal_login
 from hubweb.device_signin import device_code_approve, device_code_lookup
 
@@ -106,6 +107,15 @@ def me_clash_pick(device_id: str,id: str,path: str,keep: str,region: int | None=
 def me_review_diff(device_id: str,id: str):
  """What approving one waiting skill version or hub-wide memory change of me_approvals would change (a hub maintainer's own page)."""
  return store.review_diff_mine(device_id,id)
+def me_review_guide(device_id: str,id: str):
+ """One change of me_approvals in the order to read it (hub 1.243.0), with why each file stands where it does and the files you marked as read."""
+ return store.review_guide_mine(device_id,id)
+def me_review_file(device_id: str,id: str,path: str):
+ """The whole diff of one file of a change of me_approvals."""
+ return store.review_file_mine(device_id,id,path)
+def me_review_mark(device_id: str,id: str,files: list,read: bool=True):
+ """Mark files of a change of me_approvals as read, or not read ([{path, sig}] from me_review_guide). Yours alone, on all your devices."""
+ return store.review_mark_mine(device_id,id,files,read)
 # ---- a person's own alerts (hub 1.49.0, hubstore/notify_people.py; their page's Alerts panel, static/js/me-alerts.js) ----
 def me_alerts(device_id: str):
  """Your own alerts: whether you may have them on this hub, the events you may choose, and your phones, computers and channels."""
@@ -224,6 +234,16 @@ def me_widget_layout_set(device_id: str,page: str,layout: dict):
 def me_widget_layout_reset(device_id: str,page: str):
  """Forget your own arrangement of the page: it shows the one the hub's owners set, or the built-in one."""
  return store.me_widget_layout_reset_of(device_id,page)
+def me_widget_page_save(device_id: str,name: str='',icon: str='',id: str='',ready: str='',project: str='',like: str=''):
+ """Hub 1.244.0: make a page of widgets of your own (no id), or name one again. ready: start from a ready-made page (me_widgets_get ready_pages;
+ project for the one about a project). like: copy a page you see."""
+ return store.me_widget_page_save_of(device_id,name,icon,id,ready,project,like)
+def me_widget_page_tabs(device_id: str,order: list | None=None,off: list | None=None):
+ """The order of your pages' tabs, and the shared pages you took off them."""
+ return store.me_widget_page_tabs_of(device_id,order,off)
+def me_widget_page_remove(device_id: str,id: str,undo: bool=False):
+ """Remove a page you made. undo: keep it for an hour and answer with `undo`, the value me_undo_restore takes."""
+ return store.me_widget_page_remove_of(device_id,id,undo)
 # ---- a person's own account (hub 1.107.0, hubstore/accounts.py; their page's Your account panel, static/js/me-account.js) ------------------------
 def me_account_get(device_id: str):
  """Your account: your computers' keys and the apps you connected (each with its last use; never a secret), and whether your look and view
@@ -250,10 +270,10 @@ def me_event_rules(device_id: str,project_id: str=''):
  runs, and the choices for a new one."""
  return store.me_event_rules_of(device_id,project_id)
 def me_event_rule_save(device_id: str,project_id: str,when: str,then: str,id: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',text: str='',
- routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True):
+ routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True,flow: str=''):
  """Add an event rule to a project you maintain, or change one (id). As event_rule_save in the portal; you may run or watch only the project's
  own routines, and the hub's owners may keep rules that start work to themselves."""
- return store.me_event_rule_save_of(device_id,project_id,when,then,id,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled)
+ return store.me_event_rule_save_of(device_id,project_id,when,then,id,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow)
 def me_event_rule_switch(device_id: str,project_id: str,id: str,on: bool):
  """Turn an event rule of a project you maintain on or off."""
  return store.me_event_rule_switch_of(device_id,project_id,id,on)
@@ -263,14 +283,53 @@ def me_event_rule_delete(device_id: str,project_id: str,id: str,undo: bool=False
 def me_event_rule_try(device_id: str,project_id: str,id: str):
  """What an event rule of a project you maintain would do with the latest event of its kind. Starts, sends and records nothing."""
  return store.me_event_rule_try_of(device_id,project_id,id)
+def me_event_rule_history(device_id: str,project_id: str,id: str='',back: int | None=None,when: str='',then: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',
+ text: str='',routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,flow: str=''):
+ """When an event rule of a project you maintain would have run over the last days, saved or still being written, as event_rule_history says it (hub 1.242.0)."""
+ return store.me_event_rule_history_of(device_id,project_id,id,back,when=when,then=then,paths=paths,watch=watch,days=days,title=title,text=text,routine=routine,priority=priority,cooldown=cooldown,max_day=max_day,flow=flow)
+def me_event_rule_decisions(device_id: str,project_id: str,id: str,limit: int=50):
+ """What an event rule of a project you maintain decided lately: ran, held back and why, or did not match (hub 1.242.0)."""
+ return store.me_event_rule_decisions_of(device_id,project_id,id,limit)
+# ---- work from GitHub in the projects you are in (hub 1.245.0, hubstore/git_work.py; static/js/me-git-work.js) ---------------------------------------
+def me_git_work(device_id: str,project_id: str=''):
+ """Your projects that are linked to GitHub or GitLab, and what one of them (project_id, else the first) takes from there as work. Members see it, its
+ maintainers change it (edit)."""
+ return store.me_git_work_of(device_id,project_id)
+def me_git_work_set(device_id: str,project_id: str,settings: dict):
+ """Choose what becomes work in a project you maintain. As git_work_set in the portal."""
+ return store.me_git_work_set_of(device_id,project_id,settings)
+def me_git_work_try(device_id: str,project_id: str,settings: dict | None=None):
+ """What would become work now in a project you maintain, with these choices. Adds and changes nothing."""
+ return store.me_git_work_try_of(device_id,project_id,settings)
+def me_git_work_list(device_id: str,project_id: str,what: str='issues'):
+ """The open issues or pull requests of a project you maintain, to pick from."""
+ return store.me_git_work_list_of(device_id,project_id,what)
+def me_git_work_take(device_id: str,project_id: str,what: str,number: int):
+ """Put one issue of a project you maintain on the board, or ask for a review of a pull request."""
+ return store.me_git_work_take_of(device_id,project_id,what,number)
+def me_git_work_item_set(device_id: str,project_id: str,id: str,action: str):
+ """Start an item that waits for a yes in a project you maintain, or leave it."""
+ return store.me_git_work_item_set_of(device_id,project_id,id,action)
+def me_git_work_look(device_id: str,project_id: str):
+ """Ask GitHub or GitLab now for a project you maintain."""
+ return store.me_git_work_look_of(device_id,project_id)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
                                me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_desktop_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
                                me_chat_links,me_chat_link_code,me_chat_link_remove,me_conversations,me_conversation_fresh,
                                me_usage_alerts,me_usage_alert_set,me_usage_alert_remove,me_approval_link,me_approval_link_decide,
                                me_memory_check,me_memory_check_set,me_memory_keep,me_memory_history,me_memory_deleted,me_memory_restore,
-                               me_widgets_get,me_widget_save,me_widget_delete,me_undo_restore,me_widget_layout_set,me_widget_layout_reset,me_clash_get,me_clash_pick,
+                               me_widgets_get,me_widget_save,me_widget_delete,me_undo_restore,me_widget_layout_set,me_widget_layout_reset,me_widget_page_save,me_widget_page_tabs,me_widget_page_remove,me_clash_get,me_clash_pick,
                                me_account_get,me_account_set,me_key_rename,me_prefs_get,me_prefs_set,me_prefs_clear,me_flight,me_provenance,
-                               me_event_rules,me_event_rule_save,me_event_rule_switch,me_event_rule_delete,me_event_rule_try)}
+                               me_event_rules,me_event_rule_save,me_event_rule_switch,me_event_rule_delete,me_event_rule_try,me_event_rule_history,me_event_rule_decisions,
+                               me_git_work,me_git_work_set,me_git_work_try,me_git_work_list,me_git_work_take,me_git_work_item_set,me_git_work_look,
+                               me_review_guide,me_review_file,me_review_mark)}
 PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_alert_desktop_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
 PERSON_READS={'me_memory_history','me_memory_deleted','me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
- 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance','me_event_rules','me_event_rule_try'}   # access.READ_OPS: a read-only rule never stops these
+ 'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_widget_page_tabs','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance','me_event_rules','me_event_rule_try','me_event_rule_history','me_event_rule_decisions','me_git_work','me_git_work_try','me_git_work_list','me_review_guide','me_review_file','me_review_mark'}   # access.READ_OPS: a read-only rule never stops these
+PERSON.update(talk_ops.PERSON); PERSON_READS|=talk_ops.PERSON_READS   # 1.241.0: their own conversations with agents on their own computers (hubweb/talk_ops.py)
+PERSON.update(preview_ops.PERSON); PERSON_READS|=preview_ops.PERSON_READS   # 1.246.0: running previews of their projects (hubweb/preview_ops.py)
+PERSON.update(health_ops.PERSON); PERSON_READS|=health_ops.PERSON_READS   # 1.248.0: what is wrong with their own computers and keys (hubweb/health_ops.py)
+PERSON.update(bring_ops.PERSON); PERSON_READS|=bring_ops.PERSON_READS   # 1.250.0: their rules and chats as memories of their projects (hubweb/bring_ops.py)
+PERSON.update(ask_ops.PERSON); PERSON_READS|=ask_ops.PERSON_READS; PERSON_STEPUP|=ask_ops.PERSON_STEPUP   # 1.251.0: what the agents on their own computers ask them (hubweb/ask_ops.py)
+PERSON.update(answer_ops.PERSON); PERSON_READS|=answer_ops.PERSON_READS   # 1.252.0: what the hub holds about a question of theirs, within what they may read (hubweb/answer_ops.py)
+PERSON.update(suggest_ops.PERSON); PERSON_READS|=suggest_ops.PERSON_READS; PERSON_STEPUP|={'me_suggestions_set'}   # 1.253.0: suggestions from their finished sessions (hubweb/suggest_ops.py)

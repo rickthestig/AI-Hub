@@ -38,6 +38,11 @@ def _cr_meta(c,key,default=None):
  except (TypeError,ValueError): return default
  return v if default is None or isinstance(v,type(default)) else default
 def _cr_has(c,key): return bool(c.execute('SELECT 1 FROM meta WHERE key=?',(key,)).fetchone())
+def _deploys_held(c):
+ try:
+  from hubstore.approvals import deploys_held_count
+  return deploys_held_count(c)
+ except Exception: return 0
 def _cr_n(c,sql,args=()):
  try: r=c.execute(sql,args).fetchone(); return int(r[0] or 0) if r else 0
  except Exception: return None
@@ -196,7 +201,7 @@ def _ck_change_control(x):
  except Exception: pass
  homes=_cr_n(c,'SELECT COUNT(DISTINCT project) FROM homes'); guard=_cr_n(c,'SELECT COUNT(*) FROM removal_guard')
  review=_cr_n(c,'SELECT COUNT(*) FROM change_review'); appr=_cr_n(c,'SELECT COUNT(*) FROM approval_rules')
- held=_cr_n(c,"SELECT COUNT(*) FROM tasks WHERE status='held'")
+ held=_deploys_held(c)
  try:
   from hubstore.review_rules import review_mode
   sk,me=review_mode(c,'skills'),review_mode(c,'memories')

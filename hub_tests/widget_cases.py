@@ -24,7 +24,7 @@ class WidgetSingleTests(unittest.TestCase):
  def setUp(self): single(); clean(); self.addCleanup(clean)
  def test_the_built_in_layout_and_what_a_one_person_hub_offers(self):
   w=store.widgets_get()
-  self.assertEqual(w['mode'],'single'); self.assertEqual([p['id'] for p in w['pages']],['projects','status'])
+  self.assertEqual(w['mode'],'single'); self.assertEqual([p['id'] for p in w['pages']],['projects','status','project'])
   self.assertEqual(w['layouts']['projects'],dict(order=['right-now','approvals','agents-now'],size={},removed=[],hidden={},place={},came='built-in'))
   self.assertEqual(w['layouts']['status']['order'],['checks'])
   self.assertEqual(w['may'],dict(build=True,hub=False,share=False)); self.assertNotIn('settings',w)

@@ -13,7 +13,7 @@ static/js/board-views.js wraps board.js (boardPanel, boardCard, boardRefresh, bo
 statuses, review rules and Card detail choice are unchanged. Test: portal_tests/board_views_test.js.
 
 - **Board or List.** The same cards as columns or as one readable list. With no choice made, a window under 720 px starts on List; the choice is
-  kept in this browser (`aihub.board.view`). List hides an empty Needs you column and keeps each column's heading in view.
+  kept in this browser (`aihub.board.view`). Table (1.244.0, agent-board.md) is the third way to see it. List hides an empty Needs you column and keeps each column's heading in view.
 - **Three-line card.** Title (two lines at most), project and who has it, and one status in words with how long: Waiting for a worker · 8
   min, Running on eg-server · 3 min, Ready for your review, Waiting for 1 prerequisite, Paused, Being broken into tasks. A status is a mark
   and words, never colour alone. With Card detail Standard or Compact the other lines fold away, except an alert, settings that changed

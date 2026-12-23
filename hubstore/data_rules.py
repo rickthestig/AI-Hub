@@ -24,6 +24,7 @@ project or person and who acted, never the hold's reason. Nothing here names a c
 import json, secrets, sqlite3, time
 from hubstore.db import connect
 from hubstore.admins import admin_name
+from hubstore.agent_asks import _ak_tidy
 from hubstore.agent_status import _problems_tidy
 from hubstore.audit_trail import AT_DEFAULTS, _at_settings, audit_trail_settings_set
 from hubstore.blobs import _drop_blobs, _unreferenced
@@ -36,6 +37,7 @@ from hubstore.memory_versions import MV_DAYS, MV_KEEP, mv_tidy
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
 from hubstore.prompt_handoffs import _tidy as _prompt_tidy
+from hubstore.review_store import review_tidy
 from hubstore.revisions import _project_delete_in
 from hubstore.teamwork import _teamwork_values, hub_mode
 from hubstore.usage_cost import _uc_conf
@@ -71,7 +73,10 @@ _KEEP=(   # table, the copy's project, the copy's person, when a hold covers the
  ('usage_tokens','OLD.project',"COALESCE(OLD.user,'')",f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
  ('audit_trail','OLD.project','OLD.user',f'OLD.project IN {HELD_PROJECTS} OR OLD.user IN {HELD_USERS}'),
  ('agent_status','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),
- ('agent_save_problems','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'))   # 1.230.0
+ ('agent_save_problems','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),   # 1.230.0
+ ('agent_asks','OLD.project',_key_user('OLD.device'),f'OLD.project IN {HELD_PROJECTS} OR OLD.device IN {HELD_KEYS}'),   # 1.251.0
+ ('review_notes','OLD.project',f"CASE WHEN OLD.account IN {HELD_USERS} THEN OLD.account ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.account IN {HELD_USERS}'),   # 1.243.0: notes on lines of a change
+ ('hub_answers','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'))   # 1.252.0: questions, their sources and answers
 def _json(c,table,ref):
  return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
 def _copy(c,table,project_expr,user_expr,ref='OLD'):
@@ -291,6 +296,22 @@ def project_export(project_id: str,_actor=None):
   ex.rows(c,'failed_saves','SELECT agent,session,text,at FROM agent_save_problems WHERE project=? ORDER BY at DESC',(project_id,))   # 1.230.0
   _maybe(ex,c,'event_rules','SELECT * FROM event_rules WHERE project=? ORDER BY created DESC',(project_id,))   # 1.233.0 (hubstore/event_rules.py)
   _maybe(ex,c,'event_rule_runs','SELECT * FROM event_rule_runs WHERE project=? ORDER BY id DESC',(project_id,))
+  from hubstore.again import again_exported
+  _maybe(ex,c,'failures_again','SELECT * FROM again WHERE project=? ORDER BY last DESC',(project_id,),again_exported(_actor))   # 1.249.0 (hubstore/again.py)
+  _maybe(ex,c,'failures_again_runs','SELECT * FROM again_runs WHERE problem IN (SELECT id FROM again WHERE project=?) ORDER BY at DESC',(project_id,))
+  _maybe(ex,c,'event_rule_misses','SELECT * FROM rule_misses WHERE project=? ORDER BY id DESC',(project_id,))   # 1.242.0 (hubstore/rule_tries.py)
+  _maybe(ex,c,'flow_starts','SELECT s.* FROM flow_starts s JOIN recipes x ON x.routine=s.routine WHERE x.project=?',(project_id,))   # 1.242.0 (hubstore/flow_starts.py)
+  _maybe(ex,c,'flow_start_log','SELECT * FROM flow_start_log WHERE project=? ORDER BY id DESC',(project_id,))
+  _maybe(ex,c,'revision_names','SELECT revision,name,by_whom,at FROM revision_names WHERE project=? ORDER BY revision DESC',(project_id,))   # 1.243.0 (hubstore/revision_names.py)
+  _maybe(ex,c,'review_notes','SELECT * FROM review_notes WHERE project=? ORDER BY created DESC',(project_id,))   # 1.243.0 (hubstore/review_notes.py)
+  _maybe(ex,c,'suggestions',"SELECT * FROM lesson_more WHERE project=? AND person='' ORDER BY at DESC",(project_id,))   # 1.253.0: the hub account's own (hubstore/session_lessons.py); another person's are in their own export
+  _maybe(ex,c,'previews_opened','SELECT * FROM preview_openings WHERE project=? ORDER BY created DESC',(project_id,))   # 1.246.0 (hubstore/preview_open.py)
+  _maybe(ex,c,'task_templates','SELECT * FROM task_templates WHERE project=? ORDER BY created DESC',(project_id,))   # 1.244.0 (hubstore/task_templates.py)
+  _maybe(ex,c,'git_work','SELECT * FROM git_work WHERE project=?',(project_id,))   # 1.245.0 (hubstore/git_work.py)
+  _maybe(ex,c,'git_work_items','SELECT * FROM git_work_items WHERE project=? ORDER BY created DESC',(project_id,))
+  _maybe(ex,c,'cloud_agents','SELECT * FROM cloud_projects WHERE project=?',(project_id,))   # 1.247.0 (hubstore/cloud_agents.py)
+  _maybe(ex,c,'cloud_runs','SELECT * FROM cloud_runs WHERE project=? ORDER BY created DESC',(project_id,))
+  _maybe(ex,c,'agent_questions','SELECT id,agent,session,kind,title,body,state,how,answer,by_who,created,decided,why FROM agent_asks WHERE project=? ORDER BY created DESC',(project_id,))   # 1.251.0 (hubstore/agent_asks.py)
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
   _flight(ex,c,project=project_id)   # 1.127.0: the agent flight recorder's entries, opened (hubstore/flight_recorder.py)
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
@@ -311,8 +332,8 @@ def _flight(ex,c,project='',user=''):
   from hubstore.flight_recorder import flight_rows_for
   ex.data['flight_recorder']=flight_rows_for(c,project=project,user=user)
  except Exception: ex.data['flight_recorder']=[]   # an older database without the recorder's table
-def _maybe(ex,c,name,sql,args):
- try: ex.rows(c,name,sql,args)
+def _maybe(ex,c,name,sql,args,*more):
+ try: ex.rows(c,name,sql,args,*more)
  except sqlite3.OperationalError: ex.data[name]=[]   # a table a hubweb module makes, not there without it
 def person_export(user: str,_actor=None):
  """Admin (portal), multi-user hubs, owners and security admins (never an admin's data unless you are an owner): everything the hub keeps
@@ -340,15 +361,30 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'usage_alerts',"SELECT id,kind,scope,target,settings,enabled,created,updated,owner=? AS their_own FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user,user))   # 1.71.0
   ex.rows(c,'usage_alerts_sent','SELECT rule,at,title,body FROM usage_alert_log WHERE owner=? OR person=? ORDER BY at DESC',(user,user))
   _maybe(ex,c,'event_rules','SELECT * FROM event_rules WHERE by_user=? ORDER BY created DESC',(user,))   # 1.233.0: the rules they made
+  _maybe(ex,c,'git_work','SELECT project,settings,by_name,created,updated FROM git_work WHERE by_user=? ORDER BY created DESC',(user,))   # 1.245.0: where they switched on work from GitHub or GitLab
   _maybe(ex,c,'memory_checks','SELECT at,total,counts,names,title,body,sent FROM memory_check_log WHERE person=? ORDER BY at DESC',(user,))   # 1.80.0
   _maybe(ex,c,'widgets','SELECT id,spec,shared,created,updated FROM widget_defs WHERE owner=? ORDER BY created',(user,))   # 1.92.0: their own widgets and page layouts (hubstore/widgets.py)
   _maybe(ex,c,'widget_layouts','SELECT page,layout,updated FROM widget_layouts WHERE person=?',(user,))
+  _maybe(ex,c,'widget_pages','SELECT id,name,icon,everyone,grps,created,updated FROM widget_pages WHERE owner=? ORDER BY created',(user,))   # 1.244.0: the pages of widgets they made, and their tabs
+  _maybe(ex,c,'widget_page_tabs','SELECT data,updated FROM widget_page_tabs WHERE person=?',(user,))
+  _maybe(ex,c,'blank_answers','SELECT what,answers,at FROM blank_answers WHERE person=?',(user,))   # 1.244.0: their last answers to blanks (hubstore/prompt_blanks.py)
   _maybe(ex,c,'account','SELECT data,seq,updated FROM account_profiles WHERE account=?',(user,))   # 1.107.0: their account's sync switch and synced look and view choices (hubstore/accounts.py)
+  _maybe(ex,c,'review_notes','SELECT * FROM review_notes WHERE account=? ORDER BY created DESC',(user,))   # 1.243.0: their notes on changes, and the files they marked as read
+  _maybe(ex,c,'files_read','SELECT project,scope,path,at FROM review_reads WHERE account=? ORDER BY at DESC',(user,))
   _maybe(ex,c,'synced_choices','SELECT name,value,updated FROM account_prefs WHERE account=? AND value IS NOT NULL ORDER BY name',(user,))
+  _maybe(ex,c,'agent_conversations','SELECT id,title,target,agent,model,device,created,updated,archived FROM talks WHERE owner=? ORDER BY updated DESC',(user,))   # 1.241.0 (hubstore/talks.py); their messages are quick tasks, below
+  _maybe(ex,c,'agent_conversation_messages','SELECT x.* FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE t.owner=? ORDER BY x.talk,x.n DESC',(user,))
+  _maybe(ex,c,'questions_asked','SELECT id,thread,question,project,sources,text,created FROM hub_answers WHERE owner=? ORDER BY created DESC',(user,))   # 1.252.0 (hubstore/hub_answers.py)
+  _maybe(ex,c,'previews_opened','SELECT * FROM preview_openings WHERE person=? ORDER BY created DESC',(user,))   # 1.246.0 (hubstore/preview_open.py)
+  _maybe(ex,c,'suggestions','SELECT * FROM lesson_more WHERE person=? ORDER BY at DESC',(user,))   # 1.253.0: from their finished sessions, and their switch (hubstore/session_lessons.py)
+  _maybe(ex,c,'session_looks','SELECT * FROM session_looks WHERE person=? ORDER BY looked DESC',(user,))
+  _maybe(ex,c,'session_look_settings','SELECT settings,updated FROM session_look_people WHERE person=?',(user,))
+  _maybe(ex,c,'files_sent','SELECT id,place,name,mime,size,sha,created FROM ask_files WHERE owner=? ORDER BY created DESC',(user,))
   ex.rows(c,'quick_tasks',f"SELECT * FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks}) ORDER BY created DESC",(*keys,*keys,*keys))
   ex.rows(c,'handoffs',f'SELECT * FROM handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) ORDER BY created DESC',(*keys,*keys))
   ex.rows(c,'agents_now',f'SELECT device,agent,session,project,folder,state,task,updated FROM agent_status WHERE device IN ({marks}) ORDER BY updated DESC',tuple(keys))
   ex.rows(c,'failed_saves',f'SELECT device,agent,session,project,text,at FROM agent_save_problems WHERE device IN ({marks}) ORDER BY at DESC',tuple(keys))   # 1.230.0
+  _maybe(ex,c,'agent_questions',f'SELECT id,device,agent,session,project,kind,title,body,state,how,answer,created,decided,why FROM agent_asks WHERE device IN ({marks}) ORDER BY created DESC',tuple(keys))   # 1.251.0
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE user=? ORDER BY id DESC',(user,))
   _flight(ex,c,user=user)   # 1.127.0
   ex.rows(c,'offboarding','SELECT at,by,detail FROM person_offboards WHERE user=? ORDER BY at DESC',(user,))
@@ -385,6 +421,7 @@ def project_data_delete(project_id: str,confirm: str='',_actor=None):
   hashes=_project_delete_in(c,project_id)   # refuses a held project (Held)
   c.execute('DELETE FROM usage_tokens WHERE project=?',(project_id,)); c.execute('DELETE FROM agent_status WHERE project=?',(project_id,))
   c.execute('DELETE FROM agent_save_problems WHERE project=?',(project_id,))   # 1.230.0
+  c.execute('DELETE FROM agent_asks WHERE project=?',(project_id,))   # 1.251.0
   c.execute('DELETE FROM memory_marks WHERE scope=?',(project_id,))
   budgets=[r[0] for r in c.execute("SELECT id FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))]
   c.executemany('DELETE FROM usage_budget_alerts WHERE budget=?',[(b,) for b in budgets]); c.execute("DELETE FROM usage_budgets WHERE scope='project' AND target=?",(project_id,))
@@ -429,6 +466,8 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
   if not isinstance(confirm,str) or confirm!=u['name']: raise ValueError("To delete their data, type the person's name exactly")
   marks=_in(keys)
   c.execute(f"DELETE FROM prompt_handoffs WHERE from_device IN ({marks}) OR to_device IN ({marks}) OR COALESCE(claimed_by,'') IN ({marks})",(*keys,*keys,*keys))
+  from hubstore.again import again_forget_person
+  again_forget_person(c,keys)
   c.execute('DELETE FROM usage_tokens WHERE user=?',(user,))
   for scope_table,alerts,col in (('usage_budgets','usage_budget_alerts','budget'),('storage_quotas','storage_alerts','quota')):
    ids=[r[0] for r in c.execute(f"SELECT id FROM {scope_table} WHERE scope='person' AND target=?",(user,))]
@@ -450,9 +489,24 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    c.execute('DELETE FROM widget_defs WHERE owner=?',(user,)); c.execute('DELETE FROM widget_layouts WHERE person=?',(user,))
    from hubstore.widgets import _wg_forget
    for wid in mine: _wg_forget(c,wid)
+   from hubstore.widget_pages import wp_forget_person   # 1.244.0: and the pages they made
+   wp_forget_person(c,user)
+   from hubstore.prompt_blanks import pb_forget_person   # 1.244.0: and what they last answered to blanks
+   pb_forget_person(c,user)
+  except sqlite3.OperationalError: pass
+  try:   # 1.241.0: their conversations with agents and the files they sent (hubstore/talks.py, ask_files.py)
+   c.execute('DELETE FROM talk_turns WHERE talk IN (SELECT id FROM talks WHERE owner=?)',(user,)); c.execute('DELETE FROM talks WHERE owner=?',(user,)); c.execute('DELETE FROM ask_files WHERE owner=?',(user,))
+  except sqlite3.OperationalError: pass
+  for t in ('hub_answers','text_runs'): c.execute(f'DELETE FROM {t} WHERE owner=?',(user,))   # 1.252.0: their questions (hubstore/hub_answers.py)
+  try: c.execute('DELETE FROM preview_openings WHERE person=?',(user,))   # 1.246.0: the previews they opened (hubstore/preview_open.py)
+  except sqlite3.OperationalError: pass
+  try:   # 1.253.0: the suggestions from their finished sessions, and their switch
+   from hubstore.session_lessons import sug_forget_person
+   sug_forget_person(c,user)
   except sqlite3.OperationalError: pass
   try: c.execute('DELETE FROM undo_bin WHERE person=?',(user,))   # 1.214.0: a widget they deleted, kept for Undo (hubstore/undo.py)
   except sqlite3.OperationalError: pass
+  for t in ('review_reads','review_notes'): c.execute(f'DELETE FROM {t} WHERE account=?',(user,))   # 1.243.0 (hubstore/review_store.py)
   try:   # 1.107.0: their synced look and view choices (hubstore/accounts.py)
    c.execute('DELETE FROM account_prefs WHERE account=?',(user,)); c.execute('DELETE FROM account_profiles WHERE account=?',(user,))
   except sqlite3.OperationalError: pass
@@ -474,5 +528,7 @@ def data_rules_tick(now=None,force=False):
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)
   c.execute(f'DELETE FROM agent_status WHERE updated<? AND project NOT IN {HELD_PROJECTS} AND device NOT IN {HELD_KEYS}',(now-rt_days(c,'activity')*86400,))
   mv_tidy(c,now)   # 1.229.0: the versions of memories deleted a month ago (hubstore/memory_versions.py)
+  review_tidy(c,now)   # 1.243.0: marks and notes on changes nobody looks at any more (hubstore/review_store.py)
   _problems_tidy(c)   # 1.230.0: what went wrong with a save goes with its agent's row
+  _ak_tidy(c,now)   # 1.251.0: what agents asked their person (hubstore/agent_asks.py)
  return True

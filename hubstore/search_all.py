@@ -9,9 +9,11 @@ it left out, so a common word cannot flood the answer. Bodies are cut to a snipp
 phrase, how often the words appear, how recent it is, and a small weight per kind), and history=True also searches the older versions of files
 (group old_files): every file version kept in the newest checkpoints that is no longer the current one, read within a byte budget."""
 import json, math, time
+from hubstore.agent_asks import ak_body
 from hubstore.db import connect
 from hubstore.formats import _brief, _cut
 from hubstore.lookups import _label
+from hubstore.revision_names import rev_names_find
 from hubstore.search import search_files
 from hubstore.skills import skill_search
 from hubstore.meaning import meaning_catch_up, meaning_hits, meaning_model, meaning_part
@@ -66,13 +68,20 @@ def _find_names(c):
 def _find_updated(c):
  return {r['id']:r['updated'] for r in c.execute('SELECT id,updated FROM projects')}
 def _find_notes(c,words,names,now):
- out=[]
- for r in c.execute('SELECT project,revision,created,metadata FROM checkpoints ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
+ out=[]; labels={}   # 1.243.0: a revision someone named (hubstore/revision_names.py) is found by its name, however old it is
+ for r in c.execute('SELECT project,revision,name FROM revision_names'): labels[(r['project'],r['revision'])]=r['name']
+ called=rev_names_find(c,words,_find_all) if labels else []; first={(r['project'],r['revision']) for r in called}
+ for r in called:
   meta=json.loads(r['metadata'])
-  text='\n'.join(str(meta.get(k,'')) for k in ('summary','prompt','next_steps'))
+  out.append((dict(project=r['project'],name=names.get(r['project'],r['project']),revision=r['revision'],created=r['created'],label=r['name'],
+   summary=_brief(meta,160)['summary'],snippet=''),_rank('notes',words,r['name'],meta.get('summary',''),r['created'],now)))
+ for r in c.execute('SELECT project,revision,created,metadata FROM checkpoints ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
+  if (r['project'],r['revision']) in first: continue
+  meta=json.loads(r['metadata']); label=labels.get((r['project'],r['revision']),'')
+  text='\n'.join([str(meta.get(k,'')) for k in ('summary','prompt','next_steps')]+([label] if label else []))
   if not _find_all(text,words): continue
   summary=_brief(meta,160)['summary']
-  out.append((dict(project=r['project'],name=names.get(r['project'],r['project']),revision=r['revision'],created=r['created'],
+  out.append((dict(project=r['project'],name=names.get(r['project'],r['project']),revision=r['revision'],created=r['created'],**(dict(label=label) if label else {}),
    summary=summary,snippet=_find_snippet(text,words)),_rank('notes',words,meta.get('summary',''),text,r['created'],now)))
  return len(out),out
 def _find_memories(c,words,names,now):
@@ -85,8 +94,8 @@ def _find_memories(c,words,names,now):
   snippet=_find_snippet(r['body'],words)),_rank('memories',words,r['name'],r['body'],r['updated'],now)) for r in hits]
 def _find_handoffs(c,words,names,now):
  hits=[]
- for r in c.execute('SELECT id,from_device,to_device,prompt,reply,detail,status,created,claimed_by FROM prompt_handoffs ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
-  text=(r['prompt'] or '')+'\n'+(r['reply'] or '')+'\n'+(r['detail'] or '')
+ for r in c.execute('SELECT id,from_device,to_device,prompt,reply,detail,status,created,claimed_by FROM prompt_handoffs WHERE id NOT IN (SELECT handoff FROM text_runs) ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
+  r=dict(r,prompt=ak_body(r['prompt'])); text=(r['prompt'] or '')+'\n'+(r['reply'] or '')+'\n'+(r['detail'] or '')
   if _find_all(text,words): hits.append(('prompt',r['created'],r,text))
  for r in c.execute('SELECT id,project,revision,from_device,to_device,note,agent,status,created,claimed_by FROM handoffs ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
   text=(r['note'] or '')+'\n'+names.get(r['project'],r['project'])+'\n'+(r['agent'] or '')

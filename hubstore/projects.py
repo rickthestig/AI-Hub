@@ -4,6 +4,7 @@ from hubstore.db import connect
 from hubstore import environments, hosted_limits
 from hubstore.formats import _brief, _cut, clean_path
 from hubstore.lookups import _manifest, project
+from hubstore.revision_names import rev_names
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES   # hub 1.219.0: get_project says the limits a save meets (upload_limits)
 
 def list_projects():
@@ -103,6 +104,9 @@ def get_project(project_id: str, revision: int | None=None, history: bool=True, 
    _history_marks(c,project_id,p['history'])
   return p
 def _history_marks(c,project_id,rows):
+ named=rev_names(c,project_id)   # 1.243.0 (hubstore/revision_names.py)
+ for h in rows:
+  if h['revision'] in named: h['name']=named[h['revision']]
  from hubstore.provenance import pv_brief_for   # 1.128.0: each listed revision's signed provenance, in short (hubstore/provenance.py)
  signed=pv_brief_for(c,project_id,[h['revision'] for h in rows])
  for h in rows:

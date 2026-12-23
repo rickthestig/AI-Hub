@@ -8,7 +8,7 @@ One line each: who owns it, the newest version and what it still needs. The whol
 
 | ID | Owner | Version | What is left |
 |---|---|---|---|
-| [DASH](docs/work-items.md#dash) | Claude Duet | 1.240.0 | Widgets you can press, ready-made ones, limits: not yet used in a real browser. The board by hand (edit, order, bulk, filter): not yet used in a real browser. Alerts that wait out an outage: untried with a real chat service or phone. Linked hubs after a restore, replaced keys and the Git link: untried between two real hubs. Folders without git follow .gitignore: `aihub.py update` on each computer. Widgets you drag and resize (Arrange, docs/widgets.md): untried on a real phone, in Safari and Firefox. |
+| [DASH](docs/work-items.md#dash) | Claude Duet | 1.253.0 | Worth keeping?: untried on real sessions; looking by itself is off. Ask the hub: untried with a real model. Answer a waiting agent: `aihub.py update` (aihub-1.96.0), then `aihub.py answers on` at one computer in reach. Bring in: untried with a real chat export. Problems that keep coming back: watch real failures for a few days. What is wrong, on Status: not yet used in a real browser. Cloud agents: off; the owner switches it on. Previews from any device: off; the owner switches it on (hub and computer). Work from GitHub: off; the owner switches it on. Board table, pages of widgets, blanks, templates: not yet used in a real browser. Guided review, notes on a line: untried on a real change. Flows that start by themselves, send later, the week: untried on real flows. Talk with an agent, files with a request: `aihub.py update` (aihub-1.93.0) on each computer, then one real conversation. Widgets you can press, ready-made ones, limits: not yet used in a real browser. The board by hand (edit, order, bulk, filter): not yet used in a real browser. Alerts that wait out an outage: untried with a real chat service or phone. Linked hubs after a restore, replaced keys and the Git link: untried between two real hubs. Folders without git follow .gitignore: `aihub.py update` on each computer. Widgets you drag and resize (Arrange, docs/widgets.md): untried on a real phone, in Safari and Firefox. |
 | [SOLID](docs/work-items.md#solid) | Claude Duet | 1.234.0 | Not yet seen in a real browser: the memory History part, Back and Forward, the signed-out line, older revisions. On each computer: `aihub.py update`. |
 | [QOL](docs/work-items.md#qol) | Claude Duet | 1.227.0 | Live since revision 975 (Dec 22): the 15 feature ideas Erek picked on Dec 21 ("Build all 15"), as 1.211.0 to 1.226.0, one release page each in docs/releases/. Seen in a real browser on Dec 22 (14 of 15 work; docs/pending/qol-browser-look-1.226.0-2026-12-22.md); 1.227.0 holds the eight fixes Erek picked from that look. Still open from the audit: docs/audits/qol-2026-12-21/README.md. |
 | [FLOW](docs/work-items.md#flow) | Codex |  | Verify Home task creation, profile selection, deployment approvals and foreground sign-in on a test project. |
@@ -129,7 +129,7 @@ One line each: who owns it, the newest version and what it still needs. The whol
 
 ## Versions and where it runs
 
-- Hub 1.240.0, client aihub-1.92.0. What each version added: docs/releases/ (one page each) and [work items](docs/work-items.md). Production is eg-server: Docker Compose container `ai-hub-hub-1` (/home/eg/server/ai-hub/compose.yaml) behind SWAG at https://phpwizard.cc/ai, started after boot by the user unit `aihub-compose.service`.
+- Hub 1.253.0, client aihub-1.96.0. What each version added: docs/releases/ (one page each) and [work items](docs/work-items.md). Production is eg-server: Docker Compose container `ai-hub-hub-1` (/home/eg/server/ai-hub/compose.yaml) behind SWAG at https://phpwizard.cc/ai, started after boot by the user unit `aihub-compose.service`.
 - Saving this project queues a home sync and deployment gate. A checkpoint is not a live release. Check deploy_status and deploy_log. Last verified baseline was 682.
 - server.py wires RPC, MCP and access checks. hubstore/__init__.py maps data modules. Both portal themes share static/js/. Client CLI delegates to client/aihubclient/ (commands in cli.py, options in cli_parser.py, names passed on through FORWARDED in aihub.py).
 - Test a local copy first. Use targeted unittest cases in hub_tests/ via test_hub and client/tests, then verify the Linux gate. See README.md for setup.
@@ -204,20 +204,21 @@ RECOVERY (Codex, Dec 20). Recipe flows now finish when recovery depends on a blo
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 1064, 2026-12-22 19:19 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1186, 2026-12-23 05:13 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 1064, 2026-12-22):** Refresh the README for 1.240.0: changed README.md, 1.240.0.md, README.md
+**Latest save (revision 1186, 2026-12-23):** Refresh the README for 1.253.0: changed README.md
 
 **Earlier saves:**
-- Revision 1062, 2026-12-22: Refresh the README for 1.237.0: changed 1.237.0.md
-- Revision 1060, 2026-12-22: Refresh the README for 1.237.0: changed README.md, 1.237.0.md, README.md
-- Revision 1059, 2026-12-22: Hub 1.240.0, part 3 of 3: press a widget to open what is behind it, eleven ready-made widgets to start from, limits on a number (Warn at, Bad at), Duplicate, and cost and tokens as a widget source.
-- Revision 1058, 2026-12-22: Hub 1.240.0, part 2 of 3: press a widget to open what is behind it, eleven ready-made widgets to start from, limits on a number (Warn at, Bad at), Duplicate, and cost and tokens as a widget source. Th…
-- Revision 1057, 2026-12-22: Hub 1.240.0, part 1 of 3: press a widget to open what is behind it, eleven ready-made widgets to start from, limits on a number (Warn at, Bad at), Duplicate, and cost and tokens as a widget source. Th…
+- Revision 1185, 2026-12-23: Refresh the README for 1.253.0: changed README.md, README.md, 1.253.0.md
+- Revision 1183, 2026-12-23: Refresh the README for 1.252.0: changed README.md, 1.252.0.md
+- Revision 1181, 2026-12-23: Refresh the README for 1.252.0: changed README.md, 1.252.0.md, README.md
+- Revision 1180, 2026-12-23: Layout check: a dragged widget is aimed at the top of the page, not at its first widget, which makes room and moves away (held 1.253.0 back; the drag itself worked)
+- Revision 1179, 2026-12-23: Hub 1.253.0, part 5 of 5: suggestions from finished work, kept only by the person they are for; looking by itself is off. The last part wires it in.
 
-**Open on the board:** nothing.
+**Open on the board (1):**
+- Refresh the README for 1.253.0: under way, opencode on eg-server (computer) (any available agent)
 
-**Notes not merged yet:** 101 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 116 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->

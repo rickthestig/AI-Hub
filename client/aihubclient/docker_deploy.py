@@ -824,11 +824,15 @@ def _said(out, state, detail):
 USAGE = '''aihub.py deploys docker on|off|status
   on      let the hub's owner pick this computer's Docker stacks as deploy targets (agent.json "deploys": {"docker": true})
   off     stop: no stack is listed or deployed here (projects already running keep running)
-  status  whether it is on, whether Docker is here, and which projects deploy into which stack'''
+  status  whether it is on, whether Docker is here, and which projects deploy into which stack
+aihub.py deploys previews on|off|status
+  on      let a running preview here be opened on other devices through the hub (agent.json "deploys": {"previews": true}); no port is opened'''
 
 
 def main(hub, args):
     args = list(args or [])
+    if len(args) == 2 and args[0] == 'previews' and args[1] in ('on', 'off', 'status'):   # aihub-1.94.0: previews opened on other devices
+        return hub.client_part('preview_line').main(hub, args[1])
     if len(args) != 2 or args[0] != 'docker' or args[1] not in ('on', 'off', 'status'):
         print(USAGE); return 0 if args in ([], ['-h'], ['--help']) else 2
     conf = hub.agent_config()

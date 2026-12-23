@@ -15,7 +15,7 @@ import hashlib, json, queue, re, threading, time, urllib.error, urllib.request
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.identity import hub_name
-from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_open, _nt_people_on, _nt_person_rows, _nt_vapid, _nt_vapid_secret, notify_wanted, notify_wanted_people
+from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_open, _nt_people_on, _nt_person_rows, _nt_vapid, _nt_vapid_secret, notify_wanted, notify_wanted_people, nt_private_to
 from hubstore.notify_retry import nr_failed, nr_held, nr_keep, nr_ok, nr_tested, notify_retry
 from hubstore.redact import redact
 from hubstore.webpush import vapid_auth, wp_encrypt
@@ -40,26 +40,29 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open=''):
+def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None):
  msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
  if isinstance(open,str) and NT_OPEN_RE.fullmatch(open) and '..' not in open: msg['open']=open   # 1.109.0: the page a tapped push alert opens
  if isinstance(allow,str) and NT_ALLOW_RE.fullmatch(allow): msg['allow']=allow   # 1.72.0: the alert's Allow button
  if also: msg['also']=[e for e in also if e in NT_EVENTS]
  if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
  if only_people: msg['only_people']=True
+ if private: msg['private']=dict({k:v for k,v in _nt_message(event,private['title'],private['body'],open=private.get('open','')).items() if k in ('title','body','open')},user=private.get('user',''))   # 1.251.0
  return msg
-def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open=''):
+def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None):
  """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
  the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
  whose own destinations get it too when they chose the event. only_people (1.71.0: a person's own usage alert): their destinations alone,
  never the owner's. allow (1.72.0): the token of an Allow link (hubstore/allow_links.py), shown as a button or a link. open (1.109.0): the
- portal page a tapped push alert opens (#project/<id> and the like); by default its event's (NT_ROUTES). Never raises and never waits: an
+ portal page a tapped push alert opens (#project/<id> and the like); by default its event's (NT_ROUTES). private (1.251.0): {user, title, body, open}, other words for the phones, computers and desktop
+ apps of one person alone (user '': the hub's own account), those known to be theirs (notify.nt_private_to); every other destination, a co-owner's
+ phone and chat channels above all, gets title and body. Never raises and never waits: an
  alert must not break what it reports."""
  try:
   if only_people and not people: return False
   wanted=notify_wanted_people if only_people else notify_wanted
   if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open)); return True
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open,private)); return True
  except Exception: return False   # a full queue drops the alert
 def nt_queue_retry():
  """Have the worker send what waits (hubstore/notify_retry.py), once however often this is asked: one thread sends, so no alert goes twice."""
@@ -101,7 +104,7 @@ def notify_deliver(msg,only=None,force=False,person=False):
    people=msg.get('people') or []
    theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
   vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None; held=set() if force else nr_held(c)
- out=[]; now=time.time()
+ out=[]; now=time.time(); msg=dict(msg); private=msg.pop('private',None)   # 1.251.0: not kept for later either: an alert sent late says that it asked
  for table,group in (('notify_targets',rows),('notify_person_targets',theirs)):
   for r in group:
    chosen=json.loads(r['events'])
@@ -110,7 +113,8 @@ def notify_deliver(msg,only=None,force=False,person=False):
    if r['id'] in held:   # 1.238.0: it cannot be reached just now: the alert joins those that wait, instead of one more try each
     with connect() as c: nr_keep(c,r['id'],msg,now)
     out.append({'id':r['id'],'name':r['name'],'ok':False,'error':'Waits: this place cannot be reached just now'}); continue
-   ok,status,error=_nt_send(r,msg,vapid,conf['contact'],table)
+   mine=dict(msg,**{k:v for k,v in private.items() if k!='user'}) if private and r['kind'] in ('push','desktop') and private['user']==nt_private_to(r) else msg
+   ok,status,error=_nt_send(r,mine,vapid,conf['contact'],table)
    _nt_result(r,ok,status,error,table,None if force else msg,test=force); out.append({'id':r['id'],'name':r['name'],'ok':ok,'error':error})
  return out
 class _NtNoRedirect(urllib.request.HTTPRedirectHandler):

@@ -130,7 +130,7 @@ def handle_task(hub,task,conf):
   buffer=io.StringIO()
   if steps and not owed: after_pull_state(hub,root,{'owed':True})   # written first: a stop between the pull and the commands leaves it owed
   try:
-   with contextlib.redirect_stdout(buffer): hub.pull(root)  # refuses to overwrite local edits or a pending checkpoint
+   with contextlib.redirect_stdout(buffer): hub.pull(root,revision=task['revision'])  # no further than the task's own (aihub-1.94.0); refuses to overwrite local edits or a pending checkpoint
   except Exception:
    if steps and not owed and hub.load(root/'.aihub'/'state.json')['revision']==before: after_pull_state(hub,root,{'owed':False})   # nothing moved, so nothing is owed
    raise
@@ -288,6 +288,8 @@ def agent_loop(hub,once=False,interval=30):
      job=jobs.save_job(root)
      if not any(j['id']==job['id'] for j in here): jobs.add(hub,job,os.path.realpath(root),lane='save')
    if not once: jobs.tick(hub)
+   passing=None if once else getattr(hub,'preview_line_tick',None)   # aihub-1.94.0: previews here, opened on other devices
+   if passing: passing()
    if not once and time.time()-tidy_at>3600: tidy_at=time.time(); tidy.tick(hub)
    if faults: hub.log('agent: working again'+(f' after {faults} tries' if faults>1 else '')); faults=0; said=('',0)
    if restart and not once: hub.restart_receiver()

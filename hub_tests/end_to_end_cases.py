@@ -3,6 +3,7 @@ from hub_tests.fixtures import *  # noqa: F401,F403  (the shared namespace test_
 
 class EndToEnd(unittest.TestCase):
  """The real client against the real ASGI app over HTTP, with nginx's /remote/ -> /api/ rewrite in front."""
+ lifespan='auto'
  @classmethod
  def setUpClass(cls):
   import uvicorn, server
@@ -14,7 +15,7 @@ class EndToEnd(unittest.TestCase):
     cls.log.append((scope['method'],scope['path']))
     if cls.block_blob_get and scope['method']=='GET' and scope['path'].startswith('/api/blob/'): return await Response(status_code=403)(scope,receive,send)
    await server.app(scope,receive,send)
-  cls.server=server; cls.uv=uvicorn.Server(uvicorn.Config(remote,host='127.0.0.1',port=0,log_level='warning'))
+  cls.server=server; cls.uv=uvicorn.Server(uvicorn.Config(remote,host='127.0.0.1',port=0,log_level='warning',lifespan=cls.lifespan))   # the MCP part starts once in a process, so a second class in the same worker goes without
   cls.thread=threading.Thread(target=cls.uv.run,daemon=True); cls.thread.start()
   while not (cls.uv.started and cls.uv.servers and cls.uv.servers[0].sockets): time.sleep(0.02)
   cls.port=cls.uv.servers[0].sockets[0].getsockname()[1]

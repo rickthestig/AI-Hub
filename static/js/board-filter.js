@@ -102,9 +102,13 @@ function bfDraw(){   // the bar as the filter is now; only what changed is touch
 }
 function bfDrawn(){bfDraw()}
 /* ---- named views ---- */
+// 1.244.0: a view may hold the table's columns, sorting and groups too (t, static/js/board-table.js); one without them changes only the filter.
+function bfTable(x){return typeof btText==='function'&&typeof x.t==='string'&&x.t?btText(btRead(x.t)):''}
+function bfSame(v){return v.f===bfText()&&(!v.t||(typeof btViewText==='function'&&btViewText()===v.t))}
+function bfShowView(v,on){if(typeof btViewShow==='function'&&v.t)btViewShow(on?v.t:'');bfSet(on?bfRead(v.f):{})}
 function bfViewsClean(v){
   if(typeof v==='string')try{v=JSON.parse(v)}catch(e){v=[]}
-  return (Array.isArray(v)?v:[]).filter(x=>x&&typeof x.n==='string'&&x.n.trim()&&typeof x.f==='string'&&bfText(bfRead(x.f))).slice(0,BF_VIEWS).map(x=>({n:x.n.trim().slice(0,40),f:bfText(bfRead(x.f))}));
+  return (Array.isArray(v)?v:[]).filter(x=>x&&typeof x.n==='string'&&x.n.trim()&&typeof x.f==='string'&&(bfText(bfRead(x.f))||bfTable(x))).slice(0,BF_VIEWS).map(x=>({n:x.n.trim().slice(0,40),f:bfText(bfRead(x.f)),...(bfTable(x)?{t:bfTable(x)}:{})}));
 }
 async function bfAccount(changes){   // the account's copy: a list, or null where it is not synced or not to be had
   if(typeof portalMay==='function'&&!portalMay('account_prefs_get'))return null;
@@ -124,20 +128,20 @@ async function bfKeep(change){   // read again first: another device may have ad
 }
 function bfViewsDraw(){
   const box=$('bf-views');if(!box)return;
-  const now=bfText(),views=bfViews||[],mine=views.find(v=>v.f===now),nodes=[];
+  const views=bfViews||[],mine=views.find(v=>v.t&&bfSame(v))||views.find(bfSame),table=typeof btViewText==='function'&&!!btViewText(),nodes=[];
   const node=(key,make)=>{const old=[...box.children].find(n=>n._bf===key);const n=old||make();n._bf=key;nodes.push(n);return n};
   for(const v of views){
-    const b=node('v:'+v.n+'\n'+v.f,()=>{const b=el('button',v.n,'chip');b.type='button';b.onclick=()=>bfSet(v.f===bfText()?{}:bfRead(v.f));return b});
+    const b=node('v:'+v.n+'\n'+v.f+'\n'+(v.t||''),()=>{const b=el('button',v.n,'chip');b.type='button';b.onclick=()=>bfShowView(v,!bfSame(v));return b});
     b.setAttribute('aria-pressed',String(v===mine));
   }
-  if(bfOn()&&bfViews){
-    if(!mine)node('save',()=>bButton('Save view','sm ghost',async()=>{
-      const f=bfText(),name=await askText({title:'Save this view',label:'Name',hint:'A name you already use is replaced.',maxlength:40,required:true,yes:'Save view'});if(name===null||!name.trim())return;
-      const n=name.trim(),synced=await bfKeep(l=>[...l.filter(v=>v.n.toLowerCase()!==n.toLowerCase()),{n,f}]);
+  if((bfOn()||table)&&bfViews){
+    if(!mine||(table&&!mine.t))node('save',()=>bButton('Save view','sm ghost',async()=>{
+      const f=bfText(),t=typeof btViewText==='function'?btViewText():'',name=await askText({title:'Save this view',label:'Name',hint:(t?'The columns, the order and the groups of the table are saved with the filter. ':'')+'A name you already use is replaced.',maxlength:40,required:true,yes:'Save view'});if(name===null||!name.trim())return;
+      const n=name.trim(),synced=await bfKeep(l=>[...l.filter(v=>v.n.toLowerCase()!==n.toLowerCase()),{n,f,...(t?{t}:{})}]);
       notice(`View "${n}" saved${synced?' with your account':' in this browser'}.`)}));
-    if(typeof copyButton==='function')node('link',()=>copyButton(()=>location.origin+location.pathname+bfHash(),'link to this view','Copy link'));
+    if(bfOn()&&typeof copyButton==='function')node('link',()=>copyButton(()=>location.origin+location.pathname+bfHash(),'link to this view','Copy link'));
     if(mine)node('gone',()=>bButton('Delete view','sm ghost',async()=>{
-      const v=(bfViews||[]).find(x=>x.f===bfText());if(!v)return;
+      const v=(bfViews||[]).find(x=>x.t&&bfSame(x))||(bfViews||[]).find(bfSame);if(!v)return;
       await bfKeep(l=>l.filter(x=>x.n!==v.n));
       notice(`View "${v.n}" deleted.`,false,{ms:10000,action:{label:'Undo',run:async()=>{await bfKeep(l=>[...l.filter(x=>x.n!==v.n),v])}}})}));
   }
@@ -147,4 +151,4 @@ function bfViewsDraw(){
 /* An address with a filter in it (static/js/route.js), or a view picked in Jump to. */
 function bfGo(text){view('board');if(typeof viewTabSets==='object'&&viewTabSets.board)viewTabSets.board.select(viewTabSets.board.buttons[0].dataset.tab);bfSet(bfRead(text))}
 window.jumpToExtras=window.jumpToExtras||[];
-window.jumpToExtras.push(()=>(bfViews||[]).map(v=>({label:'Board view: '+v.n,hint:'Board',run:()=>bfGo(v.f)})));
+window.jumpToExtras.push(()=>(bfViews||[]).map(v=>({label:'Board view: '+v.n,hint:'Board',run:()=>{bfGo(v.f);if(v.t&&typeof btViewShow==='function')btViewShow(v.t)}})));

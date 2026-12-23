@@ -137,7 +137,7 @@ def decision_page(key: str):
   if top.get('kind') in ('change','git','deploy'):
    risk.append('Approving deploys it by the project\'s own rules' if homes else 'Nothing deploys: the project has no home computer')
  if inval: risk.insert(0,inval)
- return dict(key=k,kind=page['kind'],project=page['project'],what=page['what'],state=st,latest_revision=latest,
+ return dict(key=k,kind=page['kind'],board_task=(top or {}).get('board_task') or '',project=page['project'],what=page['what'],state=st,latest_revision=latest,
              looked_revision=page['looked_revision'],deferred_until=page['deferred_until'] if st=='deferred' else None,
              items=[dict(id=i['id'],what=i.get('what') or i.get('title') or '',at=i.get('at'),asked_by=i.get('asked_by') or '') for i in items],
              earlier_items=[x for x in all_items if x not in {i['id'] for i in items}],repeats=max(0,len(all_items)-1),

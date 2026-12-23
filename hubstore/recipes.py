@@ -378,7 +378,8 @@ def _plan(c,r,x,how,now,source=None):
  out['prompt']=_prompt(r,p,QUOTED+'\n\n'+data,task)
  return out
 def _prompt(r,p,data,task):
- extra=(r['prompt'] or '').strip()
+ from hubstore.prompt_blanks import pb_text   # 1.244.0: the owner's words may hold blanks
+ extra=(pb_text(r) or '').strip()
  head=f'AI Hub automation recipe "{r["name"]}" for project "{p["name"]}".\n\nYour task: {task}'+(f'\n\nThe owner adds: {extra}' if extra else '')
  from hubstore.prompt_handoffs import PROMPT_MAX
  room=PROMPT_MAX-len(head)-200

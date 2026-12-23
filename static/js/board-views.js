@@ -17,7 +17,7 @@ const BV_VIEW_KEY='aihub.board.view',bvSelected=new Set();
 let bvSelecting=false,bvNames=null,bvNamesBusy=false,bvLastTick='';   // bvLastTick: the box pressed last, where a Shift-press starts from
 function bvMode(){
   let v='';if(typeof prefGet==='function')v=prefGet(BV_VIEW_KEY,'');else try{v=localStorage.getItem(BV_VIEW_KEY)||''}catch(e){}   // 1.205.0: per account
-  if(v==='board'||v==='list')return v;
+  if(v==='board'||v==='list'||(v==='table'&&typeof btDraw==='function'))return v;   // 1.244.0: static/js/board-table.js
   return (typeof innerWidth==='number'&&innerWidth<720)?'list':'board';   // no choice yet: a list on a phone
 }
 function bvMins(at){
@@ -44,6 +44,7 @@ function bvStatus(t){
   if(t.status==='done')return {text:'Finished'+(t.updated?' · '+bvMins(t.updated)+' ago':''),kind:'success'};
   if(t.status==='cancelled')return {text:'Cancelled',kind:'neutral'};
   if(t.paused)return {text:'Paused · resume it to go on',kind:'neutral'};
+  if(t.not_before&&t.not_before>Date.now()/1000&&typeof laterWhen==='function')return {text:'Not before '+laterWhen(t.not_before),kind:'neutral'};   // hub 1.242.0
   if(t.needs_yes)return {text:'Waits for your yes',kind:'warn'};
   if(t.tools?.state==='needs_ok')return {text:'Needs your OK on tools',kind:'warn'};
   if(t.status==='needs_you'){
@@ -120,7 +121,7 @@ function bvPanel(box){
   box.dataset.bv='1';
   const acts=box.querySelector('.panel-heading .actions');
   const sw=el('div',undefined,'bv-switch');sw.setAttribute('role','group');sw.setAttribute('aria-label','Show the tasks as');
-  for(const [mode,label] of [['board','Board'],['list','List']]){
+  for(const [mode,label] of [['board','Board'],['list','List'],...(typeof btDraw==='function'?[['table','Table']]:[])]){
     const b=el('button',label,'chip');b.type='button';b.dataset.mode=mode;b.onclick=()=>bvSetMode(box,mode,true);sw.append(b);
   }
   const sel=el('button','Select','chip bv-select');sel.type='button';sel.setAttribute('aria-pressed','false');
@@ -157,7 +158,7 @@ function bvOut(t){return !!t.handoff&&['underway','review'].includes(t.status)}
 function bvBulkEffect(kind,change){
   const kids=t=>t.kind==='product'?[...boardTasks.values()].filter(k=>k.product===t.id&&!['done','cancelled'].includes(k.status)):[];
   if(kind==='cancel'){const all=new Map();for(const t of change)for(const x of [t,...kids(t)])all.set(x.id,x);return {stop:[...all.values()].filter(bvOut).length,with:all.size-change.length}}
-  if(kind==='todo')return {start:change.filter(t=>!t.paused).length};
+  if(kind==='todo')return {start:change.filter(t=>!t.paused).length,cloud:change.filter(t=>t.cloud?.state==='wait_result').length};   // cloud: hub 1.247.0
   if(kind==='review'){
     const leader=!boardSettingsState?.review||boardSettingsState.review==='leader',sets=new Set();let n=0;
     for(const t of change)if(t.kind==='product')leader?sets.add(t.id):n+=kids(t).filter(k=>k.status==='needs_you'&&k.result).length;else if(leader&&t.product)sets.add(t.product);else n++;
@@ -220,7 +221,7 @@ function bvBulkBar(){
     act('Pause','pause',k=>`Pause ${n(k)}? Work out now finishes; the rest waits until you resume.`),
     act('Resume','resume',k=>`Resume ${n(k)}?`),
     act('Set priority','priority',(k,p,x,change)=>`Give ${n(k)} the priority ${BOARD_PRIORITY.find(o=>o[0]===String(p))[1]}?`+(change.some(t=>t.kind==='product')?" An item's waiting tasks get it too.":'')),
-    act('Back to To do','todo',(k,_,x)=>`Put ${n(k)} back in To do? ${x.start?'That starts '+countNoun(x.start,'new run')+', as agents are free.':'Nothing starts: '+(k===1?'it is':'they are')+' paused.'}`),
+    act('Back to To do','todo',(k,_,x)=>`Put ${n(k)} back in To do? ${x.start?'That starts '+countNoun(x.start,'new run')+', as agents are free.':'Nothing starts: '+(k===1?'it is':'they are')+' paused.'}`+(x.cloud?` The cloud work of ${n(x.cloud)} may still be going on. The hub no longer waits for its result, and the work is done again, which can use your plan a second time.`:'')),
     act('Review again','review',(k,_,x)=>`Send ${n(k)} back for review? ${x.start?'That starts '+countNoun(x.start,'new review')+'.':'Nobody reviews on this board, so '+(k===1?'it goes':'they go')+' to Done.'}`),
     act('Cancel','cancel',(k,_,x)=>`Cancel ${n(k)}?`+(x.with?` ${countNoun(x.with,'task')} of the chosen items ${x.with===1?'goes':'go'} too.`:'')+(x.stop?` ${countNoun(x.stop,'running task')} ${x.stop===1?'stops':'stop'} now, and what ${x.stop===1?'it':'they'} did so far is not kept.`:(k===1?' It is not running now.':' None of them is running now.')),true),
     bButton('Clear','sm ghost',()=>{bvSelected.clear();bvLastTick='';for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
@@ -233,7 +234,7 @@ async function bvLoadNames(){
   try{bvNames=new Map((await api('list_projects')).map(p=>[p.id,p.name]))}catch(e){}finally{bvNamesBusy=false}
 }
 /* ---- the task pop-up ---- */
-function bvOrder(){return [...document.querySelectorAll('#board-panel .board-list [data-id], #board-panel .board-item-list [data-id]')].map(n=>n.dataset.id).filter((id,i,a)=>id&&a.indexOf(id)===i)}
+function bvOrder(){return [...document.querySelectorAll('#board-panel .board-list [data-id], #board-panel .board-item-list [data-id], #board-panel .bt-rows [data-id]')].map(n=>n.dataset.id).filter((id,i,a)=>id&&a.indexOf(id)===i)}
 function bvSummary(t,acts){
   const s=bvStatus(t),p=t.pickup||{},box=el('section',undefined,'bv-summary');box.setAttribute('aria-label','Summary');
   const part=(h,...nodes)=>{const d=el('div',undefined,'bv-part');d.append(el('h3',h),...nodes);box.append(d)};

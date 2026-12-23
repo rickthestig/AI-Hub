@@ -4,12 +4,12 @@ Prometheus handles as a counter reset). No path, key, person or address is kept,
 server.py wraps the whole app in Counted, outside the Guard, so refused requests count too."""
 import threading, time
 
-ROUTES=(('/mcp','mcp'),('/api/rpc','rpc'),('/api/blob/','files'),('/api/project/','files'),('/api/','api'),('/oauth/','sign_in'),('/.well-known/','sign_in'),
+ROUTES=(('/mcp','mcp'),('/api/rpc','rpc'),('/oauth/preview/','preview'),('/api/preview-line/','preview'),('/api/blob/','files'),('/api/project/','files'),('/api/','api'),('/oauth/','sign_in'),('/.well-known/','sign_in'),
  ('/scim/','scim'),('/chat/','chat'),('/admin-api/','admin_api'),('/static/','static'),('/client/','static'),('/app-icon/','static'),('/healthz','health'))
 _COUNTS={}; _TIME={}; _LOCK=threading.Lock()
 
 def route_of(path):
- """The kind of path, never the path itself: mcp, rpc, files, api, sign_in, scim, chat, admin_api, static, health or portal."""
+ """The kind of path, never the path itself: mcp, rpc, files, api, preview, sign_in, scim, chat, admin_api, static, health or portal."""
  for prefix,name in ROUTES:
   if path==prefix.rstrip('/') or path.startswith(prefix): return name
  return 'portal'

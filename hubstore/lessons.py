@@ -212,17 +212,23 @@ def _clean_choice(r,name,text,target,skill):
 def _add_to_skill(skill,text,title):
  from hubstore.skills import skill_get, skill_publish
  got=skill_get(skill,include_files=True); files=dict(got['contents'])
- md=files['SKILL.md'].rstrip('\n'); line='- '+' '.join(text.split())
- if line in md.splitlines(): return dict(version=got['version'],unchanged=True)
+ md=lesson_line(files['SKILL.md'],text)
+ if md==files['SKILL.md']: return dict(version=got['version'],unchanged=True)
+ files['SKILL.md']=md
+ return skill_publish(skill,files,_cut(f'Lesson from board reviews of "{title}"',300),'web')
+LS_INTRO='Fixes that reviews of board work kept asking for. Check for them before you call the work done.'
+def lesson_line(skill_md,text,intro=LS_INTRO):
+ """SKILL.md with one more line in its lessons section, or as it was when the line is there (1.253.0: suggestions from finished sessions use it too)."""
+ md=skill_md.rstrip('\n'); line='- '+' '.join(text.split())
+ if line in md.splitlines(): return skill_md
  lines=md.split('\n')
  if LS_SECTION in lines:
   i=lines.index(LS_SECTION)+1
   while i<len(lines) and not lines[i].startswith('## '): i+=1
   while i>0 and not lines[i-1].strip(): i-=1
   lines.insert(i,line); md='\n'.join(lines)
- else: md+=f'\n\n{LS_SECTION}\n\nFixes that reviews of board work kept asking for. Check for them before you call the work done.\n\n{line}'
- files['SKILL.md']=md+'\n'
- return skill_publish(skill,files,_cut(f'Lesson from board reviews of "{title}"',300),'web')
+ else: md+=f'\n\n{LS_SECTION}\n\n{intro}\n\n{line}'
+ return md+'\n'
 def _keep(r,name,text,target,skill,by):
  """Save the lesson where it goes (outside any transaction: memory_save and skill_publish open their own). Returns what it became."""
  from hubstore.memory import memory_save
@@ -340,13 +346,17 @@ def _approval(c,r):
   asked_by=_cut(f"{r['who'] or 'a review'} on “{r['title']}”",160),at=r['last'],lesson=r['id'],name=r['name'],text=r['text'],target=r['target'],skill=r['skill'],
   seen=r['seen'],decide=['approve','decline'])
 def _items():
+ from hubstore.session_lessons import sug_items   # 1.253.0: suggestions from finished sessions, beside the lessons
  now=time.time()
  with connect() as c:
-  s=_ls_settings(c)
-  if not s['on']: return []
-  return [_approval(c,r) for r in c.execute("SELECT * FROM board_lessons WHERE state='offered' AND seen>=? ORDER BY last LIMIT ?",(s['min_seen'],LS_OPEN_MAX)).fetchall()
+  s=_ls_settings(c); more=sug_items(c)
+  if not s['on']: return more
+  return more+[_approval(c,r) for r in c.execute("SELECT * FROM board_lessons WHERE state='offered' AND seen>=? ORDER BY last LIMIT ?",(s['min_seen'],LS_OPEN_MAX)).fetchall()
           if _state(r,now)=='offered']
 def _decide(ref,decision,by,actor):
+ if isinstance(ref,str) and ref.startswith('sg_'):
+  from hubstore.session_lessons import sug_decide
+  return sug_decide(ref,decision)
  with connect() as c:
   r=c.execute('SELECT * FROM board_lessons WHERE id=?',(ref,)).fetchone()
   if not r or _state(r,time.time())!='offered': raise _gone()

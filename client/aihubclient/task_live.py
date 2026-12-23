@@ -124,7 +124,7 @@ class Live:
 @contextlib.contextmanager
 def watch(hub, task):
     """The live view for one claimed board task (from the portal: from_device web), around its whole run."""
-    if task.get('from_device') != 'web' or not task.get('id'):
+    if (task.get('from_device') != 'web' and not task.get('talk') and not task.get('text_run')) or not task.get('id') or task.get('cloud'):   # aihub-1.93.0: a person's own conversation too, so they can stop it
         yield None
         return
     live = Live(hub, task['id'])

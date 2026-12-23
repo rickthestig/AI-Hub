@@ -166,6 +166,7 @@ function memoryKeepTools(){
   const md=memoryKeepButton('Export as Markdown','',async()=>memoryKeepExport('md')),js=memoryKeepButton('Export as JSON','',async()=>memoryKeepExport('json'));
   md.id='memory-export-md';js.id='memory-export-json';md.title=js.title='Download the memories shown below (the filter and scope count, every page of them)';
   const files=el('div',undefined,'memory-files');files.append(md,js,imp,file);
+  if(typeof bringInButton==='function'){const b=bringInButton();b.id='memory-bring-in';imp.after(b)}   // 1.250.0 (static/js/bring-in.js)
   tools.append(sortLabel,files);
   const bar=el('div',undefined,'memory-pick-bar');bar.id='memory-pick-bar';bar.setAttribute('role','group');bar.setAttribute('aria-label','Selected memories');
   list.before(tools,bar);

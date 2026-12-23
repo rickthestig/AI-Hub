@@ -104,7 +104,9 @@ function boardPanel(){
   const acts=el('div',undefined,'actions');
   acts.append(bButton('Add','sm primary',()=>boardAdd()),
     bButton('Look now','sm',async()=>{await api('board_run_now');await boardRefresh(true)}),
-    bButton('Work Log','sm',()=>workLogOpen()));   // hub 1.155.0
+    bButton('Work Log','sm',()=>workLogOpen()),   // hub 1.155.0
+    ...(typeof ttOpen==='function'&&(typeof portalMay!=='function'||portalMay('task_templates_list'))?[bButton('Templates','sm',()=>ttOpen())]:[]),   // hub 1.244.0 (static/js/task-templates.js)
+    ...(typeof caOpen==='function'&&caMay('cloud_agents_get')?[bButton('Cloud agents','sm',()=>caOpen())]:[]));   // hub 1.247.0 (static/js/cloud-agents.js)
   acts.append(selector);
   head.append(t,acts);
   const sum=el('p','','muted small-note board-summary');sum.id='board-summary';
@@ -141,7 +143,7 @@ function resultsPanel(){
   let box=$('board-results');
   if(box)return box;
   box=el('article',undefined,'panel');box.id='board-results';box.hidden=true;
-  box.append(el('h2','What agents last did'),el('p','The result each agent sent when it last finished (computers with client aihub-1.27.0 or newer send it). Reply to have that agent fix something: your message goes back to the same computer as a quick task, with its result, and runs there under that computer\'s own rules.','muted small-note'));
+  box.append(el('h2','What agents last did'),el('p','The result each agent sent when it last finished (computers with client aihub-1.27.0 or newer send it). Reply to have that agent fix something: your message goes back to the same computer with its result, runs there under that computer\'s own rules, and you can go back and forth on the Talk page.','muted small-note'));
   const list=el('div',undefined,'rows');list.id='results-list';
   box.append(list);
   boardPanel();$('board-view').append(box);
@@ -164,6 +166,7 @@ function boardLabel(t){
   else if(t.assignee_label)bits.push(t.assignee_label);
   if(t.needs_yes)bits.push('Waits for your yes');
   if(t.paused)bits.push('Paused');   // hub 1.108.0
+  if(t.not_before&&typeof laterWhen==='function')bits.push('Not before '+laterWhen(t.not_before));   // hub 1.242.0
   if(t.group)bits.push('Task group '+t.group);
   if(t.tools?.state==='needs_ok')bits.push('Needs your OK on tools');   // hub 1.87.0
   if(t.ask&&!boardSettingsState?.ask_first)bits.push('Asks on the computer first');
@@ -186,12 +189,14 @@ function boardCard(t){
     b.append(line);
   }   // hub 1.141.0: who has the work and since when
   if(t.verified?.verdict&&t.verified.verdict!=='unverified')b.append(el('small',boardVerifiedWord(t.verified),'board-verified board-verified-'+t.verified.verdict));   // hub 1.154.0
+  const cloud=t.cloud&&typeof caChip==='function';if(cloud)b.append(caChip(t));   // hub 1.247.0: in a provider's cloud (static/js/cloud-agents.js)
   b.append(timeEl(t.updated,undefined,t.status==='done'?'finished ':''));
   b.onclick=run(()=>boardOpen(t.id),true);   // 1.231.0: every press counts, the last one wins (base.js run)
   if(t.kind==='task'&&t.skip_review?.choice==='skip')b.insertBefore(el('small','Skips review','muted'),b.children[1]||null);   // hub 1.134.0
-  if(!boardCanMove(t))return b;
+  if(!boardCanMove(t)&&!cloud)return b;
   const w=el('div',undefined,'board-card-wrap');w.setAttribute('role','listitem');w.dataset.id=t.id;b.removeAttribute('role');   // hub 1.134.0: a button can't hold a button
-  w.append(b,bButton('Move to review','sm board-card-act',async()=>boardMoveToReview(t.id)));
+  if(cloud){w.append(b,caCardActs(t));w._k='t:'+t.id+':'+t.cloud.url+(t.cloud.can_stop?'':':over')}   // its own key: a card made anew when its link moved
+  else w.append(b,bButton('Move to review','sm board-card-act',async()=>boardMoveToReview(t.id)));
   return w;
 }
 /* hub 1.141.0 (P0 of the Docker plan, "Show who has the work"): one line on every open card from the hub's own record of the hand-off:
@@ -252,6 +257,18 @@ function boardVerifiedPart(v){
 /* Acceptance criteria (hub 1.163.0, hubstore/acceptance.py, docs/acceptance.md): what done means for this task, each read against its candidate
    (the change it staged or the revisions it saved); a manual one is marked by an owner for that candidate only. */
 const AC_WORD={met:'Met',unmet:'Not met',waiting:'Waiting'};
+/* Criteria as lines of text and back (a task template has them too: static/js/task-templates.js) */
+function acLines(list){
+  return list.map(x=>x.kind==='file'?`file: ${x.path}${x.absent?' (absent)':''} | ${x.text}`:x.kind==='text'?`text: ${x.path} | ${x.contains} | ${x.text}`:x.kind==='check'?`check: ${x.check} | ${x.text}`:x.kind==='claims'?`claims: | ${x.text}`:x.text).join('\n');
+}
+function acRead(line){
+  const m=/^(file|text|check|claims):\s*(.*)$/i.exec(line);if(!m)return {text:line,kind:'manual'};
+  const kind=m[1].toLowerCase(),p=m[2].split('|').map(s=>s.trim());
+  if(kind==='file'){const absent=/\(absent\)\s*$/.test(p[0]);const path=p[0].replace(/\(absent\)\s*$/,'').trim();return {kind,path,absent,text:p[1]||('the candidate has '+path)}}
+  if(kind==='text')return {kind,path:p[0],contains:p[1]||'',text:p[2]||(p[0]+' contains the given text')};
+  if(kind==='check')return {kind,check:p[0],text:p[1]||('the check '+p[0]+' passes')};
+  return {kind,text:p[1]||p[0]||'the hub verified what the worker claimed'};
+}
 function boardAcceptancePart(t,reload){
   const a=t.acceptance,out=[el('h3','Acceptance criteria')];
   out.push(el('p',a.total?`${a.met} of ${a.total} met`+(a.unmet?`, ${a.unmet} not met`:'')+(a.waiting?`, ${a.waiting} waiting`:'')+'. Each is read against the change this task handed back; a change after a mark asks again.':'None yet. Say what done means, one line each; the worker sees them in its prompt.','muted small-note'));
@@ -270,15 +287,9 @@ function boardAcceptancePart(t,reload){
   }
   if(!['done','cancelled'].includes(t.status)){
     const box=el('textarea');box.rows=3;box.placeholder='One criterion a line. Start a line with file: path, text: path | words, or check: name to have the hub read it.';
-    box.value=a.criteria.map(x=>x.kind==='file'?`file: ${x.path}${x.absent?' (absent)':''} | ${x.text}`:x.kind==='text'?`text: ${x.path} | ${x.contains} | ${x.text}`:x.kind==='check'?`check: ${x.check} | ${x.text}`:x.kind==='claims'?`claims: | ${x.text}`:x.text).join('\n');
-    const parse=line=>{const m=/^(file|text|check|claims):\s*(.*)$/i.exec(line);if(!m)return {text:line,kind:'manual'};
-      const kind=m[1].toLowerCase(),p=m[2].split('|').map(s=>s.trim());
-      if(kind==='file'){const absent=/\(absent\)\s*$/.test(p[0]);const path=p[0].replace(/\(absent\)\s*$/,'').trim();return {kind,path,absent,text:p[1]||('the candidate has '+path)}}
-      if(kind==='text')return {kind,path:p[0],contains:p[1]||'',text:p[2]||(p[0]+' contains the given text')};
-      if(kind==='check')return {kind,check:p[0],text:p[1]||('the check '+p[0]+' passes')};
-      return {kind,text:p[1]||p[0]||'the hub verified what the worker claimed'}};
+    box.value=acLines(a.criteria);
     const row=el('div',undefined,'actions');
-    row.append(bButton('Save criteria','sm',async()=>{const criteria=box.value.split('\n').map(s=>s.trim()).filter(Boolean).map(parse);
+    row.append(bButton('Save criteria','sm',async()=>{const criteria=box.value.split('\n').map(s=>s.trim()).filter(Boolean).map(acRead);
       await api('board_acceptance_set',{task:t.id,criteria});notice(criteria.length?criteria.length+' acceptance criteria saved.':'Acceptance criteria removed.');await reload()}));
     out.push(box,row);
   }
@@ -291,20 +302,28 @@ function boardPreviewPart(t,reload){
   const box=el('div'),out=[el('h3','Preview'),box];
   const hours=el('select');for(const h of [1,4,24,72]){const o=el('option',h+' h');o.value=String(h);hours.append(o)}hours.value='4';
   const start=bButton('Start a preview','sm',async()=>{await api('board_preview_start',{task:t.id,hours:+hours.value});notice('The preview is starting on the computer.');await reload()});
-  box.append(el('p','Runs this task\'s change on a computer that allows Docker deploys, only on that computer\'s own address (127.0.0.1), with AIHUB_SYNTHETIC_DATA=1 so it can use sample data. Open the address on that computer, or through a tunnel you set up yourself.','muted small-note'));
+  box.append(el('p','Runs this task\'s change on a computer that allows Docker deploys, only on that computer\'s own address (127.0.0.1), with AIHUB_SYNTHETIC_DATA=1 so it can use sample data. Open the address on that computer, or press Open on this device once that is turned on (Settings, Projects).','muted small-note'));
   api('board_previews',{task:t.id}).then(list=>{
     for(const p of list.filter(p=>p.state!=='ended').slice(0,3)){
       const row=el('p');row.append(el('strong',(PV_WORD[p.state]||p.state)+': '),p.addresses.length?p.addresses.join(', '):(p.last?.result?.split('\n').pop()||'waiting for the computer'),
         p.left_seconds?` (${Math.ceil(p.left_seconds/3600)} h left)`:'',p.why?' '+p.why+'.':'');
       if(['starting','running','stale'].includes(p.state))row.append(' ',bButton('Stop','sm ghost',async()=>{await api('board_preview_stop',{id:p.id});await reload()}));
+      if(typeof previewOpenRow==='function')row.append(previewOpenRow(p,reload));   // hub 1.246.0: on your phone or another computer
       box.append(row);
     }
   }).catch(()=>{});
   if(!['done','cancelled'].includes(t.status)){const r=el('div',undefined,'actions');r.append(bField('Keep it for',hours),start);box.append(r)}
   return out;
 }
+const boardCloudRun=t=>!t.cloud?null:t.cloud.agents?t.cloud.run:t.cloud,boardInCloud=t=>!!boardCloudRun(t)?.open;   // hub 1.247.0: a card has the run itself, a task's window {run, agents}
+/* Hub 1.247.0: Back to To do on a task whose cloud work may still be going on: an agent starts over, so it asks first. True to go on. */
+async function boardCloudAgain(t){
+  const r=boardCloudRun(t);
+  if(t.status!=='needs_you'||!r||!(r.state==='wait_result'||(r.state==='stopped'&&r.started)))return true;
+  return await askYesNo({title:'Start this task over?',text:r.name+' may still be working on it, or may have finished it. The hub no longer waits for that result, and an agent does the task again. If that is a cloud agent, it uses your plan a second time. To keep what was done, open the task and press Bring its result back.',yes:'Start over',no:'Keep waiting',danger:true});
+}
 function boardCanMove(t){   // hub 1.134.0: an Underway task whose work a computer is running
-  return t.kind==='task'&&t.status==='underway'&&!!t.handoff&&t.handoff!=='api'&&['','work','fix'].includes(t.stage||'')&&!t.early;
+  return t.kind==='task'&&t.status==='underway'&&!!t.handoff&&t.handoff!=='api'&&!boardInCloud(t)&&['','work','fix'].includes(t.stage||'')&&!t.early;
 }
 async function boardMoveToReview(id,after){
   if(!await askYesNo({title:'Move this task to review now?',text:'Its agent stops and hands back what it has done so far, and that is reviewed as it is (it may be unfinished).',yes:'Move to review',danger:true}))return;   // hub 1.226.0: the portal's own question; the task's id came in before it was asked
@@ -566,7 +585,9 @@ async function boardOpen(id,{again:redo=false}={}){
   meta.append(' '+bits.join(' · '));
   const body=$('board-task-body');body.replaceChildren();
   if(t.note)body.append(el('p',t.note,'note'));
+  if(t.git_work&&typeof gitWorkOut==='function'){const w=t.git_work,p=el('p',undefined,'small-note');p.append('Came from '+w.forge+': ',gitWorkOut(w.url,gitWorkName(w)),w.note?'. '+w.note:'');body.append(p)}   // hub 1.245.0 (static/js/git-work.js)
   const item=t.kind==='product';
+  if(t.cloud&&typeof caTaskPart==='function')body.append(...caTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.247.0
   if(t.early?.state==='review')body.append(el('p','Moved to review early: the reviewer is told the work may be unfinished.','muted small-note'));   // hub 1.134.0
   for(const [label,text] of [[item?'What you asked for':'What to do',t.detail],[item?'The leader\'s answer':'Result',t.result],['Review',t.review],['What it goes back with',t.fix]])if(text)body.append(el('h3',label),bPre(text));
   if(item&&t.tasks?.length){
@@ -598,6 +619,7 @@ async function boardOpen(id,{again:redo=false}={}){
     if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id,{again:true})}));
     body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.','muted small-note'),row);
   }
+  if(typeof laterTaskPart==='function')body.append(...laterTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.242.0
   if(t.skip_review&&!['done','cancelled'].includes(t.status))body.append(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.134.0
   if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.87.0: the tools it needs
   if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.98.0
@@ -605,7 +627,8 @@ async function boardOpen(id,{again:redo=false}={}){
   if(t.verified)body.append(...boardVerifiedPart(t.verified));   // hub 1.154.0: its claims next to what the hub found
   if(t.acceptance)body.append(...boardAcceptancePart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.163.0: what done means
   if(t.kind==='task'&&t.project&&t.handoff&&t.handoff!=='api')body.append(...boardPreviewPart(t,async()=>{await boardOpen(id,{again:true})}));   // hub 1.163.0: a private preview
-  {const go=el('button','Whole history in the Work Log','link-button'),line=el('p',undefined,'small-note');go.type='button';go.onclick=run(()=>workLogTask(t.id));line.append(go);body.append(line)}   // hub 1.155.0 (1.194.1: append() returns nothing, so chaining it threw and no card opened)
+  {const go=el('button','Whole history in the Work Log','link-button'),line=el('p',undefined,'small-note');go.type='button';go.onclick=run(()=>workLogTask(t.id));line.append(go);body.append(line);const read=typeof gvTaskLink==='function'&&gvTaskLink(t);if(read)body.append(read)}   // 1.243.0: read its change (static/js/guided-review.js); hub 1.155.0 (1.194.1: append() returns nothing, so chaining it threw and no card opened)
+  if(t.files?.length&&typeof rfShown==='function')body.append(el('h3','Files that came with it'),rfShown(t.files,id=>api('talk_file_read',{id})));   // hub 1.241.0
   if(t.shots?.length)body.append(...boardShotsPart(t));   // hub 1.121.0: before and after pictures from its last try
   if(t.live?.out&&typeof boardLivePart==='function')body.append(...boardLivePart(t));   // hub 1.122.0: watch and steer (static/js/board_live.js)
   if(t.last_failure?.text){   // hub 1.106.1: what the last failed try reported; the next try is told the same
@@ -624,15 +647,16 @@ async function boardOpen(id,{again:redo=false}={}){
   const split=item&&t.tasks?.length;
   if(t.status!=='cancelled'&&!split){   // hub 1.81.0: reply to the agent from any task (or an item not broken down yet), whatever its state
     const answered=!!(t.result||t.review);
-    const msg=bArea('',out?'Your words go to the agent with the answer that is out now':answered?'What should be fixed or done next, in your words':t.note?'What to tell the agent before it tries again, for example where to look':'What to tell the agent when it picks this up',4000);msg.id='board-reply-text';
-    const send=bButton(out?'Send with the answer':answered?'Send back with this':'Send to the agent','sm primary',async()=>{
+    const waits=out||boardInCloud(t);   // hub 1.247.0: a reply to a cloud task goes with its result
+    const msg=bArea('',waits?'Your words go to the agent with the answer that is out now':answered?'What should be fixed or done next, in your words':t.note?'What to tell the agent before it tries again, for example where to look':'What to tell the agent when it picks this up',4000);msg.id='board-reply-text';
+    const send=bButton(waits?'Send with the answer':answered?'Send back with this':'Send to the agent','sm primary',async()=>{
       if(!msg.value.trim())throw Error('Write your reply first.');
       const r=await api('board_task_reply',{id,message:msg.value});msg.value='';   // 1.213.0: sent, so no longer a reply being written
       notice(r.queued?'Saved: it goes to the agent with the answer that is out now.':'Sent: the board hands it out again with your reply.');await after()});
     const f=el('div',undefined,'board-fix');
     if(t.replies?.length){
       const w=el('ul',undefined,'board-events');for(const x of t.replies){const li=el('li');li.append(timeEl(x.at),' '+x.message);w.append(li)}
-      f.append(el('p','Waiting to go with the answer that is out now:','muted small-note'),w);
+      f.append(el('p',waits||t.status!=='needs_you'?'Waiting to go with the answer that is out now:':'Waiting until you send the task back to work:','muted small-note'),w);
     }
     f.append(bField('Reply to the agent',msg),send);body.append(f);
   }else if(split&&t.status!=='cancelled')body.append(el('p','To reply to an agent, open one of the tasks above.','muted small-note'));
@@ -651,7 +675,7 @@ async function boardOpen(id,{again:redo=false}={}){
     if(!await askYesNo({title:'Add it as one task?',text:'It goes on the board as one task, as you wrote it, without the leader breaking it down.',yes:'Add as one task'}))return;
     await api('board_task_set',{id,as_task:true});notice('On the board as one task.');await after()}));
   if(boardCanMove(t))acts.append(bButton('Move to review','sm primary',async()=>boardMoveToReview(id,after)));   // hub 1.134.0
-  if(out)acts.append(bButton('Restart with current settings',t.settings_newer?'sm primary':'sm',async()=>{if(await boardRestart(id))await after()}));   // hub 1.112.0
+  if(out&&!boardInCloud(t))acts.append(bButton('Restart with current settings',t.settings_newer?'sm primary':'sm',async()=>{if(await boardRestart(id))await after()}));   // hub 1.112.0
   if(typeof beOpen==='function'&&BE_OPEN.includes(t.status))acts.append(bButton('Edit','sm',()=>beOpen(t,after)));   // hub 1.239.0 (static/js/board-edit.js)
   if(['todo','underway','review','needs_you'].includes(t.status))acts.append(bButton(t.paused?'Resume':'Pause','sm',async()=>{   // hub 1.108.0
     await api('board_task_set',{id,paused:!t.paused});notice(t.paused?'Resumed: it goes out when its turn comes.':item?'Paused: its tasks wait in To do until you resume it. Work out now finishes.':'Paused: it waits in To do until you resume it. Work out now finishes.');await after()}));
@@ -663,10 +687,10 @@ async function boardOpen(id,{again:redo=false}={}){
   if(again)acts.append(bButton('Review again','sm primary',async()=>{
     if(item&&!await askYesNo({title:again===1?'Send its task back for review?':`Send its ${again} tasks back for review?`,text:again===1?'Its task in Needs you goes back for review.':`Its ${again} tasks in Needs you go back for review, together.`,yes:'Send for review'}))return;
     await api('board_task_set',{id,status:'review'});notice('Sent back for review.');await after()}));
-  if(['needs_you','done','cancelled'].includes(t.status))acts.append(bButton('Back to To do','sm',async()=>{await api('board_task_set',{id,status:'todo'});await after()}));
+  if(['needs_you','done','cancelled'].includes(t.status))acts.append(bButton('Back to To do','sm',async()=>{if(!await boardCloudAgain(t))return;await api('board_task_set',{id,status:'todo'});await after()}));
   if(['todo','underway','review','needs_you'].includes(t.status)){
     acts.append(bButton('Mark done','sm',async()=>{if(!await askYesNo({title:item?'Mark this item done?':'Mark this task done?',text:'It is accepted as it is.',yes:'Mark done'}))return;await api('board_task_set',{id,status:'done'});await after()}),
-      bButton(item?'Cancel item':'Cancel task','sm',async()=>{if(!await askYesNo({title:item?'Cancel this item?':'Cancel this task?',text:out?'The work that is out now is withdrawn.':item?'Its open tasks are cancelled too.':'',yes:item?'Cancel item':'Cancel task',no:'Keep it',danger:true}))return;await api('board_task_set',{id,status:'cancelled'});await after()}));
+      bButton(item?'Cancel item':'Cancel task','sm',async()=>{if(!await askYesNo({title:item?'Cancel this item?':'Cancel this task?',text:boardInCloud(t)?'The hub stops waiting for the cloud task. Stop it on its page too, or it goes on using your plan.':out?'The work that is out now is withdrawn.':item?'Its open tasks are cancelled too.':'',yes:item?'Cancel item':'Cancel task',no:'Keep it',danger:true}))return;await api('board_task_set',{id,status:'cancelled'});await after()}));
   }
   if(['done','cancelled'].includes(t.status)&&!out)acts.append(bButton('Remove','sm danger',async()=>{
     if(!await askYesNo({title:item?'Remove this item?':'Remove this task?',text:item?'Its tasks and their history are removed too.':'Its history is removed too.',yes:item?'Remove item':'Remove task',danger:true}))return;
@@ -803,7 +827,8 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
   if(!d){d=el('dialog');d.id='board-add-dialog';d.setAttribute('aria-labelledby','board-add-title');d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});document.body.append(d)}
   const form=el('form');
   const title=bInput('','What you want done, in a line',200),detail=bArea('','More about it (optional): what it is for, what done looks like. The leader breaks it into tasks from this; a small item stays one task.',8000);
-  const fromHome=!!context?.available,settings=fromHome?context.settings:boardSettingsState;
+  const given=context?.given||null;   // 1.249.0: opened filled in by another page (static/js/again.js), which also says how it is sent
+  const fromHome=!!context?.available,settings=fromHome?context.settings:given?.settings||boardSettingsState;
   const proj=bSelect([['',fromHome?'Choose a project':'No project'],...(fromHome?context.available:bProjects())],fromHome?(context.project||''):'');
   proj.required=fromHome;
   const prio=bSelect(BOARD_PRIORITY,'2');
@@ -812,12 +837,15 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
   const deps=bSelect(open.map(t=>[t.id,t.title]),[],true);deps.size=Math.min(5,Math.max(2,open.length));
   title.required=true;
   const kept=el('p','','muted small-note');kept.hidden=true;
-  if(boardAddDraft){
+  if(given){
+    title.value=given.title||'';detail.value=given.detail||'';if([...proj.options].some(o=>o.value===given.project))proj.value=given.project;
+    kept.append(given.note||'');kept.hidden=!given.note;
+  }else if(boardAddDraft){
     title.value=boardAddDraft.title||'';detail.value=boardAddDraft.detail||'';
     const clear=el('button','Start fresh','sm');clear.type='button';clear.onclick=()=>{boardAddDraft=null;title.value='';detail.value='';kept.hidden=true;title.focus()};
     kept.append('What you typed before is back. ',clear);kept.hidden=false;
   }
-  const keepDraft=()=>{boardAddDraft=title.value||detail.value?{title:title.value,detail:detail.value}:null};
+  const keepDraft=()=>{if(!given)boardAddDraft=title.value||detail.value?{title:title.value,detail:detail.value}:null};
   title.addEventListener('input',keepDraft);detail.addEventListener('input',keepDraft);
   const h=el('h2',fromHome?'Continue a project':'Add to the board');h.id='board-add-title';
   // hub 1.160.0: a "Needs:" line in the detail is read back the way the board reads it (hubstore/board_capacity.py board_needs_preview)
@@ -830,7 +858,11 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
     needsNote.textContent='The board reads this as '+got.summary+'.'+[...got.notes,...got.problems].map(x=>' '+x+'.').join('');
     needsNote.hidden=false;
   },400)});
-  form.append(h,kept,bField('Title',title),bField('Detail',detail),needsNote,bField('Project (agents save their work there)',proj));
+  // hub 1.241.0: pictures and files for whoever works on it (static/js/request-files.js); they stay with the item and are not saved in the project
+  const files=typeof rfBox==='function'&&(typeof portalMay!=='function'||portalMay('talk_file_put'))?rfBox({put:(name,data)=>api('talk_file_put',{name,data}),drop:id=>api('talk_file_drop',{id})}):null;
+  if(files)files.on(form,detail);
+  const tpl=!given&&typeof ttAddBox==='function'?ttAddBox({title,detail,proj,prio}):null;   // hub 1.244.0: start from a template (static/js/task-templates.js)
+  form.append(h,kept,...(tpl?[tpl.box]:[]),bField('Title',title),bField('Detail',detail),...(files?[files.button,files.node]:[]),needsNote,bField('Project (agents save their work there)',proj));
   boardReadinessPreview(form,proj);
   const pair=el('div',undefined,'field-pair');pair.append(bField('Priority',prio));form.append(pair);
   const askFirst=!!settings?.ask_first,[askL,askC]=bCheck('Ask on the computer before its work runs (otherwise it runs in the background)',askFirst);form.append(askL);
@@ -853,13 +885,19 @@ function boardAdd(context=null){   // hub 1.73.0: one way in: every item goes to
   note.hidden=true;deploy.onchange=()=>{note.hidden=!deploy.checked;fillWhere()};
   proj.onchange=()=>{deploy.disabled=!proj.value;deploy.checked=false;note.hidden=true;fillWhere()};proj.onchange();
   form.append(deployLabel,note,whereL,whereNote);
+  tpl?.oneTask(one=>{deployLabel.hidden=one;if(one&&deploy.checked){deploy.checked=false;deploy.onchange()}});   // one ready task cannot ask for a deploy
   if(open.length)form.append(bField('Waits for these (optional)',deps));
+  const later=typeof laterTaskField==='function'?laterTaskField():null;if(later)form.append(later.box);   // hub 1.242.0: not before a time (static/js/send-later.js)
   const acts=el('div',undefined,'actions'),cancel=el('button','Cancel');cancel.type='button';cancel.onclick=()=>shut(d);
   const go=el('button','Add','primary');go.type='submit';acts.append(cancel,go);form.append(acts);
   form.onsubmit=run(()=>withBusy(go,async()=>{
-    const t=await api('board_task_add',{title:title.value,detail:detail.value,project_id:proj.value,priority:+prio.value,
-      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(deploy.checked?{deploy_after:true}:{}),...(deploy.checked&&!whereL.hidden&&where.value?{deploy_target:where.value}:{}),...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{}),...(skipC.checked?{skip_review:true}:{})});
-    boardAddDraft=null;shut(d);notice(t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');if(fromHome){
+    if(files&&files.busy())throw Error('A file is still being added. Press Add again in a moment.');
+    const ids=files?files.ids():[];
+    const sent={...(ids.length?{files:ids}:{}),title:title.value,detail:detail.value,project_id:proj.value,priority:+prio.value,
+      depends:[...deps.selectedOptions].map(o=>o.value),kind:'item',...(deploy.checked?{deploy_after:true}:{}),...(deploy.checked&&!whereL.hidden&&where.value?{deploy_target:where.value}:{}),...(askC.checked!==askFirst?{ask:askC.checked}:{}),...(useC.checked!==useFirst?{use_tools:useC.checked}:{}),...(skipC.checked?{skip_review:true}:{}),...(later?later.get():{})};
+    if(given){const t=await given.send(sent);shut(d);return given.done(t)}
+    const t=tpl?.on()?await tpl.add(sent):await api('board_task_add',sent);
+    boardAddDraft=null;shut(d);notice(tpl?.on()&&t.kind==='task'?'Added as one ready task.':t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');if(fromHome){
       if(currentView==='detail'&&current?.id===proj.value)await renderBoardWork();
       else await homeRefresh();
     }else await boardRefresh();
@@ -910,6 +948,7 @@ async function boardRoster(){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
     const anyPc=a.target==='',same=r.agents.filter(x=>x.tier===a.tier),pos=same.indexOf(a);
     head.append(el('strong',a.label||(anyPc?bAgentName(a.agent)+' on any computer that has it':a.target_label)),' ',pill(a.tier==='strong'?'Supervisor':'Sub agent',a.tier==='strong'?'info':'neutral'),' ',
+      ...(typeof caIs==='function'&&caIs(a.agent)?[pill('Cloud','info'),' ']:[]),   // hub 1.247.0
       ...(a.rank?[pill('Choice '+(pos+1),'neutral'),' ']:[]),
       pill(!a.enabled?'Off':a.listening?'Can take work':'Not now',!a.enabled?'neutral':a.listening?'success':'warn'));
     info.append(head,el('small',[a.label||!anyPc?(anyPc?'any computer that has it':a.target_label):'',a.agent?bAgentName(a.agent):'any agent',a.model&&'model '+a.model,`${a.load} of ${a.max_parallel} out`,bPct(a.usage_left),bUp(a.uptime),a.projects.length&&a.projects.length+' project'+(a.projects.length===1?'':'s')].filter(Boolean).join(' · '),'muted'));
@@ -918,7 +957,7 @@ async function boardRoster(){
     const acts=el('span',undefined,'row-actions');
     const up=bButton('Move up','sm',async()=>move(a,-1)),down=bButton('Move down','sm',async()=>move(a,1));
     up.disabled=pos<=0;down.disabled=pos>=same.length-1;
-    acts.append(up,down,bButton('Edit','sm',async()=>boardAgentForm(a)),bButton('Remove','sm',async()=>{if(!await askYesNo({title:'Take this agent off the board?',text:'Work it holds now finishes.',yes:'Remove agent',danger:true}))return;await api('board_agent_remove',{id:a.id});await boardRoster()}));
+    acts.append(up,down,bButton('Edit','sm',async()=>typeof caIs==='function'&&caIs(a.agent)?caEdit(a.id):boardAgentForm(a)),bButton('Remove','sm',async()=>{if(!await askYesNo({title:'Take this agent off the board?',text:'Work it holds now finishes.',yes:'Remove agent',danger:true}))return;await api('board_agent_remove',{id:a.id});await boardRoster()}));
     row.append(icon('device','row-ico'),info,acts);rows.append(row);
   }
   const fb=r.any_agent;   // hub 1.79.0: what happens to a task none of these can take
@@ -936,7 +975,8 @@ async function boardRoster(){
   const f=el('div',undefined,'field-pair board-usage-form');f.append(bField('Computer or app',tg),bField('Agent',ag),bField('Percent left',left),bField('Resets in (hours, 0 unknown)',hours));
   if(tg.options.length)usage.append(f,set);
   const form=el('div');form.id='board-agent-form';
-  box.replaceChildren(rows,add,form,installedBlock(r),usage);
+  const cloud=typeof caOpen==='function'&&caMay('cloud_agents_get')?[' ',bButton('Cloud agents','sm',()=>caOpen())]:[];   // hub 1.247.0
+  box.replaceChildren(rows,add,...cloud,form,installedBlock(r),usage);
 }
 function boardAgentForm(a,start){
   const r=boardAgentsState||{listening:[],agents:[],installed:[]},box=$('board-agent-form');
@@ -1091,6 +1131,10 @@ async function boardSkipProjects(edit){   // hub 1.134.0: projects whose tasks s
   return box;
 }
 /* ---- what agents last did ---- */
+function boardWorth(r){   // hub 1.253.0: Worth keeping? (static/js/suggestions.js), for your own agents
+  const b=typeof suggestButton==='function'&&(typeof portalMay!=='function'||portalMay('suggestion_look'))?suggestButton({client:r.client,agent:r.agent,session:r.session,person:r.person},'sm'):null;
+  return b?[' ',b]:[];
+}
 async function boardResults(){
   let failed=null;const rows=await api('agent_results_list',{limit:20}).catch(e=>{failed=e;return null}),box=resultsPanel();
   if(typeof panelNote==='function')panelNote(box,failed,'the agents\' results',boardResults);
@@ -1101,13 +1145,15 @@ async function boardResults(){
   list.replaceChildren(...rows.map(r=>{
     const key=[r.client,r.agent,r.session].join('|'),d=document.createElement('details');d.className='board-result';d.dataset.key=key;d.open=open.has(key);
     const s=el('summary');s.append(el('strong',(typeof NOW_NAMES!=='undefined'&&NOW_NAMES[r.agent])||r.agent),' ',el('span',(r.computer_name||r.client_label)+(r.project_name||r.folder?' · '+(r.project_name||r.folder):''),'muted'),' ',timeEl(r.at));
+    const talk=typeof nowTalk==='function'&&typeof talkNew==='function'&&(typeof portalMay!=='function'||portalMay('talk_send'));   // hub 1.241.0: Reply opens a conversation
+    if(talk){d.append(s,el('p',r.task?'Task: '+r.task:'','muted small-note'),bPre(r.result),bButton('Reply','sm primary',async()=>nowTalk(r)),...boardWorth(r));return d}
     const msg=bArea('','What should it fix?',4000);
     const send=bButton('Send to that agent','sm primary',async()=>{
       if(!msg.value.trim())throw Error('Say what to fix first.');
       const h=await api('agent_reply',{client:r.client,agent:r.agent,session:r.session,message:msg.value});
       msg.value='';notice('Sent to '+(h.to_label||'that computer')+(h.warning?': '+h.warning:'.'));
     });
-    d.append(s,el('p',r.task?'Task: '+r.task:'','muted small-note'),bPre(r.result),bField('Reply',msg),send);
+    d.append(s,el('p',r.task?'Task: '+r.task:'','muted small-note'),bPre(r.result),bField('Reply',msg),send,...boardWorth(r));
     return d;
   }));
   if(!rows.length)list.append(el('p','No results yet.','muted small-note'));
@@ -1609,6 +1655,7 @@ async function workLogOpen(){
     let t;try{t=await api('work_log_daily',{hours:24})}catch(e){today.replaceChildren(wlRetry("Today's summary",drawToday,e));return}
     const u=el('ul');for(const a of t.actions)u.append(el('li',a));
     today.replaceChildren(el('h3','Today'),t.actions.length?u:el('p','Nothing needs attention from the last day.','muted small-note'));
+    if((t.repeated_failures||[]).length&&typeof againShow==='function'){const a=el('a','See every failure that keeps coming back');a.href='#status/again';today.append(a)}   // 1.249.0
   }
   async function drawPerf(){
     let p;try{p=await api('work_log_performance',{days:Math.max(1,+f.days.value),by:by.value})}catch(e){perf.replaceChildren(wlRetry('How work went',drawPerf,e));return}
@@ -2667,7 +2714,7 @@ async function recipeFlowOpen(r){
     bButton('Run it now','sm ghost',async()=>{if(saved!==snapshot())throw Error('Save the edited flow before running it.');if(Number(cap.value)&&countAgents()>Number(cap.value))throw Error('Over the saved agent step limit. Edit the flow or its limit.');await api('recipe_flow_run',{id:r.id});await drawRuns();notice('Flow run started on the board')}));
   body.replaceChildren(el('p','Steps run as board tasks in the recipe\'s project. Steps in the same column run side by side. A failed step blocks every step after it, deploys included, and starts its recovery steps. Approval steps wait for you.','muted small-note'),
     ...(planner?[planner]:[]),
-    lanes,milestoneBox,estimates,bField('Changed paths for preview',pathsPreview),bField('Steps to fail in the preview (a failed branch)',fail),acts,note,report,el('h3','Runs'),bButton('Refresh runs','sm ghost',drawRuns),runs);
+    lanes,milestoneBox,estimates,bField('Changed paths for preview',pathsPreview),bField('Steps to fail in the preview (a failed branch)',fail),acts,note,report,...(typeof flowStartsPart==='function'?[flowStartsPart(r,()=>saved===snapshot())]:[]),el('h3','Runs'),bButton('Refresh runs','sm ghost',drawRuns),runs);
   draw();openDialog(d);await drawRuns();
 }
 async function wlAsk(box){   // the hub assistant: answers from the hub's records with links; an action is only a preview until you press it
@@ -2680,6 +2727,7 @@ async function wlAsk(box){   // the hub assistant: answers from the hub's record
   });
   q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();ask.click()}};
   const row=el('div',undefined,'actions');row.append(q,ask);box.append(row,out);
+  if(typeof askHubOpen==='function'&&askHubOpen.may()){const b=bButton('Ask a real question instead','link-button',async()=>askHubOpen(q.value));b.title='Talk, Ask the hub: finds what the hub holds about it, and an agent can write the answer';box.append(b)}   // hub 1.252.0
 }
 function wlPortfolio(list,projectId){   // impact links and the portfolio
   return [wlTool('Projects','Portfolio',false,'',async opsOut=>{const p=await api('impact_portfolio');

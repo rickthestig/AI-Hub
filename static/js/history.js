@@ -51,6 +51,18 @@ function historyOpenForm(){
   }
   f.hidden=current.revision<2;$('history-open-number').max=String(current.revision);
 }
+/** Name one revision, change the name, or take it away with an empty box (hub 1.243.0). */
+async function historyName(project,h){
+  const name=await askText({title:h.name?`Rename revision ${h.revision}`:`Name revision ${h.revision}`,label:'Name',value:h.name||'',maxlength:80,placeholder:'Sent to my professor',
+    hint:'It shows in History and search finds it. A named revision is never pruned.'+(h.name?' Leave it empty to take the name away.':''),yes:'Save name'});
+  if(name===null||name.trim()===(h.name||''))return;
+  const r=await api('revision_name_set',{project_id:project,revision:h.revision,name});
+  notice(r.name?`Revision ${r.revision} is now called ${r.name}.`:`Revision ${r.revision} has no name any more.`);
+  if(!current||current.id!==project)return;   // another project was opened while the question was up
+  for(const x of [...current.history,...(historyPaged&&historyPaged.project===project?historyPaged.rows:[])])if(x.revision===r.revision){if(r.name)x.name=r.name;else delete x.name}
+  renderHistory();
+  const again=[...$('history').querySelectorAll('.rev-name-set')].find(b=>b.getAttribute('aria-label').endsWith(' '+r.revision));if(again)again.focus();
+}
 let historyShowAuto=false;   // hub 1.155.0: the hub's own start page saves are folded until asked for
 function renderHistory(){
   const box=$('history'),project=current.id;
@@ -74,6 +86,7 @@ function renderHistory(){
     head.append(b);
     if(h.revision===current.revision)head.append(pill('latest','success'));
     if(h.revision===current.selected_revision&&h.revision!==current.revision)head.append(pill('viewing','warn'));
+    if(h.name)head.append(pill(h.name,'info rev-name'));   // 1.243.0: what someone called it (hubstore/revision_names.py)
     if(h.pruned)head.append(pill('pruned'));
     if(m.restored_from)head.append(pill((m.restored_files?`restored ${m.restored_files} file${m.restored_files===1?'':'s'} from `:'restored from ')+m.restored_from,'info'));
     if(h.provenance&&typeof provenancePill==='function'){const mark=provenancePill(h.provenance);if(mark)head.append(mark)}   // hub 1.128.0: signed provenance (static/js/provenance.js)
@@ -82,6 +95,12 @@ function renderHistory(){
       c.title='What changed compared with the previous kept revision';
       c.onclick=busyHandler(c,()=>showDiff(previousKept(all,h),h.revision));
       head.append(c);
+      if(typeof portalMay!=='function'||portalMay('revision_name_set')){
+        const nm=el('button',h.name?'Rename':'Name','sm ghost rev-name-set');nm.type='button';nm.setAttribute('aria-label',`${h.name?'Rename':'Name'} revision ${h.revision}`);
+        nm.title='A short label, such as "sent to my professor": search finds it, and pruning keeps the revision';
+        nm.onclick=busyHandler(nm,()=>historyName(project,h));
+        head.append(nm);
+      }
       if(h.provenance&&typeof provenanceShow==='function'){
         const pv=el('button','Provenance','sm ghost');pv.type='button';pv.title='Who made this save, as the hub verified and signed it';
         pv.onclick=busyHandler(pv,()=>provenanceShow(project,h.revision,pv));
@@ -127,8 +146,9 @@ async function showDiff(a,b,restore){
   // 1.231.0: a comparison that comes late never opens over another project or page, nor replaces one asked for after it
   if(seq!==diffSeq||!still()||(typeof currentView!=='undefined'&&currentView!=='detail'))return;
   diffState={project,a:d.a,b:d.b,restore:restore||null};
+  const called=r=>{const h=(current.history||[]).find(x=>x.revision===r);return h&&h.name?` (${h.name})`:''};   // 1.243.0: a named revision says so
   const words=restore?{added:'comes back',removed:'removed',changed:'changed back'}:{added:'added',removed:'removed',changed:'changed'};
-  $('diff-title').textContent=(restore?`Restore revision ${restore}?`:`Changes: revision ${d.a} → ${d.b}`)+(name?' · '+name:'');
+  $('diff-title').textContent=(restore?`Restore revision ${restore}?`:`Changes: revision ${d.a}${called(d.a)} → ${d.b}${called(d.b)}`)+(name?' · '+name:'');
   $('diff-summary').replaceChildren(pill(d.added.length+' '+(restore?'come back':'added'),'success'),pill(d.removed.length+' removed','danger'),pill(d.changed.length+' '+words.changed,'info'),pill(d.unchanged+' unchanged'));
   if(restore)$('diff-summary').append(el('span',` The files of revision ${restore} become a new revision on top of ${d.a}. Nothing leaves the history. Open a file to see what it changes, or restore just that file with its own button.`,'restore-note'));
   const box=$('diff-paths');
@@ -148,6 +168,8 @@ async function showDiff(a,b,restore){
   go.hidden=!restore;go.disabled=!!restore&&!d.added.length&&!d.removed.length&&!d.changed.length;
   if(restore)go.textContent=`Restore revision ${restore}`;
   if(!$('diff-dialog').open)openDialog($('diff-dialog'));
+  // 1.243.0: the files in the order to read them, with marks and notes (static/js/guided-review.js); a restore preview keeps its list
+  if(typeof gvDialog==='function'){if(restore||!d.added.length&&!d.removed.length&&!d.changed.length||typeof portalMay==='function'&&!portalMay('review_guide'))gvDialogOff();else await gvDialog({project_id:project,a:d.a,b:d.b},{changed:()=>shut($('diff-dialog'))})}
 }
 function diffRestoreButton(){return $('diff-restore')}
 /** A restore preview row: the file (opens its diff) and a button that restores just that file from the revision (removes it when that revision had none). */

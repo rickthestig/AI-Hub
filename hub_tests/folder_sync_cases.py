@@ -7,7 +7,7 @@ from hubstore import sync_names
 
 class FolderSyncTests(unittest.TestCase):
  """Two computers' folders (a, b) of one project, with the real client over HTTP."""
- setUpClass=classmethod(EndToEnd.setUpClass.__func__); tearDownClass=classmethod(EndToEnd.tearDownClass.__func__)
+ lifespan='off'; setUpClass=classmethod(EndToEnd.setUpClass.__func__); tearDownClass=classmethod(EndToEnd.tearDownClass.__func__)
  def setUp(self):
   quick=unittest.mock.patch.object(client.client_part('sync_rules'),'ASK_AGAIN',0); quick.start(); self.addCleanup(quick.stop)   # no pause before the second look at a restored hub
   self.key=store.tokens_create('folders '+tag()); Path(os.environ['AIHUB_CONFIG']).write_text(json.dumps({'url':f'http://127.0.0.1:{self.port}','token':self.key['token']}))
@@ -38,6 +38,28 @@ class FolderSyncTests(unittest.TestCase):
   here=os.getcwd()
   try: os.chdir(root); return self.quiet(client.client_part('cli').main,client.HERE,list(argv))
   finally: os.chdir(here)
+
+ # a home computer's tasks: claimed in one go, done one after the other
+ def home(self):
+  """This key is the project's home, with folder a; its tasks run as the receiver runs them."""
+  store.home_set(self.project,self.key['id']); self.addCleanup(store.home_unset,self.project,self.key['id'])
+  self.conf={'projects':{self.project:{'dir':str(self.a),'after_pull':[[sys.executable,'-c','open("ran","a").write(open("app.py").read())'],[sys.executable,'-c','import os;os.replace("ran",".aihub/ran")']]}}}
+ def claimed(self): return [t for t in client.api('tasks_claim') if t['project']==self.project]
+ def do(self,t): status,out=client.handle_task(t,self.conf); client.api('tasks_report',task_id=t['id'],status=status,result=out); self.assertEqual(status,'done',out); return out.splitlines()[0]
+ def test_a_deploy_that_waited_its_turn_stops_at_its_own_revision(self):
+  self.home(); at=lambda n: store.deploy_status(self.project,n)['state']; more=lambda s,**k: store.checkpoint(self.project,self.hub()['revision'],s,**k)
+  more('one',files={'app.py':enc('1')}); [one]=self.claimed()   # taken, but another project's deploy goes first
+  more('New screens, part 1 of 3',files={'app.py':enc('2, half')}); more('New screens, part 2 of 3',files={'lib.py':enc('x')})   # as revisions 1092 and 1093 of 2026-12-22
+  self.assertEqual(self.do(one),'Pulled revision 0 -> 1'); self.assertEqual(self.files(self.a),{'app.py':'1'}); self.assertEqual((self.a/'.aihub'/'ran').read_text(),'1')
+  self.assertEqual((at(1),at(3),self.claimed()),('live','approval',[])); head=store.deploy_status(self.project)['homes'][0]; self.assertEqual((head['live_revision'],head['pulled_revision']),(1,1))
+  more('New screens, part 3 of 3',files={'app.py':enc('2')},next_steps='Expected files: app.py, lib.py'); [whole]=self.claimed(); more('five',files={'app.py':enc('5')})   # whole: it goes; and a save made while it runs has a task of its own
+  self.assertEqual((self.do(whole),self.files(self.a)),('Pulled revision 1 -> 4',{'app.py':'2','lib.py':'x'})); self.assertEqual((at(4),at(5)),('live','waiting'))
+  [last]=self.claimed(); self.assertEqual(self.do(last),'Pulled revision 4 -> 5'); self.assertEqual((at(5),(self.a/'.aihub'/'ran').read_text()),('live','5'))
+ def test_a_save_that_waits_for_a_yes_does_not_go_with_the_task_before_it(self):
+  self.home(); agent=store.tokens_create('agent '+tag())['id']; store.approval_rule_set('deploys','approve',project_id=self.project)
+  store.checkpoint(self.project,0,'one',files={'app.py':enc('1')}); [one]=self.claimed(); store.checkpoint(self.project,1,'two',files={'app.py':enc('2')},auth=agent)
+  self.do(one); self.assertEqual(self.files(self.a),{'app.py':'1'}); held=next(d for d in store.deploys_held() if d['project']==self.project); self.assertEqual(held['revision'],2)
+  store.deploy_approve(held['id'],2); [two]=self.claimed(); self.do(two); self.assertEqual(self.files(self.a),{'app.py':'2'})
 
  # 1. this computer's own ignored files
  def test_an_ignored_file_is_never_overwritten(self):

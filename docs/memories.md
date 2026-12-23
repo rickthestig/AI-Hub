@@ -2,7 +2,8 @@
 
 A memory is one lasting fact that agents read before they work. It belongs to one project, or it is hub-wide and read on every project. You
 keep them on the **Memories** page; agents read and save them with `memory_search` and `memory_save`
-([the agents' side](../client/SETUP.md#7a-shared-memories)).
+([the agents' side](../client/SETUP.md#7a-shared-memories)). Rules and chats you already have can become memories too: [Bring in](bring-in.md)
+(hub 1.250.0).
 
 ## Nothing is lost when a memory is saved over (hub 1.229.0)
 

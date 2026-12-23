@@ -52,7 +52,7 @@ def _together(ids,mates):
  for x,head in mates.items(): rest.setdefault(head,[]).append(x)
  return [y for x in ids if x not in mates for y in (x,*rest.get(x,()))]
 
-def _places_next(c,rows):
+def _places_next(c,rows,now):
  """The first task a person asked for that can go as soon as an agent is free, and how many runs of repeating jobs that can go are ahead of it.
  The checks are those of the board's own plan (board._plan)."""
  sql,args=_board._runs(True); runs={r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE {sql}",args)}; ahead=0
@@ -62,6 +62,7 @@ def _places_next(c,rows):
   if not lead and not t['stage']: continue   # goes with its group's first task
   rest=[m for m in group[1:] if m['status']=='todo' and not m['stage'] and not m['handoff']] if lead else []
   if any(_board._paused(c,m) or _board.folders_wait(c,m) for m in rest): continue
+  if _board.send_later.not_before_wait(c,t,now,rest): continue   # 1.242.0
   if not (_board._group_ready(c,[t]+rest) if rest else _board._ready(c,t)): continue
   if t['id'] in runs: ahead+=1; continue
   return t['id'],ahead
@@ -69,7 +70,7 @@ def _places_next(c,rows):
 def places_queue(c,now=None):
  """What board_list says about the order of To do: {order, next, runs_ahead, goes_with: {task: the task it goes out with}, placed: {task: {by, at,
  last}}}. by: 'you' to whoever gave the place, else their name."""
- rows=_fair._waiting(c,now or time.time()); first,ahead=_places_next(c,rows); todo={t['id'] for t in rows if t['status']=='todo'}; mates=_goes_with(c,rows); names={}
+ now=now or time.time(); rows=_fair._waiting(c,now); first,ahead=_places_next(c,rows,now); todo={t['id'] for t in rows if t['status']=='todo'}; mates=_goes_with(c,rows); names={}
  def by(key):
   if key not in names: names[key]=_places_by(c,key)
   return names[key]

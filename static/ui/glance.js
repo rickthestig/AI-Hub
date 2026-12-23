@@ -16,6 +16,7 @@ function tile(cls, label) {
 }
 function go(fn) { return () => { try { fn(); } catch (e) { /* the portal shows its own error */ } }; }
 const openView = id => go(() => { const b = $(id); if (b) b.click(); });
+const openWrong = go(() => { if (typeof window.statusGo === 'function') window.statusGo('wrong').catch(e => notice(e.message, true)); else $('status-tab').click(); });   // 1.248.0: What is wrong, at the top of Status
 
 function savesTile(list) {
   const t = tile('glance-saves', 'Saves');
@@ -56,8 +57,8 @@ function waitingTile(status, codes) {
   if (status.handoffs_pending) items.push([`${plural(status.handoffs_pending, 'handoff')} not picked up yet`, 'Status', openView('status-tab')]);
   if (status.tasks_failed_7d) items.push([`${plural(status.tasks_failed_7d, 'device task')} failed this week`, 'Status', openView('status-tab')]);
   const bk = status.backup;
-  if (bk && (bk.last_error || (bk.enabled && (!bk.last_ok || Date.now() / 1000 - bk.last_ok > 2 * 3600 * (bk.hours || 24))))) items.push([bk.last_error ? 'The last backup failed' : 'No recent backup', 'Status', openView('status-tab')]);
-  for (const w of (status.warnings || []).slice(0, 2)) items.push([String(w), 'Status', openView('status-tab')]);
+  if (bk && (bk.last_error || (bk.enabled && (!bk.last_ok || Date.now() / 1000 - bk.last_ok > 2 * 3600 * (bk.hours || 24))))) items.push([bk.last_error ? 'The last backup failed' : 'No recent backup', 'What is wrong', openWrong]);
+  for (const w of (status.warnings || []).slice(0, 2)) items.push([String(w), 'What is wrong', openWrong]);
   const big = el('p', 'glance-big');
   big.append(el('strong', '', String(items.length)), el('span', 'muted', items.length === 1 ? ' item' : ' items'));
   t.append(big);

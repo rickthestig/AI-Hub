@@ -149,7 +149,7 @@ const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
 // settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
 const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
-  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['event-rules-hub-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js; 1.233.0: static/js/event-rules.js
+  ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['event-rules-hub-panel','projects'],['preview-open-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js; 1.233.0: static/js/event-rules.js; 1.246.0: static/js/preview-open.js
 function settingsSlot(id){return $('settings-slot-'+id)}
 // 1.115.0: a long Settings tab opens a submenu beside the tab list (a row above its panels on a narrower window), and only the chosen part's
 // panels show. Each part names the panels, slots and places it holds; anything else on the tab goes to its first part. The tab's intro shows
@@ -801,6 +801,7 @@ async function loadSettingsPanels(key){
     if(typeof removalBulkLoad==='function')await removalBulkLoad();   // 1.75.0: the removal guard summary on this tab
     if(typeof liveChecksHubLoad==='function')await liveChecksHubLoad();   // 1.95.0: checks every project must pass before going live
     if(typeof eventRulesHubLoad==='function')await eventRulesHubLoad();   // 1.233.0: "when this happens, do that" rules on or off for the hub
+    if(typeof previewOpenHubLoad==='function')await previewOpenHubLoad();   // 1.246.0: running previews opened on other devices
   }else if(key==='approvals'){
     if(typeof approvalsLoad==='function')await approvalsLoad();
   }else if(key==='data'){
@@ -1143,7 +1144,7 @@ function popupTile(tile,key,what){
 {
   const sv=$('status-view');
   const tasks=$('task-list')&&$('task-list').closest('.panel'),hand=$('status-handoffs')&&$('status-handoffs').closest('.panel');
-  if(tasks)popupHold('tasks','Recent device tasks',tasks,'Syncs, deploys and other work sent to your computers. Failed ones stay at the top.');
+  if(tasks)popupHold('tasks','Recent device tasks',tasks,'Syncs, deploys and other work sent to your computers. The newest first; failed ones stay in sight when older rows are folded away.');
   if(hand)popupHold('handoffs','Recent handoffs',hand,'Work handed from one computer or app to another.');
   const lim=$('usage-list');
   if(lim){

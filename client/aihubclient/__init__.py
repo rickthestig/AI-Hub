@@ -23,5 +23,9 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   model_lists     the models each agent offers here, for the board: listing commands, --help, settings files (aihub-1.32.0, hub 1.73.0)
   hub_patch       save a change a task run left as hub-changes.patch on its project (aihub-1.34.0, hub 1.81.0)
   usage_here      the usage-limit stats this computer keeps, and reporting a limit to the hub (aihub-1.34.0, hub 1.81.0)
+  preview_line    a preview that runs here, passed on to a person's other device through the hub (aihub-1.94.0, hub 1.246.0)
+  task_talk       a conversation with an agent here, one quick task per message, in the agent's same conversation (aihub-1.93.0, hub 1.241.0)
+  task_files      the pictures and files that came with a task, in its folder (aihub-1.93.0, hub 1.241.0)
+  cloud_agents    a board task handed to a provider's cloud with its own command and sign-in, and its result brought back (aihub-1.95.0, hub 1.247.0)
   task_tools      the tools a project's owner approved for board work, as Claude Code allow rules in a task's folder (aihub-1.36.0, hub 1.87.0)
 """

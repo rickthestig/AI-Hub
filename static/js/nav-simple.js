@@ -29,6 +29,7 @@ function nvApply(){
     const settings=$('settings-tab');settings?nav.insertBefore(more,settings):nav.append(more);
   }
   if(mode!=='simple'){review?.remove();more?.remove();$('nv-more-menu')?.remove()}
+  if(typeof hubHealthBadge==='function')hubHealthBadge();   // 1.248.0: the number of Status, on More while Status is inside it
   let sw=$('nv-switch');
   if(!sw){sw=el('button',undefined,'link-button nv-switch');sw.id='nv-switch';sw.type='button';sw.onclick=()=>nvSet(nvMode()==='simple'?'classic':'simple');const phone=typeof matchMedia==='function'&&matchMedia('(max-width:760px)').matches;(phone?nav:(document.querySelector('.aside-bottom')||nav)).append(sw)}   // a phone hides the menu's foot
   sw.textContent=mode==='simple'?'Back to the full menu':'Try the shorter menu';

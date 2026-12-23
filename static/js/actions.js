@@ -69,6 +69,7 @@ $('prune-preview').onclick=busyHandler($('prune-preview'),async()=>{
   $('prune-result').textContent=r.revisions
     ?`Would prune ${r.revisions} revision(s) (${r.first} to ${r.last}) and free about ${fmtBytes(r.bytes)}.`
     :'Nothing to prune with that setting.';
+  if(r.named_kept)$('prune-result').textContent+=` ${countNoun(r.named_kept,'older revision')} with a name ${r.named_kept===1?'stays':'stay'} whole.`;   // 1.243.0
   $('prune-run').hidden=!r.revisions;
   anim($('prune-result'),[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}]);
 });

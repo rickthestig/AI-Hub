@@ -27,5 +27,8 @@ await p.advance(3600e3);rows=listed();assert.deepEqual(rows.map(r=>p.walk(r).fin
 // while its agent works again the row says Working, with the problem still there; a later save that worked clears it
 await show([row('bad',{state:'working',save_problem:'Save failed: x'})]);rows=listed();assert.match(texts(rows[0]),/Working/);assert.match(texts(rows[0]),/Save failed: x/);
 await show([row('bad')]);assert.doesNotMatch(texts(panel()),/Save failed|save failed/);
+// hub 1.251.0: other scripts add buttons to a row; one that fails or has nothing to say leaves the rest alone
+run(`NOW_ACTIONS.unshift(r=>r.state==='asking'?el('button','Answer '+r.session):null);NOW_ACTIONS.push(()=>{throw Error('no')})`);
+await show([row('q',{state:'asking'}),row('w',{state:'working'})]);rows=listed();assert.match(texts(rows[0]),/Answer q/);assert.doesNotMatch(texts(rows[1]),/Answer/);
 finished=true;console.log('agents_now_test: ok');
 })().catch(e=>{console.error(e);process.exitCode=1;finished=true});

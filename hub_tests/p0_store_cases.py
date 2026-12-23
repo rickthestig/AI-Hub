@@ -63,7 +63,7 @@ class P0MultiUserBlobStagingTests(_ServerMixin,unittest.TestCase):
  def _cleanup(self):
   try: store.project_limit(self.exempt,False)
   except Exception: pass
-  store.hub_mode_set(self._old_mode)
+  store.hub_mode_set(self._old_mode,confirm=True)
 
  def test_multiuser_person_and_connector_keys_commit_staged_uploads(self):
   # 1. PUT /api/blob/{h} -> checkpoint(hashes=...) + check_interference
@@ -362,7 +362,7 @@ class P0MaintainerSelfApprovalTests(_ServerMixin,unittest.TestCase):
    c.execute("UPDATE tasks SET status='skipped' WHERE project=? AND status='held'",(self.proj,))
   store.hub_mode_set('multi')
   store.teamwork_settings_set({'approvals_by':self._old_ab})
-  store.hub_mode_set(self._old_mode)
+  store.hub_mode_set(self._old_mode,confirm=True)
 
  def _seed_pulled_rev1(self):
   self.ok(self.rpc(self.web,'checkpoint',project_id=self.proj,base_revision=0,summary='init',files={'init.txt':enc('v1')}))

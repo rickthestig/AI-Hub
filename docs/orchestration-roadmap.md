@@ -765,6 +765,16 @@ mixing teams in one database, so the hub's code and its tests stay as they are. 
 limits enforced inside each team hub, billing behind a provider interface with a test provider only. Next, if the owner wants it: a real
 proxy and name per team, a mail provider, a payment provider, PostgreSQL usage counts. See [hosted-hub.md](hosted-hub.md).
 
+## For later - owner request, 2026-12-22
+
+Three features kept for later at the owner's word of 2026-12-22. **None is started.** Begin one only when the owner asks for it.
+
+| Feature | What the owner gains | First acceptance test |
+|---|---|---|
+| OUTSIDE-TRIGGERS - Work started from outside | Let an event in another service put work on the board, beyond the [event rules](event-rules.md) that start inside the Hub. Off by default, with an address and a key per trigger. | A signed request adds one task, and the same request again adds none. Its text is quoted data. It cannot change settings, approvals or routing, and a revoked key is refused. |
+| PROGRESS-PAGE - Progress for people without an account | A read-only page for a client or a colleague that shows how chosen work stands. Build on [share links](share-links.md). | A visitor sees only the items the owner picked, with no files, prompts, names of computers or costs. The page ends on its date or when the owner turns it off. |
+| PEOPLE-TASKS - Board tasks for people | Give a task to a person instead of an agent, with a due date and a reminder, and let other tasks wait for it. | A task for a person is never handed to an agent. When they mark it done, the task that waits for it starts. On a hub for one person nothing new shows until it is used. |
+
 ## Agent ownership
 
 - Codex is following FLOW, NET, KIT and RUN. FLOW covers Home task creation through approved deployment, Docker host setup and foreground sign-in. OpenCode reviewed delegation and documentation structure. Its review is complete.

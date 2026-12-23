@@ -78,16 +78,21 @@ def home_unset(project_id,device_id):
  return {'home':False}
 def homes_list(project_id: str=''):
  with connect() as c: return [dict(r) for r in c.execute('SELECT project,device FROM homes WHERE ?=\'\' OR project=? ORDER BY project',(project_id,project_id))]
-def update_request(include_kit: bool=False, created_by: str='web'):
+def update_request(include_kit: bool=False, created_by: str='web', device: str=''):
  """Portal: ask the computers to install the client this hub carries (with include_kit, also to pull the Agent Kit and rerun its installer).
  One 'update' task (project '', name 'kit' or '') is queued per enrolled, unrestricted key seen in the last 30 days; a pending one is reused.
  The receiver carries it out (an up-to-date client reports so); a computer can refuse with agent.json "remote_update": false. Older clients skip it.
  A client pinned to its version (`aihub.py update --pin`, reported as client_pin) is left out without the Agent Kit; with include_kit it gets
- the task too, and keeps its client while the kit updates. `pinned` counts the clients that keep their version."""
+ the task too, and keeps its client while the kit updates. `pinned` counts the clients that keep their version.
+ device (1.248.0): only this computer (pc-…, all its keys) or this key, under the same rules; refused when none of its keys can be asked."""
  if not isinstance(include_kit,bool): raise ValueError('include_kit must be true or false')
+ if not isinstance(device,str): raise ValueError('device must be a computer or key id')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   rows=c.execute('SELECT id,info FROM tokens WHERE fingerprint IS NOT NULL AND enrolled IS NOT NULL AND restricted IS NULL AND last_seen>=? ORDER BY label',(time.time()-UPDATE_SEEN_DAYS*86400,)).fetchall()
+  if device:
+   mine={r['id'] for r in _pc_clients(c,device)} if device.startswith('pc-') else {device}; rows=[r for r in rows if r['id'] in mine]
+   if not rows: raise ValueError(f'That computer cannot be asked to update: it is not enrolled, has a restricted key, or was not seen in {UPDATE_SEEN_DAYS} days')
   pinned=[r for r in rows if _info(r['info']).get('client_pin')]
   queued=[r for r in rows if include_kit or r not in pinned]
   for r in queued: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])

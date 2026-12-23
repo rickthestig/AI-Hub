@@ -58,7 +58,8 @@ COPIED=(('token_users','token'),('homes','device'),('grants','device'),('client_
 # Moved to the new key when the old one is retired: (table, column, the rows' condition). Work in progress and its history stay with the computer.
 MOVED=(('tasks','target',"status IN ('pending','running','held')"),('handoffs','from_device','1'),('handoffs','to_device','1'),
  ('prompt_handoffs','from_device','1'),('prompt_handoffs','to_device','1'),('prompt_handoffs','claimed_by','1'),('prompt_handoffs','routed_to','1'),
- ('locks','key',"state='active'"),('scratch','key','closed IS NULL'),('routines','target','1'))
+ ('locks','key',"state='active'"),('scratch','key','closed IS NULL'),('routines','target','1'),
+ ('later_sends','target',"state NOT IN ('sent','sending')"))   # 1.242.0: what is kept for later goes to the computer's new key (hubstore/send_later.py)
 
 # ---- settings ----------------------------------------------------------------------------------------------------------------------------
 SELF_ROTATE_CLIENT=(1,22,0)   # the first AI Hub client that replaces its own key (client/aihub.py rotate_key)

@@ -112,6 +112,7 @@ def _variants(c,variants):
   e=str(v.get('entry') or '')
   if e not in roster: raise ValueError(f'variant {n}: entry is a roster entry id (Board, Sub agents)')
   a=roster[e]
+  if a['agent'].endswith('-cloud'): raise ValueError(f'variant {n}: a cloud agent cannot be evaluated here: it works from GitHub, not from a copy on the hub')   # 1.247.0
   label=str(v.get('label') or '').strip() or ' · '.join(x for x in (a['label'] or a['agent'],a['model']) if x) or e
   label=_cut(label,60)
   if label in labels: raise ValueError('each variant has its own label')

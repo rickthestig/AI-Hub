@@ -303,21 +303,27 @@ def _cr_item(c,r):
  latest=p['revision'] if p else 0
  return dict(id='change:'+r['id'],kind='change',project=r['project'],project_name=p['name'] if p else r['project'],what=what,asked_by=r['who'] or 'Unknown',
              at=r['created'],title=r['title'],summary=_cut(' '.join(r['body'].split()),200),files=r['files'],removes=r['removes'],base_revision=r['base_rev'],
-             latest=latest,stale=latest!=r['base_rev'],decide=['approve','decline'],_key=r['key'],acceptance=_cr_acceptance(c,r['id']),**_cr_extras(c,r))
+             latest=latest,stale=latest!=r['base_rev'],decide=['approve','decline'],_key=r['key'],acceptance=_cr_acceptance(c,r['id']),board_task=_cr_task(c,r['id']),**_cr_extras(c,r))
 def _cr_extras(c,r):
  out={}
  for fn in ITEM_EXTRAS:
   try: out.update(fn(c,r) or {})
   except Exception: pass
  return out
-def _cr_acceptance(c,pid):
- """1.163.0: for a board worker's change, where its task's acceptance criteria stand ('' when it has none)."""
+def _cr_task(c,pid):
+ """1.246.0: the board task whose worker made this change, or ''."""
  try:
   h=c.execute('SELECT id FROM prompt_handoffs WHERE worker_proposal=?',(pid,)).fetchone()
   t=c.execute('SELECT id FROM board_tasks WHERE handoff=?',(h[0],)).fetchone() if h else None
+  return t[0] if t else ''
+ except Exception: return ''
+def _cr_acceptance(c,pid):
+ """1.163.0: for a board worker's change, where its task's acceptance criteria stand ('' when it has none)."""
+ try:
+  t=_cr_task(c,pid)
   if not t: return ''
   from hubstore.acceptance import ac_summary
-  return ac_summary(c,t[0])
+  return ac_summary(c,t)
  except Exception: return ''
 def _cr_all(c): return [_cr_item(c,r) for r in c.execute("SELECT * FROM change_proposals WHERE state='open' ORDER BY created")]
 def _cr_items():

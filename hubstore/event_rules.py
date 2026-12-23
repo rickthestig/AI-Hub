@@ -1,8 +1,8 @@
 """Event rules (hub 1.233.0; docs/event-rules.md): "when this happens, do that", for one project.
 
 A rule has one when (a deploy failed, board work went to Needs you or finished, a check before going live failed, a save changed files that
-match, a routine failed, nothing was saved for some days) and one then (add an item to the board, run a routine now, send an alert). None exist
-until a person makes one.
+match, a routine failed, nothing was saved for some days) and one then (add an item to the board, run a routine now, start a flow (1.242.0,
+hubstore/flow_starts.py), send an alert). Trying a rule over the past and why it did not run: hubstore/rule_tries.py (1.242.0). None exist until a person makes one.
 
 - One look every 30 seconds (event_rules_tick, in the routines' background thread) reads what the other modules record anyway; nothing here sits
   in the path of a save, a deploy report or the board. A look goes LOOK_BACK seconds further back than the last one, and every event it meets
@@ -20,7 +20,7 @@ until a person makes one.
   rule turns itself off once they are no longer one. The board's own setting on who adds tasks (add_by) and the hub's settings here (rules on
   or off for everyone; whether maintainers' rules may start work) are checked when a rule is saved and again each time it runs.
 Own tables; plain SQL (SQLite and PostgreSQL). An older hub ignores them after a rollback."""
-import json, re, secrets, time, unicodedata
+import functools, json, re, secrets, time, unicodedata
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.holders import _key_label
@@ -31,6 +31,7 @@ from hubstore.notify_events import _nt_people_in
 from hubstore.notify_send import notify_event
 from hubstore.policy import Forbidden
 from hubstore.redact import redact
+from hubstore.rule_tries import rule_missed, rule_misses_note, rule_misses_tidy
 from hubstore.teamwork import hub_mode
 from hubstore.undo import undo_keep, undo_kind, undo_put, undo_rows
 from hubstore.users import _effective, _person
@@ -38,8 +39,8 @@ from hubstore import board as _er_board, recipes as _er_recipes, routines as _er
 
 ER_WHEN=dict(deploy_failed='A deploy of this project failed',needs_you='A board task or item went to Needs you',done='An item, or a task on its own, finished on the board',
  check_failed='A check before going live failed',saved='A save changed files that match',routine_failed='A routine (scheduled task) failed',quiet='Nothing was saved for some days')
-ER_THEN=dict(board='Add an item to the board',routine='Run a routine now',alert='Send an alert')
-ER_WORK=('board','routine')   # what may start paid work
+ER_THEN=dict(board='Add an item to the board',routine='Run a routine now',flow='Start a flow',alert='Send an alert')
+ER_WORK=('board','routine','flow')   # what may start paid work
 # The placeholders each kind of event can fill. {task}: the board task, the checks that failed, or the routine.
 ER_PLACES=dict(deploy_failed=('project','revision','error'),needs_you=('project','task','error'),done=('project','task'),check_failed=('project','revision','task','error'),
  saved=('project','revision'),routine_failed=('project','task','error'),quiet=('project','revision'))
@@ -90,12 +91,16 @@ def _work_refused(c,user,action,project_id):
  """Why a rule of this person may not start work, or ''."""
  if not user or action not in ER_WORK: return ''
  if _hub(c)['work']=='owners': return "on this hub only the owners' rules start work (Settings, Projects, When this happens, do that)"
- if action=='board' and _er_board._settings(c)['add_by']=='owner': return 'on this hub only the owner adds tasks to the board (Settings, Tasks and board)'
+ if action in ('board','flow') and _er_board._settings(c)['add_by']=='owner': return 'on this hub only the owner adds tasks to the board (Settings, Tasks and board)'
  return ''
 def _routines(c,project_id,every):
  """The routines a rule may run or watch: those whose recipe is for this project; for an owner's rule every routine of the hub."""
  mine={x['routine'] for x in c.execute('SELECT routine FROM recipes WHERE project=?',(project_id,)).fetchall()}
  return [dict(id=r['id'],name=r['name'],project=r['id'] in mine,on=bool(r['enabled'])) for r in c.execute('SELECT id,name,enabled FROM routines ORDER BY lower(name),id').fetchall() if every or r['id'] in mine]
+
+def _flows(c,project_id):
+ """1.242.0: the flows a rule of this project may start: its own recipes' with at least one step."""
+ return [dict(id=r['id'],name=r['name'],on=bool(r['enabled'])) for r in c.execute('SELECT r.id,r.name,r.enabled FROM recipe_flows f JOIN routines r ON r.id=f.routine JOIN recipes x ON x.routine=r.id WHERE x.project=? ORDER BY lower(r.name),r.id',(project_id,)).fetchall()]
 
 # ---- text --------------------------------------------------------------------------------------------------------------------------------------
 _PLACE=re.compile(r'\{([a-z_]+)\}')
@@ -150,15 +155,17 @@ def _routine_name(c,id):
 def _then_words(c,action,p):
  if action=='board': return 'add an item to the board: '+_q(p.get('title') or '')
  if action=='routine': return f"run the routine {_routine_name(c,p.get('routine'))}"
+ if action=='flow': return f"start the flow of {_routine_name(c,p.get('flow'))}"
  return 'send an alert: '+_q(p.get('text') or '',120)
 def _sentence(c,r): p=_params(r); return f"When {_when_words(c,r['trigger'],p)}, {_then_words(c,r['action'],p)}"
 
 # ---- what a rule made --------------------------------------------------------------------------------------------------------------------------
 _TAG=re.compile(r'(?:task|worker)-([^/]+)')
-def _made(c,now,days=31):
+def _made(c,now,days=31,also=()):
  """What rules started lately, and what came of it: {tasks: board task ids, handoffs: {id: hand-off row}, runs: whether any}. See the module's
- notes. A hand-off lives at most 30 days, so older work is over (days: a longer look back, for a rule that waits longer)."""
- since=now-days*86400; tasks={r[0] for r in c.execute("SELECT id FROM board_tasks WHERE substr(created_by,1,5)=? AND updated>=?",(MARK,since)).fetchall()}
+ notes. A hand-off lives at most 30 days, so older work is over (days: a longer look back, for a rule that waits longer). also
+ (1.242.0): board tasks counted as well, the ones of flow runs where a flow would start (hubstore/flow_starts.py)."""
+ since=now-days*86400; tasks=set(also)|{r[0] for r in c.execute("SELECT id FROM board_tasks WHERE substr(created_by,1,5)=? AND updated>=?",(MARK,since)).fetchall()}
  hand={}
  def take(ids):
   ids=[i for i in ids if i and i!='api' and i not in hand]
@@ -188,6 +195,11 @@ def _made(c,now,days=31):
   if (len(tasks),len(hand))==before: break
  props={h['worker_proposal'] for h in hand.values() if h['worker_proposal']}|{r[0] for r in c.execute("SELECT proposal FROM recipe_runs WHERE how=? AND proposal<>''",(HOW,)).fetchall()}
  return dict(tasks=tasks,handoffs=hand,props=props)
+def _made_for(c,now,action,days=31):
+ """What a rule with this then leaves alone: what rules made, and (1.242.0) for one that starts a flow also what any flow made, or a flow's own
+ save or finished task would start it again."""
+ from hubstore.flow_starts import flow_tasks
+ return _made(c,now,days,flow_tasks(c) if action=='flow' else ())
 def _during(hand,key,at,label=None):
  """Whether this key was running one of these hand-offs at that time (a couple of minutes after it, for what an agent does last)."""
  return any(h['claimed'] and h['claimed']-5<=at<=(h['finished'] or at)+120 and (h['claimed_by']==key if label is None else label(h['claimed_by'])) for h in hand.values())
@@ -207,9 +219,10 @@ def _made_revision(c,pid,rev,made):
  return bool(auth) and _during(made['handoffs'],'',r['created'],lambda k:_key_label(c,k)==auth)
 
 # ---- the events --------------------------------------------------------------------------------------------------------------------------------
-def _events(c,r,lo,since,now,made,trying=False):
+def _events(c,r,lo,since,now,made,trying=False,miss=None):
  """What this rule's when saw from `lo` on, oldest first: [{key, at, what, project, revision, task, error, files, summary, own}]. own: a rule
- made it. Never anything from before `since`. trying (Try it): events looked at before too, and only the latest ones."""
+ made it. Never anything from before `since`. trying (Try it): events looked at before too, and only the latest ones (1.242.0: a number, over the past,
+ that many saves). miss (1.242.0): a list that gets (key, at, what, why) of each save that does not count (hubstore/rule_tries.py)."""
  newest=f' DESC LIMIT {ER_EVENTS}' if trying else ''
  pid,t,p=r['project'],r['trigger'],_params(r); out=[]; name=(c.execute('SELECT name FROM projects WHERE id=?',(pid,)).fetchone() or [''])[0]
  def add(key,at,what,own=False,**f):
@@ -234,16 +247,21 @@ def _events(c,r,lo,since,now,made,trying=False):
    add(f"check:{x['revision']}:{int(x['finished'])}",x['finished'],f"A check before going live failed on revision {x['revision']}",_made_revision(c,pid,x['revision'],made),revision=x['revision'],
     task=', '.join(b['name'] for b in bad),error='\n'.join(f"{b['name']}: {b['detail']}" for b in bad))
  elif t=='saved':
-  for x in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? AND created>=? ORDER BY revision'+(' DESC LIMIT 40' if trying else ''),(pid,lo)).fetchall():
+  files=functools.lru_cache(maxsize=2)(lambda n:_manifest(c,pid,n) if n>0 else {})   # one save's files are also the ones the next is compared with
+  def no(x,why):
+   if miss is not None: miss.append((f"save:{x['revision']}",x['created'],f"Revision {x['revision']} was saved",why))
+  for x in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? AND created>=? ORDER BY revision'+(f' DESC LIMIT {40 if trying is True else int(trying)}' if trying else ''),(pid,lo)).fetchall():
    try: m=json.loads(x['metadata'])
    except ValueError: m={}
-   if x['created']<since or _er_recipes._hub_own(m): continue   # the hub's own upkeep (the start page, merged notes) is no save of yours
-   if not trying and c.execute('SELECT 1 FROM event_rule_runs WHERE rule=? AND event=?',(r['id'],f"save:{x['revision']}")).fetchone(): continue   # looked at: no need to compare its files again
-   try: new=_manifest(c,pid,x['revision'])
+   if x['created']<since: continue
+   if _er_recipes._hub_own(m): no(x,"The hub's own upkeep (its start page, merged notes)"); continue   # the hub's own upkeep (the start page, merged notes) is no save of yours
+   if not trying and c.execute('SELECT 1 FROM event_rule_runs WHERE rule=? AND event=?',(r['id'],f"save:{x['revision']}")).fetchone() or not trying and rule_missed(c,r['id'],f"save:{x['revision']}"): continue   # looked at: no need to compare its files again
+   try: new=files(x['revision'])
    except ValueError: continue
-   try: old=_manifest(c,pid,x['revision']-1) if x['revision']>1 else {}
+   try: old=files(x['revision']-1)
    except ValueError: continue   # the save before it was pruned: what changed cannot be told
-   hit=sorted(f for f in set(old)|set(new) if old.get(f)!=new.get(f) and _er_recipes._match(f,p.get('paths') or []))
+   changed=sorted(f for f in set(old)|set(new) if old.get(f)!=new.get(f)); hit=[f for f in changed if _er_recipes._match(f,p.get('paths') or [])]
+   if not hit: no(x,'It changed '+(', '.join(changed[:3])+(f' and {len(changed)-3} more' if len(changed)>3 else '') if changed else 'no file')+'; none of these match '+', '.join((p.get('paths') or [])[:5]))
    if hit: add(f"save:{x['revision']}",x['created'],f"Revision {x['revision']} changed {len(hit)} matching file{'' if len(hit)==1 else 's'}",_made_revision(c,pid,x['revision'],made),revision=x['revision'],files=hit,summary=m.get('summary') or '')
  elif t=='routine_failed':
   watch=p.get('watch') or ''
@@ -258,7 +276,7 @@ def _events(c,r,lo,since,now,made,trying=False):
    add(f"routine:{x['id']}",at,f"The routine {_q(_clean(x['name'],100),100)} {'was skipped again and again' if skipped else 'failed'}",own,task=x['name'],error=x['reply'] if x['outcome']=='sent' else x['detail'])
  elif t=='quiet':
   days=p.get('days') or ER_DAYS[2]
-  if days>25: made=_made(c,now,days+35)
+  if days>25: made=_made_for(c,now,r['action'],days+35)
   last=mine=None   # the newest save, and the newest one no rule had a part in: a rule's own save never starts another count
   for x in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 60',(pid,)).fetchall():
    try: m=json.loads(x['metadata'])
@@ -319,6 +337,13 @@ def _act(r,ev,now):
   title,detail=_board_item(p,ev)
   t=_er_board.board_add(MARK+r['id'],title,detail,pid,priority=p.get('priority') or 2)
   return 'done','Added to the board: '+_cut(title,120),t['id']
+ if r['action']=='flow':
+  from hubstore.flow_starts import flow_start_rule
+  with connect() as c: mine={i['id'] for i in _flows(c,pid)}
+  if p.get('flow') not in mine: raise _Off('the flow it starts is not one of this project any more')
+  got=flow_start_rule(r['id'],ev['key'],p['flow'],now,ev['revision']-1 if r['trigger']=='saved' else None)
+  if got['state']=='failed': raise ValueError(got['detail'] or 'The flow could not start')
+  return ('done','The flow started',p['flow']) if got['state']=='started' else ('skipped','The flow did not start: '+got['detail'],'')
  if r['action']=='routine':
   got=_er_routines.routine_run_rule(p['routine'],now)
   if got.get('outcome')=='failed': raise ValueError(got.get('detail') or 'The routine could not be sent')
@@ -368,10 +393,13 @@ def event_rules_tick(now=None):
   if not c.execute('SELECT 1 FROM event_rules WHERE enabled=1 LIMIT 1').fetchone(): return out   # the usual case: one read
   if not _hub(c)['on']: return out
   rules=c.execute('SELECT r.*,(SELECT 1 FROM project_flags f WHERE f.project=r.project) AS archived FROM event_rules r WHERE r.enabled=1 ORDER BY r.created').fetchall()
-  made=_made(c,now)
+  made=_made(c,now); flowed=_made_for(c,now,'flow') if any(r['action']=='flow' for r in rules) else made
  for r in rules:
   try:
-   with connect() as c: events=[] if r['archived'] else _events(c,r,max(r['since'],r['looked']-LOOK_BACK),r['since'],now,made)
+   mine=flowed if r['action']=='flow' else made; miss=[]
+   with connect() as c: events=[] if r['archived'] else _events(c,r,max(r['since'],r['looked']-LOOK_BACK),r['since'],now,mine,miss=miss)
+   if not r['archived']:   # 1.242.0: what did not meet its condition, for its "Why" (hubstore/rule_tries.py)
+    with connect() as c: rule_misses_note(c,r,miss,max(r['since'],r['looked']-LOOK_BACK),now)
    for ev in events:
     run=_claim(r['id'],ev,now)
     if not run: continue
@@ -393,6 +421,7 @@ def _tidy(now):
  with connect() as c:
   c.execute("UPDATE event_rule_runs SET state='unknown',detail='The hub stopped while this ran, so how it ended is not known. It is not run again' WHERE state='running' AND at<?",(now-ER_STUCK,))
   c.execute(f"DELETE FROM event_rule_runs WHERE at<? AND project NOT IN {HELD_PROJECTS} AND ((at<? AND rule NOT IN (SELECT id FROM event_rules WHERE trigger='quiet')) OR id<=COALESCE((SELECT x.id FROM event_rule_runs x WHERE x.rule=event_rule_runs.rule ORDER BY x.id DESC LIMIT 1 OFFSET ?),0))",(now-86400,now-ER_KEEP_DAYS*86400,ER_KEEP))
+  rule_misses_tidy(c,now)
 
 # ---- views ----------------------------------------------------------------------------------------------------------------------------------------
 def _run_view(x): return dict(id=x['id'],at=x['at'],what=x['what'],state=x['state'],detail=x['detail'],made=x['made'])
@@ -402,7 +431,7 @@ def _view(c,r,now=None):
  held=c.execute("SELECT state,count(*) AS n FROM event_rule_runs WHERE rule=? AND at>? AND state IN ('skipped','ignored') GROUP BY state",(r['id'],now-86400)).fetchall()
  last=c.execute("SELECT * FROM event_rule_runs WHERE rule=? AND state='skipped' ORDER BY id DESC LIMIT 1",(r['id'],)).fetchone()
  return dict(id=r['id'],project=r['project'],when=r['trigger'],then=r['action'],sentence=_sentence(c,r),enabled=bool(r['enabled']),off_why=r['off_why'],cooldown=r['cooldown'],max_day=r['max_day'],
-  paths=p.get('paths') or [],watch=p.get('watch') or '',days=p.get('days') or ER_DAYS[2],title=p.get('title') or '',text=p.get('text') or '',routine=p.get('routine') or '',priority=p.get('priority') or 2,
+  paths=p.get('paths') or [],watch=p.get('watch') or '',days=p.get('days') or ER_DAYS[2],title=p.get('title') or '',text=p.get('text') or '',routine=p.get('routine') or '',flow=p.get('flow') or '',priority=p.get('priority') or 2,
   by=r['by_name'],created=r['created'],updated=r['updated'],runs=[_run_view(x) for x in runs],
   ran_today=c.execute(f'SELECT count(*) FROM event_rule_runs WHERE rule=? AND at>? AND state IN ({marks})',(r['id'],now-86400,*FIRED)).fetchone()[0],
   held_today={x['state']:x['n'] for x in held},last_held=_run_view(last) if last else None)
@@ -413,7 +442,7 @@ def _choices(c,project_id,user):
  rs=_routines(c,project_id,not user)
  return dict(when=[dict(id=k,name=v,places=list(ER_PLACES[k]),alert_places=list(_alert_places(k)),title_places=list(_title_places(k)),title=ER_TITLES[k]) for k,v in ER_WHEN.items()],
   then=[dict(id=k,name=v,refused=_work_refused(c,user,k,project_id) or ('No alert destination takes them yet: Settings, Alerts and notifications' if k=='alert' and not user and not _alerts_go(c) else '')) for k,v in ER_THEN.items()],
-  routines=rs,limits=dict(rules=ER_MAX,title=ER_TITLE,text=ER_TEXT,alert=ER_ALERT,cooldown=list(ER_COOLDOWN),max_day=list(ER_DAY),days=list(ER_DAYS)))
+  routines=rs,flows=_flows(c,project_id),limits=dict(rules=ER_MAX,title=ER_TITLE,text=ER_TEXT,alert=ER_ALERT,cooldown=list(ER_COOLDOWN),max_day=list(ER_DAY),days=list(ER_DAYS)))
 def _get(c,project_id,id):
  r=c.execute('SELECT * FROM event_rules WHERE id=? AND project=?',(id,project_id)).fetchone() if isinstance(id,str) and id else None
  if not r: raise ValueError('No such rule in this project')
@@ -427,7 +456,7 @@ def _whole(v,what,lo,hi,default):
  if v is None or v=='': return default
  if isinstance(v,bool) or not isinstance(v,int) or not lo<=v<=hi: raise ValueError(f'{what} is a whole number from {lo} to {hi}')
  return v
-def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority):
+def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow=''):
  """A rule's settings as stored, checked."""
  if when not in ER_WHEN: raise ValueError('when is one of '+', '.join(ER_WHEN))
  if then not in ER_THEN: raise ValueError('then is one of '+', '.join(ER_THEN))
@@ -445,6 +474,9 @@ def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,pri
   if not isinstance(routine,str) or routine not in mine: raise ValueError('Pick one of the routines' if not user else 'Pick one of the routines of this project')
   if when=='routine_failed' and (not watch or watch==routine): raise ValueError('That would run a failed routine again and again: pick which routine to watch, and another one to run')
   p['routine']=routine
+ elif then=='flow':
+  if not isinstance(flow,str) or flow not in {x['id'] for x in _flows(c,project_id)}: raise ValueError('Pick one of the flows of this project (Connect devices, Routines, Flow)')
+  p['flow']=flow
  elif then=='board':
   p['title']=_check_text('title',title or ER_TITLES[when],ER_TITLE,_title_places(when)); p['title']=' '.join(p['title'].split())
   p['text']=_check_text('text',text,ER_TEXT,ER_PLACES[when]); p['priority']=_whole(priority,'priority',1,3,2)
@@ -458,15 +490,15 @@ def _alerts_once(c):
   except (TypeError,ValueError): continue
   if isinstance(had,list) and 'alerts' in had and 'rules' not in had: c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+['rules']),r['id']))
  c.execute("INSERT INTO meta(key,value) VALUES('notify_rules','1')")
-def _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled):
+def _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow=''):
  if not isinstance(enabled,bool): raise ValueError('enabled is true or false')
  from hubstore.secret_checks import secret_gate, with_secrets
- found=secret_gate('handoffs','web',dict(title=title if isinstance(title,str) else '',text=text if isinstance(text,str) else '')) if then!='routine' else {}   # a person's own words: warned only
+ found=secret_gate('handoffs','web',dict(title=title if isinstance(title,str) else '',text=text if isinstance(text,str) else '')) if then not in ('routine','flow') else {}   # a person's own words: warned only
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); project(c,project_id)
   old=_get(c,project_id,id) if id else None
-  p=_cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority)
+  p=_cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow)
   cool,cap=_whole(cooldown,'cooldown (minutes)',*ER_COOLDOWN),_whole(max_day,'max_day',*ER_DAY)
   if then=='alert': _alerts_once(c)
   if old:
@@ -500,9 +532,9 @@ def _delete(project_id,user,name,id,undo):
   c.execute('BEGIN IMMEDIATE'); r=_get(c,project_id,id); label=_sentence(c,r); token=''
   if undo: token=undo_keep(c,'event_rule',label,dict(rule=dict(r),runs=undo_rows(c,'event_rule_runs','rule=?',(id,))),project=project_id,person=user,who=name)
   if project_held(c,project_id) or person_held(c,r['by_user']):   # a legal hold keeps a copy of what goes, as it does of a memory (hubstore/data_rules.py)
-   for t,rows in (('event_rules',[dict(r)]),('event_rule_runs',undo_rows(c,'event_rule_runs','rule=?',(id,)))):
+   for t,rows in (('event_rules',[dict(r)]),*((x,undo_rows(c,x,'rule=?',(id,))) for x in ('event_rule_runs','rule_misses'))):
     for x in rows: c.execute('INSERT INTO hold_copies(at,tbl,project,user,row) VALUES(?,?,?,?,?)',(time.time(),t,project_id,r['by_user'],json.dumps(x,ensure_ascii=False,default=str)))
-  c.execute('DELETE FROM event_rule_runs WHERE rule=?',(id,)); c.execute('DELETE FROM event_rules WHERE id=?',(id,))
+  c.execute('DELETE FROM event_rule_runs WHERE rule=?',(id,)); c.execute('DELETE FROM rule_misses WHERE rule=?',(id,)); c.execute('DELETE FROM event_rules WHERE id=?',(id,))
  return dict(deleted=True,id=id,name=label,**(dict(undo=token) if token else {}))
 def _restore(c,p,ctx,row):
  """Undo of a delete (hubstore/undo.py), for whoever deleted it: as it was, and it looks from now on."""
@@ -514,18 +546,25 @@ def _restore(c,p,ctx,row):
  undo_put(c,'event_rules',r)
  for x in p.get('runs') or []: undo_put(c,'event_rule_runs',x)
 undo_kind('event_rule',_restore,owner=False,noun=('rule','rules'))
+def _why_now(c,r,now):
+ """Why this rule would not run now, or ''."""
+ off=_maintainer(c,r['by_user'],r['project']) or _work_refused(c,r['by_user'],r['action'],r['project'])
+ return ('Rules are off on this hub (Settings, Projects)' if not _hub(c)['on'] else 'This rule is off' if not r['enabled'] else 'The project is archived' if c.execute('SELECT 1 FROM project_flags WHERE project=?',(r['project'],)).fetchone()
+  else off[0].upper()+off[1:] if off else _limits(c,r,now))
 def _try(project_id,id):
  now=time.time()
  with connect() as c:
-  r=_get(c,project_id,id); p=_params(r); hub=_hub(c)
-  real=[e for e in _events(c,r,now-ER_KEEP_DAYS*86400,0,now,_made(c,now),True) if not e['own']]
+  r=_get(c,project_id,id); p=_params(r)
+  real=[e for e in _events(c,r,now-ER_KEEP_DAYS*86400,0,now,_made_for(c,now,r['action']),True) if not e['own']]
   seen=real[-1] if real else None; ev=seen or _example(c,r)
-  off=_maintainer(c,r['by_user'],project_id) or _work_refused(c,r['by_user'],r['action'],project_id)
-  why=('Rules are off on this hub (Settings, Projects)' if not hub['on'] else 'This rule is off' if not r['enabled'] else 'The project is archived' if c.execute('SELECT 1 FROM project_flags WHERE project=?',(project_id,)).fetchone()
-       else off[0].upper()+off[1:] if off else _limits(c,r,now))
+  why=_why_now(c,r,now)
   out=dict(id=id,sentence=_sentence(c,r),example=not seen,event=_clean(ev['what'],300),at=seen['at'] if seen else None,would_run=not why,why=why)
   if r['action']=='board': t,d=_board_item(p,ev); out.update(shows='board',title=t,text=d)
   elif r['action']=='alert': t,b=_alert_text(r,p,ev); out.update(shows='alert',title=t,text=b)
+  elif r['action']=='flow':
+   from hubstore.flow_starts import flow_start_would
+   name,no=flow_start_would(c,project_id,p.get('flow') or '',now); out.update(shows='flow',title=name,text='')
+   if no and not why: out.update(would_run=False,why=no)
   else:
    x=c.execute('SELECT * FROM routines WHERE id=?',(p.get('routine') or '',)).fetchone()
    out.update(shows='routine',title=x['name'] if x else 'The routine was deleted',text='')
@@ -542,13 +581,13 @@ def event_rules_get(project_id: str):
  whether rules are on for this hub, and the choices for a new one."""
  with connect() as c: return _list(c,project_id,'')
 def event_rule_save(project_id: str,when: str,then: str,id: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',text: str='',routine: str='',
- priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True,_actor=None):
+ priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True,flow: str='',_actor=None):
  """Admin (portal): add an event rule to a project (no id) or change one. when: deploy_failed, needs_you, done, check_failed, saved (paths: the
  files, such as src/* or *.md), routine_failed (watch: which routine, or empty for any of the project's) or quiet (days without a save). then:
- board (title and text of the item, priority 1 to 3), routine (routine: its id) or alert (text). Text may hold {project}, {revision}, {task} and
+ board (title and text of the item, priority 1 to 3), routine (routine: its id), flow (flow: its routine's id) or alert (text). Text may hold {project}, {revision}, {task} and
  {error} where the event has them; what agents or programs wrote goes in a quoted block, not in the text. cooldown: minutes between two runs
  (30). max_day: the most runs in 24 hours (10). A rule looks only at what happens after it was made, changed or turned on."""
- return _save(project_id,'',_by(_actor),id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled)
+ return _save(project_id,'',_by(_actor),id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow)
 def event_rule_switch(project_id: str,id: str,on: bool,_actor=None):
  """Admin (portal): turn an event rule on or off. On again, it looks only at what happens from now on."""
  return _switch(project_id,'',_by(_actor),id,on)
@@ -612,9 +651,9 @@ def me_event_rules_of(key,project_id=''):
 def _me_named(key,project_id):
  with connect() as c: who=_me(c,key,project_id)
  return who['id'],who['name']
-def me_event_rule_save_of(key,project_id,when,then,id='',paths=None,watch='',days=None,title='',text='',routine='',priority=None,cooldown=None,max_day=None,enabled=True):
+def me_event_rule_save_of(key,project_id,when,then,id='',paths=None,watch='',days=None,title='',text='',routine='',priority=None,cooldown=None,max_day=None,enabled=True,flow=''):
  user,name=_me_named(key,project_id)
- return _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled)
+ return _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow)
 def me_event_rule_switch_of(key,project_id,id,on): user,name=_me_named(key,project_id); return _switch(project_id,user,name,id,on)
 def me_event_rule_delete_of(key,project_id,id,undo=False): user,name=_me_named(key,project_id); return _delete(project_id,user,name,id,undo)
 def me_event_rule_try_of(key,project_id,id): _me_named(key,project_id); return _try(project_id,id)

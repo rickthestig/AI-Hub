@@ -80,7 +80,7 @@ assert.match(run("undoDone({names:['a'],left:[{name:'b',why:'x'},{name:'c',why:'
   for(const n of ['memories.js','memory-tidy.js','lessons.js'])assert(at(n)>at('undo.js'),n+' comes after undo.js');
 
   /* ---- a person's own page: widgets.js builds the message itself ---- */
-  const from=widgets.indexOf('function deleted(title,got){'),to=widgets.indexOf('\nfunction ',from+10);
+  const from=widgets.indexOf('function deleted(title,got'),to=widgets.indexOf('\nfunction ',from+10);
   assert(from>0&&to>from,'widgets.js keeps its own deleted()');
   const made=[];let timers=[];
   const node=(tag,text,cls)=>{const n={tag,text,cls,kids:[],attrs:{},removed:false,append(...x){n.kids.push(...x)},remove(){n.removed=true},setAttribute(k,v){n.attrs[k]=v},addEventListener(){}};made.push(n);return n};

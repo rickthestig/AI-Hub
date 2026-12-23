@@ -7,7 +7,7 @@ link-local addresses and, unless the owner allows their own network, private one
 Nothing here keeps or logs the token. _git_http is the one function that talks to the network: the tests replace it with a fake forge.
 1.86.0: a commit can be signed (hubstore/git_sign.py: the hub writes the commit object, signs it with the link's SSH key and gives GitHub the
 signature), a branch the link owns can be replaced (force) and the linked branch moved forward to a commit that passed its checks (move)."""
-import base64, hashlib, json, time
+import base64, hashlib, http.client, json, time
 from urllib.parse import quote, urlencode, urlsplit
 from hubstore.git_sign import commit_id, commit_object
 from hubstore.webhooks import _PinnedHTTP, _PinnedHTTPS, _wh_address, _wh_url
@@ -15,14 +15,16 @@ from hubstore.webhooks import _PinnedHTTP, _PinnedHTTPS, _wh_address, _wh_url
 PROVIDERS={'github':'https://api.github.com','gitlab':'https://gitlab.com/api/v4'}
 GIT_TIMEOUT=30; GIT_ANSWER_MAX=96<<20   # seconds per request; the largest answer read (a file is sent base64, so a third larger)
 TREE_MAX=20000; LOG_MAX=100              # files a linked tree may hold; commits named in one import's summary
+ONLY_ACTIONS='GitHub Actions and commit statuses only: the token cannot read the checks of other apps'   # 1.245.0: Remote.ci
 FILE_MODES=('100644','100755')           # plain and executable files; links, submodules and folders are left alone
 
 class GitError(ValueError):
  """The forge said no or could not be reached. kind: auth (the token is wrong, expired or lacks a permission), missing (no such repository,
  branch, file or request), moved (the branch moved on under us: try again after reading it), limit (rate limited), refused (the forge refused
- the change: a protected branch, a merge that is not possible), net (unreachable), big (too large) or other."""
+ the change: a protected branch, a merge that is not possible), net (unreachable), big (too large), renamed (1.245.0: the repository moved; moved_to
+ is the forge's own address for it) or other. wait (1.245.0): when the forge says so, the time from which it answers again."""
  def __init__(self,message,kind='other',status=0):
-  super().__init__(message); self.kind=kind; self.status=status
+  super().__init__(message); self.kind=kind; self.status=status; self.wait=None; self.moved_to=''
 
 def git_blob_id(data):
  """The id Git gives a file with these bytes (a SHA-1 repository's blob id), so the hub can tell an unchanged file without fetching it."""
@@ -50,9 +52,15 @@ def _git_http(method,url,headers,body,allow_local):
   r=conn.getresponse(); data=r.read(GIT_ANSWER_MAX+1)
   if len(data)>GIT_ANSWER_MAX: raise GitError('The forge\'s answer was too large','big')
   return r.status,{k.lower():v for k,v in r.getheaders()},data
- except OSError as e: raise GitError(f'Could not reach {u.hostname}: {e.__class__.__name__}','net') from None
+ except (OSError,http.client.HTTPException) as e: raise GitError(f'Could not reach {u.hostname}: {e.__class__.__name__}','net') from None   # 1.245.0: also an answer that was cut off (IncompleteRead)
  finally: conn.close()
 
+def _wait_until(head):
+ """1.245.0: from when a forge that said "too many requests" answers again, by its own headers (GitHub and GitLab), or None."""
+ after=str(head.get('retry-after') or '').strip()
+ if after.isdigit(): return time.time()+min(int(after),86400)
+ reset=str(head.get('x-ratelimit-reset') or head.get('ratelimit-reset') or '').strip()
+ return min(float(reset),time.time()+86400) if reset.isdigit() and int(reset)>time.time()-3600 else None
 def _b64(data): return base64.b64encode(data).decode('ascii')
 
 class Remote:
@@ -62,7 +70,7 @@ class Remote:
  def __init__(self,provider,api,repo,branch,token,allow_local=False,signer=None):
   self.provider=provider; self.api=api_address(provider,api,allow_local); self.repo=repo; self.branch=branch; self.token=token; self.allow_local=allow_local
   self.base=f"/repos/{'/'.join(quote(p,safe='') for p in repo.split('/'))}" if provider=='github' else f"/projects/{quote(repo,safe='')}"
-  self.signer=signer; self.verification=None
+  self.signer=signer; self.verification=None; self.left=None   # left: requests the forge says it still answers this hour (1.245.0)
  # ---- requests ----
  def _call(self,method,path,body=None,query=None,ok=(200,201),raw=False,allow=()):
   url=self.api+path+('?'+urlencode(query) if query else '')
@@ -70,8 +78,11 @@ class Remote:
   data=None
   if body is not None: data=json.dumps(body).encode('utf-8'); headers['Content-Type']='application/json'
   status,head,answer=_git_http(method,url,headers,data,self.allow_local)
+  left=head.get('x-ratelimit-remaining') or head.get('ratelimit-remaining') or ''
+  if left.isdigit(): self.left=int(left)
   if status in allow: return status,head,None
-  if status not in ok and not (status==204 and 204 in ok): raise self._error(status,head,answer,path)
+  if status not in ok and not (status==204 and 204 in ok):
+   e=self._error(status,head,answer,path); e.wait=_wait_until(head) if e.kind=='limit' else None; e.moved_to=head.get('location') or '' if e.kind=='renamed' else ''; raise e
   if raw: return status,head,answer
   try: return status,head,(json.loads(answer) if answer else None)
   except ValueError: raise GitError('The forge answered something that is not JSON','other',status) from None
@@ -85,6 +96,7 @@ class Remote:
   if status==429: return GitError(f'{where} rate limit reached: the link tries again later','limit',status)
   if status==403: return GitError(f'{where} refused: the token lacks a permission this needs ({said or "forbidden"})','auth',status)
   if status==404: return GitError(f'{where} says there is no such repository, branch or item, or the token cannot see it','missing',status)
+  if status in (301,302,307,308): return GitError(f'{where} says this repository moved (it was renamed, or given to another owner): enter its new name on the link','renamed',status)
   if status in (409,422) and ('fast forward' in said.lower() or 'fast-forward' in said.lower() or 'reference update failed' in said.lower() or 'has changed since' in said.lower()):
    return GitError(f'The branch moved on at {where} while the hub was saving: it reads it again','moved',status)
   if status in (405,406,409,422): return GitError(f'{where} refused it: {said or status}','refused',status)
@@ -257,16 +269,31 @@ class Remote:
   if self.provider=='github': self._call('PATCH',f'{self.base}/pulls/{int(number)}',body=dict(state='closed'))
   else: self._call('PUT',f'{self.base}/merge_requests/{int(number)}',body=dict(state_event='close'))
  # ---- checks ----
+ def _need(self,need,path,query=None):
+  """A GET whose refusal names the permission the token lacks (1.245.0)."""
+  try: return self._call('GET',path,query=query)
+  except GitError as e:
+   if e.status!=403 or e.kind=='limit': raise
+   raise GitError(f"{'GitHub' if self.provider=='github' else 'GitLab'} did not show the checks of a commit: the token lacks {need}. Add it to the token",'auth',403) from None
+ def runs(self,sha):
+  """The runs of GitHub Actions on one commit (1.245.0), for a token that cannot read checks."""
+  _,_,r=self._need('Checks: read, and Actions: read in its place',f'{self.base}/actions/runs',query={'head_sha':sha,'per_page':'100'})
+  return [x for x in (r or {}).get('workflow_runs') or [] if isinstance(x,dict)]
  def ci(self,sha):
-  """(state, detail) of the checks on one commit: passed, failed, pending or none (nothing reported). detail names failed or waiting checks."""
-  states=[]; names=[]
+  """(state, detail) of the checks on one commit: passed, failed, pending or none (nothing reported). detail names failed or waiting checks.
+  1.245.0: a GitHub token that lacks Checks: read gets the runs of GitHub Actions instead;
+  detail then says, with passed and none, that other apps' checks were not seen (ONLY_ACTIONS)."""
+  states=[]; names=[]; part=''
   if self.provider=='github':
-   _,_,s=self._call('GET',f'{self.base}/commits/{sha}/status')
+   _,_,s=self._need('Commit statuses: read',f'{self.base}/commits/{sha}/status')
    for x in (s or {}).get('statuses') or []:
     st={'success':'passed','pending':'pending','failure':'failed','error':'failed'}.get(x.get('state'),'pending'); states.append(st)
     if st!='passed': names.append(x.get('context') or 'status')
-   _,_,r=self._call('GET',f'{self.base}/commits/{sha}/check-runs',query={'per_page':'100'})
-   for x in (r or {}).get('check_runs') or []:
+   try: _,_,r=self._call('GET',f'{self.base}/commits/{sha}/check-runs',query={'per_page':'100'}); runs=(r or {}).get('check_runs') or []
+   except GitError as e:
+    if e.status not in (403,404) or e.kind=='limit': raise
+    runs=self.runs(sha); part=ONLY_ACTIONS
+   for x in runs:
     if x.get('status')!='completed': st='pending'
     else: st='passed' if x.get('conclusion') in ('success','neutral','skipped') else 'failed'
     states.append(st)
@@ -281,6 +308,6 @@ class Remote:
    for x in rows or []:
     st={'success':'passed','failed':'failed','canceled':'failed','skipped':'passed'}.get(x.get('status'),'pending'); states.append(st)
     if st!='passed': names.append(x.get('name') or 'status')
-  if not states: return 'none',''
+  if not states: return 'none',part
   state='failed' if 'failed' in states else 'pending' if 'pending' in states else 'passed'
-  return state,', '.join(sorted(set(n for n in names if n)))[:300]
+  return state,', '.join(sorted(set(n for n in names if n)))[:300] or (part if state=='passed' else '')

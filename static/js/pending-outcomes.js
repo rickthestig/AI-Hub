@@ -11,8 +11,8 @@ const PO_KEY='aihub.pending.';
 const PO_KEEP=24*3600*1000;
 // Each watched write: how to name it, and the read that tells what became of it (null: no way to ask).
 const PO_OPS={
-  approval_approve:{name:a=>'Approve '+(a.id||''),look:'Approvals',check:async a=>{const box=await api('approvals_inbox');return (box.waiting||[]).some(w=>w.id===a.id)?'not':'gone'}},
-  approval_decline:{name:a=>'Decline '+(a.id||''),look:'Approvals',check:async a=>{const box=await api('approvals_inbox');return (box.waiting||[]).some(w=>w.id===a.id)?'not':'gone'}},
+  approval_approve:{name:a=>'Approve '+(a.id||''),look:'Approvals',check:async a=>{const box=await api('approvals_inbox');return [...(box.waiting||[]),...(box.by_itself||[])].some(w=>w.id===a.id)?'not':'gone'}},
+  approval_decline:{name:a=>'Decline '+(a.id||''),look:'Approvals',check:async a=>{const box=await api('approvals_inbox');return [...(box.waiting||[]),...(box.by_itself||[])].some(w=>w.id===a.id)?'not':'gone'}},
   deploy_approve:{name:a=>'Let a held deploy go (revision '+a.revision+')',look:'Connections, Held deploys',check:async a=>(await api('deploys_held')).some(d=>d.id===a.id)?'not':'gone'},
   deploy_reject:{name:a=>'Turn down a held deploy',look:'Connections, Held deploys',check:async a=>(await api('deploys_held')).some(d=>d.id===a.id)?'not':'gone'},
   device_code_approve:{name:a=>'Approve the computer '+(a.name||'showing your code'),look:'Connect devices',check:async a=>{const w=await api('device_codes_waiting');return w.length?'unknown':'gone'}},

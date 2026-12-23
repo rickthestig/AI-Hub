@@ -53,6 +53,9 @@ def _key_person(c,key):
  if not key or key=='web': return ''
  r=c.execute('SELECT user FROM token_users WHERE token=?',(key,)).fetchone()
  return r[0] if r else ''
+def _page_key(c,person):
+ """The key of a person's own page, made at their first sign-in (hubstore/sso.py), or '' (hub 1.251.0)."""
+ r=c.execute("SELECT t.id FROM tokens t JOIN token_users k ON k.token=t.id WHERE k.user=? AND substr(t.id,1,3)='ps_'",(person,)).fetchone(); return r[0] if r else ''
 def _foreign_work(c,writer,target):
  """Multi-user hubs: is this work another person's save sending something to a computer that is not theirs (such as the owner's deploy server)?
  It then waits for the owner's approval unless the teamwork setting people_deploys is rule (default approve, hubstore/teamwork.py)."""

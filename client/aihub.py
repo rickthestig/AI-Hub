@@ -64,10 +64,13 @@ def device_info():
   handoffs=load(AGENT_CONFIG).get('handoffs') if AGENT_CONFIG.exists() else None
   info['handoff_mode']=str((handoffs or {}).get('mode','notify'))[:20]
   switch=CONFIG.with_name('switch.json'); info['launch_mode']=str((load(switch) if switch.exists() else {}).get('launch_mode','auto'))[:20]
+ with contextlib.suppress(Exception):   # aihub-1.96.0: the agents whose questions this computer sends to the hub
+  asks=client_part('answers').reported(HERE)
+  if asks: info['answers']=asks
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.92.0'
+CLIENT='aihub-1.96.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
@@ -434,7 +437,7 @@ MERGE_LIMIT=2*1024*1024  # files larger than this, or not UTF-8 text, are never 
 
 ASKING=('permission_prompt','elicitation_dialog')  # Claude Notification types that wait for the user's answer; idle_prompt only means the turn ended
 SAVE_LEFT_OUT={}   # {path: why}: the files this run's last save had to leave out (aihubclient/projects.py push)
-STATUS_HOOKS=('claude-notify','claude-tool','opencode-status')  # status-only hook modes: they report and never push
+STATUS_HOOKS=('claude-notify','claude-tool','opencode-status','claude-ask','opencode-ask')  # status-only hook modes: they report and never push; the last two (aihub-1.96.0) wait for an answer from the hub
 
 def agent_config():
  try: conf=load(AGENT_CONFIG)
@@ -517,7 +520,7 @@ FORWARDED={
    'send_checkpoint push settle_pending finish_pending merge3 sync push_merging fetch_file pull after_restore repair folder_plan link headless_set unlink '
    'checks_set'),
  'delta':'delta_signature delta_matches delta_encode delta_upload delta_locate delta_download',
- 'agents':'report_status agent_of status_hook remember_conversation hook bridge_task_id tag_task_save relay_answer mcp_bridge mcp_wants_signature own_codex_notify codex_notify_set codex_mcp_add install',
+ 'agents':'report_status agent_of status_hook remember_conversation hook bridge_task_id tag_task_save relay_answer mcp_bridge mcp_wants_signature own_codex_notify codex_notify_set codex_mcp_add install answers_part hook_command opencode_plugin_put',
  'token_usage':'report_tokens send_tokens read_new_lines iso_time usage_entry day_totals claude_tokens codex_tokens backfill_tokens',
  'kit':('kit_folder pinned_kit_project pin_kit_project find_kit update_kit kit_plugin has_project_kit plugin_folder '
    'install_bundled run_installer kit_rel'),
@@ -562,6 +565,11 @@ def worker_stack_tick():
  process (aihubclient/worker_stack.py). A fault is logged, never fatal."""
  try: client_part('worker_stack').tick(HERE)
  except Exception as e: log('OpenCode stack update: '+str(e)[:300])
+def preview_line_tick():
+ """Receiver (aihub-1.94.0, hub 1.246.0): while a preview runs here that this computer's owner lets people open on other devices, keep the one
+ waiting call to the hub going (aihubclient/preview_line.py). A fault is logged, never fatal."""
+ try: client_part('preview_line').tick(HERE)
+ except Exception as e: log('Previews on other devices: '+(str(e) or repr(e))[:200])
 def report_docker_stacks(force=False):
  """Receiver, at check-in (aihub-1.78.0, hub 1.153.0): where Docker is installed, tell the hub so, and where this computer's owner turned on
  Docker deploys (aihub.py deploys docker on), its Compose stacks as deploy candidates (aihubclient/docker_deploy.py). Never fatal."""

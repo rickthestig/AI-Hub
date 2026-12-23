@@ -15,7 +15,7 @@ A recipe (hubstore/recipes.py) can carry a flow: up to 20 steps that run as boar
 
 recipe_flow_preview walks a flow without running it: pick steps to fail (a failed branch) and the paths a save changed, and it says which
 steps run, are skipped, wait for approval, run as recovery, are not needed or stay blocked, and lists every deploy step that stays blocked.
-recipe_flow_run starts a run; recipe_flow_runs shows runs with each step's state; recipe_flow_approve approves an approval step.
+recipe_flow_run starts a run (since 1.242.0 a flow can also start by itself: hubstore/flow_starts.py); recipe_flow_runs shows runs with each step's state; recipe_flow_approve approves an approval step.
 New tables only; plain SQL (SQLite and PostgreSQL)."""
 import fnmatch, json, re, secrets, threading, time
 from hubstore.db import connect
@@ -236,10 +236,12 @@ def recipe_flow_preview(id: str='',steps: list | None=None,fail: list | None=Non
  return dict(history=history,steps=rows,deploys_blocked=[r['id'] for r in rows if r['kind']=='deploy' and r['state']=='blocked'],
   deploys_run=[r['id'] for r in rows if r['kind']=='deploy' and r['state']=='runs'],sends_nothing='A preview runs nothing.')
 
-def _changed(c,project,revision):
+def _changed(c,project,revision,since=None):
+ """The paths that differ between a revision and the one before it, or `since` (1.242.0: several saves in a row start one run)."""
  from hubstore.lookups import _manifest
+ before=revision-1 if since is None else min(max(since,0),revision)
  try:
-  new=_manifest(c,project,revision); old=_manifest(c,project,revision-1) if revision>1 else {}
+  new=_manifest(c,project,revision); old=_manifest(c,project,before) if before>0 else {}
  except ValueError: return None
  return sorted(p for p in set(old)|set(new) if old.get(p)!=new.get(p))
 
@@ -266,43 +268,65 @@ def _can_approve(c,run,step):
  row=c.execute('SELECT status FROM board_tasks WHERE id=?',(x['task'],)).fetchone()
  return bool(row and row['status']=='todo')
 
+STARTED_BY=[]   # 1.242.0: function(c, run id) -> what a run that started by itself writes on its tasks as who added them, or '' (hubstore/flow_starts.py)
 def recipe_flow_run(id: str):
  """Admin: start a run of a recipe's flow on its project's latest revision. Steps become board tasks in the project: those that wait for
  nothing start at once, side by side; the rest wait for theirs (a failed step keeps them waiting); approval steps wait for
  recipe_flow_approve; recovery steps start only if a step they watch fails. Steps whose paths did not change in that revision are skipped."""
+ return rf_start(id)
+def rf_start(id,rid='',by='web',since=None):
+ """recipe_flow_run's work. For a run that starts by itself (1.242.0): the id its start was recorded under, who its tasks are added by, and
+ the revision before the saves it is for (0: the one before the latest), which the steps' paths are compared with."""
  from hubstore import board
  with connect() as c:
   r=_routine(c,id)
   row=c.execute('SELECT f.steps,l.max_agents FROM recipe_flows f LEFT JOIN recipe_flow_limits l ON f.routine=l.routine WHERE f.routine=?',(id,)).fetchone()
   if not row: raise ValueError('This recipe has no flow yet')
   rev=c.execute('SELECT revision FROM projects WHERE id=?',(r['project'],)).fetchone()[0]
-  changed=_changed(c,r['project'],rev)
+  changed=_changed(c,r['project'],rev,since)
  steps=json.loads(row['steps'])
  count=sum(s['kind']!='approval' for s in steps)
  if row['max_agents'] and count>row['max_agents']:
   raise ValueError(f"Flow has {count} agent steps including conditional branches. Saved limit is {row['max_agents']}. No tasks started.")
- state={}; rid='rf_'+secrets.token_hex(6); now=time.time()
- for s in steps:
-  if s['when']!='success': state[s['id']]=dict(state='later'); continue
-  if not _matches(s['paths'],changed): state[s['id']]=dict(state='skipped'); continue
-  deps=[state[a]['task'] for a in s['after'] if state[a].get('task')]
-  if any(state[a]['state']=='later' for a in s['after']):   # waits for an always step: it is added when that one is
-   state[s['id']]=dict(state='later'); continue
-  state[s['id']]=dict(state='started',task=_add(board,r,s,deps,rid))
- for s in steps: state[s['id']]['plan']=s
- with connect() as c:
-  c.execute('INSERT INTO recipe_flow_runs(id,routine,project,revision,started,state,steps,changed) VALUES(?,?,?,?,?,?,?,?)',
-   (rid,id,r['project'],rev,now,'running',json.dumps(state),json.dumps((changed or [])[:200])))
-  c.execute('DELETE FROM recipe_flow_runs WHERE routine=? AND id NOT IN (SELECT id FROM recipe_flow_runs WHERE routine=? ORDER BY started DESC LIMIT ?)',(id,id,RF_RUNS_KEEP))
- rf_tick()
+ state={}; rid=rid or 'rf_'+secrets.token_hex(6); now=time.time()
+ try:   # 1.242.0: all of the run or nothing: its tasks are held (paused by the flow) until the last one is there, and go again when one cannot be added
+  for s in steps:
+   if s['when']!='success': state[s['id']]=dict(state='later'); continue
+   if not _matches(s['paths'],changed): state[s['id']]=dict(state='skipped'); continue
+   deps=[state[a]['task'] for a in s['after'] if state[a].get('task')]
+   if any(state[a]['state']=='later' for a in s['after']):   # waits for an always step: it is added when that one is
+    state[s['id']]=dict(state='later'); continue
+   state[s['id']]=dict(state='started',task=_add(board,r,s,deps,rid,by,True))
+  for s in steps: state[s['id']]['plan']=s
+  with connect() as c:
+   c.execute('BEGIN IMMEDIATE')
+   c.execute('INSERT INTO recipe_flow_runs(id,routine,project,revision,started,state,steps,changed) VALUES(?,?,?,?,?,?,?,?)',
+    (rid,id,r['project'],rev,now,'running',json.dumps(state),json.dumps((changed or [])[:200])))
+   c.execute('DELETE FROM recipe_flow_runs WHERE routine=? AND id NOT IN (SELECT id FROM recipe_flow_runs WHERE routine=? ORDER BY started DESC LIMIT ?)',(id,id,RF_RUNS_KEEP))
+   for s in steps:
+    if s['kind']!='approval' and state[s['id']].get('task'): c.execute('DELETE FROM board_paused WHERE task=? AND by=?',(state[s['id']]['task'],'recipe flow'))
+ except Exception as e:
+  left=0
+  for x in reversed([x['task'] for x in state.values() if x.get('task')]):
+   try: board.board_task_remove(x)
+   except Exception: left+=1
+  if left: raise ValueError(f"{e}. {left} of its tasks could not be taken off the board again: they are paused there, so remove them") from e
+  raise
+ board.BOARD_WAKE.set()
+ try: rf_tick()
+ except Exception: pass   # the run has started; a fault in bringing the runs forward is the board's next look's to say
  return _run_view(rid)
 
-def _add(board,r,s,deps,rid):
+def _by(run_id):
+ with connect() as c: return next((b for b in (fn(c,run_id) for fn in STARTED_BY) if b),'web')
+def _add(board,r,s,deps,rid,by='web',held=False):
  detail='\n\n'.join(x for x in (s['detail'],f"Step {s['id']} of the flow of recipe \"{r['name']}\" (run {rid}).") if x)
  title=('Approve: ' if s['kind']=='approval' else '')+s['title']
- t=board.board_add('web',_cut(title,200),detail,project_id=r['project'],size=s['size'],depends=deps,kind='task',_flow_gate=s['kind']=='approval')
+ t=board.board_add(by,_cut(title,200),detail,project_id=r['project'],size=s['size'],depends=deps,kind='task',_flow_gate=held or s['kind']=='approval')
  if s['kind']=='deploy':   # once it is done, the board's usual deployment follows, held for approval as always
-  with connect() as c: c.execute('INSERT INTO board_intent VALUES(?,?,?) ON CONFLICT(task) DO NOTHING',(t['id'],r['project'],'deploy'))
+  try:
+   with connect() as c: c.execute('INSERT INTO board_intent VALUES(?,?,?) ON CONFLICT(task) DO NOTHING',(t['id'],r['project'],'deploy'))
+  except Exception: board.board_task_remove(t['id']); raise   # never a deploy step that would not deploy
  return t['id']
 
 def _task_state(c,tid):
@@ -318,6 +342,7 @@ def rf_tick():
 def _rf_tick():
  from hubstore import board
  with connect() as c: runs=c.execute("SELECT * FROM recipe_flow_runs WHERE state='running'").fetchall()
+ fault=None
  for run in runs:
   with connect() as c:
    steps=_run_plan(c,run)
@@ -329,27 +354,31 @@ def _rf_tick():
    with connect() as c: c.execute("UPDATE recipe_flow_runs SET state='stopped' WHERE id=?",(run['id'],))
    continue
   changed=json.loads(run['changed'] or '[]')
-  for s in steps:
+  def step(s,state=state,run=run,r=r,changed=changed):
    x=state.get(s['id'])
-   if not x or x['state'] not in ('started','later'): continue
+   if not x or x['state'] not in ('started','later'): return
    ups=[state.get(a,{}).get('state') for a in s['after']]
    if x['state']=='started':
     if s['when']=='success' and any(u in ('failed','blocked') for u in ups): x['state']='blocked'
-    continue
+    return
    if s['when']=='failure':
-    if 'failed' in ups: x.update(state='started',task=_add(board,r,s,[],run['id']))
+    if 'failed' in ups: x.update(state='started',task=_add(board,r,s,[],run['id'],_by(run['id'])))
     elif all(u in ('done','skipped','not_needed','blocked') for u in ups): x['state']='not_needed'
    elif s['when']=='always':
-    if all(u in ('done','failed','skipped','not_needed','blocked') for u in ups): x.update(state='started',task=_add(board,r,s,[],run['id']))
+    if all(u in ('done','failed','skipped','not_needed','blocked') for u in ups): x.update(state='started',task=_add(board,r,s,[],run['id'],_by(run['id'])))
    else:   # a success step after an always step
     if any(u in ('failed','blocked') for u in ups): x['state']='blocked'
     elif all(u in ('done','skipped','not_needed') for u in ups):
      if not _matches(s['paths'],changed): x['state']='skipped'
-     else: x.update(state='started',task=_add(board,r,s,[state[a]['task'] for a in s['after'] if state[a].get('task')],run['id']))
+     else: x.update(state='started',task=_add(board,r,s,[state[a]['task'] for a in s['after'] if state[a].get('task')],run['id'],_by(run['id'])))
+  for s in steps:   # 1.242.0: a step that cannot be added now is tried again next time, and what the others came to is kept, or they were added twice
+   try: step(s)
+   except Exception as e: fault=fault or e
   moving=any(x['state'] in ('started','later') for x in state.values())
   with connect() as c:
    c.execute('UPDATE recipe_flow_runs SET steps=?,state=? WHERE id=?',(json.dumps(state),'running' if moving else
     ('failed' if any(x['state'] in ('failed','blocked') for x in state.values()) else 'done'),run['id']))
+ if fault: raise fault
 
 def _run_view(rid):
  with connect() as c:

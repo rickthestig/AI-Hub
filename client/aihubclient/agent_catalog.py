@@ -20,6 +20,7 @@ def agent_catalog(hub):
  try:
   sys.path.insert(0,here)
   import modelswitch
+  from . import tasks, text_runs
   conf=modelswitch.load_config(); out={}; total=0
   for k,spec,_ in modelswitch.detect(conf):
    if not isinstance(k,str) or not hub.AGENT_KEY.fullmatch(k) or len(out)>=40: continue
@@ -33,6 +34,10 @@ def agent_catalog(hub):
    with contextlib.suppress(Exception): unattended=bool(modelswitch.headless_argv(spec,{'agent':k,'model':''},''))
    name=''.join(ch for ch in str(spec.get('name') or k) if ch.isprintable())[:60].strip()
    out[k]={'name':name,'models':models,'unattended':unattended}
+   try:   # aihub-1.96.0: whether it can write a text with every tool shut off (text_runs.py, hub 1.252.0; an older hub skips it)
+    if text_runs.can(modelswitch,k,spec,tasks.options(hub)): out[k]['text']=True
+   except text_runs.Unsure: out[k]['text']='unsure'   # it gave no answer: report_agent_models asks again soon
+   except Exception: pass
   return out
  except Exception: return {}
  finally:
@@ -47,8 +52,12 @@ def report_agent_models(hub,force=False):
   except (ValueError,OSError): st={}
   if not isinstance(st,dict): st={}
   if not force and (now<st.get('quiet_until',0) or now-st.get('looked',0)<3600): return None
-  cat=hub.agent_catalog(); digest=hashlib.sha256(json.dumps(cat,sort_keys=True).encode()).hexdigest()
-  st['looked']=now; sent=None
+  cat=hub.agent_catalog(); could=st.get('text') if isinstance(st.get('text'),list) else []; unsure=[k for k,v in cat.items() if isinstance(v,dict) and v.get('text')=='unsure']
+  for k in unsure:   # aihub-1.96.0: a computer that just started, a full one: what it could the last time stands, and the next check-in looks again (three times), not one in an hour
+   if k in could: cat[k]['text']=True
+   else: cat[k].pop('text')
+  digest=hashlib.sha256(json.dumps(cat,sort_keys=True).encode()).hexdigest()
+  st['unsure']=(st['unsure'] if type(st.get('unsure')) is int else 0)+1 if unsure else 0; st['looked']=0 if 0<st['unsure']<4 else now; st['text']=[k for k,v in cat.items() if isinstance(v,dict) and v.get('text') is True]; sent=None
   if force or digest!=st.get('digest') or now-st.get('sent',0)>86400:
    try:
     hub.api('agent_models_report',_retries=False,_timeout=30,agents=cat)

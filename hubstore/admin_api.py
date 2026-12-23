@@ -49,7 +49,7 @@ API_SCOPE_OPS=dict(
  audit=frozenset({'audit_trail_list','audit_trail_export','audit_trail_verify','audit_trail_problems'}),
  metrics=frozenset())
 API_OPS=frozenset({'admin_api_list','admin_api_create','admin_api_set','admin_api_revoke'})
-API_NEVER=HUB_ACCOUNT_ONLY|OWNERS_ONLY|API_OPS|frozenset({'admin_role_set','project_delete','keys_revoke_all','checkpoint','patch_files','read_file',
+API_NEVER=HUB_ACCOUNT_ONLY|OWNERS_ONLY|API_OPS|frozenset({'admin_role_set','project_delete','keys_revoke_all','checkpoint','patch_files','read_file','agent_ask_answer','agent_ask_allow',
  'get_project','restore_revision','hub_mode_set'})
 assert not any(ops&API_NEVER for ops in API_SCOPE_OPS.values())
 API_AUTH_OPS=('project_members','project_member_set','create_project')   # the hub names the caller as the portal ('web'), as server._rpc_args does

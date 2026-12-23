@@ -63,7 +63,7 @@ class WorkLogTimelineTests(_Work):
   self.assertIn('removed README.md',out['unresolved'][0]['claim'])
  def test_a_key_that_may_not_read_the_project_sees_nothing(self):
   self.roster(review='off'); tid=self.add('Private work')
-  store.hub_mode_set('multi'); self.addCleanup(store.hub_mode_set,'single')
+  store.hub_mode_set('multi'); self.addCleanup(store.hub_mode_set,'single',True)
   sam=store.person_add('Sam '+self.t,'member'); k=store.tokens_create('Sam laptop '+self.t,sam['id'])['id']
   with self.assertRaises(ValueError): store.work_log_task(k,tid)
   self.assertEqual(store.work_log_search(k,{'project_id':self.p})['total'],0)

@@ -12,6 +12,7 @@ from hubstore.settings import CLAIM_TTL, NAME_RE, TASK_KINDS
 GATES=[]   # function(c,project_id) -> True when what a save sends to a computer waits for more than the owner (hubstore/git_link.py: CI checks)
 GATED=[]   # function(c,task_id,project_id,owner_hold,was_held,gate) after a sync task was queued or folded into a waiting one (git_link.py)
 GATE_HOLDS={}   # gate name -> function(c,task_id): True while that gate still holds the task (1.95.0: two gates on one deploy, gate_release)
+ALERT_LATER=[]   # function(c,project_id) -> True while the owner's alert about a held deploy waits too (1.241.1: a save still coming in parts)
 REPORTED=[]   # function(c,task row,status,output) inside tasks_report's transaction; may return a function to call once it is committed (live_checks.py)
 def gate_others(c,task_id,me):
  """Whether a gate other than `me` still holds this task."""
@@ -63,6 +64,7 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
  board_wait=kind=='sync' and _board_wait(c,project_id)
  owner_hold=owner_hold or board_wait
  gate=kind=='sync' and any(g(c,project_id) for g in GATES)
+ tell=owner_hold and not board_wait and not (kind=='sync' and any(f(c,project_id) for f in ALERT_LATER))
  hold=bool(held) or owner_hold or gate
  actor_key=writer if writer is not None else (created_by if created_by not in ('','web','checkpoint','home') else None)
  add_keys=([actor_key] if actor_key else [])+(_unpulled_keys(c,project_id,target,revision) if kind=='sync' else [])
@@ -72,14 +74,14 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
   if actors!=row['actors']: c.execute('UPDATE tasks SET actors=? WHERE id=?',(actors,row['id']))
   if hold and not held:
    c.execute("UPDATE tasks SET status='held' WHERE id=?",(row['id'],))
-   if owner_hold and not board_wait: _alert_held(c,project_id,target,kind,name,revision,writer)
+   if tell: _alert_held(c,project_id,target,kind,name,revision,writer)
   if revision and revision>(row['revision'] or 0): c.execute('UPDATE tasks SET revision=? WHERE id=?',(revision,row['id']))
   id=row['id']
  else:
   id=secrets.token_hex(8)
   actors=_actors_merge(c,None,add_keys)
   c.execute("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by,actors) VALUES(?,?,?,?,?,?,?,?,?,?)",(id,project_id,target,kind,name,revision,'held' if hold else 'pending',time.time(),created_by,actors))
-  if owner_hold and not board_wait: _alert_held(c,project_id,target,kind,name,revision,writer)
+  if tell: _alert_held(c,project_id,target,kind,name,revision,writer)
  if board_wait: c.execute('INSERT OR IGNORE INTO board_deploy_once(task) VALUES(?)',(id,))
  if hold and kind=='sync':
   for fn in GATED: fn(c,id,project_id,owner_hold,bool(held),gate)
@@ -146,6 +148,20 @@ def _task_failed(device_id,t,text):
  audit_trail_problem('task_failed','failed','deploy',' | '.join(errs) or 'The computer reported the task failed without output',key=device_id,
   target=f"{what} revision {t['revision']}" if t.get('revision') else what,project=t.get('project') or '',via='computer',
   detail=dict(task=t['id'],kind=t['kind'],name=t.get('name') or '',revision=t.get('revision'),asked_by={'':'','checkpoint':'a save','home':'the computer itself'}.get(asked,asked)))
+def _waits_words(c,rows):
+ """Rows of tasks as dicts; a held one also says in one line what it waits for (`waits`, hub 1.241.1)."""
+ from hubstore.deploys import HELD_NOTES   # here, not at the top: deploys comes later (store.py MODULES)
+ out=[dict(r) for r in rows]
+ for r in out:
+  if r['status']!='held': continue
+  said=[]
+  for fn in HELD_NOTES:
+   try:
+    for v in (fn(c,r) or {}).values():
+     if isinstance(v,dict): said.append(str(v.get('words') or v.get('note') or ''))
+   except Exception: pass   # a note that fails leaves the row as it was
+  r['waits']=' '.join(x for x in said if x) or ('Waits for its board task to finish' if r['kind']=='sync' and _board_wait(c,r['project']) else 'Waits for a yes in Settings, Approvals')
+ return out
 def tasks_list(project_id: str='',target: str='',limit: int=50,auth: str=''):
  lim=max(1,min(int(limit),200))
  with connect() as c:
@@ -158,14 +174,14 @@ def tasks_list(project_id: str='',target: str='',limit: int=50,auth: str=''):
    if not project_id:
     if len(mine)<=500:
      ps=sorted(mine); marks=','.join('?'*len(ps))
-     return [dict(r) for r in c.execute(f"SELECT * FROM tasks WHERE project IN ({marks}) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(*ps,target,target,lim))]
+     return _waits_words(c,c.execute(f"SELECT * FROM tasks WHERE project IN ({marks}) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(*ps,target,target,lim)).fetchall())
     out=[]
     for r in c.execute("SELECT * FROM tasks WHERE (?='' OR target=?) ORDER BY created DESC",(target,target)):
      if r['project'] in mine:
       out.append(dict(r))
       if len(out)>=lim: break
-    return out
-  return [dict(r) for r in c.execute("SELECT * FROM tasks WHERE (?='' OR project=?) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(project_id,project_id,target,target,lim))]
+    return _waits_words(c,out)
+  return _waits_words(c,c.execute("SELECT * FROM tasks WHERE (?='' OR project=?) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(project_id,project_id,target,target,lim)).fetchall())
 # Deploys held by the deploy setting (hubstore/policy.py): the portal lists, approves or declines them.
 def _held_savers(c,project_id,target,revision,meta):
  """Who saved the work a held deploy would send: everyone who saved after the revision that computer last pulled, up to `revision`, in order.

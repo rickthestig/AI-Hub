@@ -89,6 +89,9 @@ async function main(){
   // Settings, Approvals shows the item the panel asked for once its list is drawn, or says it is gone.
   g("approvalsFocusOn('zz')");const list=g("(()=>{const l=el('div');const r=el('div');r.dataset.approvalId='a';r.scrollIntoView=()=>calls.push('scroll');r.focus=()=>calls.push('focus');l.append(r);return l})()");
   g("notices.length=0");ctx.l=list;g('approvalsFocusShow(l)');same(g('notices'),['That one is no longer waiting: it was decided already, or it ran out.'],'a decided item is said to be gone');
+  // 1.253.0: a suggestion for a skill says what it takes out, or that it only adds a line.
+  const row=x=>g(`approvalsRow(${JSON.stringify({id:'lesson:sg_1.abc',kind:'lesson',suggestion:true,what:'keep a suggestion',name:'Copies',text:'Make two.',target:'skill',skill:'deploy',at:1,seen:1,...x})}).textContent`);
+  same([row({old:'Make a backup first.'}).includes('Takes this out of the skill: Make a backup first.'),row({old:'',moved:true}).includes('it adds a line'),row({old:''}).includes('Adds a line to the skill')],[true,true,true],'what a yes does to the skill');
   if(failed){console.log(failed+' failed');process.exit(1)}
   console.log('approvals widget: all passed');
 }

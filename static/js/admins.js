@@ -24,7 +24,7 @@ function adminsApply(){
   for(const id of ['alerts-link','look-toggle','identity-toggle','settings-identity-change']){const n=$(id);if(n)n.hidden=true}
   const gc=$('gc-preview');if(gc){gc.hidden=true;const p=gc.closest('.panel');if(p)p.hidden=true}
   const keep=adminsNav[w.role]||[];
-  for(const id of ['projects-tab','connections-tab','board-tab','skills-tab','memories-tab','status-tab','settings-tab']){const b=$(id);if(b&&!keep.includes(id))b.hidden=true}
+  for(const id of ['projects-tab','connections-tab','board-tab','talk-tab','skills-tab','memories-tab','status-tab','settings-tab']){const b=$(id);if(b&&!keep.includes(id))b.hidden=true}
   if(typeof settingsTabs!=='undefined'&&settingsTabs&&typeof SETTINGS_TABS!=='undefined'){
     const tabs=adminsTabs[w.role]||['general'];
     for(const [k] of SETTINGS_TABS)if(!tabs.includes(k))settingsTabs.show(k,false);

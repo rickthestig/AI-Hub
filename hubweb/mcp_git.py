@@ -7,13 +7,13 @@ from mcp.server.fastmcp import Context
 import store
 from hubweb.mcp_tools import _caller, _run
 
-def git_link_status(project_id: str,session: str='',ctx: Context=None):
+async def git_link_status(project_id: str,session: str='',request: str='',ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'git_link_status',{'project_id':project_id})
- return store.git_link_status(project_id,session,auth=who)
+ return await _run(store.git_link_status,project_id,session,who,request)   # 1.245.0: with request it asks the forge
 git_link_status.__doc__=store.git_link_status.__doc__
-async def git_propose(project_id: str,title: str,edits: list[dict],body: str='',session: str='',ctx: Context=None):
+async def git_propose(project_id: str,title: str,edits: list[dict],body: str='',session: str='',update: str='',ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'git_propose',{'project_id':project_id})
- return await _run(store.git_propose,project_id,title,edits,body,session,who)   # the forge may be slow: off the event loop
+ return await _run(store.git_propose,project_id,title,edits,body,session,who,update)   # the forge may be slow: off the event loop
 git_propose.__doc__=store.git_propose.__doc__
 def register(mcp):
  for fn in (git_link_status,git_propose): mcp.tool()(fn)

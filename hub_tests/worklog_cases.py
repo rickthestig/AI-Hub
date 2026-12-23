@@ -237,6 +237,32 @@ class ReleasePartsTests(unittest.TestCase):
   save(self.p,{'app.py':'v5\n'},'later fix')
   self.assertEqual(store.release_parts_list(self.p)[0]['state'],'expired'); self.assertEqual(len(self.sent),1)
   self.assertEqual(held(self.p,self.d)['status'],'held')   # what waited stays for the owner in Approvals
+ def inbox(self):
+  got=store.approvals_inbox(); return [[i for i in got[k] if i['project']==self.p] for k in ('waiting','by_itself')]
+ def test_a_save_still_coming_in_asks_nobody(self):
+  from hubstore import approvals as ap
+  with store.connect() as c: before=ap.waiting_count(c)
+  save(self.p,{'app.py':'v2\n'},'Feature, part 1 of 4'); save(self.p,{'b.py':'v2\n'},'Feature, part 2 of 4')
+  waiting,going=self.inbox(); self.assertEqual((waiting,len(going)),([],1)); self.assertIn('parts 3 to 4 of 4',going[0]['parts']['words']); self.assertIn('goes by itself',going[0]['parts']['words'])
+  with store.connect() as c: self.assertEqual(ap.waiting_count(c),before); self.assertEqual(ap.deploys_held_count(c,' AND project=?',(self.p,)),0)
+  self.assertFalse([e for e in store.decision_inbox()['incidents'] if e['project']==self.p])
+  row=next(t for t in store.tasks_list(self.p) if t['status']=='held'); self.assertIn('parts 3 to 4 of 4',row['waits'])
+  home=next(p for p in store.deploy_pipelines(50)['projects'] if p['project']==self.p)['homes'][0]; self.assertIn('parts 3 to 4',home['parts']['words'])
+  store.approval_approve(going[0]['id'],rev(self.p)); self.assertEqual(held(self.p,self.d)['status'],'pending')   # the owner may still send it early
+ def test_a_save_that_stopped_halfway_comes_to_the_owner(self):
+  save(self.p,{'app.py':'v2\n'},'Feature, part 1 of 3')
+  with store.connect() as c: c.execute('UPDATE release_parts SET updated=updated-? WHERE project=?',(2*3600+5,self.p))
+  waiting,going=self.inbox(); self.assertEqual((len(waiting),going),(1,[])); self.assertIn('nothing came for 2 hours, and parts 2 to 3 of 3 are missing',waiting[0]['parts']['words'])
+  save(self.p,{'b.py':'x\n'},'Feature, part 2 of 3'); self.assertEqual(self.inbox()[0],[])   # it goes on
+ def test_an_incomplete_save_comes_to_the_owner(self):
+  save(self.p,{'app.py':'v2\n'},'part 1 of 2'); save(self.p,{'b.py':'x\n'},'part 2 of 2',next_steps='Expected files: c.py')
+  waiting,going=self.inbox(); self.assertEqual((len(waiting),going),(1,[])); self.assertIn('is not whole',waiting[0]['parts']['words'])
+ def test_a_deploy_that_needs_a_yes_asks_once_when_the_save_is_whole(self):
+  store.approval_rule_set('deploys','approve',project_id=self.p); asked=[]; key=store.tokens_create('agent-'+self.t)['id']; save_=lambda f,s: save(self.p,f,s,auth=key)
+  with unittest.mock.patch('hubstore.notify_events.alert_deploy_held',side_effect=lambda c,p,t,k,n,r,w: asked.append((p,r))):
+   save_({'app.py':'v2\n'},'part 1 of 2'); self.assertEqual(asked,[]); waiting,going=self.inbox(); self.assertEqual((waiting,len(going)),([],1)); self.assertIn('asks for a yes',going[0]['parts']['words'])
+   save_({'b.py':'x\n'},'part 2 of 2'); self.assertEqual(asked,[(self.p,rev(self.p))]); waiting,going=self.inbox(); self.assertEqual((len(waiting),going),(1,[])); self.assertEqual(held(self.p,self.d)['status'],'held')
+   save_({'c.py':'x\n'},'one more'); self.assertEqual(len(asked),1)
  def test_the_summary_words(self):
   self.assertEqual(release_parts.rp_parse('Hub 1.154.0 (part 2 of 4): checks'),(2,4))
   for no in ('part of it','part 5 of 4','part 1 of 1','apart 1 of 2x'): self.assertIsNone(release_parts.rp_parse(no),no)

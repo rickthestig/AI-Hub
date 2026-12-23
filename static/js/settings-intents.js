@@ -30,6 +30,8 @@ const SI_INTENTS=[
     why:'Customize under Home\'s widgets arranges them for you only; Try the simpler Home folds the rest away, in this browser.'},
   {say:'When a deploy fails, do something',words:'when this happens do that event rule rules automatic automatically react trigger if then deploy fails failed notify needs you',tab:'projects',panel:'event-rules-hub-panel',where:'Projects › When this happens, do that',
     why:'The rules themselves are in each project\'s Settings tab: when a deploy, a check or a routine fails, files change or a project goes quiet, add an item to the board, run a routine or send an alert. Here you turn them all off, and see which projects have some.'},
+  {say:'Open a preview on my phone',words:'open preview on my phone another device tablet laptop app running look at it remote qr preview share link',tab:'projects',panel:'preview-open-panel',where:'Projects › Open previews on other devices',
+    why:'A task\'s preview runs on one computer and answers only there. With this on, its pop-up has the link Open on this device. A share link is something else: it shows a project\'s files.'},
   {say:'Move my hub',words:'move my hub migrate migration move server backup restore export copy new machine',tab:'data',panel:'settings-data-export',where:'Data › Export and restore',
     why:'A full backup restores this hub elsewhere; a setup package (Work Log) carries one project\'s setup. Computers and sign-ins are reconnected after either.'}];
 // The best few intents for a query: (nearly) every word of the query starts a word of the entry's request or its usual words.

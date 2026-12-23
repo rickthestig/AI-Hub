@@ -25,17 +25,17 @@ KNOWN_FORMATS=(
  ('Google OAuth secret',('GOCSPX-',),re.compile(r'\bGOCSPX-[A-Za-z0-9_-]{20,}')),
  ('npm token',('npm_',),re.compile(r'\bnpm_[A-Za-z0-9]{36}')),
  ('Hugging Face token',('hf_',),re.compile(r'\bhf_[A-Za-z0-9]{30,}')),
- ('SendGrid key',('SG.',),re.compile(r'\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}')),
+ ('SendGrid key',('SG.',),re.compile(r'\bSG\.[A-Za-z0-9_-]{16,200}\.[A-Za-z0-9_-]{16,}')),
  ('Telegram bot token',(':AA',),re.compile(r'\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b')),
- ('JSON web token',('eyJ',),re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')),
+ ('JSON web token',('eyJ',),re.compile(r'\beyJ[A-Za-z0-9_-]{8,4000}\.eyJ[A-Za-z0-9_-]{8,8000}\.[A-Za-z0-9_-]{8,}')),
 )
 _PATTERNS=(
  (KNOWN_FORMATS[0][2],'[redacted private key]'),
  (re.compile(r'(?i)\b(authorization|proxy-authorization)(\s*[:=]\s*)(?:(bearer|basic|token|digest)\s+)?[^\s,;\'"]+'),lambda m:m.group(1)+m.group(2)+(m.group(3)+' ' if m.group(3) else '')+MARK),
  (re.compile(r'(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}'),lambda m:m.group(1)+' '+MARK),
  *((pattern,MARK) for _kind,_needles,pattern in KNOWN_FORMATS[1:]),
- (re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@'),lambda m:m.group(1)+MARK+'@'),   # user:password@host
- (re.compile(r'(?i)(\b[A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?)[A-Za-z0-9_.-]*)'
+ (re.compile(r'(?i)\b([a-z][a-z0-9+.-]{0,30}://)[^/\s:@]+:[^/\s@]+@'),lambda m:m.group(1)+MARK+'@'),   # user:password@host
+ (re.compile(r'(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?)[A-Za-z0-9_.-]{0,100})'
   r'(\s*[:=]\s*)(["\']?)(?!\[redacted)([^\s"\',;)}\]]{4,})'),lambda m:m.group(1)+m.group(2)+m.group(3)+MARK),
 )
 # The kind each of _PATTERNS above stands for, for the count shown to the person sending (never the values).

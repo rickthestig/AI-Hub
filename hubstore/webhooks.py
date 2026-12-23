@@ -59,7 +59,7 @@ WH_TYPES={'project.saved':'saves','project.restored':'saves','handoff.sent':'han
 # Audit trail operations and the event each becomes (outcome ok). Refusals are events only where named below (lock.refused, signin.refused).
 WH_OPS={'checkpoint':'project.saved','patch_files':'project.saved','restore_revision':'project.restored',
  'handoff_create':'handoff.sent','handoff_send':'handoff.sent','handoff_report':'handoff.updated',
- 'prompt_handoff_create':'task.sent','prompt_handoff_send':'task.sent','chat_task':'task.sent','prompt_handoff_reply':'task.answered',
+ 'prompt_handoff_create':'task.sent','prompt_handoff_send':'task.sent','chat_task':'task.sent','talk_send':'task.sent','me_talk_send':'task.sent','prompt_handoff_reply':'task.answered',
  'approval_approve':'approval.decided','approval_decline':'approval.decided','me_approval_decide':'approval.decided','deploy_approve':'approval.decided',
  'deploy_reject':'approval.decided','chat_approve':'approval.decided','chat_decline':'approval.decided',
  'approval_link_allow':'approval.decided','approval_link_dismiss':'approval.decided','me_approval_link_decide':'approval.decided',   # 1.72.0: an alert's Allow link

@@ -1,4 +1,5 @@
-"""The words of each alert, from names and states only: never a prompt, a reply, a note, a log line or a key. The code that saw the
+"""The words of each alert, from names and states only: never a prompt, a reply, a note, a log line or a key (but for alert_ask, hub 1.251.0: what an agent asks,
+to the devices known to be the person's it asks, alone). The code that saw the
 event calls these once its change is made; each does nothing unless some destination wants that event, and none of them ever raises.
 Hub 1.49.0: an alert about one person's work also names them (people=), for their own destinations on a multi-user hub; the security
 alerts (alert_key_new, alert_key_network, alert_mode, alert_person_new) are new."""
@@ -49,6 +50,9 @@ def alert_prompt_handoff(device_id,failed,handoff_id=''):
    who=_label(c,device_id)
    r=c.execute('SELECT from_device FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone() if handoff_id else None
    people=_nt_people_of(c,'handoffs',r['from_device']) if r else set()
+   talk=c.execute('SELECT x.talk,t.owner FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE x.handoff=?',(handoff_id,)).fetchone() if handoff_id else None   # 1.241.0: a message of a conversation
+  if talk: return notify_event('handoffs','Your message could not be done' if failed else 'Your message was answered',f'{who} '+('could not do' if failed else 'answered')+' what you wrote. Open the hub to read it.',people=people,
+   open='' if talk['owner'] else '#talk/'+talk['talk'])
   notify_event('handoffs','Quick task failed' if failed else 'Quick task answered',f'{who} '+('could not do' if failed else 'answered')+' a task you sent. Open the hub to read it.',people=people)
  except Exception: pass
 def alert_asking(device_id,agent,session,project_id,folder):
@@ -60,6 +64,23 @@ def alert_asking(device_id,agent,session,project_id,folder):
  try:
   with connect() as c: computer=_label(c,device_id); where=_nt_project(c,project_id) if project_id else folder; people=_nt_people_of(c,'asking',device_id)
   notify_event('asking',f'{agent} is waiting for you',f'{agent} on {computer} is waiting for your answer'+(f' in {where}.' if where else '.'),people=people)
+ except Exception: pass
+_NT_AGENT_NAMES={'claude':'Claude','codex':'Codex','opencode':'OpenCode'}
+def alert_ask(device_id,id,agent,session,project_id,folder,kind,title):
+ """An agent asks its person something they can answer on the hub (hubstore/agent_asks.py, hub 1.251.0). What it asks (title, '' when that
+ computer leaves it out) goes only to the phones, computers and desktop apps of the person whose agent it is; chat channels and everybody else
+ get that it asks, a co-owner's phone too. Each new question alerts, also within the quiet time of the plain "is waiting" alert, which it takes the place of."""
+ if len(_NT_ASKED)>500: _NT_ASKED.clear()
+ _NT_ASKED[(device_id,agent,session)]=time.monotonic()
+ if not notify_wanted('asking'): return
+ try:
+  from hubstore.agent_asks import _ak_plain
+  with connect() as c:
+   computer=_label(c,device_id); person=_key_person(c,device_id); where=_nt_project(c,project_id) if project_id else folder; people=_nt_people_of(c,'asking',device_id)
+   name=(c.execute('SELECT name FROM users WHERE id=?',(person,)).fetchone() or [''])[0] if person else ''
+  who=_NT_AGENT_NAMES.get(agent,agent)+' on '+computer; place=f' ({where})' if where else ''
+  notify_event('asking',who+' is waiting for you' if not person else f'{who} is waiting'+(f' for {name}' if name else ''),f'{who} {_ak_plain(kind)}{place}.',people=people,
+   private=dict(user=person,title=who+' asks',body=(title+place) if title else f'{who} {_ak_plain(kind)}{place}.',open='' if person else '#talk/ask/'+id))
  except Exception: pass
 def alert_deploy_failed(c,project_id,device_id,revision):
  """A deploy, or a deploy action, failed on a home computer: called inside tasks_report's transaction (hubstore/deploys.py), with its connection."""

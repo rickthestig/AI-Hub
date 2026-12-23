@@ -42,12 +42,13 @@ def _clean(agent,state,session,project_id,folder,task):
  if not isinstance(folder,str) or not isinstance(task,str): raise ValueError('folder and task must be text')
  folder=re.split(r'[\\/]',folder.strip())[-1][:100]  # a folder name, never a path
  return ' '.join(task.split()), folder
-def agent_status_report(device_id,agent: str,state: str,session: str='',project_id: str='',folder: str='',task: str='',result: str='',save_problem: str | None=None):
+def agent_status_report(device_id,agent: str,state: str,session: str='',project_id: str='',folder: str='',task: str='',result: str='',save_problem: str | None=None,turns: int | None=None):
  """Device: say what an agent here is doing now. state: working (a prompt is running), asking (waiting for the user's answer or approval),
  stopped (the turn ended). task: the prompt being worked on (only the first 200 characters are kept; an empty task keeps the last one).
  result: with stopped, what the agent last did (its final answer, up to 4000 characters are kept, secret-looking values redacted): the owner
  sees it on Agents now and the Board and can send a fix back. save_problem: one line on a save that did not work at the end of a turn (cut to
- 300 characters, secret-looking values redacted), shown until a report with an empty one says that a later save worked; left out, nothing changes."""
+ 300 characters, secret-looking values redacted), shown until a report with an empty one says that a later save worked; left out, nothing changes. turns: with stopped, how many prompts this session has
+ had, from clients that count them (hub 1.253.0, hubstore/session_lessons.py)."""
  task,folder=_clean(agent,state,session,project_id,folder,task)
  if not isinstance(result,str): raise ValueError('result must be text')
  result=redact(result.strip())
@@ -68,6 +69,9 @@ def agent_status_report(device_id,agent: str,state: str,session: str='',project_
    if problem: c.execute('''INSERT INTO agent_save_problems VALUES(?,?,?,?,?,?) ON CONFLICT(device,agent,session) DO UPDATE SET text=excluded.text,at=excluded.at,
     project=COALESCE(NULLIF(excluded.project,''),project)''',(device_id,agent,session,project_id,_cut(problem,SAVE_CHARS),now))
    else: c.execute('DELETE FROM agent_save_problems WHERE device=? AND agent=? AND session=?',(device_id,agent,session))
+  if turns is not None:
+   from hubstore.session_lessons import sug_turns
+   sug_turns(c,device_id,agent,session,project_id,turns,now)
   _problems_tidy(c,f' AND device=? AND {FREE}',(device_id,))
   c.execute(f'DELETE FROM agent_results WHERE device=? AND NOT EXISTS (SELECT 1 FROM agent_status s WHERE s.device=agent_results.device AND s.agent=agent_results.agent '
    f'AND s.session=agent_results.session) AND {FREE}',(device_id,))

@@ -134,7 +134,7 @@ function apiUnreachable(e){
 /* Reads that timers make over and over (hub 1.231.0, N7): each gives up after 20 seconds, so a connection that died while the laptop slept
    cannot hold a panel still until the page is loaded again. Reads only, by name: a change is never cut off, it may have been made. */
 const API_READ_MS=20000,API_TIMED=new Set(['board_list','board_stamp','board_task_get','board_completed','board_agents','board_settings','board_lessons','agent_results_list',
-  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get']);
+  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get','agent_asks_list']);
 function apiLate(){const e=Error('The hub has not answered for 20 seconds.');e.name='TimeoutError';return e}
 async function api(op,args={},signal){
   if(typeof reauthHeld==='function'&&reauthHeld(op))throw reauthError(true);   // 1.231.0: signed out, and nobody pressed anything (static/js/reauth.js)

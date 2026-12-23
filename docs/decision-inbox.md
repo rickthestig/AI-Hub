@@ -19,7 +19,7 @@ Tap an entry to open its page (address `#decision/<key>`, so it comes back after
 | --- | --- |
 | Next safe action | What to do now, in one line. |
 | Risk | A newer revision since you looked, the change made on an older revision, files removed, conflicts, a repair not verified, whether a yes deploys. |
-| Evidence | The diff, file by file; a repair's failing run and the fix's passing run (and the suite). |
+| Evidence | The changes in the order to read them, with files marked as read and notes on a line ([reviewing changes](reviewing-changes.md), hub 1.243.0); a repair's failing run and the fix's passing run (and the suite). |
 | Cost | The cost ledger's board attempts behind the change: settled, still unknown, estimated. |
 | Who decides | Who may say yes, and who asked. |
 | History | Deferred, brought back, notes. |

@@ -185,8 +185,9 @@ def _kit_step():
        ('End-of-turn hook','Uploads the turn\'s prompt and the agent\'s last answer as the checkpoint\'s notes'),
        ('Which conversation comes back','Reported to the hub; "report_conversations": false in agent.json stops it')],
   notes=['Install the end-of-turn hook (aihub.py install <agent>) only on computers where you want prompts and answers kept on the hub. '
-         'Nothing is installed on a computer until you run the Kit there.'],
-  links=[('Computers',PORTAL+'#connections')])
+         'Nothing is installed on a computer until you run the Kit there.',
+         'You have rules and chats already? Bring in on the Memories page turns them into memories, and you pick which.'],   # hub 1.250.0
+  links=[('Computers',PORTAL+'#connections'),('Bring in, on Memories',PORTAL+'#memories')])
 
 def _github_step():
  return _step('copy','Keeping your own copy on GitHub',

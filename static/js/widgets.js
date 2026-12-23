@@ -19,6 +19,8 @@
    - 1.240.0: a row, a number, a bar or a part of a chart opens what is behind it (static/js/widgets-open.js says where; a reader gives each row
      its go). The builder starts from ready-made widgets the hub offers (state.ready: ordinary specs). A number may have limits, a widget may be
      copied beside itself, and cost and tokens are a source.
+   - 1.244.0: pages a person makes (ids d_...) and the section on a project's Overview (page project) are pages like the others here; the tabs, New
+     page and Page options are static/js/widget-pages.js. Only the open page is drawn. A widget's project may be "@this", the project it is on.
    - The panels that were already on these pages place themselves through window.AIHubWidgets.place(id, box) and skip their reads while a
      person has taken them off (AIHubWidgets.off(id)). A page without this script, or a hub that refuses the read, keeps them as they were.
    - Both looks and a person's own page load this script. Everything people wrote is set as text, never as HTML, and links open with
@@ -28,11 +30,12 @@
 const ME=document.body.classList.contains('me-page');
 const OP=ME?{get:'me_widgets_get',save:'me_widget_save',del:'me_widget_delete',set:'me_widget_layout_set',reset:'me_widget_layout_reset'}
   :{get:'widgets_get',save:'widget_save',del:'widget_delete',set:'widget_layout_set',reset:'widget_layout_reset'};
-const ALL_BUILT_IN={projects:['right-now','approvals','agents-now'],status:['checks'],me:['me-usage','me-approvals']};
-const BUILT_IN=ME?{me:ALL_BUILT_IN.me}:{projects:ALL_BUILT_IN.projects,status:ALL_BUILT_IN.status};
+const ALL_BUILT_IN={projects:['right-now','approvals','agents-now'],status:['checks'],project:[],me:['me-usage','me-approvals']};
+const BUILT_IN=ME?{me:ALL_BUILT_IN.me}:{projects:ALL_BUILT_IN.projects,status:ALL_BUILT_IN.status,project:[]};
 const BUILT_IN_NAMES={'right-now':'Right now',approvals:'Approvals','agents-now':'Agents now',checks:'Checks','me-usage':'Their usage','me-approvals':'Waiting for their yes'};
 const STATIC_BOX=ME?{'me-usage':'me-usage-panel','me-approvals':'me-approvals-panel'}:{};   // panels written in the page itself
-const NAMES={projects:'Home',status:'Status',me:'Your page'};
+const NAMES={projects:'Home',status:'Status',project:'Overview',me:'Your page'};   // and each page someone made, by its id (widget-pages.js)
+const THIS='@this';   // 1.244.0: a widget's project when it is the one whose Overview it is on
 const REFRESH=[[0,'Never'],[30,'Every 30 seconds'],[60,'Every minute'],[300,'Every 5 minutes'],[900,'Every 15 minutes'],[3600,'Every hour']];
 const DISPLAY_NAMES={number:'A number',list:'A list',bars:'Bars per day',table:'A table',text:'Text',chart:'A chart'};
 const CHART_NAMES={bars:'Bars',line:'A line over days',donut:'A donut'};
@@ -47,6 +50,8 @@ const arranger=window.AIHubArrange&&window.AIHubGrid?window.AIHubArrange({h,btn,
   show(page,lay){state.layouts[page]=lay;paint()},drawn(){const got=parked;parked=null;if(got)take(got);else if(later)paint()},reset:page=>keep(page,null),
   ready:()=>state?Promise.resolve(state):load(true),frame,customize:page=>openCustomize(page),edit:(page,w)=>openBuilder(page,w),mayCopy,copy:copyWidget}):null;   // static/js/widgets-arrange.js
 const opens=window.AIHubOpens?window.AIHubOpens({h,btn,say,frame,ME,off,resting:()=>!!(arranger&&arranger.arranging()),close(){if(dialog&&dialog.open)dialog.close()}}):null;   // static/js/widgets-open.js
+const pageKit=window.AIHubWidgetPages?window.AIHubWidgetPages({h,btn,say,field,choose,frame,call,ME,NAMES,names,area,take,deleted,close(){if(dialog&&dialog.open)dialog.close()},state:()=>state,ready:()=>state?Promise.resolve(state):load(true),draw:page=>{if(state&&state.layouts[page]){arrange(page);tick(true)}},
+  build:page=>openReady(page),customize:page=>openCustomize(page),arranging:()=>!!(arranger&&arranger.arranging()),arrangeStop(){const p=arranger&&arranger.arranging();if(p)arranger.start(p)}}):null;   // static/js/widget-pages.js
 let state=null,loading=null,projectNames=null,hubPick={who:'',page:''},listN=0;
 const watchers=[];
 const areas={},cards=new Map(),cache=new Map();   // cards: page+' '+id, so one widget may sit on two pages
@@ -58,9 +63,9 @@ function say(text,bad){if(typeof notice==='function')notice(text,bad);else if(ba
 function call(op,args){return api(op,args||{})}
 /* 1.214.0: 'Deleted "title".' with Undo for ten seconds (hubstore/undo.py). The portal shows it with its shared message helper
    (static/js/undo.js). A person's own page has no such helper, so the message is built here, in its message area. */
-function deleted(title,got){
-  const text='Deleted "'+title+'".',token=got&&typeof got.undo==='string'?got.undo:'';
-  const back=async()=>{take(await call(OP.get))};
+function deleted(title,got,then,says){
+  const text=says||'Deleted "'+title+'".',token=got&&typeof got.undo==='string'?got.undo:'';
+  const back=async()=>{take(await call(OP.get));if(then)then()};
   if(!token){say(text);return}
   if(!ME&&typeof undoOffer==='function'){undoOffer(text,got,back);return}
   const host=$('me-notice')||$('notice');if(!host){say(text);return}
@@ -81,7 +86,7 @@ function ago(t){
   if(s<60)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago';
 }
 function plural(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
-function shown(page){const v=document.body.dataset.view;return ME||v===page||page==='projects'&&v==='home'}   // 1.236.0: Home holds the 'projects' section, so its widgets are read again there too
+function shown(page){const v=document.body.dataset.view;if(pageKit&&pageKit.made(page))return page===pageKit.open()&&(ME||v==='home');if(pageKit&&pageKit.open()&&page===(ME?'me':'projects'))return false;return ME||v===page||page==='projects'&&v==='home'||page==='project'&&v==='detail'}   // 1.236.0: Home holds the 'projects' section, so its widgets are read again there too
 function field(label,input,note){const l=h('label',label,'widget-field');l.append(input);if(note)l.append(h('small',note,'muted'));return l}
 function choose(options,value){const s=h('select');for(const [v,t] of options){const o=h('option',t);o.value=v;s.append(o)}s.value=value;return s}
 function safeUrl(u){try{const p=new URL(u);return p.protocol==='https:'&&p.hostname?p.href:''}catch(e){return ''}}
@@ -91,6 +96,8 @@ function anchorFor(page){
   if(page==='projects'){const r=$('home-overview')||$('search-results');return r?['after',r]:null}
   if(page==='status'){const g=$('status-grid');return g?['after',g]:null}
   if(page==='me'){const a=$('me-allow-panel')||$('me-notice');return a?['after',a]:null}
+  if(page==='project'){const p=$('pane-overview'),c=p&&p.querySelector('.columns');return c&&pageKit?['after',c]:null}
+  if(pageKit&&pageKit.made(page)){const at=pageKit.host();return at?['append',at]:null}
   return null;
 }
 function area(page){
@@ -170,6 +177,7 @@ function arrange(page){
   a.grid.classList.toggle('is-free',free);
   if(free)layOut(page);else plain(a);
   a.bar.hidden=false;
+  if(pageKit){pageKit.bar(page,a);pageKit.empty(page,a,lay)}
   if(arranger)arranger.dress(page);
 }
 
@@ -269,7 +277,8 @@ function paint(){
   if(!state)return;
   if(arranger&&arranger.holding()){later=true;return}   // someone holds a widget: drawn when they let go
   later=null;
-  for(const p of state.pages||[])arrange(p.id);
+  if(pageKit)pageKit.drawn();   // 1.244.0: names, tabs, and the page that is open
+  for(const p of state.pages||[])if(p.id!=='project'||pageKit&&pageKit.project())arrange(p.id);
   for(const [key,c] of cards)if(!widgetOf(key.slice(c.page.length+1)))cards.delete(key);
   for(const fn of watchers){try{fn()}catch(e){console.warn('[widgets]',e)}}
 }
@@ -286,15 +295,15 @@ function take(answer){
 /* ---- a built widget on the page ---- */
 function card(page,id,s){
   const w=widgetOf(id);if(!w)return;
-  let c=cards.get(page+' '+id);
-  if(!c||c.updated!==w.updated){
+  let c=cards.get(page+' '+id);const project=page==='project'&&pageKit?pageKit.project():'';
+  if(!c||c.updated!==w.updated||c.project!==project){
     const box=h('article',undefined,'panel widget-card');box.setAttribute('aria-label',w.spec.title);
     const head=h('div',undefined,'widget-head');head.append(h('h2',w.spec.title));
     if(w.plugin)head.append(h('span','from '+w.by,'muted widget-meta'));   // 1.100.0: a plugin's widget
     else if(!w.mine&&state.mode==='multi')head.append(h('span','shared by '+w.by,'muted widget-meta'));
     const body=h('div',undefined,'widget-body');
     box.append(head,body);content(s,box);
-    c={page,id,box,body,updated:w.updated,loaded:0,busy:false};cards.set(page+' '+id,c);
+    c={page,id,box,body,project,updated:w.updated,loaded:0,busy:false};cards.set(page+' '+id,c);
     fill(c,w).catch(()=>{});
   }else if(c.box.parentNode!==s)content(s,c.box);
 }
@@ -307,7 +316,7 @@ async function fill(c,w,quiet){
     if(spec.kind==='links'){c.body.replaceChildren(linksView(spec.links||[]));return}
     if(spec.kind==='note'){c.body.replaceChildren(noteView(spec.text||''));return}
     if(!quiet&&!c.loaded)c.body.replaceChildren(h('p','Reading…','muted small-note'));
-    const view=await dataView(spec,null,true),came=Date.now();await free();
+    const view=await dataView(about(spec,c.project),null,true),came=Date.now();await free();
     const press=()=>[...c.body.querySelectorAll('a,button,[tabindex]')],at=document.activeElement?press().indexOf(document.activeElement):-1;
     c.body.replaceChildren(view);c.loaded=came;
     if(at>=0){const all=press(),n=all[Math.min(at,all.length-1)];if(n)n.focus({preventScroll:true})}   // read again under the keyboard: it stays where it was
@@ -509,6 +518,12 @@ function limitView(l,v,fmt,got){
   p.append(sign,h('span',word+': '+(level==='unknown'?'only the newest '+got.read+' were counted':(level==='ok'?(down?'above ':'below '):down?'at or below ':'at or above ')+fmt(level==='ok'?near:l[level],fine))));
   return {level,p,fine};
 }
+/* 1.244.0: "this project" becomes the project whose Overview the widget is on; anywhere else such a widget says where it belongs. */
+function about(spec,project){
+  if(!spec.filters||spec.filters.project!==THIS)return spec;
+  if(!project)throw Error('it is about "this project", so it shows on a project\'s Overview. Edit it to pick one project');
+  return Object.assign({},spec,{filters:Object.assign({},spec.filters,{project})});
+}
 async function dataView(spec,seen,live){
   const src=sourceOf(spec.source);
   if(!src||!READERS[spec.source])throw Error('This hub does not offer that here');
@@ -664,7 +679,7 @@ function lineChart(days,got={},press,day,all){
 function tick(force){
   if(!state||document.hidden||dialog&&dialog.open)return;   // 1.240.0: not under an open pop-up, so closing it goes back to what opened it
   for(const c of cards.values()){
-    const w=widgetOf(c.id);if(!w||!shown(c.page)||w.spec.kind!=='data'||!w.usable)continue;
+    const w=widgetOf(c.id);if(!w||!shown(c.page)||w.spec.kind!=='data'||!w.usable||(c.page==='project'&&c.project!==(pageKit?pageKit.project():'')))continue;
     const every=(w.spec.refresh||0)*1000,old=Date.now()-c.loaded;
     if((every&&old>=every)||(force&&old>=STALE_AFTER))fill(c,w,true);
   }
@@ -691,26 +706,27 @@ function frame(title,sub){
   d.replaceChildren(head,body,actions);if(!d.open)d.showModal();
   return {d,body,actions};
 }
-const CAME={yours:'This is your own layout.',group:"This is the layout the hub's owners set for your group: your first change makes it yours.",
+const CAME={shared:"This is how its owner arranged it: your first change makes the layout yours.",yours:'This is your own layout.',group:"This is the layout the hub's owners set for your group: your first change makes it yours.",
   everyone:"This is the layout the hub's owners set for everyone: your first change makes it yours.",'built-in':'This is the built-in layout.'};
 async function setLayout(page,lay){if(going)await going;const got=take(await call(OP.set,{page,layout:sendable(lay)}));if(arranger)arranger.touched(page);return got}
 async function openCustomize(page,keepTab){
   if(!state)await load(true);
   if(!state){say('This hub does not keep widget layouts yet',true);return}
   const lay=state.layouts[page];
-  const {body,actions}=frame('Customize '+NAMES[page],CAME[lay.came]||'');
+  const own=pageKit&&pageKit.made(page),hubToo=state.may&&state.may.hub&&!own;   // a page someone made is shared from its Page options
+  const {body,actions}=frame('Customize '+NAMES[page],own&&pageKit.mine(page)?'':page==='project'?'The same widgets show on every project. '+(CAME[lay.came]||''):CAME[lay.came]||'');
   const tabs=h('div',undefined,'widgets-tabs'),mine=h('div'),hub=h('div');
   const pick=(which)=>{mine.hidden=which!=='mine';hub.hidden=which!=='hub';for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.dataset.tab===which))};
-  if(state.may&&state.may.hub){
+  if(hubToo){
     for(const [k,t] of [['mine','Your layout'],['hub','For everyone']]){const b=h('button',t,'chip');b.type='button';b.dataset.tab=k;b.onclick=()=>pick(k);tabs.append(b)}
     body.append(tabs);
   }
   body.append(mine,hub);
   customizeMine(page,mine);
-  if(state.may&&state.may.hub)hubPane(page,hub);
+  if(hubToo)hubPane(page,hub);
   pick(keepTab||'mine');
   if(state.may&&state.may.build&&state.count.mine<state.count.max)actions.prepend(btn('Build a widget','',()=>openReady(page)));
-  actions.prepend(btn(state.mode==='multi'?'Reset to the hub\'s layout':'Reset to the built-in layout','ghost',async()=>{
+  if(!(own&&pageKit.mine(page)))actions.prepend(btn(own?'Reset to how it was shared':state.mode==='multi'?'Reset to the hub\'s layout':'Reset to the built-in layout','ghost',async()=>{
     if(going)await going;
     take(await call(OP.reset,{page}));say('Reset '+NAMES[page]);openCustomize(page);
   }));
@@ -789,16 +805,18 @@ function openReady(page){
   const ready=state.ready||[];if(!ready.length)return openBuilder(page,null);
   const {body}=frame('Build a widget','Start from one of these and change what you like, or from an empty one.'),ul=h('ul',undefined,'widget-ready');
   for(const r of [{text:'Choose everything yourself',spec:null},...ready]){
-    const li=h('li'),b=btn(undefined,'widget-ready-one',()=>openBuilder(page,null,r.spec));
+    const li=h('li'),b=btn(undefined,'widget-ready-one',()=>openBuilder(page,null,here(page,r.spec)));
     b.append(h('strong',r.spec?r.spec.title:'Empty'),h('small',r.text,'muted'));li.append(b);ul.append(li);
   }
   body.append(ul);
 }
+/* On a project's Overview a new widget is about that project until you say otherwise. */
+function here(page,spec){return page==='project'&&spec&&(sourceOf(spec.source)||{filters:[]}).filters.includes('project')?Object.assign({},spec,{filters:Object.assign({},spec.filters,{project:THIS})}):spec}
 function emptySpec(){const first=(state.sources||[])[0];return {kind:first?'data':'note',title:'',size:'small',source:first?first.id:'',filters:{},display:'',refresh:0,rows:5,links:[{label:'',url:''}],text:'',where:[],chart:'bars',by:'',measure:'',limits:null}}
 /* What a chart may count by on a source: day (its rows carry a time) and its columns, but not one that only says how long ago. */
 function countsBy(src){return [...(src.days?[['day','Day']]:[]),...(src.columns||[]).filter(c=>!NO_AMOUNT.has(c.id)).map(c=>[c.id,c.label])]}
 async function openBuilder(page,w,from){
-  const spec=Object.assign(emptySpec(),w||from?JSON.parse(JSON.stringify(w?w.spec:from)):{});
+  const spec=Object.assign(here(page,emptySpec()),w||from?JSON.parse(JSON.stringify(w?w.spec:from)):{});
   if(!Array.isArray(spec.links)||!spec.links.length)spec.links=[{label:'',url:''}];
   if(!Array.isArray(spec.where))spec.where=[];
   spec.limits=Object.assign({way:'up'},spec.limits);
@@ -864,7 +882,7 @@ async function openBuilder(page,w,from){
         const s=sourceOf(src.value);spec.source=s.id;about.textContent=s.text;filters.replaceChildren();
         for(const k of s.filters){
           let input;const need=s.needs.includes(k);
-          if(k==='project'){input=choose([['',need?'Choose a project':'Any project'],...[...projects].sort((a,b)=>a[1].localeCompare(b[1]))],spec.filters[k]||'');}
+          if(k==='project'){input=choose([['',need?'Choose a project':'Any project'],...(page==='project'||spec.filters.project===THIS?[[THIS,'This project (the one you look at)']]:[]),...[...projects].sort((a,b)=>a[1].localeCompare(b[1]))],spec.filters[k]||'');}
           else{input=h('input');input.value=spec.filters[k]||'';if(k==='days'){input.type='number';input.min=1;input.max=90;input.placeholder='14'}else input.maxLength=k==='path'?300:120}
           input.dataset.filter=k;input.required=need;
           input.oninput=input.onchange=()=>{const v=input.value.trim();if(v)spec.filters[k]=k==='days'?Number(v):v;else delete spec.filters[k];later()};
@@ -880,7 +898,7 @@ async function openBuilder(page,w,from){
         const ids=new Set((s.columns||[]).map(c=>c.id));spec.where=spec.where.filter(w=>ids.has(w.column));
         seenRows=[];drawWhere();drawChart();
       };
-      src.onchange=()=>{redo();later()};display.onchange=()=>{spec.display=display.value;drawChart();drawLimits();later()};rows.onchange=()=>{spec.rows=Number(rows.value)||5;later()};refresh.onchange=()=>{spec.refresh=Number(refresh.value)};
+      src.onchange=()=>{if(!w)spec.filters=here(page,{source:src.value,filters:spec.filters}).filters;redo();later()};display.onchange=()=>{spec.display=display.value;drawChart();drawLimits();later()};rows.onchange=()=>{spec.rows=Number(rows.value)||5;later()};refresh.onchange=()=>{spec.refresh=Number(refresh.value)};
       parts.append(field('From',src,''),about,filters,measureField,field('Shown as',display),chartBox,limitBox,where,field('Rows',rows),field('Read it again',refresh));
       redo();
     }else if(kind.value==='links'){
@@ -919,7 +937,7 @@ async function openBuilder(page,w,from){
   let previewSeq=0;
   const show=async()=>{
     const mine=++previewSeq,s=clean(),body_=h('div',undefined,'widget-body');let view;
-    try{view=s.kind==='data'?await dataView(s,r=>{if(mine===previewSeq){seenRows=r;for(const f of fillers)f()}}):s.kind==='links'?linksView(s.links):noteView(s.text||'')}
+    try{view=s.kind==='data'?await dataView(about(s,pageKit?pageKit.project():''),r=>{if(mine===previewSeq){seenRows=r;for(const f of fillers)f()}}):s.kind==='links'?linksView(s.links):noteView(s.text||'')}
     catch(e){view=h('p','Could not read it: '+e.message,'muted small-note')}
     if(mine!==previewSeq)return;   // a newer preview is on its way
     body_.append(view);preview.replaceChildren(h('h2',s.title||'Preview'),body_);
@@ -1028,6 +1046,7 @@ function hubPane(page,box){
 window.AIHubWidgets=Object.freeze({place,off,hidden,watch,panels,arranged:isFree,redraw:paint,load:()=>load(true),get ready(){return loading||load()}});
 for(const p of Object.keys(BUILT_IN))area(p);
 placeStatic();
+if(pageKit)pageKit.host();
 const begin=()=>load().then(placeStatic);
 if(document.readyState==='complete')setTimeout(begin,0);else addEventListener('load',()=>setTimeout(begin,0));
 })();

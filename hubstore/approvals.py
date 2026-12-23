@@ -52,6 +52,7 @@ SOURCES={}   # kind -> function returning waiting items another layer owns (hubw
 DECIDERS={}  # kind -> function(ref,decision,by,actor) deciding one of those items; returns the item (hubstore/updates.py: hub updates)
 MINE_SOURCES={}   # kind -> function(c,person,keys) returning the waiting items of that kind a person decides on their own page (hubstore/reviews.py)
 DEPLOY_NOTES=[]   # function(c,item,task row) returning facts to add to a waiting deploy (hubstore/git_link.py: the checks on its commit)
+SELF_GOING=[]   # function(c) -> ids of held deploys that go on by themselves, so nobody is asked (1.241.1, hubstore/release_parts.py)
 MINE_FILTERS=[]   # function(c,item with its _task) -> False to leave a deploy off a maintainer's own list (1.95.0, hubstore/live_checks.py: send_anyway owner)
 with connect() as c:
  c.execute('CREATE TABLE IF NOT EXISTS approval_rules(subject TEXT NOT NULL,kind TEXT NOT NULL,mode TEXT NOT NULL,since REAL NOT NULL,PRIMARY KEY(subject,kind))')
@@ -83,6 +84,17 @@ def approvals_mine_source(kind,fn):
  if kind in DECIDERS or kind in KINDS: MINE_SOURCES[kind]=fn
 
 # ---- what waits -------------------------------------------------------------------------------------------------------------------------
+def deploys_by_themselves(c):
+ """The ids of held deploys that go on without anybody's yes, so nobody is asked about them (SELF_GOING: a save whose parts still come in)."""
+ out=set()
+ for fn in SELF_GOING:
+  try: out|=set(fn(c))
+  except Exception: pass   # a source that fails leaves them among what waits for a yes
+ return out
+def deploys_held_count(c,where='',args=()):
+ """How many held deploys wait for a person (where: more SQL on tasks, such as " AND project=?")."""
+ skip=deploys_by_themselves(c)
+ return sum(1 for r in c.execute(f"SELECT id FROM tasks WHERE status='held'{where}",tuple(args)).fetchall() if r[0] not in skip)
 def _deploy_items(c,task_id=None,_with_task=False):
  q="SELECT t.*,p.name AS project_name FROM tasks t LEFT JOIN projects p ON p.id=t.project WHERE t.status='held'"
  rows=c.execute(q+' AND t.id=?',(task_id,)).fetchall() if task_id else c.execute(q+' ORDER BY t.created').fetchall()
@@ -129,19 +141,21 @@ def _source_items():
 def waiting_count(c):
  """How many deploys, removals, skill versions and hub-wide memory changes wait for a yes now (sign-ins wait only minutes and are not
  counted). The settings use it."""
- return c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]+len(_removal_items(c))+review_count(c)
+ return deploys_held_count(c)+len(_removal_items(c))+review_count(c)
 def approvals_inbox():
  """Admin (portal): everything that waits for your yes, oldest first (waiting), and the latest decisions, newest first (decided). Each waiting
  item has an id to pass to approval_approve or approval_decline, its kind (deploy, removal or signin), project, what it would do, who asked and
  when. A deploy also names its revision, the save's summary and the computer; a removal says how long a yes allows it (allow_minutes) and
  whether that is for everyone in the project (for_everyone: an ask from before hub 1.43.0); a sign-in is approved with the code the computer
- shows (Connect devices), never from here."""
+ shows (Connect devices), never from here. by_itself: deploys that need no yes and go once the rest of their save is in; they are in no count,
+ and approval_approve sends one early."""
  with connect() as c:
-  waiting=_deploy_items(c)+_removal_items(c)
+  going=deploys_by_themselves(c); deploys=_deploy_items(c)
+  by_itself=[i for i in deploys if i['id'][7:] in going]; waiting=[i for i in deploys if i['id'][7:] not in going]+_removal_items(c)
   decided=[dict(r) for r in c.execute('SELECT at,kind,project,item,what,asked_by,decided_by,decision FROM approval_decisions ORDER BY at DESC,id DESC LIMIT ?',(DECISIONS_SHOWN,))]
  waiting+=_source_items()
  waiting.sort(key=lambda i:i.get('at') or 0)
- return dict(waiting=waiting,decided=decided,count=len(waiting))
+ return dict(waiting=waiting,by_itself=by_itself,decided=decided,count=len(waiting))
 
 # ---- deciding ---------------------------------------------------------------------------------------------------------------------------
 def _split(id):
@@ -362,7 +376,8 @@ def approvals_mine(key):
    try: extra+=[dict(i,kind=kind) for i in (fn(c,person,keys) or []) if isinstance(i,dict)]
    except Exception: pass   # a source that fails leaves the rest of the list working
   if not projects and not extra and person['role']!='maintainer': return dict(allowed=False,why='You decide only in projects you maintain, and you maintain none.',waiting=[])
-  items=[i for i in _deploy_items(c,_with_task=True) if i['project'] in projects and all(f(c,i) for f in MINE_FILTERS)]
+  going=deploys_by_themselves(c)
+  items=[i for i in _deploy_items(c,_with_task=True) if i['project'] in projects and i['id'][7:] not in going and all(f(c,i) for f in MINE_FILTERS)]
   rows=c.execute('SELECT a.id,a.project,a.at,a.who,a.what,a.key,p.name AS project_name,g.allow_until FROM removal_asks a LEFT JOIN projects p ON p.id=a.project '
                  'LEFT JOIN removal_guard g ON g.project=a.project WHERE a.at>? AND a.key<>\'\' ORDER BY a.at,a.id',(time.time()-WAITING_DAYS*86400,)).fetchall()
   for r in rows:

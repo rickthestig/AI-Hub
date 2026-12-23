@@ -22,12 +22,13 @@ demo.prepare_at_start()
 from hubstore import start_from   # 1.106.0: a new hub whose owner chose a saved backup in setup takes it as its database here, before it is opened
 start_from.apply_at_start()
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, extra_hosts, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, plugin_data_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, chat_web, desktop_web, device_signin_web, extra_hosts, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, plugin_data_web, preview_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
 from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
 from hubweb.archive import project_zip
 from hubweb.bodies import BodyTooLarge, budget_from_env, busy_bodies, read_body, too_large
+from hubweb import health_ops   # 1.248.0: a fix on What is wrong follows the rules, and has the name, of the operation behind it
 from hubweb.clients import _latest, _noticed, _version, client_version  # noqa: F401  (_version: used by the tests)
 __all__=['app','OPS','VERSION','WEB_TOKEN','MAX_BODY','client_version','_version']  # what other code and the tests use
 from hubweb.maintenance import _alert_send, _audit, _board, _deps, _git, _integrations, _live_checks, _maintenance, _meaning, _routines, _trackers
@@ -38,7 +39,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.240.0'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.253.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -78,7 +79,8 @@ def _rpc_call(op,args,device,admin,choices,call=None,actor=None,by=''):
  """Run one operation (blocking SQLite work, so it runs in a thread) and apply the after-effects: audit log, webhook, notices. `call` is the
  request's audit trail record (hubweb/audit_web.py): the operation is reported to it, done or refused or failed. actor: the hub admin making
  a portal call (hubstore/admins.py), by: who to name for it ('' for the hub's own account)."""
- seen=audit_web.prepare(args) if call else None   # file names before a save empties its files dict
+ said,seen=health_ops.audited(op,args)   # 1.248.0: the name and arguments the audit trail keeps
+ seen=audit_web.prepare(seen) if call else None   # file names before a save empties its files dict
  watch=admin and op in store.ADMIN_WATCH   # 1.45.0: may change who is a hub admin or who can sign in: recorded and alerted below
  before=store.admins_snapshot() if watch else None
  try:
@@ -87,8 +89,8 @@ def _rpc_call(op,args,device,admin,choices,call=None,actor=None,by=''):
   try: result=_rpc_run(op,args,device,admin,choices,actor,by)
   finally: store.PV_CALLER.reset(mark)
  except Exception as e:
-  audit_web.done(call,op,seen,None,e); raise
- audit_web.done(call,op,seen,result)
+  audit_web.done(call,said,seen,None,e); raise
+ audit_web.done(call,said,seen,result)
  if watch:
   try: store.admins_changed(before,by,call.key if call else 'web',call.address if call else '',label=call.key_label if call else '')
   except Exception: pass   # recording never stops a call (the audit trail counts its own failures)
@@ -102,8 +104,9 @@ def _rpc_run(op,args,device,admin,choices,actor=None,by=''):
   if op=='removal_guard_set_many' and isinstance(result,dict):   # 1.75.0: one line for each project it changed, as removal_guard_set would
    for pid in result.get('changed',()): store.audit_record(op,pid,by or 'web')
   else:
+   said,args=health_ops.audited(op,args)
    target=args.get('project_id') or args.get('id') or args.get('name') or args.get('device_id')
-   store.audit_record(op,target or (result.get('id','') if isinstance(result,dict) else ''),by or 'web')
+   store.audit_record(said,target or (result.get('id','') if isinstance(result,dict) else ''),by or 'web')
  if op=='handoff_report' and args.get('state') in ('opened','done','failed'):
   _alert_send(f"Handoff {args['handoff_id']} {args['state']}")
  if op=='prompt_handoff_reply': _alert_send(f"Prompt handoff {args['handoff_id']} {'failed' if args.get('failed') else 'answered'}")
@@ -147,14 +150,16 @@ async def rpc(request):
    else:
     await run_in_threadpool(audit_web.done,audit_web.of(request.scope),op,args,None,PermissionError(why or 'Not allowed for your admin role'))
     return JSONResponse({'error':why or 'Not allowed for your admin role'},status_code=403)
-  if person and ((op in PERSON_STEPUP and op in PERSON) or (actor and op in portal_login.STEPUP)) and not person['fresh']:   # team sign-in's step-up: sign in with the provider again first
-   await run_in_threadpool(audit_web.done,audit_web.of(request.scope),op,args,None,PermissionError('Needs a fresh sign-in first'))
+  rules=health_ops.behind(op,args)   # 1.248.0: whose fresh sign-in counts: the operation behind a fix, else the call itself
+  if person and ((op in PERSON_STEPUP and op in PERSON) or (actor and rules in portal_login.STEPUP)) and not person['fresh']:   # team sign-in's step-up: sign in with the provider again first
+   await run_in_threadpool(audit_web.done,audit_web.of(request.scope),*health_ops.audited(op,args),None,PermissionError('Needs a fresh sign-in first'))
    url=f"{oauth_store.ISSUER}/oauth/sso-start?p={urllib.parse.quote(person['provider'],safe='')}&stepup=1"
    return JSONResponse({'error':'Confirm it is you again: sign in with your provider, then retry','stepup':True,'url':url},status_code=403)
-  if admin and op in portal_login.STEPUP and request.scope.get('web_session') and not request.scope.get('web_fresh'):   # a signed-in browser must re-verify before admitting a client or changing how it signs in
-   await run_in_threadpool(audit_web.done,audit_web.of(request.scope),op,args,None,PermissionError('Needs a fresh sign-in first'))
+  if admin and rules in portal_login.STEPUP and request.scope.get('web_session') and not request.scope.get('web_fresh'):   # a signed-in browser must re-verify before admitting a client or changing how it signs in
+   await run_in_threadpool(audit_web.done,audit_web.of(request.scope),*health_ops.audited(op,args),None,PermissionError('Needs a fresh sign-in first'))
    return JSONResponse({'error':f'Confirm it is you again: open {oauth_store.ISSUER}/oauth/portal?stepup=1 (a new tab), sign in, then retry','stepup':True},status_code=403)
   if op=='login_portal_set': args=dict(args,_session_fresh=bool(request.scope.get('web_session') and request.scope.get('web_fresh')))   # decided here, never by the caller
+  if op=='agent_ask_allow': args=dict(args,_session_fresh=bool((request.scope.get('web_session') and request.scope.get('web_fresh')) or (person and person['fresh'])))   # 1.251.0: a browser someone just signed in to, never a script's web token (hubweb/ask_ops.py)
   if admin and op in store.ADMIN_ACTOR_OPS: args=dict(args,_actor=actor)   # which admin decides (None: the hub's own account)
   if op=='portal_whoami' and admin: args=dict(args,_break_glass=bool(request.scope.get('break_glass')))
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
@@ -183,7 +188,7 @@ STYLE_BUNDLE_FILES=('style.css','palettes.css','settings-menu.css')
 CORE_WAVE2_3_FILES=('js/locks.js','js/scratchpad.js','js/people.js','js/state.js','js/start-page.js','js/task-inbox.js','js/routines.js','js/offsite.js','js/sso.js','js/admins.js','js/groups.js','js/scim.js')
 UI_CSS_BUNDLE_FILES=('ui/ui.css','ui/extras.css')
 UI_JS_BUNDLE_FILES=tuple('ui/'+n+'.js' for n in ('core','spark-cards','file-map','change-bars','computer-strip','storage-chart','glance','checks','newest-skills','handoff-target','save-facts','memory-scopes','prune-preview','bursts','command-palette','project-order','skill-groups','client-versions','start'))
-_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-event-rules.js','js/me-memories.js')
+_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/me-flight.js','js/me-provenance.js','js/me-previews.js','js/me-event-rules.js','js/me-git-work.js','js/me-health.js','js/again.js','js/me-memories.js')
 _DEFER_SCRIPT_RE=re.compile(r'<script src="static/([^"]+)" defer></script>')
 _ASSET_LOCK=threading.Lock()
 _ASSET_STATE=None
@@ -412,9 +417,10 @@ async def lifespan(app):
  if os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=_meaning,args=(stop,),daemon=True,name='aihub-meaning').start()   # 1.132.0: vectors for search by meaning
  if demo.on() and os.environ.get('AI_BACKGROUND','1')!='0': threading.Thread(target=demo.reset_loop,args=(stop,),daemon=True,name='aihub-demo-reset').start()   # 1.125.0: the nightly reset
  try:
+  preview_web.relay.on_stop()   # 1.246.0: a stop ends the computers' waiting calls at once
   async with mcp.session_manager.run(): yield
  finally: stop.set()
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,*preview_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
 _NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/','/client/aihub-client.zip')
 class _SelectiveGZip:
@@ -435,6 +441,7 @@ class Guard:
  """Every request passes here first: who is calling (portal token or client key), whether it may use this path and method, and the body cap."""
  def __init__(self,app): self.app=app
  async def __call__(self,scope,receive,send):
+  if scope['type'] in ('http','websocket') and (label:=preview_web.own_host(scope)) is not None: return await preview_web.own_app(scope,receive,send,label)   # 1.246.0: the host an owner gave to opened previews alone: nothing of the hub answers there
   if scope['type']!='http' or scope['path']=='/healthz': return await self.app(scope,receive,send)
   headers=dict(scope['headers']); path=scope['path']
   if demo.on() and not demo_path(path): return await JSONResponse({'error':demo.REFUSED},status_code=404)(scope,receive,send)   # 1.125.0: the demo hub has no sign-in, setup, connector, chat, webhook or share pages
@@ -446,6 +453,11 @@ class Guard:
     call.status=message['status']
     if hsts: message=transport.with_hsts(message)
    await send(message)
+  if preview_web.is_preview(path):   # 1.246.0: an opened preview's page, proven by the address one person's press made (hubstore/preview_open.py), never by the portal's token, a session or a key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
   if oauth_web.is_public(path):  # OAuth discovery, registration, sign-in and token endpoints: public, each protected by its own sign-in or PKCE, never by the portal's web token
    scope['web_admin']=False; scope['device_id']=None; call.throttle=True   # anyone can call these: what they record is capped per address
    await self.app(scope,receive,sent)
@@ -507,7 +519,7 @@ class Guard:
   if person and path=='/' and scope['method']=='GET' and not person.get('admin'):   # their page, not the owner's portal (a hub admin's is the portal, 1.45.0)
    return await Response(status_code=302,headers={'Location':oauth_store.ISSUER+sso_web.ME,'Cache-Control':'no-store'})(scope,receive,send)
   device=None
-  target=await run_in_threadpool(first_run.entry) if not web and not token and not person and not visitor and path in ('/',sso_web.ME) and scope['method']=='GET' else None   # first-run setup, or the sign-in page
+  target=await run_in_threadpool(first_run.entry) if not web and not token and not person and not visitor and path in ('/',sso_web.ME,'/static/preview.html') and scope['method']=='GET' else None   # first-run setup, or the sign-in page
   if target:
    # 1.72.0: a small script goes to the sign-in page and keeps the place after the # (an alert's Allow link), which never reaches the hub; without scripts the refresh does
    return await HTMLResponse(f'<!doctype html><meta charset="utf-8"><noscript><meta http-equiv="refresh" content="0;url={target}"></noscript><title>Sign in</title><a id="sign-in" href="{target}">Sign in</a><script src="{oauth_store.PREFIX}/oauth/assets/keep-place.js"></script>',status_code=401,headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})(scope,receive,send)
@@ -588,7 +600,7 @@ class Guard:
     if person['admin']=='owner' and scope['method']=='PUT' and path.startswith('/api/blob/'): return None
    return JSONResponse({'error':'Not available with team sign-in: use your page'},status_code=403)
   if oauth_store.is_connector(device) and path!='/mcp': return JSONResponse({'error':'This key is a connector key and may only use /mcp'},status_code=403)
-  if not web and path not in ('/mcp','/api/rpc','/api/client-plugin') and not path.startswith(('/api/blob/','/api/offsite/')):
+  if not web and path not in ('/mcp','/api/rpc','/api/client-plugin') and not path.startswith(('/api/blob/','/api/offsite/','/api/preview-line/')):
    return Response(status_code=403)
   return None
  @staticmethod

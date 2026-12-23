@@ -1,7 +1,7 @@
 # Widgets
 
 Hub 1.92.0; charts, column filters and Right now's tiles 1.97.0; Arrange 1.236.0; what a press opens, ready-made
-widgets, limits, copies, and cost and tokens 1.240.0. Code: hubstore/widgets.py (store), static/js/widgets.js (the page section, Customize and the builder), static/js/widgets-arrange.js and widget-grid.js (Arrange and its sums), static/js/widgets-open.js (what a press opens), the wiring in
+widgets, limits, copies, and cost and tokens 1.240.0; your own pages and widgets on a project 1.244.0. Code: hubstore/widgets.py (store), hubstore/widget_pages.py and static/js/widget-pages.js (your own pages), static/js/widgets.js (the page section, Customize and the builder), static/js/widgets-arrange.js and widget-grid.js (Arrange and its sums), static/js/widgets-open.js (what a press opens), the wiring in
 hubweb/operations.py, hubweb/sso_ops.py, hubstore/admins.py and hubstore/access.py. Tests: hub_tests/widget_cases.py, widget_ready_cases.py and
 portal_tests/widgets_test.js, widgets_open_test.js, widgets_arrange_test.js, widget_grid_test.js, and the arrange pass of portal_tests/layout_check.py in a real browser.
 
@@ -139,7 +139,28 @@ then softer shades of each), so they follow the look and light or dark.
 
 A widget only says what to read. The browser reads it with the viewer's own key or role each time it shows, so a widget never shows anyone
 more than they could read already. Nobody builds on a source they may not read, and a shared widget someone may not read says why instead of
-showing data. Each person keeps up to 40 widgets.
+showing data. Each person keeps up to 100 widgets (40 before 1.244.0), and a page shows up to 20.
+
+## Your own pages (1.244.0)
+
+Beside Home, Status and people's own page you can keep up to 12 more pages of widgets, each with a name and an icon.
+
+- **New page**, beside Customize on Home, starts one: **This week**, **Costs**, **One project at a glance** (it asks which) or **Agents and
+  computers**, or an empty one. A ready-made page is ordinary widgets of yours, only those you may read, and you change them as any other.
+- Once there is a page, tabs over Home lead to each, and Jump to lists them. A page has an address of its own (`#page/<id>`), so Back, a reload and a
+  copied link keep it.
+- **Page options**: name and icon, move left or right, Duplicate, and Remove with Undo. Duplicate copies your own widgets, so changing the copy
+  leaves the first page alone. Remove also deletes your widgets that are on no other page and shared with nobody; Undo brings all of it back.
+- On a hub for more than one person an owner shares a page with everyone or some groups. The page's own widgets are shared with it if the owner
+  says so; the rest is left out for the others. Everyone sees it as the owner has it until they arrange it for themselves, and each widget still
+  reads with the viewer's own rights. **Take off my tabs** hides a shared page. The owners' locks do not hold on these pages.
+- Only the page that is open is read, so more pages do not make Home slower.
+
+## Widgets on a project (1.244.0)
+
+A project's Overview has a **Widgets** section. It is one line until you use it: start from the ready-made set or add your own. The arrangement is the
+same for every project, and in Build a widget the project can be **This project**, which is the one you are looking at. Nobody but you sees your
+section; on a hub for more than one person the owners' start layouts and locks do not apply there. It is in the portal, not on people's own page.
 
 ## One person or several
 
@@ -170,21 +191,26 @@ Owners (the hub's own account and co-owners) also get **For everyone** in Custom
 | `widget_save(spec, id, page, beside)` | portal | build (no id) or change one of yours; `page` puts a new one at the top of that page, and with `beside` (1.240.0, a widget's id) right after that one |
 | `widget_delete(id)` | portal | delete one of yours |
 | `widget_layout_set(page, layout)` / `widget_layout_reset(page)` | portal | your own layout `{order, size, removed, hidden, place}` of projects or status; hidden (1.97.0) is `{"right-now": [tiles taken off]}`; place (1.236.0) is `{id: {x, w, h}}`, left out it stays as it is and `{}` clears it |
+| `widget_page_save(name, icon, id, ready, project, like)` | portal | make a page (no id), name one again, or with id `project` fill the section on a project's Overview |
+| `widget_page_tabs(order, off)` / `widget_page_remove(id, undo)` | portal | the order of your tabs and the shared pages off them; remove one of yours |
+| `widget_page_share(id, everyone, groups, widgets)` | owners, multi-user | share a page of yours, with `widgets` its own widgets too |
 | `widget_share(id, shared)` | owners, multi-user | share yours, or stop sharing any |
 | `widgets_hub_set(locked, members_build, member_sources, page, group, layout, clear)` | owners, multi-user | the settings above |
-| `me_widgets_get`, `me_widget_save`, `me_widget_delete`, `me_widget_layout_set`, `me_widget_layout_reset` | a person on their own page | the same for page `me` |
+| `me_widgets_get`, `me_widget_save`, `me_widget_delete`, `me_widget_layout_set`, `me_widget_layout_reset`, `me_widget_page_save`, `me_widget_page_tabs`, `me_widget_page_remove` | a person on their own page | the same for page `me` |
 
 Reading and arranging your own page count as reads for the audit trail, the guardrails and the stop switch; building, deleting, sharing and
 the hub-wide settings are recorded like any other change. A person's widgets and layouts are in their data export and go when their data is
 deleted (hubstore/data_rules.py).
 
 Tables: `widget_defs` (id, owner, spec, shared), `widget_layouts` (person and page; person `''` is the hub's own account) and
-`widget_settings` (one row of hub-wide settings).
+`widget_settings` (one row of hub-wide settings). Since 1.244.0 `widget_pages` (id, owner, name, icon, whom it is shared with) and
+`widget_page_tabs` (a person's order). A page's layout is a row of `widget_layouts` under its id, which an older hub after a rollback leaves alone.
 
 ## Not done
 
 - No widgets from outside the hub: a widget reads only what the hub already offers.
-- No tabs or several dashboards on one page, and no widgets on a project's own page.
+- A page made here is not a start page of its own: Home stays the first tab.
+- People's own pages have no widgets on a project.
 - Charts count rows; they do not plot a value over time other than per day, and there is no chart across two columns.
 - Conditions are all-of (and), not any-of (or).
 - A cost widget has no person, computer or month to choose: Usage and cost on Status has those.

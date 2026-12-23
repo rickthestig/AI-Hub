@@ -13,6 +13,7 @@ Routed tasks stay ordinary prompt handoffs (to_device 'route', routed_to the cho
 a release without this module only lets them expire. Defaults keep today's behaviour: only tasks sent to "auto" are routed.
 """
 import json, logging, sqlite3, time
+from hubstore.ask_files import OLD_CLIENT, files_for, files_key
 from hubstore.db import connect
 from hubstore.agent_catalog import _catalog
 from hubstore.formats import _pc
@@ -29,7 +30,7 @@ EXPIRED,LIMITED,OFF,APP,SENDER='its key has expired','its key is limited to gran
 TRIED,QUIET_KEY,BUSY,NOT_LISTED='it passed on this task','not listening for tasks','busy','not in the rule\'s list'
 CLOSED='its inbox does not take work from this sender'
 UNSHOWN=(EXPIRED,LIMITED,OFF,APP,SENDER,CLOSED)  # left out of a waiting task's note unless nothing else explains it
-TELLING=(BUSY,'out of usage','has no ','lacks the tag',QUIET_KEY,TRIED,NOT_LISTED)  # a waiting task's note names these first: the keys that came closest
+TELLING=(OLD_CLIENT,BUSY,'out of usage','has no ','lacks the tag',QUIET_KEY,TRIED,NOT_LISTED)  # a waiting task's note names these first: the keys that came closest
 _SEEN={}; _PASS=[0.0]  # per server process: when each key's listening was last written, and when the last routing pass ran
 with connect() as c:
  c.executescript('''
@@ -76,6 +77,7 @@ def _receivers(c,now,o):
  for r in c.execute('SELECT id,label,info,last_seen,enrolled,fingerprint,restricted,expires FROM tokens ORDER BY id'):
   k=_client(r); s=conf.get(r['id']); cat=catalog.get(r['id'],{})
   out.append(dict(id=r['id'],label=r['label'],hostname=k['hostname'],pc=_pc(r['fingerprint']) if r['fingerprint'] else '',app=_is_connector(r['id']),
+   files=files_key(c,r['id']),   # 1.241.0: its client can take a task's files
    agents=k['agents']+[a for a in cat if a not in k['agents']],restricted=bool(r['restricted']),expired=bool(r['expires'] and r['expires']<=now),seen=seen.get(r['id']),
    mode=s['mode'] if s else '',tags=_rjson(s['tags'],[]) if s else [],priority=s['priority'] if s else 0,max_open=s['max_open'] if s else None,
    performance=performance.get(r['id'],{}),open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
@@ -119,7 +121,7 @@ def _rtask(c,r,route,rules):
  needs=route.get('needs') or []; asked=route.get('agent') or ''; sender=r['from_device']
  senders={sender,r['from_pc'],'label:'+_label(c,sender).casefold()}-{''}
  u=next((u for u in rules if _hits(u,r,needs,asked,senders)),{})
- return dict(sender=sender,sender_pc=r['from_pc'],needs=needs,agent=asked or u.get('agent') or '',tried=route.get('tried') or [],
+ return dict(files=bool(files_for(c,r['id'])),sender=sender,sender_pc=r['from_pc'],needs=needs,agent=asked or u.get('agent') or '',tried=route.get('tried') or [],
   prefer=u.get('prefer') or [],only=bool(u.get('only')),hold=bool(u.get('hold')) and route.get('mode','')=='',rule=u.get('name',''),avoid=r['routed_to'])
 def _is(x,g):
  """Whether key x is the rule target g: a key id, a computer (pc-…), a connector name (label:…) or a tag (tag:…)."""
@@ -136,6 +138,7 @@ def _why_not(x,t,o,now):
  if t['only'] and not any(_is(x,g) for g in t['prefer']): return NOT_LISTED
  if x['id'] in t['tried']: return TRIED
  if not _listening(x,o,now): return QUIET_KEY
+ if t.get('files') and not x.get('files'): return OLD_CLIENT   # 1.241.0
  missing=[n for n in t['needs'] if n not in x['tags']]
  if missing: return 'lacks the tag'+('s ' if len(missing)>1 else ' ')+', '.join(missing)
  if t['agent'] and x['agents'] and t['agent'] not in x['agents']: return 'has no '+t['agent']

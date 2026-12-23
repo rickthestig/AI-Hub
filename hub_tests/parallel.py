@@ -258,6 +258,14 @@ class _Relay(unittest.TestResult):
             _send(self.fd, e='test', id=subtest.id(), outcome=kind, text=self._exc_info_to_string(err, test), s=0)
 
 
+def _one_person_again(test_hub):
+    """The classes share one database. One that ends with the hub still for several people would fail whichever class its worker runs next."""
+    store = getattr(test_hub, 'store', None)
+    try:
+        if store and store.teamwork_settings()['mode'] != 'single': store.hub_mode_set('single', confirm=True)
+    except Exception: pass   # a class that puts another database in its place: the next one's own setUp says what is wrong
+
+
 def worker():
     """Run the classes the parent names on stdin, one at a time, in this process's own copy of the suite."""
     fd = int(os.environ[WORKER_ENV])
@@ -274,6 +282,7 @@ def worker():
             loader.loadTestsFromTestCase(getattr(test_hub, name)).run(_Relay(fd))
         except Exception:
             _send(fd, e='module_error', name=name, text=traceback.format_exc())
+        _one_person_again(test_hub)
         sys.stdout.flush(); sys.stderr.flush()
         _send(fd, e='class', name=name, s=round(time.monotonic() - t0, 3))
 

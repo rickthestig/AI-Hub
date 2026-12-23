@@ -201,7 +201,16 @@ function rvChanges(p){
   next.onclick=()=>{const all=[...list.children];const i=all.findIndex(x=>x.open);if(all[i])all[i].open=false;const n=all[(i+1)%all.length];n.open=true;const sum=n.firstChild;if(sum&&sum.focus)sum.focus()};
   bar.append(next);
   const list=el('div',undefined,'rv-files');draw();
-  box.append(bar,list);return box;
+  box.append(bar,list);
+  // 1.243.0: a waiting change in the order to read it, with marks and notes on a line (static/js/guided-review.js). The plain list above stays
+  // where that cannot answer.
+  const ask=(p.items||[]).find(i=>String(i.id).startsWith('change:'));
+  if(ask&&typeof gvMount==='function'){
+    const host=el('div',undefined,'rv-guided');box.append(host);
+    gvMount(host,{item:ask.id},{side:rvMode==='split',changed:()=>approvalsDecisionOpen(p.key)}).then(v=>{if(!v)return;bar.remove();list.remove();const s=box.querySelector('.rv-graph');if(s)s.hidden=false},()=>host.remove());
+    if(p.project&&typeof gfOpen==='function'){const g=el('button','See these files in the graph','ghost sm rv-graph');g.type='button';g.hidden=true;g.onclick=()=>gfOpen(p.project,files.map(f=>f.path));box.append(g)}
+  }
+  return box;
 }
 function rvRequest(p,item,d,acts){
   let box=d.querySelector('.rv-request');if(box){box.querySelector('textarea')?.focus?.();return}

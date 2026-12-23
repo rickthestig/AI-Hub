@@ -18,8 +18,12 @@ portal (`web`); older clients ignore it and ask as before.
 A task the board hands out may be longer (`long`, hub 1.82.1): up to 120,000 characters instead of 20,000, since a computer's client writes
 every task to TASK.md in the task's own folder and points its agent there, never on a command line. The receivers' poll carries the first
 20,000 characters of such a task (with `prompt_length`); taking it, or reading it with prompt_handoff_get, gives it whole.
+Hub 1.241.0: a task may be a message of a conversation (hubstore/talks.py) and may come with files (hubstore/ask_files.py). Its claim then says so
+(`talk`, `files`), and a client older than aihub-1.93.0 never sees a task with files. prompt_handoff_create('web',prompt,to,agent) sends one prompt
+now, as the portal's Send does; prompt_new is the same with what a conversation adds.
 """
 import hashlib, json, re, secrets, time
+from hubstore.agent_asks import ak_body
 from hubstore.db import connect
 from hubstore import worker_status
 from hubstore.holds import HELD_KEYS, RT_GONE, rt_days
@@ -132,6 +136,7 @@ def _view(c,r,full=True):
  if d['status'] in WAITING:   # 1.234.0: signs of planted instructions in the prompt (hubstore/planted_marks.py)
   caution=planted_caution(c,[('',d['prompt'])],'handoff')
   if caution: d['caution']=caution
+ d['prompt']=ak_body(d['prompt'])   # 1.251.0: an answer to a session is shown and given out as it was written
  if not full:  # lists: the start of each; prompt_handoff_get / handoff_result give the whole text
   d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],LIST_PROMPT)
   if d['reply']: d['reply_length']=len(d['reply']); d['reply']=_cut(d['reply'],LIST_REPLY)
@@ -191,6 +196,12 @@ def _tidy(c,now):
  c.execute(f"DELETE FROM prompt_handoffs WHERE status NOT IN ('pending','claimed') AND created<? AND {free}",(now-keep*86400,))
  if prompts<keep: c.execute(f"UPDATE prompt_handoffs SET prompt=? WHERE status NOT IN ('pending','claimed') AND created<? AND prompt<>? AND {free}",(RT_GONE,now-prompts*86400,RT_GONE))
  if replies<keep: c.execute(f"UPDATE prompt_handoffs SET reply=?,detail='',progress='' WHERE status NOT IN ('pending','claimed') AND COALESCE(finished,created)<? AND reply IS NOT NULL AND reply<>? AND {free}",(RT_GONE,now-replies*86400,RT_GONE))
+ from hubstore.ask_files import files_tidy
+ from hubstore.talks import talks_tidy
+ files_tidy(c,now); talks_tidy(c,now)   # 1.241.0: what goes with them
+ from hubstore.answers_store import answers_tidy
+ from hubstore.text_runs import text_tidy
+ text_tidy(c,now); answers_tidy(c,now)   # 1.252.0
 def _row(c,handoff_id):
  if not isinstance(handoff_id,str): raise ValueError('No such prompt handoff')
  r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
@@ -216,6 +227,11 @@ def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=Fa
  board's own tasks, from the portal only): clients from aihub-1.33.0 run it with no question or notification. project (the board's, from the
  portal only, hub 1.81.0): the hub project the work is in; clients from aihub-1.34.0 save to it a patch the agent left when it could not save.
  long (the board's, from the portal only, hub 1.82.1): the prompt may run to 120000 characters."""
+ return prompt_new(device_id,prompt,to,agent,model,background,project,long)
+def prompt_new(device_id,prompt,to='',agent='',model='',background=False,project='',long=False,files=False,link=None):
+ """prompt_handoff_create for the hub's own code (hub 1.241.0; never an operation). files: this one comes with files, so only a computer whose client
+ can take them may get it. link(c, id) runs in the transaction that makes the task, so nobody can take it before what belongs to it is there; an
+ error it raises sends nothing."""
  if not isinstance(prompt,str) or not prompt.strip(): raise ValueError('The prompt is empty')
  if not isinstance(long,bool): raise ValueError('long is true or false')
  if long and (device_id or 'web')!='web': raise ValueError('Only the portal and its board send tasks longer than 20000 characters')
@@ -236,6 +252,10 @@ def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=Fa
   if needs is None and isinstance(to,str) and not to.strip() and _routing().route_anyone(c): needs=[]  # the owner sends "anyone" tasks through the inbox
   if needs is not None: target=ROUTE; _routing().route_check(c)   # routing only picks receivers whose inbox rule takes work from this sender
   else: target=_target(c,to,sender); _inbox_check(c,target,sender)   # the receiver's inbox rule (Access settings)
+  if files:   # 1.241.0: say it before anything is sent, instead of losing the files on the way
+   from hubstore.ask_files import files_target
+   why=files_target(c,'' if target==ROUTE else target,sender)
+   if why: raise ValueError(why)
   now=time.time(); id=secrets.token_hex(8); _tidy(c,now)
   if project and not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone(): raise ValueError('No such project: '+project)
   c.execute('INSERT INTO prompt_handoffs(id,from_device,from_pc,to_device,prompt,agent,created,status,model,background,project) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -244,6 +264,7 @@ def prompt_handoff_create(device_id,prompt,to='',agent='',model='',background=Fa
    # Board sends can be picked up just before the task links to the handoff.
    from hubstore.board import _settings
    c.execute('UPDATE prompt_handoffs SET lease_ttl=? WHERE id=?',(_settings(c)['lease_minutes']*60,id))
+  if link: link(c,id)
   if needs is not None: _routing().route_new(c,id,needs,agent)
   out=_view(c,_row(c,id))
   kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
@@ -261,14 +282,21 @@ def prompt_handoffs_poll(device_id,since=0,capabilities=None):
  if capabilities is not None and device_id and device_id!='web':
   with connect() as c: worker_status.record(c,device_id,capabilities,time.time())
  with connect() as c:  # read-only otherwise: every receiver polls this
+  from hubstore.talks import talk_goes_on
   mine=_mine(c,device_id); now=time.time(); waiting=[]
   if mine:
    keys=','.join('?'*len(mine))
    rows=c.execute(f"SELECT * FROM prompt_handoffs WHERE status='pending' AND created>=? AND from_device!=? AND (to_device IN ({keys}) OR (to_device=? AND routed_to!='' AND routed_to IN ({keys}))) ORDER BY created",
     (now-HANDOFF_DAYS*86400,device_id,*mine,ROUTE,*mine)).fetchall()
+   from hubstore.text_runs import text_body, text_hidden
+   texts=text_hidden(c,[r['id'] for r in rows])
+   goes=talk_goes_on(c,[r['id'] for r in rows])
    for r in rows:
-    if not _inbox_allows(c,device_id,r['from_device']): continue
-    d=_view(c,r); d['my_state']=d['progress'] if d['progress_by']==device_id else ''
+    if not _inbox_allows(c,device_id,r['from_device']) or _needs_newer(c,r['id'],device_id): continue
+    d=_view(c,r)
+    if d['id'] in texts: d['text_run']=True; d['prompt']=text_body(d['prompt'])   # 1.252.0: for this client alone, never for an agent with tools (hubweb/mcp_tools.py)
+    if d['id'] in goes: d['go_on']=True   # 1.251.0: the answer to a session there: for its client alone too
+    d['my_state']=d['progress'] if d['progress_by']==device_id else ''
     if len(d['prompt'])>PROMPT_MAX: d['prompt_length']=len(d['prompt']); d['prompt']=_cut(d['prompt'],PROMPT_MAX-1)   # 1.82.1: a long board task; taking it gives it whole
     waiting.append(d)
   nearby=[]
@@ -278,9 +306,19 @@ def prompt_handoffs_poll(device_id,since=0,capabilities=None):
    keys=','.join('?'*len(others))
    for r in c.execute(f"SELECT * FROM prompt_handoffs WHERE status='pending' AND created>=? AND from_device!=? AND (to_device IN ({keys}) OR (to_device=? AND routed_to IN ({keys}))) ORDER BY created LIMIT 20",
                       (now-HANDOFF_DAYS*86400,device_id,*others,ROUTE,*others)).fetchall():
-    if _inbox_allows(c,device_id,r['from_device']): nearby.append(_view(c,r,full=False))
+    if _inbox_allows(c,device_id,r['from_device']) and not _needs_newer(c,r['id'],device_id): nearby.append(dict(_view(c,r,full=False),**({'go_on':True} if talk_goes_on(c,[r['id']]) else {})))
+  from hubstore.cloud_agents import cloud_poll
+  cloud=cloud_poll(c)   # 1.247.0: whether this computer should say which cloud agents it can start
   replies=[_view(c,r) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND finished>? ORDER BY finished LIMIT 50',(device_id,float(since))).fetchall()]
- return dict(waiting=waiting,nearby=nearby,replies=replies,now=now)
+ out=dict(waiting=waiting,nearby=nearby,replies=replies,now=now)
+ if cloud: out['cloud']=cloud   # 1.247.0
+ return out
+def _needs_newer(c,id,device_id):
+ """Hub 1.241.0: whether this task has files and this key's client (or app) cannot take them: it would do the work without them and not say so."""
+ from hubstore.ask_files import files_for, files_key
+ from hubstore.cloud_agents import cloud_not_for
+ from hubstore.text_runs import text_not_for
+ return bool(files_for(c,id)) and not files_key(c,device_id) or cloud_not_for(c,id,device_id) or text_not_for(c,id,device_id)   # 1.247.0: a cloud task; 1.252.0: a text run
 def _claim_environment(c,r,development=False,device_id=None):
  if r['from_device']=='web' and r['project']:
   from hubstore.environments import describe
@@ -317,6 +355,12 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
  with connect() as c:   # 1.234.0: the prompt is looked at before the write lock is taken (hubstore/planted_marks.py)
   r=c.execute('SELECT prompt FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone() if isinstance(handoff_id,str) else None
   if r: planted_ready([('',r['prompt'])],'handoff',c)
+ from hubstore.text_runs import text_refused
+ why=text_refused(handoff_id,device_id) if r else ''   # 1.252.0: a rule that changed since it was sent ends a text run here
+ if r and not why:
+  from hubstore.talks import talk_refused
+  why=talk_refused(handoff_id,device_id)   # 1.251.0: an answer to a session's question that has nothing to go on with any more
+ if why: raise ValueError(why)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id)
   if not isinstance(attempt_id,str) or (attempt_id and not re.fullmatch('[0-9a-f]{32}',attempt_id)):
@@ -326,9 +370,14 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
               and r['lease_until']-now>=1 and c.execute('SELECT 1 FROM worker_receipts WHERE handoff=? AND attempt=?',(handoff_id,attempt_id)).fetchone())
   if not replay:
    if not _addressed(c,r,device_id): raise ValueError('That prompt handoff is no longer waiting for you')
+   from hubstore.cloud_agents import cloud_handoff
+   if _needs_newer(c,handoff_id,device_id): raise ValueError('This computer cannot start a cloud agent now: see Board, Cloud agents' if cloud_handoff(c,handoff_id) else 'That is only for the computer it was given to, with AI Hub client aihub-1.96.0 or newer' if c.execute('SELECT 1 FROM text_runs WHERE handoff=?',(handoff_id,)).fetchone() else 'This task has files, which only AI Hub client aihub-1.93.0 or newer can take: update it here (aihub.py update)')
    c.execute("UPDATE prompt_handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=?",(device_id,now,handoff_id))
-  task=_view(c,_row(c,handoff_id))
-  env=_claim_environment(c,r,development,device_id)
+  task=_view(c,_row(c,handoff_id)); _with_talk(c,task,device_id,claiming=not replay)   # 1.241.0
+  from hubstore.cloud_agents import cloud_claim
+  cloud=cloud_claim(c,handoff_id)   # 1.247.0: it runs at the provider, not in the project's Docker environment here
+  if cloud: task['cloud']=cloud
+  env=None if cloud else _claim_environment(c,r,development,device_id)
   if env:
    task['environment']=env
    board=c.execute('SELECT size,stage,tries,attempts FROM board_tasks WHERE handoff=?',(handoff_id,)).fetchone()
@@ -350,6 +399,16 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
        AND h.lease_saved=0 AND h.worker_proposal='' ORDER BY w.saved DESC LIMIT 1''',(key,scope,rev)).fetchone()
      if previous: task['resume']=dict(previous)
   return task
+def _with_talk(c,task,device_id,claiming=False):
+ """Hub 1.241.0: the conversation a task is a message of (talk) and the files that came with it (files), only when there are any."""
+ from hubstore.ask_files import _file_view, files_for
+ from hubstore.talks import talk_claimed
+ talk=talk_claimed(c,task['id'],device_id,claiming); files=[_file_view(r) for r in files_for(c,task['id'])]
+ if talk: task['talk']=talk
+ if files: task['files']=files
+ from hubstore.text_runs import text_body, text_claimed
+ run=text_claimed(c,task['id'],claiming)   # 1.252.0: a text run: who writes it, and that nobody else does
+ if run: task['text_run']=run; task['prompt']=text_body(task['prompt'])
 def prompt_handoff_report(device_id,handoff_id,state,detail='',checkpoint=None):
  """Device or connector: tell the sender what is happening: shown (the question is on screen here), running (an agent is working on it, after
  a claim), heartbeat (renew a negotiated board lease), or declined (the person here said no; this ends it)."""
@@ -415,7 +474,10 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,handoff_id); now=time.time()
   if r['lease_until'] and r['lease_until']<=now: raise ValueError('Task lease expired or revoked')
+  from hubstore.text_runs import text_done, text_reply
+  text=text_reply(c,handoff_id,text)   # 1.252.0
   if _addressed(c,r,device_id):
+   if c.execute('SELECT 1 FROM text_runs WHERE handoff=?',(handoff_id,)).fetchone(): raise ValueError('Take it first (prompt_handoff_claim)')   # 1.252.0: the rules are asked then
    _claim_environment(c,r)
    from hubstore.guardrails import stopped_now
    if stopped_now(): raise ValueError('Every agent is stopped: cannot claim a waiting prompt handoff')
@@ -428,7 +490,10 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
    return _view(c,_row(c,handoff_id),full=False)
   c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
   out=_view(c,_row(c,handoff_id),full=False)
- alert_prompt_handoff(device_id,failed,handoff_id)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
+  from hubstore.talks import talk_stamp
+  talk_stamp(c,handoff_id,now)   # 1.241.0: its conversation, if any
+  quiet=text_done(c,handoff_id,text,failed,now)   # 1.252.0: whoever asked looks at its page
+ if not quiet: alert_prompt_handoff(device_id,failed,handoff_id)   # once saved: the owner's phone or chat, when alerts are on (hubstore/notify.py)
  from hubstore.board_pickup import wake   # 1.141.0: a board task's answer moves it on at once, not at the board's next look
  wake(handoff_id)
  if failed: _problem('prompt_handoff_failed','failed','handoff',text[:AUDIT_WHY],device_id,r)   # the start of its reason, secrets removed by the trail
@@ -446,10 +511,11 @@ def prompt_handoff_get(device_id,handoff_id):
   if not _may_read(c,r,device_id): raise ValueError('No such prompt handoff')
   out=_view(c,r)
   if r['from_device']=='web' and c.execute('SELECT 1 FROM board_tasks WHERE handoff=? LIMIT 1',(r['id'],)).fetchone(): out['board']=True
+  _with_talk(c,out,device_id)   # 1.241.0
   return out
 def prompt_handoffs_sent(device_id,limit=10):
  """Device or connector: the prompt handoffs this key sent, newest first, with status and the start of each reply (prompt_handoff_get has it whole)."""
- with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]
+ with connect() as c: return [_view(c,r,full=False) for r in c.execute('SELECT * FROM prompt_handoffs WHERE from_device=? AND id NOT IN (SELECT handoff FROM text_runs) ORDER BY created DESC LIMIT ?',(device_id,max(1,min(int(limit),50)))).fetchall()]
 def prompt_handoff_withdraw(device_id,handoff_id):
  """Device or connector: withdraw a prompt handoff this key sent that nobody has answered yet."""
  with connect() as c:
@@ -463,7 +529,7 @@ def prompt_handoffs_list(limit: int=30,waiting_first: bool=False):
  now=time.time()
  with connect() as c:
   out=[]
-  for r in c.execute("SELECT * FROM prompt_handoffs ORDER BY "+("CASE WHEN status IN ('pending','claimed') THEN 0 ELSE 1 END," if waiting_first is True else '')+'created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall():
+  for r in c.execute("SELECT * FROM prompt_handoffs WHERE id NOT IN (SELECT handoff FROM text_runs) ORDER BY "+("CASE WHEN status IN ('pending','claimed') THEN 0 ELSE 1 END," if waiting_first is True else '')+'created DESC LIMIT ?',(max(1,min(int(limit),200)),)).fetchall():
    d=_view(c,r,full=False); hint=_hint(c,d,now)
    if hint: d['hint']=hint
    out.append(d)

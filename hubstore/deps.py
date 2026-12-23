@@ -503,6 +503,16 @@ def deps_alerts(c):
     if _dp_open(json.loads(e['vulns']),set(json.loads(e['muted']))): names.append(r['name']); break
    except ValueError: continue
  return names
+def deps_open_issues(c):
+ """How many open known issues those projects have together (hubstore/hub_health.py: whether a line somebody left has more under it now)."""
+ n=0
+ for r in c.execute('SELECT d.project,d.settings FROM dep_projects d JOIN projects p ON p.id=d.project').fetchall():
+  s=_dp_settings(r)
+  if not s['on'] or s['alert']=='off': continue
+  for e in c.execute("SELECT vulns,muted FROM dep_entries WHERE project=? AND vulns<>'[]'",(r['project'],)):
+   try: n+=len(_dp_open(json.loads(e['vulns']),set(json.loads(e['muted']))))
+   except ValueError: continue
+ return n
 
 # ---- views and the owner's controls -----------------------------------------------------------------------------------------------------
 def _dp_entry_view(r):

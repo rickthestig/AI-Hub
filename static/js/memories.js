@@ -25,6 +25,9 @@ function renderMemories(animate){
   if(animate)reveal(cards);
   if(typeof memoryKeepAfter==='function')memoryKeepAfter();
   if(!shown.length)list.append(memoryList.length?emptyState('ill-search','No memories match.','Try a shorter word, another scope, or clear the filter.'):emptyState('ill-skills','No memories yet.','Add one above, or let agents save them with memory_save.'));
+  if(!memoryList.length&&typeof bringInButton==='function'){   // 1.250.0 (static/js/bring-in.js)
+    const more=el('div',undefined,'bring-in-empty');more.append(el('p','You have rules and chats already. Bring them in and pick what to keep.','muted'),bringInButton('Bring in','primary'));list.append(more);
+  }
   // 1.169.0: similar memories (search by meaning) under the list, in the chosen scope, leaving out the ones the filter already shows
   let box=$('memory-similar');
   if(!box){box=el('div',undefined,'similar-results');box.id='memory-similar';box.setAttribute('aria-live','polite');list.after(box)}

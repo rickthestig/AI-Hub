@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -853,6 +854,13 @@ def _write_task(w):
                   'Only return review findings. No writes or patches.\n' + review[1])
     if (w.skills/worker_skills.MARKER).is_file():
         prompt += SKILLS_NOTE
+    from . import task_files   # aihub-1.93.0: files that came with the board item, beside the task and never in its checkout
+    got = task_files.fetch(w.hub, w.task, w.folder)
+    if got:
+        (w.out/task_files.FOLDER).mkdir(exist_ok=True)
+        for name, _ in got:
+            shutil.copyfile(w.folder/task_files.FOLDER/name, w.out/task_files.FOLDER/name, follow_symlinks=False)
+        prompt += task_files.lines(got, '/task/out/'+task_files.FOLDER)
     (private/'TASK.md').write_text(prompt, encoding='utf-8')
 
 

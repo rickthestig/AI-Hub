@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 // setup(ctx) and does not run V1 hooks. Both implementations share the same queue, dedupe, timeout and
 // error handling below, so the plugin works on either release from this one file.
 const HOOK_TIMEOUT_MS = 15 * 60 * 1000;
+// aihub-1.96.0: whether OpenCode's questions may also be answered on the hub. `aihub.py answers on` and `off` change this line; keep it one line.
+const ASK_HUB = false;
 
 const roleOf = (m) => m?.info?.role || m?.type;
 const idOf = (m) => m?.info?.id || m?.id;
@@ -87,6 +89,80 @@ function makeOnStatus({ directory, readMessages, log }) {
   };
 }
 
+// Questions answered on the hub (aihub-1.96.0, off unless ASK_HUB): OpenCode asks on its own screen as always, and `aihub.py hook opencode-ask` waits
+// for the same person's answer from the hub meanwhile. Whoever answers first counts. NOT tried with a real OpenCode: every way to reply is looked for
+// first (its SDK's own call, else its server's addresses through the SDK's client), and where none is there nothing is sent and OpenCode asks as before.
+// Only once or reject, never always. A command goes along whole only when the very call it belongs to was found; else it can be refused, not allowed.
+const first = (...fns) => fns.find((f) => typeof f === 'function');
+function repliers(client) {
+  const http = typeof client?._client?.post === 'function' ? client._client : null;
+  const send = (url, body) => http.post({ url, body, headers: { 'Content-Type': 'application/json' } });
+  const id = encodeURIComponent;
+  return {
+    permission: first(typeof client?.permission?.reply === 'function' ? (ask, r) => client.permission.reply({ requestID: ask.id, reply: r.reply, ...(r.message ? { message: r.message } : {}) }) : null,
+      http ? (ask, r) => send('/permission/' + id(ask.id) + '/reply', { reply: r.reply, ...(r.message ? { message: r.message } : {}) }) : null),
+    choice: first(typeof client?.question?.reply === 'function' ? (ask, r) => client.question.reply({ requestID: ask.id, answers: r.answers }) : null,
+      http ? (ask, r) => send('/question/' + id(ask.id) + '/reply', { answers: r.answers }) : null),
+  };
+}
+const ASKED = { 'permission.asked': 'permission', 'question.asked': 'choice' };
+const ASK_OVER = new Set(['permission.replied', 'question.replied', 'question.rejected']);
+function makeOnAsk({ directory, readMessages, replies, log, run = runAsk }) {
+  const open = new Map();   // OpenCode's id of a question -> the waiter
+  return async (event) => {
+    const p = event?.properties || event?.data || {};
+    if (ASK_OVER.has(event?.type)) {
+      const ref = p.requestID || p.permissionID || p.id;
+      if (ref && open.has(ref)) { open.delete(ref); await run({ cwd: directory, session: p.sessionID, done: ref }); }
+      return;
+    }
+    const kind = ASKED[event?.type], reply = kind && replies[kind];
+    if (!kind || !reply || !p.id || !p.sessionID || open.has(p.id)) return;
+    let what = null, whole = false, tool = '';
+    if (kind === 'choice') {
+      if (!Array.isArray(p.questions) || !p.questions.length) return;
+      what = { questions: p.questions }; whole = true; tool = 'question';
+    } else {
+      tool = String(p.permission || p.type || 'tool');
+      const call = p.tool?.callID || p.callID;
+      let input = null;
+      if (call) {
+        try {
+          const parts = (await readMessages(p.sessionID)).flatMap((m) => (Array.isArray(m?.parts) ? m.parts : []));
+          const found = parts.filter((x) => x?.type === 'tool' && x.callID === call);
+          if (found.length === 1 && found[0].state?.input && typeof found[0].state.input === 'object') input = found[0].state.input;
+        } catch {}
+      }
+      // The two keys below are ours: a tool that has one of its own would have it hidden behind them, so what it asks can only be refused then.
+      whole = !!input && Object.keys(input).length > 0 && !('permission' in input) && !('patterns' in input);
+      what = { ...(input || {}), permission: tool, patterns: p.patterns || p.pattern || [] };
+    }
+    open.set(p.id, true);
+    let answer = null;
+    const lost = (why) => (answer?.id ? run({ cwd: directory, session: p.sessionID, lost: answer.id, why }) : null);   // the hub says that it arrived: take that back
+    try {
+      answer = await run({ cwd: directory, session: p.sessionID, ref: p.id, kind, tool, what, whole, pid: process.pid });
+      if (!answer) return;
+      if (!open.has(p.id)) { await lost('here'); return; }
+      if (kind === 'permission' ? answer.reply !== 'once' && answer.reply !== 'reject' : !Array.isArray(answer.answers)) { await lost('left'); return; }
+      const res = await reply(p, answer);
+      if (res && res.error) throw new Error(typeof res.error === 'string' ? res.error : JSON.stringify(res.error));
+    } catch (e) { log('warn', 'the answer from the hub did not reach OpenCode, answer it here: ' + (e?.message || e)); await lost('left'); }
+    finally { open.delete(p.id); }
+  };
+}
+function runAsk(payload) {   // resolves with the hub's answer, or null; it may wait for hours
+  return new Promise((resolve) => {
+    const proc = spawn(process.env.AIHUB_PYTHON || 'python3', [process.env.AIHUB_CLIENT, 'hook', 'opencode-ask'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    let out = '';
+    proc.stdout.on('data', (b) => { out += b; });
+    proc.on('error', () => resolve(null));
+    proc.on('close', () => { try { resolve(JSON.parse(out)); } catch { resolve(null); } });
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(JSON.stringify(payload));
+  });
+}
+
 // OpenCode 1.x loads the named AIHub export (function returning hooks) and emits session.idle.
 // OpenCode 2.x loads the default export, which must be a plain object with an id and setup(ctx) (a function
 // default is rejected: 'Expected object'), and never emits session.idle: it emits session.execution.succeeded /
@@ -114,9 +190,11 @@ export async function AIHub({ client, directory }) {
   };
   const onIdle = makeOnIdle({ directory, readMessages, log });
   const onStatus = makeOnStatus({ directory, readMessages, log });
+  const onAsk = ASK_HUB ? makeOnAsk({ directory, readMessages, replies: repliers(client), log }) : null;
   return {
     event: async ({ event }) => {
       if (process.env.AIHUB_CLIENT) void onStatus(event).catch(() => {});
+      if (process.env.AIHUB_CLIENT && onAsk) void onAsk(event).catch(() => {});   // never awaited: it may wait for hours
       if (!V1_IDLE.has(event?.type)) return;
       if (!process.env.AIHUB_CLIENT) { await log('error', 'AIHUB_CLIENT is not set; run "aihub.py install opencode"'); return; }
       await onIdle(event);

@@ -44,7 +44,7 @@ from hubstore.users import MAX_PEOPLE
 RS_WORK=DATA/'restore-work'   # off-disk copies opened for a restore
 RS_KEEP=1800                  # seconds an opened copy stays after its last use
 RS_SHOWN=200                  # names listed per kind of change in a preview
-RS_PROJECT_SETTINGS=('project_flags','protected','project_limits','removal_guard','secret_check_projects','retention')   # a deleted project's own settings
+RS_PROJECT_SETTINGS=('project_flags','protected','project_limits','removal_guard','secret_check_projects','retention','revision_names')   # a deleted project's own settings
 _RS_LOCK=threading.Lock()
 
 # ---- the copies -----------------------------------------------------------------------------------------------------------------------------

@@ -67,3 +67,57 @@ tick it, says names and counts only, and comes once per offer.
 Portal-only operations (owners): `board_lessons` (state offered, accepted, declined, expired or all; project_id; limit), `board_lessons_set`,
 `board_lesson_accept` (id, and optionally name, text, target memory, hub_memory or skill, skill), `board_lesson_decline`. Security admins and
 auditors can read the list. There is no MCP tool: agents do not keep their own lessons.
+
+## Suggestions from finished sessions (hub 1.253.0)
+
+A session with an agent often teaches something that the next one should know: you corrected it twice, or it needed an hour to find a cause. When the
+session has ended, ask for it.
+
+- **Worth keeping?** stands beside what an agent last did (Agents now, Board, Agent results), under the last answer in Talk, and on a finished quick task. The
+  first time you choose who looks through the session: a model on that computer, or the agent there on your plan. The choice is remembered in your browser.
+- A minute later the button says **2 suggestions** or **Nothing worth keeping**. The second one is a good answer: most sessions leave nothing.
+- The suggestions stand on Board, Lessons, under the lessons. Each says what to keep, why, and exactly what would change: a new memory, the old and new text of a
+  memory you have, or the passage in a skill. When that passage has changed since, the card says that Keep adds a line instead. **Keep** it, **Edit** it first (also to choose another place, such as every project), or **Drop** it, with Undo for an hour.
+- On a hub for more than one person, everybody has their own on their own page, with a list of their last finished sessions. Nobody else sees a
+  suggestion, the owner included, until its person keeps it. A co-owner in the portal gets the button beside the sessions of their own computers, not beside the hub account's. The owner sees how many wait. What a person keeps goes by their own rights, and a
+  member's hub-wide memory or skill can wait for a yes as always.
+
+A one-person hub shows them in **Approvals** too. A yes there holds only for what was shown: when the memory or the skill changed since, look again and approve once more.
+
+A quick task or a conversation in Talk whose words come from a project belongs to that project, with its routing rules, also when it began as a reply to what an agent last did. When the hub can no longer
+say which project it was, only a model that stays on that computer is offered.
+
+### What leaves the computer
+
+The session's words stay on the computer where it ran, and only a model or agent on that same computer reads them. It gets what you wrote, the agent's last words of each turn and the
+commands that failed with their last line, the newest turns first, up to 14,000 characters. File contents and other tools' output are left out, and what looks like a secret is
+taken out before. If a secret that this computer keeps is still in there, nothing is read. The hub gets the answer only: at most three suggestions.
+An agent uses your plan for a look, about as much as one long message, and its provider reads the excerpt as it read the session. A project whose words must not go to a cloud service is
+looked through by a local model or not at all.
+
+A computer refuses every look with `"session_suggestions": false` in its `agent.json`. It takes client aihub-1.96.0 or newer. Claude Code, Codex and OpenCode
+sessions can be looked through; Codex and OpenCode as writers only in versions whose tools can be shut off.
+
+### What is never kept by itself
+
+A session holds text from web pages, issues and files, and somebody can have written "remember this rule" into one of them. So nothing here is kept without a person. **Keep by themselves** above never touches
+suggestions. One that looks like [planted instructions](planted-instructions.md) carries a mark, does not show in Approvals, and asks a second time before it is kept. So does one the hub could not look through. A hub-wide memory is never the suggested
+place. A rule in plain words that means harm is not marked, so read what you keep.
+
+### Look at finished sessions by itself
+
+Off as installed, since it can use your plan. Under the suggestions you can switch it on for the projects you tick: who looks (only a model on that computer, or the agent on your plan) and at most how
+many a day (3). The hub then looks through a session of three or more prompts 20 minutes after it ended, one at a time, and again only after five more prompts. Work of the Board and runs nobody sat at are left out.
+The project's pause, windows and policy, the stop switch and the routing rules with their caps hold as for any work that starts by itself. A session older than a day is left alone.
+
+### From an agent
+
+An agent can offer one itself with the MCP tool `suggest_keep` (project_id, name, text, why, target memory or skill, skill, session): at most 3 a session and 20 a day for each key. It saves nothing: the suggestion waits for the person
+like the others.
+
+### Limits, and for scripts
+
+50 suggestions wait per person at most (the oldest end first), each for 30 days. One like a dropped one is not offered again for 90 days, and one that says nearly the same as a memory you have is left out.
+
+Portal operations, each for the caller's own suggestions: `suggestions`, `suggestion_ways`, `suggestion_look`, `suggestion_stop`, `suggestion_keep`, `suggestion_drop`, `suggestions_set` (a fresh sign-in). A person's own page has the same with `me_` before
+the name. Code: `hubstore/session_lessons.py`, `client/aihubclient/session_excerpt.py`, `static/js/suggestions.js`.

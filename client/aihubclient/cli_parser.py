@@ -4,7 +4,7 @@ options, so they are grouped here, never removed or renamed."""
 import argparse
 from pathlib import Path
 
-OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
+OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'answers')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
 
 MODULE_VERBS = (('lock', 'claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),
                 ('unlock', 'release your locks (aihub.py unlock -h)'),
@@ -107,7 +107,8 @@ def _module_verbs(sub, status_hooks):
                        ('skills', 'hub skills on this computer: sync the ones it follows, list, follow, unfollow (aihub.py skills -h)'),
                        ('backups', 'off-disk copies of the hub: fetch the encrypted copies the hub keeps for this computer, by hand or by itself (aihub.py backups -h)'),
                        ('worker-stack', 'Docker workers: bring the OpenCode stack folder and worker image up to date, or show how the last update went (aihub.py worker-stack -h)'),
-                       ('deploys', 'Docker deploys: let the hub\'s owner deploy projects into Docker stacks on this computer, or stop it (aihub.py deploys docker on|off|status)'),
+                       ('deploys', 'Docker deploys: let the hub\'s owner deploy projects into Docker stacks on this computer, or stop it (aihub.py deploys docker on|off|status); let previews here be opened on other devices (aihub.py deploys previews on|off|status)'),
+                       ('answers', 'answer the agents on this computer from any browser you are signed in to: their questions, and the commands they want to run (aihub.py answers on|off|status)'),
                        ('rehearse', 'look at this computer as a setup would need it, in a blank folder, changing nothing; offline lets no connection leave it (aihub.py rehearse [--online] [--json])'),
                        ('plan-login', "Docker workers: sign Codex in with a device code, a ChatGPT sign-in of the worker's own kept on the hub (aihub.py plan-login -h)"),
                        ('worker-timings', 'Docker workers: how long attempts here spent in each step, median and 95th percentile (aihub.py worker-timings -h)'),

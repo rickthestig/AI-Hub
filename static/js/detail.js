@@ -39,7 +39,7 @@ const PROJECT_PANELS=[['project-access-panel','project-access'],['removal-guard-
   ['peer-hubs-panel','peer-hubs'],['share-links-panel','share-links'],['readme-refresh-panel','readme-refresh'],['deps-panel','deps'],['live-checks-panel','live-checks'],['event-rules-panel','event-rules'],
   ['project-templates-panel','project-templates'],['project-secrets-panel','project-secrets'],['secret-checks-panel','secret-checks-project'],['impact-panel','impact'],
   ['project-members-panel','project-members-list'],['project-locks-panel','project-locks-list'],['project-scratch-panel','project-scratch-list'],
-  ['project-state-settings'],['project-state-panel'],['board-work-panel']];
+  ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview']];   // widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
 function projectPanelsBlank(){
   for(const id of ['overview-tools','project-environment','project-egress','history-older'])$(id)?.remove();
   for(const [id,body] of PROJECT_PANELS){const p=$(id);if(p)p.hidden=true;if(body)$(body)?.replaceChildren()}

@@ -8,7 +8,8 @@
    Hub 1.227.0: pages, actions and settings come before projects and skills (see rank and results); a line from jumpToExtras may bring
    words (more text it is found by: the typed text anywhere in it, as Find a setting matches) and at (the Settings tab, or tab/panel, it
    opens, so that this file's own line for the same place is not listed twice). static/js/settings-page.js adds every Settings tab and
-   panel that Find a setting finds this way (settingsJump). */
+   panel that Find a setting finds this way (settingsJump).
+   Hub 1.252.0: a line that depends on what is typed: push a function of the typed text onto window.jumpToTyped; its lines come first. */
 (() => {
 const U = window.AIHubUI = window.AIHubUI || {};
 const $ = U.$ || (id => document.getElementById(id));
@@ -16,7 +17,7 @@ const el = U.el || ((tag, cls = '', text = '') => { const n = document.createEle
 const cachedRead = (op, args, ms) => (typeof U.cachedRead === 'function' ? U.cachedRead(op, args, ms) : window.api(op, args || {}));
 const getProjects = () => (typeof U.getProjects === 'function' ? U.getProjects() : (typeof projects !== 'undefined' && Array.isArray(projects) ? projects : []));
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Board'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
+const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Board'], ['talk', 'Talk'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
 const MAX = 40, SETTINGS_MAX = 8;   // SETTINGS_MAX: the most lines found by their search words (the Settings panels) in one list
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [], lines = null;
 let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
@@ -122,7 +123,8 @@ const place = a => (a.group in ORDER ? ORDER[a.group] : 1);   // a group of a sc
     skills, and a project or skill is first only when its name is, or starts with, what was typed and no page, action or setting matches
     that well. What the search inside the hub found (files, notes, memories, handoffs) follows, as before. */
 function results(q) {
-  const all = lines || (lines = actions());
+  const all = lines || (lines = actions()), first = [];
+  for (const more of (Array.isArray(window.jumpToTyped) ? window.jumpToTyped : [])) try { first.push(...(more(q.trim()) || [])); } catch (e) { /* never in the way */ }   // hub 1.252.0
   q = q.trim().toLowerCase();
   if (!q) {
     const recent = all.filter(a => a.group === 'Projects').slice(0, 6);
@@ -136,6 +138,7 @@ function results(q) {
   for (const x of best) if (!(x.a.group in top)) top[x.a.group] = x;   // best is sorted: the first line of a section is its best
   const named = best.sort((x, y) => x.a.group === y.a.group ? better(x, y) : (top[y.a.group].grade - top[x.a.group].grade) || (place(x.a) - place(y.a)) || (x.a.group < y.a.group ? -1 : 1))
     .map(x => x.a);
+  if (first.length) named.unshift(...first);
   return foundFor && foundFor === q ? named.concat(found) : named;   // what the search inside the hub found for this very query
 }
 

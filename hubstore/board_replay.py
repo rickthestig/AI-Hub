@@ -124,6 +124,7 @@ def board_replay_start(id: str,mode: str='replay',revision: int | None=None,entr
   roster={r['id']:dict(r) for r in c.execute('SELECT * FROM board_agents')}
   for e in entries:
    if e not in roster: raise ValueError(f'{e} is not on the board roster (Board, Sub agents)')
+   if roster[e]['agent'].endswith('-cloud'): raise ValueError('A cloud agent cannot replay a task: it works from GitHub, not from a copy on the hub')   # 1.247.0
  if mode=='replay': start=rec['base_revision']
  else:
   if not rec['saved_revisions']: raise ValueError('This task saved no revision to retry from: replay it from its original revision instead')

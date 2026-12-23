@@ -5,6 +5,10 @@ import sys
 import time
 
 
+TEXT = 'a text for a model with no tools, which the AI Hub client does by itself: nothing to do here'
+ANSWER = 'the answer to a session here, which the AI Hub client goes on with by itself: nothing to do here'
+
+
 def wait_for(hub, task_id, seconds, step=3):
     deadline = time.time() + max(0, seconds)
     while True:
@@ -14,6 +18,12 @@ def wait_for(hub, task_id, seconds, step=3):
         time.sleep(step)
 
 def _print_task(d, whole=False):
+    if d.get('text_run'):   # aihub-1.96.0: not for an agent that lists what waits here
+        print(f"{d['id']}  {d['status']}  {TEXT}")
+        return
+    if d.get('go_on'):   # aihub-1.96.0: only in what waits here (hub 1.251.0)
+        print(f"{d['id']}  {d['status']}  {ANSWER}")
+        return
     print(f"{d['id']}  {d['status']}  {d.get('from_label', '')} → {d.get('to_label', '')}  {tasks._stamp(d.get('created'))}"
           + (f"  ({d['progress']}{': ' + d['detail'] if d.get('detail') else ''})" if d.get('progress') and d['status'] in ('pending', 'claimed') else ''))
     print('  task: ' + (d.get('prompt', '') if whole else tasks._cut(' '.join(d.get('prompt', '').split()), 160)))

@@ -18,6 +18,7 @@ const prefsSync=(()=>{
   const PREFIXES=['hub.settings.open.','hub.settings.sub.'];   // 1.115.0: the part each Settings tab last showed
   const LOOK=new Set(['aihub-theme','aihub-palette','aihub-texture','aihub-texture-strength','aihub-glass','aihub-glass-blur']);
   const STATE='aihub-prefs-state',POLL=60000,WAIT=800;
+  SYNCED.add('aihub-review-order');   // 1.243.0: a change's files in reading order or by name (static/js/guided-review.js)
   SYNCED.add('aihub-gloss');   // 1.225.0: underline the hub's own words or not (static/js/glossary.js)
   const synced=k=>typeof k==='string'&&(SYNCED.has(k)||PREFIXES.some(p=>k.startsWith(p)&&/^[a-z0-9._-]{1,60}$/.test(k.slice(p.length))));
   let store=null;

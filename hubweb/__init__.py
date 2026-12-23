@@ -21,4 +21,6 @@
   sso_ops      team sign-in's operations: the owner's settings (ADMIN) and a person's own page, /me (PERSON)
   break_glass_web  the sealed break-glass page (/oauth/break-glass, hub 1.45.0): signs a browser in as the hub's account when every admin is locked out
   scim_web     SCIM 2.0 provisioning (/scim/v2, hub 1.46.0): the identity provider creates, changes, turns off and groups people (hubstore/scim.py)
+  preview_web  the pages of a running preview opened on another device (hub 1.246.0): their headers, a path under the hub or a host of their own, and
+               the calls of the computer that runs it; preview_relay holds the requests in memory between the two, preview_ops the operations
 """

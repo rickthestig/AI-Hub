@@ -28,6 +28,9 @@ have it; **Add as worker** or **Add as supervisor** puts one on the roster. Or o
   computer choose. Computers with client aihub-1.27.0 or newer start the agent with that model; older ones ignore it.
 - **Tasks at once**, your **preference** (1 is your first choice; empty for none) and, if you like, **only these projects**.
 
+**Cloud agents** (hub 1.247.0, [cloud-agents.md](cloud-agents.md)): Codex Cloud and Claude Code in the cloud are a kind of their own, off as shipped. They are
+added under **Cloud agents**, never taken for "any agent", and take only tasks of projects that allow them.
+
 The same computer can be on the roster more than once, for example Claude with Opus as the supervisor and OpenCode with a free model as a
 worker. Nothing on the board is tied to particular computers or models: every hub sets up its own roster from what its computers report.
 
@@ -167,12 +170,17 @@ installs or downloads a model by itself.
 - **Add**: a title, as much detail as you like, the project the work is in, priority and any tasks it waits for. Anything from one fix
   to a whole product is an **item**. The leader breaks it into tasks (up to 30) with sizes, priorities and which waits for which, and only
   those tasks reach the board; the tasks keep the item's priority (if you changed it) and wait for what the item waits for.
+- **Templates** (hub 1.244.0, [prompt-blanks.md](prompt-blanks.md)): keep tasks you add often, with their detail, size, priority, what done means and
+  who gets them first, and start from one in Add.
 - **A small item stays one task**: when the leader answers with a single task, the item itself becomes that task, worded as the leader
   wrote it, so a one-line fix is not split for nothing.
 - **Items** (above the columns) lists items being broken into tasks and those whose tasks are on the board ("3 of 5 tasks done"). Open
   one to see what you asked for, the leader's answer and its tasks. An item is done when all of its tasks are.
 - **Add as one task**: an item still waiting to be broken down (for example with no leader and no agent set up) can go on the board as
   one task, as you wrote it.
+- **Files** (hub 1.241.0): Add takes pictures and files, by the button, by paste into the details or by drop. The leader is told their names and an
+  API leader sees the pictures; each worker gets them in a folder beside the project, and they are not saved into the project. A worker's computer
+  needs client aihub-1.93.0 for a task with files; an older one is passed over, and the board says so. They go 30 days after the task finished.
 - Agents add work too, with the MCP tool `board_add` (a restricted key only to its own projects): by default it is an item the leader
   breaks into tasks; `kind` `task` adds one ready task as written, for an agent that has already done the breaking down.
 - The hub adds work itself for the README refresh (hub 1.84.0, docs/readme-refresh.md): when a save raises a project's version, a small
@@ -466,6 +474,25 @@ order too.
   to 12 views, kept with your account when its choices are synced, else in this browser. Jump to lists them.
 - The hub's search (Projects, Everything) and Jump to find board tasks and items by title and detail, finished ones too, within what the board
   shows the one who asks.
+
+### The board as a table (hub 1.244.0)
+
+**Table**, beside Board and List, shows every open task and item as a row. It is the same board: the same filter, Select and its bulk actions, the
+same pop-up and links (a title is a link, so it opens in a new tab too), and Previous and Next follow the rows.
+
+- **Columns** picks them and their order: title, state, project, item, priority, agent, computer, waits for, changed, runs, cost and tokens. Drag a
+  heading's right edge to resize it; with the keys, the left and right arrows on that edge do it (Shift for bigger steps) and Enter gives the usual width back.
+- **Press a heading** to sort by it, again for the other way round, a third time for the board's own order: what needs you first, then what is in
+  review and underway, then To do as it goes out. Empty cells stay last.
+- **Group** by item, project, agent or state. By item, the item is the heading, with its state. A group folds.
+- **Runs, cost and tokens** are what the hub knows: how often the task was sent out, and what those runs reported (an item adds up its tasks). A cost
+  nobody reported shows a dash, and a **+** means that some runs reported none; point at the cell to read which. Agents' clients do not yet tie every report to its task ([Cost
+  ledger](cost-ledger.md)), so many tasks have none.
+- **Export CSV** saves the rows and columns on show, folded groups too, for a spreadsheet. A text that a spreadsheet would run as a formula gets a ' in front.
+- Your columns, widths, sorting and groups stay as you left them, with your account when its choices are synced, else in this browser. **Save view**
+  keeps them with the filter under a name; press the name again to go back to what you had.
+- The first 400 rows show at once, the rest with one press. On a phone a row is two lines, the title and the next three columns, with Sort beside the groups.
+- Code: static/js/board-table.js, hubstore/board_table.py. Tests: hub_tests/board_table_cases.py, portal_tests/board_table_test.js.
 
 ### Completed work (hub 1.89.0)
 

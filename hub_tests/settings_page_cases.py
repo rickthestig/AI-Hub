@@ -70,10 +70,10 @@ class SettingsPageTests(unittest.TestCase):
   slots=re.search(r"const SETTINGS_SLOTS=\[(.*?)\];",js,re.S).group(1)
   tabs=set(re.findall(r"\['(\w+)','",re.search(r"const SETTINGS_TABS=\[(.*?)\];",js).group(1)))
   pairs=re.findall(r"\['([\w-]+)','(\w+)'\]",slots)
-  self.assertEqual(len(pairs),13)   # 1.233.0: rules on or off for the hub; 1.75.0: the removal guard summary on Settings, Projects; 1.95.0: checks every project must pass; 1.99.0: secret names every project needs
+  self.assertEqual(len(pairs),14)   # 1.246.0: previews on other devices; 1.233.0: rules on or off for the hub; 1.75.0: the removal guard summary on Settings, Projects; 1.95.0: checks every project must pass; 1.99.0: secret names every project needs
   owners={'offsite':'offsite.js','task-routing':'task-inbox.js','board-settings':'board.js','skill-subs-panel':'skills.js','memory-stale-panel':'memories.js',
           'usage-alerts':'usage-alerts.js','usage-cost-limits':'usage-cost.js','usage-days-flag-panel':'usage-days.js','gc-panel':'settings-page.js',
-          'removal-bulk-panel':'removal-guard-bulk.js','live-checks-hub-panel':'live-checks.js','event-rules-hub-panel':'event-rules.js','hub-secrets-panel':'project-secrets.js'}
+          'removal-bulk-panel':'removal-guard-bulk.js','live-checks-hub-panel':'live-checks.js','event-rules-hub-panel':'event-rules.js','preview-open-panel':'preview-open.js','hub-secrets-panel':'project-secrets.js'}
   for slot,tab in pairs:
    self.assertIn(tab,tabs,slot)
    self.assertIn("settingsSlot('"+slot+"')",read('static/js/'+owners[slot]),slot)   # each panel goes to its place when there is one

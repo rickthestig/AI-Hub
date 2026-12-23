@@ -2,7 +2,7 @@
    hub's settings for them in Settings, Projects. Each rule is one plain sentence with an on/off switch, Edit, Try it (shows what it would do,
    starts nothing), Delete with Undo and its last 10 runs. A person's own page draws the same list for the projects they maintain
    (static/js/me-event-rules.js), so eventRulesDraw takes what differs in `io`: call(name,args) (save, switch, delete, try), again() to read the
-   list again, wait(button,fn), say(text), undone(text,answer), edit. Text from events, tasks and agents is only ever set as text. Every
+   list again, wait(button,fn), say(text), undone(text,answer), edit, past (whether it may be tried over the past, static/js/rule-tries.js). Text from events, tasks and agents is only ever set as text. Every
    top-level name starts with eventRule, EVENT_RULE or renderEventRules. */
 const EVENT_RULE_STATES={done:['done','success'],failed:['failed','danger'],running:['running','info'],unknown:['not known','warn'],skipped:['held back','neutral'],ignored:['made by a rule','neutral']};
 const EVENT_RULE_PRIORITY=[['2','Normal'],['1','First'],['3','Later']];
@@ -28,15 +28,17 @@ function eventRuleForm(r,got,io,done){
   const cool=eventRuleInput(r?r.cooldown:lim.cooldown[2],0,'number'),cap=eventRuleInput(r?r.max_day:lim.max_day[2],0,'number');
   cool.min=lim.cooldown[0];cool.max=lim.cooldown[1];cap.min=lim.max_day[0];cap.max=lim.max_day[1];
   const hint=eventRuleNode('p','','muted small-note'),warn=eventRuleNode('p','','muted small-note');
-  const f={paths:eventRuleField('Files (one pattern per line)',paths),watch:eventRuleField('Which routine',watch),days:eventRuleField('Days without a save',days),
+  const flows=(ch.flows||[]).map(x=>[x.id,x.name+(x.on?'':' (its routine is off)')]),flow=eventRuleSelect(flows,r&&r.flow||(flows[0]||[''])[0]);   // hub 1.242.0
+  const f={flow:eventRuleField('Which flow to start',flow),paths:eventRuleField('Files (one pattern per line)',paths),watch:eventRuleField('Which routine',watch),days:eventRuleField('Days without a save',days),
     title:eventRuleField('Title of the item',title),text:eventRuleField('What to say',text),priority:eventRuleField('Priority',priority),routine:eventRuleField('Which routine to run',routine)};
   const sync=()=>{
     const w=ch.when.find(x=>x.id===when.value),t=ch.then.find(x=>x.id===then.value);
     f.paths.hidden=when.value!=='saved';f.watch.hidden=when.value!=='routine_failed';f.days.hidden=when.value!=='quiet';
-    f.title.hidden=f.priority.hidden=then.value!=='board';f.text.hidden=then.value==='routine';f.routine.hidden=then.value!=='routine';
+    f.title.hidden=f.priority.hidden=then.value!=='board';f.text.hidden=then.value==='routine'||then.value==='flow';f.routine.hidden=then.value!=='routine';f.flow.hidden=then.value!=='flow';
     title.placeholder=w.title;text.maxLength=then.value==='alert'?lim.alert:lim.text;
     text.placeholder=then.value==='alert'?'A short line for your phone or chat':'What should be done about it?';
-    hint.textContent=then.value==='routine'?(routines.length?'The routine runs as it is; nothing about the event is added to it. If it is still running, this time is left out.':'There is no routine to run yet: Connect devices, Routines and saved prompts.'):
+    hint.textContent=then.value==='flow'?(flows.length?'It starts one run of the flow, with its own approvals and step limit. What a flow made never starts it. If its last run is still going, or it reached its limit in 24 hours, this time is left out.':'This project has no flow yet: Connect devices, Routines and saved prompts, a recipe\'s Flow.'):
+      then.value==='routine'?(routines.length?'The routine runs as it is; nothing about the event is added to it. If it is still running, this time is left out.':'There is no routine to run yet: Connect devices, Routines and saved prompts.'):
       then.value==='alert'?`You can write ${eventRulePlaces(w.alert_places)} in it.`:
       `You can write ${eventRulePlaces(w.places)} in the text`+(w.places.join()===w.title_places.join()?'.':`, and ${eventRulePlaces(w.title_places)} in the title.`)+' What happened is added under your text as a quote, marked as output, so no agent takes it for an instruction. The board starts the item like any other: that can use paid agents.';
     warn.textContent=t&&t.refused||'';warn.hidden=!warn.textContent;
@@ -45,18 +47,23 @@ function eventRuleForm(r,got,io,done){
   const more=eventRuleNode('details'),pair=eventRuleNode('div',undefined,'field-pair');
   pair.append(eventRuleField('Minutes between two runs',cool),eventRuleField('Most runs in 24 hours',cap));
   more.append(eventRuleNode('summary','Limits'),pair,eventRuleNode('p','Always on, with two more: once for each thing that happens, and never on something a rule made. A rule that fails three times in a row turns itself off.','muted small-note'));
-  const save=eventRuleNode('button',r?'Save rule':'Add rule','primary sm'),cancel=eventRuleNode('button','Cancel','sm'),acts=eventRuleNode('div',undefined,'actions start');
+  const past=eventRuleNode('div'),save=eventRuleNode('button',r?'Save rule':'Add rule','primary sm'),cancel=eventRuleNode('button','Cancel','sm'),acts=eventRuleNode('div',undefined,'actions start');
   save.type='submit';cancel.type='button';cancel.onclick=()=>done();acts.append(save,cancel);
-  form.append(eventRuleField('When',when),f.paths,f.watch,f.days,eventRuleField('Then',then),f.title,f.text,f.priority,f.routine,hint,warn,more,acts);
+  form.append(eventRuleField('When',when),f.paths,f.watch,f.days,eventRuleField('Then',then),f.title,f.text,f.priority,f.routine,f.flow,hint,warn,more,acts,past);
   form.onsubmit=e=>{if(e&&e.preventDefault)e.preventDefault();return submit()};
-  const submit=io.wait(save,async()=>{
+  const settings=()=>{
     const a={when:when.value,then:then.value,cooldown:Number(cool.value),max_day:Number(cap.value),enabled:r?r.enabled:true};
     if(r)a.id=r.id;
     if(a.when==='saved')a.paths=paths.value.split('\n').map(x=>x.trim()).filter(Boolean);
     if(a.when==='routine_failed')a.watch=watch.value;
     if(a.when==='quiet')a.days=Number(days.value);
     if(a.then==='board'){a.title=title.value.trim();a.priority=Number(priority.value)}
-    if(a.then==='routine')a.routine=routine.value;else a.text=text.value;
+    if(a.then==='routine')a.routine=routine.value;else if(a.then==='flow')a.flow=flow.value;else a.text=text.value;
+    return a;
+  };
+  if(typeof ruleTryControls==='function'&&io.past)acts.append(ruleTryControls(io,()=>{const {enabled,...a}=settings();return a},past));   // hub 1.242.0 (static/js/rule-tries.js)
+  const submit=io.wait(save,async()=>{
+    const a=settings();
     const saved=await io.call('save',a);
     done();io.say((saved.enabled?'Saved. ':'Saved, and off. ')+saved.sentence+'.');await io.again();
   });
@@ -69,10 +76,10 @@ function eventRuleRun(x,io){
 /* What Try it answers: words first, then the exact item or alert. */
 function eventRuleTried(t){
   const box=eventRuleNode('div',undefined,'note event-rule-try');box.setAttribute('role','status');
-  const what=t.shows==='board'?'add this item to the board':t.shows==='alert'?'send this alert':`run the routine "${t.title}"`;
+  const what=t.shows==='board'?'add this item to the board':t.shows==='alert'?'send this alert':t.shows==='flow'?`start the flow of "${t.title}"`:`run the routine "${t.title}"`;
   box.append(eventRuleNode('strong',t.would_run?`It would ${what}`:'It would not run now'),
-    eventRuleNode('p',(t.example?'With a made-up example, since nothing like it has happened lately':'With the latest one: '+t.event)+'. '+(t.would_run?'':t.why+'. '+(t.shows==='routine'?'':`Otherwise it would ${what}. `))+'Nothing was started or sent.','muted small-note'));
-  if(t.shows!=='routine')box.append(eventRuleNode('pre',t.title+'\n\n'+t.text));
+    eventRuleNode('p',(t.example?'With a made-up example, since nothing like it has happened lately':'With the latest one: '+t.event)+'. '+(t.would_run?'':t.why+'. '+(t.shows==='routine'||t.shows==='flow'?'':`Otherwise it would ${what}. `))+'Nothing was started or sent.','muted small-note'));
+  if(t.shows!=='routine'&&t.shows!=='flow')box.append(eventRuleNode('pre',t.title+'\n\n'+t.text));
   return box;
 }
 function eventRuleRow(r,got,io){
@@ -89,6 +96,7 @@ function eventRuleRow(r,got,io){
   }
   const tried=eventRuleNode('div');info.append(tried);
   acts.append(eventRuleButton('Try it','',io,async()=>{tried.replaceChildren(eventRuleTried(await io.call('try',{id:r.id})))}));
+  if(typeof ruleTryControls==='function'&&io.past)acts.append(eventRuleButton('Why','',io,async()=>{tried.replaceChildren(ruleTryWhy(await io.call('why',{id:r.id}),io))}),ruleTryControls(io,()=>({id:r.id}),tried));   // hub 1.242.0
   if(io.edit){
     const on=eventRuleNode('input');on.type='checkbox';on.checked=r.enabled;on.setAttribute('aria-label','On: '+r.sentence);
     on.onchange=io.wait(on,async()=>{
@@ -131,8 +139,8 @@ async function renderEventRules(){
   if(!current||current.id!==project)return;
   if(panel)panel.hidden=!g;
   if(!g){box.replaceChildren();delete box.dataset.project;return}
-  const names={save:'event_rule_save',switch:'event_rule_switch',delete:'event_rule_delete',try:'event_rule_try'};
-  eventRulesDraw(box,g,{edit:typeof portalMay!=='function'||portalMay('event_rule_save',w),call:(op,a)=>api(names[op],{project_id:project,...a}),again:()=>current&&current.id===project?renderEventRules():undefined,
+  const names={save:'event_rule_save',switch:'event_rule_switch',delete:'event_rule_delete',try:'event_rule_try',history:'event_rule_history',why:'event_rule_decisions'};
+  eventRulesDraw(box,g,{edit:typeof portalMay!=='function'||portalMay('event_rule_save',w),past:typeof portalMay!=='function'||portalMay('event_rule_history',w),call:(op,a)=>api(names[op],{project_id:project,...a}),again:()=>current&&current.id===project?renderEventRules():undefined,
     wait:busyHandler,say:t=>notice(t),time:t=>timeEl(t),undone:(t,d)=>undoOffer(t,d,()=>renderEventRules())});
 }
 /* Settings, Projects: rules on or off for the whole hub, whose rules may start work, and which projects have some. */

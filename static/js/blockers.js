@@ -17,6 +17,8 @@ function uxBlocker(t,now){
   const reason=String(p.retry_reason||'');
   if(t.paused)return {kind:'paused',why:'It is paused'+(typeof t.paused==='string'?': '+t.paused:'')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',
     action:'Resume it from its pop-up or the Board.',offline:'It does not run while paused.'};
+  if(t.not_before&&t.not_before>now&&!t.needs_yes)return {kind:'later',why:'It does not go out before '+new Date(t.not_before*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.',
+    age:uxAgo(p.since||t.updated,now),who:'Nobody needs to act: it goes out from then on',action:'Wait, or change the time under Not before in its pop-up.',offline:'It goes to whichever computer takes it then.'};   // hub 1.242.0
   if(t.needs_yes||t.tools?.state==='needs_ok'||t.folder_ask)return {kind:'approval',why:t.needs_yes?'It waits for your yes before it runs.':'It waits for your OK on what it asked to use.',
     age:uxAgo(p.since||t.updated,now),who:'You, or whoever may approve on this hub',action:'Open Approvals and approve or decline it.',offline:'Nothing runs until someone answers, from any device.'};
   if(t.status==='needs_you')return {kind:'answer',why:t.note?'It asks: '+t.note:'It waits for your answer or review.',age:uxAgo(t.updated,now),who:'You',

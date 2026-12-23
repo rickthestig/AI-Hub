@@ -6,7 +6,7 @@
    showing and the tab is visible. A session whose save at the end of the turn failed stays listed, first, until a later save works (hub 1.230.0).
    Both looks load this script. */
 const NOW_STATES={working:['Working','success'],asking:['Needs you','warn'],stopped:['Stopped','neutral']};
-const NOW_NAMES={claude:'Claude',codex:'Codex',opencode:'OpenCode',gemini:'Gemini',copilot:'Copilot',qwen:'Qwen',crush:'Crush',amp:'Amp',pi:'Pi'};
+const NOW_NAMES={claude:'Claude',codex:'Codex',opencode:'OpenCode',gemini:'Gemini',copilot:'Copilot',qwen:'Qwen',crush:'Crush',amp:'Amp',pi:'Pi','codex-cloud':'Codex Cloud','claude-cloud':'Claude Code in the cloud'};
 const NOW_ORDER={asking:0,working:1,stopped:2};   // what needs you first, then what is running
 const NOW_STOPPED_FOR=60,NOW_STALE_FOR=7200,NOW_FRONT=6;   // seconds a stopped / stale row stays listed; rows on the front page
 const nowPanels={};
@@ -49,8 +49,24 @@ function nowPaint(row,r){
   task.textContent=r.task||'No prompt reported yet.';task.title=r.task||'';
   done.textContent=r.result?'Last done: '+r.result:'';done.title=r.result||'';done.hidden=!r.result;
   unsaved.textContent=r.save_problem?r.save_problem.replace(/[.\s]+$/,'')+(nowUnsaved(r)?'. The work is still in the folder on that computer, which tries again by itself.':''):'';unsaved.title=unsaved.textContent;unsaved.hidden=!r.save_problem;
-  side.replaceChildren(pill(text,kind),timeEl(r.updated));
+  const held=side.contains(document.activeElement)?document.activeElement:null,at=held?held.textContent:'';side.replaceChildren(pill(text,kind),timeEl(r.updated),...nowActions(r));
+  if(at)(side.contains(held)?held:[...side.querySelectorAll('button')].find(b=>b.textContent===at))?.focus({preventScroll:true});   // hub 1.251.0: a refresh leaves the keyboard on the button it was on
   if(was&&was!==state&&motionOK()){row.classList.remove('now-changed');void row.offsetWidth;row.classList.add('now-changed')}   // one soft flash on a real change
+}
+/* hub 1.251.0: what a person can press on a row. Each entry is a function (row) that gives a button, or null when it does not apply to that row.
+   Another script adds its own with NOW_ACTIONS.push(fn), or unshift(fn) for what comes first; a function that fails leaves the row as it is. */
+const NOW_ACTIONS=[r=>nowReply(r)];
+function nowActions(r){const out=[];for(const f of NOW_ACTIONS){try{const b=f(r);if(b)out.push(b)}catch(e){}}return out}
+/* hub 1.241.0: write back to an agent about what it last did, as a conversation (static/js/talk.js). Its session on that computer's screen is not
+   touched: the conversation is a new one, and begins with that result quoted. Not for another person's agent, whose computers take no work from you. */
+function nowReply(r){
+  if(!r.result||r.person||typeof talkNew!=='function'||(typeof portalMay==='function'&&!portalMay('talk_send')))return null;
+  const b=el('button','Reply','sm ghost now-reply');b.type='button';b.setAttribute('aria-label','Reply to '+(NOW_NAMES[r.agent]||r.agent)+' about what it last did');
+  b.onclick=()=>nowTalk(r);return b;
+}
+function nowTalk(r){
+  const text=String(r.result||'').replace(/\s+/g,' ').trim(),chars=[...text];
+  talkNew({about:{client:r.client,agent:r.agent,session:r.session},note:'About what '+(NOW_NAMES[r.agent]||r.agent)+' last did on '+(r.computer_name||r.client_label)+': '+(chars.length>220?chars.slice(0,220).join('')+String.fromCodePoint(8230):text)});
 }
 function nowGroups(rows){
   const groups=new Map();

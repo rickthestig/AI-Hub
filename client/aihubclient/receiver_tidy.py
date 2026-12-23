@@ -18,9 +18,10 @@ import shutil
 import time
 
 KEEP_DAYS, FAILED_DAYS, KEEP_NEWEST = 14, 45, 20
+TALK_DAYS = 30   # aihub-1.93.0: the folder of a conversation, which its next message goes on in (the hub keeps the messages as long)
 LOG_MAX, LOG_KEEP = 5_000_000, 2
 END = '.aihub-end.json'   # how the run in this folder ended
-OURS = {'TASK.md', 'run.log', 'answer.txt', END}   # written by this client, not by the agent
+OURS = {'TASK.md', 'run.log', 'answer.txt', END, '.aihub-talk.json', '.aihub-files.json'}   # written by this client, not by the agent
 OUR_FOLDERS = {'.claude', 'failed-run', 'shots'}
 SAFE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 
@@ -35,8 +36,10 @@ def ended(hub, task_id, state):
 
 def holds_work(folder):
     """Whether something in a task's folder may be found nowhere else: anything this client did not write itself."""
+    from . import task_files
+    sent = {task_files.FOLDER} if task_files.unchanged(folder) else set()   # aihub-1.93.0: what came with the task, as it came
     with os.scandir(folder) as entries:
-        return any(e.is_symlink() or e.name not in (OUR_FOLDERS if e.is_dir(follow_symlinks=False) else OURS) for e in entries)
+        return any(e.is_symlink() or e.name not in (OUR_FOLDERS | sent if e.is_dir(follow_symlinks=False) else OURS) for e in entries)
 
 
 def last_change(folder):
@@ -85,6 +88,8 @@ def clean_tasks(hub):
             with contextlib.suppress(OSError, ValueError):
                 end = hub.load(folder / END)
             days = keep if isinstance(end, dict) and end.get('state') == 'answered' else max(keep, FAILED_DAYS)
+            if (folder / '.aihub-talk.json').exists():
+                days = max(days, TALK_DAYS)
             if holds_work(folder):
                 if kept_days is None or not kept_days:
                     continue

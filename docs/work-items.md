@@ -6,7 +6,7 @@ docs/history.md. Keep an item here until what it still needs is done; then move 
 
 ## DASH
 
-Owner: Claude Duet. Latest version: 1.240.0.
+Owner: Claude Duet. Latest version: 1.253.0.
 
 What came after SOLID (Erek, Dec 22: "Let's keep going with the hub work, start with the Git ignore change then keep working on improvements, like draggable and
 resizable widgets like in service now").
@@ -17,6 +17,20 @@ resizable widgets like in service now").
 - 1.238.0 with client aihub-1.92.0: Alerts wait out an outage; a computer that lost power answers for the routine it was running; a refused webhook event is skipped (releases/1.238.0.md, pending/alerts-keep-going-2026-12-22.md).
 - 1.239.0: Edit a task in its pop-up, order To do by hand, bulk actions, a filter with named views, board tasks in search (releases/1.239.0.md, pending/board-by-hand-2026-12-22.md, agent-board.md).
 - 1.240.0: Press a widget to open what is behind it; eleven ready-made widgets, limits, copies, cost and tokens (releases/1.240.0.md, pending/widgets-open-ready-2026-12-22.md, widgets.md).
+- 1.241.0 with client aihub-1.93.0: Talk with an agent from the portal or a phone, and pictures and files with a request (releases/1.241.0.md, pending/talk-with-an-agent-2026-12-22.md, talk-with-an-agent.md).
+- 1.241.1: a save still coming in parts asks nobody for a yes; a held device task says why (releases/1.241.1.md, pending/save-still-coming-in-2026-12-22.md, verified-outcomes.md).
+- 1.242.0: Flows that start by themselves, a rule tried over the past, send later and "not before", the next seven days (releases/1.242.0.md, pending/flows-week-later-2026-12-22.md, recipes.md).
+- 1.243.0: Guided review with notes on a line for the agent, tables and notebooks in the file view, named revisions (releases/1.243.0.md, pending/reviewing-changes-2026-12-22.md, reviewing-changes.md).
+- 1.244.0: The board as a table, more pages of widgets, widgets on a project, prompts with blanks, task templates (releases/1.244.0.md, pending/board-table-pages-blanks-2026-12-22.md, prompt-blanks.md).
+- 1.245.0: Issues, failed builds and pull requests from GitHub or GitLab as work, off until switched on (releases/1.245.0.md, pending/work-from-github-2026-12-22.md, git-work.md).
+- 1.246.0 with client aihub-1.94.0: A running preview opened from any device behind the sign-in, off until switched on (releases/1.246.0.md, pending/open-previews-2026-12-22.md, open-previews.md).
+- 1.247.0 with client aihub-1.95.0: Board tasks for cloud agents on your own plan, off until switched on (releases/1.247.0.md, pending/cloud-agents-2026-12-22.md, cloud-agents.md).
+- 1.248.0: What is wrong with the hub on Status, in plain words, each line with one button or the steps to fix it (releases/1.248.0.md, pending/hub-health-2026-12-22.md, hub-health.md).
+- 1.249.0: Failures that keep coming back, as one line each and a task to end them (releases/1.249.0.md, pending/problems-that-come-back-2026-12-22.md, problems-that-come-back.md).
+- 1.250.0: Rule files and exported chats brought in as memories, picked piece by piece (releases/1.250.0.md, pending/bring-in-2026-12-22.md, bring-in.md).
+- 1.251.0 with client aihub-1.96.0: A waiting agent answered from any device, off until switched on at the computer (releases/1.251.0.md, pending/answer-an-agent-2026-12-22.md, answer-an-agent.md).
+- 1.252.0: Ask the hub a question: its sources, and an answer written from them on request (releases/1.252.0.md, pending/ask-the-hub-2026-12-22.md, ask-the-hub.md).
+- 1.253.0: Suggestions from finished work, kept only by the person they are for (releases/1.253.0.md, pending/suggestions-from-sessions-2026-12-22.md, lessons.md).
 
 What it still needs: `aihub.py update` on each computer; a real Windows folder; Arrange on a real phone, in Safari and Firefox.
 

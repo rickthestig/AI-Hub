@@ -14,14 +14,15 @@ function lessonsPanel(){
   const view=$('board-view');if(!view)return null;
   box=el('article',undefined,'panel');box.id='board-lessons';box.hidden=true;
   const head=el('div',undefined,'panel-heading'),t=el('div');
-  t.append(el('h2','Lessons from reviews'),el('p','When reviews keep asking agents to fix the same thing, it waits here as a lesson. Keep it as a memory or in a skill so agents stop repeating the mistake, edit it first, or drop it. Kept lessons are also named in the board\'s prompts for that project. Nothing is kept by itself unless you turn that on below.','muted small-note'));
+  t.append(el('h2','Lessons and suggestions'),el('p','When reviews keep asking agents to fix the same thing, it waits here as a lesson. Keep it as a memory or in a skill so agents stop repeating the mistake, edit it first, or drop it. Kept lessons are also named in the board\'s prompts for that project. Nothing is kept by itself unless you turn that on below.','muted small-note'));
   const acts=el('div',undefined,'actions');acts.append(lessonsButton('Look now','',()=>lessonsRefresh(true)));
   head.append(t,acts);
   const sum=el('p','','muted small-note');sum.id='lessons-summary';
   const list=el('div',undefined,'rows');list.id='lessons-list';list.setAttribute('role','list');
   const settings=document.createElement('details');settings.id='lessons-settings';settings.append(el('summary','Settings'),el('div'));
+  const sug=el('section');sug.id='suggestions';sug.setAttribute('aria-label','Suggestions from finished sessions');   // hub 1.253.0 (static/js/suggestions.js)
   const recent=document.createElement('details');recent.id='lessons-recent';recent.append(el('summary','Kept and dropped'),el('div'));
-  box.append(head,sum,list,recent,settings);view.append(box);
+  box.append(head,sum,list,recent,settings,sug);view.append(box);
   let wasOff=true;
   new MutationObserver(()=>{const off=box.classList.contains('tab-off');if(wasOff&&!off)setTimeout(()=>lessonsRefresh(),0);wasOff=off}).observe(box,{attributes:true,attributeFilter:['class']});
   return box;
@@ -118,6 +119,7 @@ async function lessonsRefresh(force){
   try{
     const w=typeof portalWho==='function'?await portalWho():null;
     if(typeof portalMay==='function'&&!portalMay('board_lessons',w)){box.hidden=true;return}
+    if(typeof suggestionsRefresh==='function'&&(typeof portalMay!=='function'||portalMay('suggestions',w)))suggestionsRefresh();   // hub 1.253.0
     const list=$('lessons-list');
     if(!force&&list.contains(document.activeElement))return;   // a lesson being edited stays as it is
     let failed=null;   // 1.231.0: a read that fails says so and what is there stays, edits with it (static/js/helpers.js)
@@ -136,6 +138,7 @@ async function lessonsRefresh(force){
 }
 /* Approvals' Edit button: the Board's Lessons tab, at that lesson. */
 async function lessonsFocus(id){
+  if(/^sg_/.test(id)&&typeof suggestionsFocus==='function')return suggestionsFocus(id);   // hub 1.253.0: a suggestion from a finished session
   lessonsFocusId=id;view('board');lessonsPanel();
   if(typeof viewTabSets==='object'&&viewTabSets.board)viewTabSets.board.select('lessons');
   await lessonsRefresh(true);

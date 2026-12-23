@@ -65,7 +65,8 @@ function baTo(t,col){
     if(t.status==='needs_you'&&t.result)return {label:'Review again',run:async()=>{await api('board_task_set',{id:t.id,status:'review'});notice('Sent back for review.');await baRefresh()}};
     return {why:t.status==='underway'?'No computer is running it now, so there is no work to hand to a reviewer.':'It has no finished work to review yet.'};
   }
-  if(t.status==='needs_you')return {label:'Back to To do',run:async()=>{await api('board_task_set',{id:t.id,status:'todo'});notice('Back in To do: the board hands it out again.');await baRefresh()}};
+  if(t.status==='needs_you')return {label:'Back to To do',run:async()=>{if(typeof boardCloudAgain==='function'&&!await boardCloudAgain(t))return;await api('board_task_set',{id:t.id,status:'todo'});notice('Back in To do: the board hands it out again.');await baRefresh()}};
+  if(typeof boardInCloud==='function'&&boardInCloud(t))return {why:'It is in the cloud. Press Stop on the card first.'};   // hub 1.247.0
   if(t.status==='underway'&&t.handoff)return {label:'Stop it and send it again',run:async()=>{if(await boardRestart(t.id))await baRefresh()}};
   return {why:'Its work is being reviewed. Open it to reply to its agent, or to cancel it.'};
 }

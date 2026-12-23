@@ -1,7 +1,7 @@
 /* File previews and the file pane / file dialog; device bundle and key forms. */
 /* ---- File previews (1.12.0) ----
    Project files are untrusted: any device key can push one and the portal is an admin page. So: text is shown only through text nodes (HTML, XML and SVG
-   source stay text; Markdown is built from text nodes by static/js/markdown.js, hub 1.103.0); images only through <img> with a data: URL whose MIME type comes from this extension allowlist (scripts in an
+   source stay text; CSV tables and notebooks are built from text nodes too, static/js/file-views.js, hub 1.243.0; Markdown is built from text nodes by static/js/markdown.js, hub 1.103.0); images only through <img> with a data: URL whose MIME type comes from this extension allowlist (scripts in an
    SVG never run inside <img>, and the proxy's CSP allows only 'self' and data: images); nothing is put in a frame or opened as a blob: URL.
    Everything else gets its size and a plain download link to api/blob/<hash>. Sizes are checked before anything is fetched. */
 const IMAGE_TYPES={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',ico:'image/x-icon',avif:'image/avif',svg:'image/svg+xml'};
@@ -42,7 +42,10 @@ async function renderPreview(box,file,words=[]){
   box.replaceChildren(...skelRows(3));
   const type=IMAGE_TYPES[fileExt(file.path)];
   if(file.parts)return previewInfo(box,file,'Stored in parts: too large to preview.');
-  if(file.size!=null&&file.size>(type?PREVIEW_IMAGE_MAX:PREVIEW_TEXT_MAX))return previewInfo(box,file,'Too large to preview here.');
+  const most=type?PREVIEW_IMAGE_MAX:typeof fvMax==='function'&&fvMax(file.path)||PREVIEW_TEXT_MAX;   // 1.243.0: tables and notebooks have room of their own (static/js/file-views.js)
+  if(typeof fvKind==='function'&&fvKind(file.path)==='pdf')return fvPdf(box,file);
+  if(file.size!=null&&file.size>most)return previewInfo(box,file,`Too large to preview here: this kind of file shows up to ${fmtBytes(most)}.`);
+  if(file.size!=null&&file.size>PREVIEW_TEXT_MAX&&typeof fvKind==='function'&&fvKind(file.path)==='table')return fvShow(box,file,null,words);   // a large table: its first rows only
   const r=await api('read_file',{project_id:file.project_id,path:file.path,revision:file.revision,...(type?{include_text:false}:{include_base64:false})});
   if(box._seq!==seq)return;
   if(type){
@@ -52,6 +55,7 @@ async function renderPreview(box,file,words=[]){
     box.replaceChildren(img);return;
   }
   if(r.text==null)return previewInfo(box,{...file,size:r.size},'Binary file: no preview.');
+  if(typeof fvShow==='function'&&await fvShow(box,file,r.text,words))return;
   if(typeof mdIs==='function'&&mdIs(file.path))return mdPreview(box,file,r.text,words);   // Rendered or Source (static/js/markdown.js)
   const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,r.text);box.replaceChildren(pre);
   const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));

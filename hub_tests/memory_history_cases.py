@@ -19,7 +19,7 @@ def _body(project_id,name,hub_wide=False):
  got=[r for r in store.memory_catalog() if r['name']==name and r['hub_wide']==hub_wide and r['project_id']==('' if hub_wide else project_id)]
  return got[0]['body'] if got else None
 def _hist(*a,**k): return store.memory_history(*a,**k)['versions']
-def _gone(name): return [r for r in store.memory_deleted()['deleted'] if r['name']==name]
+def _gone(project,name): return [r for r in store.memory_deleted()['deleted'] if (r['project_id'],r['name'])==(project,name)]   # of one project: an earlier class may have deleted the same name in another
 def _rules_reset():
  with store.connect() as c: c.execute("DELETE FROM meta WHERE key='content_review'")
 class _Base(unittest.TestCase):
@@ -58,14 +58,14 @@ class MemoryHistoryStoreTests(_Base):
  def test_a_delete_by_a_key_can_be_brought_back(self):
   store.memory_save(self.p,'fact','one'); store.memory_save(self.p,'fact','two',author=self.k1); store.memory_delete(self.p,'fact',author=self.k2)
   self.assertEqual(_texts(self.p,'fact'),[('one','replaced'),('two','deleted')])
-  [r]=_gone('fact'); self.assertEqual((r['project_id'],r['project_name'],r['start'],r['author'],r['by'],r['versions']),(self.p,'History '+self.t,'two','One '+self.t,'Two '+self.t,2))
+  [r]=_gone(self.p,'fact'); self.assertEqual((r['project_id'],r['project_name'],r['start'],r['author'],r['by'],r['versions']),(self.p,'History '+self.t,'two','One '+self.t,'Two '+self.t,2))
   self.assertAlmostEqual(r['until']-r['replaced'],30*DAY,delta=1)
   # an agent's key no longer reads it; the portal does
   with self.assertRaisesRegex(ValueError,'not found'): store.memory_history(self.p,'fact',auth=self.k1)
   h=store.memory_history(self.p,'fact',auth='web'); self.assertIsNone(h['now']); self.assertEqual(len(h['versions']),2)
   one=store.memory_history(self.p,'fact',version=r['id'])['version']; self.assertEqual((one['body'],one['changed']),('two','')); self.assertNotIn('against_now',one)
   got=store.memory_version_restore(self.p,'fact',r['id']); self.assertEqual((got['restored'],got['saved']),('fact',True)); self.assertNotIn('replaced',got)
-  self.assertEqual(_body(self.p,'fact'),'two'); self.assertEqual(_gone('fact'),[])
+  self.assertEqual(_body(self.p,'fact'),'two'); self.assertEqual(_gone(self.p,'fact'),[])
   # an older version: what it replaces is kept, so it can be taken back
   first=[v for v in _hist(self.p,'fact') if v['start']=='one'][0]
   got=store.memory_version_restore(self.p,'fact',first['id']); self.assertTrue(got['replaced']); self.assertEqual(_body(self.p,'fact'),'one')
@@ -93,19 +93,19 @@ class MemoryHistoryStoreTests(_Base):
  def test_undo_and_recently_deleted_never_restore_twice(self):
   store.memory_save(self.p,'a','text a',author=self.k1); store.memory_search(self.p,'text a')
   before=[r for r in store.memory_catalog() if r['project_id']==self.p]
-  got=store.memory_delete(self.p,'a',undo=True); self.assertEqual(len(_gone('a')),1)
+  got=store.memory_delete(self.p,'a',undo=True); self.assertEqual(len(_gone(self.p,'a')),1)
   store.undo_restore(got['undo'])
   self.assertEqual([r for r in store.memory_catalog() if r['project_id']==self.p],before)   # its author too
-  self.assertEqual((_gone('a'),_kept(self.p,'a')),([],[]))   # the undone delete leaves no version
+  self.assertEqual((_gone(self.p,'a'),_kept(self.p,'a')),([],[]))   # the undone delete leaves no version
   # the other way round: brought back from the list, the Undo of the same delete has nothing to do
-  got=store.memory_delete(self.p,'a',undo=True); store.memory_version_restore(self.p,'a',_gone('a')[0]['id'])
+  got=store.memory_delete(self.p,'a',undo=True); store.memory_version_restore(self.p,'a',_gone(self.p,'a')[0]['id'])
   with self.assertRaisesRegex(ValueError,'saved in that project again'): store.undo_restore(got['undo'])
   self.assertEqual(_body(self.p,'a'),'text a')
   # a batch
   store.memory_save(self.p,'b','text b'); items=[dict(project_id=self.p,name=n,hub_wide=False) for n in ('a','b')]
   got=store.memory_batch('delete',items,undo=True); self.assertEqual({r['how'] for r in _kept(self.p,'b')},{'deleted'})
   store.undo_restore(got['undo']); self.assertEqual(_kept(self.p,'b'),[])
-  store.memory_batch('delete',items); self.assertEqual(len(_gone('a')+_gone('b')),2)   # kept without undo as well
+  store.memory_batch('delete',items); self.assertEqual(len(_gone(self.p,'a')+_gone(self.p,'b')),2)   # kept without undo as well
  def test_rename_takes_them_along_and_a_move_leaves_them(self):
   store.memory_save(self.p,'old','v1',author=self.k1); store.memory_save(self.p,'old','v2',author=self.k2); store.memory_rename(self.p,'old','new')
   self.assertEqual(_texts(self.p,'new'),[('v1','replaced')]); self.assertEqual(_kept(self.p,'old'),[])
@@ -113,8 +113,8 @@ class MemoryHistoryStoreTests(_Base):
   self.assertEqual(row(self.p)['author'],'Two '+self.t)
   store.memory_move(self.p,'new',to_project_id=self.q)   # the other project's people read only the text that was moved there
   self.assertEqual(_hist(self.q,'new'),[]); self.assertEqual(row(self.q)['author'],'Two '+self.t)
-  self.assertEqual(_texts(self.p,'new'),[('v1','replaced'),('v2','moved')]); self.assertEqual(_gone('new')[0]['how'],'moved')
-  store.memory_save(self.p,'plain','x'); store.memory_move(self.p,'plain',to_project_id=self.q); self.assertEqual(_gone('plain'),[])   # nothing to leave behind
+  self.assertEqual(_texts(self.p,'new'),[('v1','replaced'),('v2','moved')]); self.assertEqual(_gone(self.p,'new')[0]['how'],'moved')
+  store.memory_save(self.p,'plain','x'); store.memory_move(self.p,'plain',to_project_id=self.q); self.assertEqual(_gone(self.p,'plain'),[])   # nothing to leave behind
  def test_import_and_the_review_rule_keep_versions(self):
   store.memory_save(self.p,'there','on the hub'); item=dict(name='there',body='in the file',project_id=self.p)
   plan=store.memory_import([item],dry_run=True)['items'][0]; self.assertEqual(plan['base'],[r['base'] for r in store.memory_catalog() if r['project_id']==self.p][0])
@@ -129,11 +129,11 @@ class MemoryHistoryStoreTests(_Base):
   got=store.memory_save('',n,'new rule',hub_wide=True,author=self.k1); self.assertTrue(got['waiting']); self.assertNotIn('previous',got); self.assertEqual(_kept('*',n),[])   # nothing replaced yet
   store.approval_approve(got['review']); self.assertEqual(_texts('*',n),[('old rule','replaced')]); self.assertEqual(_hist('',n,hub_wide=True)[0]['by'],'One '+self.t)
   got=store.memory_delete('',n,hub_wide=True,author=self.k2); store.approval_approve(got['review']); self.assertEqual(_texts('*',n)[-1],('new rule','deleted'))
-  store.approval_rule_set('memories','off'); store.memory_version_restore('',n,_gone(n)[0]['id'],hub_wide=True); self.assertEqual(_body('',n,True),'new rule')
+  store.approval_rule_set('memories','off'); store.memory_version_restore('',n,_gone('',n)[0]['id'],hub_wide=True); self.assertEqual(_body('',n,True),'new rule')
  def test_removing_the_versions_for_good(self):
   store.memory_save(self.p,'s','password hunter2'); store.memory_save(self.p,'s','see the vault'); got=store.memory_history_clear(self.p,'s')
   self.assertEqual((got['cleared'],got['changed']),(1,'1 earlier version removed')); self.assertEqual((_kept(self.p,'s'),_body(self.p,'s')),([],'see the vault'))
-  got=store.memory_delete(self.p,'s',undo=True); store.memory_history_clear(self.p,'s'); self.assertEqual(_gone('s'),[])
+  got=store.memory_delete(self.p,'s',undo=True); store.memory_history_clear(self.p,'s'); self.assertEqual(_gone(self.p,'s'),[])
   with self.assertRaisesRegex(ValueError,'too late'): store.undo_restore(got['undo'])
 
 class MemoryBaseTests(_Base):
@@ -170,7 +170,7 @@ class MemoryHistoryDataTests(_Base):
   hold=store.legal_hold_place('project',self.p,'Matter '+self.t)
   for i in range(mv.MV_KEEP+4): store.memory_save(self.p,'log',f'text {i}')
   self.assertEqual(len(_kept(self.p,'log')),mv.MV_KEEP+3); self.age(self.p,40); store.data_rules_tick(force=True); self.assertEqual(len(_kept(self.p,'gone')),1)
-  self.assertIsNone(_gone('gone')[0]['until'])
+  self.assertIsNone(_gone(self.p,'gone')[0]['until'])
   with self.assertRaisesRegex(ValueError,'legal hold'): store.memory_history_clear(self.p,'log')
   with store.connect() as c: c.execute('DELETE FROM memory_versions WHERE scope=? AND name=?',(self.p,'gone'))   # whatever removes one, the hold copies it
   with store.connect() as c: [cp]=[json.loads(r['row']) for r in c.execute("SELECT row FROM hold_copies WHERE tbl='memory_versions' AND project=?",(self.p,))]
@@ -188,7 +188,7 @@ class MemoryHistoryDataTests(_Base):
  def test_export_and_delete_of_a_project(self):
   store.memory_save(self.p,'plan','first'); store.memory_save(self.p,'plan','second'); store.memory_save(self.p,'gone','x'); store.memory_delete(self.p,'gone')
   d=json.loads(store.project_export(self.p)['content']); self.assertEqual([(v['name'],v['body'],v['how']) for v in d['memory_versions']],[('gone','x','deleted'),('plan','first','replaced')])
-  store.project_rename(self.p,name='Renamed '+self.t); self.assertEqual(_gone('gone')[0]['project_name'],'Renamed '+self.t)
+  store.project_rename(self.p,name='Renamed '+self.t); self.assertEqual(_gone(self.p,'gone')[0]['project_name'],'Renamed '+self.t)
   store.project_delete(self.p,confirm=self.p); self.assertEqual(_kept(self.p),[])
   with store.connect() as c: self.assertEqual(c.execute('SELECT count(*) FROM memory_writers WHERE scope=?',(self.p,)).fetchone()[0],0)
   store.memory_save(self.q,'plan','first'); store.memory_save(self.q,'plan','second'); store.project_data_delete(self.q,confirm=self.q); self.assertEqual(_kept(self.q),[])

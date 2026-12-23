@@ -30,7 +30,8 @@ the results as Markdown, JSON or CSV (`work_log_export`; a CSV cell never starts
 
 `work_log_daily(hours)`: what waits in Approvals, work that went quiet or was not picked up, tasks that need you, the same failure on
 several tasks, finished work whose claims did not match, and the actions these suggest. The [weekly digest](weekly-digest.md) carries its
-first action as a "Today" line.
+first action as a "Today" line. In the portal the list links to **Keeps coming back** on Status, which follows the same failure over 14 days
+(hub 1.249.0, [problems-that-come-back.md](problems-that-come-back.md)).
 
 ## Performance
 
@@ -114,6 +115,9 @@ model. Anything else becomes a Work Log search for its words.
 It can propose an action (retry, replay or send back a task, ask for a regression test, run a recipe's flow, approve a flow step). The
 answer shows it as a preview with a button; nothing happens until you press it, and the button calls the same operation the portal uses,
 with the same sign-in, approvals and audit. A key gets the preview only. No model is used, so answers are exact and nothing leaves the hub.
+
+For any other question, **Ask a real question instead** opens [Ask the hub](ask-the-hub.md) (hub 1.252.0): it finds what the hub holds about it, and
+an agent or a model of your own can write the answer. It shows this assistant's answer above when it knows the question.
 
 ## Not checked yet
 
