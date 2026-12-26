@@ -48,7 +48,7 @@ async function whatsNewSynced(){
 /* hub 1.269.0: a line of the notes as the name of the thing: its bold lead without the full stop, or its first few words. Plain words: the
    marks of Markdown are out. A long one ends at a word with three dots, so that four of them always fit the card (style.css, .whats-new). */
 function whatsNewName(text){
-  const lead=/^\*\*(.+?)\*\*/.exec(String(text||'').trim());
+  const lead=/^\*\*(.+?[.!?:])\*\*/.exec(String(text||'').trim());   // 1.312.6: "**On a phone** the menu ..." is a sentence, not a name
   const words=(lead?lead[1]:String(text||'')).replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\*\*|`/g,'').replace(/[\s.:;,…]+$/,'').trim().split(/\s+/);
   let n=1;
   while(n<words.length&&(lead||n<WHATS_NEW_WORDS)&&words.slice(0,n+1).join(' ').length<=WHATS_NEW_NAME)n++;

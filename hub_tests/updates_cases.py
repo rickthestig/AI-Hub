@@ -31,6 +31,9 @@ class _UpdatesBase(_PolicyCase):
    c.execute("DELETE FROM meta WHERE key IN ('updates','updates_state')"); c.execute("DELETE FROM approval_decisions WHERE kind='update'")
 
 class UpdatesTests(_UpdatesBase):
+ def test_the_page_knows_the_running_version_without_an_updater(self):   # 1.307.0
+  from hubstore.release_notes import _rel_current
+  self.assertTrue(_rel_current()); self.assertEqual(store.updates_status()['version'],_rel_current())
  def test_an_update_found_waits_in_the_inbox_and_installs_once_approved(self):
   self.assertEqual(self.ok(self.rpc(self.web,'updates_status'))['updater']['seen'],None)   # no updater has talked to the hub yet
   answer=checked()

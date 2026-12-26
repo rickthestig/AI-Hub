@@ -9,6 +9,7 @@ function uxAgo(ts,now){
   const m=Math.max(0,Math.round(((now||Date.now()/1000)-ts)/60));
   return m<1?'just now':m<60?m+' min ago':m<48*60?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago';
 }
+function uxDay(ts){return typeof laterWhen==='function'?laterWhen(ts):new Date(ts*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}   // hub 1.307.0: a date as the task's other parts write it
 function uxBlocker(t,now){
   now=now||Date.now()/1000;
   if(!t||['done','cancelled'].includes(t.status))return null;
@@ -20,24 +21,27 @@ function uxBlocker(t,now){
   if(t.flow_waits)return t.flow_waits==='approval'?{kind:'approval',why:'It is a step of a flow that waits for your approval.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',action:"Press Approve in the flow's run (the project's Tools, Runs by itself).",offline:'No agent gets it. The flow goes on once you approve.'}
     :{kind:'person',why:'It is a step of a flow that waits for a person.',age:uxAgo(p.since||t.updated,now),who:'The person the flow asked',action:'Tick their task off under For people on the Board, or mark this one done.',offline:'No agent gets it.'};   // hub 1.280.2
   if(t.paused)return {kind:'paused',why:'It is paused'+(typeof t.paused==='string'?': '+t.paused:'')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',
-    action:'Resume it from its pop-up or the Board.',offline:'It does not run while paused.'};
-  if(t.not_before&&t.not_before>now&&!t.needs_yes)return {kind:'later',why:'It does not go out before '+new Date(t.not_before*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.',
-    age:uxAgo(p.since||t.updated,now),who:'Nobody needs to act: it goes out from then on',action:'Wait, or change the time under Not before in its pop-up.',offline:'It goes to whichever computer takes it then.'};   // hub 1.242.0
+    action:'Press Resume on the task.',offline:'It does not run while paused.'};
+  if(t.not_before&&t.not_before>now&&!t.needs_yes)return {kind:'later',why:'It does not go out before '+uxDay(t.not_before)+'.',
+    age:uxAgo(p.since||t.updated,now),who:'Nobody needs to act: it goes out from then on',action:'Wait, or change the time under Not before on the task.',offline:'It goes to whichever computer takes it then.'};   // hub 1.242.0
   if(t.held==='room')return {kind:'later',why:(t.note||'').replace(/[.]?$/,'.'),age:uxAgo(p.since||t.updated,now),who:'Nobody has to act: it goes out by itself',
-    action:'Wait, or press Send it now in its pop-up.',offline:'It waits for that plan, and for a computer that uses it.'};   // hub 1.274.0 (static/js/plan-room.js)
+    action:'Wait, or press Send it now on the task.',offline:'It waits for that plan, and for a computer that uses it.'};   // hub 1.274.0 (static/js/plan-room.js)
   if(t.held==='look')return {kind:'look',why:(t.note||'').replace(/^Waits: (\d)/,'$1')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or whoever decides in that project',
-    action:'Decide one of them, and the next task goes out. Or press Send it now in its pop-up.',offline:'It does not run until a place is free.'};   // hub 1.273.0 (static/js/look-limit.js)
+    action:'Decide one of them, and the next task goes out. Or press Send it now on the task.',offline:'It does not run until a place is free.'};   // hub 1.273.0 (static/js/look-limit.js)
   if(t.needs_yes||t.tools?.state==='needs_ok'||t.folder_ask)return {kind:'approval',why:t.needs_yes?'It waits for your yes before it runs.':'It waits for your OK on what it asked to use.',
     age:uxAgo(p.since||t.updated,now),who:'You, or whoever may approve on this hub',action:'Open Approvals and approve or decline it.',offline:'Nothing runs until someone answers, from any device.'};
   if(t.plan)return {kind:'approval',why:'Its plan is ready and waits for you: '+countNoun(t.plan.tasks,'task')+'.',age:uxAgo(t.plan.at,now),who:'You, or another owner of the hub',
     action:'Press Look at the plan, change what you like, then start it.',offline:'Nothing of it runs before you start it.'};   // hub 1.264.0
   if(t.status==='needs_you')return {kind:'answer',why:t.note?'It asks: '+t.note:'It waits for your answer or review.',age:uxAgo(t.updated,now),who:'You',
-    action:t.result||t.review?'Review its result in its pop-up.':'Reply to the agent in its pop-up.',offline:'Nothing runs until you answer.'};
+    action:t.result||t.review?'Open the task and review its result.':'Open the task and reply to the agent.',offline:'Nothing runs until you answer.'};
+  if(t.stopped){const held=typeof bvHeld==='function'?bvHeld(t):{kind:'other',why:t.stopped+'.'};   // hub 1.307.0: its project is paused, or its policy or hours hold it
+    return {kind:'held',why:held.why,age:'',who:'You, or whoever runs that project',
+      action:held.kind==='pause'?'Press Resume in the project, under Tools, Runs by itself.':held.kind==='window'?'Wait until it opens, or change the hours in the project, under Tools, Runs by itself.':'Change what may run by itself in the project, under Tools, Runs by itself.',offline:'No agent gets it until then.'}}
   if(/no such file|not found|missing (folder|mount|directory)|mount/i.test(reason))return {kind:'mount',why:'The computer could not find something it needs: '+reason,
     age:uxAgo(p.since,now),who:'You, on '+(who||'the computer that tried'),action:'Make the folder available there, allow another folder in Approvals, or send the task to another computer.',
     offline:'Not until that folder is there.'};
   if(p.retry_at&&p.retry_at>now)return {kind:'budget',why:'Held: the agent ran out of usage'+(reason?' ('+reason+')':'')+'.',age:uxAgo(p.since,now),
-    who:'Nobody needs to act: it waits for the usage to reset',action:'Wait until '+new Date(p.retry_at*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+', or raise the limit in Settings, Usage and alerts.',
+    who:'Nobody needs to act: it waits for the usage to reset',action:'Wait until '+uxDay(p.retry_at)+', or raise the limit in Settings, Usage and alerts.',
     offline:'It goes on after the reset on whichever computer is online then; the hub cannot promise that is not this one.'};
   if(t.status==='underway'){
     if(p.lease==='lost'||p.alert==='stalled'||(beat&&!fresh&&p.phase!=='dispatched'))return {kind:'receiver',why:'The computer running it stopped answering'+(on?' ('+who+')':'')+'.',
@@ -57,7 +61,7 @@ function uxBlocker(t,now){
   if(open.length||p.blocking?.length)return {kind:'deps',why:'It waits for '+(open.length||p.blocking.length)+' other task'+((open.length||p.blocking.length)===1?'':'s')+' to finish.',
     age:uxAgo(t.updated,now),who:'Nobody: it starts when they finish',action:'Nothing to do, or open the task it waits for.',offline:'It waits for the other tasks, not for this device.'};
   if(t.status==='review')return {kind:'review',why:'It is being reviewed.',age:uxAgo(t.updated,now),who:'The reviewer agent',action:'Nothing to do now.',offline:'The review runs on the hub and its computers.'};
-  if(reason)return {kind:'retry',why:'Its last try ended: '+reason,age:uxAgo(p.since,now),who:'The board tries again by itself',action:'Read the last try in its pop-up; change the task if the same thing will fail again.',
+  if(reason)return {kind:'retry',why:'Its last try ended: '+reason,age:uxAgo(p.since,now),who:'The board tries again by itself',action:'Read the last try on the task; change the task if the same thing will fail again.',
     offline:'It goes on when a computer takes it again.'};
   return {kind:'queued',why:'It waits its turn.',age:uxAgo(t.updated,now),who:'Nobody',action:'Nothing to do now.',offline:'It goes to whichever computer is free.'};
 }

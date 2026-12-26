@@ -99,6 +99,18 @@ class HealthCheckTests(_Base):
   self.assertEqual((p['id'],p['level'],p['fix']['key'],p['computer']['id']),(id,'warn','update',self.pc(k))); self.assertIn(OLD,p['detail'])
   with store.connect() as c: c.execute('UPDATE tokens SET restricted=1 WHERE id IN (?,?)',(k,a))
   [p]=mine(); self.assertIsNone(p['fix']); self.assertIn('aihub.py update',p['steps'])
+ def test_checks_and_what_is_wrong_say_the_same(self):
+  """1.307.0: hub_status names the computers whose older client What is wrong lists, and none before, or while the line is left; copies off the disk are not fine while they are off."""
+  k=self.key(); me=self.pc(k); late=lambda: [x for x in store.hub_status()['clients_late'] if x['id']==me]
+  self.handed_out(3); self.assertEqual(late(),[]); self.handed_out(8); self.assertEqual(len(late()),1); self.assertTrue(one('client-old:'+me))
+  store.health_leave('client-old:'+me,7); self.assertEqual(late(),[])
+  names=lambda: [f['name'] for f in look()['fine']]
+  with mock.patch.object(hh,'_offsite_settings',lambda c: dict(enabled=False,targets=[])): self.assertNotIn('Copies off the disk',names())
+  with mock.patch.object(hh,'_offsite_settings',lambda c: dict(enabled=True,targets=[])): self.assertIn('Copies off the disk',names())
+  for on in (True,False):   # 1.312.6: what is off is fine nowhere
+   say=self.assertIn if on else self.assertNotIn
+   with mock.patch.object(hh,'_atrest_settings',lambda c: dict(on=on,plain_http='warn' if on else 'allow')), mock.patch.object(hh,'_backup_state',lambda c: dict(enabled=on)), mock.patch.object(hh,'_hh_alerts',lambda c,now: []):
+    v=names(); say('Encryption of stored secrets',v); say('Encrypted connections',v); say('Database backups',v)
  def test_the_tick_keeps_when_the_client_was_first_handed_out_and_the_sizes(self):
   from hubweb.clients import client_version
   store.health_tick(self.now-9*DAY); self.assertEqual(json.loads(sql("SELECT value FROM meta WHERE key='hh_client'")[0][0]),dict(client=client_version(),at=self.now-9*DAY)); store.health_tick(self.now)

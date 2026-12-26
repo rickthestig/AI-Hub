@@ -39,7 +39,7 @@ const list=n=>`projects=[...Array.from({length:${n}},(_,i)=>({id:'p-'+i,name:'Pr
   { // Skills
     const ids={'skill-list':'div','skill-filter':'input','skill-sort':'select','skill-count':'span'};
     const p=env([],{ids,pre:`var similar=[];function searchSimilarInto(b,q){similar.push(q)}async function showSkill(){}`});p.nodes['skill-sort'].value='name';
-    const src=read('skills.js');p.run(between(src,'let skillList=[]','function renderSkillTags')+between(src,'const SKILL_PAGE','async function skills'));
+    const src=read('skills.js');p.run(read('word-match.js'));p.run(between(src,'let skillList=[]','function renderSkillTags')+between(src,'const SKILL_PAGE','async function skills'));
     p.run(src.split('\n').find(l=>l.startsWith("$('skill-filter').oninput")));
     p.run(`skillList=Array.from({length:364},(_,i)=>({name:(i%2?'web-':'lab-')+String(i).padStart(3,'0'),description:'d',version:1,author:'a',bytes:10,uses:i}))`);
     const cards=()=>p.nodes['skill-list'].children.length,more=()=>p.button(p.main,/^Show \d+ more$/);

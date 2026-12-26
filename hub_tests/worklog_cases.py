@@ -241,14 +241,26 @@ class ReleasePartsTests(unittest.TestCase):
   got=store.approvals_inbox(); return [[i for i in got[k] if i['project']==self.p] for k in ('waiting','by_itself')]
  def test_a_save_still_coming_in_asks_nobody(self):
   from hubstore import approvals as ap
-  with store.connect() as c: before=ap.waiting_count(c)
+  from hubstore import hub_health as hh
+  told=lambda: [a['text'] for a in store.alerts() if a['id']=='deploys-held']
+  with store.connect() as c: before=ap.waiting_count(c); held0=hh.HH_COUNTS['deploys-held'](c)
+  said=told()
   save(self.p,{'app.py':'v2\n'},'Feature, part 1 of 4'); save(self.p,{'b.py':'v2\n'},'Feature, part 2 of 4')
   waiting,going=self.inbox(); self.assertEqual((waiting,len(going)),([],1)); self.assertIn('parts 3 to 4 of 4',going[0]['parts']['words']); self.assertIn('goes by itself',going[0]['parts']['words'])
   with store.connect() as c: self.assertEqual(ap.waiting_count(c),before); self.assertEqual(ap.deploys_held_count(c,' AND project=?',(self.p,)),0)
+  self.assertEqual(told(),said)   # 1.312.6: neither the alert (portal, phones, chat) nor Status counts it
+  with store.connect() as c: self.assertEqual(hh.HH_COUNTS['deploys-held'](c),held0)
   self.assertFalse([e for e in store.decision_inbox()['incidents'] if e['project']==self.p])
   row=next(t for t in store.tasks_list(self.p) if t['status']=='held'); self.assertIn('parts 3 to 4 of 4',row['waits'])
   home=next(p for p in store.deploy_pipelines(50)['projects'] if p['project']==self.p)['homes'][0]; self.assertIn('parts 3 to 4',home['parts']['words'])
   store.approval_approve(going[0]['id'],rev(self.p)); self.assertEqual(held(self.p,self.d)['status'],'pending')   # the owner may still send it early
+ def test_a_deploy_that_waits_for_board_work_is_counted_nowhere(self):
+  from hubstore import approvals as ap
+  count=lambda: ap.deploys_held_count(c,' AND project=?',(self.p,))
+  with store.connect() as c: c.execute("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by) VALUES(?,?,?,'sync','',2,'held',1,'web')",('bw'+self.t,self.p,self.d)); self.assertEqual(count(),1)
+  with unittest.mock.patch.object(ap,'_board_wait',lambda c,p: p==self.p):
+   with store.connect() as c: self.assertEqual(count(),0)
+   self.assertEqual(self.inbox()[0],[])   # the inbox leaves it out, so the count does
  def test_a_save_that_stopped_halfway_comes_to_the_owner(self):
   save(self.p,{'app.py':'v2\n'},'Feature, part 1 of 3')
   with store.connect() as c: c.execute('UPDATE release_parts SET updated=updated-? WHERE project=?',(2*3600+5,self.p))

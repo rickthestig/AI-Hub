@@ -31,6 +31,7 @@ from mcp.server.fastmcp import Context
 
 import store
 from hubstore.access import READ_OPS
+from hubweb import plugin_ops
 from hubweb.operations import UNAUDITED
 
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
@@ -63,6 +64,7 @@ FAILED=[0]   # entries that could not be written since the hub started
 def kind_of(op,args=None):
  """'checkin', 'read', 'sign-in' or 'change'. A dry run changes nothing, so it is a read."""
  if op in CHECKINS: return 'checkin'
+ if plugin_ops.changes(op,args): return 'change'   # 1.310.0: what a plugin's screen changed for its viewer; its other calls are reads
  if op in SIGN_IN: return 'sign-in'
  if op in READS or (isinstance(args,dict) and args.get('dry_run') is True): return 'read'
  return 'change'
@@ -141,7 +143,7 @@ def summary(op,args,result=None):
    if p: detail[k]=p
    continue
   if k=='hashes' and isinstance(v,(dict,list,int)) and not isinstance(v,bool): detail['hashes']=v if isinstance(v,int) else len(v); continue
-  if any(w in low for w in SECRET_WORDS) or (op=='suggest_keep' and k in ('name','why')): continue   # 1.253.0: a suggestion is its person's alone until they keep it
+  if any(w in low for w in SECRET_WORDS) or (op=='suggest_keep' and k in ('name','why')) or (op=='plugin_data_save' and k=='title'): continue   # 1.253.0: a suggestion is its person's alone until they keep it
   if isinstance(v,list) and all(_plain(x) is not None for x in v) and v: detail[k]=[_plain(x) for x in v[:5]]+([f'and {len(v)-5} more'] if len(v)>5 else []); continue
   pv=_plain(v)
   if pv is not None and pv!='': detail[k]=pv
@@ -242,7 +244,7 @@ def done(call,op,args,result=None,error=None,via='rpc'):
   kind=kind_of(op,args)
   outcome,reason=('ok','') if error is None else store.audit_trail_reason(error)
   if kind=='checkin' and outcome=='ok': return
-  target,project,session,agent,detail=summary(op,args,result)
+  target,project,session,agent,detail=summary(op,*plugin_ops.said(op,args,result))
   if call.agent:   # 1.115.0: the agent's own key says which agent this is; what the call said is kept beside it when it differs
    if agent and agent!=call.agent: detail['agent_said']=agent[:60]
    agent=call.agent

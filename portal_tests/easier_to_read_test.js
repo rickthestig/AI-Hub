@@ -15,7 +15,7 @@ function page(api){
   Object.defineProperty(Object.getPrototypeOf(box),'nodeValue',{configurable:true,get(){return this.nodeType===3?this._t:null}});Object.getPrototypeOf(box).cloneNode=function(){const n=doc.createElement(this.tag);n.className=this.className;return n};
   const cut=(f,a,b)=>{const s=read(f);return s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)))};
   p.run(cut('files.js','function searchWords','function fileMeta('));p.run(cut('who-wrote.js','function wwSplit(','function wwLines('));p.run(read('copy.js'));
-  p.run('var routeWrite=()=>{};'+read('file-link.js'));
+  p.run(cut('helpers.js','function paneShow(','/* The open project'));p.run('var routeWrite=()=>{};'+read('file-link.js'));
   for(const f of ['math-lite.js','read-view.js','file-tree-view.js','long-text.js','print-one.js','picture-pair.js'])p.run(read(f));
   p.show=async(file,words)=>{e.file_={project_id:'p1',revision:3,hash:'h',size:10,parts:false,...file};e.words_=words||[];await p.run('renderPreview($("file-dialog-body"),file_,words_)');await p.settle(20);return box};
   return p;

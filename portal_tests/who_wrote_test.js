@@ -60,6 +60,9 @@ if(require.main===module)(async()=>{
   await press(who());await press(p.button(box,'Ask for a change'));const part=()=>box.querySelector('.ww-lines'),click=n=>p.fire(part(),'click',{target:all()[n]});
   click(1);assert(box.querySelector('.gv-edit'));click(3);assert.match(p.flat(box),/Note on lines 2 to 4/);same(all().map(l=>l.classList.contains('gv-picked')),[false,true,true,true]);
   const write=async words=>{const f=box.querySelector('.gv-edit'),ta=f.querySelector('textarea');ta.value=words;ta.oninput();await f.onsubmit({preventDefault(){}});await settle()};
+  await write('To be deleted');assert(all()[2].classList.contains('ww-noted'));await press(p.nodes['file-pane-who-notes']);{   // hub 1.307.0: deleted in the list, gone from the lines
+    const list=p.nodes['file-notes-dialog'],del=p.button(list,'Delete');p.env.draw_=0;p.run("var notice0=notice");await press(del);
+    assert(!all().some(l=>l.classList.contains('ww-noted')));assert.match(p.flat(box),/No note waits/);assert.doesNotMatch(p.flat(box),/1 note waits/);p.run("$('file-notes-dialog').close()");click(1);click(3)}
   await write('Say it in words\nplease');assert(!box.querySelector('.gv-edit'));assert(all()[2].classList.contains('ww-noted'));const chip=p.nodes['file-pane-who-notes'];assert.equal(chip.textContent,'1 note');assert.equal(chip.hidden,false);
   p.fire(part(),'keydown',{key:'ArrowDown',target:all()[0],shiftKey:true});same(all().map(l=>l.classList.contains('gv-picked')),[true,true,false,false]);p.fire(part(),'keydown',{key:'Enter',target:all()[1]});assert.match(p.flat(box),/Note on lines 1 to 2/);await write('Second');
   assert.equal(p.run('fnAll().length'),2);assert.equal(p.run("calls.some(c=>/review_note|board/.test(c[0]))"),false,'nothing went out');

@@ -23,7 +23,8 @@ import calendar, json, os, shutil, threading, time
 from hubstore.admins import admin_may, admin_name
 from hubstore.alerts import alerts
 from hubstore.alert_faults import failed_open
-from hubstore.backups import _meta, _meta_set, backup_now, backups_list
+from hubstore.atrest import _settings as _atrest_settings
+from hubstore.backups import _backup_state, _meta, _meta_set, backup_now, backups_list
 from hubstore.backup_full import _bf_json, backup_test
 from hubstore.computers import update_request
 from hubstore.db import PG, cache_token, connect
@@ -144,11 +145,12 @@ def _hh_name(c,key,rest):
 
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------
 def _hh_failed(c): return len(failed_open(c))   # 1.262.0: the same number as Home's and the alert's
+def _hh_held(c): from hubstore.approvals import deploys_held_count; return deploys_held_count(c)   # 1.312.6: the same number as Approvals'
 def _hh_deps_open(c): from hubstore.deps import deps_open_issues; return deps_open_issues(c)
 def _hh_impact_open(c): from hubstore.impact import impact_alerts; return sum(n for _,n in impact_alerts(c))
 def _hh_cases_open(c): from hubstore.detections import detection_alerts; return sum(detection_alerts(c).values())
 # The alerts that stand for several things in one line, and how many there are: a line somebody left comes back when there are more.
-HH_COUNTS={'tasks-failed':_hh_failed,'deploys-held':lambda c: c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0],'deps-issues':_hh_deps_open,'impact':_hh_impact_open,
+HH_COUNTS={'tasks-failed':_hh_failed,'deploys-held':_hh_held,'deps-issues':_hh_deps_open,'impact':_hh_impact_open,
  'detections':_hh_cases_open,'transport-plain':lambda c: c.execute('SELECT count(*) FROM transport_seen WHERE last>?',(time.time()-7*HH_DAY,)).fetchone()[0]}
 def _hh_many(c,id):
  try: return HH_COUNTS[id](c) if id in HH_COUNTS else 0
@@ -200,6 +202,11 @@ def _hh_clients(c,now,keys=None):
   out.append(_hh_problem('client-old:'+pc,'warn',f"{me['name']} has an older AI Hub client",'Newer things may not work there.',float(first['at']),
    f"It has {min((m for _,m in rows),key=_version)}. The hub hands out {latest}.",'' if can and keys is None else f"On {me['name']}, run: python aihub.py update",'','update' if can else '',pc,computer=me))
  return out
+def clients_late(c,now):
+ """For the Checks list of Status (hub_status), so that it and What is wrong say the same: the names of computers whose older client counts by now, but for
+ those somebody left alone for a while (1.307.0)."""
+ left={r['id'] for r in c.execute('SELECT id FROM hh_quiet WHERE until>?',(now,)).fetchall()}
+ return [p['computer'] for p in _hh_clients(c,now) if p['id'] not in left]
 def _hh_webhooks(c,now):
  out=[]
  for r in c.execute('SELECT id,name,enabled,paused,fails,last_error,last_ok FROM webhooks').fetchall():
@@ -370,6 +377,14 @@ def _hh_run(key,name,fn,now):
 def _hh_own(now):
  """What the checks beside the alerts find: ([(key, name, problems, failed)])."""
  return [(k,n,*_hh_run(k,n,fn,now)) for k,n,fn in (*HH_CHECKS,*HH_MORE)]
+def _hh_off(c):
+ """The checks that look at nothing because what they check is off (1.312.6: not only copies off the disk)."""
+ rest=_atrest_settings(c); out=[]
+ if not _offsite_settings(c)['enabled']: out.append('Copies off the disk')
+ if not rest['on']: out.append('Encryption of stored secrets')
+ if rest['plain_http']=='allow': out.append('Encrypted connections')
+ if not _backup_state(c)['enabled']: out.append('Database backups')
+ return out
 def _hh_look(again=False):
  """What every check finds now: {at, problems, fine}. Kept HH_KEEP seconds."""
  now=time.time(); key=cache_token()
@@ -387,6 +402,9 @@ def _hh_look(again=False):
  names={}
  for k,w in HEALTH_WORDS.items(): names.setdefault(w['check'],[]).append(k)
  bad=lambda keys: any(p['id']==k or (k.endswith(':') and p['id'].startswith(k)) for p in out for k in keys)
+ with connect() as c: off=_hh_off(c)
+ for n in off:
+  if not bad(names[n]): del names[n]   # 1.307.0: what is off is not fine, it was not looked at
  fine=[dict(id='alerts:'+keys[0].rstrip(':'),name=n) for n,keys in names.items() if not broke and not bad(keys)]
  fine+=[dict(id=k,name=n) for k,n,ps,_ in own if not any(p in out for p in ps)]
  raw=dict(at=now,problems=out,fine=fine,count=len(names)+len(own))

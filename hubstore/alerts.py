@@ -40,7 +40,8 @@ def alerts():
   for a in nr_alerts(c,now): add(*a)   # 1.238.0: an alert destination that fails, or that the hub paused (hubstore/notify_retry.py)
   failed=failed_open(c,now)   # 1.262.0: what still fails, by name; what was put right is over (hubstore/alert_faults.py)
   if failed: add('tasks-failed','warn',failed_words(failed)); out[-1]['told']=failed_told(c,failed)
-  held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
+  from hubstore.approvals import deploys_held_count   # here, not at the top: approvals comes later (store.py MODULES)
+  held=deploys_held_count(c)   # 1.312.6: what Approvals lists, not a deploy that goes on by itself
   try:
    from hubstore.deps import deps_alerts   # here, not at the top: deps comes later (store.py MODULES)
    names=deps_alerts(c)

@@ -9,7 +9,7 @@ function moveTabIndicator(){
 }
 function showPane(name,focus){
   const changed=name!==detailPane;detailPane=name;
-  for(const b of $('detail-tabs').querySelectorAll('[role=tab]')){
+  for(const b of detailTabs()){
     const on=b.dataset.pane===name;
     b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;
     $('pane-'+b.dataset.pane).hidden=!on;
@@ -17,19 +17,20 @@ function showPane(name,focus){
     if(on&&b.scrollIntoView&&$('detail-tabs').scrollWidth>$('detail-tabs').clientWidth)b.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   moveTabIndicator();
+  if(typeof pluginTabsShown==='function')pluginTabsShown(name);   // 1.310.0: static/js/plugin-tabs.js
   if(changed)anim($('pane-'+name),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
 }
-{
-  const tabs=[...$('detail-tabs').querySelectorAll('[role=tab]')];
-  for(const b of tabs){
-    b.onclick=()=>{showPane(b.dataset.pane);if(typeof wdPaneUsed==='function')wdPaneUsed(b.dataset.pane)};   // 1.305.0: the tab you come back to (static/js/use-again.js)
-    b.onkeydown=e=>{
-      const i=tabs.indexOf(b);let j=null;
-      if(e.key==='ArrowRight')j=(i+1)%tabs.length;else if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;
-      if(j!==null){e.preventDefault();showPane(tabs[j].dataset.pane,true);if(typeof wdPaneUsed==='function')wdPaneUsed(tabs[j].dataset.pane)}
-    };
-  }
+function detailTabs(){return [...$('detail-tabs').querySelectorAll('[role=tab]')]}
+function detailTabWire(b){   // 1.310.0: for the tabs of plugins too, which come and go (static/js/plugin-tabs.js)
+  const go=(pane,focus)=>{showPane(pane,focus);if(typeof wdPaneUsed==='function'&&!/^plugin/.test(pane))wdPaneUsed(pane)};   // 1.305.0: the tab you come back to (static/js/use-again.js)
+  b.onclick=()=>go(b.dataset.pane);
+  b.onkeydown=e=>{
+    const tabs=detailTabs(),i=tabs.indexOf(b);let j=null;
+    if(e.key==='ArrowRight')j=(i+1)%tabs.length;else if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;
+    if(j!==null){e.preventDefault();go(tabs[j].dataset.pane,true)}
+  };
 }
+for(const b of detailTabs())detailTabWire(b);
 function setCount(id,n,hot){const c=$(id);c.textContent=n?String(n):'';c.classList.toggle('hot',!!hot)}
 function lockDetail(on){for(const n of document.querySelectorAll('#detail-view .ph-side,#detail-view .pane'))n.inert=on}
 /* What belongs to one project on its page (hub 1.231.0). Opening another project hides these until each has its own answer, so no switch,
@@ -41,7 +42,8 @@ const PROJECT_PANELS=[['project-access-panel','project-access'],['removal-guard-
   ['project-members-panel','project-members-list'],['project-locks-panel','project-locks-list'],['project-scratch-panel','project-scratch-list'],
   ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview'],['unsaved-overview'],['app-errors-overview'],['project-ready'],['project-copied-from'],['project-copy'],['settings-project-copy']];   // project-copied-from: 1.255.0 (static/js/project-copy.js); project-ready: 1.254.0 (static/js/project-ready.js); widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
 function projectPanelsBlank(){
-  for(const id of ['overview-tools','project-environment','project-egress','history-older'])$(id)?.remove();
+  if(typeof pluginTabsBlank==='function')pluginTabsBlank();   // 1.310.0
+  for(const id of ['overview-tools','project-environment','project-egress','history-older','newer-revision'])$(id)?.remove();
   for(const [id,body] of PROJECT_PANELS){const p=$(id);if(p)p.hidden=true;if(body)$(body)?.replaceChildren()}
 }
 function detailSkeleton(){
@@ -59,6 +61,7 @@ function detailSkeleton(){
 }
 let openSeq=0;
 async function openProject(id,revision){
+  const stay=typeof pluginTabsLeave==='function'&&pluginTabsLeave(id);if(stay&&!await stay)throw Error('You are still in the project you were in.');   // 1.310.0: a plugin's screen holds changes that are not saved
   const seq=++openSeq,prevView=currentView,same=current&&current.id===id&&currentView==='detail';
   if(!same){
     if(!current||current.id!==id)showPane(typeof wdPane==='function'?wdPane(id,revision):'overview');   // 1.305.0: a press opens the tab used last, an address its own
@@ -305,6 +308,21 @@ function projectAbout(text){
   b.onclick=()=>{const short=p.classList.toggle('is-short');b.textContent=short?'Show all':'Show less';b.setAttribute('aria-expanded',String(!short))};
   p.after(b);
 }
+/* What the page says of the revision on screen: its number, when and by whom, the resume prompt, how many files and saves. Apart from renderDetail since 1.307.0,
+   because a ticked box saves without drawing the page again (static/js/md-ticks.js). */
+function projectRevisionSaid(){
+  if(typeof nrClear==='function')nrClear();   // 1.312.6: the line about a newer revision (static/js/newer-revision.js)
+  const files=Object.keys(current.manifest).length;
+  $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
+  $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);
+  const c=current.checkpoint||{},who=[c.model&&'Agent '+c.model,c.device&&'Device '+c.device,c.auth&&'Key '+c.auth].filter(Boolean).join(' · ');
+  $('project-meta').replaceChildren(current.selected_created?timeEl(current.selected_created,'','Saved '):timeEl(current.updated,'','Updated '));   // 1.312.6: an older revision gives its own time
+  if(who)$('project-meta').append(' · '+who);
+  $('resume').textContent=resumeText();
+  $('revision-zip').href='api/project/'+encodeURIComponent(current.id)+'/'+current.selected_revision+'/zip';
+  $('files-note').textContent=files?`${countNoun(files,'file')} in revision ${current.selected_revision}`:'';
+  setCount('count-files',files);setCount('count-history',current.history_total);
+}
 function renderDetail(){
   const id=current.id;
   projectOverviewTools(id,current.selected_revision);
@@ -312,13 +330,8 @@ function renderDetail(){
   projectEgress(current);
   projectShortcuts(current);
   $('project-name').textContent=current.name;projectAbout(current.description);$('project-id').textContent=current.id;
-  $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
-  $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);
-  const c=current.checkpoint||{},who=[c.model&&'Agent '+c.model,c.device&&'Device '+c.device,c.auth&&'Key '+c.auth].filter(Boolean).join(' · ');
-  $('project-meta').replaceChildren(timeEl(current.updated,'','Updated '));if(who)$('project-meta').append(' · '+who);
-  $('resume').textContent=resumeText();
+  projectRevisionSaid();
   $('files').replaceChildren();
-  $('revision-zip').href='api/project/'+encodeURIComponent(id)+'/'+current.selected_revision+'/zip';
   const names=Object.keys(current.manifest).sort();
   for(const name of names){
     const b=el('button',undefined,'file');b.type='button';
@@ -332,10 +345,9 @@ function renderDetail(){
     $('files').append(typeof fmListRow==='function'?fmListRow(b,name):b);   // 1.299.0: its More (static/js/file-manage.js)
   }
   if(!names.length)$('files').append(emptyState('ill-projects','No files yet.','Upload here or sync from an enrolled device.',true));
-  $('files-note').textContent=names.length?`${countNoun(names.length,'file')} in revision ${current.selected_revision}`:'';
   resetFilePane(names.length>0);loadFileSizes();
   if(typeof explorerProjectRender==='function')explorerProjectRender();   // List or Explorer (static/js/file-explorer.js, hub 1.103.0)
-  setCount('count-files',names.length);setCount('count-history',current.history_total);
+  if(typeof pluginTabsRender==='function')pluginTabsRender();   // 1.310.0
   renderHistory();
   $('checkpoint-form').querySelector('button').disabled=current.selected_revision!==current.revision;$('upload').disabled=current.selected_revision!==current.revision;
 }

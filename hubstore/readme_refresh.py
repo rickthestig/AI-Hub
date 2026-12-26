@@ -21,24 +21,33 @@ Hub 1.88.0 (docs/readme-refresh.md, "Depth, commit messages and release notes"):
 when the refresh judges that a big feature came in, or when the owner asks for one (full_next, the box for the next refresh, or Full README
 run now). The refresh, or the full run, also writes the commit message for the version's push (commit_message; the Git link sends the
 revisions it held as one commit with it, hubstore/git_link.py) and the release notes for the version (release_notes, a file such as
-docs/releases/{version}.md that a release workflow can publish)."""
-import json, re, secrets, threading, time
-from hubstore.blobs import iter_blob
+docs/releases/{version}.md that a release workflow can publish).
+
+Hub 1.306.4 (docs/readme-refresh.md, "Condensing"): once condense_after versions have passed since the README was last condensed, the next refresh
+also trims it (hubstore/readme_condense.py): per-version texts and long feature lists get shorter, the skeleton stays. The count is kept with the
+project (since_condense), goes up with each version the hub sees, those that were saved together too, and starts again when a condense ends well."""
+import hashlib, json, re, secrets, threading, time
+from hubstore.blobs import _sizes, iter_blob
 from hubstore.db import connect
 from hubstore.formats import _cut, clean_path
 from hubstore.lookups import _manifest, project
 from hubstore.notify_send import notify_event
 from hubstore.places import place_project, place_task
+from hubstore import readme_condense as rc
 
 TRIGGERS=('minor','patch','major'); REWRITES=('agent','ask','never')
 DEFAULTS=dict(on=None,trigger='minor',version_file='',readmes=['README.md'],hold_push=True,rewrite='agent',guidance='',
- full_next=False,commit_message=True,release_notes='docs/releases/{version}.md')   # 1.88.0: the full-run box, the commit message, the release notes
+ full_next=False,commit_message=True,release_notes='docs/releases/{version}.md',   # 1.88.0: the full-run box, the commit message, the release notes
+ condense_after=20)   # 1.306.4: condense the README once this many versions have passed without it (0: only by hand)
+CONDENSE_AFTER_MAX=1000
 SUBJECT_MAX=72; BODY_MAX=4000   # a commit message's subject line and body (1.88.0)
 READMES_MAX=10; GUIDANCE_MAX=1500; RUNS_SHOWN=10; RUNS_KEPT=50
 OPEN=('waiting','pending','refreshing','asking','rewriting')   # runs that hold the push (waiting: queued behind another run)
 ENDED=('done','skipped','cancelled','off')
 WAIT_ALERT=3600        # seconds a refresh may wait for an agent before the owner hears that the push waits on it
 VERSION_MAX=64*1024    # a version file larger than this is not read
+EMPTY=hashlib.sha256(b'').hexdigest()
+README_MAX=2*1024*1024  # a README larger than this is not compared after a condense
 CANDIDATES=('VERSION','version.txt','package.json','pyproject.toml','Cargo.toml','setup.cfg','setup.py','server.py','version.py','_version.py',
  '__init__.py','app.py','main.py')
 SEMVER=r'(\d{1,6})\.(\d{1,6})\.(\d{1,6})'
@@ -63,8 +72,12 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS readme_runs_project ON readme_runs(project,state);
  ''')
  _have=[r[1] for r in c.execute('PRAGMA table_info(readme_runs)')]
- for _col,_kind in (('commit_msg',"TEXT NOT NULL DEFAULT ''"),('full','INTEGER NOT NULL DEFAULT 0'),('saved_rev','INTEGER NOT NULL DEFAULT 0')):   # 1.88.0; saved_rev 1.154.0
+ for _col,_kind in (('commit_msg',"TEXT NOT NULL DEFAULT ''"),('full','INTEGER NOT NULL DEFAULT 0'),('saved_rev','INTEGER NOT NULL DEFAULT 0'),   # 1.88.0; saved_rev 1.154.0
+  ('condense','INTEGER NOT NULL DEFAULT 0'),('size_from','INTEGER NOT NULL DEFAULT 0'),('size_to','INTEGER NOT NULL DEFAULT 0')):   # 1.306.4: condense 1 it was due, 2 asked for by hand
   if _col not in _have: c.execute(f'ALTER TABLE readme_runs ADD COLUMN {_col} {_kind}')
+ _have=[r[1] for r in c.execute('PRAGMA table_info(readme_refresh)')]
+ for _col,_kind in (('condensed_version',"TEXT NOT NULL DEFAULT ''"),('condensed_rev','INTEGER NOT NULL DEFAULT 0'),('since_condense','INTEGER NOT NULL DEFAULT -1')):   # 1.306.4; -1: not counted yet
+  if _col not in _have: c.execute(f'ALTER TABLE readme_refresh ADD COLUMN {_col} {_kind}')
 
 # ---- settings ------------------------------------------------------------------------------------------------------------------------
 def _row(c,project_id): return c.execute('SELECT * FROM readme_refresh WHERE project=?',(project_id,)).fetchone()
@@ -94,6 +107,8 @@ def _clean(given,old):
     'or never (a full run only when you ask for one)')
   elif k in ('hold_push','full_next','commit_message'):
    if not isinstance(v,bool): raise ValueError(f'settings: {k} must be true or false')
+  elif k=='condense_after':
+   if type(v) is not int or not 0<=v<=CONDENSE_AFTER_MAX: raise ValueError(f'settings: condense_after is how many versions may pass before the README is condensed, 1 to {CONDENSE_AFTER_MAX}, or 0 for only by hand')
   elif k=='release_notes':
    if not isinstance(v,str) or len(v)>300: raise ValueError('settings: release_notes is a path such as docs/releases/{version}.md, or empty for none')
    v=v.strip()
@@ -132,11 +147,11 @@ def _version_in(path,text):
  elif name in ('version','version.txt'): m=BARE_RE.search(text.strip()[:200])
  else: m=PY_RE.search(text) or TOML_RE.search(text) or WORD_RE.search(text) or BARE_RE.search(text)
  return '.'.join(m.groups()[:3]) if m else None
-def _blob_text(h):
+def _blob_text(h,most=VERSION_MAX):
  data=b''
  for part in iter_blob(h):
   data+=part
-  if len(data)>VERSION_MAX: return None
+  if len(data)>most: return None
  try: return data.decode('utf-8')
  except UnicodeDecodeError: return None
 def _find(man,s):
@@ -160,21 +175,38 @@ def _rises(old,new,trigger):
 def _runs(c,project_id,states=OPEN):
  q=','.join('?'*len(states))
  return c.execute(f'SELECT * FROM readme_runs WHERE project=? AND state IN ({q}) ORDER BY created',(project_id,*states)).fetchall()
-def _add_run(c,project_id,old,new,from_rev,to_rev,now,by='version',full=False):
+def _add_run(c,project_id,old,new,from_rev,to_rev,now,by='version',full=False,condense=0):
  """A new run for a rise from `old` to `new`. A run that has not reached an agent yet (pending or waiting) takes the newer version instead;
  while another run is out, this one waits behind it, so the README is refreshed once more for what came after."""
  open_=_runs(c,project_id)
  for r in open_:
   if r['state'] in ('pending','waiting'):
-   c.execute('UPDATE readme_runs SET to_version=?,to_rev=?,full=MAX(full,?),updated=? WHERE id=?',(new or r['to_version'],max(to_rev,r['to_rev']),int(bool(full)),now,r['id']))
+   c.execute('UPDATE readme_runs SET to_version=?,to_rev=?,full=MAX(full,?),condense=MAX(condense,?),updated=? WHERE id=?',(new or r['to_version'],max(to_rev,r['to_rev']),int(bool(full)),condense,now,r['id']))
    return r['id']
  id='rr_'+secrets.token_hex(6)
  state='waiting' if open_ else 'pending'
- c.execute('INSERT INTO readme_runs(id,project,from_version,to_version,from_rev,to_rev,state,by,full,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-  (id,project_id,old or '',new or '',from_rev,to_rev,state,_cut(by,80),int(bool(full)),now,now))
+ c.execute('INSERT INTO readme_runs(id,project,from_version,to_version,from_rev,to_rev,state,by,full,condense,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+  (id,project_id,old or '',new or '',from_rev,to_rev,state,_cut(by,80),int(bool(full)),condense,now,now))
  c.execute('DELETE FROM readme_runs WHERE project=? AND id IN (SELECT id FROM (SELECT id,state,row_number() OVER (ORDER BY created DESC) AS n FROM readme_runs WHERE project=?) WHERE n>? AND state NOT IN (%s))'
   %','.join('?'*len(OPEN)),(project_id,project_id,RUNS_KEPT,*OPEN))
  return id
+# ---- condensing (hub 1.306.4) ----------------------------------------------------------------------------------------------------------------------
+def _since(c,row,s):
+ """How many versions have passed since the README was last condensed. A project whose refreshes began before the hub counted starts from the
+ oldest run it still knows: those versions went into its README too."""
+ if not row: return 0
+ if row['since_condense']>=0: return row['since_condense']
+ r=c.execute("SELECT from_version FROM readme_runs WHERE project=? AND from_version<>'' ORDER BY created LIMIT 1",(row['project'],)).fetchone()
+ return rc.steps(r[0],row['seen_version'],s['trigger']) if r else 0
+def _readme_size(c,project_id,s):
+ """The bytes of the README files at the newest revision, together, and of the longest one."""
+ try: man=_manifest(c,project_id,project(c,project_id)['revision']) or {}
+ except ValueError: return 0,0
+ sizes=_sizes(c,[man[p] for p in s['readmes'] if isinstance(man.get(p),str)]).values()
+ return sum(sizes),max(sizes,default=0)
+def _due(c,project_id,row,s):
+ """Whether the next refresh condenses too: enough versions passed, and the README is long enough for it to be worth an agent's time."""
+ return bool(s['condense_after']) and _since(c,row,s)>=s['condense_after'] and _readme_size(c,project_id,s)[1]>=rc.CONDENSE_MIN
 def _evaluate(c,project_id,now=None):
  """Look at the project's newest revision: note the version the first time, and open a run when it rose past the trigger. Cheap when the
  version file did not change (its hash is compared first). Called in the caller's transaction; returns True when a run was opened."""
@@ -200,6 +232,7 @@ def _evaluate(c,project_id,now=None):
  if not old:   # the first version found (the row was made by the settings): the README counts as current for it
   if v: c.execute('UPDATE readme_refresh SET refreshed_rev=?,refreshed_version=? WHERE project=?',(latest,v,project_id))
   return False
+ if v: c.execute('UPDATE readme_refresh SET since_condense=? WHERE project=?',(_since(c,row,s)+rc.steps(old,v,s['trigger']),project_id))
  if v and _rises(old,v,s['trigger']):
   _add_run(c,project_id,row['refreshed_version'] or old,v,row['refreshed_rev'] or row['seen_rev'],latest,now)
   _wake(board=True)
@@ -246,18 +279,22 @@ def _common_parts(r,s):
    'The hub checks it and makes one itself if yours is missing or holds anything that looks like a secret.','']
  return parts
 def _saves_what(s,r):
- notes=_notes_path(s,r)
- return 'only README files'+(f' and {notes}' if notes else '')
+ more=[x for x in (_notes_path(s,r),rc.ARCHIVE if r['condense'] else '') if x]
+ return 'only README files'+(' and '+' and '.join(more) if more else '')
+def _condense_part(c,r,s):
+ n=_since(c,_row(c,r['project']),s)
+ return [rc.detail(s['release_notes'],n if r['condense']==1 else 0),''] if r['condense'] else []
 def _refresh_detail(c,r,s,name):
  ver=f"version {r['to_version']}" if r['to_version'] else 'its current version'
  since=f"revision {r['from_rev']}" if r['from_rev'] else 'the start'
  parts=[f"Bring the README of {name} up to date for {ver}"+(f" (it was last brought up to date for {r['from_version']})." if r['from_version'] else '.'),'',
+  'What changed: nothing since then, so only condense it.' if r['condense'] and r['from_rev'] and r['from_rev']==r['to_rev'] else
   f"What changed: revisions after {since} up to {r['to_rev']}. Read it with changes_since (since_revision={r['from_rev']}) and the project's own notes "
   '(its state page, change history and pending notes) rather than every file.',
   f"README files to keep current: {_readme_list(s)}. If the project keeps another copy of its main README for what it ships (such as a release "
   "template's README.md), keep that in step too.",'']
  if s['guidance']: parts+=["The owner's guidance for the README:",'---',s['guidance'],'---','']
- parts+=_common_parts(r,s)
+ parts+=_condense_part(c,r,s)+_common_parts(r,s)
  if s['rewrite']=='never':
   judge=('3. Judge whether this version brings a big feature (or the README no longer fits the project). The owner asks for a full README run '
    'themselves, so do not ask for one: say in your answer, in one sentence, if you think one is due.')
@@ -271,8 +308,10 @@ def _refresh_detail(c,r,s,name):
   'should describe, pause: wait for their saves, then work from the newest revision. Claim the files you change with lock_files while you edit them, '
   'and unlock them after.',
   "2. Make minor edits to keep it current: add what is new, change what changed, take out what is gone, and update version numbers. Keep the "
-  "README's voice, layout, pictures and length; do not rewrite sections that are still right. Describe only what the project does now; check a "
-  'claim against the files when you are unsure.',
+  "README's voice, layout"+(' and pictures' if r['condense'] else ', pictures and length')+"; do not rewrite sections that are still right. A new feature gets a row or a section "
+  'of its own, or a few words in the one it belongs to: never add it to a sentence, paragraph or list item that sums up what the project does. The opening stays at '
+  'a few main points; a version changes it only when one of those points changes. Describe only what the project does now; check a '
+  'claim against the files when you are unsure.'+(' Then condense it, as described above.' if r['condense'] else ''),
   judge,
   f'4. Save with patch_files (merge=true, with your session), changing {_saves_what(s,r)}.',
   last,'',
@@ -288,7 +327,9 @@ def _rewrite_detail(c,r,s,name,result):
    f"(changes_since with since_revision={r['from_rev']}, and the project's own notes).",'']
  parts=head+[f"README files: {_readme_list(s)} (and any copy of the main README the project keeps for what it ships).",'']
  if s['guidance']: parts+=["The owner's guidance for the README:",'---',s['guidance'],'---','']
- if result: parts+=['What the refresh said:','---',_cut(result,2500),'---','']
+ if result: parts+=['What the refresh said:','---',_cut(result,1500 if r['condense'] else 2500),'---','']
+ if result and r['condense']: parts+=['The refresh has condensed the README: keep it that short.','']
+ elif r['condense']: parts+=_condense_part(c,r,s)
  parts+=['The standard: the fullest, best-made version this README has had (look back with file_history and file_versions, and at any copy the '
   'project ships), brought up to date. A full run means:',
   '- A picture at the top and links to the main sections; who the project is for and what it does, in a few lines; a quick start.',
@@ -396,6 +437,11 @@ def _covered(c,project_id,r,now):
  else: covered,version=had,row['refreshed_version']   # an older run finishing late never moves the mark back
  c.execute('UPDATE readme_refresh SET refreshed_rev=?,refreshed_version=? WHERE project=?',(covered,version,project_id))
  c.execute('UPDATE readme_runs SET saved_rev=? WHERE id=?',(latest,r['id']))
+ if r['condense'] and row:   # 1.306.4: the count starts again, with the versions that came while it was out
+  s=_settings(row)
+  c.execute('UPDATE readme_refresh SET condensed_version=?,condensed_rev=?,since_condense=? WHERE project=?',
+   (r['to_version'],latest,rc.steps(r['to_version'],row['seen_version'],s['trigger']),project_id))
+  c.execute('UPDATE readme_runs SET size_to=? WHERE id=?',(_readme_size(c,project_id,s)[0],r['id']))
 def _bad_range(r):
  """Why run r must not go out (its range is reversed: revisions after to_rev were already covered), or ''."""
  if r['from_rev'] and r['to_rev'] and r['to_rev']<r['from_rev']:
@@ -452,13 +498,15 @@ def _step(project_id,now):
    if not full and s['full_next']:   # the owner ticked the box for the next refresh: this one is a full README run
     full=True; c.execute('UPDATE readme_runs SET full=1 WHERE id=?',(r['id'],))
    if full: _clear_full_next(c,project_id)
+   how=r['condense'] or int(_due(c,project_id,_row(c,project_id),s))
+   if how: c.execute('UPDATE readme_runs SET condense=?,size_from=? WHERE id=?',(how,_readme_size(c,project_id,s)[0],r['id']))
    add.append(('full' if full else 'refresh',r['id'],''))
  for what,rid,result in add:
   with connect() as c:
    r=c.execute('SELECT * FROM readme_runs WHERE id=?',(rid,)).fetchone(); row=_row(c,project_id); s=_settings(row); name=_name(c,project_id)
    if what=='refresh':
-    title=f"Refresh the README for {r['to_version']}" if r['to_version'] else 'Refresh the README'
-    detail,size=_refresh_detail(c,r,s,name),'small'
+    title=('Refresh and condense the README' if r['condense'] else 'Refresh the README')+(f" for {r['to_version']}" if r['to_version'] else '')
+    detail,size=_refresh_detail(c,r,s,name),'big' if r['condense'] else 'small'   # what may go from a README is a judgement: the supervisor's, when there is one
    else:
     title=f"Full README run for {r['to_version']}" if r['to_version'] else 'Full README run'
     detail,size=_rewrite_detail(c,r,s,name,result),'big'
@@ -496,15 +544,16 @@ STATE_WORDS=dict(waiting='waits for the run before it',pending='going on the boa
  rewriting='a supervisor-tier agent does a full README run',done='done',skipped='sent without waiting',cancelled='cancelled',off='stopped when the refresh was turned off')
 def _run_view(c,r):
  d=dict(id=r['id'],from_version=r['from_version'] or None,to_version=r['to_version'] or None,from_revision=r['from_rev'],to_revision=r['to_rev'],
-  state=r['state'],words=STATE_WORDS.get(r['state'],r['state']),why=r['why'] or None,created=r['created'],finished=r['finished'],by=r['by'],
-  full=bool(r['full']),commit_subject=(r['commit_msg'].split('\n',1)[0] if r['commit_msg'] else None),saved_revision=r['saved_rev'] or None)
+  state=r['state'],words='an agent refreshes and condenses it' if r['condense'] and r['state']=='refreshing' else STATE_WORDS.get(r['state'],r['state']),why=r['why'] or None,created=r['created'],finished=r['finished'],by=r['by'],
+  full=bool(r['full']),condense=bool(r['condense']),size_from=r['size_from'] or None,size_to=r['size_to'] or None,commit_subject=(r['commit_msg'].split('\n',1)[0] if r['commit_msg'] else None),saved_revision=r['saved_rev'] or None)
  for f,k in (('task','task'),('rewrite_task','rewrite_task')):
   t=_board_task(c,r[f])
   d[k]=dict(id=r[f],status=t['status']) if t else None
  return d
 def readme_refresh_get(project_id: str):
  """Admin: the README refresh of one project: its settings, whether it is on (and why), the version file and version found, the last
- refresh, whether it holds the push to Git now, and the latest runs."""
+ refresh, how many versions passed since the README was condensed and whether that is due (condense), whether it holds the push to Git now, and
+ the latest runs."""
  with connect() as c:
   project(c,project_id); row=_row(c,project_id); s=_settings(row)
   on=_enabled(c,project_id,s); runs=c.execute('SELECT * FROM readme_runs WHERE project=? ORDER BY created DESC LIMIT ?',(project_id,RUNS_SHOWN)).fetchall()
@@ -513,12 +562,15 @@ def readme_refresh_get(project_id: str):
    why=('on' if s['on'] else 'off') if s['on'] is not None else ('on while the project is linked to Git' if on else 'off until the project is linked to Git'),
    version_file=(row['seen_path'] or None) if row else None,version=(row['seen_version'] or None) if row else None,
    refreshed_version=(row['refreshed_version'] or None) if row else None,refreshed_revision=row['refreshed_rev'] if row else None,
+   condense=dict(versions=_since(c,row,s),version=(row['condensed_version'] or None) if row else None,due=_due(c,project_id,row,s),
+    size=_readme_size(c,project_id,s)[1],least=rc.CONDENSE_MIN),
    holds_push=bool(on and s['hold_push'] and open_),runs=[_run_view(c,r) for r in runs])
 def readme_refresh_set(project_id: str,settings: dict):
  """Admin: change one project's README refresh. settings (only those given change): on (true, false, or null: on while linked to Git), trigger
  (minor, patch or major), version_file (a path, or empty to find it), readmes (paths), hold_push, rewrite (agent, ask or never), guidance,
- full_next (the next refresh is a full README run), commit_message (the refresh writes the push's commit message) and release_notes (a path
- that may hold {version}, or empty for none)."""
+ full_next (the next refresh is a full README run), commit_message (the refresh writes the push's commit message), release_notes (a path
+ that may hold {version}, or empty for none) and condense_after (the refresh also condenses the README once this many versions have passed
+ without it; 0: only by hand)."""
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); project(c,project_id); row=_row(c,project_id)
@@ -531,16 +583,18 @@ def readme_refresh_set(project_id: str,settings: dict):
   _evaluate(c,project_id,now)
  _wake(board=True,git=True)
  return readme_refresh_get(project_id)
-def readme_refresh_now(project_id: str,full: bool=False):
+def readme_refresh_now(project_id: str,full: bool=False,condense: bool=False):
  """Admin: refresh the README now, with what changed since the last refresh, whether or not the version rose. The push waits for it as for a
- rise (when the refresh holds the push). full=true makes it a full README run (a supervisor-tier agent, pictures and all)."""
+ rise (when the refresh holds the push). full=true makes it a full README run (a supervisor-tier agent, pictures and all). condense=true has it
+ condense the README too, however few versions have passed."""
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); latest=project(c,project_id)['revision']
   if not _row(c,project_id): c.execute('INSERT INTO readme_refresh(project,updated) VALUES(?,?)',(project_id,now))
   _evaluate(c,project_id,now); row=_row(c,project_id)
   if not _enabled(c,project_id,_settings(row)): raise ValueError('Turn the README refresh on for this project first')
-  _add_run(c,project_id,row['refreshed_version'],row['seen_version'],row['refreshed_rev'] if row['refreshed_rev']<latest else 0,latest,now,'web',bool(full))
+  if condense and not _readme_size(c,project_id,_settings(row))[1]: raise ValueError('There is no README to condense: '+_readme_list(_settings(row)))
+  _add_run(c,project_id,row['refreshed_version'],row['seen_version'],row['refreshed_rev'] if row['refreshed_rev']<latest or condense and not full else 0,latest,now,'web',bool(full),2 if condense else 0)
  _step(project_id,now)
  return readme_refresh_get(project_id)
 def readme_refresh_release(project_id: str):
@@ -583,9 +637,10 @@ def _rr_requirements(c,t,ev):
  s=_settings(_row(c,t['project'])); notes=_notes_path(s,r); full=t['id']==r['rewrite_task'] or bool(r['full'])
  allowed=set(s['readmes'])|({notes} if notes else set())
  out=[]
+ if r['condense']: allowed.add(rc.ARCHIVE)
  stray=[p for p in ev.get('touched',[]) if p not in allowed and not (full and PICTURE.search(p)) and not p.endswith('/README.md')]
  if stray:
-  out.append(dict(claim='changes only the README files'+(' and the release notes' if notes else ''),kind='paths',state='mismatch',
+  out.append(dict(claim='changes only the README files'+(' and the release notes' if notes else '')+(' and the archive page' if r['condense'] else ''),kind='paths',state='mismatch',
    evidence='It also changed '+', '.join(stray[:5])+(f' and {len(stray)-5} more' if len(stray)>5 else ''),said=''))
  found=COMMIT_BLOCK.findall(t['result'] or '')
  if found and s.get('commit_message',True):
@@ -600,10 +655,39 @@ def _rr_requirements(c,t,ev):
    out.append(dict(claim=f'release notes in {notes}',kind='notes',state='mismatch' if ev.get('touched') else 'unverified',
     evidence=f'{notes} is not in what it saved' if ev.get('touched') else 'No save from this run was found',said=''))
   elif h:
-   try: text=_blob_text(h) if h else None
-   except (ValueError,OSError): text=None
+   text=_text_of(ev,notes,h)
    if text is not None and not text.strip():
     out.append(dict(claim=f'release notes in {notes}',kind='notes',state='mismatch',evidence=f'{notes} is empty',said=''))
+ return out+(_condense_findings(s,ev) if r['condense'] else _grown_findings(s,ev))
+def _text_of(ev,path,h,most=VERSION_MAX):
+ """The text of a file a run touched, staged or saved, or None when it cannot be read. A staged text is not stored yet: until 1.306.4 it read as
+ empty, and release notes that were there came back as missing."""
+ staged=ev.get('staged') or {}
+ if path in staged: return staged[path]
+ try: text=_blob_text(h,most) if h else None
+ except (ValueError,OSError): return None
+ return None if text=='' and h!=EMPTY else text
+def _readmes_touched(s,ev):
+ """(path, text before, text after) of each README a run changed whose texts can be read."""
+ for p in ev.get('touched',[]):
+  if p not in s['readmes'] and p!='README.md' and not p.endswith('/README.md'): continue
+  old=_text_of({},p,ev.get('before',{}).get(p),README_MAX); new=_text_of(ev,p,ev.get('after',{}).get(p),README_MAX)
+  if old is not None and new is not None: yield p,old,new
+def _grown_findings(s,ev):
+ """1.312.4: an ordinary refresh that went on adding to a paragraph that is a long list already."""
+ return [dict(claim=f'kept {p} as easy to read as it was',kind='readme',path=p,said='',state='mismatch',evidence=x) for p,old,new in _readmes_touched(s,ev) for x in rc.grown(old,new)]
+def _condense_findings(s,ev):
+ """1.306.4: each README this run condensed, before and after: how much shorter it is, and what a reader needs that went missing."""
+ files=ev.get('full_after') or {**(ev.get('staged_files') or {}),**ev.get('after',{})}
+ archive=_text_of(ev,rc.ARCHIVE,files.get(rc.ARCHIVE),README_MAX) or ''; path=s.get('release_notes') or ''
+ noted=lambda v: '{version}' in path and any(path.replace('{version}',x) in files for x in (v,v+'.0'))
+ out=[]
+ for p,old,new in _readmes_touched(s,ev):
+  a,b=len(old.encode()),len(new.encode()); f=dict(claim=f'condensed {p} and lost nothing a reader needs',kind='condense',path=p,said='')
+  gone=rc.missing(old,new,archive,noted); size=f'{max(1,a//1024)} KB before, {max(1,b//1024)} KB after'
+  out+=[dict(f,claim=f'condensed {p} and left no wall of text',state='mismatch',evidence=x) for x in rc.swollen(new)]
+  if gone: out+=[dict(f,state='mismatch',evidence=x) for x in gone]
+  else: out.append(dict(f,state='verified' if b<a else 'unverified',evidence=size+('' if b<a else ': it is no shorter')))
  return out
 try:
  from hubstore.board_verify import BV_REQUIREMENTS

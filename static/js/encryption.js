@@ -4,11 +4,19 @@
    written down, because without it nothing encrypted opens if the web token is lost. settings-page.js calls encryptionBuild and
    encryptionLoad. Every top-level name here starts with encryption. */
 let encryptionSeq=0;
+const ENCRYPTION_WHAT='Stored secrets are alert and webhook addresses, the audit forward header, bucket secrets, sign-in provider secrets and authenticator secrets. A recovery key you write down opens them if the web token is ever lost.';
+/* hub 1.312.6: what is encrypted now, in one sentence: it is the panel's line while it is closed (static/js/part-folds.js), which said yes on every hub. */
+function encryptionSaid(s){
+  if(s.data_key.opens===false)return 'The encrypted values do not open with this hub\'s web token.';
+  if(!s.on)return 'Off: the secrets this hub stores and its new backups are kept as plain text.';
+  const plain=s.secrets&&s.secrets.plain,backups=s.backups?s.recovery_key.saved?'new backups are too':'new backups are plain until the recovery key is written down':'new backups are plain';
+  return 'On: '+(plain?`the secrets this hub stores are encrypted, but for ${plain} that ${plain===1?'is':'are'} still plain`:'the secrets this hub stores are encrypted')+', and '+backups+'.';
+}
 function encryptionMay(op){return typeof portalMay!=='function'||portalMay(op)}
 function encryptionBuild(){
   if($('settings-encryption')||!$('settings-pane-security'))return null;
-  const p=settingsPanel('security','settings-encryption','Encryption','The secrets this hub keeps (alert and webhook addresses, the audit forward header, bucket secrets, sign-in provider secrets, authenticator secrets) are stored encrypted, and so are its backups. A recovery key you write down opens them if the web token is ever lost. Agents and computers keep working the same way. Details: docs/encryption.md.');
-  const body=el('div');body.id='encryption-body';p.append(body);
+  const p=settingsPanel('security','settings-encryption','Encryption','The hub can keep its stored secrets and its backups encrypted. '+ENCRYPTION_WHAT+' Agents and computers keep working the same way. Details: docs/encryption.md.');
+  p.lastElementChild.id='encryption-said';const body=el('div');body.id='encryption-body';p.append(body);
   return p;
 }
 async function encryptionLoad(){
@@ -52,6 +60,7 @@ async function encryptionSave(args,said){
 }
 function encryptionRender(s){
   const body=$('encryption-body');if(!body)return;
+  const said=$('encryption-said');if(said)said.textContent=encryptionSaid(s)+' '+ENCRYPTION_WHAT+' Agents and computers keep working the same way. Details: docs/encryption.md.';
   const kids=[],may=encryptionMay('atrest_set');
   if(s.data_key.opens===false)kids.push(el('div',s.data_key.error||'The encrypted values do not open with this hub\'s web token.','warn banner banner-warn'));
   kids.push(encryptionLine('Stored secrets',s.on?'encrypted':'not encrypted',s.on?'success':'warn'));

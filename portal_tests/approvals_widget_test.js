@@ -71,7 +71,7 @@ async function main(){
   // A yes on the front page asks, approves, then reads the inbox again (Settings, Approvals was never opened here).
   g("calls.length=0;inbox={count:5,decided:[],waiting:inbox.waiting.slice(1)}");
   await g("$('approvals-widget-list').children[0].querySelector('.row-actions').children[0].onclick()");
-  same(g("calls.filter(c=>c.startsWith('api '))"),['api approval_approve','api approvals_inbox'],'a yes, then the panel reads the inbox again');
+  same(g("calls.filter(c=>c.startsWith('api '))"),['api portal_whoami','api approval_approve','api approvals_inbox'],'a yes, then the panel reads the inbox again');
   same(g("$('approvals-widget-title').textContent"),'Approvals (5)','the panel shows what is left');
   // Nothing waiting: the panel says so and has no rows.
   g("inbox={count:0,decided:[],waiting:[]}");await g('approvalsWidgetLoad()');

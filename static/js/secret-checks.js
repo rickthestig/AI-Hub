@@ -18,7 +18,7 @@ function secretChecksNotice(result){
 }
 function secretChecksBuild(){
   if($('settings-secrets')||!$('settings-pane-security'))return;
-  const p=settingsPanel('security','settings-secrets','Secret checks','Agents sometimes paste keys and passwords into files, memories and prompts. The hub looks for known key formats, bearer tokens, passwords in web addresses and settings that look like passwords, and warns or refuses. Only what a save adds is checked. What is found is named by kind and place, never shown.');
+  const p=settingsPanel('security','settings-secrets','Secret checks','Agents sometimes paste keys and passwords into files, memories and prompts. The hub looks for known key formats, bearer tokens, passwords in web addresses and settings that look like passwords, and does what you choose here: warn, refuse or nothing. Only what a save adds is checked. What is found is named by kind and place, never shown.');
   const form=el('form');form.id='secret-checks-form';
   const mode=secretChecksSelect('secret-checks-mode',SECRET_CHECKS_MODES);
   const grid=el('div',undefined,'field-pair secret-checks-areas');

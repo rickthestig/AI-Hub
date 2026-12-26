@@ -17,6 +17,11 @@ const {env,settle}=require('./portal_data_env.js');
   v.node.querySelectorAll('.fx-row')[1].onclick();assert.deepEqual(rows(),['..','two.py','one.py']);
   await v.node.querySelectorAll('.fx-row')[1].onclick();await settle();assert.deepEqual([...p.env.picked],['src/two.py']);
   v.node.querySelectorAll('.fx-row')[0].onclick();assert.equal(rows().length,4,'back up');
+  // A double-click (hub 1.307.0): the second click lands on another row, drawn under the pointer meanwhile, and is not taken for a press on it.
+  const list=v.node.querySelector('.fx-list'),press=(name,detail)=>{const row=v.node.querySelectorAll('.fx-row').find(r=>r.querySelector('.file-base').textContent===name);let stopped=false;
+    row.closest=s=>s==='.fx-row'?row:null;const e=p.fire(list,'click',{target:row,detail,stopPropagation(){stopped=true}});if(!stopped)row.onclick();return !stopped};
+  assert.equal(press('src',1),true);assert.equal(rows()[0],'..');assert.equal(press('..',2),false,'the second half of the double-click');assert.equal(rows()[0],'..','still inside');
+  assert.equal(press('..',1),true);assert.equal(rows()[0],'docs','a press of its own goes out');assert.equal(press('src',2),false);assert.equal(press('src',0),true,'the keyboard');v.go('',false);
   const find=v.node.querySelector('input');find.value='one';find.oninput();await p.advance(200);assert.deepEqual(rows(),['one.py']);
   console.log('file explorer: ok');
 })().catch(e=>{console.error(e);process.exit(1)});

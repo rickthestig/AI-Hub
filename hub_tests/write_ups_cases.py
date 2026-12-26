@@ -33,6 +33,12 @@ class WriteUpFactTests(_Write):
   self.assertEqual(by['who']['text'],'Of 2 saves still on record, 1 name an AI agent or model (Claude-x), 0 were made by hand in the portal and 1 do not say'); self.assertTrue(by['who']['fixed']); self.assertIn('in 2 revisions',by['time']['text'])
   self.assertFalse(next(f for f in got['facts'] if f['id'].startswith('rule:'))['on']); self.assertNotIn('secret words of the prompt',json.dumps(got)); self.assertEqual((got['writers'],got['drafts'],got['left']),([],[],dict(secret=0,saves=0)))
   hand=self.look('handover'); ids=[f['id'] for f in hand['facts']]; self.assertEqual(sum(i.startswith('open:') for i in ids),1); self.assertTrue(next(f for f in hand['facts'] if f['id'].startswith('rule:'))['on'])
+ def test_undone_saves_are_not_built_and_the_readme_is_words(self):   # hub 1.307.0
+  self.put('Keep this basket',{'a.py':'1','README.md':'# T\n\n> [!NOTE]\n> **Tea** and `cake_x`, see <b>this</b> &amp; *that*\n- [ ] 2*3*4 cups\n'}); b=self.put('Rename everything twice',{'a.py':'2'})
+  cur=store.get_project(self.p,history=False)['revision']; store.checkpoint(self.p,cur,'Undo: Rename everything twice',files={'a.py':base64.b64encode(b'1').decode()},event_id='portal-files-1',device='Portal')
+  c=self.put('A wrong turn taken',{'a.py':'3'}); store.restore_revision(self.p,c-1,c); d=self.put('Called an undo by hand',{'a.py':'4'})
+  got=self.words(); self.assertIn('Keep this basket',got); self.assertIn('Called an undo by hand',got); self.assertNotIn('Rename everything twice',got); self.assertNotIn('A wrong turn taken',got)
+  self.assertIn('Its README says: Tea and cake_x, see this & that 2*3*4 cups',got)
  def test_since_a_day_and_since_a_revision(self):
   a=self.put('The very old one'); b=self.put('The newer one'); _x('UPDATE checkpoints SET created=created-40*86400 WHERE project=? AND revision=?',self.p,a); self.done('Long ago',at=time.time()-50*86400)
   for since in (a,str(a),time.strftime('%Y-%m-%d',time.localtime(time.time()-5*86400))):

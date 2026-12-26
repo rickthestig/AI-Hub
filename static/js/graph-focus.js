@@ -26,7 +26,8 @@ function grFocusBar(whole,shown,opts,redo){
     for(const [h,label] of [[1,'One hop'],[2,'Two hops'],[0,'Everything']]){
       const b=el('button',label,'sm'+((opts.hops==null?1:opts.hops)===h?' primary':' ghost'));b.type='button';b.setAttribute('aria-pressed',String((opts.hops==null?1:opts.hops)===h));b.onclick=()=>redo({hops:h});bar.append(b);
     }
-    if(!shown.focus_found)bar.append(el('span','That file is not in the graph at this revision.','note small-note'));
+    if(!shown.focus_found){   // 1.307.0: and no empty drawing under it
+      const n=opts.focus.length;bar.append(el('p',`The graph of revision ${whole.revision} does not know ${n===1?'this file':'these files'}. ${n===1?'A new file comes':'New files come'} in once the change is approved.`,'note small-note'));return bar}
   }
   const kinds=[...new Set(whole.nodes.map(n=>n.kind))];
   if(kinds.length>1){
@@ -40,10 +41,10 @@ function grFocusBar(whole,shown,opts,redo){
 function gfOpen(projectId,paths){
   let d=$('gf-dialog');
   if(!d){d=el('dialog',undefined,'wide');d.id='gf-dialog';d.setAttribute('aria-labelledby','gf-title');document.body.append(d)}
-  const h=el('h2','The graph around '+paths.join(', '));h.id='gf-title';
+  const h=el('h2','The graph around '+paths.join(', ')),head=el('div',undefined,'dialog-head');h.id='gf-title';head.append(h);
   const out=el('div',undefined,'dialog-body');
   const back=el('button','Back to the review');back.type='button';back.onclick=()=>d.close();
   const acts=el('div',undefined,'actions');acts.append(back);
-  d.replaceChildren(h,out,acts);if(!d.open)(typeof openDialog==='function'?openDialog(d):d.showModal());
+  d.replaceChildren(head,out,acts);if(!d.open)(typeof openDialog==='function'?openDialog(d):d.showModal());
   if(typeof wlGraph==='function')return run(()=>wlGraph(out,projectId,{focus:paths,hops:1}))();
 }

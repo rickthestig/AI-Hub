@@ -66,7 +66,8 @@ function marketHub(r){
     await marketSave('market_hub_set',args,'Marketplace settings saved.');
   });
   const row=el('div',undefined,'actions start');row.append(save);
-  const parts=[pub,open,rin,brw,settingsField('Name shown to other hubs',name),settingsField('Updates',upd)];
+  const ticks=el('div',undefined,'market-ticks');ticks.append(pub,open,rin,brw);   // 1.312.6: each on a line of its own
+  const parts=[ticks,settingsField('Name shown to other hubs',name),settingsField('Updates',upd)];
   if(r.mode==='multi')parts.push(el('p','A hub for more than one person asks an owner before any update.','muted small-note'));
   parts.push(settingsField('Read other hubs for updates every (hours, 0: by hand)',hours),row);
   if(r.key)parts.push(el('p','Signed with this hub\'s key '+r.key.fingerprint+'. Other hubs see this fingerprint when they add you: tell them it in a message so they can compare.','muted small-note'));

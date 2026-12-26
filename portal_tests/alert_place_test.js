@@ -53,7 +53,7 @@ async function gone(){
     ['#connections/computers/k9',{},'connections','computers'],
     ['#status/wrong/home-silent%3Ax',{},'status',''],
   ]){
-    const p=portal(answers),got=await p.go(h);assert.deepEqual(got.said,[SETTLED],h+' once');assert.equal(got.view,view,h);assert.notEqual(got.hash,h,h+': the address is the list');
+    const p=portal(answers),got=await p.go(h);assert.deepEqual(got.said,[h.startsWith('#project/')?'That project is not here. It may have been removed or renamed.':SETTLED],h+' once');assert.equal(got.view,view,h);assert.notEqual(got.hash,h,h+': the address is the list');
     if(tab&&view==='settings')assert.equal(p.run('settingsTabs.current'),tab);else if(tab)assert.equal(p.run('viewTabSets.connections.current'),tab);
   }
   const left=await portal().go('#status/wrong/left-one');assert.deepEqual(left.said,[],'left for a while is not settled');

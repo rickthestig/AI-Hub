@@ -85,6 +85,7 @@ PC_LEFT={why:tuple(tables.split()) for why,tables in {
  'secrets stay where they are':'secret_names secret_presence',
  'the hold covers that project; the audit line names both':'legal_holds',
  'archived or not is that project\'s own':'project_flags',
+ 'what plugins keep and asked for in that project: a copy starts empty':'plugin_items plugin_asks',   # 1.310.0 (hubstore/plugin_store.py)
  'not about one project, or a list of projects that the copy joins only by hand':'''board_agents project_templates hub_update_requests notify_desktop_inbox notify_desktop_seen notify_failing notify_waiting oauth_codes oauth_requests offsite_copies
   opencode_config_active opencode_config_tests opencode_configs usage_levels board_uptime''',
 }.items()}
@@ -144,7 +145,7 @@ def project_copy_plan(project_id: str,revision: int | None=None):
   if n('dev_checks'): along.append('how board work is checked')
   if n('project_state_settings'): along.append('how its start page and notes are kept')
   dec=sum(1 for x in _pc_rows(c,'dm_decisions','project',project_id) if _pc_decision(c,x,'',now))
-  if dec: along.append(_pc_n(dec,'decision')+' for agents')
+  if dec: along.append(_pc_n(dec,'rule')+' for agents')
   rules=c.execute('SELECT rules FROM route_rules WHERE scope=?',(_pc_key('route_rules',project_id),)).fetchone(); rules=json.loads(rules[0]) if rules else {}; caps=rules.get('caps') or {}
   if rules.get('data')=='no_cloud': along.append('no cloud services')
   if rules.get('computers'): along.append('the computers it may use')

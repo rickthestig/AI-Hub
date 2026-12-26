@@ -155,13 +155,13 @@ function dataRulesFillFields(s){
   // Export or delete
   const pick=$('data-export-project'),keep=pick.value;
   const label=p=>p.name+(p.archived?' (archived)':'')+(p.held?' (on hold)':'');
-  pick.replaceChildren(...s.projects.filter(p=>!p.archived).concat(s.projects.filter(p=>p.archived)).map(p=>new Option(label(p),p.id)));
+  pick.replaceChildren(new Option('Choose a project',''),...s.projects.filter(p=>!p.archived).concat(s.projects.filter(p=>p.archived)).map(p=>new Option(label(p),p.id)));
   if([...pick.options].some(o=>o.value===keep))pick.value=keep;
   const exp=dataRulesCanHold();
   $('data-export-project-go').hidden=!exp;$('data-delete-project').hidden=!owner;
   $('data-export-project-row').hidden=!exp&&!owner||!s.projects.length;
   const who=$('data-export-person'),kw=who.value;
-  who.replaceChildren(...s.people.map(u=>new Option(u.name+(u.disabled?' (offboarded)':'')+(u.held?' (on hold)':''),u.id)));
+  who.replaceChildren(new Option('Choose a person',''),...s.people.map(u=>new Option(u.name+(u.disabled?' (offboarded)':'')+(u.held?' (on hold)':''),u.id)));
   if([...who.options].some(o=>o.value===kw))who.value=kw;
   $('data-export-person-go').hidden=!exp;$('data-delete-person').hidden=!owner;
   $('data-export-person-row').hidden=!multi||!s.people.length||(!exp&&!owner);

@@ -371,7 +371,7 @@ class PlantedLoadTests(_Clean):
    looks('its approval',lambda: store.approval_approve(got['review'])); self.assertNotIn('caution',store.skill_get(n))
    m=dict(id='pl-'+self.t,name='Helper',version='1.0',agents=[dict(key='a',name='A',instructions='Tidy.')]); store.plugin_install(manifest=m); self.addCleanup(lambda:store.plugin_remove(m['id']))
    row=pl._pl_load(next(r for r in _rows('SELECT * FROM plugins WHERE id=?',m['id']))); new=dict(row['m'],version='1.1',description=row['m'].get('description','')+' new '+self.t)
-   with unittest.mock.patch.object(pl,'_pl_check_one',lambda c,p: (new,'here','')),unittest.mock.patch.object(pl,'_pl_safe',lambda p,m: True):
+   with unittest.mock.patch.object(pl,'_pl_check_one',lambda c,p: (new,'here','',None)),unittest.mock.patch.object(pl,'_pl_safe',lambda p,m: True):
     row['m']['source']=dict(github='a/b'); looks('a plugin update',lambda: pl._pl_check_many([row],dict(updates='safe'),'me'))
    self.assertEqual(json.loads(_rows('SELECT manifest FROM plugins WHERE id=?',m['id'])[0]['manifest'])['version'],'1.1')
  def test_one_text_whose_look_fails_keeps_nobody_waiting(self):

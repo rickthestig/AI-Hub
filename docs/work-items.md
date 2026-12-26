@@ -4,6 +4,38 @@ The full record of each row of the Work in progress table in AI_CONTEXT.md, as i
 was cut to one line each (December 20 review, item 4). Newer detail is in docs/in-progress.md and each item's note in docs/pending/ or
 docs/history.md. Keep an item here until what it still needs is done; then move it to docs/plan-archive.md.
 
+## PLUGINS
+
+Owner: Claude Duet. Latest version: 1.312.0.
+
+Plugins that bring screens of their own, and two that come with the hub (Erek, Dec 26: "add 4 as a plugin, extending plugin functionality to be able to create
+that, also adding a plugin API or reference so that others can more easily add to it, also make 3 a plugin").
+
+- 1.310.0: Plugins with screens of their own, a reference for people who write them, and a starter (releases/1.310.0.md, pending/plugins-with-screens-2026-12-26.md, plugin-api.md).
+- 1.311.0: The Research library, a plugin that comes with the hub (releases/1.311.0.md, pending/research-library-2026-12-26.md, research-library.md).
+- 1.312.0: Point and fix, a plugin that comes with the hub; a preview of a project as it is now (releases/1.312.0.md, pending/point-and-fix-2026-12-26.md, point-and-fix.md).
+
+What it still needs: a person's look in Firefox and Safari and on a phone; PostgreSQL; a plugin written by somebody else.
+
+## CONDENSE
+
+Owner: Claude Duet. Latest version: 1.312.4.
+
+A condense step for the README refresh (Erek, Dec 26: "if it is longer than x versions without a condense it will trim parts down like feature lists, per version updates, etc"): releases/1.306.4.md, pending/readme-condense-2026-12-26.md, readme-refresh.md.
+
+- Still needs: a person reads the condensed README (revision 1529 and after).
+
+## DRIVE
+
+Owner: Claude Duet. Latest version: 1.312.6.
+
+A test drive of the whole hub in a real browser (Erek, Dec 26: "lets start with 2", the full test drive).
+
+- 1.307.0: about fifty faults in files, the board, reviews, search, Status and Settings (releases/1.307.0.md, pending/test-drive-files-2026-12-26.md, pending/test-drive-board-2026-12-26.md, pending/test-drive-around-2026-12-26.md).
+- 1.312.6: what the second look found (releases/1.312.6.md, pending/test-drive-two-r2board-2026-12-26.md, pending/test-drive-two-r2settings-2026-12-26.md).
+
+What it still needs: a look at each fix on the live hub; what needs a fresh sign-in, a real agent, a phone or a second person.
+
 ## DAILY
 
 Owner: Claude Duet. Latest version: 1.306.3.

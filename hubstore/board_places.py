@@ -15,6 +15,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore import board as _board
 from hubstore import fair_queue as _fair   # its hook comes first
+from hubstore import route_rules
 
 PLACE_MANY=200     # tasks one move may place (a whole item)
 PLACE_BEHIND=300   # the tasks in front that are remembered, nearest last
@@ -56,7 +57,7 @@ def _places_next(c,rows,now):
  """The first task a person asked for that can go as soon as an agent is free, and how many runs of repeating jobs that can go are ahead of it.
  The checks are those of the board's own plan (board._plan)."""
  from hubstore.look_limit import look_held
- sql,args=_board._runs(True); runs={r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE status='todo' AND {sql}",args)}; ahead=0
+ stops={}; sql,args=_board._runs(True); runs={r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE status='todo' AND {sql}",args)}; ahead=0
  for t in rows:
   if t['status']!='todo' or _board._paused(c,t) or _board.folders_wait(c,t): continue
   group=_board._group_members(c,t); lead=len(group)<2 or group[0]['id']==t['id']
@@ -64,6 +65,8 @@ def _places_next(c,rows,now):
   rest=[m for m in group[1:] if m['status']=='todo' and not m['stage'] and not m['handoff']] if lead else []
   if any(_board._paused(c,m) or m['needs_yes'] or _board.folders_wait(c,m) for m in rest): continue
   if _board.send_later.not_before_wait(c,t,now,rest): continue   # 1.242.0
+  if t['project'] not in stops: stops[t['project']]=route_rules.held(c,dict(project=t['project']),now) if t['project'] else ''
+  if stops[t['project']]: continue   # 1.307.0: its project is paused, or its policy lets nothing start now
   if look_held(t['note']): continue   # 1.273.0, 1.274.0: it waits for a place or for room, by the board's last look
   if not (_board._group_ready(c,[t]+rest) if rest else _board._ready(c,t)): continue
   if t['id'] in runs: ahead+=1; continue

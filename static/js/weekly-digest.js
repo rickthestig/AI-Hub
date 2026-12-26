@@ -48,7 +48,8 @@ function weeklyDigestForm(c){
   const field=(text,control)=>{const l=el('label',text);l.append(control);return l};
   const on=tick('weekly-digest-on','Send the digest every week',c.on);
   const day=document.createElement('select');day.id='weekly-digest-day';
-  (typeof weekOrder==='function'?weekOrder():[0,1,2,3,4,5,6]).forEach(i=>{const o=el('option',WEEKLY_DIGEST_DAYS[i]);o.value=String(i);day.append(o)});   // 1.217.0: the list starts on the person's first day of the weekday.value=String(c.weekday);
+  (typeof weekOrder==='function'?weekOrder():[0,1,2,3,4,5,6]).forEach(i=>{const o=el('option',WEEKLY_DIGEST_DAYS[i]);o.value=String(i);day.append(o)});   // 1.217.0: the list starts on the person's first day of the week
+  day.value=String(c.weekday);   // 1.312.6: this stood at the end of the line above, inside its comment, so the box showed the first day of the list
   const time=document.createElement('input');time.type='time';time.id='weekly-digest-time';time.value=String(c.hour).padStart(2,'0')+':'+String(c.minute).padStart(2,'0');
   const zone=document.createElement('input');zone.type='text';zone.id='weekly-digest-tz';zone.maxLength=64;zone.autocomplete='off';zone.spellcheck=false;
   zone.value=c.tz&&c.tz!=='UTC'?c.tz:((Intl.DateTimeFormat().resolvedOptions().timeZone)||'UTC');

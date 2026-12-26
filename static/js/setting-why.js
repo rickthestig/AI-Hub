@@ -22,7 +22,7 @@ async function seOpen(setting,projectId){
   const d=seDialog();
   const got=await api('setting_effective',{project_id:projectId,setting});
   const name=(typeof projects!=='undefined'&&Array.isArray(projects)&&projects.find(p=>p.id===projectId)||{}).name||projectId;
-  const h=el('h2',SE_NAMES[setting]+' · '+name);h.id='se-title';
+  const h=el('h2',SE_NAMES[setting]+' · '+name);h.id='se-title';const head=el('div',undefined,'dialog-head');head.append(h);
   const body=el('div',undefined,'dialog-body se-body');
   const part=(title,...n)=>{const s=el('section');s.append(el('h3',title),...n);body.append(s)};
   part('What holds now',el('p',seVal(got.value)));
@@ -55,7 +55,7 @@ async function seOpen(setting,projectId){
   part('Reset',resets,resetOut);
   const close=el('button','Close');close.type='button';close.onclick=()=>d.close();
   const acts=el('div',undefined,'actions');acts.append(close);
-  d.replaceChildren(h,body,acts);if(!d.open)(typeof openDialog==='function'?openDialog(d):d.showModal());
+  d.replaceChildren(head,body,acts);if(!d.open)(typeof openDialog==='function'?openDialog(d):d.showModal());
   return got;
 }
 // The Tools entry: one button per setting.

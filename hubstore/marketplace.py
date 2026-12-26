@@ -466,6 +466,7 @@ def market_list_add(kind: str,name: str,pin: int=0,note: str='',_actor=None):
    r=c.execute('SELECT origin FROM plugins WHERE id=?',(name,)).fetchone() if isinstance(name,str) else None
    if not r: raise ValueError('No such plugin')
    if r[0]=='bundled': raise ValueError('Plugins that come with the hub are on every hub already: list your own')
+   if _mk_pl._pl_load(_mk_pl._pl_row(c,name))['m'].get('app'): raise ValueError(MK_SCREENS)
   if not _mk_listed_content(c,kind,name,pin): raise ValueError('No such skill' if kind=='skill' else 'No such plugin')
   if not c.execute('SELECT 1 FROM market_listings WHERE kind=? AND name=?',(kind,name)).fetchone() and c.execute('SELECT COUNT(*) FROM market_listings').fetchone()[0]>=MK_LISTINGS_MAX:
    raise ValueError(f'A hub lists up to {MK_LISTINGS_MAX} items')
@@ -570,6 +571,11 @@ def market_browse(id: str,_actor=None):
  _mk_look(id)
  with connect() as c: return _mk_source_view(c,_mk_source_row(c,id))
 
+MK_SCREENS='Plugins with screens of their own are not shared over the marketplace: give their ZIP, or their GitHub repository'
+def _mk_plugin(content):
+ m=_mk_pl._pl_manifest(content.get('manifest'))
+ if m.get('app'): raise ValueError(MK_SCREENS)   # 1.310.0: a listing holds a manifest, not files
+ return m
 def _mk_preview(kind,content,version):
  if kind=='skill':
   files=content.get('files')
@@ -577,7 +583,7 @@ def _mk_preview(kind,content,version):
   said=_mk_marks.planted_skill(files,_cut(str(content.get('changelog') or ''),2000))
   with connect() as c: marks=_mk_marks.planted_look(c,sorted(said.items()),'skill')   # 1.234.0
   return dict(version=version,planted=_mk_marks.planted_plain(marks,said),changelog=_cut(str(content.get('changelog') or ''),2000),files=[dict(path=p,text=t) for p,t in sorted(files.items()) if isinstance(t,str)])
- m=_mk_pl._pl_manifest(content.get('manifest'))
+ m=_mk_plugin(content)
  m['source']={}
  return _mk_pl._pl_preview(m,None,'market','')
 def market_preview(id: str,kind: str,name: str,_actor=None):
@@ -605,7 +611,7 @@ def _mk_put(c,row,kind,name,version,digest,content,by,update=False):
   out=_mk_sk._skill_store(c,name,files,changelog or f'From {row["url"]} version {version}',description,author)
   local=out['version']
  else:
-  m=_mk_pl._pl_manifest(content.get('manifest')); m['source']={}
+  m=_mk_plugin(content); m['source']={}
   if m['id']!=name: raise ValueError(f"The item holds the plugin {m['id']}, not {name}")
   why=_mk_pl._pl_needs_hub(m)
   if why: raise ValueError(why)
@@ -664,7 +670,7 @@ def _mk_check_source(sid,auto,by):
   if not _mk_newer(k[0],version,have['version']): continue
   found+=1
   if auto and k[0]=='plugin':   # 1.234.0: looked at before the write lock is taken
-   try: _mk_marks.planted_plugin_ready(_mk_pl._pl_manifest(content.get('manifest')))
+   try: _mk_marks.planted_plugin_ready(_mk_plugin(content))
    except (ValueError,PermissionError): pass   # refused below as well
   with connect() as c:
    c.execute('BEGIN IMMEDIATE')
@@ -674,7 +680,7 @@ def _mk_check_source(sid,auto,by):
    applied=False
    if auto and k[0]=='plugin' and c.execute('SELECT 1 FROM plugins WHERE id=?',(k[1],)).fetchone():
     try:
-     m=_mk_pl._pl_manifest(content.get('manifest')); m['source']={}
+     m=_mk_plugin(content); m['source']={}
      p=_mk_pl._pl_load(_mk_pl._pl_row(c,k[1]))
      if _mk_pl._pl_safe(p,m) and not _mk_marks.planted_holds_update(c,p['m'],m): _mk_put(c,row,k[0],k[1],version,digest,content,by+' (a safe update, by itself)',update=True); applied=True
     except (ValueError,PermissionError): applied=False
@@ -703,9 +709,9 @@ def market_update_apply(kind: str,name: str,approve: list | None=None,_actor=Non
   try: _mk_put(c,row,kind,name,pend['version'],pend['digest'],content,_mk_by(_actor),update=True)
   except PermissionError as e:
    new=e.args[0]
-   if not isinstance(approve,list) or any(x not in approve for x in new): raise ValueError('Approve the new permissions this version needs: '+'; '.join(_mk_pl.PL_PERMS[x] for x in new)) from None
+   if not isinstance(approve,list) or any(x not in approve for x in new): raise ValueError('Approve the new permissions this version needs: '+'; '.join(_mk_pl._pl_perm_text(x) for x in new)) from None
    p=_mk_pl._pl_load(_mk_pl._pl_row(c,name))
-   c.execute('UPDATE plugins SET approved=? WHERE id=?',(json.dumps(sorted(set(p['approved'])|set(new),key=list(_mk_pl.PL_PERMS).index)),name))
+   c.execute('UPDATE plugins SET approved=? WHERE id=?',(json.dumps(_mk_pl._pl_sorted(set(p['approved'])|set(new))),name))
    _mk_put(c,row,kind,name,pend['version'],pend['digest'],content,_mk_by(_actor),update=True)
   return _mk_answer(c,_actor)
 def market_update_skip(kind: str,name: str,_actor=None):

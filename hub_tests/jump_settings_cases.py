@@ -15,7 +15,7 @@ class JumpSettingsFileTests(unittest.TestCase):
     def test_one_word_list_and_one_way_to_open_a_setting(self):
         page, palette = _read('static/js/settings-page.js'), _read('static/ui/command-palette.js')
         # Find a setting walks the tabs and panels through settingsFindEach; Jump to reads the same walk through settingsFindList.
-        self.assertIn('settingsFindEach(match);', page)
+        self.assertIn('settingsFindEach((key,title,panel,words,name)=>rows.push(', page)
         self.assertIn('settingsFindEach=function(match){', page)
         self.assertIn('function settingsFindList(){', page)
         self.assertIn('window.jumpToExtras.push(settingsJump);', page)
@@ -29,12 +29,12 @@ class JumpSettingsFileTests(unittest.TestCase):
         # a tab that is not shown, a hidden panel and a panel inside a hidden part are skipped by the walk itself
         walk = page[page.index('settingsFindEach=function(match){'):page.index('search.oninput=update;')]
         self.assertIn("if($('settings-tabs-'+key).hidden)continue;", walk)
-        self.assertIn('if(panel.hidden||(ancestor&&ancestor!==pane))continue;', walk)
+        self.assertIn('if(panel.hidden||(ancestor&&ancestor!==pane&&pane.contains(ancestor)))continue;', walk)
 
     def test_the_order_is_written_down_where_it_is_decided(self):
         palette = _read('static/ui/command-palette.js')
         self.assertIn("const ORDER = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};", palette)
-        self.assertIn('function rank(a, q) {', palette)
+        self.assertIn('function rank(a, q, loose) {', palette)
         self.assertIn('SETTINGS_MAX = 8', palette)
         self.assertIn('named.concat(found)', palette)   # what the search inside the hub finds still follows the names
         self.assertIn('lines = null;', palette)          # the list is read again each time Jump to opens

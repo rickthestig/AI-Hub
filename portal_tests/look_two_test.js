@@ -63,7 +63,7 @@ let done=false;process.on('exit',()=>{if(!done)process.exitCode=1});
     const p=env(['js/approvals.js'],{ids:{'approvals-list':'div'},pre:'var portalMay=()=>true;async function approvalsNotes(){return true}'}),item=(n,o)=>p.run('approvalsRow')({id:'lesson:'+n,kind:'lesson',what:'keep a lesson from board reviews as a memory of Hub',name:'Lesson: Say **what** `'+n+'` is…',text:'Reviews asked: say `'+n+'`.',project_name:'Hub',at:1,seen:1,target:'memory',...o});
     const title=n=>p.flat(p.walk(n).find(x=>x.tag==='strong')),a=item('a.md');same([title(a),title(item('b.md'))],['Say what a.md is…','Say what b.md is…']);
     assert.match(p.flat(a),/Keep a lesson from board reviews as a memory of Hub\. Reviews asked: say a\.md\./);assert.equal(p.run('approvalsPlain')('**all** of src/**/*.py'),'all of src/**/*.py');
-    p.button(a,'Approve').onclick();await settle();const q=p.run('asked.pop()');assert.match(q.text,/^Say what a\.md is…\n\nKeep a lesson/);
+    p.run('approvalsFresh=async()=>{}');p.button(a,'Approve').onclick();await settle();const q=p.run('asked.pop()');assert.match(q.text,/^Say what a\.md is…\n\nKeep a lesson/);
     assert.equal(title(p.run('approvalsRow')({id:'d1',kind:'deploy',what:'pull revision 3',at:1})),'Pull revision 3');
   }
   { // a lesson's name and facts are two things

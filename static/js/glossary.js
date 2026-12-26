@@ -163,13 +163,24 @@ function glossSeen(panel,seen){
   }
   return s;
 }
+/* A project's own name is no word of the hub's (hub 1.307.0): "Test board (old)" gets no line under board. The places [from, to] in the text where one stands. A
+   name that is just the word itself is left out: there it cannot be told from the word. */
+function glossNamed(text){
+  const out=[],low=text.toLowerCase();
+  for(const p of typeof projects!=='undefined'&&Array.isArray(projects)?projects:[]){
+    const name=String(p&&p.name||'').toLowerCase();if(name.length<4||glossWordTo.has(name))continue;
+    for(let i=low.indexOf(name);i>=0;i=low.indexOf(name,i+name.length))out.push([i,i+name.length]);
+  }
+  return out;
+}
 function glossWrap(node,st,seen){
-  const text=node.nodeValue,hits=[];let m;
+  const text=node.nodeValue,hits=[];let m,named=null;
   if(!node.parentNode)return 0;
   glossRe.lastIndex=0;
   while((m=glossRe.exec(text))){
     const t=glossWordTo.get(m[2].toLowerCase().replace(/\s+/g,' '));
     if(!t||!glossApplies(t,st.view))continue;
+    const at=m.index+m[1].length;named=named||glossNamed(text);if(named.some(([a,b])=>at<b&&at+m[2].length>a))continue;
     const s=glossSeen(st.panel,seen);
     if(s.has(t.id))continue;
     s.add(t.id);hits.push([m.index+m[1].length,m[2].length,t]);

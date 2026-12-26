@@ -73,7 +73,7 @@ function keyHygienePersonButton(u,after){   // Settings, People: one person's ro
 }
 function keyHygieneBuild(){
   if($('settings-key-hygiene')||!$('settings-pane-security'))return;
-  const p=settingsPanel('security','settings-key-hygiene','Key hygiene','How long a key may be used before it must be replaced, and a reminder before then. A computer with client aihub-1.22.0 or later replaces its own key before the reminder would go. A new or changed limit counts from the moment you save it, so no key stops at once. Each key\'s last use and its networks are on Connections.');
+  const p=settingsPanel('security','settings-key-hygiene','Key hygiene','How long a key may be used before it must be replaced, and a reminder before then. A computer with client aihub-1.22.0 or later replaces its own key before the reminder would go. A new or changed limit counts from the moment you save it, so no key stops at once. Each key\'s last use and its networks are on Connect devices, under Details.');
   const form=el('form');form.id='key-hygiene-form';
   const box=el('div',undefined,'field-pair');
   for(const [k,label,max] of [...KEY_HYGIENE_FIELDS,...KEY_HYGIENE_PEOPLE]){

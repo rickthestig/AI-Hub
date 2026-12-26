@@ -69,7 +69,7 @@ async function selfForm(r,host,again){
 function selfLine(...parts){const s=el('small',undefined,'muted self-line');s.append(...parts);return s}
 function selfRow(r,g,again,hub){
   const box=el('div',undefined,'token-row self-run'),info=el('span',undefined,'row-info'),acts=el('span',undefined,'row-actions'),head=el('span',undefined,'row-title');
-  box.dataset.self=r.kind+':'+r.id;head.append(el('strong',r.name),' ',pill(g.kinds[r.kind],'neutral'));if(hub&&r.project_name)head.append(' ',el('small',r.project_name,'muted'));
+  box.dataset.self=r.kind+':'+r.id;head.append(el('strong',r.name));if(r.name.toLowerCase()!==String(g.kinds[r.kind]).toLowerCase())head.append(' ',pill(g.kinds[r.kind],'neutral'));if(hub&&r.project_name)head.append(' ',el('small',r.project_name,'muted'));
   info.append(head,selfLine(r.starts+'.',...(r.next?[' Next: ',timeEl(r.next),'.']:r.on&&r.next_says?[' Next: '+r.next_says.toLowerCase()+'.']:[])));
   const [word,tone]=SELF_STATES[r.last.state]||[];
   info.append(r.last.at?selfLine('Last: ',timeEl(r.last.at),' ',pill(word,tone),r.last.detail?' '+r.last.detail:''):selfLine('It has not run yet.'));

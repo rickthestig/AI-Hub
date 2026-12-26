@@ -121,7 +121,7 @@ ADMIN_ACTOR_OPS|={'app_errors_list','app_errors_get','app_errors_set','app_error
 _QN_OPS=frozenset({'quick_notes_list','quick_note_add','quick_note_set','quick_note_sorted','quick_note_back','quick_note_remove','quick_note_file_put','quick_note_file_drop','quick_note_file','quick_note_files_out'})
 ROLE_OPS.update({r:ROLE_OPS[r]|_QN_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_QN_OPS   # 1.292.0: everybody's own quick notes and nobody else's (hubweb/note_ops.py)
 _MW_OPS=frozenset({'my_words_list','my_words_save','my_words_used','my_words_remove'})
-ROLE_OPS.update({r:ROLE_OPS[r]|_MW_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_MW_OPS|{'request_files_again'}   # 1.305.0: everybody's own words; the files of an earlier request are an owner's (hubweb/words_ops.py)
+ROLE_OPS.update({r:ROLE_OPS[r]|_MW_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_MW_OPS|{'request_files_again','plugin_screens','plugin_open','plugin_call','plugin_update_put','plugin_parts_get','plugin_part_put','plugin_data_export'}   # 1.305.0: everybody's own words; the files of an earlier request are an owner's (hubweb/words_ops.py). 1.310.0: owners only, and whose name a screen's work carries (hubweb/plugin_ops.py)
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')
 _PERSON_ARGS=dict(person_set='id',guardrail_person_set='user',sso_identity_remove='user',sso_invite='user',project_member_set='user',tokens_create='user',
@@ -296,16 +296,17 @@ def admins_list():
   warning=('Only one owner can sign in' if owners+account==1 else 'No owner can sign in')+': add a co-owner, or seal a break-glass code, so one lost passkey or one person away does not lock the hub.'
  return dict(mode=mode,roles=[dict(id=k,label=ROLE_LABELS[k],text=ROLE_TEXT[k]) for k in ADMIN_ROLES],admins=admins,hub_account_can_sign_in=account,
   owners_can_sign_in=owners,warning=warning,break_glass=bg)
-def portal_whoami(_actor=None,_break_glass=False):
+def portal_whoami(_actor=None,_break_glass=False,_step_up=None):
  """Admin (portal): who this portal session is: the hub's own account (hub_account, perhaps through break-glass) or a hub admin (name, role,
- and the operations their role may call), the hub mode, and the break-glass banner when it was used and nobody acknowledged it yet."""
+ and the operations their role may call), the hub mode, and the break-glass banner when it was used and nobody acknowledged it yet. step_up (1.307.0): {url} when a
+ yes from this session needs a fresh sign-in first, else null; the hub decides that itself at each call."""
  with connect() as c: mode=hub_mode(c); bg=_bg_view(c)
  banner=dict(used_at=bg['used_at'],used_from=bg['used_from']) if bg['state']=='used' else None
- if not _actor: return dict(hub_account=True,name='Hub account',role='owner',label='Owner',mode=mode,break_glass=bool(_break_glass),banner=banner,ops=None)
+ if not _actor: return dict(hub_account=True,name='Hub account',role='owner',label='Owner',mode=mode,break_glass=bool(_break_glass),banner=banner,ops=None,step_up=_step_up)
  role=_actor['role']
  ops=None if role=='owner' else sorted(ROLE_OPS.get(role,()))
  return dict(hub_account=False,user=_actor['user'],name=_actor['name'],role=role,label=ROLE_LABELS.get(role,role),mode=mode,break_glass=False,banner=banner,ops=ops,
-  hub_account_only=sorted(HUB_ACCOUNT_ONLY))
+  hub_account_only=sorted(HUB_ACCOUNT_ONLY),step_up=_step_up)
 def admin_role_set(user: str,role: str='',confirm: bool=False,_actor=None):
  """Admin (portal), owners only, fresh sign-in: give a person a hub admin role (owner, security, people or auditor), change it, or take it away
  (role ''). A role given here is never changed by the sign-in group rules. Nobody changes their own role. Taking the owner role from the last

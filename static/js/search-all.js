@@ -145,12 +145,14 @@ async function showFoundTask(id){
   }
   openDialog(d);
 }
+/** A checkpoint's notes stand in the project's History, not on the tab that was open last (1.307.0). */
+async function openFoundNote(project,revision){await openProject(project,revision);if(typeof current!=='undefined'&&current&&current.id===project&&typeof showPane==='function')showPane('history')}
 /** Open a hit where it lives: a project or one of its revisions, the file preview, the memory or skill dialog, or the handoff. */
 async function openSearchHit(kind,h,words=[]){
   if(kind==='files'&&h.line&&typeof fdOpen==='function')return fdOpen({...h,find:words.join(' ')});   // 1.300.0: at its line
   if(kind==='files'||kind==='old_files')return openFoundFile(h,words);
   if(kind==='projects')return openProject(h.project);
-  if(kind==='notes')return openProject(h.project,h.revision);
+  if(kind==='notes')return openFoundNote(h.project,h.revision);
   if(kind==='memories'){
     await memoriesLoad();   // static/js/memories.js: a fresh list; 1.301.0: over the page you are on
     const m=memoryList.find(x=>x.name===h.name&&(h.hub_wide?x.hub_wide:!x.hub_wide&&x.project_id===h.project_id));

@@ -43,6 +43,7 @@ from hubstore.prompt_handoffs import _tidy as _prompt_tidy
 from hubstore.review_store import review_tidy
 from hubstore.quick_notes import qn_forget_person, qn_tidy   # its table too, for the triggers below (1.292.0)
 from hubstore.my_words import mw_forget_person   # the same (1.305.0)
+import hubstore.plugin_store   # noqa: F401  (its table, for the triggers below; 1.310.0)
 from hubstore.revisions import _project_delete_in
 from hubstore.teamwork import _teamwork_values, hub_mode
 from hubstore.usage_cost import _uc_conf
@@ -88,6 +89,7 @@ _KEEP+=(('quick_notes',"''",'OLD.owner',f'OLD.owner IN {HELD_USERS}'),)   # 1.29
 _KEEP+=(('outside_calls','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.261.0: what came from outside (hubstore/outside_store.py)
 _KEEP+=(('write_ups','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'),)   # 1.297.0: drafts of Write it up (hubstore/write_ups_store.py)
 _KEEP+=(('my_words',"''",'OLD.owner',f'OLD.owner IN {HELD_USERS}'),)   # 1.305.0: the texts a person keeps for themselves (hubstore/my_words.py)
+_KEEP+=(('plugin_items','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.310.0: what plugins keep in a project (hubstore/plugin_store.py)
 def _json(c,table,ref):
  return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
 def _copy(c,table,project_expr,user_expr,ref='OLD'):
@@ -335,6 +337,8 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'flow_starts','SELECT s.* FROM flow_starts s JOIN recipes x ON x.routine=s.routine WHERE x.project=?',(project_id,))   # 1.242.0 (hubstore/flow_starts.py)
   _maybe(ex,c,'flow_start_log','SELECT * FROM flow_start_log WHERE project=? ORDER BY id DESC',(project_id,))
   _maybe(ex,c,'revision_names','SELECT revision,name,by_whom,at FROM revision_names WHERE project=? ORDER BY revision DESC',(project_id,))   # 1.243.0 (hubstore/revision_names.py)
+  _maybe(ex,c,'plugin_items','SELECT * FROM plugin_items WHERE project=? ORDER BY plugin,coll,id',(project_id,))   # 1.310.0: what plugins keep in it (hubstore/plugin_store.py), and what they asked the board for
+  _maybe(ex,c,'plugin_asks','SELECT * FROM plugin_asks WHERE project=? ORDER BY at DESC',(project_id,))
   _maybe(ex,c,'review_notes','SELECT * FROM review_notes WHERE project=? ORDER BY created DESC',(project_id,))   # 1.243.0 (hubstore/review_notes.py)
   _maybe(ex,c,'suggestions',"SELECT * FROM lesson_more WHERE project=? AND person='' ORDER BY at DESC",(project_id,))   # 1.253.0: the hub account's own (hubstore/session_lessons.py); another person's are in their own export
   _maybe(ex,c,'previews_opened','SELECT * FROM preview_openings WHERE project=? ORDER BY created DESC',(project_id,))   # 1.246.0 (hubstore/preview_open.py)

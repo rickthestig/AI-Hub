@@ -91,6 +91,8 @@ def hub_status(device_id=None,include_storage: bool=True):
   out['backup']=_backup_state(c); out['offsite']=offsite_summary(c)
   out['storage']=_ha.status(c if PG else None)   # 1.67.0: SQLite or PostgreSQL, and with a standby who is active and who waits
   if include_storage: out.update(_file_storage(c))
+  from hubstore.hub_health import clients_late
+  out['clients_late']=clients_late(c,now)   # 1.307.0: Checks counts an older client when What is wrong does
  out['alerts']=alerts(); out['warnings']=[a['text'] for a in out['alerts']]  # warnings: the same list as plain text, for older portals and clients
  out['background']=loop_problems()   # 1.228.0: background jobs whose last run failed; one that failed twice in a row warns here before it alerts
  out['warnings']+=[loop_words(p) for p in out['background'] if p['times']>1 and not p['alert']]

@@ -10,7 +10,10 @@ const RD_TOC='aihub.md.contents',RD_TOC_MIN=4,RD_TOC_MOST=400,RD_TOC_ROOM=760;
 const RD_CALLS={note:['Note','info'],tip:['Tip','success'],important:['Important','accent'],warning:['Warning','warn'],caution:['Caution','danger']};
 function rdGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function rdSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-function rdScroll(n,block){n.scrollIntoView({block:block||'start',behavior:typeof motionOK==='function'&&motionOK()?'smooth':'auto'})}
+function rdScroll(n,block){   // 1.312.6: inside the part that scrolls, so that what was pressed stays under the hand
+  const smooth=typeof motionOK==='function'&&motionOK();
+  if(typeof paneShow==='function')paneShow(n,block||'start',smooth);else n.scrollIntoView({block:block||'start',behavior:smooth?'smooth':'auto'});
+}
 function rdCall(b,ctx){
   const [name,kind]=RD_CALLS[b.call],n=el('div',undefined,'rd-call rd-call-'+kind),head=el('p',undefined,'rd-call-name');
   n.setAttribute('role','note');n.setAttribute('aria-label',name);head.append(name);
@@ -79,20 +82,32 @@ function rdPage(box,body,file,hit){
 function rdContents(body,root,heads){
   const wide=body.clientWidth>=RD_TOC_ROOM,d=el('details',undefined,'rd-toc'),ul=el('ul'),cols=el('div',undefined,'rd-cols'),nav=el('nav');
   nav.setAttribute('aria-label','Contents');d.append(el('summary','Contents'),nav);nav.append(ul);d.open=wide&&rdGet(RD_TOC)!=='closed';
+  if(!body.clientWidth&&typeof ResizeObserver==='function'){   // 1.312.6: drawn while another tab shows, it has no width yet: open or folded is decided when it gets one
+    const ro=new ResizeObserver(()=>{if(!body.contains(d)){ro.disconnect();return}if(!body.clientWidth)return;ro.disconnect();d.open=body.clientWidth>=RD_TOC_ROOM&&rdGet(RD_TOC)!=='closed';where()});ro.observe(body);
+  }
   const rows=heads.map(x=>{
     const li=el('li',undefined,'rd-toc-'+x.level),b=el('button',x.text,'link-button');b.type='button';
-    b.onclick=()=>{if(body.clientWidth<RD_TOC_ROOM)d.open=false;else mark(b);rdToHead(x.h)};li.append(b);ul.append(li);return b});
+    b.onclick=()=>{const beside=body.clientWidth>=RD_TOC_ROOM;if(!beside)d.open=false;rdToHead(x.h);if(beside){mark(b);went=spot()}};li.append(b);ul.append(li);return b});
   d.firstElementChild.onclick=()=>{if(body.clientWidth>=RD_TOC_ROOM)rdSet(RD_TOC,d.open?'closed':'open')};   // before it turns
   body.classList.add('rd-long');body.replaceChildren(cols);cols.append(d,root);
   let now=null;
   const mark=b=>{if(b===now)return;if(now)now.removeAttribute('aria-current');now=b;if(!b)return;b.setAttribute('aria-current','true');
     const r=b.getBoundingClientRect(),q=d.getBoundingClientRect();if(r.top<q.top||r.bottom>q.bottom)d.scrollTop+=r.top-q.top-q.height/2};
-  if(typeof IntersectionObserver!=='function')return;
-  const io=new IntersectionObserver(es=>{   // where you are: the last heading that has passed the upper part of what shows
-    if(!root.isConnected){io.disconnect();return}
-    const line=es[0].rootBounds?es[0].rootBounds.bottom:innerHeight*.35;let at=-1;heads.forEach((x,i)=>{if(x.h.getBoundingClientRect().top<line)at=i});mark(rows[Math.max(at,0)]);
-  },{rootMargin:'0px 0px -65% 0px'});
-  for(const x of heads)io.observe(x.h);
+  // Where you are (1.312.6): the last heading that has reached the top of the part that scrolls, whichever that is now: the pane, a pop-up or the page. A heading that was
+  // pressed stays marked until something scrolls again, also when the text ends too soon to bring it to the top.
+  let went='',due=false;
+  const pane=()=>typeof paneOf==='function'?paneOf(root):null,spot=()=>{const p=pane();return (p?p.scrollTop:'')+'|'+(typeof scrollY==='number'?scrollY:'')};
+  const where=()=>{
+    if(!body.clientWidth||spot()===went)return;
+    went='';const p=pane(),top=(p?p.getBoundingClientRect().top+p.clientTop:0)+(parseFloat(getComputedStyle(heads[0].h).scrollMarginTop)||0)+4;let at=-1;
+    heads.forEach((x,i)=>{if(x.h.getBoundingClientRect().top<=top)at=i});mark(rows[Math.max(at,0)]);
+  };
+  const seen=e=>{
+    if(!root.isConnected){document.removeEventListener('scroll',seen,true);return}
+    if(due||e.target!==document&&!e.target.contains?.(root))return;
+    due=true;requestAnimationFrame(()=>{due=false;if(root.isConnected)where()});
+  };
+  document.addEventListener('scroll',seen,{capture:true,passive:true});requestAnimationFrame(()=>{if(root.isConnected)where()});
 }
 function rdHeadLinks(root,file){
   if(typeof fileLinkHash!=='function'||typeof copyText!=='function'||!file||!file.project_id||!fileLinkNewest(file))return;

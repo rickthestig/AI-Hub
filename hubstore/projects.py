@@ -5,19 +5,23 @@ from hubstore import environments, hosted_limits
 from hubstore.formats import _brief, _cut, clean_path
 from hubstore.lookups import _manifest, project
 from hubstore.project_groups import pl_looks
+from hubstore.real_work import real_work, rw_is_undo, rw_upkeep
 from hubstore.revision_names import rev_names
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES   # hub 1.219.0: get_project says the limits a save meets (upload_limits)
 
 def list_projects():
- """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, the group its owner put it in (group, where there is one), and one line about the latest checkpoint."""
+ """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, the group its owner put it in (group, where there is one), and one line about the latest save that is real work (last: the hub's own upkeep and README refreshes are passed over; last.revision then says which save it is)."""
  with connect() as c:
   out=[]
   guarded={r[0] for r in c.execute('SELECT project FROM protected')}
   unbounded={r[0] for r in c.execute('SELECT project FROM project_limits')}; looks=pl_looks(c)   # 1.295.0: its group, colour and mark, where they are set (hubstore/project_groups.py)
   for r in c.execute('SELECT p.*,f.archived AS flag,k.metadata AS meta FROM projects p LEFT JOIN project_flags f ON f.project=p.id LEFT JOIN checkpoints k ON k.project=p.id AND k.revision=p.revision ORDER BY p.updated DESC'):
-   meta=json.loads(r['meta']) if r['meta'] else {}
+   meta=json.loads(r['meta']) if r['meta'] else {}; at=r['revision']
+   if meta and (rw_is_undo(meta) or rw_upkeep(c,meta)):   # 1.312.6: nor does an Undo; 1.307.0: the start page the hub wrote last says nothing about the work (hubstore/real_work.py)
+    done=real_work(c,r['id'],at)['done']
+    if done: meta,at=done['meta'],done['revision']
    out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),protected=r['id'] in guarded,no_file_limit=r['id'] in unbounded,
-    last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device','')),**looks.get(r['id'],{})))
+    last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''),**({} if at==r['revision'] else dict(revision=at))),**looks.get(r['id'],{})))
   return out
 RESERVED=('AI Hub Agent Kit',)   # clients find the Agent Kit by this name and run its installer (client/aihubclient/kit.py): only one may exist
 # hub 1.203.0 (UX-12): one project for one intent. A portal or agent that sends request_id gets a receipt, written in the same transaction as
@@ -74,7 +78,8 @@ def create_project(name: str, description: str='', environment: str='', request_
  if request_id: out=dict(out,state='created',replayed=False)
  return out
 def get_project(project_id: str, revision: int | None=None, history: bool=True, history_limit: int=20, full_history: bool=False, include_context: bool=False):
- """Read project state, the current (or a historical) file manifest, and the saved handoff context in `checkpoint`. `history` is a summary list: the newest
+ """Read project state, the current (or a historical) file manifest, and the saved handoff context in `checkpoint` (`work`, when there: the newest save that is real work, and the newest prompt and next steps, each with its
+ revision, where the selected save has none of its own). `history` is a summary list: the newest
  history_limit revisions (default 20, up to 500) with a one-line summary, model and device each. Pass full_history=true for every checkpoint's complete prompt
  and notes (large), or history=false to skip the list. Revisions that were pruned appear with pruned=true and only their summary. Set include_context=true for languages, suggested reading paths and Docker profile hints inferred from the selected manifest."""
  with connect() as c:
@@ -85,6 +90,10 @@ def get_project(project_id: str, revision: int | None=None, history: bool=True, 
    if c.execute('SELECT 1 FROM pruned WHERE project=? AND revision=?',(project_id,rev)).fetchone(): raise ValueError('Revision was pruned: only its summary is kept')
    raise ValueError('Revision not found')
   p.update(selected_revision=rev,manifest=json.loads(r['manifest']) if r else {},checkpoint=json.loads(r['metadata']) if r else {})
+  if r and rev!=p['revision']: p['selected_created']=r['created']   # 1.312.6: `updated` is the project's; an older revision says when it was saved itself
+  # 1.307.0: what was done last and what comes next, where the selected save itself does not say (hubstore/real_work.py); each says its revision
+  w=real_work(c,project_id,rev) if r else {}
+  if any(x and x['revision']!=rev for x in w.values()) or r and not w['done']: p['work']={k:x and dict(revision=x['revision'],created=x['created'],text=x['text']) for k,x in w.items()}
   p['archived']=bool(c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone())
   p['no_file_limit']=bool(c.execute('SELECT 1 FROM project_limits WHERE project=?',(project_id,)).fetchone())
   p['upload_limits']=dict(file=None if p['no_file_limit'] else MAX_FILE,save=None if p['no_file_limit'] else MAX_CHECKPOINT,files=MAX_FILES)   # 1.219.0: bytes per file and per save (None: this project is exempt) and files per project, so the portal can say what a save would be refused for before sending it

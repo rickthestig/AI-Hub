@@ -48,8 +48,8 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
   const attention=[];
   for(const r of (d.asks?.rows||[]).filter(r=>r.mine&&r.state==='open'))attention.push({kind:'ask',id:r.id,title:agentAskTitle(r),why:[r.computer,r.project_name||r.folder].filter(Boolean).join(' · '),urgent:true});   // 1.251.0
   if(typeof pplDue==='function')for(const t of pplDue(d.people?.tasks))attention.push({kind:'person',id:t.id,title:t.words,why:pplWhen(t),t,urgent:true});   // 1.259.0: your own tasks that are due, and what came back to you
-  if(d.incidents)for(const e of d.incidents.incidents||[])attention.push({kind:'decision',key:e.key,title:e.kind==='lesson'&&e.waiting>1?e.waiting+' lessons to keep or drop':e.what||'Approval requested',why:[e.project_name!==e.what&&e.project_name,e.kind==='lesson'&&e.waiting>1?'from board reviews':e.repeats?'came '+(e.repeats+1)+' times':'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' · ')||'Waiting for your decision',urgent:true});
-  else if(d.inbox)for(const w of d.inbox.waiting||[])attention.push({kind:'approval',id:w.id,title:w.what||w.title||w.project_name||'Approval requested',why:[w.project_name,w.asked_by].filter(Boolean).join(' · ')||'Waiting for your yes',urgent:true});
+  if(d.incidents)for(const e of d.incidents.incidents||[])attention.push({kind:'decision',key:e.key,title:e.kind==='lesson'&&e.waiting>1?e.waiting+' lessons to keep or drop':hcCap(e.what||'Approval requested'),why:[e.project_name!==e.what&&e.project_name,e.kind==='lesson'&&e.waiting>1?'from board reviews':e.repeats?'came '+(e.repeats+1)+' times':'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' · ')||'Waiting for your decision',urgent:true});
+  else if(d.inbox)for(const w of d.inbox.waiting||[])attention.push({kind:'approval',id:w.id,title:hcCap(w.what||w.title||w.project_name||'Approval requested'),why:[w.project_name,w.asked_by].filter(Boolean).join(' · ')||'Waiting for your yes',urgent:true});
   for(const t of open){
     if(t.plan&&(d.incidents||d.inbox))continue;   // 1.264.0: a plan to look at stands once, with Approvals
     if(t.status==='needs_you')attention.push({kind:'task',id:t.id,title:t.title,why:t.result&&!t.circle?.waits?'Ready for your review':t.note||'Needs your answer',urgent:true});
@@ -65,7 +65,7 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
   const recent=[];
   for(const t of (d.board?.columns?.done||[]).slice(0,5))recent.push({kind:'task',id:t.id,title:t.title,why:'Finished',at:t.updated});
   for(const p of d.deploys?.projects||[])for(const h of p.homes||[])if(h.state==='live')recent.push({kind:'deploy',project:p.project,title:p.name,why:'Live at revision '+p.revision+(p.homes.length>1?' on '+h.label:''),at:h.at||h.finished||0});
-  for(const p of projectsList.slice(0,5))recent.push({kind:'project',project:p.id,title:p.name,why:'Saved revision '+p.revision,at:p.updated});
+  for(const p of projectsList.slice(0,5))recent.push({kind:'project',project:p.id,title:p.name,why:p.revision?'Saved revision '+p.revision:'New project',at:p.updated});
   recent.sort((a,b)=>(b.at||0)-(a.at||0));
   const workers=d.insights?.workers;
   const fresh=workers?workers.filter(w=>w.age!=null&&w.age<900).length:null;
@@ -74,6 +74,8 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
     firstUse:!!(ok.list&&ok.board&&!(d.list||[]).length&&!tasks.length),
     caughtUp:!attention.length&&!!ok.board&&['incidents','inbox','deploys','asks','people'].every(k=>!asked.has(k)||ok[k])};
 }
+/* What is asked for, as the hub says it in the middle of a sentence ("save the change"), at the start of a line. */
+function hcCap(s){const a=[...String(s)];return a.length?a[0].toUpperCase()+a.slice(1).join(''):''}
 /* ---- drawing ---- */
 function hcOpen(x){
   if(x.kind==='ask')return agentAskOpen(x.id);   // 1.251.0 (static/js/agent-asks.js)

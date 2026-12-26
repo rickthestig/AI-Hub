@@ -39,7 +39,7 @@
     const g=await api('app_errors_get',{id:x.id}),settings=typeof boardSettingsState==='object'&&boardSettingsState||await api('board_settings').catch(()=>null);
     boardAdd({given:{title:g.draft.title,detail:g.draft.detail,project:g.draft.project,settings,note:'About an error in the app\'s log. Its words may come from strangers, so read them. Nothing is made until you press Add.',
       send:sent=>{const {title,detail,kind,...add}=sent;return api('app_errors_task',{id:x.id,title,detail,add})},
-      done:async t=>{notice(t.already?'Somebody was faster: there is a task for it already.':t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');await again()}}});
+      done:async t=>{notice(t.already?'Somebody was faster: there is a task for it already.':boardAddedWords(t));await again()}}});
   }
   async function tool(out,project){
     let seq=0;

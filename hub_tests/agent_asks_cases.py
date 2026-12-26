@@ -50,7 +50,8 @@ class AgentAskTests(_Http):
   self.assertEqual(self.look(a),dict(state='answered',fp=a['fp'],answer=dict(how='allow'))); self.assertEqual(self.look(a),dict(state='answered',fp=a['fp']))   # handed out once
   self.assertEqual(self.call('agent_ask_get',id=a['id'])['state'],'taken')
  def test_allowing_needs_a_fresh_sign_in_and_a_browser(self):
-  a=self.ask(); self.stale(); r=self.call('agent_ask_allow',_code=403,id=a['id'],fp=a['fp']); self.assertTrue(r['stepup']); self.assertEqual(self.look(a)['state'],'open')
+  a=self.ask(); self.assertIsNone(self.call('portal_whoami')['step_up']); self.stale(); self.assertEqual(self.call('portal_whoami',_step_up=None)['step_up'],dict(url=''))   # 1.307.0: told before the question, never by the caller
+  r=self.call('agent_ask_allow',_code=403,id=a['id'],fp=a['fp']); self.assertTrue(r['stepup']); self.assertEqual(self.look(a)['state'],'open')
   self.assertIn('portal\'s own sign-in',self.call('agent_ask_allow',self.web,403,id=a['id'],fp=a['fp'])['error'])   # the web token of a script on the hub's computer
   self.assertIn('portal\'s own sign-in',self.call('agent_ask_allow',self.web,403,id=a['id'],fp=a['fp'],_session_fresh=True)['error']); self.assertEqual(self.look(a)['state'],'open')
   self.call('agent_ask_answer',id=a['id'],fp=a['fp'],action='deny',words='use pnpm'); self.assertEqual(self.look(a)['answer'],dict(how='deny',words='use pnpm'))   # saying no does not

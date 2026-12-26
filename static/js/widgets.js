@@ -678,14 +678,16 @@ function donut(list,what,fmt,press,pick){
   const box=h('div',undefined,'widget-chart widget-donut'),sum=list.reduce((a,x)=>a+x[1],0)||1;
   const svg=svgEl('svg',{viewBox:'0 0 42 42',class:'widget-donut-svg',role:'img','aria-label':'By '+what+': '+list.map(([k,n])=>k+' '+fmt(n)).join(', ')});
   svg.append(svgEl('circle',{cx:21,cy:21,r:15.9155,class:'widget-donut-hole'}));
+  // 1.312.6: a colour goes by the name, not by the rank: two outcomes that change places keep theirs
+  const names=list.map(x=>x[0]).filter(k=>k!=='Other').sort(),colour=k=>k==='Other'?'wc-other':'wc-'+names.indexOf(k);
   let at=0;
-  list.forEach(([k,n],i)=>{
-    const part=n/sum*100,c=svgEl('circle',{cx:21,cy:21,r:15.9155,class:'widget-donut-part '+(k==='Other'?'wc-other':'wc-'+i),'stroke-dasharray':part.toFixed(2)+' '+(100-part).toFixed(2),'stroke-dashoffset':(25-at).toFixed(2)});
+  list.forEach(([k,n])=>{
+    const part=n/sum*100,c=svgEl('circle',{cx:21,cy:21,r:15.9155,class:'widget-donut-part '+colour(k),'stroke-dasharray':part.toFixed(2)+' '+(100-part).toFixed(2),'stroke-dashoffset':(25-at).toFixed(2)});
     const t=svgEl('title');t.textContent=k+': '+fmt(n);c.append(t);svg.append(c);at+=part;
     if(pick){c.setAttribute('class',c.getAttribute('class')+' is-live');c.addEventListener('click',()=>{if(!(arranger&&arranger.arranging()))pick(k)})}   // for a mouse; the names beside it are the buttons
   });
   const legend=h('ul',undefined,'widget-legend');
-  list.forEach(([k,n],i)=>{const li=h('li'),kids=[h('i',undefined,'widget-swatch '+(k==='Other'?'wc-other':'wc-'+i)),h('span',k,'widget-legend-name'),h('span',fmt(n)+' · '+Math.round(n/sum*100)+'%','muted')];
+  list.forEach(([k,n])=>{const li=h('li'),kids=[h('i',undefined,'widget-swatch '+colour(k)),h('span',k,'widget-legend-name'),h('span',fmt(n)+' · '+Math.round(n/sum*100)+'%','muted')];
     li.append(...(press?[press('widget-legend-go',kids,what+' '+k+': '+fmt(n),()=>pick(k))]:kids));legend.append(li)});
   box.append(svg,legend);
   return box;
@@ -791,7 +793,7 @@ function customizeMine(page,box){
   box.append(h('h3','On this page'),list);
   if(!state.may.build)box.append(h('p',"The hub's owners have turned off building widgets for people.",'muted small-note'));
   else if(state.count.mine>=state.count.max)box.append(h('p','You keep up to '+state.count.max+' widgets: delete one to build another.','muted small-note'));
-  else box.append(h('p',(arranger?'Arrange, beside this button, lets you drag widgets and resize them on the page. ':'')+'Only you see your layout and the widgets you build'+(state.mode==='multi'?", unless an owner shares one":'')+'. A widget reads with your own rights.','muted small-note'));
+  else box.append(h('p',(arranger?'Close this and press Arrange to drag widgets and resize them on the page. ':'')+'Only you see your layout and the widgets you build'+(state.mode==='multi'?", unless an owner shares one":'')+'. A widget reads with your own rights.','muted small-note'));
 }
 
 /* ---- Add widget (1.285.0): everything that can stand on the page, with what it shows. A press puts it on, or takes it off again. ---- */
@@ -845,6 +847,7 @@ async function openPicker(page){
     for(const g of groups){let n=0;for(const c of g.cards){const hit=words.every(w=>c.words.includes(w));c.li.hidden=!hit;if(hit)n++}g.t.hidden=g.ul.hidden=!n;any=any||n>0}none.hidden=any};
   if(may)actions.prepend(btn('Build your own','',()=>openBuilder(page,null)));
   else if(state.may&&!state.may.build)body.append(h('p',"The hub's owners have turned off building widgets for people.",'muted small-note'));
+  if(!(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches))find.focus({preventScroll:true});   // 1.307.0: typing searches at once; on a phone the keyboard waits to be asked for
 }
 
 /* The tiles of a built-in panel (Right now): each chip shows or hides one; the last one shown stays (take the panel off to hide it all). */

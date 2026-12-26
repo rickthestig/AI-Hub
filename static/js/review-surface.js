@@ -76,13 +76,14 @@ function rvArrange(){
   if(!d||!p||d.dataset.rv===p.key+':'+p.state+':'+(p.history||[]).length)return;
   const body=d.querySelector('.decision-body'),acts=[...d.children].find(c=>c.classList&&c.classList.contains('actions'));if(!body||!acts)return;
   const f=rvFacts(p);
+  const over=p.state!=='open'&&p.state!=='deferred';   // 1.307.0: decided: no button to explain, and nothing left to check
   const top=el('section',undefined,'bv-summary rv-top');top.setAttribute('aria-label','Summary');
   const part=(h,...n)=>{const x=el('div',undefined,'bv-part');x.append(el('h3',h),...n);top.append(x)};
   part('What changed',el('p',f.changed||'Not described.'));
-  part('Why it matters',rvList(f.matters,'No risk was named.'));
-  part('What passed',rvList(f.passed,'Nothing was checked yet.'));
-  part('What remains unknown',rvList(f.unknown,'Nothing left unknown.'));
-  part('What this button does',el('p',f.does),el('p',f.undo,'muted small-note rv-undo'));
+  if(!over||f.matters.length)part('Why it matters',rvList(f.matters,'No risk was named.'));
+  if(!over)part('What passed',rvList(f.passed,'Nothing was checked yet.'));
+  if(!over)part('What remains unknown',rvList(f.unknown,'Nothing left unknown.'));
+  if(!over)part('What this button does',el('p',f.does),el('p',f.undo,'muted small-note rv-undo'));
   const seq=el('ol',undefined,'rv-steps');seq.setAttribute('aria-label','Outcomes, each on its own');
   for(const [name,ok] of f.steps){
     const kind=ok===true?'success':ok===false?'warn':'neutral';
@@ -230,5 +231,6 @@ function rvRequest(p,item,d,acts){
   const row=el('div',undefined,'actions start');row.append(send,cancel);
   box.append(el('h3','Request changes'),el('p',`Goes to: ${to}. Your private note is not included. The change keeps waiting: nothing is approved, declined or deployed.`,'muted small-note'),label,row);
   const draft=typeof wdDraft==='function'?wdDraft({key:'changes:'+p.key,fields:{text:msg},into:box}):null;   // 1.305.0
-  d.insertBefore(box,acts);msg.focus&&msg.focus();
+  const body=d.querySelector('.dialog-body');if(body)body.append(box);else d.insertBefore(box,acts);   // 1.307.0: inside the part with the room at its sides
+  msg.focus&&msg.focus();
 }

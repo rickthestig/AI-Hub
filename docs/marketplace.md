@@ -26,7 +26,7 @@ A hub for more than one person always asks before an update. Turning Publish off
 **What this hub publishes** lists what the owner picks, at most 200 items:
 
 - a skill from the skill store, at a fixed version or always the latest;
-- an installed plugin that did not come with the hub.
+- an installed plugin that did not come with the hub. A plugin with screens of its own (hub 1.310.0) cannot be listed yet: share its ZIP or its GitHub repository.
 
 Nothing else of the hub is in the feed: no projects, files, memories, keys, people or settings.
 
@@ -85,5 +85,6 @@ can look. Reading another hub's item before installing is for owners.
 
 ## Not done yet
 
+- Plugins with screens. The feed carries a plugin's `plugin.json` alone, and such a plugin comes with files.
 - A shared listing that many hubs read from one place (a hosted marketplace) and any payment step. Both are the owner's decision.
 - Webhooks that tell other hubs about a new version; hubs read every so often instead.

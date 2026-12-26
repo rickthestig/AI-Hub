@@ -60,7 +60,7 @@ function flightRecorderSettingsForm(s,w){
 }
 function flightRecorderBuild(){
   if($('settings-flight')||!$('settings-pane-security'))return null;
-  const p=settingsPanel('security','settings-flight','Flight recorder','An encrypted, tamper-evident record of what each agent did on the hub: its calls, saves (with the model and computer), board work, the states it reported and its results. Filter it by agent, computer, project, board task or session, check the chain, and export it as evidence for a legal hold, a detection case or an audit.');
+  const p=settingsPanel('security','settings-flight','Flight recorder','What each agent did on the hub, while recording is on: its calls, saves (with the model and computer), board work, the states it reported and its results. Filter it by agent, computer, project, board task or session, check the chain, and export it as evidence for a legal hold, a detection case or an audit. A changed entry breaks the chain.');
   const body=el('div');body.id='flight-body';p.append(body);
   return p;
 }

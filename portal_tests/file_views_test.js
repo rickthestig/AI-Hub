@@ -28,6 +28,7 @@ function page(){   // with the globals a browser has and the stand-in lacks
   await show(file('d.csv',40),text('name,score\nAna,9\nBo,10\nCy,\n'));
   const cells=()=>box().querySelectorAll('tbody tr').map(r=>r.children.map(c=>c.textContent)),press=async b=>{p.fire(b,'click');await settle()};
   same(cells(),[['Ana','9'],['Bo','10'],['Cy','']]);assert(p.flat('box').includes('3 rows, 2 columns'));
+  same(box().querySelectorAll('th').map(t=>t.classList.contains('fv-num')),[false,true],'a heading stands over its numbers (hub 1.307.0)');
   await press(p.button('box',/^score/));await press(p.button('box',/^score/));same(cells().map(r=>r[0]),['Bo','Ana','Cy']);assert.equal(box().querySelectorAll('th')[1].getAttribute('aria-sort'),'descending');
   await press(p.button('box',/^score/));same(cells().map(r=>r[0]),['Ana','Bo','Cy']);
   await press(p.button('box','Raw text'));assert.equal(box().querySelector('.preview-text').textContent,'name,score\nAna,9\nBo,10\nCy,\n');await press(p.button('box','Table'));

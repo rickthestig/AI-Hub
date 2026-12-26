@@ -136,7 +136,7 @@ async function testAlerts() {
 }
 
 async function testCommandPalette() {
-  const src = fs.readFileSync(path.join(staticDir, 'ui', 'command-palette.js'), 'utf8');
+  const src = fs.readFileSync(path.join(staticDir, 'js', 'word-match.js'), 'utf8') + fs.readFileSync(path.join(staticDir, 'ui', 'command-palette.js'), 'utf8');
   const els = {};
   const setVis = (id, vis) => { els[id] = { id, hidden: !vis, click() {} }; };
   // Simulate people admin visibility

@@ -8,7 +8,7 @@ it left out, so a common word cannot flood the answer. Bodies are cut to a snipp
 1.91.0: `ranked` puts the best hits of every group in one list, best first (_rank: words in the title count most, then the whole query as a
 phrase, how often the words appear, how recent it is, and a small weight per kind), and history=True also searches the older versions of files
 (group old_files): every file version kept in the newest checkpoints that is no longer the current one, read within a byte budget."""
-import json, math, time
+import functools, itertools, json, math, re, time
 from hubstore.agent_asks import ak_body
 from hubstore.db import connect
 from hubstore.formats import _brief, _cut
@@ -37,10 +37,16 @@ def _find_words(query):
 def _find_all(text,words):
  folded=text.casefold()
  return all(w in folded for w in words)
+@functools.lru_cache(maxsize=256)
+def _find_whole(word): return re.compile(r'(?<!\w)'+re.escape(word)+r'(?!\w)')
+def _find_count(text,word):
+ """How often a word stands in a (casefolded) text. 1.312.6: one of fewer than four letters counts as a word of its own only: "on" is not in "version", nor "a" in "page"."""
+ return text.count(word) if len(word)>3 else sum(1 for _ in itertools.islice(_find_whole(word).finditer(text),20))   # no more than _rank counts
 def _find_snippet(text,words,width=SEARCH_SNIPPET):
- """A short piece of `text` around the first word found, on one line."""
+ """A short piece of `text` around the words as they were typed, else around the first of them, on one line."""
  flat=' '.join(str(text or '').split())
- at=flat.casefold().find(words[0]) if len(flat.casefold())==len(flat) else -1   # casefolding can change length; then start at the top
+ low=flat.casefold(); at=-1 if len(low)!=len(flat) else low.find(' '.join(words))   # casefolding can change length; then start at the top
+ if at<0 and len(low)==len(flat): m=_find_whole(words[0]).search(low); at=m.start() if m else low.find(words[0])
  start=max(0,at-width//3) if at>=0 else 0
  return ('…' if start else '')+_cut(flat[start:start+width],width)
 def _rank(kind,words,title,body='',updated=None,now=None,extra=0.0):
@@ -48,11 +54,11 @@ def _rank(kind,words,title,body='',updated=None,now=None,extra=0.0):
  phrase, more), then the query as a phrase in the body, then how often the words appear (log scale), then how recent it is (half the bonus
  every RECENT_DAYS days), times the kind's weight."""
  t=' '.join(str(title or '').casefold().split()); b=' '.join(str(body or '').casefold().split()); phrase=' '.join(words)
- score=3.0*sum(w in t for w in words)/len(words)
+ score=3.0*sum(w in t if len(words)==1 else _find_count(t,w)>0 for w in words)/len(words)   # one word alone may be half typed
  if t==phrase or t.replace('-',' ').replace('_',' ')==phrase: score+=2.0
  elif len(words)>1 and phrase in t: score+=1.5
- elif len(words)>1 and phrase in b: score+=0.75
- score+=math.log1p(sum(min(b.count(w),20) for w in words))/2
+ elif len(words)>1 and phrase in b: score+=min(0.75*(len(words)-1),2.25)   # 1.312.6: the more words stand together, the less that is chance
+ score+=math.log1p(sum(min(_find_count(b,w),20) for w in words))/2
  if updated: score+=0.5**(max(0.0,(now or time.time())-float(updated))/86400/RECENT_DAYS)
  return round((score+extra)*KIND_WEIGHT[kind],4)
 # Each _find_* returns (how many matched, [(hit, score)] in the group's own order): the group shows the first `limit`, the ranked list takes from all.
@@ -92,6 +98,7 @@ def _find_memories(c,words,names,now):
  hits.sort(key=lambda r:(-sum(w in r['name'].casefold() for w in words),-(r['updated'] or 0)))
  return len(hits),[(dict(name=r['name'],hub_wide=r['hub_wide'],project_id=r['project_id'],project_name=r['project_name'],updated=r['updated'],
   snippet=_find_snippet(r['body'],words)),_rank('memories',words,r['name'],r['body'],r['updated'],now)) for r in hits]
+def _find_first(text): return next((l.strip()[:200] for l in str(text or '').splitlines() if l.strip()),'')   # 1.312.6: what a long prompt is called: its first line, not all of it
 def _find_handoffs(c,words,names,now):
  hits=[]
  for r in c.execute('SELECT id,from_device,to_device,prompt,reply,detail,status,created,claimed_by FROM prompt_handoffs WHERE id NOT IN (SELECT handoff FROM text_runs) ORDER BY created DESC LIMIT ?',(SEARCH_SCAN,)):
@@ -106,7 +113,7 @@ def _find_handoffs(c,words,names,now):
   item=dict(kind=kind,id=r['id'],status=r['status'],created=created,from_label=who(r['from_device']),snippet=_find_snippet(text,words))
   if kind=='prompt': item.update(prompt=_cut(' '.join((r['prompt'] or '').split()),160),answered=bool(r['reply']),taken_by=who(r['claimed_by']))
   else: item.update(project=r['project'],name=names.get(r['project'],r['project']),revision=r['revision'],taken_by=who(r['claimed_by']))
-  out.append((item,_rank('handoffs',words,r['prompt'] if kind=='prompt' else r['note'],text,created,now)))
+  out.append((item,_rank('handoffs',words,_find_first(r['prompt']) if kind=='prompt' else r['note'],text,created,now)))
  return len(out),out
 def _find_board(c,words,names,now,key='web'):
  """1.239.0: board tasks and items by their title and detail, the newest SEARCH_SCAN of them: those the board shows this key (board._scope), one

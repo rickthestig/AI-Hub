@@ -74,10 +74,18 @@ def _clean(given):
  return p
 def _mins(hhmm): h,m=hhmm.split(':'); return int(h)*60+int(m)
 
+UNREADABLE='The saved policy of this project cannot be read. Save it again under Runs by itself'
+def _policy_of(d):
+ """1.307.0: a policy that cannot be read holds its own project, as a pause does, until somebody saves one again. It neither lets work out nor stops the others."""
+ try:
+  p=json.loads(d['policy']); full=_default()
+  if not isinstance(p,dict) or any(k not in p or not isinstance(p[k],type(v)) for k,v in full.items() if v is not None): raise ValueError('not a policy')
+  d['policy']=p
+ except (TypeError,ValueError): d.update(policy=_default(),state='paused',reason=UNREADABLE)
+ return d
 def _row(c,pid):
  r=c.execute('SELECT * FROM ac_policies WHERE project=?',(pid,)).fetchone()
- if not r: return None
- d=dict(r); d['policy']=json.loads(d['policy']); return d
+ return _policy_of(dict(r)) if r else None
 def _event(c,pid,what,by,now=None): c.execute('INSERT INTO ac_events(project,at,what,by) VALUES(?,?,?,?)',(pid,now or time.time(),_cut(what,300),str(by)[:64]))
 
 # ---- the window ---------------------------------------------------------------------------------------------------------------------------
@@ -172,12 +180,16 @@ def _why(c,pid,action,now,row=None,policy=None):
  inside,nxt=_in_window(pol['window'],now)
  if not inside: return "Outside the policy's time window"+(f" (it opens {_when(nxt,pol['window'])})" if nxt else '')
  return ''
-def _hand_out_hook(c,t,now=None):
- pid=t['project'] if t is not None and 'project' in t.keys() else ''
- return _why(c,pid,'hand_out',now or time.time()) if pid else ''
-def _merge_hook(c,t,now=None):
- pid=t['project'] if t is not None and 'project' in t.keys() else ''
- return _why(c,pid,'merge',now or time.time()) if pid else ''
+UNCHECKED='The hub could not check whether this project is paused, so nothing starts here for now. It looks again by itself'
+def _hold(c,t,action,now):
+ """1.307.0: the board passes over a check that fails (route_rules._hooked, board._merge_hold), so that one broken optional check cannot stop it for good. This one is no
+ optional check: when it cannot be made, this project's work waits for this look, with the reason on the task, and the next look asks again."""
+ try:
+  pid=t['project'] if t is not None and 'project' in t.keys() else ''
+  return _why(c,pid,action,now or time.time()) if pid else ''
+ except Exception: return UNCHECKED
+def _hand_out_hook(c,t,now=None): return _hold(c,t,'hand_out',now)
+def _merge_hook(c,t,now=None): return _hold(c,t,'merge',now)
 def _deploy_gate(c,pid): return bool(pid and _why(c,pid,'deploy',time.time()))
 def _deploy_gated(c,task_id,pid,owner_hold,was_held,gate):
  why=_why(c,pid,'deploy',time.time()) if pid else ''
@@ -193,7 +205,7 @@ def ac_sweep(now=None):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   for row in [dict(r) for r in c.execute("SELECT * FROM ac_policies WHERE state='on'")]:
-   row['policy']=json.loads(row['policy'])
+   if _policy_of(row)['state']!='on': continue   # 1.307.0: unreadable: held above, and the others are still looked at
    met=_stops(c,row['project'],row['policy'])
    if met:
     why='Stopped by itself: '+'; '.join(met)
@@ -247,11 +259,17 @@ def _spending(pid,s):
  caps.update(spend_day=s['spend_day'],spend_month=s['spend_month'])
  if caps.get('reserve_usd') and not caps.get('spend_month'): caps['reserve_usd']=0
  setup_route_rules_set(pid,data=cur.get('data') or '',computers=list(cur.get('computers') or []),roles=dict(cur.get('roles') or {}),caps={k:v for k,v in caps.items() if v})
+def _days_said(days):
+ """Mon to Fri; Mon, Wed and Sun; every day."""
+ d=sorted(set(days)); names=[DAYS[x] for x in d]
+ if len(d)==7: return 'every day'
+ if len(d)>2 and d[-1]-d[0]==len(d)-1: return f'{names[0]} to {names[-1]}'
+ return ' and '.join(([', '.join(names[:-1])] if names[1:] else [])+names[-1:])
 def _summary(p):
  off=[ACTION_WORDS[a].lower() for a in ACTIONS if not p['actions'][a]]
  w=p['window']; s=p['spending']; st=p['stop']
  parts=['nothing by itself: '+', '.join(off) if off else 'everything by itself']
- if w: parts.append(f"{','.join(DAYS[d] for d in w['days'])} {w['start']}-{w['end']}")
+ if w: parts.append(f"only {_days_said(w['days'])}, {w['start']} to {w['end']}")
  if s['spend_day'] or s['spend_month']: parts.append('spend '+' / '.join(x for x in ((f"${s['spend_day']:g} a day" if s['spend_day'] else ''),(f"${s['spend_month']:g} a month" if s['spend_month'] else '')) if x))
  stops=[f"{st['failures_in_row']} failures in a row" if st['failures_in_row'] else '',f"${st['unknown_cost_usd']:g} unknown cost" if st['unknown_cost_usd'] else '','a failed deploy' if st['failed_deploy'] else '']
  if any(stops): parts.append('stops on '+', '.join(x for x in stops if x))
@@ -313,6 +331,7 @@ def control_resume(project_id: str,anyway: bool=False,by: str='web'):
  with connect() as c:
   project(c,project_id); row=_row(c,project_id)
   if not row or row['state']!='paused': raise ValueError('This project is not paused')
+  if row['reason']==UNREADABLE: raise ValueError(UNREADABLE)   # 1.307.0: resuming alone would not help
  d=control_dry_run(project_id,row['policy'],now)
  checks=[]
  try:

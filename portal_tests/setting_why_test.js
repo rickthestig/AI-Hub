@@ -20,6 +20,7 @@ const btn=l=>walk(dlg()).find(n=>n.tag==='button'&&n.textContent===l);
 (async()=>{
   await env.seOpen('automation','p1');
   const t=text(dlg());
+  assert.equal(dlg().children[0].className,'dialog-head');assert.equal(dlg().children[0].children[0].id,'se-title','the title stands in the head of the pop-up (hub 1.307.0)');
   for(const want of ['What runs by itself · App','What holds now','Hand board work out: not now (Automation is paused for this project)','Where it comes from','This project paused','Who can change it','Work it affects','Fix login: wait: paused'])assert(t.includes(want),want);
   btn('Preview reset').onclick();assert(text(dlg()).includes('After a reset: Hand board work out: allowed'));
   assert(!calls.some(c=>c[0]==='control_set'),'a preview changes nothing');

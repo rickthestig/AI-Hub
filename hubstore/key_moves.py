@@ -69,6 +69,7 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','write_ups.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
   'people_tasks.who','client_follow.who','client_rounds.who','client_round_keys.who','outside_doors.owner')}}
 KM_STAYS['client_signatures.key']=KM_STAYS['client_signatures.who']=_OTHER   # 1.283.0: an SSH key's public half, and a person
+KM_STAYS['plugin_asks.who']=KM_STAYS['plugin_items.by_who']=KM_STAYS['plugin_items.value']=_OTHER   # 1.310.0: names, and what a plugin keeps (hubstore/plugin_store.py)
 KM_STAYS['quick_notes.owner']=_OTHER   # 1.292.0: a person (hubstore/quick_notes.py)
 KM_STAYS['my_words.owner']=_OTHER   # 1.305.0: a person (hubstore/my_words.py)
 KM_STAYS['circle_runs.steps']=_OTHER   # 1.267.0: how many steps repeat (hubstore/circles.py)

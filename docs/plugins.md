@@ -1,7 +1,8 @@
 # Plugins
 
-Hub 1.100.0. A plugin adds widgets, agents and repeating board jobs to a hub without changing the hub's own code. Owners install,
+Hub 1.100.0. A plugin adds widgets, agents, repeating board jobs and, since hub 1.310.0, screens of its own to a hub without changing the hub's own code. Owners install,
 turn on, set up and update plugins in **Settings, Plugins**. The code is `hubstore/plugins.py` and the page is `static/js/plugins.js`.
+To write one, start with [plugin-api.md](plugin-api.md); what protects the hub is in [plugin-threat-model.md](plugin-threat-model.md).
 A sample plugin is in [`docs/plugin-example/plugin.json`](plugin-example/plugin.json). Since hub 1.113.0 a plugin may also collect
 data about what happens on the hub (see [Data collectors](#data-collectors)); the sample is
 [`docs/plugin-example/collector`](plugin-example/collector/).
@@ -15,9 +16,10 @@ data about what happens on the hub (see [Data collectors](#data-collectors)); th
 | **Board jobs** | Repeating work for the board: a title, a detail, a schedule (at most once an hour), a size, and whether it runs in each project an owner picks or in no project. A run is skipped while the last one is still open. | `board` |
 | **Files for computers** | Only plugins that come with the hub may do this. The Agent Kit is the first one. | `computers` |
 | **Data it collects** (1.113.0) | Read-only access to what happens on the hub: agents working, board tasks at each stage, agent and reviewer answers, what needs you, hand-offs. Each is its own permission. See [Data collectors](#data-collectors). | `read_agents`, `read_board`, `read_responses`, `read_needs_you`, `read_handoffs` |
+| **Screens** (1.310.0) | Pages of its own, on a project's page or for the whole hub. Their code runs in the browser of whoever opens one, in a locked frame. Each thing they may do is its own permission. See [Plugins with screens](#plugins-with-screens). | `screens`, `files_read[…]`, `files_write[…]`, `data`, `agent_data`, `ask_board`, `previews`, `site[…]`, `parts[…]` |
 
 A plugin never runs code on the hub. Plugins that someone uploads or installs from GitHub can't put files on computers. Their widgets can
-only be the widget builder's kinds, with no HTML or scripts.
+only be the widget builder's kinds, with no HTML or scripts. Only screens bring code, and that runs in the browser, locked away from the hub.
 
 ## plugin.json
 
@@ -45,7 +47,8 @@ only be the widget builder's kinds, with no HTML or scripts.
 - Jobs: `schedule` takes the routines' forms (`daily 02:00`, `mon 09:00`, `every 6h`; empty means by hand only). `kind` is `item` (the
   leader breaks it into tasks) or `task`. `project` is `each` (in each project an owner picks) or `none`. `agent` names one of the
   plugin's agents, whose instructions go first.
-- Up to 10 widgets, 10 agents and 10 jobs. A manifest is at most 256 KiB, and a ZIP at most 4 MiB.
+- Up to 10 widgets, 10 agents and 10 jobs. A manifest is at most 256 KiB, and a ZIP at most 8 MiB.
+- `app`: screens of its own. Every setting is in [plugin-api.md](plugin-api.md).
 
 ## Installing
 
@@ -66,13 +69,46 @@ turned off instead).
 
 **Use** sends one run of a job now, or sends work to the board as one of its agents.
 
+## Plugins with screens
+
+Hub 1.310.0. A plugin can bring pages of its own, such as a library for the papers of a project. The [Research library](research-library.md) comes with the hub and is off until you turn it on.
+
+**What a screen can and cannot do.** Its code runs in the browser of whoever opens it, in a locked frame. It cannot use their sign-in, see other pages of the hub or reach the internet. It can ask the hub for things, and the hub looks at
+every request: is it approved, is the project picked, and may this person do that by hand. So a plugin never does more than the person in front of it could.
+
+**Installing.** Pick the ZIP or name the GitHub repository, then press **Check** and read what it says: the screens, which project files it reads and saves, what it keeps, whether it prepares work for agents, and which sites it talks to.
+Ask yourself whether each of them fits what the plugin is for. **Install** keeps it off.
+
+**Turning on.** Tick each permission. In the same step you choose:
+- **Where its screens work**: every project, now and later, or the ones you pick.
+- **Who may open them**, on a hub for more than one person: everyone, or some groups. They see it only in projects they are a member of. Owners always may.
+- **Sites it may talk to.** While a site is ticked, the screen can send there what it can read here. A site the plugin cannot do without is one of its permissions. The others are off until you tick them.
+
+**Files of others.** Some plugins need a large library somebody else wrote. After you turn such a plugin on, the hub downloads it from registry.npmjs.org or GitHub and keeps it only when it is exactly the file the plugin names. For a hub
+without internet, **Settings** on the plugin's row has **Add the file by hand**. Until every file is there, the screens say that they wait.
+
+**Where you find them.** A project's page has a tab for each screen that works there, or one tab **Plugins** when there are more than two. Screens for the whole hub open from the plugin's row. Jump to finds both. Some plugins add a button above the
+preview of a file they can open. People of a team hub find their screens on their own page.
+
+**Work for agents.** When a plugin asks for it, the hub shows you the whole request. Read it as you would read your own. Nothing goes out before you press **Send**.
+
+**Room.** A plugin may keep up to 50 MB in each project. **Settings** shows how much it uses in all and lets you set 1 to 500 MB.
+
+**Updates.** A version whose files changed always waits for your yes, on every hub, and new permissions are ticked one by one. The version in use goes on until then. **Update from a file** takes a newer ZIP by hand.
+
+**Turning off** closes open screens at once and keeps the settings and what the plugin kept.
+
+**Removing deletes what it kept**, in every project. Press **Download what it kept** in its Settings first if you may need it. Files it saved in projects stay, and so do board tasks. When a project is deleted, what plugins kept in it goes with it; a legal hold keeps a copy.
+
+**If something looks wrong**, turn the plugin off. Owners and security admins can also turn every plugin off at once. The audit trail names the plugin and the call for each change a screen made.
+
 ## Hub-wide switches
 
 **Plugins on this hub** has the switches for the whole hub:
 - **Plugins work on this hub**: off stops every plugin at once.
 - **Installing from a file** and **from GitHub**: each can be turned off.
 - **Updates**: Safe, or Ask. Safe means a newer version that needs no new permission and changes no agent or job text, no link and no
-  note goes in by itself. Ask means you put each update in. A hub for more than one person always asks.
+  note goes in by itself. A version of a plugin with screens whose files changed never does. Ask means you put each update in. A hub for more than one person always asks.
 - **How often GitHub is checked**: every 24 hours at first, and 0 means never.
 
 ## Who does what
@@ -89,7 +125,7 @@ Every change goes to the plugin's own log on its row and to the audit trail.
 
 ## Updates and your changes
 
-An update replaces the plugin's manifest only. Your settings, the projects you picked and the layouts people made stay as they were. A
+An update replaces the plugin's manifest and the files of its screens. Your settings, the projects you picked and the layouts people made stay as they were. A
 widget the new version no longer has leaves the layouts. An update that needs a new permission waits on its row until you approve it.
 Plugins that come with the hub update with the hub. Any new permission they need waits for your OK the same way.
 
@@ -184,7 +220,8 @@ update them, with signatures and reviews. A plugin from another hub's marketplac
 
 ## Not done yet
 
-- HTML or script widgets in a sandbox.
+- HTML or script widgets in a sandbox. Screens can do this since 1.310.0; widgets cannot.
+- Plugins with screens in the marketplace between hubs.
 - Plugins from others that put files on computers.
 - A waiting update shown in Approvals.
 - A plugin's agents offered in the board's Add box and over MCP. For now they're used from the plugin's row.

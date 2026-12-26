@@ -285,10 +285,12 @@ function mdImageLink(s,to,ctx){
   return mdLink({href:s.src,title:s.title||'Image: '+(s.alt||s.src),kids:['🖼 '+(s.alt||'image')]},ctx);
 }
 function mdScrollTo(root,anchor){
-  if(!anchor){root.scrollIntoView?.({block:'start'});return}
+  const show=(n,smooth)=>{if(typeof paneShow==='function')paneShow(n,'start',smooth);else n.scrollIntoView?.({block:'start',behavior:smooth?'smooth':'auto'})};   // 1.312.6: inside the part that scrolls
+  if(!anchor||anchor==='top'&&!root.querySelector('[data-anchor="top"]')){show(root,false);return}
   const want=anchor.replace(/[^\p{L}\p{N}_-]/gu,'');
   const h=[...root.querySelectorAll('[data-anchor]')].find(n=>n.dataset.anchor===anchor||n.dataset.anchor===want);
-  if(h)h.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'auto'});
+  if(h)show(h,motionOK());
+  else if(typeof notice==='function')notice(`There is no heading called "${[...anchor].slice(0,80).join('')}" here.`);
 }
 /* ---- The preview: Rendered or Source, used by renderPreview() in files.js for Markdown files ---- */
 const MD_VIEW_KEY='aihub.md.view';
@@ -335,7 +337,7 @@ function mdPreview(box,file,text,words=[]){
       try{node=mdBuild(mdParse(text),ctx)}catch(err){node=el('p','This file could not be rendered: '+err.message,'muted')}
       body.replaceChildren(node);
     }else{const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,text);body.replaceChildren(pre)}
-    const hit=markWords(body,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));
+    const hit=markWords(body,words);if(hit)requestAnimationFrame(()=>paneShow(hit));
     if(mode==='rendered'&&typeof rdPage==='function')rdPage(box,body,file,hit);   // 1.302.0: Contents, and a link to each heading
   }
   rendered.disabled=big;if(big)rendered.title='Too long to render here: showing the source.';

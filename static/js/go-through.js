@@ -207,7 +207,7 @@ async function nxAnswer(fn,anew){   // anew: which answers fit what is there now
   }finally{nxAnswering=false;for(const b of all)b.disabled=false}
 }
 function nxAnswers(yes,yesDo,no,noDo,anew){
-  nxAnswersOff();const close=$('close-diff'),add=(label,cls,fn)=>{const b=el('button',label,'nx-answer '+cls);b.type='button';b.onclick=run(()=>nxAnswer(fn,anew));close.before(b)};
+  nxAnswersOff();const close=$('close-diff'),add=(label,cls,fn)=>{const b=el('button',label,'nx-answer '+cls+(label==='Send back'?' nx-back':''));b.type='button';b.onclick=run(()=>nxAnswer(fn,anew));close.before(b)};
   if(no)add(no,'',noDo);if(yes)add(yes,'primary',yesDo);
 }
 function nxDrafts(v){return (v.g.notes||[]).filter(n=>n.state==='draft')}

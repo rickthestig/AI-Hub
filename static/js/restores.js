@@ -9,7 +9,6 @@ function restoresOwner(){   // static/js/admins.js (hub 1.45.0): the hub account
   return typeof adminsWho==='undefined'||!adminsWho||adminsWho.hub_account||!adminsWho.role||adminsWho.role==='owner';
 }
 function restoresWhen(t){return t?fmtDateTime(t):'an unknown time'}   // hub 1.217.0: static/js/display.js
-function restoresSize(n){return n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?Math.round(n/1024)+' KiB':n+' bytes'}
 function restoresPlural(n,one,many){return n.toLocaleString()+' '+(n===1?one:many)}
 function restoresBuild(){
   if($('settings-data-restore')||!$('settings-pane-data'))return false;
@@ -33,12 +32,12 @@ function restoresFill(s){
   if(!s||!$('restore-source'))return;
   restoresSources=s;
   const pick=$('restore-source'),keep=pick.value;
-  pick.replaceChildren(...s.sources.map(c=>new Option(`${restoresWhen(c.made)}: ${c.where} (${restoresSize(c.bytes)})`,c.source)));
+  pick.replaceChildren(...s.sources.map(c=>new Option(`${restoresWhen(c.made)}: ${c.where} (${fmtBytes(c.bytes)})`,c.source)));
   if([...pick.options].some(o=>o.value===keep))pick.value=keep;
   $('restore-open').disabled=!s.sources.length;
   $('restore-source-row').hidden=!s.sources.length;
   const lines=[];
-  if(!s.sources.length)lines.push('No copies yet: the hub makes a backup every day (Status, Backups), and off-disk copies go where Status, Off-disk copies says.');
+  if(!s.sources.length)lines.push('No copies yet. The backups this hub makes (Status, Last backup) and its off-disk copies (Settings, Data, Copies and clean up) show here.');
   for(const pl of s.places)if(pl.error)lines.push(`${pl.where}: could not list its copies (${pl.error}).`);
   if(s.places.length&&!s.key)lines.push('This hub has no key for its off-disk copies, so only its own backups can be opened here.');
   if(s.sources.length)lines.push(`An off-disk copy is fetched and opened on the hub the first time; it stays there ${s.keep_minutes} minutes after you last use it.`);
@@ -119,7 +118,7 @@ async function restoresProject(id,opts){
   }else{
     panel.append(el('p',`The hub no longer has this project. It comes back with ${restoresCounts(v.counts)}${v.settings.length?', and its own settings':''}.`,'small-note'));
   }
-  if(v.bring_bytes)panel.append(el('p',`${restoresSize(v.bring_bytes)} of stored files are copied in from the copy.`,'muted small-note'));
+  if(v.bring_bytes)panel.append(el('p',`${fmtBytes(v.bring_bytes)} of stored files are copied in from the copy.`,'muted small-note'));
   panel.append(...restoresWarnings(v.warnings));
   const acts=el('div',undefined,'actions start');
   const go=el('button',v.live?'Restore':'Bring back','primary');go.type='button';go.id='restore-go';

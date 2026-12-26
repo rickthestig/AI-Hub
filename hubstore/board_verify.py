@@ -144,6 +144,7 @@ def bv_evidence(c,t):
     for p in paths:
      if p in texts: ev['after'][p]=hashlib.sha256(texts[p].encode()).hexdigest()
      elif p in man: ev['after'][p]=man[p]
+    ev['staged'],ev['staged_files']=texts,man   # 1.306.4: a requirement can read a text that is not saved yet
     ev['touched']=paths; ev['where']=f"the change it staged ({prop['id']}, not landed yet)"
    except Exception as e:
     ev['notes'].append('The staged change could not be read back: '+_cut(str(e),200))

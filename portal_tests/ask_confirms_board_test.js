@@ -345,7 +345,7 @@ async function pressAndAnswer(B,label,answer,how){
     wcalls.length=0;await press(out,'Save policy');
     wellAsked({o:got[0]},'Save policy');
     W.same([got[0].title,got[0].text,got[0].yes],['Save this policy?','everything by itself','Save policy']);
-    assert(Array.isArray(got[0].lines)&&got[0].lines[0]==='Hand board work out: allowed (Allowed by the policy)'&&/^Window: /.test(got[0].lines[1])&&got[0].lines.length===2,'what it allows and the next windows are a list');
+    assert(Array.isArray(got[0].lines)&&got[0].lines[0]==='Hand board work out, at this moment: allowed.'&&/^Window: Open now, until /.test(got[0].lines[1])&&got[0].lines.length===2,'what it allows and the next windows are a list');
     W.same(ops(),['control_dry_run'],'No saves nothing');
     answer=true;wcalls.length=0;await press(out,'Save policy');await flush();
     assert(ops().includes('control_set'),'Yes saves it');

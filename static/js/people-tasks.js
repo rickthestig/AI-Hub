@@ -84,7 +84,7 @@ async function pplTick(t){
   if(pplState.busy.has(t.id))return;
   let answer='';
   if(t.waits.length){
-    const n=t.waits.length,v=await askForm({title:'Done: '+t.words,text:pplPlural(n,'agent task')+(n===1?' waits for this and goes on now.':' wait for this and go on now.'),
+    const n=t.waits.length,v=await askForm({title:'Done: '+t.words,text:pplPlural(n,'agent task')+(n===1?' waits for this. Done lets it go':' wait for this. Done lets them go')+', unless something else still holds '+(n===1?'it.':'them.'),
       fields:[{name:'answer',label:'What came of it? (optional)',type:'textarea',rows:4,maxlength:2000,hint:'The agents that wait read these words.'}],yes:'Done'});
     if(!v)return;answer=v.answer;
     if(pplState.busy.has(t.id))return;
@@ -95,8 +95,7 @@ async function pplTick(t){
   pplPut(r);pplGone(t.id,near);
   const left=pplState.data?.tasks.length||0;pplSay(`Done: ${t.words}. ${left?left+' open':'Nothing waits for a person'}.`);
   if(r.already)notice('It was done already.'+(r.added?' Your words are added to what came of it.':answer&&!String(r.answer||'').includes(answer.trim())?' Your words were not kept: there is no more room.':''));
-  else if(r.went_on)notice(`Done. ${pplPlural(r.went_on,'agent task')} ${r.went_on===1?'goes':'go'} on.`);
-  else notice(`Done: ${t.words}`,false,{ms:10000,action:{label:'Undo',run:()=>pplBack(t.id)}});
+  else notice(r.went_on?`Done. ${pplPlural(r.went_on,'agent task')} no longer ${r.went_on===1?'waits':'wait'} for it.`:`Done: ${t.words}`,false,{ms:10000,action:{label:'Undo',run:()=>pplBack(t.id)}});
   await pplLoad(true);if(r.went_on&&typeof boardRefresh==='function')await boardRefresh();
 }
 async function pplBack(id){
@@ -135,7 +134,18 @@ function pplStrip(){
   sum.addEventListener('click',()=>setTimeout(()=>{const v=fold.open?'open':'shut';if(typeof prefSet==='function')prefSet(PPL_FOLD,v)},0));
   const none=el('p',undefined,'ppl-none small-note');none.id='ppl-none';none.append(el('strong','For people'),' ',el('span','Nothing waits for a person.','muted'));
   const give=pplButton('Give someone a task','sm',()=>pplGive());give.id='ppl-give';
-  box.append(none,fold,give);items.before(box);return box;
+  const done=el('details',undefined,'ppl-done');done.id='ppl-done';done.append(el('summary','Done lately'),el('ul',undefined,'ppl-done-list'));   // 1.307.0: a wrong tick is found here and put back
+  box.append(none,fold,give,done);items.before(box);return box;
+}
+function pplDoneDraw(rows){
+  const box=$('ppl-done');if(!box)return;
+  const at=document.activeElement,mine=at&&box.contains(at)?at.closest('li'):null,i=mine?[...mine.parentNode.children].indexOf(mine):-1;
+  box.hidden=!rows.length;box.querySelector('summary').textContent=`Done lately (${rows.length})`;
+  box.querySelector('ul').replaceChildren(...rows.map(t=>{
+    const li=el('li'),go=el('button',t.words,'link-button'),back=pplMay('people_task_back')?pplButton('Put back','sm',()=>pplBack(t.id)):'';go.type='button';go.onclick=run(()=>pplOpen(t.id),true);
+    if(back)back.setAttribute('aria-label','Put back: '+t.words);
+    const said=el('span',undefined,'ppl-done-words'),when=el('small',t.who_label+' · ','muted');if(t.finished)when.append(timeEl(t.finished));said.append(go,' ',when);li.append(said,back);return li}));
+  if(i>=0){const lis=box.querySelectorAll('li'),n=lis[Math.min(i,lis.length-1)];(n?n.querySelector('button'):$('ppl-give'))?.focus({preventScroll:true})}
 }
 function pplFold(){return typeof prefGet==='function'?prefGet(PPL_FOLD,''):''}
 function pplFits(t){   // what the board's filter says to these: Needs me, the project and the words; the rest is about agents
@@ -148,7 +158,7 @@ function pplFits(t){   // what the board's filter says to these: Needs me, the p
 function pplDraw(){
   const box=pplStrip();if(!box)return;
   const d=pplState.data;box.hidden=!d||!pplMay();if(box.hidden)return;
-  const rows=d.tasks.filter(pplFits),held=d.cancelled.filter(pplFits),sig=JSON.stringify([rows,held,d.tasks.length]);
+  const rows=d.tasks.filter(pplFits),held=d.cancelled.filter(pplFits),done=(d.done||[]).filter(pplFits),sig=JSON.stringify([rows,held,done,d.tasks.length]);
   if(sig===pplState.drawn&&$('ppl-list').children.length===rows.length){pplMark();return}
   pplState.drawn=sig;
   const at=document.activeElement,mine=at&&box.contains(at)?at.closest('.ppl-row')?.dataset.ppl:'',late=rows.filter(t=>t.late).length,all=d.tasks.length+d.cancelled.length;
@@ -158,9 +168,10 @@ function pplDraw(){
   $('ppl-more').replaceChildren(...held.map(t=>{
     const p=el('p',undefined,'small-note ppl-held');p.append(`"${t.words}" was cancelled, and ${pplPlural(t.waits.length,'agent task')} still ${t.waits.length===1?'waits':'wait'} for it. `,pplButton('Let '+(t.waits.length===1?'it':'them')+' go on','sm',()=>pplLetGo(t)));return p;
   }));
+  pplDoneDraw(done);
   if(mine){const n=[...box.querySelectorAll('.ppl-row')].find(x=>x.dataset.ppl===mine);if(n&&document.activeElement!==n.querySelector('.ppl-line'))n.querySelector('.ppl-line').focus({preventScroll:true})}
 }
-async function pplLetGo(t){const r=await pplChange(t.id,()=>api('people_task_let_go',{id:t.id}));pplPut(r);notice(r.went_on?pplPlural(r.went_on,'agent task')+' '+(r.went_on===1?'goes':'go')+' on without it.':'Nothing waited for it any more.');await pplLoad(true);if(typeof boardRefresh==='function')await boardRefresh()}
+async function pplLetGo(t){const r=await pplChange(t.id,()=>api('people_task_let_go',{id:t.id}));pplPut(r);notice(r.went_on?pplPlural(r.went_on,'agent task')+' no longer '+(r.went_on===1?'waits':'wait')+' for it.':'Nothing waited for it any more.');await pplLoad(true);if(typeof boardRefresh==='function')await boardRefresh()}
 /* board.js asks for this after it drew: the strip, and the names on cards that wait. */
 let pplNames='';
 function pplBoard(){
@@ -241,8 +252,8 @@ async function pplGive(given={}){
   const zone=old&&old.zone&&old.day?old.zone:pplZone(),zoneNote=el('p',zone===pplZone()?'':'Days and times are in '+zone+'.','muted small-note');
   const by=el('fieldset',undefined,'ppl-by'),pair=el('div',undefined,'field-pair');by.append(el('legend','By (optional)'));pair.append(day,time);by.append(pair,quick,zoneNote);
   const list=bProjects();if(old&&old.project&&!list.some(p=>p[0]===old.project))list.unshift([old.project,old.project_name]);
-  const proj=bSelect([['','No project'],...list],old?old.project:given.project||''),waits=bSelect(work,[],true);waits.size=Math.min(5,Math.max(2,work.length));const ids=new Set(chosen.map(w=>w.id));for(const o of waits.options)o.selected=ids.has(o.value);
-  const waitsHint=el('p','It goes out when this is done, or when you press Resume on it.','muted small-note');waitsHint.id='ppl-waits-hint';waits.setAttribute('aria-describedby',waitsHint.id);
+  const proj=bSelect([['','No project'],...list],old?old.project:given.project||''),waits=beWaits({id:null,product:null},chosen.map(w=>w.id),work.map(([id,title])=>({id,title,status:''})),'Work that waits for it');   // 1.312.6: boxes to tick, not a list that needs Ctrl (static/js/board-edit.js)
+  const waitsHint=el('p','It goes out when this is done, or when you press Resume on it.','muted small-note');waitsHint.id='ppl-waits-hint';waits.box.lastChild.setAttribute('aria-describedby',waitsHint.id);
   const [remindL,remind]=bCheck('Remind',old?old.remind:true),remindNote=el('p','','muted small-note');
   const said=()=>{   // what is true for who is picked
     nameL.hidden=hint.hidden=who.value!=='name';name.required=who.value==='name';
@@ -251,10 +262,10 @@ async function pplGive(given={}){
   const dated=()=>{time.disabled=!day.value;zoneNote.hidden=!zoneNote.textContent||!day.value;remindL.hidden=remindNote.hidden=!day.value;for(const b of quick.children)b.setAttribute('aria-pressed',String(b!==none&&!!day.value&&{Tomorrow:pplDays(today,1),Friday:pplFriday(today),'In a week':pplDays(today,7)}[b.textContent]===day.value))};
   who.onchange=said;day.oninput=day.onchange=dated;said();dated();
   form.append(h,bField('What',what),bField('More (optional)',more),bField('Who',who),nameL,hint,by,remindL,remindNote,bField('Project (optional)',proj));
-  if(work.length)form.append(bField('Work that waits for it (optional)',waits),waitsHint);
+  if(work.length){const box=el('div',undefined,'board-add-waits');box.append(el('p','Work that waits for it (optional)'),waits.box);form.append(box,waitsHint)}
   const acts=el('div',undefined,'actions'),no=el('button','Cancel'),go=el('button',old?'Save':'Give task','primary');no.type='button';no.onclick=()=>shut(d);go.type='submit';acts.append(no,go);form.append(acts);
   form.onsubmit=run(()=>withBusy(go,async()=>{
-    const args={text:what.value,more_text:more.value,who_text:who.value,name_text:who.value==='name'?name.value:'',due_text:day.value?day.value+(time.value?'T'+time.value:''):'',tz:zone,utc_offset:-new Date(Date.now()).getTimezoneOffset(),project_id:proj.value,remind:!!remind.checked,waits:[...waits.options].filter(o=>o.selected).map(o=>o.value)};
+    const args={text:what.value,more_text:more.value,who_text:who.value,name_text:who.value==='name'?name.value:'',due_text:day.value?day.value+(time.value?'T'+time.value:''):'',tz:zone,utc_offset:-new Date(Date.now()).getTimezoneOffset(),project_id:proj.value,remind:!!remind.checked,waits:waits.get()};
     const r=await pplChange(old?old.id:'',()=>old?api('people_task_set',{id:old.id,seen:old.updated,...args}):api('people_task_add',args));
     shut(d);pplPut(r);
     notice(old?'Saved.':r.mine?'Written down.':r.who==='name'?`Written down. Ask ${r.who_label}: the hub can't write to them.`:r.who===''?'Given.':`Given to ${r.who_label}. It is on their own page, under Your tasks.`);

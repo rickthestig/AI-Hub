@@ -18,7 +18,7 @@ keyboard. The drill (hubstore/recovery_drill.py) runs one disposable project thr
 
 ## Running it
 
-- Portal: Board, Work Log, **Recovery drill** (owners and admins). It answers each step with OK or FAILED and a line on what it saw.
+- Portal: Board, Work Log, Tools, **Recovery drill** (owners and admins), then **Run the drill**. Opening it runs nothing. It answers each step with OK or FAILED and a line on what it saw.
 - Admin call: `recovery_drill_run(timeout=120)` (audited).
 - Shell: `AI_DATA=$(mktemp -d) python -m hubstore.recovery_drill` prints one JSON line.
 

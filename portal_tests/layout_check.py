@@ -1182,6 +1182,8 @@ def find_pass(browser, url, out, problems, store):
                 expect(page.locator('.fd-line').count() == 3 and not page.is_visible('#pane-files .fx-list'), f"{page.locator('.fd-line').count()} lines, the names are away; {page.inner_text('.fd-said')}")
                 press('.fd-line >> nth=0'); page.wait_for_selector('.fd-code .ww-on'); look('line'); narrow = page.evaluate("document.getElementById('file-dialog').open"); box = '#file-dialog-body' if narrow else '#file-pane-body'
                 expect(page.locator(box + ' .ww-on').count() == 1, f"a press opens the line {'large' if narrow else 'beside the list'}: {page.inner_text(box + ' .ww-bar p')}")
+                rows = page.evaluate("b => { const n = document.querySelector(b + ' .ww-on'), r = document.createRange(); r.selectNodeContents(n); const all = [...r.getClientRects()].filter(x => x.width > 1); return [new Set(all.map(x => Math.round(x.top / 6))).size, all.length, Math.round(n.getBoundingClientRect().height), n.textContent.trim()]; }", box)
+                expect(rows[0] == 1 or narrow and len(rows[3]) > 30, f'the line is one line, its coloured words side by side (hub 1.307.0): {rows[1]} pieces on {rows[0]} rows, {rows[2]} px: {rows[3][:60]}')
                 edit = '#file-dialog-edit' if narrow else '#file-pane-edit'; line = page.inner_text(box + ' .ww-bar p').split(' of ')[0]
                 if page.evaluate("typeof ed2At === 'function'") and page.is_visible(edit):   # 1.304.0: Edit goes on at that line
                     press(edit); page.wait_for_selector('#file-editor[open] .ed-ta'); page.wait_for_timeout(500); at = page.text_content('#file-editor .ed-pos'); expect(at.startswith(line + ','), f'Edit opens at the line that was found, {line}: {at}')
@@ -1293,7 +1295,7 @@ def read_pass(browser, url, out, problems, store):
         + '$$\n\\frac{-b \\pm \\sqrt{b^2-4ac}}{2a} = \\sum_{i=1}^{n} \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$\n\n' + fence + 'py\nprint("a line of code")\n' + fence + '\n\n![A picture](pic.svg)\n\n[A site](https://example.com/a)\n\n[^1]: The note itself.\n'
     data = json.dumps({'name': 'run', 'big': 12345678901234567890, 'scenarios': [{'name': f's{i}', 'state': 'fail' if i == 180 else 'ok', 'words': 'long ' * 60 if i == 0 else 'x'} for i in range(214)]})
     log = ''.join(f'2025-01-01 10:00:00 {"ERROR" if i % 400 == 0 else "INFO"} line {i} ' + 'word ' * 18 + '\n' for i in range(1, 24001))
-    p = store.create_project('Easier to read check', 'For the layout check')['id']
+    p = store.create_project('Easier to read check', 'For the layout check')['id']; task = store.board_task_add('A task to look at in the Work Log', '', p, kind='task')['id']; store.board_task_set(task, status='cancelled')
     store.checkpoint(p, 0, 'One', files={'plan.md': enc(doc), 'run.json': enc(data), 'set.yaml': enc('a:\n  b: 1\n  c:\n  - x\n  - y\nd:\n  e: 2\n'), 'app.log': enc(''.join(log.splitlines(True)[:1500])), 'long.log': enc(log), 'pic.svg': enc(pic('teal'))})
     store.checkpoint(p, 1, 'Two', files={'pic.svg': enc(pic('purple'))}); size = len(log.encode())
     for width in (390, 980, 1400):
@@ -1320,7 +1322,8 @@ def read_pass(browser, url, out, problems, store):
                 show('plan.md'); page.wait_for_selector(box + ' .rd-toc'); look('markdown')
                 expect('formulas are drawn, prices are not', count('math') == 2 and '$5 and $6' in text('.md-body'))
                 if not page.evaluate("b => document.querySelector(b + ' .rd-toc').open", box): press(box + ' .rd-toc > summary'); page.wait_for_timeout(200); look('contents')
-                press(box + ' .rd-toc .link-button >> nth=10'); page.wait_for_timeout(700)
+                pressed = text('.rd-toc .link-button >> nth=10'); was = page.evaluate('scrollY'); press(box + ' .rd-toc .link-button >> nth=10'); page.wait_for_timeout(700)
+                if width == 1400: expect('Contents marks the part that was pressed, and the page behind stays', page.evaluate("b => (document.querySelector(b + ' .rd-toc [aria-current]') || {}).textContent", box) == pressed and page.evaluate('scrollY') == was)   # 1.312.6
                 expect('a press in Contents goes to its heading', page.evaluate("b => { const h = document.activeElement, q = document.querySelector(b).getBoundingClientRect(), r = h.getBoundingClientRect(); return h.classList.contains('md-h') && r.top >= q.top - 2 && r.top < q.bottom; }", box))
                 look('jumped'); arranged.append(f"{tag}: Contents marks {page.evaluate('b => (document.querySelector(b + ' + repr(' .rd-toc [aria-current]') + ') || {}).textContent', box)}")
                 page.evaluate("b => document.querySelector(b + ' .md-h .rd-anchor').click()", box); page.wait_for_timeout(200); link = page.evaluate('window.readCopied') or ''; expect(f'a heading has a link ({link[-40:]})', '/~' in link)
@@ -1348,6 +1351,8 @@ def read_pass(browser, url, out, problems, store):
                 press('#diff-guided .rd-pair button:has-text("Slide")'); page.wait_for_timeout(200); page.focus('#diff-guided .rd-slide input'); page.keyboard.press('ArrowLeft'); look('pictures-slide', '#diff-guided')
                 edge = page.evaluate("() => { const [a, b] = document.querySelectorAll('#diff-guided .rd-pair img'), i = document.querySelector('#diff-guided .rd-slide input'); const r = n => { const q = n.getBoundingClientRect(); return [q.left, q.top, q.width].map(Math.round); }; return [r(a), r(b), r(i), b.style.clipPath, i.value]; }"); expect(f'the two pictures lie on each other and the slider moves the edge {edge}', edge[0] == edge[1] and edge[4] == '49')
                 page.evaluate("() => { try { localStorage.removeItem('aihub.pictures.view'); } catch (e) {} }")
+                page.evaluate("id => { for (const d of document.querySelectorAll('dialog[open]')) shut(d); setTimeout(() => run(() => workLogTask(id))(), 400); }", task); page.wait_for_selector('#worklog-dialog[open]'); page.wait_for_timeout(300)   # 1.312.6: it never opened
+                expect("a task's page in the Work Log opens, with the way back and no error", page.locator('#worklog-dialog button:has-text("Back to the search")').count() == 1 and page.locator('.toast.error').count() == 0); look('task-history', '#worklog-dialog')
             except Exception as e:
                 arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
                 try: page.screenshot(path=str(out / f'{width}-{scheme}-read-stopped.png'))
@@ -1515,6 +1520,11 @@ WORDS_AT = r"""() => { const n = document.querySelector('.wd-list'); if (!n) ret
     names: [...n.querySelectorAll('.wd-item')].map(o => o.textContent.slice(0, 40)), chosen: (n.querySelector('[aria-selected=true]') || {textContent: ''}).textContent.slice(0, 30), top: !!n.matches(':popover-open')}; }"""
 
 
+MESSAGE_AT = """s => { const d = document.querySelector(s), t = (d.scrollTop = d.scrollHeight, notice('Fill in the title first, then press Add again.', true)); if (!t) return null; for (const a of t.getAnimations()) a.finish();
+  const r = t.getBoundingClientRect(), b = d.getBoundingClientRect(), last = [...d.querySelectorAll('.actions')].pop().querySelectorAll('button'), hit = n => { const x = n.getBoundingClientRect(); return x.width && x.left < r.right && x.right > r.left && x.top < r.bottom && x.bottom > r.top; };
+  const got = {covers: [...last].filter(hit).map(n => n.textContent).join(), whole: r.left >= b.left && r.right <= b.right + 1 && r.bottom <= b.bottom + 1 && r.height > 20, at: [r.top, r.bottom, b.bottom].map(Math.round)}; t.remove(); return got; }"""
+
+
 def type_once_pass(browser, url, out, problems, store):
     """1.305.0: a person types / in the board's box and in Talk, loses the page, finds the words back, uses a task again and comes back to a project's tab. As lines_pass."""
     p, other = (store.create_project(n, 'For the layout check')['id'] for n in ('Type it once check', 'Another project for it')); store.patch_files(p, 0, 'A file', [{'path': 'a.md', 'content': '# A'}])
@@ -1538,6 +1548,11 @@ def type_once_pass(browser, url, out, problems, store):
             page.evaluate("""async () => { for (const w of (await api('my_words_list')).words) await api('my_words_remove', {id: w.id});
               for (const [n, t] of [['Read the start page', 'Read the start page first, make no new files, and end with what you did not check.'], ['Fix something', 'Fix {{what}} and say how.'], ['A very long name for something short, as people do', 'Short'], ['Home visit', 'Water the plants']]) await api('my_words_save', {name_text: n, words_text: t}); }""")
             page.evaluate("view('board')"); page.wait_for_load_state('networkidle'); page.evaluate('boardAdd()'); page.wait_for_selector('#board-add-dialog[open]'); page.wait_for_timeout(500); page.fill('#board-add-dialog input', 'A shelf for the shop')
+            # 1.307.0: a message in a pop-up that scrolls and in a short one: under the buttons, whole, and gone again
+            for box in ('#board-add-dialog', '#hub-reauth'):
+                if box == '#hub-reauth': page.evaluate('stepUp()'); page.wait_for_selector(box + '[open]')
+                got = page.evaluate(MESSAGE_AT, box); page.wait_for_timeout(100); expect(bool(got) and not got['covers'] and got['whole'], f'a message in {box} lies on no button: {got}')
+                if box == '#hub-reauth': page.click(box + ' .ghost'); page.wait_for_selector(box, state='detached')
             press(detail); page.keyboard.type('/'); listed('the list on /'); look('list'); page.keyboard.type('re'); page.wait_for_timeout(150); got = listed('after /re'); expect('Read the start page' in str(got.get('chosen')), 'the one that fits is chosen')
             if touch: page.locator('.wd-list .wd-item').first.tap()
             else: page.keyboard.press('Enter')
@@ -1570,6 +1585,119 @@ def type_once_pass(browser, url, out, problems, store):
             ctx.close()
 
 
+def plugins_pass(browser, url, out, problems, store):
+    """1.310.0: a plugin's screen (static/js/plugin-host.js) with the starter plugin of docs/plugin-starter: its tab on a project, the page of its own, its row and settings, and turned off while
+    it is open. As lines_pass; that the screen really starts in its locked frame counts as a problem when it does not, since no other test sees it in a browser."""
+    import base64, io, zipfile
+    from contextlib import suppress
+    folder = ROOT / 'docs' / 'plugin-starter'
+    if not (folder / 'plugin.json').is_file(): arranged.append('plugin screens: no docs/plugin-starter here'); return
+    held = io.BytesIO(); manifest = json.loads((folder / 'plugin.json').read_text(encoding='utf-8')); pid = manifest['id']
+    with zipfile.ZipFile(held, 'w') as z:
+        for f in sorted(folder.rglob('*')):
+            if f.is_file(): z.write(f, f.relative_to(folder).as_posix())
+    p = store.create_project('Plugin screen check', 'For the layout check')['id']; store.patch_files(p, 0, 'Files', [{'path': 'README.md', 'content': '# Sample\n'}])
+    store.plugin_install(zip_b64=base64.b64encode(held.getvalue()).decode())
+    row = lambda: next(x for x in store.plugins_list()['plugins'] if x['id'] == pid)
+    store.plugin_settings_set(pid, app_projects='all'); store.plugin_turn_on(pid, approve=row()['needs'])
+    own = next((s for s in manifest['app']['screens'] if s.get('where') == 'project'), manifest['app']['screens'][0]); pane = f"plugin.{pid}.{own['key']}"
+    for width in WIDTHS:
+        for scheme in SCHEMES:
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=width == 390); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} plugin screen'
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None)
+            page.on('dialog', lambda d: d.dismiss())
+
+            def look(where):
+                checked[0] += 1; page.wait_for_timeout(350); page.screenshot(path=str(out / f'{width}-{scheme}-plugin-{where}.png'))
+                for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+                errors.clear()
+
+            def started(where):   # the screen has its line, the hub's colours and room; it reaches nothing of the page around it
+                try: page.wait_for_function("() => { const s = document.querySelector('.ph-state'); return document.querySelector('.ph-frame') && s && s.hidden; }")
+                except Exception: problems.append(f"{tag} {where}: the screen did not start: {page.evaluate('(document.querySelector(' + repr('.ph-state') + ') || {}).textContent')}"); return
+                frame = page.query_selector('.ph-frame').content_frame()
+                got = frame.evaluate("""async () => { await aihub.ready(); let out = 'reached'; try { void parent.document.title; } catch (e) { out = 'kept apart'; }
+                  return {out, origin: self.origin, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), wide: document.documentElement.scrollWidth - innerWidth, w: innerWidth, h: innerHeight}; }""")
+                if got['out'] != 'kept apart' or got['origin'] != 'null' or not got['bg']: problems.append(f'{tag} {where}: {got}')
+                arranged.append(f'{tag} {where}: {got}')
+            try:
+                if not row()['active']: store.plugin_turn_on(pid, approve=row()['needs'])
+                page.goto(url + f'#project/{p}/{pane}/~check=1'); page.wait_for_selector('.ph-frame'); started('tab'); look('tab')
+                if not page.evaluate('location.hash').startswith(f'#project/{p}/{pane}'): arranged.append(f'{tag}: NOT AS EXPECTED: the address is {page.evaluate("location.hash")}')
+                page.click('#tab-overview', force=True); page.click(f'[id="tab-{pane}"], #tab-plugins', force=True); page.wait_for_timeout(200)
+                if page.locator('.ph-frame').count() != 1: arranged.append(f"{tag}: NOT AS EXPECTED: {page.locator('.ph-frame').count()} frames after going to and fro")
+                page.evaluate("document.documentElement.dataset.palette = 'violet'"); page.wait_for_timeout(300); look('other-colours')
+                alone = ctx.new_page(); alone.set_default_timeout(10000); alone.goto(url + f"static/plugin.html#{pid}/{own['key']}/{p}"); main_page, page = page, alone
+                page.wait_for_selector('.ph-frame'); started('own-page'); look('own-page'); page.close(); page = main_page
+                page.evaluate("async () => { openHubSettings(); document.getElementById('settings-tabs-plugins').click(); if (typeof pfAll === 'function') pfAll(true); }"); page.wait_for_selector('#plugins-list-body .token-row'); page.wait_for_load_state('networkidle')
+                page.locator('#plugins-list-body > div', has_text=manifest['name']).first.locator('.row-actions button', has_text='Settings').first.click(); page.wait_for_selector(f'[id="plugins-app-projects-{pid}"]'); page.locator(f'[id="plugins-extra-{pid}"]').scroll_into_view_if_needed(); look('settings')
+                page.evaluate("async p => { await openProject(p); }", p); page.wait_for_load_state('networkidle'); page.click(f'[id="tab-{pane}"], #tab-plugins', force=True); page.wait_for_selector('.ph-frame'); started('again')
+                store.plugin_turn_off(pid); page.evaluate("for (const m of pluginTabsMounts.values()) { m.host.hide(); }"); page.evaluate("async () => { const f = Date.now; Date.now = () => f() + 60000; for (const m of pluginTabsMounts.values()) m.host.show(); Date.now = f; }")
+                page.wait_for_selector('.ph-frame', state='detached'); look('turned-off')
+            except Exception as e:
+                arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+                with suppress(Exception): page.screenshot(path=str(out / f'{width}-{scheme}-plugin-stopped.png'))
+            finally:
+                for x in errors: problems.append(f'{tag}: {x}')
+                ctx.close()
+
+
+def paper_pdf():
+    """A small real PDF of two pages, for the Research library."""
+    pages = [[(20, 720, 'Deep Things in Shallow Water'), (11, 690, 'Jane Doe and John Smith'), (9, 670, 'arXiv:2001.01234v2  doi:10.1000/xyz.123'), (12, 630, 'Abstract'), (10, 612, 'We show a remarkable thing about the depth of water.')], [(10, 700, 'Second page. The result was clear, and it was new.')]]
+    obj = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Count 2/Kids[4 0 R 6 0 R]>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>']
+    for i, lines in enumerate(pages):
+        s = '\n'.join(f'BT /F1 {z} Tf 1 0 0 1 80 {y} Tm ({w}) Tj ET' for z, y, w in lines)
+        obj += [f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>', f'<</Length {len(s)}>>stream\n{s}\nendstream']
+    text = '%PDF-1.4\n'; at = []
+    for i, o in enumerate(obj): at.append(len(text)); text += f'{i + 1} 0 obj\n{o}\nendobj\n'
+    return (text + f'xref\n0 {len(obj) + 1}\n0000000000 65535 f \n' + ''.join(f'{n:010} 00000 n \n' for n in at) + f'trailer\n<</Size {len(obj) + 1}/Root 1 0 R>>\nstartxref\n{len(text)}\n%%EOF').encode()
+
+
+def own_plugins_pass(browser, url, out, store):
+    """1.312.1: the plugins that come with the hub, each opened once wide and once on a phone. Everything it sees is printed and never counts as a problem: the library needs a download."""
+    import base64
+    from contextlib import suppress
+    say = lambda x: arranged.append('own plugins: ' + x)
+    SEEN = """() => { const show = n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden', small = [...document.querySelectorAll('button,a[href],input,select,textarea')].filter(n => show(n) && n.type !== 'file' && n.type !== 'checkbox' && n.getBoundingClientRect().height < (innerWidth < 600 ? 36 : 24));
+      return JSON.stringify({text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 420), tooWide: document.documentElement.scrollWidth - innerWidth, small: small.slice(0, 8).map(n => (n.innerText || n.getAttribute('aria-label') || n.tagName).slice(0, 30) + ' ' + Math.round(n.getBoundingClientRect().height)),
+        out: [...document.querySelectorAll('button,p,h2,strong,input,textarea,canvas')].filter(n => show(n) && n.getBoundingClientRect().right > innerWidth + 1).slice(0, 5).map(n => n.tagName + ' ' + (n.innerText || n.className || '').slice(0, 30))}); }"""
+    p = store.create_project('Own plugins check', 'For the layout check')['id']
+    store.checkpoint(p, 0, 'Files', files={'papers/deep.pdf': base64.b64encode(paper_pdf()).decode(), 'README.md': base64.b64encode(b'# Sample\n').decode()})
+    for pid, key in (('point-and-fix', 'fix'), ('research-library', 'library')):
+        try:
+            need = next(x for x in store.plugins_list()['plugins'] if x['id'] == pid)['needs']; store.plugin_settings_set(pid, app_projects='all'); store.plugin_turn_on(pid, approve=need)
+            if pid == 'research-library': store.plugin_parts_get(pid)
+        except Exception as e: say(f'{pid} is not ready here ({why(e)})'); continue
+        for width, scheme in ((1400, 'dark'), (390, 'light')):
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=width == 390); page = ctx.new_page(); page.set_default_timeout(12000); tag = f'{pid} {width}px'; errors = []
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e))); page.on('console', lambda m: errors.append(f'console {m.type}: ' + m.text) if m.type in ('error', 'warning') else None); page.on('requestfailed', lambda r: errors.append(f'not loaded: {r.url} {r.failure}')); page.on('worker', lambda w: errors.append('worker: ' + w.url[:60]))
+
+            def seen(where):
+                page.wait_for_timeout(500); page.screenshot(path=str(out / f'{width}-{scheme}-own-{pid}-{where}.png')); say(f'{tag} {where}: {frame.evaluate(SEEN)}')
+            try:
+                page.goto(url + f'#project/{p}/plugin.{pid}.{key}'); page.wait_for_selector('.ph-frame'); page.wait_for_function("() => { const s = document.querySelector('.ph-state'); return s && s.hidden; }")
+                frame = page.query_selector('.ph-frame').content_frame(); frame.wait_for_selector('#app button' if pid == 'point-and-fix' else '.rl-title'); seen('first')
+                if pid == 'point-and-fix':
+                    frame.evaluate("t => { const d = new DataTransfer(), b = Uint8Array.from(atob(t), c => c.charCodeAt(0)); d.items.add(new File([b], 'shot.png', {type: 'image/png'})); dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, cancelable: true})); }", base64.b64encode(page.screenshot()).decode()); frame.wait_for_selector('canvas.pf-canvas'); box = frame.query_selector('canvas.pf-canvas').bounding_box()
+                    page.mouse.move(box['x'] + 20, box['y'] + 20); page.mouse.down(); page.mouse.move(box['x'] + 120, box['y'] + 60, steps=4); page.mouse.up(); frame.fill('dialog textarea', 'Make this larger'); page.wait_for_timeout(500); seen('mark')
+                    frame.click('text=Keep this note'); frame.wait_for_selector('.pf-note img'); seen('note')
+                    frame.click('text=Send the note'); page.wait_for_selector('dialog[open]'); page.wait_for_timeout(1000); page.screenshot(path=str(out / f'{width}-{scheme}-own-{pid}-send.png')); say(f"{tag} send: {page.evaluate('document.querySelector(' + repr('dialog[open]') + ').innerText.slice(0, 500)')!r}")
+                    page.locator('dialog[open] button', has_text='Send').last.click(); frame.wait_for_selector('.pf-ask'); seen('sent')
+                else:
+                    frame.click('.rl-title'); frame.wait_for_selector('.rl-page canvas'); frame.wait_for_selector('.rl-page span'); seen('reader')
+                    say(f"{tag} read {frame.evaluate('document.documentElement.dataset.reads')}, drawn: {frame.evaluate('JSON.stringify([...document.querySelectorAll(' + repr('.rl-page canvas') + ')].map(c => [c.width, c.height, [...c.getContext(' + repr('2d') + ').getImageData(0, 0, c.width, c.height).data].some((v, i) => i % 4 < 3 && v < 90)]))')}")
+                    frame.evaluate("""() => { const s = [...document.querySelectorAll('.rl-page span')].find(n => /remarkable/.test(n.textContent)), r = document.createRange(); r.selectNodeContents(s); getSelection().removeAllRanges(); getSelection().addRange(r); }"""); frame.wait_for_selector('.rl-bar:not([hidden])'); seen('selected')
+                    frame.click('.rl-bar button'); page.wait_for_timeout(700); seen('highlighted')
+            except Exception as e:
+                say(f'{tag}: stopped early ({type(e).__name__}: {why(e)})')
+                with suppress(Exception): page.screenshot(path=str(out / f'{width}-{scheme}-own-{pid}-stopped.png')); say(f"{tag}: shows {page.evaluate('document.querySelector(' + repr('.ph-state') + ').textContent')!r} {page.query_selector('.ph-frame').content_frame().evaluate(SEEN)}")
+            finally:
+                for x in dict.fromkeys(errors[:12]): say(f'{tag}: {x[:300]}')
+                ctx.close()
+
+
 BUDGET = 780   # seconds for the whole check: the deploy stops it at 900 and then nothing goes live
 
 
@@ -1590,7 +1718,7 @@ def passes(part, browser, url, out, problems, store):
         'quick': [('quick notes', lambda: notes_pass(b, u, o, p)), ('lines', lambda: lines_pass(b, u, o, p, s))],   # 1.292.0, 1.293.0
         'canvas': [('canvas', lambda: canvas_pass(b, u, o, p)), ('groups', lambda: groups_pass(b, u, o, p))],   # 1.294.0, 1.295.0
         'days': [('days', lambda: days_pass(b, u, o, p)), ('write it up', lambda: write_up_pass(b, u, o, p, s)), ('file link', lambda: file_link_pass(b, u, o, p, s))],   # 1.296.0 to 1.298.0
-        'files': [('files', lambda: files_pass(b, u, o, p, s))],   # 1.299.0
+        'files': [('files', lambda: files_pass(b, u, o, p, s)), ('plugin screens', lambda: plugins_pass(b, u, o, p, s)), ('own plugins', lambda: own_plugins_pass(b, u, o, s))],   # 1.299.0, 1.310.0
         'find': [('find', lambda: find_pass(b, u, o, p, s))],   # 1.300.0
         'waits': [('one after another', lambda: waits_pass(b, u, o, p, s))],   # 1.301.0
         'read': [('easier to read', lambda: read_pass(b, u, o, p, s)), ('diagrams', lambda: diagrams_pass(b, u, o, p, s))],   # 1.302.0, 1.303.0

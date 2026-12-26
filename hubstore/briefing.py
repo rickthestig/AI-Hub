@@ -8,6 +8,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _label, project
 from hubstore.planted_marks import _pm_reader, planted_look, planted_mark_rows, planted_name
+from hubstore.real_work import real_work
 
 STOP=set('a an and are as at be but by can do does for from has have how i if in into is it its me my no not of on or our so than that the their '
  'them then there these this to too us was we were what when where which who why will with you your'.split())
@@ -84,16 +85,17 @@ def _state(c,project_id,q,item_max):
  if not project_id: return []
  p=project(c,project_id); rows=c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 40',(project_id,)).fetchall()
  if not rows: return []
- items=[]; latest=json.loads(rows[0]['metadata'])
- text=_cut(latest.get('summary',''),1500)+(f"\nNext: {_cut(latest['next_steps'],1200)}" if latest.get('next_steps') else '')
+ w=real_work(c,project_id,p['revision']); at,next_=w['done'],w['next']   # 1.307.0: not the hub's own upkeep; the last next steps anyone named (hubstore/real_work.py)
+ items=[]; latest=at['meta'] if at else json.loads(rows[0]['metadata']); at=at or dict(rows[0])
+ text=_cut(latest.get('summary',''),1500)+(f"\nNext{'' if next_['revision']==at['revision'] else ' (from r'+str(next_['revision'])+')'}: {_cut(next_['text'],1200)}" if next_ else '')
  who=latest.get('auth') or latest.get('device') or ''
- items.append(dict(title=f"Latest save r{rows[0]['revision']} ({time.strftime('%Y-%m-%d',time.gmtime(rows[0]['created']))}{', '+who if who else ''})",text=text,ref=f"get_project revision {rows[0]['revision']}",score=1,pinned=True))
+ items.append(dict(title=f"Latest save r{at['revision']} ({time.strftime('%Y-%m-%d',time.gmtime(at['created']))}{', '+who if who else ''})",text=text,ref=f"get_project revision {at['revision']}",score=1,pinned=True))
  manifest=json.loads(c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,p['revision'])).fetchone()[0])
  h=manifest.get('AI_CONTEXT.md'); blob=h and c.execute('SELECT data FROM blobs WHERE hash=?',(h,)).fetchone()
  if blob:
   try: items.append(dict(title='AI_CONTEXT.md (the project handoff file)',text=bytes(blob[0]).decode('utf-8'),ref='read_file AI_CONTEXT.md',score=1,pinned=True))
   except UnicodeDecodeError: pass
- older=[(r['revision'],r['created'],json.loads(r['metadata'])) for r in rows[1:]]
+ older=[(r['revision'],r['created'],json.loads(r['metadata'])) for r in rows if r['revision']!=at['revision']]
  scores=rank(q,[(m.get('summary',''),m.get('next_steps','')+'\n'+m.get('prompt','')) for _,_,m in older])
  for (rev,created,meta),s in sorted(zip(older,scores),key=lambda x:(-x[1],-x[0][0])):
   items.append(dict(title=f"r{rev} ({time.strftime('%Y-%m-%d',time.gmtime(created))})",text=_cut(meta.get('summary',''),400),ref=f'get_project revision {rev}',score=round(s,3)))

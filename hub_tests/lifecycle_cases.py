@@ -97,6 +97,13 @@ class ProjectLifecycleTests(unittest.TestCase):
   with store.connect() as c: self.assertEqual(s['oldest'],c.execute('SELECT created FROM checkpoints WHERE project=? AND revision=1',(p,)).fetchone()[0])
   store.checkpoints_prune(p,keep_last=1,dry_run=False); s=store.project_stats(p); self.assertEqual((s['revisions'],s['pruned'],s['bytes_current'],s['bytes_history']),(1,1,len(a2)+len(b),len(a2)+len(b)))
   with self.assertRaisesRegex(ValueError,'Project not found'): store.project_stats('nope')
+ def test_what_waits_comes_first_when_asked(self):
+  """1.307.0: Status counts the waiting tasks, so its list has them, however many newer ones are over."""
+  p=store.create_project('Waits '+tag())['id']; now=time.time()
+  with store.connect() as c:
+   for i in range(6): c.execute('INSERT INTO tasks(id,project,target,kind,name,status,created,created_by) VALUES(?,?,?,?,?,?,?,?)',(f'w{i}{p}',p,'t1','run','n','pending' if i==0 else 'running' if i==1 else 'done',now+i,'x'))
+  got=lambda **k: [t['status'] for t in store.tasks_list(p,limit=3,**k)]
+  self.assertEqual(got(),['done']*3); self.assertEqual(got(open_first=True),['running','pending','done'])
  def test_hub_status_counts(self):
   before=store.hub_status(); p=store.create_project('Status '+tag())['id']; dev=store.tokens_create('st-'+tag())['id']; save(p,{'a':'1'}); save(p,{'a':'2'}); store.project_archive(p); store.checkpoints_prune(p,keep_last=1,dry_run=False); store.handoff_create(dev,p)
   after=store.hub_status()

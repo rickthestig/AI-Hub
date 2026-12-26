@@ -34,7 +34,7 @@ function liveChecksEditor(box,g,prefix,edit,onSave){
   let editing=-1;
   const draw=()=>{
     list.replaceChildren();
-    if(!checks.length)list.append(el('p','No checks of its own yet.','muted small-note'));
+    if(!checks.length)list.append(el('p',prefix==='live-checks-hub'?'No checks for every project yet.':'No checks of its own yet.','muted small-note'));
     checks.forEach((c,i)=>{
       const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),acts=el('span',undefined,'row-actions');
       info.append(el('strong',c.name),el('small',' '+(LIVE_CHECKS_KINDS[c.kind]||c.kind)+' · '+liveChecksDescribe(c,ch.computers)+(c.on_fail==='refuse'?' · turns a key\'s save away':'')+(c.on?'':' · off'),'muted'));

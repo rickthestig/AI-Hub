@@ -120,8 +120,8 @@ function baStepItemNow(item,by){
   return baPutNow(to,baItemName(item));
 }
 async function baAside(id,by){   // the column beside it, by key
-  const t=boardTasks.get(id),k=BOARD_OPEN_COLS.findIndex(c=>c[0]===t?.status),to=BOARD_OPEN_COLS[k+by];if(!t||k<0||!to)return baSay('There is no column there.');
-  const move=baTo(t,to[0]);if(move.why)return baSay(to[1]+': '+move.why);
+  const t=boardTasks.get(id),k=BOARD_OPEN_COLS.findIndex(c=>c[0]===t?.status),to=BOARD_OPEN_COLS[k+by];if(!t||k<0||!to)return notice('There is no column there.');   // 1.307.0: on screen too, not only spoken
+  const move=baTo(t,to[0]);if(move.why)return notice(to[1]+': '+move.why);
   await move.run();
 }
 async function baReset(ids){await baTurn(()=>baPlace({ids,reset:true},ids.length?'Back in the hub\'s own order.':'To do is in the hub\'s own order again.'))}

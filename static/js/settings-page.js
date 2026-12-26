@@ -448,10 +448,10 @@ function settingsBuild(){
   if(!v){v=el('section',undefined,'view');v.id='settings-view';v.hidden=true;$('main').append(v)}   // a page saved before hub 1.27.0
   settingsTabs=tabBar('settings-tabs','Settings sections',SETTINGS_TABS,(key,changed)=>{
     for(const [k] of SETTINGS_TABS)$('settings-pane-'+k).hidden=k!==key;
-    settingsSubsShow();
+    settingsSubsShow();if(typeof viewReview==='function')viewReview();
     if(changed)settingsToTop(v);
     if(changed)anim($('settings-pane-'+key),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
-    try{localStorage.setItem('hub.settings.tab',key)}catch{}
+    if(key!=='approvals'||!$('review-tab'))try{localStorage.setItem('hub.settings.tab',key)}catch{}   // 1.312.6: Approvals is the page Review, which is never where Settings goes back to
     settingsTabs.loading=settingsLoad(key);
     run(()=>settingsTabs.loading)();
   });
@@ -643,7 +643,7 @@ function settingsBuild(){
   pad.append(sform,snote);
   // Clashes (hub 1.96.0): a merged save refused on clashing lines is kept for a person to settle side by side on the clash screen.
   const cl=settingsPanel('teamwork','settings-teamwork-clashes','Clashes','When two agents change the same lines of a file, the second save is refused so nothing is lost. With this on, the hub also keeps that save, and you pick what to keep from both sides on the clash screen, then land it as a new revision.');
-  cl.hidden=true;
+  cl.hidden=true;   // until the hub answers: Find a setting knows it before (SETTINGS_LATE)
   const cform=el('form');cform.id='teamwork-clash-form';
   const con=lpick('teamwork-clashes',[['keep','Keep them to settle on the clash screen'],['off','Off: the save is only refused']]),cdays=lpick('teamwork-clash-days',[]);
   const csave=el('button','Save','primary');csave.type='submit';
@@ -760,11 +760,12 @@ addEventListener('beforeunload',event=>{
   if(settingsDrafts.size){event.preventDefault();event.returnValue=true}
 });
 async function settingsLoad(key,savedForm){
-  if(key!=='projects'&&key!=='teamwork'&&key!=='infrastructure')return loadSettingsPanels(key);
+  if(key==='general'&&typeof displaySettingsAgain==='function'&&displaySettingsAgain)displaySettingsAgain();   // 1.307.0
+  if(key!=='projects'&&key!=='teamwork'&&key!=='infrastructure')return loadSettingsPanels(key).then(()=>{settingsRead.add(key)});   // 1.312.6: from now on the page says which panels it has
   const pane=$('settings-pane-'+key);
   if(!savedForm&&pane.querySelector('.settings-unsaved'))return;
   if(savedForm)for(const input of savedForm.elements)settingsDrafts.delete(input);
-  await loadSettingsPanels(key);
+  await loadSettingsPanels(key);settingsRead.add(key);
   for(const form of pane.querySelectorAll('#defaults-form,form[id^=teamwork-]')){
     for(const input of form.querySelectorAll('input:not([type=checkbox]):not([type=password]):not([type=hidden]),select')){
       savedValues.set(input,input.value);
@@ -945,6 +946,27 @@ async function settingsPeople(){
   $('settings-pane-people').replaceChildren(el('p','Reload the page to manage people.','muted small-note'));
 }
 let settingsFindEach=null;   // hub 1.227.0: set by buildSettingsSearch
+/* hub 1.312.6: panels that are made, or show themselves, only once their Settings page was read: [page, panel, its name, the call that fills it]. Until
+   then Find a setting and Jump to know them from here, for whoever may make that call; once the page was read (settingsRead) the page itself says what
+   there is. A script that gets such a panel adds its line. portal_tests/jump_settings_test.js holds the names against the scripts. */
+const SETTINGS_LATE=[
+  ['account','ls-passkeys','Passkeys',''],['account','ls-password','Password and authenticator app',''],['account','ls-portal','Ask for this sign-in to open the portal',''],['account','ls-apps','Connect an AI app',''],
+  ['infrastructure','settings-environments','Development environments','environment_defaults'],['infrastructure','settings-worker-providers','Model providers for Docker workers','worker_providers_get'],
+  ['security','settings-open-doors','Open to the outside','open_doors'],['security','hub-secrets-panel','Secrets on computers, for every project','hub_secrets_get'],
+  ['teamwork','settings-teamwork-clashes','Clashes','teamwork_settings'],['teamwork','settings-teamwork-multi','More than one person','teamwork_settings'],
+  ['projects','removal-bulk-panel','Removal guard','removal_guard_list'],['projects','live-checks-hub-panel','Checks before going live, for every project','live_checks_hub_get'],
+  ['projects','event-rules-hub-panel','When this happens, do that','event_rules_hub_get'],['projects','preview-open-panel','Open previews on other devices','preview_open_settings'],
+  ['data','offsite','Off-disk copies','offsite_get'],
+  ['tasks','self-runs-hub','Runs by itself','self_runs'],['tasks','task-routing','Task routing','routing_get'],['tasks','board-settings','Leader and settings','board_settings'],
+  ['tasks','settings-deploy-targets','Deploy targets','deploy_targets_list'],['tasks','settings-room','When there is room','plan_room_get'],
+  ['skills','skill-subs-panel','Who gets which skills','skill_subscriptions'],['skills','memory-stale-panel','Memories not touched lately','memory_settings'],['skills','memory-check-panel','Weekly memory check','memory_check_settings'],
+  ['usage','usage-alerts','Usage alerts','usage_alerts'],['usage','usage-cost-limits','Budgets, quotas and prices','usage_cost'],['usage','usage-days-flag-panel','When usage is flagged','usage_days']];
+const settingsRead=new Set();
+function settingsLate(key,had){
+  if(settingsRead.has(key))return [];
+  return SETTINGS_LATE.filter(([tab,id,,op])=>tab===key&&!had.has(id)&&(op?typeof portalMay!=='function'||portalMay(op):!!$('settings-signin')&&!$('settings-signin').hidden)
+    &&(id!=='settings-teamwork-multi'||!$('settings-tabs-people').hidden));   // the People page shows only on a hub for more than one person, and so does this panel
+}
 function buildSettingsSearch(){
   const search=el('input');
   search.type='search';
@@ -961,8 +983,9 @@ function buildSettingsSearch(){
     results.hidden=!query;
     settingsTabs.bar.hidden=!!query;
     if(!query){settingsTabs.move();return}
-    function match(key,title,panel,keywords){
-      if(!keywords.toLowerCase().includes(query))return;
+    /* 1.307.0: word by word, in any order, by everyday words too, and best first (static/js/word-match.js). */
+    const rows=[];settingsFindEach((key,title,panel,words,name)=>rows.push({key,title,panel,words,name}));
+    for(const {row:{key,title,panel}} of wmFind(query,rows,r=>({name:r.name,words:r.words,said:wmSaid(r.key+(r.panel?'/'+r.panel.id:''))}))){
       const button=el('button',title,'ghost sm');
       button.type='button';
       button.onclick=()=>{
@@ -972,7 +995,6 @@ function buildSettingsSearch(){
       };
       results.append(button);
     }
-    settingsFindEach(match);
     if(!results.childElementCount)results.append(el('p','No matching settings','muted small-note'));
   }
   /* hub 1.227.0: the walk Find a setting makes, on its own so that Jump to reads the very same list (settingsFindList, below): every tab
@@ -981,15 +1003,20 @@ function buildSettingsSearch(){
   settingsFindEach=function(match){
     for(const [key,title] of SETTINGS_TABS){
       if($('settings-tabs-'+key).hidden)continue;
-      match(key,title,null,title);
+      match(key,title,null,title,title);
       const pane=$('settings-pane-'+key);
+      const there=[],had=new Set();
       for(const panel of pane.querySelectorAll('.panel[id]')){
         const ancestor=panel.parentElement.closest('[hidden]');
-        if(panel.hidden||(ancestor&&ancestor!==pane))continue;
-        const heading=panel.querySelector(':scope > h3,:scope > h2');
+        if(panel.hidden||(ancestor&&ancestor!==pane&&pane.contains(ancestor)))continue;   // 1.312.6: over the pane stands Settings itself, hidden while you are elsewhere
+        const heading=panel.querySelector(':scope > h3,:scope > h2,:scope > .panel-heading h3');
         if(!heading)continue;
         const name=heading.textContent.trim();
         const labels=[...panel.querySelectorAll('label')].map(label=>typeof glossOwnText==='function'?glossOwnText(label):label.firstChild?.nodeValue||'');   // 1.225.0: whole when a word in it is underlined (static/js/glossary.js)
+        there.push({panel,name,labels});had.add(panel.id);
+      }
+      for(const [,id,name] of settingsLate(key,had))there.push({panel:{id},name,labels:[]});
+      for(const {panel,name,labels} of there){
         const hints={
           'settings-appearance':'theme colours colors motion',
           'settings-thinking':'how hard agents think effort reasoning plan lasts longer kind of work',   // 1.269.0
@@ -1011,7 +1038,7 @@ function buildSettingsSearch(){
           'settings-agent-keys':'agent keys per-agent revoke',
           'settings-state-defaults':'project state history notes'
         };
-        match(key,title+' / '+name,panel,[name,hints[panel.id],...labels].join(' '));
+        match(key,title+' / '+name,panel,[name,hints[panel.id],...labels].join(' '),name);
       }
     }
   };
@@ -1044,7 +1071,9 @@ function openHubSettings(tab,panelId){
   view('settings');
   let last;
   try{last=localStorage.getItem('hub.settings.tab')}catch{}
-  if(!tab&&last&&$('settings-tabs-'+last)?.hidden===false)tab=last;
+  const review=k=>k==='approvals'&&!!$('review-tab');   // 1.312.6: Settings opens Settings, also when Review was open last
+  if(!tab&&last&&!review(last)&&$('settings-tabs-'+last)?.hidden===false)tab=last;
+  if(!tab&&review(settingsTabs.current))tab=SETTINGS_TABS[0][0];
   const search=$('settings-search');
   if(search.value){search.value='';search.oninput()}
   settingsTabs.select(tab||settingsTabs.current);
@@ -1175,7 +1204,7 @@ function popupTile(tile,key,what){
 {
   const sv=$('status-view');
   const tasks=$('task-list')&&$('task-list').closest('.panel'),hand=$('status-handoffs')&&$('status-handoffs').closest('.panel');
-  if(tasks)popupHold('tasks','Recent device tasks',tasks,'Syncs, deploys and other work sent to your computers. The newest first; failed ones stay in sight when older rows are folded away.');
+  if(tasks)popupHold('tasks','Recent device tasks',tasks,'Syncs, deploys and other work sent to your computers. What still waits or runs comes first, then the newest; failed ones stay in sight when older rows are folded away.');
   if(hand)popupHold('handoffs','Recent handoffs',hand,'Work handed from one computer or app to another.');
   const lim=$('usage-list');
   if(lim){

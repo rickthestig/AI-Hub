@@ -866,3 +866,8 @@ OPS.update(_edit_ops.OPS)
 # request's files. No key and no MCP tool; the trail has that a text was kept or deleted, never a word of it.
 from hubweb import words_ops as _words_ops   # noqa: E402
 ADMIN.update(_words_ops.ADMIN); UNAUDITED+=_words_ops.UNAUDITED
+# 1.310.0: Plugins with screens (hubweb/plugin_ops.py, hubstore/plugin_app.py, plugin_calls.py, docs/plugin-api.md): what an owner sets, and the one way in of a screen, for
+# the hub's own account and co-owners here and for a person on their own page. No key and no app; agents have tools of their own (hubweb/mcp_plugins.py).
+from hubweb import plugin_ops as _plugin_ops   # noqa: E402
+ADMIN.update({f.__name__:f for f in (store.plugin_update_put,store.plugin_parts_get,store.plugin_part_put,store.plugin_data_export)})
+ADMIN.update(_plugin_ops.ADMIN); UNAUDITED+=_plugin_ops.UNAUDITED

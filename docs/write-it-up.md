@@ -27,6 +27,7 @@ Your last ten drafts for a project are listed under the facts. They are yours al
 - A text that looks like it holds a secret is left out, and the page says how many.
 - Names of computers and people, web addresses, e-mail addresses and home folders are taken out of the facts. A name that is an ordinary word, such as "laptop" or "will",
   stays, so read the facts before you send them.
+- A save that was undone (Undo in the portal, a restore of the whole project, Take this back out) does not count as built.
 - Of the files, only the README and the start page are read. The others are counted, without private ones.
 - The project's rules on where work may go hold for writers too.
 

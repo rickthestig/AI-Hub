@@ -21,6 +21,7 @@ from hubstore.formats import _cut
 from hubstore.lookups import _manifest, project
 from hubstore.briefing import register_source
 from hubstore.revisions import _commit, HOUSEKEEPING
+from hubstore.real_work import real_work
 from hubstore.project_state import _settings, _text, _put, _mid_save, _notes
 from hubstore.locks import _where, _who, _until
 
@@ -82,7 +83,8 @@ def _block(c,p,cfg,live):
  if saves:
   s=saves[0]; by=s.get('device') or ''
   out.append(f"**Latest save (revision {s['revision']}, {_day(s['created'])}{', '+_line(by,60) if by else ''}):** {_line(s.get('summary'),600) or 'no summary given'}")
-  if str(s.get('next_steps','')).strip(): out.append(f"**Next steps:** {_line(s['next_steps'],600)}")
+  nx=real_work(c,pid,s['revision'])['next']   # 1.307.0: a save that names no next step does not take the last one away
+  if nx: out.append(f"**Next steps{'' if nx['revision']==s['revision'] else ' (from revision '+str(nx['revision'])+')'}:** {_line(nx['text'],600)}")
   if len(saves)>1: out.append('**Earlier saves:**\n'+'\n'.join(f"- Revision {r['revision']}, {_day(r['created'])}: {_line(r.get('summary'),200) or 'no summary given'}" for r in saves[1:]))
  board=_board(c,pid)
  out.append(f"**Open on the board ({len(board) if len(board)<=BOARD_ROWS else str(BOARD_ROWS)+'+'}):**\n"+'\n'.join(board[:BOARD_ROWS]) if board else '**Open on the board:** nothing.')

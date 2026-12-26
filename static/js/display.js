@@ -197,6 +197,7 @@ function displayPaint(n){
 function displayRepaint(){
   if(typeof document==='undefined'||!document.querySelectorAll)return;
   for(const n of document.querySelectorAll('time[data-t]'))displayPaint(n);
+  if(typeof displaySettingsAgain==='function')displaySettingsAgain();   // 1.307.0: "There it is now ..."
 }
 
 /* ---- Weeks ---- */

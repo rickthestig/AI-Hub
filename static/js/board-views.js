@@ -38,6 +38,16 @@ function bvWho(t){
   if(t.kind==='product'&&t.reviewer_label)return t.reviewer_label;
   return t.assignee_label||(t.pickup?.taken_by?t.pickup.computer||t.pickup.taken_by:'');
 }
+/* Hub 1.307.0: what its project keeps it waiting for (t.stopped, from hubstore/board.py), in the few words of a card; the whole reason stands in its pop-up. */
+function bvHeld(t){
+  const why=String(t.stopped||'');if(!why)return null;
+  const kind=/^Automation is paused/.test(why)?'pause':/time window/.test(why)?'window':/does not let/.test(why)?'policy':'other';
+  return {kind,text:{pause:'Its project is paused',window:"Waits for its project's hours",policy:'Its project hands out nothing by itself',other:'Its project lets nothing start'}[kind],why:why.replace(/[.]?$/,'.')};
+}
+async function bvHeldOpen(t){   // where the pause or the policy is changed: the project's Tools, Runs by itself
+  const d=$('board-task-dialog');if(d&&d.open)shut(d);
+  await openProject(t.project);if(typeof ptOpen==='function')await ptOpen('automation');
+}
 /* One status in words, with how long, and how it should look: warn when it waits on you or something went wrong. */
 function bvStatus(t){
   const p=t.pickup||{},since=bvMins(p.since||t.updated);
@@ -55,6 +65,7 @@ function bvStatus(t){
     if((t.result||t.review)&&!t.circle?.waits)return {text:'Ready for your review',kind:'warn'};
     return {text:t.note?'Needs you: '+t.note:'Needs your answer',kind:'warn'};
   }
+  if(t.stopped)return {text:bvHeld(t).text,kind:'warn'};
   if(t.kind==='product'){
     const n=Object.values(t.parts||{}).reduce((a,b)=>a+b,0),done=(t.parts||{}).done||0;
     if(t.stage==='breakdown'||!n)return {text:'Being broken into tasks'+(since?' · '+since:''),kind:'info'};
@@ -203,6 +214,7 @@ function bvBulkBar(){
   if(bar.hidden)return;
   const count=el('strong',tasks.length?tasks.length+' selected':'Tick the cards to act on');
   const act=(label,kind,ask,danger)=>bButton(label,'sm',async()=>{
+    if(!tasks.length)throw Error('Tick the cards first.');   // 1.307.0
     let priority=0;
     if(kind==='priority'){
       const p=await askChoice({title:'Set the priority of '+countNoun(tasks.length,'task'),options:BOARD_PRIORITY.map(([v,t])=>({value:v,label:t})),value:'2',yes:'Next'});if(p===null)return;priority=+p;
@@ -261,13 +273,16 @@ function bvSummary(t,acts){
   if(p.alert==='stalled')blocks.push('The agent has not checked in for a while.');
   if(p.lease==='lost')blocks.push('The agent lost its hold on the task; the board hands it out again.');
   if(t.status==='needs_you'&&t.note)blocks.push(t.note);
+  if(t.stopped)blocks.push(bvHeld(t).why);
+  if(t.not_before&&t.not_before>Date.now()/1000&&typeof laterWhen==='function')blocks.push('It does not go out before '+laterWhen(t.not_before)+'.');   // 1.307.0
   if(p.retry_reason)blocks.push('The last try ended: '+p.retry_reason+'.');
+  if(['done','cancelled'].includes(t.status))blocks.length=0;   // 1.312.6: it is over, so nothing holds it, whatever pause or date it still has
   part('What is blocking it',blocks.length?el('ul',undefined,'bv-list'):el('p','Nothing is blocking it.','muted'));
   if(blocks.length)box.lastChild.lastChild.append(...blocks.map(x=>el('li',x)));
   if(p.heartbeat||p.progress){   // a quiet agent may still be alive: say both apart
     box.lastChild.append(el('p',[p.heartbeat&&'Last check-in '+bvAgo(p.heartbeat),p.progress?'last output '+bvAgo(p.progress):'no output yet'].filter(Boolean).join(' · '),'muted small-note'));
   }
-  if(typeof uxBlockerBlock==='function'){const ux=uxBlockerBlock(t);if(ux)part('Next step',ux)}   // 1.206.0 (UX-19): the same explanation as Home (static/js/blockers.js)
+  if(typeof uxBlockerBlock==='function'){const ux=uxBlockerBlock(t);if(ux){if(t.stopped&&typeof openProject==='function'&&(typeof portalMay!=='function'||portalMay('control_get')))ux.append(bButton('Open Runs by itself','sm',()=>bvHeldOpen(t)));part('Next step',ux)}}   // 1.206.0 (UX-19): the same explanation as Home (static/js/blockers.js)
   const names=[...acts.querySelectorAll('button')].map(b=>b.textContent).filter(x=>x&&!['Close','Previous','Next','Check again'].includes(x));
   const kids=t.kind==='product'&&!!(t.tasks?t.tasks.length:Object.keys(t.parts||{}).length),reply=t.status==='cancelled'?'.':kids?'. To reply to an agent, open one of its tasks.':', or reply to the agent.';   // 1.258.1: as the end of the window says it
   part('What you can do',el('p',names.length?'Use '+names.slice(0,4).join(', ')+(names.length>4?' and more':'')+' below'+reply:'Nothing to do now. Close this or check again later.','muted'));

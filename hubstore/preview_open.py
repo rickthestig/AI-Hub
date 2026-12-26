@@ -119,9 +119,12 @@ def _end(c,where,args,why,now):
 def _who(c,person):
  if not person: return 'the hub account'
  r=c.execute('SELECT name FROM users WHERE id=?',(person,)).fetchone(); return r['name'] if r else 'someone who left'
+def _title(c,preview):
+ from hubstore.previews import pv_title
+ r=c.execute('SELECT task,project,candidate FROM board_previews WHERE id=?',(preview,)).fetchone(); return pv_title(c,*r) if r else ''
 def _view(c,r,now):
- p=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone(); t=c.execute('SELECT title FROM board_tasks WHERE id=?',(r['task'],)).fetchone()
- return dict(id=r['id'],preview=r['preview'],task=r['task'],title=t['title'] if t else '',project=r['project'],project_name=p['name'] if p else '',by=_who(c,r['person']),person=r['person'],
+ p=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone()
+ return dict(id=r['id'],preview=r['preview'],task=r['task'],title=_title(c,r['preview']),project=r['project'],project_name=p['name'] if p else '',by=_who(c,r['person']),person=r['person'],
   service=r['service'],outside=bool(r['outside']),created=r['created'],expires=r['expires'],closed=r['closed'],why=r['why'],requests=r['requests'],live=bool(r['live']),
   left_seconds=0 if r['closed'] else max(0,int(r['expires']-now)))
 def _sees(c,person,project):
@@ -158,18 +161,22 @@ def _computer(c,device,now):
  why='' if asked is not None and now-asked<PO_CALLING else 'old' if v and v<PO_CLIENT else 'away' if now-last>180 else 'switch'
  return dict(name=name,ready=not why,why=why,client=has,last_seen=last)
 _SWEPT=[-60.0]
+def po_fresh():
+ """What ended, looked for now and then: an open page asks every few seconds."""
+ from hubstore.previews import pv_sweep
+ if time.monotonic()-_SWEPT[0]>15: _SWEPT[0]=time.monotonic(); pv_sweep()
+ po_sweep()
 def preview_page(person,id):
  """What the page of one preview shows: the preview, its computer, whether it may be opened, and this person's opening of it."""
- from hubstore.previews import _row_view, pv_sweep
- if time.monotonic()-_SWEPT[0]>15: _SWEPT[0]=time.monotonic(); pv_sweep()   # an open page asks every few seconds
- po_sweep()
+ from hubstore.previews import _row_view
+ po_fresh()
  with connect() as c:
   r=_preview(c,person,id); now=time.time(); v=_row_view(c,r); conf=_conf(c); places=_places(v)
-  t=c.execute('SELECT title FROM board_tasks WHERE id=?',(r['task'],)).fetchone(); p=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone()
+  p=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone()
   mine=c.execute('SELECT * FROM preview_openings WHERE preview=? AND person=? AND closed IS NULL AND expires>? ORDER BY created DESC LIMIT 1',(id,person,now)).fetchone()
   others=c.execute('SELECT * FROM preview_openings WHERE preview=? AND person<>? AND closed IS NULL AND expires>?',(id,person,now)).fetchall()
   last=c.execute('SELECT * FROM preview_openings WHERE preview=? AND person=? AND closed IS NOT NULL ORDER BY closed DESC LIMIT 1',(id,person)).fetchone()
-  return dict(id=id,device=r['device'],task=r['task'],title=t['title'] if t else '',project=r['project'],project_name=p['name'] if p else '',candidate=r['candidate'][:12],state=v['state'],why=v['why'],expires=r['expires'],
+  return dict(id=id,device=r['device'],task=r['task'],title=v['title'],project=r['project'],project_name=p['name'] if p else '',candidate=r['candidate'][:12],state=v['state'],why=v['why'],expires=r['expires'],
    services=[s for s,_ in places],allowed=_allowed(c,r['project']),longest=conf['longest'],default=PO_DEFAULT,own_address=bool(conf['host']),computer=_computer(c,r['device'],now),
    opening=_view(c,mine,now) if mine else None,others=[dict(by=x['by'],left_seconds=x['left_seconds']) for x in (_view(c,o,now) for o in others)],last=_view(c,last,now) if last else None)
 PO_WORDS=dict(off='Opening previews on other devices is off on this hub. An owner turns it on in Settings, Projects, Open previews on other devices.',
@@ -205,10 +212,10 @@ def preview_list(person):
  with connect() as c:
   if not _conf(c)['on']: return []
   now=time.time(); out=[]
-  for r in c.execute("SELECT p.*,t.title,j.name AS project_name FROM board_previews p LEFT JOIN board_tasks t ON t.id=p.task LEFT JOIN projects j ON j.id=p.project WHERE p.state IN ('starting','running') AND p.expires>? ORDER BY p.created DESC LIMIT 100",(now,)).fetchall():
+  for r in c.execute("SELECT p.*,j.name AS project_name FROM board_previews p LEFT JOIN projects j ON j.id=p.project WHERE p.state IN ('starting','running') AND p.expires>? ORDER BY p.created DESC LIMIT 100",(now,)).fetchall():
    if _sees(c,person,r['project']) and not _allowed(c,r['project']):
     o=c.execute('SELECT * FROM preview_openings WHERE preview=? AND person=? AND closed IS NULL AND expires>?',(r['id'],person,now)).fetchone()
-    out.append(dict(id=r['id'],title=r['title'] or '',project=r['project'],project_name=r['project_name'] or '',state=r['state'],expires=r['expires'],open_until=o['expires'] if o else None))
+    out.append(dict(id=r['id'],title=_title(c,r['id']),project=r['project'],project_name=r['project_name'] or '',state=r['state'],expires=r['expires'],open_until=o['expires'] if o else None))
   return out
 
 # ---- asked while a page is open ----

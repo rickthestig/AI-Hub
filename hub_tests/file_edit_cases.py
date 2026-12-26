@@ -71,6 +71,15 @@ class FileEditServerTests(UsersBase):
 
 class FileEditSaveTests(unittest.TestCase):
  """The calls the editor makes, in its order: lock on the first change, check, dry run for the diff, then a merged save."""
+ def test_who_is_refused_over_somebody_elses_lock(self):
+  """Hub 1.307.0: the editor asks this before it hides Save. The answer goes by the rule that hubstore/locks.py applies to the save itself."""
+  t=tag(); p=store.create_project('Lock refusal '+t)['id']; save(p,{'w.txt':'one\n'}); key=store.tokens_create('Lock key '+t)['id']; was=store.teamwork_settings()['settings']['locks']
+  self.addCleanup(store.teamwork_settings_set,dict(locks=was))
+  for mode,web,other in (('warn',False,False),('off',False,False),('enforce',False,True)):
+   store.teamwork_settings_set(dict(locks=mode)); self.assertEqual([store.file_edit_access(p,auth=a)['locks_refuse'] for a in ('web',key)],[web,other],mode)
+  store.lock_files(p,[{'path':'w.txt'}],session='s',agent='codex',auth=key); two=store.tokens_create('Lock key two '+t)['id']; edit=[{'path':'w.txt','content':'two\n'}]
+  with self.assertRaises(store.Refused): store.patch_files(p,1,'x',edit,session='z',auth=two)
+  self.assertTrue(store.patch_files(p,1,'x',edit,session='portal-edit-1',auth='web')['warnings'])
  def test_editor_sequence(self):
   t=tag(); p=store.create_project('Editor save '+t)['id']; save(p,{'w.txt':'one\r\ntwo\r\n','other.txt':'o\n'})
   base=store.get_project(p,history=False)['revision']; s='portal-edit-'+t

@@ -161,7 +161,7 @@ function rdTreeView(file,text,got,words){
   const show=(n,focus=true)=>{
     const way=[];for(let x=n.up;x;x=x.up)way.unshift(x);
     way.forEach((x,i)=>{open(x,true);const at=(way[i+1]||n).i,b=[...rows.get(x)._group.children].find(c=>c._from<=at&&c._to>at);if(b)fill(x,b,Math.max(b._from,at-20),Math.min(b._to,at-20+RD_JSON_KIDS))});
-    const row=rows.get(n);choose(row,focus);if(row.scrollIntoView)row.scrollIntoView({block:'center'});
+    const row=rows.get(n);choose(row,focus);paneShow(row);
   };
   tree.append(line(root));open(root,true);
   // What fits is opened, the upper levels first, so a small file stands there whole.
@@ -223,7 +223,7 @@ function rdFolds(box,file,text,words){
     }else at.append(n);
   });
   const bar=el('div',undefined,'md-bar');for(const [t,on] of [['Close all',false],['Open all',true]]){const b=el('button',t,'chip sm');b.type='button';b.onclick=()=>{for(const set of all)set(on)};bar.append(b)}
-  box.replaceChildren(bar,pre);if(hit){const mark=pre.querySelector('mark');if(mark)requestAnimationFrame(()=>mark.scrollIntoView({block:'center'}))}
+  box.replaceChildren(bar,pre);if(hit){const mark=pre.querySelector('mark');if(mark)requestAnimationFrame(()=>paneShow(mark))}
   return true;
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={rdJson,rdJsonLines,rdPath,rdTidy,rdFindIn,rdFoldEnds,rdWhere};

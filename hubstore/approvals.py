@@ -92,9 +92,15 @@ def deploys_by_themselves(c):
   except Exception: pass   # a source that fails leaves them among what waits for a yes
  return out
 def deploys_held_count(c,where='',args=()):
- """How many held deploys wait for a person (where: more SQL on tasks, such as " AND project=?")."""
- skip=deploys_by_themselves(c)
- return sum(1 for r in c.execute(f"SELECT id FROM tasks WHERE status='held'{where}",tuple(args)).fetchall() if r[0] not in skip)
+ """How many held deploys wait for a person (where: more SQL on tasks, such as " AND project=?"): the ones the inbox lists. 1.312.6: a sync that waits
+ for its project's board work is not one, as in _deploy_items."""
+ skip=deploys_by_themselves(c); board={}
+ def person(r):
+  if r['id'] in skip: return False
+  if r['kind']!='sync': return True
+  if r['project'] not in board: board[r['project']]=_board_wait(c,r['project'])
+  return not board[r['project']]
+ return sum(1 for r in c.execute(f"SELECT id,kind,project FROM tasks WHERE status='held'{where}",tuple(args)).fetchall() if person(r))
 def _deploy_items(c,task_id=None,_with_task=False):
  q="SELECT t.*,p.name AS project_name FROM tasks t LEFT JOIN projects p ON p.id=t.project WHERE t.status='held'"
  rows=c.execute(q+' AND t.id=?',(task_id,)).fetchall() if task_id else c.execute(q+' ORDER BY t.created').fetchall()
@@ -142,18 +148,25 @@ def waiting_count(c):
  """How many deploys, removals, skill versions and hub-wide memory changes wait for a yes now (sign-ins wait only minutes and are not
  counted). The settings use it."""
  return deploys_held_count(c)+len(_removal_items(c))+review_count(c)
+def _asked_changes(items):
+ """1.307.0: on each waiting change whose author was asked for changes (hubstore/decision_inbox.py), asked_changes: {at, times}."""
+ ids={i['id'][7:]:i for i in items if i['kind']=='change'}
+ if not ids: return
+ from hubstore.decision_inbox import cr_asked
+ with connect() as c: got=cr_asked(c,list(ids))
+ for ref,x in got.items(): ids[ref]['asked_changes']=x
 def approvals_inbox():
  """Admin (portal): everything that waits for your yes, oldest first (waiting), and the latest decisions, newest first (decided). Each waiting
  item has an id to pass to approval_approve or approval_decline, its kind (deploy, removal or signin), project, what it would do, who asked and
  when. A deploy also names its revision, the save's summary and the computer; a removal says how long a yes allows it (allow_minutes) and
  whether that is for everyone in the project (for_everyone: an ask from before hub 1.43.0); a sign-in is approved with the code the computer
  shows (Connect devices), never from here. by_itself: deploys that need no yes and go once the rest of their save is in; they are in no count,
- and approval_approve sends one early."""
+ and approval_approve sends one early. asked_changes (1.307.0) on a change: when you last asked its author for changes, and how often."""
  with connect() as c:
   going=deploys_by_themselves(c); deploys=_deploy_items(c)
   by_itself=[i for i in deploys if i['id'][7:] in going]; waiting=[i for i in deploys if i['id'][7:] not in going]+_removal_items(c)
   decided=[dict(r) for r in c.execute('SELECT at,kind,project,item,what,asked_by,decided_by,decision FROM approval_decisions ORDER BY at DESC,id DESC LIMIT ?',(DECISIONS_SHOWN+1,))]
- waiting+=_source_items()
+ waiting+=_source_items(); _asked_changes(waiting)
  waiting.sort(key=lambda i:i.get('at') or 0)
  return dict(waiting=waiting,by_itself=by_itself,decided=decided[:DECISIONS_SHOWN],decided_more=len(decided)>DECISIONS_SHOWN,count=len(waiting))   # decided_more: 1.258.1, there are older ones
 

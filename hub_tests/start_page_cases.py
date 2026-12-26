@@ -35,6 +35,33 @@ class StartPageTests(unittest.TestCase):
   self.assertTrue(s['page'].startswith('# Start ')); self.assertIn('## How to work on this project',s['page']); self.assertIn('A demo project',s['page'])
   brief=store.brief_me(p,'parser')['brief']; self.assertIn('Where the work stands (live',brief); self.assertIn('Fix the login',brief)
   self.assertEqual(store.project_state(p)['start_page']['state'],'none')
+ def test_the_hubs_own_saves_hide_neither_the_newest_work_nor_the_next_steps(self):
+  """Hub 1.307.0 (hubstore/real_work.py): Continue this project, the card, brief_me and project_state pass over upkeep, told by its fields."""
+  p=self.project(); save(p,{'app.py':'x=2\n'},'Add the parser',prompt='Write a parser',next_steps='Test the parser')
+  store.start_page_write(p,by='web'); g=store.get_project(p,history=False); self.assertEqual(g['revision'],3); w=g['work']
+  self.assertEqual([(w[k]['revision'],w[k]['text']) for k in ('done','prompt','next')],[(2,'Add the parser'),(2,'Write a parser'),(2,'Test the parser')])
+  card=next(x for x in store.list_projects() if x['id']==p); self.assertEqual((card['revision'],card['last']['summary'],card['last']['revision']),(3,'Add the parser',2))
+  st=store.project_state(p)['latest']; self.assertEqual((st['revision'],st['summary'],st['next_steps'],st['next_revision']),(2,'Add the parser','Test the parser',2))
+  brief=store.brief_me(p,'')['brief']; self.assertIn('Latest save r2',brief); self.assertIn('Next: Test the parser',brief)
+  # A save that names no next step does not take the last one away, and says whose it is.
+  save(p,{'app.py':'x=3\n'},'Tidy up'); g=store.get_project(p,history=False)
+  self.assertEqual((g['work']['done']['revision'],g['work']['next']['revision']),(4,2)); self.assertIn('**Next steps (from revision 2):** Test the parser',store.start_page(p)['block'])
+  self.assertIn('Next (from r2): Test the parser',store.brief_me(p,'')['brief'])
+  # The words decide nothing: a person's save called like the hub's own is work. An older revision answers for itself.
+  save(p,{'app.py':'x=4\n'},'Start page: rewritten by hand',prompt='p',next_steps='n'); g=store.get_project(p,history=False); self.assertNotIn('work',g)
+  self.assertEqual(next(x for x in store.list_projects() if x['id']==p)['last']['summary'],'Start page: rewritten by hand'); self.assertNotIn('work',store.get_project(p,revision=1,history=False))
+ def test_a_readme_refresh_is_known_by_its_board_task(self):
+  p=self.project(); now=time.time(); hid=tag()+'aa'; other=tag()+'bb'
+  with store.connect() as c:
+   for h,by in ((hid,'readme-refresh'),(other,'web')):
+    c.execute("INSERT INTO board_tasks(id,kind,project,title,status,handoff,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?)",('bt_'+h,'task',p,'Bring the README up to date','review',h,by,now,now))
+  from hubstore.revisions import _commit
+  with store.connect() as c:
+   m=json.loads(c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=1',(p,)).fetchone()[0])
+   _commit(c,p,2,dict(summary='README refreshed',device='pc',event_id='worker-'+hid+'/1',next_steps='nothing'),m)
+  self.assertEqual(next(x for x in store.list_projects() if x['id']==p)['last']['summary'],'first save'); self.assertEqual(store.get_project(p)['work']['next']['text'],'Write the parser')
+  with store.connect() as c: _commit(c,p,3,dict(summary='README by hand',device='pc',event_id='task-'+other),m)
+  self.assertEqual(next(x for x in store.list_projects() if x['id']==p)['last']['summary'],'README by hand')
  def test_writing_creates_the_page_and_tick_adds_the_part_once_per_new_save_when_quiet(self):
   p=self.project({'app.py':'x=1\n'})
   self.assertNotIn(p,sp.start_page_tick(later(60)))   # no state page: the hub never creates it by itself

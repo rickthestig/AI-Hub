@@ -53,7 +53,7 @@ function fnStart(box,from,n){
   // What guided review's note box works on: one file, one side.
   const f={e:{path:s.file.path},pre:part,lineNodes:all,notes:[],from:null},g={box,q:{},kept:{edit:null},edit:null,files:new Map([[s.file.path,f]]),g:{notes:[]},
     o:{reach:true,quiet:typeof matchMedia==='function'&&!!matchMedia('(pointer:coarse)').matches,keep:(g_,f_,ed,text)=>fnKeep(box,g,f,ed,text,bar)}};
-  s.gv=g;
+  s.gv=g;g.bar=bar;
   const mark=()=>{const now=fnAll().filter(x=>x.project===s.file.project_id&&x.path===s.file.path&&x.revision===s.file.revision);all.forEach((x,i)=>x.classList.toggle('ww-noted',now.some(y=>i+1>=y.line&&i+1<y.line+y.lines)))};
   f.mark=mark;mark();
   part.addEventListener('keydown',e=>{   // before guided review's own keys: Shift keeps where the picking began
@@ -65,8 +65,12 @@ function fnStart(box,from,n){
     }else if(e.key==='Escape'&&f.from){e.preventDefault();e.stopPropagation();f.from=null;for(const x of all)x.classList.remove('gv-picked')}
   });
   gvWire(g,f);
-  if(from){const a=all[from-1],b=all[Math.min(all.length,from+Math.min(n||1,GV_RANGE_MAX)-1)-1];if(a&&b){a.scrollIntoView({block:'center'});gvAsk(g,f,a,b)}}
+  if(from){const a=all[from-1],b=all[Math.min(all.length,from+Math.min(n||1,GV_RANGE_MAX)-1)-1];if(a&&b){paneShow(a);gvAsk(g,f,a,b)}}
   else all[0]?.focus({preventScroll:true});
+}
+function fnKept(bar,n,now){
+  if(now)bar._kept=true;
+  bar._said.textContent=n?`${now?'Kept. ':''}${countNoun(n,'note')} ${n===1?'waits':'wait'} under the button above the file. Press another line for the next one.`:'No note waits. Press the first line, then the last, and say what should change.';
 }
 function fnKeep(box,g,f,ed,text,bar){
   const s=box._ww,list=fnAll();
@@ -75,7 +79,7 @@ function fnKeep(box,g,f,ed,text,bar){
   const name=typeof projects!=='undefined'&&(projects.find(p=>p.id===s.file.project_id)||{}).name||(typeof current!=='undefined'&&current&&current.id===s.file.project_id?current.name:'')||s.file.project_id;
   list.push({id:[...a].map(x=>x.toString(16).padStart(2,'0')).join(''),project:s.file.project_id,name,path:s.file.path,revision:s.file.revision,line:ed.line,lines:ed.lines,quote,note:text.trim(),at:Date.now(),who:fnWho()});
   fnSave(list);g.kept.edit=null;f.from=null;gvEditClose(g);f.mark();
-  bar._said.textContent=`Kept. ${countNoun(list.length,'note')} ${list.length===1?'waits':'wait'} under the button above the file. Press another line for the next one.`;
+  fnKept(bar,list.length,true);
   const last=f.lineNodes[ed.line+ed.lines-2];if(last){for(const n of f.lineNodes)if(n.tabIndex===0)n.tabIndex=-1;last.tabIndex=0;last.focus({preventScroll:true})}
 }
 /* ---- A selection in the plain preview ---- */
@@ -109,6 +113,7 @@ document.addEventListener('selectionchange',()=>{clearTimeout(fnTimer);fnTimer=s
 function fnChips(){
   const n=fnAll().length;
   for(const p of wwPlaces){
+    const g=p.box._ww&&p.box._ww.gv;if(g){for(const f of g.files.values())if(f.mark)f.mark();if(g.bar&&g.bar._kept)fnKept(g.bar,n)}   // 1.307.0: a note deleted in the list goes from the lines too
     let b=$(p.id+'-notes');
     if(!b){if(!n)continue;b=el('button','','sm fn-chip');b.id=p.id+'-notes';b.type='button';b.onclick=run(()=>fnOpen());p.button.before(b)}
     b.hidden=!n;b.textContent=countNoun(n,'note');b.setAttribute('aria-label',`${countNoun(n,'note')} on files, not sent yet`);
@@ -147,7 +152,7 @@ async function fnMake(notes){
   boardAdd({given:{title:t.title,detail:t.detail,project:notes[0].project,settings,
     note:`From your ${countNoun(t.sent.length,'note')} on files.${left?` ${left} more did not fit and stay in your notes.`:''} Read it and change what you like: nothing is made until you press Add.`,
     send:sent=>api('board_task_add',sent),
-    done:r=>{fnSave(fnAll().filter(n=>!ids.has(n.id)));notice(r&&r.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.')}}});
+    done:r=>{fnSave(fnAll().filter(n=>!ids.has(n.id)));notice(boardAddedWords(r))}}});
 }
 window.jumpToExtras=window.jumpToExtras||[];
 window.jumpToExtras.push(()=>fnMay()?[{label:'Notes on files: ask for a change to lines',hint:'Files',words:'comment on code line note feedback task from lines',run:()=>fnOpen()}]:[]);

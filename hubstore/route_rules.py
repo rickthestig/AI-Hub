@@ -54,6 +54,11 @@ def _hooked(c, t, now):
   if why: return why
  return ''
 
+def held(c, t, now=None):
+ """1.307.0: what keeps all of this task's work from starting now, whoever would do it (a pause, the project's policy, a price it reached), or ''. The board asks it
+ once before it looks for an agent, so that its note says it once and not for every agent in turn."""
+ return '' if t is None else _hooked(c, t, now or time.time())
+
 def _blank(): return dict(data='', computers=[], roles={}, caps={})
 def _day(now): return time.strftime('%Y-%m-%d', time.gmtime(now))
 def _day_start(now): return float(int(now // 86400) * 86400)

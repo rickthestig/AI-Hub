@@ -15,9 +15,9 @@ function pfHead(panel){
   return h?{head,h}:null;
 }
 function pfKey(panel){const at=pfHead(panel);return panel.id||(at?at.h.textContent.trim().toLowerCase().replace(/\W+/g,'-'):'')}
-/* What the closed line says: the first sentence of the panel's own first grey line. */
+/* What the closed line says: the first sentence of the panel's own first grey line, never one of a row in it (1.307.0). */
 function pfSaid(panel,head){
-  const p=[...panel.querySelectorAll('p.muted,p.small-note')].find(n=>!n.hidden&&n.textContent.trim());
+  const p=[...panel.querySelectorAll('p.muted,p.small-note')].find(n=>!n.hidden&&n.textContent.trim()&&!(n.closest&&n.closest('.rows,li,table')));
   if(!p||head.contains(p))return '';
   const text=p.textContent.trim().replace(/\s+/g,' '),first=(/^.+?[.!?](?= [A-Z]|$)/.exec(text)||[text])[0];
   return first.length>200?first.slice(0,199).replace(/\s+\S*$/,'')+'…':first;   // the style cuts it to one line

@@ -144,6 +144,17 @@ class GitLinkTests(GitBase):
   self.own_save({'src/app.py':'HUB3\ntwo\nthree\nfour\nfive\n'}); self.forge.push({'src/app.py':'GIT3\ntwo\nthree\nfour\nfive\n'},'Git three')
   self.tick(); self.assertEqual(text(self.p,'src/app.py'),'GIT3\ntwo\nthree\nfour\nfive\n'); self.assertEqual(store.git_link_get(self.p)['state'],'on')
 
+ def test_trouble_at_github_is_not_blamed_on_the_token(self):
+  """1.307.0: a 502 says nothing about the token's Workflows permission; a refusal without a reason still does."""
+  from hubstore import git_link as gl
+  from hubstore.git_remote import GitError
+  class R:
+   provider='github'; verification=None
+   def __init__(s,status): s.status=status
+   def commit(s,*a,**k): raise GitError(f'GitHub answered {s.status}','other',s.status)
+  for status,said in ((502,False),(500,False),(422,True)):
+   with self.assertRaises(GitError) as e: gl._gl_commit(R(status),['.github/workflows/ci.yml'])
+   self.assertEqual('Workflows' in str(e.exception),said,status)
  def test_a_kept_hub_side_holds_until_its_push_reaches_git(self):
   """1.85.1: on the first look there is no common base, so a file both sides hold differently pauses the link. Keeping the hub's version
   holds until the commit reaches Git: a push that GitHub turns away (here a token without Workflows, for a workflow file) does not bring the

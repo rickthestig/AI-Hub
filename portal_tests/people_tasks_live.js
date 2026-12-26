@@ -18,7 +18,7 @@ const [,,url,step,json]=process.argv,at=JSON.parse(json||'{}'),esc=t=>t.replace(
   p.run('window').hubAsk=async(op,args)=>{busy++;try{return await ask(op,args)}finally{busy--}};
   const own=['empty','own','quiet'].includes(step);
   if(own){p.run("for(const [i,t] of [['me-people-panel','section'],['me-people-h','h2'],['me-people-tasks','div']]){const x=el(t);x.id=i;(i==='me-people-panel'?document.body:$('me-people-panel')).append(x)}$('me-people-panel').hidden=true;button=(t,c,f)=>{const b=el('button',t,c);b.onclick=busyHandler(b,f);return b}");}
-  else{p.run("fmtMoney=x=>'$'+x.toFixed(2)");for(const f of ['usage-cost','plans','cost-stop','people-tasks','board','board-views'])p.load('js/'+f+'.js')}
+  else{p.run("fmtMoney=x=>'$'+x.toFixed(2)");for(const f of ['usage-cost','plans','cost-stop','people-tasks','board','board-edit','board-views'])p.load('js/'+f+'.js')}
   p.run('api=null;boardInsights=()=>{};api=(op,a)=>{calls.push([op,a]);return hubAsk(op,JSON.parse(JSON.stringify(a||{})))}');
   if(own){p.load('js/people-tasks.js');p.load('js/me-people-tasks.js');await tick()}
   const board=async()=>{p.run('pplState.at=0;boardRefresh()');await tick();return p.nodes['ppl-strip']};
@@ -27,7 +27,7 @@ const [,,url,step,json]=process.argv,at=JSON.parse(json||'{}'),esc=t=>t.replace(
     async give(){   // a person to do it by a day, and agent work that waits: the strip, the card and the task's own pop-up say so
       let s=await board();assert.match(flat(s),/Nothing waits for a person/);await press(s,'Give someone a task');const d=p.nodes['ppl-give-dialog'];
       field(d,'What').value=at.words;const who=field(d,'Who');assert.equal(p.walk(who).filter(x=>x.tag==='option'&&x.textContent===at.name).length,1,flat(who));who.value=at.user;who.onchange();p.button(d,'Tomorrow').onclick();
-      const w=field(d,'Work that waits for it (optional)');for(const o of w.options)o.selected=o.value===at.work;await press(d,'Give task');assert.equal(said(),`Given to ${at.name}. It is on their own page, under Your tasks.`);assert(!d.open);
+      const w=p.walk(d).find(x=>x.classList&&x.classList.contains('be-waits'));for(const i of p.walk(w).filter(x=>x.tag==='input'))i.checked=i._task===at.work;await press(d,'Give task');assert.equal(said(),`Given to ${at.name}. It is on their own page, under Your tasks.`);assert(!d.open);
       s=await board();assert.match(flat(s),new RegExp(`${at.words} ${esc(at.name)} . tomorrow . 1 agent task waits for this`));assert.match(card(),new RegExp('Waits for '+esc(at.name)));
       p.run(`boardOpen(${JSON.stringify(at.work)})`);await tick();assert.match(flat(p.nodes['board-task-body']),new RegExp(`Waits for a person ${esc(at.name)}: ${at.words}`));
     },

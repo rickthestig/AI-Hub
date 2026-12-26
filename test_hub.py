@@ -107,6 +107,7 @@ from hub_tests.board_completed_cases import *  # noqa: F401,F403
 from hub_tests.board_tools_cases import *  # noqa: F401,F403
 from hub_tests.board_folders_cases import *  # noqa: F401,F403
 from hub_tests.readme_refresh_cases import *  # noqa: F401,F403
+from hub_tests.readme_condense_cases import *  # noqa: F401,F403
 from hub_tests.deps_cases import *  # noqa: F401,F403
 from hub_tests.admin_api_cases import *  # noqa: F401,F403
 from hub_tests.tracker_cases import *  # noqa: F401,F403
@@ -305,7 +306,14 @@ from hub_tests.easier_to_read_cases import *  # noqa: F401,F403  (hub 1.302.0: e
 from hub_tests.diagrams_cases import *  # noqa: F401,F403  (hub 1.303.0: diagrams in Markdown)
 from hub_tests.layout_parts_cases import *  # noqa: F401,F403  (hub 1.303.0: the layout check's parts side by side)
 from hub_tests.editor_tools_cases import *  # noqa: F401,F403  (hub 1.304.0: a better editor)
+from hub_tests.plugin_app_cases import *  # noqa: F401,F403  (hub 1.310.0: plugins with screens, the hub's side)
+from hub_tests.plugin_host_cases import *  # noqa: F401,F403  (hub 1.310.0: plugins with screens, the browser's side)
+from hub_tests.research_library_cases import *  # noqa: F401,F403  (hub 1.311.0: the Research library plugin)
+from hub_tests.plugin_starter_cases import *  # noqa: F401,F403  (hub 1.310.0: the starter plugin, plugin_dev.py and the plugin reference)
 from hub_tests.my_words_cases import *  # noqa: F401,F403  (hub 1.305.0: My words, drafts, Use again)
+from hub_tests.point_fix_cases import *  # noqa: F401,F403  (hub 1.312.0: Point and fix, and previews beside a plugin's screen)
+from hub_tests.test_drive_board_cases import *  # noqa: F401,F403  (hub 1.307.0: faults of the board and reviews from the test drive)
+from hub_tests.test_drive_two_board_cases import *  # noqa: F401,F403  (hub 1.312.6: faults in projects, files and the board from the second test drive)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

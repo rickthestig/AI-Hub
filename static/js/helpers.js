@@ -9,7 +9,36 @@ function fmtBytes(n){
 }
 /* "1 file", "3 files" (hub 1.210.1). Its own name on purpose: widgets.js, clashes.js and ui/core.js each keep a plural() of their own that
    the other portal scripts cannot see. */
+/* What becomes of work that was just added, by the answer of the hub (hub 1.307.0): never "breaks it into tasks" for what cannot start now. */
+function boardAddedWords(t,plan){
+  t=t||{};const one=t.kind==='task',then=one?'an agent takes it':plan?'the leader plans it, and the plan waits for you':'the leader breaks it into tasks',said=one?'Added as one task':'Added';
+  if(t.needs_yes)return said+': it waits for a yes, then '+then+'.';
+  if(t.stopped)return said+'. Nothing starts yet: '+t.stopped.replace(/^Automation is paused for this project/,'its project is paused').replace(/^[A-Z](?=[a-z])/,x=>x.toLowerCase()).replace(/[.]?$/,'.');
+  if(t.not_before&&t.not_before>Date.now()/1000)return said+'. It does not go out before '+(typeof laterWhen==='function'?laterWhen(t.not_before):new Date(t.not_before*1000).toLocaleString())+'.';
+  if(t.paused)return said+'. It is paused.';
+  if(t.room)return said+'. It goes out when a plan has room.';
+  if((t.depends||[]).length)return said+'. It waits for '+countNoun(t.depends.length,'other task')+' first.';
+  return one?'Added as one ready task.':said+': '+then+'.';
+}
 function countNoun(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
+/* Bring a line or row into view inside the part that scrolls (hub 1.307.0): scrollIntoView moved the whole page as well, so the button just pressed was gone. The page
+   moves only when the line would still be out of sight. how: center, start (at the top, as a heading: 1.312.6) or nearest (nothing moves when it can be seen already). smooth: only
+   where the page itself scrolls. */
+function paneShow(n,how='center',smooth=false){
+  const page=smooth?{block:how,behavior:'smooth'}:{block:how};
+  if(!n||!n.scrollIntoView)return;
+  if(typeof getComputedStyle!=='function'||!n.getBoundingClientRect||!n.parentElement)return n.scrollIntoView(page);
+  const p=paneOf(n);if(!p)return n.scrollIntoView(page);
+  const a=n.getBoundingClientRect(),b=p.getBoundingClientRect(),above=a.top-b.top-p.clientTop;
+  if(how==='start')p.scrollTop+=above-(parseFloat(getComputedStyle(n).scrollMarginTop)||0);
+  else if(how==='center'||above<0||above+a.height>p.clientHeight)p.scrollTop+=above-Math.max(0,(p.clientHeight-a.height)/2);
+  n.scrollIntoView({block:'nearest'});
+}
+function paneOf(n){   // the part around n that scrolls now, or null: the page
+  let p=n&&n.parentElement;
+  while(p&&p!==document.body&&p!==document.documentElement&&!(p.scrollHeight>p.clientHeight+1&&/auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;
+  return !p||p===document.body||p===document.documentElement?null:p;
+}
 /* The open project at the moment of asking (hub 1.231.0): take it before a request, call it after. False once another project (or another
    revision) is open, so a late answer is never drawn or acted on under a project it does not belong to. */
 function projectStill(){const id=current&&current.id,rev=current&&current.selected_revision;return ()=>!!current&&current.id===id&&current.selected_revision===rev}
@@ -57,7 +86,9 @@ function busyHandler(btn,fn){return run(()=>withBusy(btn,fn))}
 // Figures count up from their previous value (or 0) the first time they are shown or when they change.
 const shownStats=new Map();
 function countUp(node,key,value){
-  const text=String(value),m=/^(\d+(?:\.\d+)?)(.*)$/s.exec(text),prev=shownStats.get(key);
+  const whole=Number.isInteger(value),text=whole?value.toLocaleString():String(value);   // 1.307.0: 14,270, as everywhere else
+  if(whole&&value>999){shownStats.set(key,text);node.textContent=text;return}   // no counting up through the separators
+  const m=/^(\d+(?:\.\d+)?)(.*)$/s.exec(text),prev=shownStats.get(key);
   shownStats.set(key,text);
   node.textContent=text;
   if(!m||prev===text||!motionOK())return;
@@ -80,7 +111,7 @@ function countUp(node,key,value){
 function stat(label,value,cls,opts={}){
   const box=el('div',undefined,'stat'+(cls?' '+cls:''));
   const strong=el('strong');
-  if(opts.count===false)strong.textContent=String(value);else countUp(strong,(opts.scope||'')+label,value);
+  if(opts.count===false)strong.textContent=Number.isInteger(value)?value.toLocaleString():String(value);else countUp(strong,(opts.scope||'')+label,value);
   box.append(strong,el('small',label,'muted'));
   if(opts.sub)box.append(el('span',opts.sub,'stat-sub'));
   return box;

@@ -18,7 +18,7 @@ class Reader{readAsDataURL(f){f.arrayBuffer().then(b=>{this.result='data:;base64
   const flat=n=>p.walk(n).map(x=>x.children.length&&!x.textContent?'':x.textContent).filter(Boolean).join(' ').replace(/\s+/g,' '),said=()=>p.run('toasts').join(' | ');
   p.env.hubAsk=async(op,args)=>{busy++;try{return await ask(op,args)}finally{busy--}};
   const press=async(root,label)=>{const b=p.button(root,label);assert(b,label+' is there: '+flat(root).slice(0,1500)+said());if(b.type==='submit'){let f=b;while(f.tag!=='form')f=f.parentNode;f.onsubmit({preventDefault(){}})}else b.onclick({preventDefault(){}});await tick()};
-  if(own)p.run("me={user:'u',name:'M'}");else for(const f of ['usage-cost','plans','cost-stop','people-tasks'])p.load('js/'+f+'.js');
+  if(own)p.run("me={user:'u',name:'M'}");else for(const f of ['usage-cost','plans','cost-stop','board-edit','people-tasks'])p.load('js/'+f+'.js');
   p.run(cut(read('views.js'),'function moreMenu(','/* ---- Status pills')+cut(read('views.js'),'function rowMore(','function pill('));p.load('js/request-files.js');
   if(!own){p.load('js/board.js');p.load('js/board-views.js');p.run(cut(read('file-editor.js'),'const ED_ACCESS_MS','\n')+';'+cut(read('file-editor.js'),'const edAccessCache','const edLangNames'));p.run('boardInsights=()=>{};homeRefresh=async()=>{}')}
   p.load('js/quick-notes.js');

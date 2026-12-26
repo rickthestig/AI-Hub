@@ -25,6 +25,41 @@ class SmallsStyleTests(unittest.TestCase):
         # Settings, Plugins: three tick boxes in a row with nothing between them.
         self.assertIn('#plugins-hub-body>label.inline{display:flex;margin:0 0 var(--s2)}', css)
 
+    def test_what_the_test_drive_found_around_home(self):
+        """Hub 1.307.0: rows of Approvals on Home start at one place (a grid on a button takes justify-content:center from the button), its title is
+        no capitals, a pop-up with a search box keeps its height, Newest skills waits while the list is filtered, one gap between closed cards."""
+        css, menu = ((ROOT / 'static' / n).read_text(encoding='utf-8') for n in ('style.css', 'settings-menu.css'))
+        line = lambda start: next(x for x in css.split('\n') if x.startswith(start))
+        self.assertIn('justify-content:start', line('.approvals-widget-open{'))
+        self.assertNotIn('uppercase', line('.approvals-widget h2{'))
+        self.assertRegex(css, r'\.widgets-dialog:has\(\.widget-picks\),\.help-dialog\{height:')
+        self.assertIn('#skills-view.is-filtered #newest-skills{display:none}', css)
+        self.assertIn('.settings-slot>.panel:is(.part-fold,.settings-fold).is-closed{margin-top:var(--s2)}', menu)
+        self.assertIn('#settings-view .panel>h2{font-size:var(--fs-md)', menu)
+
+
+    def test_what_the_second_test_drive_found_in_settings(self):
+        """Hub 1.312.6: one gap after a closed panel in a place of its own, the two panels of Checks at one height, buttons no taller than buttons beside a number
+        field, tick boxes on lines of their own, number boxes of a row on one line, and a texture that repeats downwards in its small sample."""
+        css, menu, pal = ((ROOT / 'static' / n).read_text(encoding='utf-8') for n in ('style.css', 'settings-menu.css', 'palettes.css'))
+        self.assertIn('.settings-slot:has(>.panel.is-closed:last-child)+.panel{margin-top:var(--s2)}', menu)
+        self.assertIn(':not(.columns,.checks-cols)>.panel+.panel{margin-top:var(--s5)}', css)
+        self.assertIn('.meaning-sets{align-items:end}', css); self.assertIn('.market-ticks{display:grid', css)
+        self.assertRegex(css, r'\n\.board-settings-grid\{[^}]*align-items:end\}')
+        for l in pal.splitlines():   # a sample shows its mask from 110 px down: one as high as the sample has to repeat
+            if '.tex-swatch.tex-' in l and '--tx-size' in l and '100%;' in l.split('--tx-size:')[1]: self.assertTrue(l.endswith('--tx-repeat:repeat}'), l[:60])
+        self.assertIn("f'{p}px 100%','repeat')", (ROOT / 'portal_tests' / 'palette_contrast.py').read_text(encoding='utf-8'))
+
+    def test_a_line_of_code_is_one_line_and_only_what_goes_is_struck_through(self):
+        """Hub 1.307.0, seen in a browser on Dec 26: a file opened at a line was a grid of its coloured words; every found place was struck through, those without a
+        tick too; a line under the search results stood in their grid."""
+        css = (ROOT / 'static' / 'style.css').read_text(encoding='utf-8')
+        rules = [l for l in css.splitlines() if l.startswith('.fd-code .ww-line')]
+        self.assertEqual(len(rules), 2); self.assertNotIn('grid', rules[0]); self.assertNotIn('flex', rules[0])
+        self.assertIn('position:relative', rules[0]); self.assertIn('padding-left:4.6em', rules[0]); self.assertIn('position:absolute', rules[1])
+        self.assertIn('.fd-replacing .fd-was mark:not(.fd-stays){text-decoration:line-through}', css); self.assertNotIn('.fd-was mark{text-decoration', css)
+        self.assertIn('#search-results>:is(.results-note,.empty,.similar-head,.search-ask){grid-column:1/-1}', css)
+
 
 @unittest.skipUnless(_shutil.which('node'), 'node is not installed')
 class SmallsPortalTests(unittest.TestCase):
@@ -33,6 +68,13 @@ class SmallsPortalTests(unittest.TestCase):
         _node(self, 'shortcuts_test.js')
         _node(self, 'private_names_test.js')   # the new scripts call nothing that a wrapped script keeps to itself
         _node(self, 'frontend_fixes_test.js')  # Jump to still hides what a narrower admin cannot open
+        _node(self, 'word_match_test.js')      # hub 1.307.0: what a person types, and what must come first
+        _node(self, 'around_test.js')          # hub 1.307.0: Review, the Work Log, what waits, skill files, figures, words
+        _node(self, 'test_drive_settings_test.js')   # hub 1.312.6: stored days, encryption's own line, deploy targets, colours
+
+    def test_what_the_test_drive_found_in_projects_and_files(self):
+        """Hub 1.307.0 (portal_tests/files_found_test.js)."""
+        _node(self, 'files_found_test.js')
 
     def test_offline_banner(self):
         """Hub 1.221.0 (portal_tests/offline_banner_test.js): one banner, gentle retries, a clean recovery, real errors kept."""
@@ -147,6 +189,10 @@ class ReleaseNotesTests(unittest.TestCase):
             got = store.release_notes('1.200.0')
             self.assertEqual((got['version'], got['notes'], got['highlights'], got['available']), ('1.224.0', [], [], False))   # a packaged install: nothing, no error
 
+    def test_a_fix_is_named_by_what_changed(self):
+        self.put('1.224.0', text='# AI Hub 1.224.0\n\n## Fixed\n\n- **Projects and files.** A file shows whole lines.\n- **On a phone** the row stays.\n')
+        self.assertEqual([h['text'] for h in store.release_notes('1.223.0')['highlights']], ['A file shows whole lines.', '**On a phone** the row stays.'])
+
     def test_capped_in_count_and_size(self):
         self.put(*['1.%d.0' % i for i in range(180, 225)])
         got = store.release_notes('1.100.0')
@@ -189,7 +235,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertTrue(all(len(h['text']) <= self.rn.REL_LINE_MAX for h in got))
         self.assertNotIn('not a bullet', str(got)); self.assertNotIn('nested', str(got))
         one = store.release_notes('1.223.0')['highlights']
-        self.assertEqual([h['text'] for h in one], ['**First thing.** It does something useful.', '**Second thing.** Short.', '**A fix.** It no longer breaks.'])
+        self.assertEqual([h['text'] for h in one], ['**First thing.** It does something useful.', '**Second thing.** Short.', 'It no longer breaks.'])
         # a note with no such sections gives its opening paragraph; an empty one gives nothing
         self.put('1.224.0', text='# AI Hub 1.224.0\n\nTwo fixes from a first look\nin a real browser.\n\nMore words further down.\n')
         self.assertEqual([h['text'] for h in store.release_notes('1.223.0')['highlights']], ['Two fixes from a first look in a real browser.'])

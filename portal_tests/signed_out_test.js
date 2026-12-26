@@ -47,7 +47,7 @@ function portal(){
   const area=p.make('textarea');p.main.append(area);p.fire(p.document,'pointerdown',{target:area});p.fire(p.document,'keydown',{key:'a',target:area});p.fire(p.document,'keydown',{key:'Enter',target:area});
   await p.timer('board_list');assert.equal(p.window(),null,'writing in a box is not asking for something');
   await p.press('checkpoint');assert(p.window()&&p.window().open);assert.equal(p.window().children[0].textContent,'Sign in again');
-  assert.deepEqual(p.toasts(),['Sign in to continue, then retry.'],'what was pressed gets its answer');
+  assert.deepEqual(p.toasts(),[],'the window is the answer: no red message says the same again (1.312.6)');
   // Cancel: the banner stays, and five more timers do not bring the window back.
   p.window().children[2].children[0].onclick();await settle();
   for(let i=0;i<5;i++)await p.timer('board_stamp');

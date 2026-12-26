@@ -17,6 +17,14 @@ function deployTargetsBuild(){
   p.append(bar,body);
   return p;
 }
+/* One row for each computer (hub 1.312.6). A computer may have two keys, each with a report of its own, and one of them may be old or not allow deploys: the
+   keys that offer something stand there; when none does, the newest report. */
+function deployTargetsComputers(list){
+  const by=new Map();for(const c of list){const k=c.computer||c.key;by.set(k,[...(by.get(k)||[]),c])}
+  const out=new Set();
+  for(const l of by.values()){const on=l.filter(c=>c.docker&&c.allowed&&!c.stale);for(const c of on.length?on:[l.reduce((a,b)=>(b.age??Infinity)<(a.age??Infinity)?b:a)])out.add(c)}
+  return list.filter(c=>out.has(c));
+}
 function deployTargetsAge(sec){return sec==null?'':typeof fmtAgo==='function'&&sec>=0?fmtAgo(Date.now()/1000-sec):(sec<90?'just now':sec<5400?Math.round(sec/60)+' min ago':sec<129600?Math.round(sec/3600)+' h ago':Math.round(sec/86400)+' days ago')}
 function deployTargetsProjects(){return (typeof projects!=='undefined'&&Array.isArray(projects)?projects:[]).filter(p=>!p.archived).map(p=>[p.id,p.name])}
 async function deployTargetsLoad(){
@@ -48,7 +56,7 @@ async function deployTargetsLoad(){
   if(r.targets.length)rows.push(el('h4','Projects with a deploy target'),chosen);
   // The computers and what they offer.
   const list=el('div',undefined,'rows');
-  for(const c of r.computers){
+  for(const c of deployTargetsComputers(r.computers)){
     const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title');
     head.append(el('strong',c.name),' ',pill(!c.docker?'no Docker':!c.allowed?'deploys off':c.stale?'not seen lately':c.stacks.length+' stack'+(c.stacks.length===1?'':'s'),
       c.allowed&&c.docker&&!c.stale?'success':'neutral'));

@@ -51,7 +51,7 @@ function approvalsWidgetRow(item){
 function approvalsWidgetPaint(inbox){
   if(approvalsWidgetAllowed===false||!inbox||typeof approvalsRow!=='function')return;
   const box=approvalsWidgetPanel();if(!box)return;
-  const waiting=Array.isArray(inbox.waiting)?inbox.waiting:[],n=waiting.length,list=$('approvals-widget-list');
+  const waiting=Array.isArray(inbox.waiting)?inbox.waiting:[],n=waiting.length,list=$('approvals-widget-list');approvalsWidgetN=n;
   $('approvals-widget-summary').textContent=n?`${n} waiting for your yes: ${approvalsWidgetSummary(waiting)}.`:'Nothing is waiting for your yes.';
   $('approvals-widget-title').textContent=n?`Approvals (${n})`:'Approvals';
   box.classList.toggle('is-clear',!n);box.classList.toggle('is-waiting',!!n);
@@ -61,6 +61,12 @@ function approvalsWidgetPaint(inbox){
   list.replaceChildren(...rows);list.hidden=!n;
   box.hidden=false;
   if(!approvalsWidgetShown){approvalsWidgetShown=true;if(currentView===($('home-view')?'home':'projects'))anim(box,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:260})}
+}
+/* 1.307.0: another part of Home read a number that this list does not show: look now, not at the next half minute. Once for each new number. */
+let approvalsWidgetN=null,approvalsWidgetSaid=null;
+function approvalsWidgetHeard(n){
+  if(!Number.isFinite(n)||n===approvalsWidgetSaid)return;
+  approvalsWidgetSaid=n;if(approvalsWidgetBox&&n!==approvalsWidgetN)setTimeout(approvalsWidgetLoad,0);
 }
 async function approvalsWidgetLoad(){
   if(approvalsWidgetBusy||document.hidden||currentView!==($('home-view')?'home':'projects')||typeof approvalsRow!=='function')return;

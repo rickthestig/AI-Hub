@@ -52,6 +52,10 @@ class AutomationControlTests(unittest.TestCase):
   self.assertTrue(store.control_dry_run(self.p,late,at=utc(2026,12,26,1))['window']['inside'])   # Saturday 01:00 is Friday's window
   self.assertFalse(store.control_dry_run(self.p,late,at=utc(2026,12,27,1))['window']['inside'])
 
+ def test_the_policy_in_words(self):
+  said=lambda days: store.control_dry_run(self.p,dict(window=dict(days=days,start='09:00',end='17:00',tz_minutes=0)),at=SAT)['summary']
+  self.assertEqual(said([0,1,2,3,4]),'everything by itself; only Mon to Fri, 09:00 to 17:00'); self.assertTrue(said([0,2,6]).endswith('only Mon, Wed and Sun, 09:00 to 17:00'))
+  self.assertIn('only Sat and Sun,',said([5,6])); self.assertIn('only every day,',said(list(range(7)))); self.assertIn('only Tue,',said([1]))
  def test_pausing_stops_new_side_effects_keeps_finished_steps_and_shows_what_runs(self):
   store.control_set(self.p,{})
   out=self.task('underway')

@@ -66,7 +66,8 @@ revision, a file opened from inside another pop-up and the editor itself have no
    revision, side by side on a wide screen and in one column on a phone. Nothing is saved yet.
 3. **Save** sends `patch_files` with merge on, so a save made on an older revision lands on the newest one when nobody changed the same
    lines. If someone did, you choose place by place what stays (see above). When the hub's lock mode is
-   enforce and someone else holds a lock on the file, saving is blocked until they finish. In warn mode you can **Save anyway**.
+   enforce and someone else holds a lock on the file, saving is blocked until they finish or the lock is broken (the project's Settings, Locks). The hub's owner is only warned, as with every save from the
+   portal, and can **Save anyway**; so can everybody in warn mode.
 4. **Send for review.** When the project's change review makes your changes wait, the button reads Send for review and the change goes to
    Approvals (`propose_change`) instead of saving.
 

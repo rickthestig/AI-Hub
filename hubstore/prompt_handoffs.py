@@ -66,6 +66,7 @@ with connect() as c:
  have=[r[1] for r in c.execute('PRAGMA table_info(prompt_handoffs)')]
  for col in ('routed_to','route','model','worker_proposal'):
   if col not in have: c.execute(f"ALTER TABLE prompt_handoffs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+ c.execute('CREATE INDEX IF NOT EXISTS prompt_handoffs_proposal ON prompt_handoffs(worker_proposal)')   # 1.307.0: real_work.py looks a worker's save up by it
  for col in ('lease_ttl','lease_until','lease_saved'):
   if col not in have: c.execute(f'ALTER TABLE prompt_handoffs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0')
  from hubstore.db import PG

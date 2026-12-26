@@ -1,7 +1,7 @@
 """Plugins (hub 1.100.0; docs/plugins.md): widgets, agents and board jobs others write, added to a hub without touching its code.
 
-- A plugin is one plugin.json (a manifest), alone or in a ZIP. It is declarative: no plugin code ever runs on the hub or in the browser. It
-  may bring widgets (the same kinds people build: live data read with the viewer's own rights, links or a note; hubstore/widgets.py),
+- A plugin is one plugin.json (a manifest), alone or in a ZIP. No plugin code ever runs on the hub (its screens
+  run in a locked frame of the browser, see below). It may bring widgets (the same kinds people build: live data read with the viewer's own rights, links or a note; hubstore/widgets.py),
   agents (a named set of instructions an owner sends board work with) and board jobs (an item or task added to the agent board on a schedule,
   in the projects the owner picks; hubstore/board.py). A plugin that ships with the hub (bundled, builtin/plugins/<id>/plugin.json) may also
   put files on computers and run its installer there (computer): the Agent Kit is the first one. A plugin uploaded or fetched from GitHub may
@@ -22,6 +22,9 @@
   responses, needs_you, handoffs). Each is its own read-only permission (read_...), approved like the others. Still no plugin code runs on the
   hub: an owner makes the plugin a read key, and whatever program the plugin's author ships (or the owner's own script) reads with it over
   GET /remote/plugin-data, only the kinds approved and only in the projects the owner picked (data_projects).
+- Screens of its own (1.310.0; hubstore/plugin_app.py, plugin_calls.py, plugin_store.py; docs/plugin-api.md): a plugin that comes as a ZIP may
+  bring web pages (app), shown in a locked frame of the browser. Their code never runs on the hub, and each thing they may do is a permission
+  of its own that an owner approves. A version with other files never goes in by itself.
 - Records: installs, turning on and off, approvals, updates and removals are kept in plugin_log (and, as portal operations, in the audit
   trail). New tables only; plain SQL that runs on SQLite and PostgreSQL."""
 import base64, datetime, hashlib, io, json, re, threading, time, zipfile
@@ -36,6 +39,7 @@ from hubstore.routines import _parse as _pl_parse, _next as _pl_next, _zone as _
 from hubstore.widgets import _wg_spec, _wg_forget
 from hubstore import board as _pl_board
 from hubstore.planted_marks import planted_holds_update, planted_plugin, planted_plugin_ready
+from hubstore import plugin_app as _pl_app, plugin_store as _pl_items
 
 PL_ROOT=Path(__file__).resolve().parent.parent
 PL_BUNDLED_DIR=PL_ROOT/'builtin'/'plugins'   # one folder per bundled plugin, each with its plugin.json
@@ -43,7 +47,7 @@ PL_ID_RE=re.compile(r'[a-z0-9][a-z0-9-]{1,31}')
 PL_KEY_RE=re.compile(r'[a-z0-9][a-z0-9-]{0,23}')
 PL_VERSION_RE=re.compile(r'\d{1,6}(?:\.\d{1,6}){1,3}')
 PL_REPO_RE=re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}')
-PL_KEYS=frozenset({'format','id','name','version','description','author','homepage','hub','source','default','widgets','agents','jobs','computer','collect'})
+PL_KEYS=frozenset({'format','id','name','version','description','author','homepage','hub','source','default','widgets','agents','jobs','computer','collect','app'})
 PL_PERMS=dict(widgets='Show widgets people may put on their pages (each person reads them with their own rights)',
  agents='Add agent profiles an owner can send board work with',
  board='Add items or tasks to the agent board on a schedule, in the projects you pick',
@@ -59,7 +63,7 @@ PL_ORIGINS=('bundled','upload','github')
 PL_MAX=10                      # widgets, agents or jobs one plugin brings
 PL_INSTALLED_MAX=50            # plugins on one hub
 PL_MANIFEST_MAX=256*1024       # characters of plugin.json
-PL_ZIP_MAX=4*1024*1024         # bytes of a plugin ZIP (also what the hub downloads)
+PL_ZIP_MAX=8*1024*1024         # bytes of a plugin ZIP (also what the hub downloads)
 PL_FILES_MAX=4*1024*1024       # bytes a computer contribution hands out
 PL_NAME_MAX=80; PL_TEXT_MAX=300; PL_INSTR_MAX=6000; PL_DETAIL_MAX=8000; PL_LOG_KEPT=200
 PL_EVERY_MIN=60                # a plugin's board job runs at most once an hour
@@ -115,8 +119,8 @@ def _pl_list(m,name):
   if k in seen: raise ValueError(f'Two entries of {name} share the key {k}')
   seen.add(k)
  return v
-def _pl_manifest(m,bundled=False):
- """A plugin.json as the hub keeps it, or ValueError saying what is wrong."""
+def _pl_manifest(m,bundled=False,code=''):
+ """A plugin.json as the hub keeps it, or ValueError saying what is wrong. code: the digest of its files, for a manifest the hub kept itself."""
  if not isinstance(m,dict): raise ValueError('plugin.json must hold one object')
  bad=sorted(set(m)-PL_KEYS)
  if bad: raise ValueError(f'plugin.json has an unknown setting: {bad[0][:40]}')
@@ -186,7 +190,8 @@ def _pl_manifest(m,bundled=False):
   bad=[x for x in reads if x not in PL_READS]
   if bad: raise ValueError(f'collect.reads: {bad[0][:24]} is not something a plugin may read ('+', '.join(PL_READS)+')')
   out['collect']=dict(reads=[x for x in PL_READS if x in reads],why=_pl_text(col.get('why'),'collect.why (what it does with what it reads)',PL_WHY_MAX,True,lines=True))
- if not (out['widgets'] or out['agents'] or out['jobs'] or out['computer'] or out.get('collect')): raise ValueError('The plugin brings nothing: no widgets, agents, jobs, computer files or data it collects')
+ if m.get('app') is not None: out['app']=_pl_app.pa_manifest(m['app'],code)   # 1.310.0: screens of its own; like collect, there only when given
+ if not (out['widgets'] or out['agents'] or out['jobs'] or out['computer'] or out.get('collect') or out.get('app')): raise ValueError('The plugin brings nothing: no widgets, agents, jobs, screens, computer files or data it collects')
  return out
 def _pl_schedule(text):
  try: p=_pl_parse(text)
@@ -195,11 +200,16 @@ def _pl_schedule(text):
  return _pl_canon(p)
 def _pl_perms(m):
  reads=(m.get('collect') or {}).get('reads') or []
- return [k for k,on in (('widgets',m['widgets']),('agents',m['agents']),('board',m['jobs']),('computers',m['computer'])) if on]+['read_'+x for x in PL_READS if x in reads]
+ return [k for k,on in (('widgets',m['widgets']),('agents',m['agents']),('board',m['jobs']),('computers',m['computer'])) if on]+['read_'+x for x in PL_READS if x in reads]+_pl_app.pa_perms(m)
+def _pl_perm_text(k,m=None): return PL_PERMS.get(k) or _pl_app.pa_perm_text(k,m)
+def _pl_code(m): return (m.get('app') or {}).get('code','')
+def _pl_runs(m): return [_pl_code(m)]+sorted(p['sha256'] for p in (m.get('app') or {}).get('parts',[]))   # everything of it that a browser runs
+def _pl_mark(m): return hashlib.sha256(json.dumps(m,sort_keys=True).encode()).hexdigest()[:24]   # one version, so that a yes is for the version that was shown
 def _pl_text_sig(m):
  """What an update may not change by itself: the agents' and jobs' text and every link and note."""
  words=dict(agents=m['agents'],jobs=m['jobs'],widgets=[w for w in m['widgets'] if w['spec'].get('kind')!='data'])
  if m.get('collect'): words['collect_why']=m['collect']['why']   # 1.113.0: what it says it does with the data
+ if m.get('app'): words['app']=m['app']   # 1.310.0: its code, and what its screens may do
  return hashlib.sha256(json.dumps(words,sort_keys=True).encode()).hexdigest()
 def _pl_needs_hub(m):
  if m['hub'] and _pl_vkey(m['hub'][2:])>_pl_vkey(_pl_hub_version()): return f"{m['name']} needs hub {m['hub'][2:]} or newer; this hub is {_pl_hub_version()}"
@@ -219,18 +229,25 @@ def _pl_read(manifest=None,zip_b64=''):
  if manifest is None: raise ValueError('Send plugin.json (manifest), a ZIP (zip_b64) or a GitHub repository (github)')
  if len(json.dumps(manifest))>PL_MANIFEST_MAX: raise ValueError(f'plugin.json is longer than {PL_MANIFEST_MAX} characters')
  return manifest
-def _pl_from_zip(raw):
+def _pl_from_zip(raw): return _pl_unzip(raw)[0]
+def _pl_unzip(raw):
+ """(manifest, its other files {path: bytes} or None when it has no screens) from a ZIP."""
  if len(raw)>PL_ZIP_MAX: raise ValueError(f'A plugin ZIP is up to {PL_ZIP_MAX//1024//1024} MiB')
- if raw[:1]=='{'.encode(): return _pl_read(raw.decode('utf-8','replace'))   # a release asset that is plugin.json itself
+ if raw[:1]=='{'.encode(): return _pl_read(raw.decode('utf-8','replace')),None   # a release asset that is plugin.json itself
  try: z=zipfile.ZipFile(io.BytesIO(raw))
- except zipfile.BadZipFile: raise ValueError('That is not a ZIP') from None
+ except _pl_app.PA_BROKEN: raise ValueError('That is not a ZIP') from None
  names=[n for n in z.namelist() if not n.endswith('/')]
  hits=[n for n in names if n=='plugin.json' or (n.count('/')==1 and n.endswith('/plugin.json'))]
  if len(hits)!=1: raise ValueError('The ZIP holds no plugin.json at its top or in its one top folder' if not hits else 'The ZIP holds more than one plugin.json')
  info=z.getinfo(hits[0])
  if info.file_size>PL_MANIFEST_MAX: raise ValueError(f'plugin.json is longer than {PL_MANIFEST_MAX} characters')
- try: return _pl_read(z.read(hits[0]).decode('utf-8'))
+ try: m=_pl_read(z.read(hits[0]).decode('utf-8'))
  except UnicodeDecodeError: raise ValueError('plugin.json is not UTF-8 text') from None
+ except _pl_app.PA_BROKEN as e: raise ValueError(f'The ZIP could not be read: {e.__class__.__name__}') from None
+ return m,_pl_app.pa_unzip(raw,hits[0][:-len('plugin.json')]) if isinstance(m,dict) and m.get('app') else None
+def _pl_checked(raw,files):
+ """A checked manifest, with the digest of its files when it has screens."""
+ return _pl_app.pa_finish(_pl_manifest(raw),files)
 
 # ---- GitHub releases --------------------------------------------------------------------------------------------------------------------------
 def _pl_http_get(url):
@@ -255,7 +272,7 @@ def _pl_http_get(url):
  raise ValueError('GitHub sent the hub round too many redirects')
 PL_FETCH=_pl_http_get
 def _pl_github(repo,pid=''):
- """(manifest dict, where it came from) from a repository's latest release."""
+ """(manifest dict, its files or None, where it came from) from a repository's latest release."""
  if not isinstance(repo,str) or not PL_REPO_RE.fullmatch(repo.strip().strip('/')): raise ValueError('github is owner/repository')
  repo=repo.strip().strip('/')
  status,data=PL_FETCH(f'https://api.github.com/repos/{repo}/releases/latest')
@@ -271,7 +288,7 @@ def _pl_github(repo,pid=''):
   if (a.get('size') or 0)>PL_ZIP_MAX: raise ValueError(f'{name} in {repo} is larger than a plugin may be')
   status,raw=PL_FETCH(a['browser_download_url'])
   if status>=400: raise ValueError(f'GitHub answered {status} for {name}')
-  return _pl_from_zip(raw),f"{repo} {rel.get('tag_name') or ''}".strip()
+  return *_pl_unzip(raw),f"{repo} {rel.get('tag_name') or ''}".strip()
  raise ValueError(f"The latest release of {repo} has no plugin.zip, <id>.zip or plugin.json")
 
 # ---- stored plugins ---------------------------------------------------------------------------------------------------------------------------
@@ -297,7 +314,8 @@ def _pl_load(r):
  return dict(id=r['id'],origin=r['origin'],m=_pl_j(r['manifest'],{}),state=r['state'],approved=_pl_j(r['approved'],[]),settings=_pl_j(r['settings'],{}),
   installed=r['installed'],updated=r['updated'],by=r['by'])
 def _pl_settings(p):
- s=dict(projects=[],widgets_for='everyone',computers='all',jobs={},tz='UTC',kit_source='bundled',data_projects=[])   # data_projects (1.113.0): 'all' or project ids a collector reads
+ s=dict(projects=[],widgets_for='everyone',computers='all',jobs={},tz='UTC',kit_source='bundled',data_projects=[],
+  app_projects=[],app_for='everyone',sites=[],data_mb=_pl_items.PX_MB)   # data_projects (1.113.0): 'all' or project ids a collector reads; 1.310.0: where its screens work, who opens them, the optional sites that are on, the most MB it keeps in a project
  s.update({k:v for k,v in (p.get('settings') or {}).items() if k in s})
  return s
 def _pl_log(c,pid,event,detail='',by=''):
@@ -318,6 +336,15 @@ def _pl_kit_project(c):
  """The one protected project named like the Agent Kit, so a hub that used it keeps using it (existing installs keep working)."""
  rows=c.execute('SELECT p.id FROM projects p JOIN protected x ON x.project=p.id WHERE p.name=?',(PL_KIT_NAME,)).fetchall()
  return rows[0][0] if len(rows)==1 else ''
+_PL_FOLDERS={}
+def _pl_bundled(d):
+ """The manifest of a plugin that comes with the hub, with the digest of its files (worked out again only when a file changed)."""
+ look=tuple(sorted((str(f),f.stat().st_mtime_ns,f.stat().st_size) for f in d.rglob('*') if f.is_file()))
+ if _PL_FOLDERS.get(str(d),('',))[0]!=look:
+  m=_pl_manifest(json.loads((d/'plugin.json').read_text(encoding='utf-8')),bundled=True)
+  if m.get('app'): _pl_app.pa_finish(m,_pl_app.pa_folder(d))
+  _PL_FOLDERS[str(d)]=(look,json.dumps(m))
+ return json.loads(_PL_FOLDERS[str(d)][1])
 def plugins_sync_bundled():
  """Bring the plugins that ship with this hub (PL_BUNDLED_DIR) into the list: a new one starts on (with its permissions approved) when its
  manifest says default on, else off; a newer one replaces the manifest, keeps the owner's settings and choice, and leaves any new permission
@@ -326,7 +353,7 @@ def plugins_sync_bundled():
  try: dirs=sorted(d for d in PL_BUNDLED_DIR.iterdir() if d.is_dir() and not d.is_symlink())
  except OSError: return seen
  for d in dirs:
-  try: m=_pl_manifest(json.loads((d/'plugin.json').read_text(encoding='utf-8')),bundled=True)
+  try: m=_pl_bundled(d)
   except (OSError,ValueError): continue
   if m['id']!=d.name: continue
   seen.append(m['id'])
@@ -346,7 +373,7 @@ def plugins_sync_bundled():
    if r['origin']!='bundled': continue   # an uploaded plugin of the same id stays as the owner installed it
    old=_pl_j(r['manifest'],{})
    if old==m: continue
-   c.execute('UPDATE plugins SET manifest=?,updated=? WHERE id=?',(json.dumps(m),now,m['id']))
+   c.execute('UPDATE plugins SET manifest=?,updated=? WHERE id=?',(json.dumps(m),now,m['id'])); _pl_app.pa_tidy(c,m['id'],m)
    new=[x for x in _pl_perms(m) if x not in _pl_j(r['approved'],[])]
    _pl_log(c,m['id'],'updated',f"version {old.get('version','?')} to {m['version']} with the hub"+(f"; waits for your OK on: {', '.join(new)}" if new and r['state']=='on' else ''),'the hub release')
  return seen
@@ -371,6 +398,8 @@ def _pl_view(c,p,h,full=True):
  if m.get('collect'):
   from hubstore.plugin_data import _pd_view
   out['collect']=dict(reads=m['collect']['reads'],why=m['collect']['why'],**_pd_view(c,p['id']))
+ if m.get('app'):   # 1.310.0
+  out['app']=_pl_app_view(c,p); out['perm_text']={k:_pl_perm_text(k,m) for k in needs}
  runs={(r['job'],r['project']):r for r in c.execute('SELECT * FROM plugin_runs WHERE plugin=?',(p['id'],))}
  jobs=[]
  for j in m.get('jobs',[]):
@@ -384,12 +413,16 @@ def _pl_view(c,p,h,full=True):
  pend=c.execute('SELECT * FROM plugin_pending WHERE plugin=?',(p['id'],)).fetchone()
  if pend:
   pm=_pl_j(pend['manifest'],{})
-  out['pending']=dict(version=pm.get('version',''),needs=_pl_perms(pm) if pm else [],new_perms=[x for x in (_pl_perms(pm) if pm else []) if x not in p['approved']],
+  out['pending']=dict(version=pm.get('version',''),needs=_pl_perms(pm) if pm else [],new_perms=[x for x in (_pl_perms(pm) if pm else []) if x not in p['approved']],perm_text={k:_pl_perm_text(k,pm) for k in _pl_perms(pm)} if pm else {},
+   code_changed=bool(pm) and _pl_runs(pm)!=_pl_runs(m),mark=_pl_mark(pm) if pm else '',
    text_changed=bool(pm) and _pl_text_sig(pm)!=_pl_text_sig(m),found=pend['found'],source=pend['source'],error=pend['error'],checked=pend['checked'],planted=planted_plugin(c,pm,True) if pm else []) if pm or pend['error'] else None
  else: out['pending']=None
  out['planted']=planted_plugin(c,m) if p['origin']!='bundled' else []   # 1.234.0: signs of planted instructions in its texts (hubstore/planted_marks.py)
  if full: out['log']=[dict(at=r['at'],event=r['event'],detail=r['detail'],by=r['by']) for r in c.execute('SELECT * FROM plugin_log WHERE plugin=? ORDER BY id DESC LIMIT 10',(p['id'],))]
  return out
+def _pl_app_view(c,p):
+ a=p['m']['app']; parts=_pl_app.pa_parts(c,p); kept,size=_pl_items.px_usage(c,p['id'])
+ return dict({k:a[k] for k in ('screens','opens','files','data','board','previews','sites')},parts=parts,ready=all(x['ready'] for x in parts),bytes_kept=size,items_kept=kept)
 def _pl_answer(c,actor=None):
  h=_pl_hub(c); role='owner' if not actor else (actor.get('role') or '')
  rows=[_pl_load(r) for r in c.execute('SELECT * FROM plugins ORDER BY origin,id')]
@@ -397,10 +430,10 @@ def _pl_answer(c,actor=None):
   plugins=[_pl_view(c,p,h) for p in rows],choices=_pl_choices(c) if role=='owner' else dict(projects=[],groups=[],computers=[]),max=PL_INSTALLED_MAX)
 def _pl_preview(m,c=None,origin='upload',where=''):
  out=dict(id=m['id'],name=m['name'],version=m['version'],description=m['description'],author=m['author'],homepage=m['homepage'],origin=origin,source=m['source'],
-  needs=_pl_perms(m),perm_text={k:PL_PERMS[k] for k in _pl_perms(m)},widgets=[dict(key=w['key'],title=w['spec']['title'],kind=w['spec']['kind']) for w in m['widgets']],
+  needs=_pl_perms(m),perm_text={k:_pl_perm_text(k,m) for k in _pl_perms(m)},widgets=[dict(key=w['key'],title=w['spec']['title'],kind=w['spec']['kind']) for w in m['widgets']],
   agents=[dict(key=a['key'],name=a['name'],description=a['description'],instructions=a['instructions']) for a in m['agents']],
   jobs=[dict(key=j['key'],title=j['title'],detail=j['detail'],schedule=j['schedule'] or 'by hand only',kind=j['kind'],project=j['project'],agent=j['agent']) for j in m['jobs']],
-  too_old=_pl_needs_hub(m),fetched_from=where,collect=m.get('collect'))
+  too_old=_pl_needs_hub(m),fetched_from=where,collect=m.get('collect'),app={k:m['app'][k] for k in m['app'] if k!='code'} if m.get('app') else None)
  if c is not None:
   r=c.execute('SELECT origin,manifest FROM plugins WHERE id=?',(m['id'],)).fetchone()
   if r: out['installed']=dict(origin=r[0],version=_pl_j(r[1],{}).get('version',''))
@@ -415,29 +448,36 @@ def plugins_list(_actor=None):
  plugins_sync_bundled()
  with connect() as c: return _pl_answer(c,_actor)
 def _pl_source(c,h,manifest,zip_b64,github):
+ """(checked manifest, origin, where from, its files or None)."""
  given=[x for x in (manifest is not None and manifest!='',bool(zip_b64),bool(github)) if x]
  if len(given)!=1: raise ValueError('Send one of: plugin.json (manifest), a ZIP (zip_b64) or a GitHub repository (github: owner/repository)')
  if github:
   if not h['github']: raise Forbidden("The hub's owners turned off plugins from GitHub (Settings, Plugins)")
-  raw,where=_pl_github(github); m=_pl_manifest(raw); origin='github'
+  raw,files,where=_pl_github(github); m=_pl_checked(raw,files); origin='github'
   if not m['source']: m['source']={'github':github.strip().strip('/')}
-  return m,origin,where
+  return m,origin,where,files
  if not h['upload']: raise Forbidden("The hub's owners turned off uploading plugins (Settings, Plugins)")
- return _pl_manifest(_pl_read(manifest,zip_b64)),'upload',''
+ files=None
+ if zip_b64:
+  if not isinstance(zip_b64,str) or len(zip_b64)>PL_ZIP_MAX*4//3+8: raise ValueError(f'A plugin ZIP is up to {PL_ZIP_MAX//1024//1024} MiB, sent as base64')
+  try: raw,files=_pl_unzip(base64.b64decode(zip_b64,validate=True))
+  except ValueError as e: raise ValueError('zip_b64 is not base64' if 'base64' in str(e).lower() or 'padding' in str(e).lower() else str(e)) from None
+ else: raw=_pl_read(manifest)
+ return _pl_checked(raw,files),'upload','',files
 def plugin_check(manifest: dict | str | None=None,zip_b64: str='',github: str='',_actor=None):
  """Admin (portal), owners: read a plugin without installing it: plugin.json (manifest), a ZIP (zip_b64, base64) or the latest release of a
  GitHub repository (github: owner/repository). Answers what it brings (its agents' and jobs' whole text), the permissions it would need, and
  whether this hub is new enough. Nothing is kept."""
  _owner_actor(_actor)
  with connect() as c: h=_pl_hub(c)
- m,origin,where=_pl_source(None,h,manifest,zip_b64,github)
+ m,origin,where,files=_pl_source(None,h,manifest,zip_b64,github)
  with connect() as c: return _pl_preview(m,c,origin,where)
 def plugin_install(manifest: dict | str | None=None,zip_b64: str='',github: str='',_actor=None):
  """Admin (portal), owners: install a plugin (plugin.json, a ZIP or a GitHub repository's latest release). It is installed off: turn it on with
  plugin_turn_on, approving the permissions it needs. A plugin that asks to put files on computers is refused (only bundled ones may)."""
  _owner_actor(_actor)
  with connect() as c: h=_pl_hub(c)
- m,origin,where=_pl_source(None,h,manifest,zip_b64,github)
+ m,origin,where,files=_pl_source(None,h,manifest,zip_b64,github)
  why=_pl_needs_hub(m)
  if why: raise ValueError(why)
  with connect() as c:
@@ -448,6 +488,7 @@ def plugin_install(manifest: dict | str | None=None,zip_b64: str='',github: str=
   now=time.time(); by=_pl_by(_actor)
   c.execute('INSERT INTO plugins(id,origin,manifest,state,approved,settings,installed,updated,by) VALUES(?,?,?,?,?,?,?,?,?)',
    (m['id'],origin,json.dumps(m),'off','[]','{}',now,now,by))
+  _pl_app.pa_store(c,m['id'],m,files)
   _pl_log(c,m['id'],'installed',f"version {m['version']}"+(f' from {where}' if where else ' (uploaded)')+'; off until an owner turns it on',by)
   return dict(_pl_answer(c,_actor),id=m['id'])
 def plugin_turn_on(id: str,approve: list | None=None,_actor=None):
@@ -460,22 +501,22 @@ def plugin_turn_on(id: str,approve: list | None=None,_actor=None):
   why=_pl_needs_hub(p['m'])
   if why: raise ValueError(why)
   missing=[x for x in needs if x not in (approve or [])]
-  if missing: raise ValueError('Approve every permission the plugin needs to turn it on: '+'; '.join(PL_PERMS[x] for x in missing))
+  if missing: raise ValueError('Approve every permission the plugin needs to turn it on: '+'; '.join(_pl_perm_text(x,p['m']) for x in missing))
   c.execute("UPDATE plugins SET state='on',approved=?,updated=? WHERE id=?",(json.dumps(needs),time.time(),id))
-  _pl_log(c,id,'turned on','approved: '+', '.join(needs),_pl_by(_actor))
-  return _pl_answer(c,_actor)
+  _pl_log(c,id,'turned on','approved: '+', '.join(needs),_pl_by(_actor)); out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
 def plugin_turn_off(id: str,_actor=None):
  """Admin (portal), owners and security admins: turn a plugin off. Its widgets leave every page (until it is on again), its agents and jobs
- stop; board tasks it already added stay on the board. Its settings are kept."""
+ stop, and its screens close; board tasks it already added stay on the board. Its settings and what it kept stay."""
  if _actor and (_actor.get('role') or '') not in ('owner','security'): raise Forbidden('Owners and security admins turn plugins off')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); _pl_row(c,id)
   c.execute("UPDATE plugins SET state='off',updated=? WHERE id=?",(time.time(),id))
-  _pl_log(c,id,'turned off','',_pl_by(_actor))
-  return _pl_answer(c,_actor)
+  _pl_log(c,id,'turned off','',_pl_by(_actor)); out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
 def plugin_remove(id: str,_actor=None):
  """Admin (portal), owners: remove a plugin that did not come with the hub (bundled ones are turned off instead). Its widgets leave the
- hub-wide layouts and locks; board tasks it added stay. Its log is kept."""
+ hub-wide layouts and locks, and what its screens kept is deleted (plugin_data_export downloads it first); board tasks it added stay. Its log is kept."""
  _owner_actor(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=_pl_load(_pl_row(c,id))
@@ -485,18 +526,23 @@ def plugin_remove(id: str,_actor=None):
   if p['m'].get('collect'):
    from hubstore.plugin_data import _pd_forget
    _pd_forget(c,id)   # 1.113.0: its read key stops working
+  _pl_items.px_forget(c,'plugin=?',(id,)); c.execute('DELETE FROM plugin_asks WHERE plugin=?',(id,))   # 1.310.0: what its screens kept (a legal hold keeps copies, hubstore/data_rules.py)
+  c.execute('DELETE FROM plugin_code WHERE plugin=?',(id,))
   c.execute('DELETE FROM plugins WHERE id=?',(id,))
-  _pl_log(c,id,'removed',f"version {p['m'].get('version','?')}",_pl_by(_actor))
-  return _pl_answer(c,_actor)
+  _pl_log(c,id,'removed',f"version {p['m'].get('version','?')}",_pl_by(_actor)); out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
 def plugin_settings_set(id: str,projects: list | None=None,widgets_for: list | str | None=None,computers: list | str | None=None,jobs: dict | None=None,
-                        tz: str | None=None,kit_source: str | None=None,data_projects: list | str | None=None,_actor=None):
+                        tz: str | None=None,kit_source: str | None=None,data_projects: list | str | None=None,
+                        app_projects: list | str | None=None,app_for: list | str | None=None,sites: list | None=None,data_mb: int | None=None,_actor=None):
  """Admin (portal), owners: a plugin's settings. projects: the projects its board jobs run in (none: they run nowhere). widgets_for (hubs for
  more than one person): 'everyone' or a list of group ids who may place its widgets (owners always may). computers (computer plugins): 'all'
  or a list of computer ids (pc-…) that get its files. jobs: {job key: {off: true or false, schedule: '' (by hand only), 'every 6h', 'daily
  02:00', ...}}. tz: the time zone its job times follow. kit_source (the Agent Kit): 'bundled' (the files that came with this hub) or a
  project id (the kit project computers pulled before, kept for hubs that change their kit). data_projects (data collectors, 1.113.0): 'all'
  (every project, now and later, and what belongs to no project) or a list of project ids whose data its read key may read (none: nothing
- that belongs to a project)."""
+ that belongs to a project). Plugins with screens (1.310.0): app_projects, 'all' or the project ids its screens work in; app_for (hubs for more
+ than one person), 'everyone' or the group ids who may open them; sites, the optional sites its screens may talk to; data_mb, the most MB it may
+ keep in one project (1 to 500)."""
  _owner_actor(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=_pl_load(_pl_row(c,id)); s=_pl_settings(p); m=p['m']; said=[]
@@ -545,9 +591,27 @@ def plugin_settings_set(id: str,projects: list | None=None,widgets_for: list | s
      if not c.execute('SELECT 1 FROM projects WHERE id=?',(x,)).fetchone(): raise ValueError(f'No project {x[:60]}')
     data_projects=list(dict.fromkeys(data_projects))
    s['data_projects']=data_projects; said.append('projects it reads'+(': all' if data_projects=='all' else f': {len(data_projects)}'))
+  if any(v is not None for v in (app_projects,app_for,sites,data_mb)):
+   if not m.get('app'): raise ValueError('This plugin has no screens')
+   if app_projects is not None: s['app_projects']=_pl_picked(c,app_projects,'all','app_projects','projects','project'); said.append('projects its screens work in'+(': all' if app_projects=='all' else f": {len(s['app_projects'])}"))
+   if app_for is not None: s['app_for']=_pl_picked(c,app_for,'everyone','app_for','hub_groups','group'); said.append('who opens its screens'+(': everyone' if app_for=='everyone' else f": {len(s['app_for'])} groups"))
+   if sites is not None:
+    known=[x['host'] for x in m['app']['sites'] if x['optional']]
+    if not isinstance(sites,list) or any(x not in known for x in sites): raise ValueError('sites is a list of the optional sites the plugin names')
+    s['sites']=[x for x in known if x in sites]; said.append('sites it may talk to: '+(', '.join(s['sites']) or 'none'))
+   if data_mb is not None:
+    if isinstance(data_mb,bool) or not isinstance(data_mb,int) or not _pl_items.PX_MB_LIMITS[0]<=data_mb<=_pl_items.PX_MB_LIMITS[1]: raise ValueError('data_mb is %d to %d'%_pl_items.PX_MB_LIMITS)
+    s['data_mb']=data_mb; said.append(f'keeps up to {data_mb} MB a project')
   c.execute('UPDATE plugins SET settings=?,updated=? WHERE id=?',(json.dumps(s),time.time(),id))
   if said: _pl_log(c,id,'settings',', '.join(said),_pl_by(_actor))
-  return _pl_answer(c,_actor)
+  out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
+def _pl_picked(c,v,every,name,table,one):
+ if v==every: return v
+ if not isinstance(v,list) or len(v)>500 or not all(isinstance(x,str) for x in v): raise ValueError(f"{name} is '{every}' or a list of {one} ids")
+ for x in v:
+  if not c.execute(f'SELECT 1 FROM {table} WHERE id=?',(x,)).fetchone(): raise ValueError(f'No {one} {x[:60]}')
+ return list(dict.fromkeys(v))
 def plugins_hub_set(on: bool | None=None,upload: bool | None=None,github: bool | None=None,updates: str | None=None,check_hours: int | None=None,_actor=None):
  """Admin (portal): the hub-wide plugin switches. on: every plugin works (false stops them all; security admins may only turn it off). upload
  and github: whether owners may install plugins from a file or from GitHub. updates: safe (a newer version with no new permission and no new
@@ -570,26 +634,28 @@ def plugins_hub_set(on: bool | None=None,upload: bool | None=None,github: bool |
    h['check_hours']=check_hours; said.append(f'checks every {check_hours} h' if check_hours else 'checks off')
   _pl_hub_save(c,h)
   if said: _pl_log(c,'*','hub switches',', '.join(said),_pl_by(_actor))
-  return _pl_answer(c,_actor)
+  out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
 
 # ---- updates --------------------------------------------------------------------------------------------------------------------------------
 def _pl_check_one(c_unused,p):
- """Look for a newer release of one plugin with a GitHub source. Returns (manifest or None, where, error)."""
+ """Look for a newer release of one plugin with a GitHub source. Returns (manifest or None, where, error, its files or None)."""
  repo=(p['m'].get('source') or {}).get('github')
- if not repo: return None,'','This plugin names no GitHub source'
+ if not repo: return None,'','This plugin names no GitHub source',None
  try:
-  raw,where=_pl_github(repo,p['id']); m=_pl_manifest(raw)
- except ValueError as e: return None,repo,str(e)
- if m['id']!=p['id']: return None,where,f"The release holds the plugin {m['id']}, not {p['id']}"
- return m,where,''
-def _pl_store_pending(c,p,m,where,err,now):
- if m is not None and _pl_vkey(m['version'])<=_pl_vkey(p['m'].get('version','0')): m=None   # not newer: nothing waits
- if m is None and not err: c.execute('DELETE FROM plugin_pending WHERE plugin=?',(p['id'],)); return False
+  raw,files,where=_pl_github(repo,p['id']); m=_pl_checked(raw,files)
+ except ValueError as e: return None,repo,str(e),None
+ if m['id']!=p['id']: return None,where,f"The release holds the plugin {m['id']}, not {p['id']}",None
+ return m,where,'',files
+def _pl_store_pending(c,p,m,where,err,now,files=None,by_hand=False):
+ if m is not None and not by_hand and _pl_vkey(m['version'])<=_pl_vkey(p['m'].get('version','0')): m=None   # not newer: nothing waits
+ if m is None and not err: c.execute('DELETE FROM plugin_pending WHERE plugin=?',(p['id'],)); _pl_app.pa_tidy(c,p['id'],p['m']); return False
  old=c.execute('SELECT manifest,found FROM plugin_pending WHERE plugin=?',(p['id'],)).fetchone()
  found=old['found'] if old and m is not None and _pl_j(old['manifest'],{})==m else now
  c.execute('INSERT INTO plugin_pending(plugin,manifest,found,source,error,checked) VALUES(?,?,?,?,?,?) ON CONFLICT(plugin) DO UPDATE SET '
   'manifest=excluded.manifest,found=excluded.found,source=excluded.source,error=excluded.error,checked=excluded.checked',
   (p['id'],json.dumps(m) if m is not None else (old['manifest'] if old and err else ''),found,where,err,now))
+ if m is not None: _pl_app.pa_store(c,p['id'],m,files); _pl_app.pa_tidy(c,p['id'],p['m'],m)
  return m is not None
 def _pl_safe(p,m):
  return all(x in p['approved'] for x in _pl_perms(m)) and _pl_text_sig(m)==_pl_text_sig(p['m']) and not _pl_needs_hub(m)
@@ -599,6 +665,7 @@ def _pl_apply(c,p,m,by,now):
  keys={j['key'] for j in m['jobs']}
  for (k,) in c.execute('SELECT DISTINCT job FROM plugin_runs WHERE plugin=?',(p['id'],)).fetchall():
   if k not in keys: c.execute('DELETE FROM plugin_runs WHERE plugin=? AND job=?',(p['id'],k))
+ _pl_app.pa_tidy(c,p['id'],m)
  gone={_pl_wid(p['id'],w['key']) for w in p['m'].get('widgets',[])}-{_pl_wid(p['id'],w['key']) for w in m['widgets']}
  for wid in gone: _wg_forget(c,wid)
  _pl_log(c,p['id'],'updated',f"version {p['m'].get('version','?')} to {m['version']}",by)
@@ -615,34 +682,88 @@ def plugin_update_check(id: str='',_actor=None):
  with connect() as c: return _pl_answer(c,_actor)
 def _pl_check_many(rows,h,by):
  found=[(p,)+_pl_check_one(None,p) for p in rows if (p['m'].get('source') or {}).get('github') and p['origin']!='bundled']
- for _p,m,_where,_err in found: planted_plugin_ready(m)   # 1.234.0: before the write lock is taken
+ for _p,m,_where,_err,_files in found: planted_plugin_ready(m)   # 1.234.0: before the write lock is taken
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); now=time.time()
-  for p,m,where,err in found:
+  for p,m,where,err,files in found:
    cur=c.execute('SELECT * FROM plugins WHERE id=?',(p['id'],)).fetchone()
    if not cur: continue
    p=_pl_load(cur)
-   newer=_pl_store_pending(c,p,m,where,err,now)
+   newer=_pl_store_pending(c,p,m,where,err,now,files)
    if newer and h['updates']=='safe' and _pl_safe(p,m) and not planted_holds_update(c,p['m'],m): _pl_apply(c,p,m,by+' (a safe update, by itself)',now)
    elif newer: _pl_log(c,p['id'],'update waits',f"version {m['version']} found at {where}",'the hub')
-def plugin_update_apply(id: str,approve: list | None=None,_actor=None):
+def plugin_update_apply(id: str,approve: list | None=None,mark: str='',_actor=None):
  """Admin (portal), owners: put in the newer version waiting for a plugin. approve: any new permission it needs, each named (one missing is
- refused while the plugin is on). The owner's settings and people's layouts stay."""
+ refused while the plugin is on). mark: the pending version's mark, as plugins_list gave it: another version found meanwhile is refused. The owner's settings and people's layouts stay."""
  _owner_actor(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); p=_pl_load(_pl_row(c,id))
   pend=c.execute('SELECT manifest FROM plugin_pending WHERE plugin=?',(id,)).fetchone()
   m=_pl_j(pend[0],{}) if pend else {}
   if not m: raise ValueError('No newer version waits for this plugin: check for updates first')
-  m=_pl_manifest(m)
+  if mark and mark!=_pl_mark(m): raise ValueError('Another version was found meanwhile. Look at it before you put it in')
+  m=_pl_manifest(m,code=_pl_code(m))
   why=_pl_needs_hub(m)
   if why: raise ValueError(why)
   new=[x for x in _pl_perms(m) if x not in p['approved']]
   if new and p['state']=='on':
-   if not isinstance(approve,list) or any(x not in approve for x in new): raise ValueError('Approve the new permissions this version needs: '+'; '.join(PL_PERMS[x] for x in new))
-   c.execute('UPDATE plugins SET approved=? WHERE id=?',(json.dumps(sorted(set(p['approved'])|set(new),key=list(PL_PERMS).index)),id))
+   if not isinstance(approve,list) or any(x not in approve for x in new): raise ValueError('Approve the new permissions this version needs: '+'; '.join(_pl_perm_text(x,m) for x in new))
+   c.execute('UPDATE plugins SET approved=? WHERE id=?',(json.dumps(_pl_sorted(set(p['approved'])|set(new))),id))
   _pl_apply(c,p,m,_pl_by(_actor),time.time())
-  return _pl_answer(c,_actor)
+  out=_pl_answer(c,_actor)
+ _pl_app.pa_forget_address(); return out
+def _pl_sorted(perms): order=list(PL_PERMS); return sorted(perms,key=lambda k: (order.index(k) if k in PL_PERMS else len(order),k))
+def plugin_update_put(id: str,manifest: dict | str | None=None,zip_b64: str='',_actor=None):
+ """Admin (portal), owners (1.310.0): a version of an installed plugin from a file, for the one who writes it: it waits on the plugin's row like one
+ from GitHub, and plugin_update_apply puts it in. It may have the same version number as the one in use, so that a plugin can be tried again and again."""
+ _owner_actor(_actor)
+ with connect() as c: h=_pl_hub(c); p=_pl_load(_pl_row(c,id))
+ if p['origin']=='bundled': raise ValueError(f"{p['m'].get('name',id)} came with the hub and changes with it")
+ m,_,_,files=_pl_source(None,h,manifest,zip_b64,'')
+ if m['id']!=id: raise ValueError(f"The file holds the plugin {m['id']}, not {id}")
+ if m==p['m']: raise ValueError('That is the version in use')
+ planted_plugin_ready(m)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); p=_pl_load(_pl_row(c,id)); _pl_store_pending(c,p,m,'a file',"",time.time(),files,True)
+  _pl_log(c,id,'update waits',f"version {m['version']} from a file",_pl_by(_actor)); return _pl_answer(c,_actor)
+def _pl_with_app(c,id):
+ p=_pl_load(_pl_row(c,id))
+ if not p['m'].get('app'): raise ValueError('This plugin has no screens')
+ return p
+def plugin_parts_get(id: str,_actor=None):
+ """Admin (portal), owners (1.310.0): download the parts a plugin still needs: files others made, each from the address its plugin.json names
+ (registry.npmjs.org or a GitHub release) and kept only when its SHA-256 is the one named there. The plugin must be on, with that approved."""
+ _owner_actor(_actor)
+ with connect() as c:
+  p=_pl_with_app(c,id); missing={x['key'] for x in _pl_app.pa_parts(c,p) if not x['ready']}
+  if not all(_pl_active(c,p,k) for k in _pl_perms(p['m']) if k.startswith('parts[')): raise ValueError('Turn the plugin on first: that is where you allow the download')
+ for part in p['m']['app']['parts']:
+  if part['key'] in missing: _pl_part_put(id,part,_pl_app.PA_FETCH(part['url']),'downloaded',_actor)
+ with connect() as c: return _pl_answer(c,_actor)
+def plugin_part_put(id: str,key: str,data_b64: str,_actor=None):
+ """Admin (portal), owners (1.310.0): add one part of a plugin by hand, for a hub that reaches no internet: the very file its plugin.json names, base64."""
+ _owner_actor(_actor)
+ with connect() as c: part=next((x for x in _pl_with_app(c,id)['m']['app']['parts'] if x['key']==key),None)
+ if not part: raise ValueError('The plugin has no such part')
+ if not isinstance(data_b64,str) or len(data_b64)>_pl_app.PA_PART_MAX*4//3+8: raise ValueError(f'A part is up to {_pl_app.PA_PART_MAX>>20} MiB')
+ try: raw=base64.b64decode(data_b64,validate=True)
+ except ValueError: raise ValueError('data_b64 is not base64') from None
+ _pl_part_put(id,part,raw,'added by hand',_actor)
+ with connect() as c: return _pl_answer(c,_actor)
+def _pl_part_put(id,part,raw,how,actor):
+ files=_pl_app.pa_unpack(part,raw)
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE'); p=_pl_with_app(c,id)
+  if part not in p['m']['app']['parts']: raise ValueError('The plugin changed meanwhile. Try again')
+  _pl_app.pa_part_keep(c,id,part,files); _pl_log(c,id,'files of others',f"{part['name']} ({part['license']}) {how}, SHA-256 {part['sha256'][:16]}…",_pl_by(actor))
+def plugin_data_export(id: str,_actor=None):
+ """Admin (portal), owners (1.310.0): everything a plugin's screens keep, in every project: {name, json}."""
+ _owner_actor(_actor)
+ with connect() as c:
+  p=_pl_with_app(c,id); n,size=_pl_items.px_usage(c,id)
+  if size>200*1024*1024: raise ValueError('It keeps more than one download holds (200 MB). The project exports hold it, one project at a time')
+  items=[dict(_pl_items._px_view(r,True),project=r['project'],collection=r['coll']) for r in c.execute('SELECT * FROM plugin_items WHERE plugin=? ORDER BY project,coll,id',(id,))]
+ return dict(name=f'{id}-data.json',json=json.dumps(dict(plugin=id,version=p['m']['version'],at=time.time(),items=items),ensure_ascii=False))
 def plugins_update_tick(now=None):
  """Maintenance (every few minutes): check GitHub for plugins whose last look is older than the hub's check_hours."""
  now=now or time.time()

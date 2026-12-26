@@ -17,13 +17,21 @@ Everything outside the two marker lines belongs to the people and agents working
 
 ## What the hub's part says
 
-- The latest save: its summary, who saved it and its next steps.
+- The latest save: its summary, who saved it, and the last next steps anyone named (with their revision, when a later save named none).
 - The four saves before it.
 - What is open on the board for this project (needs you, under way, in review, to do), with who has it.
 - How many notes in the notes folder (docs/pending) are not merged into the history yet.
 
 Locks, intents and open questions change by the minute, so the copy in the file only points to brief_me for them. The live part (below) lists
 them as they are.
+
+## Which save counts
+
+Since hub 1.307.0 **Continue this project** (the resume prompt), the project cards, brief_me and project_state go on from the newest real work, not from the newest
+revision. The hub's own saves are passed over: this start page, merged notes, and a README refresh. Since 1.312.6 an **Undo** pressed in the portal and the save it undid are passed over too. They are known by the fields they are written with (the device and
+event id of the hub's follow-ups and of an Undo; the board task that a README refresh put on the board), not by their words (an Undo names the save it undoes in its title). The last prompt and the next steps come from the newest
+work that has them, so a save without next steps does not take the last ones away. The resume prompt names the revision each part is from. `get_project` gives
+the same as `work` where the revision asked for does not say it all itself. In the code: `hubstore/real_work.py`.
 
 ## Live, and in the file
 

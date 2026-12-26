@@ -15,14 +15,14 @@ docs/extension-lab.md). For people who write plugins (docs/plugins.md) and owner
   manifest. An update that asks for more access waits for an owner's yes (plugin_update_apply or the marketplace's update), and the version
   in use keeps running meanwhile.
 
-No plugin code runs anywhere: plugins are declarative. New tables only; plain SQL."""
-import hashlib, json, os, subprocess, sys, tempfile, time
+No plugin code runs here: a plugin's screens (1.310.0) are opened and asked for as the browser would, and never run. New tables only; plain SQL."""
+import base64, hashlib, json, os, subprocess, sys, tempfile, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
-FEATURES = (('1.100.0', 'plugins', 'plugin format 1 (widgets, agents and board jobs)'), ('1.113.0', 'collect', 'data collectors ("collect")'))
+FEATURES = (('1.100.0', 'plugins', 'plugin format 1 (widgets, agents and board jobs)'), ('1.113.0', 'collect', 'data collectors ("collect")'), ('1.310.0', 'app', 'screens of its own ("app")'))
 EXT_VERSIONS_MAX = 8
-STEPS = ('check', 'install', 'turn_on', 'widgets', 'jobs', 'agents', 'collect', 'refused_kind')
+STEPS = ('check', 'install', 'turn_on', 'widgets', 'jobs', 'agents', 'collect', 'refused_kind', 'screens')   # and refused_call, for each kind of call that a plugin with screens did not ask for
 
 with connect() as c:
     c.executescript('''
@@ -65,7 +65,7 @@ def compat(m, versions):
     for v in versions:
         why = []
         for since, key, what in FEATURES:
-            used = key == 'plugins' or (key == 'collect' and m.get('collect'))
+            used = key == 'plugins' or (key in ('collect', 'app') and m.get(key))
             if used and _vk(v) < _vk(since): why.append(f'{what} came in hub {since}')
         if m.get('hub') and _vk(v) < _vk(m['hub'][2:]): why.append(f"plugin.json says it needs hub {m['hub'][2:]} or newer")
         note = 'newer than this hub: not checked against it' if _vk(v) > _vk(cur) else ''
@@ -74,20 +74,23 @@ def compat(m, versions):
 
 
 def _manifest_of(manifest, zip_b64):
-    from hubstore.plugins import _pl_read, _pl_manifest
-    raw = _pl_read(manifest, zip_b64)
-    return _pl_manifest(raw), raw
+    from hubstore.plugins import _pl_read, _pl_manifest, _pl_source
+    if zip_b64: return _pl_source(None, dict(upload=True), None, zip_b64, '')[0], None   # 1.310.0: with its files, when it has screens
+    raw = _pl_read(manifest)
+    m = _pl_manifest(raw)
+    if m.get('app'): raise ValueError('A plugin with screens comes as a ZIP that holds plugin.json and its files')
+    return m, raw
 
 
 def ext_check(manifest: dict | str | None = None, zip_b64: str = '', versions: list | None = None):
     """Admin: check a plugin before installing it: accepted here or not (and why), the permissions it asks for, compatibility with each
     supported hub version, the latest lab evidence for this exact manifest and, when a version is installed, what would change."""
-    from hubstore.plugins import PL_PERMS, _pl_perms, _pl_row, _pl_load, _pl_text_sig
+    from hubstore.plugins import _pl_perm_text, _pl_perms, _pl_row, _pl_load
     try: m, _ = _manifest_of(manifest, zip_b64)
     except ValueError as e: return dict(accepted=False, problem=str(e))
     vs = versions if isinstance(versions, list) and versions else ext_settings()['versions']
     out = dict(accepted=True, id=m['id'], name=m['name'], version=m['version'], sha256=_sha(m),
-               permissions=[dict(id=p, text=PL_PERMS.get(p) or ('Read ' + p[5:].replace('_', ' ') + ' (data collector)')) for p in _pl_perms(m)],
+               permissions=[dict(id=p, text=_pl_perm_text(p, m)) for p in _pl_perms(m)],
                compatibility=compat(m, vs), evidence=_evidence(_sha(m)))
     with connect() as c:
         r = _pl_row(c, m['id']) if c.execute('SELECT 1 FROM plugins WHERE id=?', (m['id'],)).fetchone() else None
@@ -98,10 +101,10 @@ def ext_check(manifest: dict | str | None = None, zip_b64: str = '', versions: l
 
 
 def _diff(old, new, approved, state):
-    from hubstore.plugins import PL_PERMS, _pl_perms, _pl_text_sig
+    from hubstore.plugins import _pl_perm_text, _pl_perms, _pl_text_sig
     a, b = set(_pl_perms(old)), set(_pl_perms(new))
     added = [x for x in _pl_perms(new) if x not in a]
-    return dict(version=old.get('version'), on=state == 'on', added=[dict(id=x, text=PL_PERMS.get(x, x)) for x in added],
+    return dict(version=old.get('version'), on=state == 'on', added=[dict(id=x, text=_pl_perm_text(x, new)) for x in added],
                 removed=sorted(a - b), needs_consent=[x for x in added if x not in approved], words_changed=_pl_text_sig(old) != _pl_text_sig(new))
 
 
@@ -124,9 +127,10 @@ def ext_lab_run(manifest: dict | str | None = None, zip_b64: str = '', timeout: 
         env.update(AI_DATA=tmp, AI_BACKGROUND='0', WEB_TOKEN_FILE=os.path.join(tmp, 'web-token'), AI_SETUP_CODE_FILE=os.path.join(tmp, 'no-setup-code'),
                    AIHUB_CONFIG=os.path.join(tmp, 'client.json'), PYTHONDONTWRITEBYTECODE='1')
         with open(env['WEB_TOKEN_FILE'], 'w') as f: f.write(os.urandom(16).hex())
-        with open(os.path.join(tmp, 'plugin.json'), 'w') as f: json.dump(raw, f)
+        path = os.path.join(tmp, 'plugin.zip' if zip_b64 else 'plugin.json')
+        with open(path, 'wb') as f: f.write(base64.b64decode(zip_b64) if zip_b64 else json.dumps(raw).encode())
         try:
-            r = subprocess.run([sys.executable, '-m', 'hubstore.extension_lab', os.path.join(tmp, 'plugin.json')], cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run([sys.executable, '-m', 'hubstore.extension_lab', path], cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
             lines = [l for l in r.stdout.splitlines() if l.startswith('{')]
             got = json.loads(lines[-1]) if lines else dict(ok=False, steps=[dict(step='error', ok=False, detail=_cut((r.stderr or r.stdout)[-300:], 300))], samples={})
         except subprocess.TimeoutExpired:
@@ -165,7 +169,7 @@ def ext_update_review(id: str):
                 try: raw, source = (json.loads(mp[0]).get('manifest') or {}), 'marketplace'
                 except ValueError: raw = {}
     if not raw: return dict(id=id, waiting=False, version=p['m'].get('version'))
-    m = _pl_manifest(raw)
+    m = _pl_manifest(raw, code=(raw.get('app') or {}).get('code', ''))
     d = _diff(p['m'], m, p['approved'], p['state'])
     return dict(id=id, waiting=True, source=source, version=p['m'].get('version'), new_version=m['version'], **{k: v for k, v in d.items() if k != 'version'},
                 goes_in_by_itself=_pl_safe(p, m), blocked_here=_pl_needs_hub(m), compatibility=compat(m, [_hub_v()]),
@@ -184,9 +188,11 @@ def lab(path):
     try:
         import store
         from hubstore import plugins as pl, plugin_data as pd
-        raw = json.load(open(path))
-        _check(out, 'check', store.plugin_check(manifest=raw), 'the hub accepts the manifest')
-        store.plugin_install(manifest=raw)
+        with open(path, 'rb') as f: data = f.read()
+        give = dict(zip_b64=base64.b64encode(data).decode()) if path.endswith('.zip') else dict(manifest=json.loads(data))
+        raw = pl._pl_unzip(data)[0] if path.endswith('.zip') else give['manifest']
+        _check(out, 'check', store.plugin_check(**give), 'the hub accepts the manifest')
+        store.plugin_install(**give)
         _check(out, 'install', True, f"installed version {raw.get('version')}")
         with store.connect() as c: m = pl._pl_load(pl._pl_row(c, raw['id']))['m']
         perms = pl._pl_perms(m)
@@ -225,6 +231,21 @@ def lab(path):
             else: out.append(dict(step='refused_kind', ok=True, detail='it asks for every kind'))
         else:
             out.append(dict(step='collect', ok=True, detail='none')); out.append(dict(step='refused_kind', ok=True, detail='no data collector'))
+        app = m.get('app')
+        if app:   # 1.310.0: every screen opens, answers, and may not do what it did not ask for
+            from hubstore import plugin_app as pa, plugin_calls as pc
+            store.plugin_settings_set(raw['id'], app_projects=[lab_p]); me = pc.pc_portal(None)
+            with store.connect() as c: parts = [x for x in pa.pa_parts(c, dict(id=raw['id'], m=m)) if not x['ready']]
+            if parts: out.append(dict(step='screens', ok=True, detail='not opened: ' + ', '.join(x['name'] for x in parts) + ' would be downloaded first'))
+            else:
+                for s in app['screens']:
+                    where = lab_p if s['where'] == 'project' else ''
+                    got = pc.pc_open(me, raw['id'], s['key'], where)
+                    page = pa.pa_file(pa.pa_opened(got['url'].split('/')[2]), s['entry']) if got.get('url') else None
+                    _check(out, 'screens', page and 'ok' in pc.pc_call(me, raw['id'], 'hello', {}, where), f"{s['title']} opens" if page else str(got.get('refused')))
+            for method, asked in (('files.list', app['files']['read']), ('data.usage', app['data']), ('board.list', app['board'])):
+                if not asked: _check(out, 'refused_call', 'refused' in pc.pc_call(me, raw['id'], method, {}, lab_p), f'{method}, which it did not ask for, is refused')
+        else: out.append(dict(step='screens', ok=True, detail='none'))
         res['ok'] = True
     except AssertionError: res['ok'] = False
     except Exception as e:

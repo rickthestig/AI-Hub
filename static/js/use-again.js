@@ -18,7 +18,7 @@ async function wdTaskAgain(t){
   boardAdd({given:{keep:'again:'+t.id,fresh:()=>wdTaskAgain(t),title:t.title,detail:t.detail||'',project:t.project||'',priority:t.priority,files:got.files,settings,
     note:'As it was the last time. Change what you like: nothing is made until you press Add.'+(got.gone?' '+countNoun(got.gone,'file')+' of it could not come along: add '+(got.gone===1?'it':'them')+' again.':''),
     send:sent=>api('board_task_add',sent),
-    done:async n=>{notice(n.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');if(currentView==='board')await boardRefresh()}}});
+    done:async n=>{notice(boardAddedWords(n));if(currentView==='board')await boardRefresh()}}});
 }
 /* ---- a quick task: back in the form (static/js/prompt-handoffs.js keeps the form's draft in wdPrompt) ---- */
 let wdPrompt=null;   // {keep: wdDraft's answer, form, text}

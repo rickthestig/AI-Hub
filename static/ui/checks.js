@@ -57,7 +57,9 @@ function checks(s, pcs, latest) {
         else if (c.client && older(c.client, latest)) behind.push(`${c.label || p.name} (${c.client})`);
       }
       const kept = pinned.length ? `Pinned: ${pinned.join(', ')}` : '';
-      if (behind.length) out.push(['warn', `${plural(behind.length, 'client')} behind ${latest}`, [behind.join(', '), kept].filter(Boolean).join('. '), ['Update', goTo('connections-tab')]]);
+      // 1.307.0: an older client is worth a look when What is wrong says so (a week after the new one came), by the hub's own list (clients_late)
+      if (behind.length && Array.isArray(s.clients_late) && !s.clients_late.length) out.push(['ok', `${latest} is new: ${plural(behind.length, 'client')} ${behind.length === 1 ? 'does' : 'do'} not have it yet`, [behind.join(', '), kept].filter(Boolean).join('. '), ['Update', goTo('connections-tab')]]);
+      else if (behind.length) out.push(['warn', `${plural(behind.length, 'client')} behind ${latest}`, [behind.join(', '), kept].filter(Boolean).join('. '), ['Update', goTo('connections-tab')]]);
       else out.push(['ok', pinned.length ? `Every client is on ${latest} or pinned` : `Every client is on ${latest}`, kept]);
     }
   }

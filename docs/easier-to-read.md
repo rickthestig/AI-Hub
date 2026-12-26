@@ -6,7 +6,7 @@ Long documents, results, logs and pictures, wherever the hub shows a project's f
 
 ## Markdown
 
-- **Contents** shows from four headings on: beside the text where there is room, as a line that opens above it elsewhere. It marks where you are. The hub remembers in this browser when you close it.
+- **Contents** shows from four headings on: beside the text where there is room, as a line that opens above it elsewhere. It marks the part that stands at the top. The hub remembers in this browser when you close it.
 - **A link to a heading.** Point at a heading (on a touch screen it always shows) and press **#**. The link opens the file at that heading, after a sign-in too.
 - **Footnotes.** Write `[^1]` in the text and `[^1]: the note` anywhere. The number goes to the note, **Back** returns.
 - **Call-outs.** A quote that starts with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a named box. Words behind it become its title.

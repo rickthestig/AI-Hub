@@ -16,6 +16,7 @@ Module map, in import order (each imports only modules above it, so there are no
   parts      files stored in numbered parts
   hosted_limits  a hosted team's plan limits (hub 1.135.0, docs/hosted-hub.md): off unless AI_HOSTED_LIMITS is set; imports only save_hooks,
              which imports nothing, and registers its save check when projects imports it
+  real_work  the newest real work of a project and the last next steps anyone named, past the hub's own saves (hub 1.307.0); projects, briefing and project_state use it
   projects   list, create and read projects and files
   redact     strip secrets from task output and logs before they are stored
   faults     what a database error means (busy, disk full, other), and the background jobs that keep failing (hub 1.228.0)
@@ -146,7 +147,8 @@ Module map, in import order (each imports only modules above it, so there are no
                  translates the hub's SQLite SQL, pgdb is the sqlite3-like connection db.connect() returns, pg_copy exports backups as
                  SQLite files and copies hubs in, pg_move is the move command, and ha runs standby hubs (docs/postgres-and-standby.md)
   readme_refresh  README refresh on version rises (hub 1.84.0): when a save raises a project's version, an agent on the board refreshes
-                 its README (and rebuilds it when needed), and the Git link holds its push until then (docs/readme-refresh.md)
+                 its README (and rebuilds it when needed), and the Git link holds its push until then (docs/readme-refresh.md); every so many
+                 versions the refresh condenses it too, and readme_condense (hub 1.306.4) compares it before and after
   dep_remote, deps  the dependency tracker (hub 1.90.0): each project's dependencies with the versions in use (typed in, read from its
                  manifests or found by an agent on the board), checked for newer versions and known security issues after a save or on a
                  schedule; dep_remote is the only part that talks to the package registries and OSV (docs/dependencies.md)
@@ -199,6 +201,9 @@ Module map, in import order (each imports only modules above it, so there are no
   plan_signins   Codex and Claude Code in the OpenCode worker container (hub 1.137.0), signed in with the account's ChatGPT or Claude plan
                  from its key files; one board task at a time holds a Codex sign-in, and a renewed one comes back as the next version
                  (docs/plan-signins.md)
+  plugin_app, plugin_store, plugin_calls   plugins with screens of their own (hub 1.310.0): the part app of plugin.json, its files, parts and
+                 permissions; what a plugin keeps in a project; the one checked way from a screen into the hub (docs/plugin-api.md)
+  plugin_previews  the previews.* calls of a plugin's screen (hub 1.312.0): list, start, stop and open previews of its project (docs/plugin-api.md)
   marketplace    the skill and plugin marketplace (hub 1.138.0): a hub lists skills and plugins in a feed signed with its provenance
                  key; other hubs add it with a feed key, pin its key, install, update and review; off by default (docs/marketplace.md)
   setup_discovery  setup discovery and the routing preview (hub 1.142.0): read-only, what the hub can use for AI work (computers,

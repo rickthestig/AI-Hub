@@ -31,6 +31,29 @@ function fmPairs(kind,paths,to,manifest){
   return out;
 }
 function fmFold(s){return (s.normalize?s.normalize('NFC'):s).toLowerCase()}
+/** What stands in the project by the name a Windows or Mac computer sees: {taken: files, dirs: folders}. */
+function fmNames(manifest){
+  const taken=new Map(),dirs=new Map();
+  for(const p of Object.keys(manifest)){taken.set(fmFold(p),p);const parts=p.split('/');for(let i=1;i<parts.length;i++){const d=parts.slice(0,i).join('/');dirs.set(fmFold(d),d)}}
+  return {taken,dirs};
+}
+/** Why a file cannot be called b there, or ''. Also asked by New file (static/js/file-editor.js, 1.307.0). own: the file's name now, when it has one. */
+function fmNameWhy(b,manifest,{taken,dirs}=fmNames(manifest),own=null,next='Choose another name.'){
+  const bad=typeof duPathProblem==='function'?duPathProblem(b):'';if(bad)return bad;
+  if(/[\x00-\x1f\x7f]/.test(b)||b.split('/').some(x=>x!==x.trim()))return 'A name cannot begin or end with a space.';
+  if(fmHas(manifest,b))return `${b} is already there. ${next}`;
+  const low=fmFold(b);
+  if(own!==null&&low===fmFold(own))return 'Only capital letters would change. Windows and Mac computers take that for the same name, so choose one that differs more.';
+  if(taken.has(low))return `${taken.get(low)} is already there, and only its capital letters differ. Windows and Mac computers cannot keep both.`;
+  if(dirs.has(low))return `There is a folder with this name already: ${dirs.get(low)}/.`;
+  const parts=b.split('/');
+  for(let i=1;i<parts.length;i++){
+    const d=parts.slice(0,i).join('/'),l=fmFold(d);
+    if(taken.has(l))return `${taken.get(l)} is a file, so nothing can go inside it.`;
+    if(dirs.has(l)&&dirs.get(l)!==d)return `The folder ${dirs.get(l)}/ is there already, and only its capital letters differ. Write it the same way.`;
+  }
+  return '';
+}
 /** The edits of one save, or why it cannot be: {edits, files, problem, same}. same: nothing would change, so the person has not said anything yet. */
 function fmPlan(kind,paths,to,o){
   const {manifest,sizes={},limits={}}=o,no=(problem,same)=>({edits:[],files:0,problem,same:!!same}),into=kind==='move';
@@ -42,24 +65,11 @@ function fmPlan(kind,paths,to,o){
   if(folder)return no('A folder cannot go inside itself.');
   const still=pairs.length;pairs=pairs.filter(([a,b])=>a!==b);
   if(!pairs.length)return no(into?(still===1?'It is':'They are')+' in that folder already.':'That is its name already.',true);
-  const taken=new Map(),dirs=new Map(),goes=new Set();
-  for(const p of Object.keys(manifest)){taken.set(fmFold(p),p);const parts=p.split('/');for(let i=1;i<parts.length;i++){const d=parts.slice(0,i).join('/');dirs.set(fmFold(d),d)}}
+  const names=fmNames(manifest),goes=new Set();
   for(const [from,b] of pairs){
-    const bad=typeof duPathProblem==='function'?duPathProblem(b):'';if(bad)return no(bad);
-    if(/[\x00-\x1f\x7f]/.test(b)||b.split('/').some(x=>x!==x.trim()))return no('A name cannot begin or end with a space.');
-    if(fmHas(manifest,b))return no(`${b} is already there. ${into?'Rename one of them first.':'Choose another name.'}`);
-    const low=fmFold(b);
-    if(low===fmFold(from))return no('Only capital letters would change. Windows and Mac computers take that for the same name, so choose one that differs more.');
-    if(taken.has(low))return no(`${taken.get(low)} is already there, and only its capital letters differ. Windows and Mac computers cannot keep both.`);
-    if(dirs.has(low))return no(`There is a folder with this name already: ${dirs.get(low)}/.`);
+    const bad=fmNameWhy(b,manifest,names,from,into?'Rename one of them first.':undefined),low=fmFold(b);if(bad)return no(bad);
     if(goes.has(low))return no(`Two of these files are called ${fmBase(b)}. Move them one after the other, or rename one first.`);
     goes.add(low);
-    const parts=b.split('/');
-    for(let i=1;i<parts.length;i++){
-      const d=parts.slice(0,i).join('/'),l=fmFold(d);
-      if(taken.has(l))return no(`${taken.get(l)} is a file, so nothing can go inside it.`);
-      if(dirs.has(l)&&dirs.get(l)!==d)return no(`The folder ${dirs.get(l)}/ is there already, and only its capital letters differ. Write it the same way.`);
-    }
   }
   const move=kind!=='copy',most=move?FM_EDITS/2:FM_EDITS;
   if(pairs.length>most)return no(fmMany(pairs.length,most));
@@ -195,8 +205,8 @@ async function fmFacts(S,box){
   S.session=edSession();
   const others=async()=>{
     const r=await api('check_interference',{project_id:S.id,base_revision:now.revision,paths:paths.slice(0,100),session:S.session,agent:'portal files'});if(S.gone)return;
-    if(access.locks==='enforce'&&access.review!=='propose'&&(r.locks||[]).length){S.block=true;S.paint()}
-    if((r.reasons||[]).length){const ul=el('ul',undefined,'ed-reasons');for(const x of r.reasons.slice(0,8))ul.append(el('li',x));slots[0].append(el('p',S.block?'Somebody holds these files, and this hub waits for them:':'Before you do this:','ed-label'),ul)}
+    if((typeof edLockRefuses==='function'?edLockRefuses(access):access.locks==='enforce')&&access.review!=='propose'&&(r.locks||[]).length){S.block=true;S.paint()}
+    const why=typeof edReasons==='function'?edReasons(r,''):r.reasons||[];if(why.length){const ul=el('ul',undefined,'ed-reasons');for(const x of why.slice(0,8))ul.append(el('li',x));slots[0].append(el('p',S.block?'Somebody holds these files, and this hub waits for them:':'Before you do this:','ed-label'),ul)}
   };
   const live=async()=>{const r=await api('deploy_status',{project_id:S.id});if(!S.gone&&r&&r.state&&r.state!=='no_home')slots[1].append(el('p','This project goes live by itself, so this does too.','ed-note'))};
   const named=async()=>{
@@ -242,7 +252,7 @@ async function fmGo(S){
   finally{if(held)api('unlock_files',{project_id:id,session:S.session}).catch(()=>{})}
   const was=S.seen,moved=new Map(plan.pairs);await S.shut();if(S.access.review!=='propose'&&kind!=='copy')await fmDrafts(id,plan.pairs,was,r.revision);
   if(S.access.review==='propose'){notice(`${summary}: sent for review. It happens when somebody says yes in Approvals.`);return}
-  const warned=(r.warnings||[]).join(' ');
+  const warned=edWarned(r);
   notice(summary+'.'+(warned?' '+warned:''),false,{ms:typeof UNDO_MS==='number'?UNDO_MS:10000,action:{label:'Undo',run:()=>fmUndo({id,kind,pairs:plan.pairs,was,summary,place:S.place})}});
   await fmShow(S,moved);
   if(typeof edDeployNote==='function')edDeployNote(id,r.revision);
@@ -303,7 +313,7 @@ function fmListButton(path){return [...$('files').querySelectorAll('.file')].fin
 function fmFocus(path){   // where the row went, or what stands around it
   const a=document.activeElement;if(a&&a!==document.body&&a!==document.documentElement&&a.isConnected&&!a.closest('dialog'))return;
   const roots=[currentView==='detail'?fxp&&fxp.node:null,currentView==='detail'?$('files'):null,currentView==='projects'&&fxh?fxh.panel:null].filter(n=>n&&n.offsetParent!==null);
-  for(const root of roots){const row=[...root.querySelectorAll('.fm-row')].find(r=>r._fm.path===path||r._fm.path.endsWith('/')&&path.startsWith(r._fm.path));if(row){row._fm.b.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});return}}
+  for(const root of roots){const row=[...root.querySelectorAll('.fm-row')].find(r=>r._fm.path===path||r._fm.path.endsWith('/')&&path.startsWith(r._fm.path));if(row){row._fm.b.focus({preventScroll:true});paneShow(row,'nearest');return}}
 }
 /* ---- The rows ---- */
 let fmCount=0,fmPick=null,fmStay='';   // fmPick: {id, revision, set of paths}; fmStay: the project that is being drawn again after an action

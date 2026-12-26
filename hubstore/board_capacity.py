@@ -177,8 +177,8 @@ def _state(c,target,now):
  return p['hosts'][target],p['held'][target]
 
 def _name(c,target):
- from hubstore.lookups import _label
- try: return _label(c,target) or 'its computer'
+ from hubstore.lookups import _label, _pc_clients, _pc_name
+ try: return (_pc_name(_pc_clients(c,target),target) if target.startswith('pc-') else _label(c,target)) or 'its computer'
  except Exception: return 'its computer'
 
 def cap_fits(c,t,target,now=None):

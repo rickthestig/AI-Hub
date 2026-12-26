@@ -79,7 +79,7 @@ async function rdLines(body,src,o){
     const from=Math.max(0,Math.min(end?src.total-RD_PART:n-Math.floor(RD_PART/2),src.total-RD_PART)),got=await src.part(from,RD_PART);if(!ok(seq))return;
     st.from=from;st.to=from+got.length;list.replaceChildren(...got.map((t,i)=>line(t,from+i)));frame();const hit=mark(list);
     if(end){list.scrollTop=list.scrollHeight;return}
-    const row=n>0?[...list.querySelectorAll('.rd-l')].find(r=>r._line===n):null;list.scrollTop=0;if(row){row.classList.add('rd-here');row.scrollIntoView({block:'center'})}
+    const row=n>0?[...list.querySelectorAll('.rd-l')].find(r=>r._line===n):null;list.scrollTop=0;if(row){row.classList.add('rd-here');paneShow(row)}
     return hit;
   };
   /** Only the lines that fit, from the whole file. */

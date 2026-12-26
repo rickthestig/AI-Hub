@@ -72,7 +72,8 @@ def updates_status():
   last=_up_request(c.execute('SELECT * FROM hub_update_requests ORDER BY created DESC LIMIT 1').fetchone()) if not req else None
   history=[dict(r,detail=_up_json(r['detail'])) for r in c.execute('SELECT at,event,target_key,request,detail FROM hub_update_reports ORDER BY at DESC,id DESC LIMIT 15')]
  seen=state.get('seen') or 0
- return dict(mode='multi' if multi else 'single',settings=_up_settings_view(),options=dict(check_hours=list(UP_CHECK_HOURS),install=list(UP_INSTALL),approvers=list(UP_APPROVERS)),
+ from hubstore.release_notes import _rel_current
+ return dict(mode='multi' if multi else 'single',version=_rel_current(),settings=_up_settings_view(),options=dict(check_hours=list(UP_CHECK_HOURS),install=list(UP_INSTALL),approvers=list(UP_APPROVERS)),
   updater=dict(seen=seen or None,late=not seen or time.time()-seen>max(UP_SEEN_LATE,(state.get('check_hours') or 6)*3600*2),last_check=state.get('last_check'),
    source=state.get('source') or {},installed=state.get('installed') or {},check_asked=bool(state.get('check_now'))),
   available=state.get('available'),request=req,history=history,

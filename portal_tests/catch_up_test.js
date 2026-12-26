@@ -26,7 +26,7 @@ const box=()=>nodes['notes-seen'],next=()=>nodes['notes-next'];
   prefs['aihub.catchup.seen']={at,prev:null};
   await env.cuRefresh();
   const t=text(box());
-  for(const want of ['Since ','Waiting or stuck','Pick a plan','It asks: Which plan?','Reply to the agent in its pop-up.','Finished','Fix login','Decided','Deploy r9','Approved','Incidents','App','Board spending: $1.50 reported, $0.25 more estimated (2 runs)'])assert(t.includes(want),want);
+  for(const want of ['Since ','Waiting or stuck','Pick a plan','It asks: Which plan?','Open the task and reply to the agent.','Finished','Fix login','Decided','Deploy r9','Approved','Incidents','App','Board spending: $1.50 reported, $0.25 more estimated (2 runs)'])assert(t.includes(want),want);
   assert(!t.includes('Old')&&!t.includes('$9'),'only what happened after the point');assert.equal(counts.seen,4);assert.equal(counts.next,1);
   // A line opens what it is about.
   await walk(box()).find(n=>n.tag==='button'&&text(n).includes('Pick a plan')).onclick();assert.deepEqual(went,['b1'])   // 1.301.0: over the page;
@@ -66,5 +66,7 @@ const box=()=>nodes['notes-seen'],next=()=>nodes['notes-next'];
   assert.match(stopped.offline,/^Unknown/,'no recent sign: never says this device may go offline');
   assert.match(B({status:'underway',pickup:{alert:'unclaimed'}}).offline,/cannot say/);
   assert.equal(B({status:'done'}),null);
+  // Hub 1.307.0: a paused project is the reason, and not "It waits its turn".
+  const held=B({status:'todo',stopped:'Automation is paused for this project: tests',pickup:{}});assert.equal(held.kind,'held');assert.match(held.why,/paused for this project: tests\./);assert.match(held.who,/^You/);
   console.log('Why a task is stuck: healthy, stopped computer, usage hold, approval and missing folder each get their own next step');
 })().catch(e=>{console.error(e);process.exitCode=1});

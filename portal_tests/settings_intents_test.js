@@ -9,7 +9,7 @@ const tabs={};for(const k of ['general','usage','infrastructure','tasks','securi
 let opened=null,viewed=null;
 const env={el:mk,$:id=>nodes[id],openHubSettings:(tab,panel)=>{opened=[tab,panel]},view:n=>{viewed=n},connections:()=>{viewed='connections'}};
 vm.createContext(env);
-vm.runInContext(fs.readFileSync(__dirname+'/../static/js/settings-intents.js','utf8'),env);
+vm.runInContext(fs.readFileSync(__dirname+'/../static/js/word-match.js','utf8'),env);vm.runInContext(fs.readFileSync(__dirname+'/../static/js/settings-intents.js','utf8'),env);
 const first=q=>{const r=env.siMatch(q,env.siShown);return r.length?r[0].say:''};
 assert.equal(first('stop spending'),'Stop spending');
 assert(env.siMatch('stop spending')[0].why.includes('never stop an agent'),'says how a budget differs from a limit');

@@ -20,7 +20,7 @@ function fvBar(names,on,pick,label){
   const all=names.map(([k,t])=>{const b=el('button',t,'chip sm');b.type='button';b.setAttribute('aria-pressed',String(k===on));b.onclick=()=>{for(const x of all)x.setAttribute('aria-pressed',String(x===b));pick(k)};return b});
   bar.append(...all);return bar;
 }
-function fvRaw(file,text,words){const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,text);const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));return pre}
+function fvRaw(file,text,words){const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,text);const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>paneShow(hit));return pre}
 function fvViewGet(){try{return localStorage.getItem(FV_VIEW)==='raw'?'raw':'shown'}catch(e){return 'shown'}}
 function fvViewSet(v){try{localStorage.setItem(FV_VIEW,v)}catch(e){}}
 /* ---- CSV and TSV ---- */
@@ -98,6 +98,8 @@ function fvTable(box,file,text,words){
       th.scope='col';b.type='button';b.title=on&&st.down?'Back to the order of the file':on?'Sort the other way':'Sort by '+name;
       th.setAttribute('aria-sort',on?st.down?'descending':'ascending':'none');if(on)b.append(el('span',st.down?' ↓':' ↑'));
       b.onclick=()=>{if(st.sort!==i){st.sort=i;st.down=false}else if(!st.down)st.down=true;else st.sort=null;draw();const again=[...body.querySelectorAll('.fv-sort')][i];if(again)again.focus()};
+      let some=0,num=0;for(const r of rows.slice(0,st.shown))if((r[i]||'').trim()){some++;if(fvNumber(r[i])!==null)num++}
+      if(num*2>some)th.className='fv-num';   // 1.307.0: the heading stands over its numbers
       th.append(b);hr.append(th);
     }
     head.append(hr);
@@ -112,7 +114,7 @@ function fvTable(box,file,text,words){
     if(left>0){const b=el('button',`Show ${Math.min(left,FV_ROWS)} more of ${left}`,'sm');b.type='button';b.onclick=()=>{st.shown+=FV_ROWS;draw()};foot.append(b)}
     if(!st.whole){const b=el('button',`Read the next ${FV_PART} lines`,'sm');b.type='button';b.onclick=run(async()=>{if(b.disabled)return;b.disabled=true;try{if(await more()){st.shown=Math.max(st.shown,st.rows.length>st.shown?st.shown+FV_ROWS:st.shown);draw()}}finally{b.disabled=false}});foot.append(b)}
     body.replaceChildren(el('p',facts.join(' · '),'muted small-note'),scroll,...(foot.children.length?[foot]:[]));
-    const hit=markWords(tb,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));
+    const hit=markWords(tb,words);if(hit)requestAnimationFrame(()=>paneShow(hit));
   };
   box.replaceChildren(bar,body);
   if(st.whole){read();draw();return}
@@ -194,7 +196,7 @@ function fvBook(box,file,text,words){
     const list=nb.cells.slice(0,shown).map(cell);
     if(left>0){const b=el('button',`Show ${Math.min(left,FV_CELLS)} more of ${left} cells`,'sm');b.type='button';b.onclick=()=>{shown+=FV_CELLS;draw()};const e=el('div',undefined,'actions start');e.append(b);list.push(e)}
     body.replaceChildren(el('p',`${nb.cells.length} cell${nb.cells.length===1?'':'s'}, ${code} with code${nb.lang?' ('+nb.lang+')':''}. To read only: nothing in it runs here.`,'muted small-note'),...list);
-    const hit=markWords(body,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));
+    const hit=markWords(body,words);if(hit)requestAnimationFrame(()=>paneShow(hit));
   };
   box.replaceChildren(bar,body);draw();
 }

@@ -344,7 +344,7 @@ function gvSendBar(v){
   box.replaceChildren(...[...groups.values()].map(([a,ns])=>{
     const row=el('div',undefined,'gv-send-row'),n=ns.length,words=el('p',undefined,'small-note');
     words.append(el('strong',gvPlural(n,'note')+' not sent yet. '),a.how==='none'?a.why+' You can start a board task from '+(n===1?'it':'them')+' instead.':`${n===1?'It goes':'They go'} to ${a.to}, in one message.`+(a.held?' The agent reads it once this version is declined.':''));
-    row.append(words,gvButton(a.how==='none'?`Start a task from ${n===1?'this note':`these ${n} notes`}`:`Send ${gvPlural(n,'note')}`,'primary sm',()=>gvSend(v,a,ns)));
+    row.append(words,gvButton(a.how==='none'?`Start a task from ${n===1?'this note':`these ${n} notes`}`:`Send ${gvPlural(n,'note')}`,'primary sm'+(a.how==='none'||groups.size>1?'':' gv-send-one'),()=>gvSend(v,a,ns)));
     return row;
   }));
 }

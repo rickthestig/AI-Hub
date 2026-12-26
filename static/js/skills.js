@@ -48,10 +48,11 @@ function skillMore(list,total){
 }
 function renderSkills(animate,more){
   const q=skillQuery(),list=$('skill-list');list.replaceChildren();
-  const shown=skillList.filter(s=>(!q.text||(s.name+' '+s.description).toLowerCase().includes(q.text))&&q.tags.every(t=>(s.tags||[]).includes(t)));
+  const shown=skillList.filter(s=>(!q.text||wmHas(q.text,s.name+' '+s.description))&&q.tags.every(t=>(s.tags||[]).includes(t)));
   const sort=$('skill-sort').value;
   shown.sort(sort==='newest'?(a,b)=>(b.updated||0)-(a.updated||0):sort==='uses'?(a,b)=>(b.uses||0)-(a.uses||0)||(b.last_used||0)-(a.last_used||0)||a.name.localeCompare(b.name):(a,b)=>a.name.localeCompare(b.name));
   $('skill-count').textContent=shown.length===skillList.length?skillList.length+' skills':shown.length+' of '+skillList.length;
+  $('skills-view')?.classList.toggle('is-filtered',!!(q.text||q.tags.length));   // 1.307.0: what was searched for is right under the box: Newest skills waits
   const view=JSON.stringify([q,sort]);if(view!==skillView){skillView=view;skillLimit=SKILL_PAGE}
   const cards=shown.slice(0,skillLimit).map(s=>skillCard(s));
   list.append(...cards);
@@ -166,22 +167,35 @@ async function renderSkillSubs(){
   if(!subs.subscriptions.length)box.append(emptyState('ill-skills','Nothing is followed yet.','Add a follow below: every computer, one computer or one app, by purpose or by skill.',true));
   fold(box,{keep:4,noun:'follows'});
 }
+/* One file of the open skill, under the list of them and its own name, from its top (hub 1.307.0). Markdown is drawn. A text that may hold what people do not see (marked by static/js/planted.js, or with a comment in it) stays as it is written. */
+let skillFileSeq=0;
+function skillFileShow(path,text){
+  const pre=$('skill-md'),name=$('skill-file-name'),files=$('skill-files-list');text=String(text||'');
+  $('skill-md-read')?.remove();if(typeof dgAfter==='function')dgAfter(pre,'');
+  let read=null;
+  if(mdIs(path)&&!openSkill.planted&&!text.includes('<!--')&&text.length<=MD_MAX)try{read=mdBuild(mdParse(text),{path,has:()=>false})}catch(e){}
+  pre.textContent=read?'':text;pre.hidden=!!read;
+  if(read){read.id='skill-md-read';pre.after(read)}else if(mdIs(path)&&typeof dgAfter==='function')dgAfter(pre,text);
+  name.textContent=path;name.hidden=false;
+  for(const x of files.children)x.classList.toggle('selected',x.dataset.path===path);
+  const at=pre.closest?.('.dialog-body');if(at)at.scrollTop=0;
+}
 async function showSkill(name){
   openSkill=await api('skill_get',{name});
   $('skill-title').textContent=openSkill.name+' · v'+openSkill.version;
   $('skill-meta').textContent=`${openSkill.author} · ${date(openSkill.created)}${openSkill.changelog?' · '+openSkill.changelog:''}${openSkill.tags&&openSkill.tags.length?' · Purpose: '+openSkill.tags.map(tagLabel).join(', '):''}`;
   if(typeof plantedNote==='function')plantedBefore($('skill-md'),plantedNote(openSkill.planted,'This skill'));
-  $('skill-md').textContent=openSkill.skill_md;if(typeof dgAfter==='function')dgAfter($('skill-md'),openSkill.skill_md);
   const files=$('skill-files-list');files.replaceChildren();
   for(const f of openSkill.files){
     const b=el('button',undefined,'file');b.type='button';
     b.append(icon('file','file-ico'),el('span',f.path,'file-name'),el('span',skillKb(f.bytes),'file-size'));
-    b.onclick=run(async()=>{const r=await api('skill_read_file',{name:openSkill.name,path:f.path});$('skill-md').textContent=r.text;if(typeof dgAfter==='function')dgAfter($('skill-md'),mdIs(f.path)?r.text:'');for(const x of files.children)x.classList.toggle('selected',x===b)});
+    b.dataset.path=f.path;b.onclick=run(async()=>{const s=openSkill,seq=++skillFileSeq,r=await api('skill_read_file',{name:s.name,path:f.path});if(openSkill===s&&seq===skillFileSeq)skillFileShow(f.path,r.text)});
     files.append(b);
   }
+  skillFileSeq++;skillFileShow('SKILL.md',openSkill.skill_md);
   const vs=$('skill-versions');vs.replaceChildren(el('h3','Versions'));
   for(const v of openSkill.versions)vs.append(el('p',`v${v.version} · ${v.author} · ${date(v.created)}${v.changelog?' · '+v.changelog:''}`,'muted'));
-  openDialog($('skill-dialog'));
+  openDialog($('skill-dialog'));$('skill-dialog').querySelector('.dialog-body')?.scrollTo?.(0,0);
 }
 $('skills-tab').onclick=run(skills);
 $('skill-filter').oninput=()=>{clearTimeout(skillFilterTimer);skillFilterTimer=setTimeout(()=>renderSkills(false),120)};

@@ -41,7 +41,10 @@ function reauthHeld(op){
   if(Date.now()-reauth.asked<REAUTH_CHECK_MS)return true;
   reauth.asked=Date.now();return false;
 }
-function reauthQuiet(text){return reauth.out&&text===REAUTH_WORDS&&!reauthPressed()}   // the banner says it
+function reauthQuiet(text){   // said already: by the banner, or (1.312.6) by the sign-in window that this very press opened
+  if(/^(Confirm it is you|Sign in to continue, then retry)/.test(String(text))&&document.getElementById&&document.getElementById('hub-reauth'))return true;
+  return reauth.out&&text===REAUTH_WORDS&&!reauthPressed();
+}
 /* Is there text on the page that was typed and not sent? A form that was sent is empty again, and a box that was redrawn is gone. */
 function reauthTyped(){
   for(const n of [...reauth.typed])if(n.isConnected===false||!n.value||n.value===n.defaultValue)reauth.typed.delete(n);

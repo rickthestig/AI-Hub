@@ -1198,7 +1198,7 @@ def board_add(device_id,title: str,detail: str='',project_id: str='',size: str='
    board_fast.skip_set(c,'task',id,'skip',now=now); _event(c,id,'Skips review: its work goes to Done once its checks pass',now)
   if tools: tools_record(c,_row(c,id),tools,_who(c,device_id),now)
   if _also: _also(c,id,now)   # 1.244.0: what a template brings, in the same transaction (hubstore/task_templates.py)
-  out=_view(c,_row(c,id),True)
+  out=_stopped(c,[_view(c,_row(c,id),True)])[0]
  BOARD_WAKE.set()
  return out
 def board_task_add(title: str,detail: str='',project_id: str='',size: str='small',priority: int=2,depends: list | None=None,kind: str='item',
@@ -1265,6 +1265,7 @@ def board_list(device_id='web',project_id: str='',done: int=20):
     if into is None: out[v['status']].append(v)   # 1.267.0: one that is paused and waits for you stands in Needs you
     else: into.append(v)
   runs=[_view(c,r,agents=agents,s=s) for r in _known(c,c.execute(f"SELECT * FROM board_tasks WHERE status IN ('todo','underway','review','needs_you') AND {run}{where} ORDER BY priority,created",(*rargs,*args)).fetchall())]
+  _stopped(c,[*(v for vs in out.values() for v in vs),*items,*runs])   # 1.307.0
   jobs={}
   # 1.275.0: counted by the database, and only the last run of each job is read
   of=f"FROM board_tasks t LEFT JOIN board_repeating a ON a.task=t.id LEFT JOIN board_repeating b ON b.task=t.product WHERE {run}{where} AND NOT (t.kind='task' AND COALESCE(b.job,'')<>'')"   # an item's tasks count as the item
@@ -1333,12 +1334,22 @@ def board_completed(device_id='web',view: str='all',project_id: str='',job: str=
    if v['product']:
     p=c.execute('SELECT title FROM board_tasks WHERE id=?',(v['product'],)).fetchone(); v['product_title']=p[0] if p else ''
   return dict(view=view,rows=rows,total=total,offset=offset,limit=limit,more=offset+len(rows)<total,now=time.time())
+def _stopped(c,views,now=None):
+ """Hub 1.307.0: on each open task and item that is not out with an agent, `stopped`: why its project lets nothing start now (it is paused, or its policy or
+ time window says so; hubstore/automation_control.py), or ''. Asked once per project, so the card and its pop-up say it at once and not after the next look."""
+ from hubstore.automation_control import _hand_out_hook
+ now=now or time.time(); why={}
+ for v in views:
+  pid=v['project'] if v['status'] in ('todo','review') and not v['handoff'] and not v['needs_yes'] else ''
+  if pid and pid not in why: why[pid]=_hand_out_hook(c,dict(project=pid),now)
+  v['stopped']=why.get(pid,'')
+ return views
 def board_task_get(device_id='web',id: str=''):
  """One board task whole: its detail, the last result and review, the fix asked for, and its history."""
  with connect() as c:
   r=_row(c,id); mine=_readable(c,device_id)
   if mine is not None and r['project'] and r['project'] not in mine: raise ValueError('No such board task')
-  return _view(c,r,True)
+  return _stopped(c,[_view(c,r,True)])[0]
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
  depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None,
  paused: bool | None=None,group: str | None=None,restart: bool | None=None,to_review: bool | None=None,skip_review: str | None=None,
@@ -2807,6 +2818,7 @@ def _plan(c,s,now):
    if stage in ('item_review','review'): cost_held(c,t,now)
    else: notes[t['id']]=no
    return False
+  if no:=route_rules.held(c,t,now): notes[t['id']]=_cut('Waits: '+no,NOTE_MAX); return False   # 1.307.0: said once, not for every leader and agent
   w,e=_leader_pick(c,s,t,receivers,o,uptimes,now,stage)
   if w is not None: out.append((t['id'],stage,'api:'+w if e is None else e,prompt)); return True
   if leaders and not (s.get('failover',True) and entries): notes[t['id']]=e; return False
@@ -2887,6 +2899,7 @@ def _plan(c,s,now):
    if review: cost_held(c,t,now)
    else: notes[t['id']]=no
    return
+  if no:=route_rules.held(c,t,now): notes[t['id']]=_cut('Waits: '+no,NOTE_MAX); return   # 1.307.0: a pause or the policy, said once
   tier=('strong' if s['review']=='strong' else 'worker') if review else ('strong' if any(x['size']=='big' for x in [t]+group) else 'worker')
   avoid=_json(t['avoid'],[])+([t['assignee']] if review and t['assignee'] else [])
   e,why=_pick(c,t,tier,entries,receivers,o,levels,load,s,now,avoid=avoid,prefer='' if review else t['assignee'] if t['stage']=='fix' else next((x for h in FIRST_HOOKS for x in [h(c,t)] if x),''),**more)   # 1.244.0: a template's first choice

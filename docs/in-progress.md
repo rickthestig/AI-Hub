@@ -1,5 +1,31 @@
 # Work in progress
 
+## PLUGINS - Claude Duet, 2026-12-26, base 1530
+
+- Cause: Erek, Dec 26: "add 4 as a plugin, extending plugin functionality to be able to create that, also adding a plugin API or reference so that others can more easily add to it, also make 3 a plugin".
+- Hub 1.310.0 ([note](pending/plugins-with-screens-2026-12-26.md), [release page](releases/1.310.0.md), [guide](plugin-api.md)): Plugins with screens of their own, a reference for people who write them, and a starter. Paths: hubstore/plugin_app.py, plugin_store.py, plugin_calls.py, hubweb/plugin_web.py, plugin_ops.py, mcp_plugins.py, static/js/plugin-host.js, plugin-tabs.js, plugin-app.js, static/plugin-sdk.js (new), hubstore/plugins.py, server.py.
+- Hub 1.311.0 ([note](pending/research-library-2026-12-26.md), [release page](releases/1.311.0.md), [guide](research-library.md)): The Research library, a plugin that comes with the hub. Paths: builtin/plugins/research-library/ (new).
+- Hub 1.312.0 ([note](pending/point-and-fix-2026-12-26.md), [release page](releases/1.312.0.md), [guide](point-and-fix.md)): Point and fix, a plugin that comes with the hub; a preview of a project as it is now. Paths: builtin/plugins/point-and-fix/, hubstore/plugin_previews.py, static/js/plugin-previews.js (new), hubstore/previews.py, preview_open.py, static/preview-shim.js.
+- Checks: cases of their own in hub_tests/ and portal_tests/, a pass in portal_tests/layout_check.py, an independent security review, the whole suite in the cloud copy and on the deploy gate.
+- Blockers: none.
+
+## CONDENSE - Claude Duet, 2026-12-26, base 1525
+
+- Cause: Erek, Dec 26: "we should add a condense action to the readme updater".
+- Hub 1.306.4 ([note](pending/readme-condense-2026-12-26.md), [release page](releases/1.306.4.md), [guide](readme-refresh.md)): After a set number of versions a README refresh also trims the README and keeps its skeleton. Paths: hubstore/readme_condense.py (new), readme_refresh.py, board_verify.py, static/js/readme-refresh.js.
+- Hub 1.306.5 ([release page](releases/1.306.5.md)): Guides that only an old version linked stay linked. Paths: hubstore/readme_condense.py, static/js/readme-refresh.js.
+- Hub 1.312.4 ([release page](releases/1.312.4.md)): Long paragraphs are trimmed too, and an ordinary refresh no longer adds to them. Paths: hubstore/readme_condense.py, readme_refresh.py, README.md, release/template/README.md, docs/readme-archive.md.
+- Checks: hub_tests/readme_condense_cases.py, portal_tests/readme_condense_test.js, the whole suite in the cloud copy and on the deploy gate.
+- Blockers: none. First real condense in revision 1529.
+
+## DRIVE - Claude Duet, 2026-12-26, base 1533
+
+- Cause: Erek, Dec 26: "lets start with 2" (use the hub like a person would in Edge and fix what breaks).
+- Hub 1.307.0 ([release page](releases/1.307.0.md), notes: [files](pending/test-drive-files-2026-12-26.md), [board](pending/test-drive-board-2026-12-26.md), [around](pending/test-drive-around-2026-12-26.md)): about fifty faults found by hand. Paths: static/js/, static/ui/command-palette.js, static/style.css, static/js/word-match.js and hubstore/real_work.py (new), hubstore/route_rules.py, start_page.py, tasks.py, hub_health.py.
+- Hub 1.312.6 ([release page](releases/1.312.6.md), notes: [files and board](pending/test-drive-two-r2board-2026-12-26.md), [settings and search](pending/test-drive-two-r2settings-2026-12-26.md)): what the second look found, about twenty faults. Paths: static/js/newer-revision.js (new), word-match.js, settings-page.js, server.py, hubstore/real_work.py, search_all.py, approvals.py.
+- Checks: each fault's own test, the whole suite in the cloud copy and on the deploy gate, then a look at each fix in the live hub.
+- Blockers: none.
+
 ## DAILY - Claude Duet, 2026-12-25, base 1435
 
 - Cause: Erek, Dec 25: "look for and start adding new features, making sure to keep the hub layout clean still ... and some really big features as well".

@@ -105,8 +105,8 @@ async function wwShow(box,at){
     if(e.key==='Escape'&&s.card){e.preventDefault();e.stopPropagation();wwCardOff(box,true);return}
     wwMove(s.lines,e);
   });
-  if(at){const line=s.lines[at-1];if(line){line.scrollIntoView({block:'center'});wwCard(box,got,at,...line._ww)}}
-  else if(lines.hit)requestAnimationFrame(()=>v.querySelector('mark')?.scrollIntoView({block:'center'}));
+  if(at){const line=s.lines[at-1];if(line){paneShow(line);wwCard(box,got,at,...line._ww)}}
+  else if(lines.hit)requestAnimationFrame(()=>paneShow(v.querySelector('mark')));
 }
 /** Up, Down, Home and End through the lines (one tab stop for all of them). Answers whether it moved. */
 function wwMove(all,e){

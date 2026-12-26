@@ -254,7 +254,7 @@ function qnRow(n){
   if(n.text)li.append(...qnWords(n));
   if(n.files.length)li.append(qnPictures(n));
   const bits=[n.pinned?el('strong','Pinned'):null,qnTime(n.made),n.project_name?el('span',n.project_name):null,n.state==='sorted'?el('span','Sorted'):null].filter(Boolean);bits.forEach((b,i)=>{if(i)meta.append(' · ');meta.append(b)});
-  if(n.became)li.append(qnBecameLine(n,n.state==='sorted'?'':'Its files could not go along, so the note is still here.'));
+  if(n.became)li.append(qnBecameLine(n,n.state==='sorted'||!n.files.length?'':'Its files could not go along, so the note is still here.'));
   const button=(text,what,fn,danger)=>{const b=qnPress(text,'sm',fn);b.dataset.do=what;if(danger)b.dataset.danger='1';return b};
   const change=button('Edit','edit',()=>qnEdit(n)),pin=button(n.pinned?'Unpin':'Pin','pin',async()=>qnPut(await qnChange(()=>qnCall('quick_note_set',{id:n.id,pinned:!n.pinned})))),gone=button('Delete','delete',()=>qnRemove(n),true);
   if(n.state==='sorted')acts.append(button('Put back','back',()=>qnBack(n)));
@@ -329,7 +329,7 @@ async function qnToAgent(n){
   const settings=typeof boardSettingsState==='object'&&boardSettingsState||await api('board_settings').catch(()=>null);
   boardAdd({given:{title,detail:n.text===title?'':n.text,project:n.project,files,settings,note:'From your quick note. Nothing is sent until you press Add.',
     send:sent=>{project=sent.project_id||'';return api('board_task_add',sent)},
-    done:async t=>{notice(t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');await qnBecame(n,'task',t.id,t.title||title,project,true);if(typeof boardRefresh==='function'&&currentView==='board')await boardRefresh()}}});
+    done:async t=>{notice(boardAddedWords(t));await qnBecame(n,'task',t.id,t.title||title,project,true);if(typeof boardRefresh==='function'&&currentView==='board')await boardRefresh()}}});
 }
 async function qnToPerson(n){
   const words=qnFirst(n,200);

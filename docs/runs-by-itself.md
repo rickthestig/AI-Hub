@@ -45,7 +45,7 @@ Press **New** and pick what you want. For the whole hub, pick the project first.
 
 - **Flow.** Give it a name and say what its first step is and who does it. The hub makes what it needs behind the scenes and opens the flow, where you add the other steps. It runs when you press **Run now**, until you say when it
   starts by itself.
-- **Routine, rule and address** open the form each of them has, with the project filled in. A routine belongs to the project only with a recipe.
+- **Routine, rule and address** open the form each of them has, with the project filled in. A routine belongs to the project only with a recipe; without one it is the whole hub's, a pause of the project does not hold it, and the form says so beside the button.
 
 ## A person as a step
 

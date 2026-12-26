@@ -13,7 +13,8 @@ EDIT_PATH_MAX=1024
 def file_edit_access(project_id: str,path: str='',auth: str=''):
  """Portal: may the caller change this project's files in the portal editor? Answers may_edit and why (the refusal a save would get, when it
  may not), review: save (a save lands as a new revision) or propose (the project's change review makes it wait for a yes in Approvals) and
- review_why, locks (the hub's lock mode: off, warn or enforce) and require_lock (on: saving a file needs your own lock on it), revision (the
+ review_why, locks (the hub's lock mode: off, warn or enforce), locks_refuse (this caller's save over someone else's lock is
+ refused; the portal's owner is only warned, hubstore/locks.py) and require_lock (on: saving a file needs your own lock on it), revision (the
  latest), edit_max (the largest file the editor opens, in bytes), archived and multi (a hub for more than one person). path: the file you mean
  (optional; some rules name paths). The hub names the caller (server._rpc_args): the portal itself may always edit."""
  if not isinstance(path,str) or len(path)>EDIT_PATH_MAX: raise ValueError(f'path must be text of at most {EDIT_PATH_MAX} characters')
@@ -35,4 +36,4 @@ def file_edit_access(project_id: str,path: str='',auth: str=''):
   except PermissionError as e: may,why=False,str(e)   # Forbidden and the guardrails' refusals: read-only for this person
  settings=teamwork_settings().get('settings',{})
  return dict(project_id=project_id,revision=p['revision'],may_edit=may,why=why,review=review if may else 'save',review_why=review_why if may else '',
-  locks=settings.get('locks','warn'),require_lock=settings.get('require_lock','off'),edit_max=EDIT_MAX,archived=bool(flag and flag[0]),multi=multi)
+  locks=settings.get('locks','warn'),locks_refuse=settings.get('locks','warn')=='enforce' and not _admin(auth),require_lock=settings.get('require_lock','off'),edit_max=EDIT_MAX,archived=bool(flag and flag[0]),multi=multi)

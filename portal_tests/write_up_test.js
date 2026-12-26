@@ -22,7 +22,7 @@ const WRITTEN={...DRAFT,state:'written',text:'## Built\n- Baskets [2].\n- Loved 
   same(ticks().map(c=>[c.checked,c.disabled]),[[true,true],[true,false],[true,false],[false,false],[true,false],[true,true]]);
   const c=ticks()[2];c.checked=false;c.onchange();assert.match(p.flat(box),/4 of 6 go along/);
   // Copied for a chat: the ids that are ticked, and what was typed.
-  const whom=p.nodes['wu-whom'];whom.value='a bank';whom.oninput();answers.write_up_text=a=>({text:'T '+(a.form||'chat')});await press('Copy for any chat');same(p.run('copied'),['T chat']);same(sent('write_up_text')[0],{project_id:'p',kind:'cv',picked:['name','save:1','task:t','who'],for_whom:'a bank',length:'short',since:''});
+  const whom=p.nodes['wu-whom'];whom.value='a bank';whom.oninput();answers.write_up_text=a=>({text:'T '+(a.form||'chat')});await press('Copy for any chat');same(p.run('copied'),['T chat']);same(sent('write_up_text')[0],{project_id:'p',kind:'cv',picked:['name','save:1','task:t','who'],for_whom:'a bank',length:'short',since:'',tz:'',utc_offset:0});
   // Another kind: what was typed and unticked by hand stays; a status update looks at the last month.
   await change('wu-kind','status');assert.match(sent('write_up_look').pop().since,/^\d{4}-\d\d-\d\d$/);assert.equal(p.nodes['wu-whom'].value,'a bank');await change('wu-kind','cv');assert.equal(ticks()[2].checked,false);
   await change('wu-since','revision');assert.match(p.flat(box),/Type the number/);const n=sent('write_up_look').length;await press('Write');assert.match(last()[0],/Type the number/);assert.equal(sent('write_up_write').length,0);

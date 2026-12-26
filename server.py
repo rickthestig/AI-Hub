@@ -22,7 +22,7 @@ demo.prepare_at_start()
 from hubstore import start_from   # 1.106.0: a new hub whose owner chose a saved backup in setup takes it as its database here, before it is opened
 start_from.apply_at_start()
 import store
-from hubweb import admin_api_web, audit_web, break_glass_web, calendar_web, chat_web, desktop_web, device_signin_web, extra_hosts, find_web, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, outside_web, plugin_data_web, preview_web, progress_ops, progress_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
+from hubweb import admin_api_web, audit_web, break_glass_web, calendar_web, chat_web, desktop_web, device_signin_web, extra_hosts, find_web, first_run, market_web, mcp_tools, oauth_store, oauth_web, offsite_web, outside_web, plugin_data_web, plugin_web, preview_web, progress_ops, progress_web, portal_login, portal_look, scim_web, setup_guide, setup_web, share_web, sso_web, tracker_web
 from hubweb import transport   # 1.102.0: encryption in transit (plain HTTP, HSTS)
 from hubweb import http_metrics   # 1.65.0: request counts and times for the metrics endpoint
 from starlette.responses import HTMLResponse
@@ -39,7 +39,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.306.3'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.312.6'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -64,7 +64,7 @@ COMPUTER_ONLY|=frozenset({'client_signature_put'})   # 1.283.0 (hubstore/client_
 COMPUTER_ONLY|=frozenset({'unsaved_report','unsaved_request'})   # 1.277.0 (hubstore/unsaved.py)
 COMPUTER_ONLY|=frozenset({'app_errors_want','app_errors_report'})   # 1.278.0 (hubstore/app_errors.py)
 COMPUTER_ONLY|=frozenset({'conversation_key_set','handoff_conversation_keys','handoff_conversation_put','handoff_conversation_get'})   # conversation carrying: only the computer's own key holds the sealing keys (docs/conversation-carry.md)
-SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh','_by_hand'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
+SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh','_by_hand','_step_up'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
 # 1.228.0: always a 503 when the database is at fault, since a client older than this hub gives up on any code it does not try again: it stops the
 # agent it runs, and drops its work, when a renewal of its claim is refused; and it loses a finished deploy's result (tasks_report), a worker's
 # staged or saved change (propose_change, patch_files) or a renewed plan sign-in (plan_signin_return). Not checkpoint: a push keeps its files.
@@ -167,7 +167,11 @@ async def rpc(request):
   if admin and op in store.ADMIN_ACTOR_OPS: args=dict(args,_actor=actor)   # which admin decides (None: the hub's own account)
   if op in ('decision_request_changes','review_notes_send','find_start'):   # 1.263.0: a person at a signed-in page wrote it, never a script with the web token or an admin API key; where the hub's own sign-in is off nobody can tell, and it counts
    args=dict(args,_by_hand=bool(request.scope.get('web_session') or person or not await run_in_threadpool(portal_login.required)))
-  if op=='portal_whoami' and admin: args=dict(args,_break_glass=bool(request.scope.get('break_glass')))
+  if op=='portal_whoami' and admin:
+   args=dict(args,_break_glass=bool(request.scope.get('break_glass')))
+   # 1.307.0: whether a yes needs a fresh sign-in first (the two checks above decide it, this only tells the page), so that it asks for that before its question and not after
+   if actor and not person['fresh']: args['_step_up']=dict(url=f"{oauth_store.ISSUER}/oauth/sso-start?p={urllib.parse.quote(person['provider'],safe='')}&stepup=1")
+   elif not actor and request.scope.get('web_session') and not request.scope.get('web_fresh'): args['_step_up']=dict(url='')
   # Store calls are blocking SQLite work: keep them off the event loop so one big checkpoint does not stall every other request.
   return JSONResponse(await run_in_threadpool(_rpc_call,op,_rpc_args(op,args,device),device,admin,choices,audit_web.of(request.scope),actor,by),headers={'Cache-Control':'no-store'})
  except store.RateLimited as e: return JSONResponse({'error':str(e)},status_code=429,headers={'Retry-After':str(e.retry_after)})   # the AI Hub client retries a 429
@@ -194,7 +198,7 @@ STYLE_BUNDLE_FILES=('style.css','palettes.css','settings-menu.css')
 CORE_WAVE2_3_FILES=('js/locks.js','js/scratchpad.js','js/people.js','js/state.js','js/start-page.js','js/task-inbox.js','js/routines.js','js/offsite.js','js/sso.js','js/admins.js','js/groups.js','js/scim.js')
 UI_CSS_BUNDLE_FILES=('ui/ui.css','ui/extras.css')
 UI_JS_BUNDLE_FILES=tuple('ui/'+n+'.js' for n in ('core','spark-cards','file-map','change-bars','computer-strip','storage-chart','glance','checks','newest-skills','handoff-target','save-facts','memory-scopes','prune-preview','bursts','command-palette','project-order','skill-groups','client-versions','start'))
-_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/alert-place.js','js/computer-use.js','js/client-updates.js','js/me-flight.js','js/me-provenance.js','js/me-previews.js','js/me-event-rules.js','js/me-git-work.js','js/me-health.js','js/idle-use.js','js/again.js','js/me-people-tasks.js','js/me-memories.js')
+_EXTRA_HASH_FILES=('index.html','me.html','js/theme-boot.js','js/look.js','me.css','js/me.js','js/me-alerts.js','js/me-chat.js','js/me-usage.js','js/me-conversations.js','js/me-allow.js','js/alert-place.js','js/computer-use.js','js/client-updates.js','js/me-flight.js','js/me-provenance.js','js/me-previews.js','js/me-event-rules.js','js/me-git-work.js','js/me-health.js','js/idle-use.js','js/again.js','js/me-people-tasks.js','js/plugin-host.js','js/plugin-previews.js','js/me-plugins.js','js/me-memories.js')
 _DEFER_SCRIPT_RE=re.compile(r'<script src="static/([^"]+)" defer></script>')
 _ASSET_LOCK=threading.Lock()
 _ASSET_STATE=None
@@ -205,6 +209,18 @@ def invalidate_asset_cache():
  global _ASSET_STATE,_ASSET_CHECK_AT
  with _ASSET_LOCK:
   _ASSET_STATE=None; _ASSET_CHECK_AT=0.0
+
+_PAGE_REF=re.compile(r'(src|href)="([^"#?:]+\.(?:js|css))"')
+def _own_pages():
+ """1.312.6: every page served as an html file of its own ({name: [the scripts and styles it names, as paths under static/]}), found by looking, so that a new one cannot be
+ forgotten: a proxy in front of the hub may keep an address without a version for hours, and a new hub would then run with yesterday's scripts. me.html is served from the hub's
+ root (static/x), the others from static/ (x); index.html is made into bundles by _build_assets."""
+ out={}
+ for p in sorted(_STATIC.glob('*.html')):
+  if p.name=='index.html': continue
+  refs=[r[7:] if p.name=='me.html' and r.startswith('static/') else r for _,r in _PAGE_REF.findall(p.read_text(encoding='utf-8'))]
+  out[p.name]=[r for r in dict.fromkeys(refs) if not r.startswith(('/','.')) and (_STATIC/r).is_file()]
+ return out
 
 def _core_js_files(index_text):
  wave1=[m for m in _DEFER_SCRIPT_RE.findall(index_text) if m!='js/look.js']
@@ -231,8 +247,8 @@ def _files_sig(rels):
 def _build_assets():
  index_text=(_STATIC/'index.html').read_text(encoding='utf-8')
  me_text=(_STATIC/'me.html').read_text(encoding='utf-8')
- core_files=_core_js_files(index_text)
- tracked=tuple(dict.fromkeys((*STYLE_BUNDLE_FILES,*core_files,*UI_CSS_BUNDLE_FILES,*UI_JS_BUNDLE_FILES,*_EXTRA_HASH_FILES)))
+ core_files=_core_js_files(index_text); own=_own_pages()
+ tracked=tuple(dict.fromkeys((*STYLE_BUNDLE_FILES,*core_files,*UI_CSS_BUNDLE_FILES,*UI_JS_BUNDLE_FILES,*_EXTRA_HASH_FILES,*(x for name,refs in own.items() for x in (name,*refs)))))
  h=hashlib.sha256()
  contents={}
  for rel in tracked:
@@ -279,7 +295,9 @@ def _build_assets():
  index_bundled=_rewrite_index(index_text)
  classic_bundled=_rewrite_index(portal_look.classic_page(index_text))
  me_bundled=re.sub(r'(src|href)="static/([^"#?]+)"',rf'\1="static/\2?v={asset_hash}"',me_text).encode('utf-8')
- return dict(hash=asset_hash,sig=_files_sig(tracked),tracked=tracked,bundles=bundles,index_html=index_bundled,classic_html=classic_bundled,me_html=me_bundled)
+ pages={name:_PAGE_REF.sub(lambda m,refs=refs: f'{m[1]}="{m[2]}?v={asset_hash}"' if m[2] in refs else m[0],contents[name].decode('utf-8')).encode('utf-8') for name,refs in own.items() if name!='me.html'}
+ pages={name:(raw,f'"{hashlib.sha256(raw).hexdigest()[:16]}"') for name,raw in pages.items()}
+ return dict(hash=asset_hash,pages=pages,sig=_files_sig(tracked),tracked=tracked,bundles=bundles,index_html=index_bundled,classic_html=classic_bundled,me_html=me_bundled)
 
 def _asset_state():
  global _ASSET_STATE,_ASSET_CHECK_AT
@@ -364,9 +382,13 @@ class Revalidated(StaticFiles):
     base_hdrs['Content-Length']=str(len(body))
     return Response(b'',media_type=media_type,headers=base_hdrs)
    return Response(body,media_type=media_type,headers=base_hdrs)
-  response=await super().get_response(path,scope)
-  if response.status_code in (200,304): response.headers['cache-control']=cache_ctl
-  else: response.headers.setdefault('cache-control',REVALIDATE['Cache-Control'])
+  if self._bundles and path in state['pages'] and scope.get('method') in ('GET','HEAD') and b'text/html' in dict(scope.get('headers') or ()).get(b'accept',b'').lower():   # 1.312.6: a browser gets it with the version in the addresses of its scripts and styles, others the file as it is (as home() does)
+   raw,etag=state['pages'][path]; seen=dict(scope.get('headers') or ()).get(b'if-none-match',b'').decode('latin-1'); hdrs={'Cache-Control':REVALIDATE['Cache-Control'],'ETag':etag,'Vary':'Accept'}
+   response=Response(status_code=304,headers=hdrs) if etag in [x.strip().removeprefix('W/') for x in seen.split(',')] else Response(raw,media_type='text/html; charset=utf-8',headers=hdrs)
+  else:
+   response=await super().get_response(path,scope)
+   if response.status_code in (200,304): response.headers['cache-control']=cache_ctl
+   else: response.headers.setdefault('cache-control',REVALIDATE['Cache-Control'])
   response.headers.setdefault('x-content-type-options','nosniff')
   response.headers.setdefault('referrer-policy','no-referrer')
   if path.lower().endswith('.html'):
@@ -431,7 +453,7 @@ async def lifespan(app):
  finally:
   stop.set()
   with contextlib.suppress(Exception): await run_in_threadpool(store.audit_mark_tick)   # 1.284.0: how far the audit trail has come (hubstore/audit_sign.py)
-inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,*calendar_web.ROUTES,*outside_web.ROUTES,*progress_web.ROUTES,*preview_web.ROUTES,*find_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
+inner=Starlette(routes=[Route('/healthz',health),Route('/',home),Route(sso_web.ME,me_page),Route('/classic',classic),Route('/sw.js',service_worker),Route('/manifest.webmanifest',app_manifest),Route('/app-icon/{name}',app_icon_png),Route('/api/rpc',rpc,methods=['POST']),Route('/api/blob/{hash}',blob_put,methods=['PUT']),Route('/api/blob/{hash}',blob_get,methods=['GET']),Route('/api/blob/{hash}/ranges',blob_ranges,methods=['POST']),Route('/api/project/{project}/{revision:int}/zip',project_zip),Route('/api/client-plugin',plugin),*oauth_web.ROUTES,*sso_web.ROUTES,*break_glass_web.ROUTES,*setup_web.ROUTES,*device_signin_web.ROUTES,*offsite_web.ROUTES,*scim_web.ROUTES,*chat_web.ROUTES,*admin_api_web.ROUTES,*tracker_web.ROUTES,*desktop_web.ROUTES,*plugin_data_web.ROUTES,*plugin_web.ROUTES,*market_web.ROUTES,*share_web.ROUTES,*calendar_web.ROUTES,*outside_web.ROUTES,*progress_web.ROUTES,*preview_web.ROUTES,*find_web.ROUTES,Mount('/static',Revalidated(directory='static',bundles=True)),Mount('/client',ClientFiles(directory='client')),Mount('/',mcp.streamable_http_app())],lifespan=lifespan)
 
 _NO_GZIP_PREFIXES=('/api/blob/','/api/project/','/api/offsite/','/app-icon/','/client/aihub-client.zip')
 class _SelectiveGZip:
@@ -470,6 +492,11 @@ class Guard:
    scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
    await self.app(scope,receive,sent)
    if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,path)
+   return
+  if plugin_web.is_plugin(path):   # 1.310.0: a file of a plugin's screen, proven by the day's address of that plugin (hubstore/plugin_app.py), never by the portal's token, a session or a key
+   scope['web_admin']=False; scope['device_id']=None; scope['person']=None; call.throttle=True   # wrong addresses are capped per address; a working one lifts it
+   await self.app(scope,receive,sent)
+   if call.op and not call.handled: await run_in_threadpool(audit_web.finish,call,plugin_web.AT)   # never the path: it holds the token
    return
   if oauth_web.is_public(path):  # OAuth discovery, registration, sign-in and token endpoints: public, each protected by its own sign-in or PKCE, never by the portal's web token
    scope['web_admin']=False; scope['device_id']=None; call.throttle=True   # anyone can call these: what they record is capped per address
@@ -547,7 +574,7 @@ class Guard:
   if person and path=='/' and scope['method']=='GET' and not person.get('admin'):   # their page, not the owner's portal (a hub admin's is the portal, 1.45.0)
    return await Response(status_code=302,headers={'Location':oauth_store.ISSUER+sso_web.ME,'Cache-Control':'no-store'})(scope,receive,send)
   device=None
-  target=await run_in_threadpool(first_run.entry) if not web and not token and not person and not visitor and path in ('/',sso_web.ME,'/static/preview.html') and scope['method']=='GET' else None   # first-run setup, or the sign-in page
+  target=await run_in_threadpool(first_run.entry) if not web and not token and not person and not visitor and path in ('/',sso_web.ME,'/static/preview.html','/static/plugin.html') and scope['method']=='GET' else None   # first-run setup, or the sign-in page
   if target:
    # 1.72.0: a small script goes to the sign-in page and keeps the place after the # (an alert's Allow link), which never reaches the hub; without scripts the refresh does
    return await HTMLResponse(f'<!doctype html><meta charset="utf-8"><noscript><meta http-equiv="refresh" content="0;url={target}"></noscript><title>Sign in</title><a id="sign-in" href="{target}">Sign in</a><script src="{oauth_store.PREFIX}/oauth/assets/keep-place.js"></script>',status_code=401,headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})(scope,receive,send)

@@ -6,15 +6,18 @@ words). Saving a draft into the project is an ordinary save (patch_files). None 
 from hubstore import write_ups as wu
 
 def _of(_actor): return (_actor or {}).get('user') or ''
-def write_up_look(project_id: str,kind: str='cv',since='',_actor=None):
+def write_up_look(project_id: str,kind: str='cv',since='',tz: str='',utc_offset: int | None=None,_actor=None):
  """Admin (portal), owners: the facts a text about this project could be made from, with no model, who could write it now and your last drafts. since: a
- revision's number or a day (2026-12-01); empty: from the start."""
+ revision's number or a day (2026-12-01); empty: from the start. tz, else utc_offset (minutes east of UTC): your zone, for the days in the facts (1.312.6)."""
+ wu.wu_zone(tz,utc_offset)
  return wu.wu_look(_of(_actor),project_id,kind,since)
-def write_up_text(project_id: str,kind: str,picked: list,for_whom: str='',length: str='short',since='',form: str='chat',_actor=None):
+def write_up_text(project_id: str,kind: str,picked: list,for_whom: str='',length: str='short',since='',form: str='chat',tz: str='',utc_offset: int | None=None,_actor=None):
  """Admin (portal), owners: the ticked facts as one text, for any chat with the rules (form chat) or alone (form sheet). Nothing is sent."""
+ wu.wu_zone(tz,utc_offset)
  return wu.wu_text(project_id,kind,picked,for_whom,length,since,form)
-def write_up_write(project_id: str,kind: str,picked: list,writer: dict,for_whom: str='',length: str='short',since='',_actor=None):
+def write_up_write(project_id: str,kind: str,picked: list,writer: dict,for_whom: str='',length: str='short',since='',tz: str='',utc_offset: int | None=None,_actor=None):
  """Admin (portal), owners: have one writer ({computer, agent, model}, from write_up_look) write a draft from the ticked facts."""
+ wu.wu_zone(tz,utc_offset)
  return wu.wu_write(_of(_actor),project_id,kind,picked,writer,for_whom,length,since)
 def write_up_get(id: str,_actor=None):
  """Admin (portal), owners: a draft of yours, with the facts its sentences come from."""

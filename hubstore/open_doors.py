@@ -105,11 +105,11 @@ def _calendars(c,x):
   x.add('address','calendar',r['owner'] or 'hub',f'Calendar of {name}' if r['owner'] else "Calendar of the hub account",'Reads what runs next and when'+(', with the names' if r['names'] else ', without names'),name,gone,'',r['made'],r['read_at'],state='held' if shut else 'open',why=shut,
    close=('calendar_feed_off',{}) if yours else None,says='The address stops now and for good. A new one can be made at any time.',go=dict(view='week'))
 def _previews(c,x):
- from hubstore.preview_open import _allowed
- for r in c.execute('SELECT o.*,t.title FROM preview_openings o LEFT JOIN board_tasks t ON t.id=o.task WHERE o.closed IS NULL AND o.expires>? ORDER BY o.created DESC',(x.now,)).fetchall():
+ from hubstore.preview_open import _allowed, _title
+ for r in c.execute('SELECT o.* FROM preview_openings o WHERE o.closed IS NULL AND o.expires>? ORDER BY o.created DESC',(x.now,)).fetchall():
   name,gone=x.person(r['person']); no=_allowed(c,r['project']); shut='' if no else x.away(c,r['person'])
-  x.add('address','preview',r['id'],r['title'],'Opens the app that a task made, on one computer',name,gone,r['project'],r['created'],r['last_used'],True,r['expires'],True,'switch' if no else 'held' if shut else 'open','Opening previews is off' if no else shut,
-   ('board_preview_close',dict(opening=r['id'])),'The page stops now. It can be opened again from the task.',dict(tab='projects',panel='preview-open-panel'),'A preview')
+  x.add('address','preview',r['id'],_title(c,r['preview']),'Opens the app that a task made, on one computer' if r['task'] else 'Opens this project as an app, on one computer',name,gone,r['project'],r['created'],r['last_used'],True,r['expires'],True,'switch' if no else 'held' if shut else 'open','Opening previews is off' if no else shut,
+   ('board_preview_close',dict(opening=r['id'])),'The page stops now. It can be opened again '+('from the task.' if r['task'] else 'from the plugin that shows it.'),dict(tab='projects',panel='preview-open-panel'),'A preview')
 def _market(c,x):
  from hubstore.marketplace import _mk_settings
  s=_mk_settings(c); go=dict(tab='plugins',panel='market-publish')

@@ -18,7 +18,10 @@ function renderProjectActions(){
   $('archived-badge').hidden=!current.archived;
   const banner=$('historical-banner');
   banner.hidden=!historical;
-  if(historical)banner.textContent=`You are viewing revision ${current.selected_revision}; the latest is ${current.revision}. Files and the resume prompt are from this revision, and saving or uploading is turned off until you return to the latest.`;
+  if(historical){
+    const go=el('button','Go to the latest','sm');go.type='button';go.onclick=busyHandler(go,()=>openProject(current.id));   // 1.307.0: the way back, where it is said
+    banner.replaceChildren(el('span',`You are viewing revision ${current.selected_revision}; the latest is ${current.revision}. Files and the resume prompt are from this revision, and saving or uploading is turned off until you return to the latest.`),' ',go);
+  }
 }
 // Restore: first a preview of what it would bring back, take away and change (static/js/history.js), with the Restore button in that dialog.
 $('restore-revision').onclick=busyHandler($('restore-revision'),async()=>{

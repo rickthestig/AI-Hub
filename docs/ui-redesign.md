@@ -115,7 +115,7 @@ static/js/start-example.js and the create form in static/js/projects.js. Test: p
 - **The welcome card (START-01, START-03)** of the Classic Home went with it in 1.285.0: Continue holds the first-use part. It shows only after the hub
   answered that this account has no projects and no board work; a failed read never counts as a new hub.
 - **Starter files and Project configuration (START-05).** The New project form's Template is now Starter files ("Creates README.md and
-  AI_CONTEXT.md as the first saved version"); the project Settings panel Template is now Project configuration ("A configuration template,
+  AI_CONTEXT.md as the first saved version"; for Blank project it says that nothing is saved yet, 1.307.0); the project Settings panel Template is now Project configuration ("A configuration template,
   not starter files").
 - **A project made without its starter files (START-06, part).** The project opens with "Project created. The starter files were not
   saved: ..." and Retry starter files. The retry reads the project first and saves on revision 0 only, so it never makes a second project and
@@ -206,6 +206,8 @@ static/js/access-keys.js. Test: portal_tests/access_keys_test.js.
 - **Escape clears the query first.** In any search box (type=search, or an input marked data-query) that has text, Escape clears it and
   redraws what it filters, and the pop-up around it stays open; the next Escape closes it. Boxes with their own Escape handling (the board's
   query, the file explorer's filter, Settings' Find a setting) keep it; the pop-up still stays open for that first Escape.
+- **Messages in a pop-up** (hub 1.307.0). A message stands in a row of its own under the pop-up's buttons, never on them; where the pop-up itself scrolls, the row stays
+  in view at its foot. Only the canvas shows them under its toolbar. A new pop-up needs nothing for this.
 - **Focus comes back.** Opening a pop-up remembers what had focus; closing it returns focus there, or, when the page redrew that control
   meanwhile, to the control with the same id or the same label in the same place. A page that moves focus on purpose when a pop-up closes
   keeps that.
@@ -347,7 +349,9 @@ The two pilots of hub 1.210.0 are settled (the owner, Dec 25, 2026). Tests: port
 
 - **Main menu** (setupHubNavigation in static/js/views.js). Home, Projects, Board, Review (Approvals) and Talk; More opens the rest in place, with the Work
   Log and Edit this menu, where a person picks the pages that stay in sight. Kept in the browser (aihub.navigation.v2; picks made in v1 are taken over, the old
-  full preset is not). The page you are on always shows. On phones the menu row hides while a field has the keyboard (static/js/nav-simple.js).
+  full preset is not). The page you are on always shows. Since
+  1.307.0 Review and Work Log are in Edit this menu too, Review shows how many wait and is lit on Settings, Approvals, and the Work Log has an address (#work-log).
+  On phones the menu row hides while a field has the keyboard (static/js/nav-simple.js).
 - **Settings** (static/js/settings-page.js, static/js/settings-groups.js). The pages and, right under the open page, its parts: one column, laid out by `order`
   while the two tab lists stay separate for a screen reader. Under 1180 px it folds into a button that says the page and part. Settings by area is gone.
 - **More** (moreMenu in static/js/views.js) holds what is needed now and then in the project header (projectMenu in static/js/actions.js) and on the board.

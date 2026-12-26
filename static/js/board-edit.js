@@ -22,10 +22,10 @@ function beText(k,v){
 // What the form may ask about: an item that has its tasks no longer waits for anything itself, and an item has no size.
 function beAsks(t){const split=t.kind==='product'&&(t.tasks?t.tasks.length:Object.keys(t.parts||{}).length);return ['title','detail',...(t.kind==='task'?['size']:[]),'priority',...(split?[]:['depends'])]}
 /* The tasks it may wait for, as boxes to tick: nothing finished, not itself, its own item or its own tasks. */
-function beWaits(t,value){
-  const list=el('div',undefined,'be-waits'),box=el('div'),boxes=[];list.setAttribute('role','group');list.setAttribute('aria-label','Waits for');
-  const rows=[...boardTasks.values()].filter(x=>x.id!==t.id&&x.id!==t.product&&x.product!==t.id&&(value.includes(x.id)||!['done','cancelled'].includes(x.status)));
-  for(const id of value)if(!boardTasks.has(id))rows.push({id,title:'A task outside this view',status:''});
+function beWaits(t,value,from,label='Waits for'){   // from (1.307.0): the tasks to choose from, for Add to the board and, with a label of its own, Give someone a task
+  const list=el('div',undefined,'be-waits'),box=el('div'),boxes=[];list.setAttribute('role','group');list.setAttribute('aria-label',label);
+  const rows=(from||[...boardTasks.values()]).filter(x=>x.id!==t.id&&x.id!==t.product&&x.product!==t.id&&(value.includes(x.id)||!['done','cancelled'].includes(x.status)));
+  for(const id of value)if(!boardTasks.has(id)&&!rows.some(x=>x.id===id))rows.push({id,title:'A task outside this view',status:''});
   rows.sort((a,b)=>value.includes(b.id)-value.includes(a.id)||(b.product===t.product)-(a.product===t.product)||a.title.localeCompare(b.title));
   for(const x of rows){const [l,i]=bCheck(x.title,value.includes(x.id));i._task=x.id;l.classList.add('be-wait');if(x.status)l.append(el('small',' '+(BOARD_COLS.find(c=>c[0]===x.status)?.[1]||''),'muted'));boxes.push(i);list.append(l)}
   if(!rows.length)list.append(el('p','No other open task on the board.','muted small-note'));

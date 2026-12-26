@@ -68,8 +68,8 @@ async function renderShareLinks(){
   if(panel)panel.hidden=false;
   const out=[];
   if(!g.on){
-    const p=el('p','Pages people outside can open are off on this hub, so no link works. They are turned on in Settings, Security.','muted small-note');
-    if(typeof openHubSettings==='function'){const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');p.append(' ',go)}
+    const p=el('p','Pages people outside can open are off on this hub, so no link works. '+(typeof openHubSettings==='function'?'They are turned on in':'They are turned on in Settings, Security.'),'muted small-note');
+    if(typeof openHubSettings==='function'){const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');p.append(' ',go,'.')}
     out.push(p);
   }
   const rows=el('div',undefined,'rows');rows.id='share-links-rows';

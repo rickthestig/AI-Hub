@@ -7,7 +7,7 @@
      Line endings are kept: a file saved with CRLF stays CRLF. Only UTF-8 text files up to edit_max (1 MiB), not stored in parts.
    - Review: a dry run of patch_files (merge=true on the revision the file was opened at) gives the exact diff against the latest revision,
      and check_interference names other people's locks, open intents and saves since then. Someone else's lock warns (locks: warn) or blocks
-     the save here (locks: enforce). Edits that no longer merge are not saved: copy your text and open the latest.
+     the save here (locks: enforce, for everyone but the owner). Edits that no longer merge are not saved: copy your text and open the latest.
    - Save: patch_files with merge=true, a session of its own and an event id, so the hub's own rules apply as for any save (guard, roles,
      secret checks, checks before going live, audit, deploys). Where the project's change review makes the person's changes wait, the button
      says Send for review and it goes through propose_change instead. While you have changes the file is locked for you (when the hub uses
@@ -81,6 +81,28 @@ function edLineCount(text){let n=1,i=-1;while((i=text.indexOf('\n',i+1))>=0)n++;
 function edGutter(n){let s='';for(let i=1;i<=n;i++)s+=i+'\n';return s}
 /** Line and column (1-based) of a position, for the status line. */
 function edPos(text,at){const before=text.slice(0,at),line=edLineCount(before);return{line,col:at-before.lastIndexOf('\n')}}
+/** 1.307.0: is a save over somebody else's lock refused for this person? The hub says (hubstore/file_edit.py): the owner's own saves are only warned. */
+function edLockRefuses(a){return a.locks==='enforce'&&a.locks_refuse!==false}
+const ED_LOCK_WAIT='Wait for it to end, or have it broken in the project\'s Settings, under Locks.';
+/** Whose lock it is, on what and until when, in this browser's time and without the session id. */
+function edLockWords(l,path){
+  const who=l.holder&&(l.holder.label||l.holder.agent)||'Someone',lines=l.start_line?` lines ${l.start_line} to ${l.end_line} of`:'';
+  return `${who} holds a lock on${lines} ${l.path===path?'this file':l.path} until ${fmtTime(l.expires)}${l.note?': '+l.note:''}.`;
+}
+/** What a save's answer warns of, in the page's own words (1.312.6): the hub writes them for agents, with session ids and UTC. The save itself went through, so this is
+    never shown as an error. '' when there is nothing to say. */
+function edWarned(r){
+  return (r&&r.warnings||[]).map(w=>{
+    const m=/^Touches a lock held by someone else: ([^]+?) is locked by ([^]+?)(?:, session [^]+?)? until (\d\d):(\d\d) UTC(?:: ([^]*))?$/.exec(w);if(!m)return w;
+    const now=Date.now()/1000,at=Math.floor(now/86400)*86400+m[3]*3600+m[4]*60;   // the hub gives the time of day only: the next one from now
+    return `${m[2]} holds a lock on ${m[1]} until ${fmtTime(at<now-60?at+86400:at)}${m[5]?': '+m[5]:''}.`;
+  }).join(' ');
+}
+/** What check_interference found, its lines about locks in the page's own words: the hub's give UTC and session ids, for agents. */
+function edReasons(ci,path){
+  const locks=ci.locks||[];
+  return [...locks.map(l=>edLockWords(l,path)),...(ci.reasons||[]).filter(r=>!locks.length||!/ is locked by [^]*\(a save that touches it (is refused|gets a warning)\)$/.test(r))];
+}
 /** Why a file can't be edited here, or '' when it can. */
 function edRefusal(file,editMax){
   if(file.parts)return'It is stored in parts: too large to edit here.';
@@ -127,6 +149,7 @@ async function edOpen(file,newFile=false,asText=false,at=null){   // 1.304.0, at
   }
   if(newFile){
     if(manifest[file.path]){notice(`${file.path} already exists: open it and press Edit.`,true);return}
+    const why=typeof fmNameWhy==='function'?fmNameWhy(file.path,manifest):'';if(why){notice(why,true);return}   // 1.307.0: said now, not after the file is written
     file={...file,revision:latest,hash:'',size:0};
   }else if(file.revision!==latest){
     const now=manifest[file.path];
@@ -241,9 +264,7 @@ async function edOthersLocks(){
   const path=ed.file.path;
   for(const l of r.locks||[]){
     if(l.mine||!(l.path===path||(l.path.endsWith('/')&&path.startsWith(l.path))))continue;
-    const who=(l.holder&&(l.holder.label||l.holder.agent))||'someone';
-    const lines=l.start_line?` lines ${l.start_line} to ${l.end_line}`:'';
-    edNote(`${who} holds a lock on ${l.path}${lines} until ${new Date(l.expires*1000).toLocaleTimeString()}${l.note?': '+l.note:''}. `+(ed.access.locks==='enforce'?'Saving it waits until the lock ends or is broken (Settings, Locks).':'You can still save; they get a warning.'),'warn');
+    edNote(edLockWords(l,path)+' '+(edLockRefuses(ed.access)?'You cannot save it meanwhile. '+ED_LOCK_WAIT:'You can still save.'),'warn');
   }
 }
 function edPaint(force){
@@ -332,12 +353,12 @@ function edReviewPaint(saveError){
   let block='',warn=false;
   if(dry.error)block=dry.error;
   else if(dry.would_merge===false)block=`Since revision ${ed.base}, someone changed the same lines of ${ed.file.path}, so your text can't be merged onto the latest revision. Copy your text, close, open the latest version and make your change again.`;
-  const enforce=ed.access.locks==='enforce',locked=(ci&&ci.locks||[]).length>0;
-  if(!block&&locked&&enforce&&ed.access.review!=='propose')block='Someone else holds a lock on this file, and this hub refuses saves over another person\'s lock. Wait for it to end, or have it broken in Settings, Locks.';
+  const locks=ci&&ci.locks||[];
+  if(!block&&locks.length&&edLockRefuses(ed.access)&&ed.access.review!=='propose')block='Someone else holds a lock on this file, and this hub refuses your saves over it. '+ED_LOCK_WAIT;
   if(saveError)parts.push(el('p',saveError,'ed-note bad'));
   if(block)parts.push(el('p',block,'ed-note bad'));
   if(ci&&ci.reasons&&ci.reasons.length&&!dry.error){
-    const list=el('ul',undefined,'ed-reasons');for(const r of ci.reasons.slice(0,12))list.append(el('li',r));
+    const list=el('ul',undefined,'ed-reasons');for(const r of edReasons(ci,ed.file.path).slice(0,12))list.append(el('li',r));
     parts.push(el('p',ci.verdict==='conflict'?'Before you save:':'Since you opened it:','ed-label'),list);
     warn=ci.verdict==='conflict';
   }
@@ -398,8 +419,8 @@ async function edSave(){
   ed.original=edits[0].content;ed.newFile=false;
   edClose();
   if(a.review==='propose'){notice(`Sent your change to ${file.path} for review. It lands when the owner or a maintainer approves it in Approvals.`);return}
-  const warned=(r.warnings||[]).length?' '+r.warnings.join(' '):'';
-  notice(r.duplicate?`${file.path} was already saved as revision ${r.revision}.`:`Saved ${file.path} as revision ${r.revision}.${warned}`,!!warned);
+  const warned=edWarned(r);
+  notice(r.duplicate?`${file.path} was already saved as revision ${r.revision}.`:`Saved ${file.path} as revision ${r.revision}.${warned?' '+warned:''}`);
   edAccessCache.delete(file.project_id);
   await edAfterSave(file);
   edDeployNote(file.project_id,r.revision);
@@ -409,7 +430,7 @@ async function edAfterSave(file){
     if(typeof current!=='undefined'&&current&&current.id===file.project_id&&typeof currentView!=='undefined'&&currentView==='detail'){
       await openProject(current.id);
       const row=[...$('files').querySelectorAll('.file')].find(x=>x.dataset.path===file.path);
-      if(row&&!narrowFiles())await selectFile(file.path,row);
+      if(row&&!narrowFiles()){await selectFile(file.path,row);if(typeof fxProjectMark==='function')fxProjectMark(file.path)}   // 1.307.0: its row in the Explorer too
     }
     if(typeof fxh!=='undefined'&&fxh&&fxh.project&&fxh.project.id===file.project_id){
       await fxHubEnter(file.project_id,fxh.view.state.dir);
@@ -446,14 +467,14 @@ function edNewFileButton(get){
     const g=get();if(!g)return;
     const kept=typeof ed2Drafts==='function'?ed2Drafts(await ed2Who()).find(x=>x.project===g.id&&x.d.fresh):null;   // 1.304.0: a new file that was never saved
     const name=await askText({title:`New file in ${g.name}${g.dir?' / '+g.dir:''}`,label:'Its name (folders with /)',value:kept?kept.path:g.dir||'',yes:'Make the file',hint:kept?`You began ${kept.path} here and did not save it: with this name it comes back.`:'A name that ends in .canvas makes a canvas: cards and arrows to think on.',
-      check:v=>{const p=v.trim().replace(/^\/+/,'');return !p||p.endsWith('/')||p.split('/').some(x=>!x||x==='.'||x==='..')?'Give the new file a name, like notes/todo.md.':''}});
+      check:v=>{const p=v.trim().replace(/^\/+/,'');return !p||p.endsWith('/')||p.split('/').some(x=>!x||x==='.'||x==='..')?'Give the new file a name, like notes/todo.md.':g.manifest&&typeof fmNameWhy==='function'?fmNameWhy(p,g.manifest):''}});
     if(name==null)return;
     const path=name.trim().replace(/^\/+/,'');
     if(!path||path.endsWith('/')||path.split('/').some(p=>!p||p==='.'||p==='..')){notice('Give the new file a name, like notes/todo.md.',true);return}
     await edOpen({project_id:g.id,revision:g.revision,path,hash:'',size:0,parts:false},true);
   });
   b._refresh=async()=>{
-    const g=get();if(!g){b.hidden=true;return}
+    const g=get();if(!g||g.old){b.hidden=true;return}   // old: an older revision is on screen, where nothing is saved (1.307.0)
     try{const a=await edAccess(g.id);b.hidden=!a.may_edit||a.archived}catch{b.hidden=true}
   };
   return b;
@@ -464,7 +485,7 @@ function edInit(){
   if($('download-file'))edButton($('download-file'),'file-dialog-edit',()=>dialogFile);
   if(typeof fxh!=='undefined'&&fxh&&fxh.dl){
     edButton(fxh.dl,'hub-explorer-edit',()=>fxh.file);
-    const nb=edNewFileButton(()=>fxh.project&&{id:fxh.project.id,name:fxh.project.name,revision:fxh.project.revision,dir:fxh.view.state.dir});
+    const nb=edNewFileButton(()=>fxh.project&&{id:fxh.project.id,name:fxh.project.name,revision:fxh.project.revision,manifest:fxh.project.manifest,dir:fxh.view.state.dir});
     nb.id='hub-explorer-new';fxh.extra.prepend(nb);
     new MutationObserver(()=>nb._refresh()).observe(fxh.view.node.querySelector('.fx-crumbs'),{childList:true});   // the crumbs are drawn again whenever the folder or project changes
   }
@@ -472,7 +493,7 @@ function edInit(){
     fxProjectInit();
     const trim=$('files-trim');
     if(trim&&!$('files-new')){
-      const nb=edNewFileButton(()=>current&&fxp&&{id:current.id,name:current.name,revision:current.selected_revision,dir:fxp.state.tree?fxp.state.dir:''});
+      const nb=edNewFileButton(()=>current&&fxp&&{id:current.id,name:current.name,revision:current.selected_revision,manifest:current.manifest,old:current.selected_revision!==current.revision,dir:fxp.state.tree?fxp.state.dir:''});
       nb.id='files-new';trim.before(nb);
       new MutationObserver(()=>nb._refresh()).observe(fxp.node.querySelector('.fx-crumbs'),{childList:true});
     }

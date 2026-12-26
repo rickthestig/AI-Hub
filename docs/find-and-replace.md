@@ -10,6 +10,8 @@ Press Ctrl and K (Cmd and K on a Mac), or **Jump to**, and type part of the name
 - The files of the project you have open come first.
 - `board.js:120` opens the file at line 120.
 
+Pages, actions and settings are found by everyday words as well, in any order ("dark mode", "log out", "add computer"), and with one wrong letter in a word of five or more when nothing else fits (since 1.307.0). They stand above files, unless you typed a file's or a project's exact name. **Find a setting** looks the same way.
+
 With nothing typed, Jump to starts with **Recently opened**: the last eight files, tasks, projects, conversations, canvases and pages you opened in this browser. **Clear this list** at its end empties it. The list stays in the browser, for your account. What is gone, or no longer yours to read, drops out.
 
 ## Narrow a search
@@ -47,6 +49,6 @@ Files that somebody has locked are listed and left out, and so is the part of th
 ## Where the code is
 
 - `hubstore/find_files.py`: names, exact text, the edits of a replacement, the search with filters, what was opened last. It only reads and keeps nothing. `hubweb/find_file_ops.py`: who may ask.
-- `static/js/find-names.js`, `static/js/search-narrow.js`, `static/js/find-replace.js`; `static/ui/command-palette.js` draws Jump to.
+- `static/js/find-names.js`, `static/js/search-narrow.js`, `static/js/find-replace.js`; `static/ui/command-palette.js` draws Jump to. `static/js/word-match.js` matches words for it and for Find a setting; its list WM_SAID holds what people call each place.
 - A replacement is saved by `patch_files` or `propose_change`, so locks, secret checks, review and deploys work as for any save.
 - Tests: `hub_tests/find_files_cases.py`, `portal_tests/find_test.js`, `find_pass` in `portal_tests/layout_check.py`.

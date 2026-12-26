@@ -11,6 +11,7 @@ const WU_SOON=2500,WU_LATER=8000,WU_ROWS=12,wuKept=new Map(),wuTyped=new Map(); 
 const WU_SINCE=[['','From the start'],['7','The last 7 days'],['30','The last 30 days'],['90','The last 90 days'],['day','Since a day'],['revision','Since a revision']];
 function wuMay(){return typeof portalMay!=='function'||portalMay('write_up_look')}
 function wuButton(text,cls,fn){const b=el('button',text,cls||'sm');b.type='button';b.onclick=busyHandler(b,fn);return b}
+function wuZone(){return {tz:typeof laterZone==='function'?laterZone():'',utc_offset:-new Date().getTimezoneOffset()}}   // 1.312.6: the days in the facts are your days
 function wuDay(t){const d=new Date(t);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 /** What the hub takes as since: '' , a day or a revision; null while the field beside it is empty. */
 function wuSince(s){
@@ -29,7 +30,7 @@ async function wuFacts(s,focus){
   const seq=++s.seq,since=wuSince(s);clearTimeout(s.timer);s.open='';s.keep();
   if(since===null){if(s.look)wuDraw(s,focus,s.since==='day'?'Pick the day.':'Type the number of the revision.');return}
   let got;
-  try{got=await api('write_up_look',{project_id:s.project,kind:s.kind,since})}
+  try{got=await api('write_up_look',{project_id:s.project,kind:s.kind,since,...wuZone()})}
   catch(e){if(seq!==s.seq||!s.look)throw e;wuDraw(s,focus,e.message);return}
   if(seq!==s.seq||s.box._wu!==s)return;
   s.look=got;const was=s.picked.get(s.kind);   // what was ticked by hand for this kind stays, as far as it is still there
@@ -60,7 +61,7 @@ function wuDraw(s,focus,problem){
     for(const f of facts){
       const li=el('li'),l=el('label'),c=el('input'),t=el('span',f.text);c.type='checkbox';c.checked=s.on.has(f.id);c.disabled=f.fixed;boxes.push([c,f]);
       c.onchange=()=>{s.on[c.checked?'add':'delete'](f.id);if(!s.picked.has(s.kind))s.picked.set(s.kind,new Map());s.picked.get(s.kind).set(f.id,c.checked);sums()};
-      if(f.fixed)t.append(el('small',' Always goes along','muted'));else if(f.at)t.append(' ',el('small',new Date(f.at*1000).toLocaleDateString(),'muted'));
+      if(f.fixed)t.append(el('small',' Always goes along','muted'));else if(f.at)t.append(' ',el('small',typeof fmtDate==='function'?fmtDate(f.at):new Date(f.at*1000).toLocaleDateString(),'muted'));
       l.append(c,t);li.append(l);list.append(li);
     }
     if(facts.filter(f=>!f.fixed).length>3){
@@ -73,7 +74,7 @@ function wuDraw(s,focus,problem){
   const left=[g.left.secret&&`${countNoun(g.left.secret,'text')} ${g.left.secret===1?'looks':'look'} like a secret and ${g.left.secret===1?'is':'are'} left out.`,g.left.saves&&`${countNoun(g.left.saves,'more save')} ${g.left.saves===1?'is':'are'} not listed.`].filter(Boolean).join(' ');
   if(left)out.push(el('p',left,'muted small-note'));
   // Who writes: a press of its own, which says whose plan it uses. Without a writer the text for any chat is the way.
-  const acts=el('div',undefined,'wu-go'),ws=g.writers,ask=()=>({project_id:s.project,kind:s.kind,picked:[...s.on],for_whom:s.whom,length:s.length,since:wuSince(s)||''});
+  const acts=el('div',undefined,'wu-go'),ws=g.writers,ask=()=>({project_id:s.project,kind:s.kind,picked:[...s.on],for_whom:s.whom,length:s.length,since:wuSince(s)||'',...wuZone()});
   const can=()=>{if(problem)throw Error(problem);if(s.on.size>g.most)throw Error(`At most ${g.most} facts go along: untick some.`)};
   if(ws.length){
     if(!ws.some(w=>w.id===s.writer))s.writer=ws[0].id;

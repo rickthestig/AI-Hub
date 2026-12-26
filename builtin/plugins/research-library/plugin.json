@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": "research-library",
+  "name": "Research library",
+  "version": "1.0.0",
+  "description": "The papers of a project in one place: read PDFs, highlight, take notes, cite them, and ask agents about them.",
+  "author": "AI Workspace Hub",
+  "hub": ">=1.310.0",
+  "default": "off",
+  "app": {
+    "api": 1,
+    "screens": [{"key": "library", "title": "Library", "where": "project", "entry": "index.html"}],
+    "opens": [{"types": ["pdf"], "screen": "library", "label": "Open in the library"}],
+    "files": {"read": ["*.pdf", "*.bib"], "write": ["library/"]},
+    "data": [
+      {"name": "papers", "agents": "read"},
+      {"name": "highlights", "agents": "read"},
+      {"name": "notes", "agents": "write"},
+      {"name": "pages", "agents": "read"},
+      {"name": "shelves", "agents": "read"},
+      {"name": "views", "agents": "none"},
+      {"name": "indexed", "agents": "none"},
+      {"name": "asks", "agents": "none"}
+    ],
+    "board": true,
+    "sites": [{"host": "api.crossref.org", "why": "Look up a paper's details by its DOI when you press Look it up. Only the DOI is sent. Crossref also sees the network address of your browser, as every site does.", "optional": true}],
+    "parts": [{
+      "key": "pdfjs",
+      "name": "PDF.js 6.5.438",
+      "license": "Apache-2.0",
+      "url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
+      "sha256": "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa",
+      "files": {
+        "vendor/pdf.min.mjs": "package/legacy/build/pdf.min.mjs",
+        "vendor/pdf.worker.min.mjs": "package/legacy/build/pdf.worker.min.mjs",
+        "vendor/cmaps/": "package/cmaps/",
+        "vendor/standard_fonts/": "package/standard_fonts/",
+        "vendor/iccs/CGATS001Compat-v2-micro.icc": "package/iccs/CGATS001Compat-v2-micro.icc",
+        "vendor/wasm/openjpeg.wasm": "package/wasm/openjpeg.wasm",
+        "vendor/wasm/jbig2.wasm": "package/wasm/jbig2.wasm",
+        "vendor/wasm/qcms_bg.wasm": "package/wasm/qcms_bg.wasm",
+        "vendor/licenses/pdfjs.txt": "package/LICENSE",
+        "vendor/licenses/cmaps.txt": "package/cmaps/LICENSE",
+        "vendor/licenses/foxit-fonts.txt": "package/standard_fonts/LICENSE_FOXIT",
+        "vendor/licenses/liberation-fonts.txt": "package/standard_fonts/LICENSE_LIBERATION",
+        "vendor/licenses/icc.txt": "package/iccs/LICENSE",
+        "vendor/licenses/openjpeg.txt": "package/wasm/LICENSE_OPENJPEG",
+        "vendor/licenses/openjpeg-build.txt": "package/wasm/LICENSE_PDFJS_OPENJPEG",
+        "vendor/licenses/jbig2.txt": "package/wasm/LICENSE_JBIG2",
+        "vendor/licenses/jbig2-build.txt": "package/wasm/LICENSE_PDFJS_JBIG2",
+        "vendor/licenses/qcms.txt": "package/wasm/LICENSE_QCMS",
+        "vendor/licenses/qcms-build.txt": "package/wasm/LICENSE_PDFJS_QCMS"
+      }
+    }]
+  }
+}

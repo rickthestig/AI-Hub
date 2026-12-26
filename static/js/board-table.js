@@ -183,8 +183,9 @@ function btHead(){
   return tr;
 }
 /* The widths: a column has its own or the usual one, and one of them takes what is left over: the title until you gave it a width, else the last. */
+/* A wide window's spare room goes to all columns alike (hub 1.307.0: the Title took it all, and project names were cut), until you drag one: then to the Title. */
 function btWidths(table,lay=btLay){
-  const free=!lay.w.title?'title':lay.c.at(-1),of=k=>lay.w[k]||BT_COLS[k].w,cg=el('colgroup'),tick=el('col',undefined,'bt-tick');cg.append(tick);let sum=0;
+  const free=!Object.keys(lay.w).length?'':!lay.w.title?'title':lay.c.at(-1),of=k=>lay.w[k]||BT_COLS[k].w,cg=el('colgroup'),tick=el('col',undefined,'bt-tick');cg.append(tick);let sum=0;
   for(const k of lay.c){const col=el('col');if(k!==free)col.style.width=of(k)+'px';sum+=of(k);cg.append(col)}
   const old=table.querySelector('colgroup');old?old.replaceWith(cg):table.prepend(cg);table.style.width=sum+'px';
 }
@@ -199,10 +200,11 @@ function btHold(e,k,th,edge){
   const from=e.clientX,was=th.offsetWidth||BT_COLS[k].w,table=$('bt-table');btHeld=k;let now=0;
   try{edge.setPointerCapture(e.pointerId)}catch(x){}
   edge.classList.add('is-held');
-  const move=x=>{if(x.pointerId!==e.pointerId||Math.abs(x.clientX-from)<3&&!now)return;now=btWide(k,was+x.clientX-from);btWidths(table,{...btLay,w:{...btLay.w,[k]:now}})};
+  const base=Object.keys(btLay.w).length?btLay.w:Object.fromEntries([...table.querySelectorAll('.bt-edge')].map(x=>[String(x._bt).slice(5),x.closest('th')?.offsetWidth||0]).filter(([c,n])=>c!=='title'&&n>BT_COLS[c]?.w).map(([c,n])=>[c,btWide(c,n)]));   // 1.307.0: the first drag leaves the others as wide as they stand
+  const move=x=>{if(x.pointerId!==e.pointerId||Math.abs(x.clientX-from)<3&&!now)return;now=btWide(k,was+x.clientX-from);btWidths(table,{...btLay,w:{...base,[k]:now}})};
   const end=keep=>{
     btHeld=null;edge.classList.remove('is-held');removeEventListener('pointermove',move);removeEventListener('pointerup',up);removeEventListener('pointercancel',stop);removeEventListener('keydown',esc,true);
-    if(keep&&now)btWidth(k,now);else btWidths(table);btDraw();
+    if(keep&&now){btLay={...btLay,w:{...base}};btWidth(k,now)}else btWidths(table);btDraw();
   },up=x=>{if(x.pointerId===e.pointerId)end(true)},stop=x=>{if(x.pointerId===e.pointerId)end(false)},esc=x=>{if(x.key==='Escape'){x.preventDefault();x.stopPropagation();end(false)}};
   addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',stop);addEventListener('keydown',esc,true);
 }

@@ -142,7 +142,7 @@ async function cvLockUp(st){
   st.lock=true;const ask=()=>api('lock_files',{project_id:st.project.id,locks:[{path:st.path,note:'Editing the canvas in the portal'}],minutes:ED_LOCK_MINUTES,session:st.session,agent:'portal editor'});
   try{
     const r=await ask();
-    if(!r.ok){const l=(r.blocked||[])[0]||{},who=l.held_by&&(l.held_by.label||l.held_by.agent)||'Somebody';if(cvE===st)cvNews(st,`${who} holds a lock on this file.`+(st.access.locks==='enforce'?' Saving waits until it ends.':' You can still save, and both your changes come together.'))}
+    if(!r.ok){const l=(r.blocked||[])[0]||{},who=l.held_by&&(l.held_by.label||l.held_by.agent)||'Somebody';if(cvE===st)cvNews(st,`${who} holds a lock on this file.`+(edLockRefuses(st.access)?' Saving waits until it ends.':' You can still save, and both your changes come together.'))}
     else if(cvE===st)st.renew=setInterval(()=>{ask().catch(()=>{})},ED_RENEW_MS);else cvUnlock(st);
   }catch(e){}   // a lock is a courtesy: the save itself follows the hub's rules
 }
@@ -210,7 +210,7 @@ async function cvSaveNow(st){
     st.pending=null;st.base=doc;st.revision=r.revision;st.hash=r.hashes&&r.hashes[st.path]||'?';st.fresh=false;st.saved=r.revision;
     if(typeof fileLinkWrite==='function')fileLinkWrite();   // a new one has an address from its first save
     cvDraftKeep(st);edAccessCache.delete(st.project.id);if(!cvDirty(st))cvUnlock(st);
-    const warned=(r.warnings||[]).join(' ');notice(`Saved ${st.path} as revision ${r.revision}.${warned?' '+warned:''}`,!!warned);cvTell(st,'Saved');
+    const warned=edWarned(r);notice(`Saved ${st.path} as revision ${r.revision}.${warned?' '+warned:''}`);cvTell(st,'Saved');
     fxLoadProject(st.project.id).then(p=>{if(cvE===st){st.project=p;Object.assign(st.bd.how.ctx,cvCtx(p,st.path,st.open))}},()=>{});
     edDeployNote(st.project.id,r.revision);return true;
   }
@@ -623,7 +623,7 @@ async function cvAsk(st){
   const settings=typeof boardSettingsState==='object'&&boardSettingsState||await api('board_settings').catch(()=>null);
   boardAdd({given:{title:'Work on the canvas '+name,project:st.project.id,settings,note:'Write at the top what the agent should do. Nothing is made until you press Add.',
     detail:'\n\n---\nThe canvas is the file '+st.path+' in this project. Save your changes to that file; whoever has it open sees them come in.'+(on.length?'\nIt is about these cards:\n'+on.map(b=>`- ${b.id}: ${cvTitle(b.raw)}`).join('\n'):'')+'\n\n'+CV_RULES,
-    send:sent=>api('board_task_add',sent),done:t=>{notice(t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks. What it saves shows up here by itself.')}}});
+    send:sent=>api('board_task_add',sent),done:t=>{notice(boardAddedWords(t)+(t.needs_yes||t.stopped?'':' What it saves shows up here by itself.'))}}});
   const a=$('board-add-dialog')?.querySelector('textarea');if(a){a.focus();a.setSelectionRange?.(0,0);a.scrollTop=0}
 }
 addEventListener('beforeunload',e=>{const st=cvE;if(!st)return;cvWriteEnd(st);if(cvDirty(st)){cvDraftKeep(st);e.preventDefault();e.returnValue=''}});

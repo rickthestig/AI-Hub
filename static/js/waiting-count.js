@@ -29,8 +29,19 @@ function waitingHeard(op,args,r){
   else if(op==='people_tasks_list'&&r&&typeof pplDue==='function'&&!(args&&args.project_id)){key='people';n=pplDue(r.tasks).length}
   if(!key||n===null)return false;
   waitingState[key]=Math.max(0,n);waitingState.at[key]=Date.now();
+  if(key==='approvals'){waitingReview(waitingState.approvals);if(Array.isArray(r.waiting)&&typeof approvalsHeard==='function')approvalsHeard(r)}   // 1.307.0
   waitingPaint();
   return true;
+}
+/* 1.307.0: the number beside Review in the menu: what its page lists. */
+function waitingReview(n){
+  const tab=document.getElementById('review-tab');if(!tab)return;
+  let b=[...tab.children].find(x=>x.classList.contains('nav-count'));
+  if(!n){if(b)b.remove();return}
+  if(!b){b=document.createElement('span');b.className='nav-count is-waiting';tab.append(b)}
+  const seen=document.createElement('span'),said=document.createElement('span');
+  seen.textContent=String(n);seen.setAttribute('aria-hidden','true');said.className='sr-only';said.textContent=', '+n+(n===1?' waits':' wait')+' for your yes';
+  b.replaceChildren(seen,said);
 }
 function waitingPaint(){
   const n=waitingTotal();

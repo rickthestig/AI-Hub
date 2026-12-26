@@ -17,13 +17,14 @@ function cuPoint(){const v=typeof prefGet==='function'?prefGet(CU_SEEN,null):nul
 function cuMoney(x){return typeof fmtMoney==='function'?fmtMoney(x||0):'$'+(Math.round((x||0)*100)/100).toFixed(2)}   // hub 1.217.0: static/js/display.js
 // What happened since `at`, from the answers that came back (pure: exported for the node test). failed: the parts that did not load.
 function cuSummary(at,got){
-  const out={done:[],doneMore:false,blockers:[],decisions:[],decisionsMore:false,incidents:[],spend:null,failed:[]};
+  const out={done:[],doneMore:false,blockers:[],waiting:[],decisions:[],decisionsMore:false,incidents:[],spend:null,failed:[]};
   const ok=k=>got[k]&&got[k].status==='fulfilled',v=k=>got[k].value;
   for(const k of ['done','board','decisions','incidents','spend'])if(!ok(k))out.failed.push(k);
   if(ok('done'))out.done=(v('done').rows||[]).filter(r=>r.status==='done'&&(r.finished||r.updated||0)>at);
   if(ok('done')){const rows=v('done').rows||[];out.doneMore=!!v('done').more&&rows.length>0&&rows.every(r=>(r.finished||r.updated||0)>at)}   // 1.231.0: the page the hub sent is full of new ones, so there may be more
   if(ok('board'))out.blockers=(v('board').tasks||v('board').columns&&Object.values(v('board').columns).flat()||[]).filter(t=>t&&t.status!=='done'&&t.status!=='cancelled'&&(t.updated||0)>at&&(t.status==='needs_you'||t.needs_yes||(t.pickup&&(t.pickup.alert||t.pickup.lease==='lost'))));
   if(ok('decisions'))out.decisions=(v('decisions').decided||[]).filter(d=>(d.at||0)>at);
+  if(ok('decisions'))out.waiting=v('decisions').waiting||[];   // 1.307.0: said first, and never marked as read: they go when you decide
   out.decisionsMore=ok('decisions')&&!!v('decisions').decided_more&&out.decisions.length===v('decisions').decided.length;   // 1.258.1: the hub sends the newest ones only, and all of these are new
   if(ok('incidents'))out.incidents=(v('incidents').incidents||[]).filter(i=>(i.created||0)>at);
   if(ok('spend')){
@@ -78,6 +79,7 @@ function cuGroup(name,rows,more){
 function cuCatchUp(s,point,loadedAt){
   const out=[],task=t=>()=>boardOpen(t.id);
   const since=point.first?'In the last day':'Since '+new Date(point.at*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  if((s.waiting||[]).length&&typeof approvalsOpen==='function')out.push(cuRow(s.waiting.length+(s.waiting.length===1?' waits':' wait')+' for your yes',typeof approvalsWidgetSummary==='function'?approvalsWidgetSummary(s.waiting):'',0,()=>approvalsOpen()));
   if(s.blockers.length)out.push(cuGroup('Waiting or stuck',s.blockers.map(t=>{const b=typeof uxBlocker==='function'?uxBlocker(t):null;return cuRow(t.title||t.id,b?b.why+' '+b.action:'Needs you.',t.updated,task(t))})));
   if(s.incidents.length)out.push(cuGroup('Incidents',s.incidents.map(i=>cuRow((i.projects||[]).join(', ')||'Incident',i.state==='closed'?'Opened, and closed since':'Opened',i.created))));
   if(s.done.length)out.push(cuGroup('Finished',s.done.map(r=>cuRow(r.title||r.id,'',r.finished||r.updated,r.id?task(r):null)),s.doneMore?'There may be more: the Board has every finished task.':''));

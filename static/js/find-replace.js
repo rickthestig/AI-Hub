@@ -121,17 +121,18 @@ function fdDrawFiles(){
 function fdRow(f,l){
   const row=el('div',undefined,'fd-row'),n=(l.parts.length-1)/2,ticks=el('span',undefined,'fd-ticks'),b=fdButton(undefined,'fd-line',run(()=>fdHere(f.path,l.line))),was=el('span',undefined,'fd-was');
   if(!f.locked&&!l.hub)for(let i=0;i<n;i++){const t=fdCheckbox(n>1?`Place ${i+1} of ${n} in line ${l.line} of ${f.path}`:`Line ${l.line} of ${f.path}`,on=>fdTick(f,[l.n+i],on));f._ticks.push([l.n+i,t]);t.checked=fdTicked(f,l.n+i);ticks.append(t)}
-  l.parts.forEach((p,i)=>was.append(i%2?el('mark',p,'hl'):p));
+  l.parts.forEach((p,i)=>was.append(i%2?el('mark',p,'hl'+(f.locked||l.hub?' fd-stays':'')):p));
   b.append(el('span',String(l.line),'fd-n'),was);b.title='Open the file at this line';row.append(ticks,b);
   if(l.hub)row.append(el('span','The hub writes this part itself, so it is left out of a replacement.','muted small-note fd-hub'));
-  else if(!f.locked){const now=el('span',undefined,'fd-now');b.append(now);f._news.push([l,now])}
+  else if(!f.locked){const now=el('span',undefined,'fd-now');b.append(now);f._news.push([l,now,[...was.children]])}
   return row;
 }
 function fdTicks(){for(const f of fdIn.res.files)for(const [n,t] of f._ticks)t.checked=fdTicked(f,n)}
 function fdNew(){   // the lines as they will be, for what is typed and ticked now
   const st=fdIn;if(!st.res)return;
   const text=st.with.value;
-  if(st.replace)for(const f of st.res.files)for(const [l,now] of f._news){
+  if(st.replace)for(const f of st.res.files)for(const [l,now,marks] of f._news){
+    marks.forEach((m,i)=>m.classList.toggle('fd-stays',!fdTicked(f,l.n+i)));   // 1.307.0: only what goes is struck through
     let any=false;const out=l.parts.map((p,i)=>{if(i%2===0)return p;if(!fdTicked(f,l.n+(i-1)/2))return p;any=true;return text?el('ins',text):''});
     now.hidden=!any;now.replaceChildren(...(any?[el('span','Then: ','sr-only'),...out]:[]));
   }
@@ -171,7 +172,7 @@ async function fdSave(){
     }
     const got=await fdPut('patch_files',{...base,summary:title,merge:false,device:'Portal',event_id:fdId('portal-replace-')}),words=`${to?'Replaced':'Took out'} ${countNoun(plan.places,'place')} in ${countNoun(plan.files,'file')}, revision ${got.revision}.`;
     const undo=fdUndo(id,got.revision,plan,title);
-    fdFinished(words,undo);notice(words+((got.warnings||[]).length?' '+got.warnings.join(' '):''),false,{ms:typeof UNDO_MS==='number'?UNDO_MS:10000,action:{label:'Undo',run:undo}});
+    fdFinished(words,undo);notice(words+(edWarned(got)?' '+edWarned(got):''),false,{ms:typeof UNDO_MS==='number'?UNDO_MS:10000,action:{label:'Undo',run:undo}});
     await fdSaved(id);if(typeof edDeployNote==='function')edDeployNote(id,got.revision);
   }catch(e){
     if(!still()){notice(e.message,true);return}

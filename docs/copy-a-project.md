@@ -20,7 +20,7 @@ a limit you changed there is work, and Undo then leaves the copy where it is.
 
 - The files of that revision and the description. The hub stores no file a second time, so a copy takes almost no space.
 - How work is done there: the Docker environment, the list of sites it may reach, checks before going live, how board work is checked, the settings of the
-  start page and the notes, and its decisions for agents.
+  start page and the notes, and its rules for agents.
 - **Every limit.** No cloud services, the computers it may use, caps, budgets and quotas, what may happen by itself (a project that is paused stays paused in
   the copy), changes that wait for review, removals that need your yes, protection, and rules for deploys and secrets that are as strict as the hub's or stricter. So they hold
   in the copy too when the hub's own are loosened later. When one of them can't come along, no copy is made. Caps count for each project, so the copy gets its own, with the same amounts.

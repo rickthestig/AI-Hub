@@ -163,7 +163,7 @@ def hexdots(p=13):
         k+=1; y+=dy
     return tall(p,dots(rows))
 def fluted(p=14):
-    return ('linear-gradient(90deg,rgb(0 0 0/.12),#000 36%,rgb(0 0 0/.5) 50%,rgb(0 0 0/.04) 58%,rgb(0 0 0/.28))',f'{p}px 100%','repeat-x')
+    return ('linear-gradient(90deg,rgb(0 0 0/.12),#000 36%,rgb(0 0 0/.5) 50%,rgb(0 0 0/.04) 58%,rgb(0 0 0/.28))',f'{p}px 100%','repeat')
 def waves(p=14):
     return tile(56,p,f"<path d='M0 {p/2:g}c7-5 21-5 28 0s21 5 28 0' fill='none' stroke='#000' stroke-width='1.1'/>")
 def contours():

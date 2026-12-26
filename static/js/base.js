@@ -63,6 +63,12 @@ function toastHost(box){
     }
   }catch(e){}
 }
+/* A pop-up that scrolls as a whole keeps its messages at its foot (hub 1.307.0): where it stood at its end, with the buttons on show, it is scrolled on by the
+   height of the new message, so that the buttons stay clear of it. */
+function toastClear(box){
+  const d=box&&box.parentNode;if(!d||String(d.tagName||'').toUpperCase()!=='DIALOG'||!(d.scrollHeight>d.clientHeight))return;
+  if(d.scrollHeight-d.clientHeight-d.scrollTop<=box.offsetHeight+24)d.scrollTop=d.scrollHeight;
+}
 function dismissToast(t){
   if(!t||t.classList.contains('leaving'))return;
   t.classList.add('leaving');clearTimeout(t._timer);
@@ -104,7 +110,7 @@ const notice=(text,error=false,opts)=>{
     t.onmouseenter=()=>clearTimeout(t._timer);t.onmouseleave=arm;
     t.addEventListener('focusin',()=>clearTimeout(t._timer));t.addEventListener('focusout',arm);
     t._leave=leave;
-    box.append(t);
+    box.append(t);toastClear(box);
     anim(t,[{opacity:0,transform:'translateY(12px) scale(.96)'},{opacity:1,transform:'none'}],{duration:320,easing:SPRING});
     arm();
     const liveNow=box.querySelectorAll('.toast:not(.leaving)');
@@ -129,7 +135,7 @@ const notice=(text,error=false,opts)=>{
       t.onmouseenter=()=>clearTimeout(t._timer);t.onmouseleave=()=>scheduleToast(t);
       t.addEventListener('focusin',()=>clearTimeout(t._timer));t.addEventListener('focusout',()=>scheduleToast(t));
     }
-    box.append(t);
+    box.append(t);toastClear(box);
     anim(t,[{opacity:0,transform:'translateY(12px) scale(.96)'},{opacity:1,transform:'none'}],{duration:320,easing:SPRING});
   }
   if(!error)scheduleToast(t);
@@ -170,6 +176,7 @@ async function api(op,args={},signal){
   if(r.status===403&&d.stepup){stepUp(d.url);throw Error('Confirm it is you (sign in again), then try that again.')}
   if(!r.ok)throw Error(d.error||`Request failed (${r.status})`);
   if(data===API_BAD)throw Error('The hub sent an unreadable response.');
+  if(data&&data.revision&&typeof nrHeard==='function')nrHeard(op,args,data);   // 1.312.6: what this page saved itself (static/js/newer-revision.js)
   if(data&&Array.isArray(data.secrets)&&data.secrets.length&&typeof secretChecksNotice==='function')secretChecksNotice(data);
   return data;
 }
@@ -213,10 +220,11 @@ function runButton(e){
   return b&&/^(BUTTON|FORM)$/i.test(b.tagName||'')?b:null;
 }
 /* 1.258.1: an error that a press raised stays until it is read, but not once it is no longer true: it leaves when the same button succeeds (btn),
-   or when you go to another page (nothing given, views.js). Other errors stay as they were. */
+   or when you go to another page (nothing given, views.js). 1.312.6: what a form said ("Fill in goal first.") leaves with the form: when its pop-up closes, or at the next press
+   that works once the form is gone. Other errors stay as they were. */
 function noticeSettled(btn){
   const box=noticeBox();if(!box||!box.querySelectorAll)return;
-  for(const t of box.querySelectorAll('.toast.error'))if(t._from&&(!btn||t._from===btn))dismissToast(t);
+  for(const t of box.querySelectorAll('.toast.error'))if(t._from&&(!btn||t._from===btn)||t._form&&t._form.isConnected===false)dismissToast(t);
 }
 function runPlace(){return typeof currentView==='string'?currentView:''}
 function run(fn,again){return async e=>{
@@ -228,7 +236,10 @@ function run(fn,again){return async e=>{
     if(b&&going&&typeof going.then==='function'){mine.place=runPlace();runBusy.set(b,mine)}   // the place after the press: a tab has moved by now
     await going;
     if(from)noticeSettled(from);
-  }catch(err){const t=notice(err.message,true);if(t)t._from=from||true}
+  }catch(err){
+    const t=notice(err.message,true),form=from&&from.closest&&from.closest('form'),d=form&&form.closest('dialog');if(t){t._from=from||true;if(form)t._form=form}
+    if(t&&d&&d.open&&!d._closing)d.addEventListener('close',()=>dismissToast(t),{once:true});   // not one that is closing already: that was the form's own doing, and nobody has read this yet
+  }
   finally{if(b&&runBusy.get(b)===mine)runBusy.delete(b)}
 }}
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */

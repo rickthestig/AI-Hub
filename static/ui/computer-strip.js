@@ -127,6 +127,7 @@ function render() {
         label.append(el('strong', 'cs-name', r.name), el('span', 'cs-sub', [nSaves ? plural(nSaves, 'save') : '', nHands ? plural(nHands, 'handoff') : ''].filter(Boolean).join(' · ') || 'Quiet'));
         const track = el('div', 'cs-track');
         track.setAttribute('aria-hidden', 'true');
+        track.style.setProperty('--bins', String(R.bins)); // hub 1.312.6: 28 squares for 7 days, else the last four fall onto a second line
         b.forEach((c, i) => {
             const cell = el('span', 'cs-cell');
             if (c.saves.length) {

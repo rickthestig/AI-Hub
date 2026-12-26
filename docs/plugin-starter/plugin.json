@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "project-checklist",
+  "name": "Project checklist",
+  "version": "1.0.0",
+  "description": "A list for each project that people and agents add to and tick off.",
+  "author": "Your name",
+  "hub": ">=1.310.0",
+  "app": {
+    "api": 1,
+    "screens": [{"key": "list", "title": "Checklist", "where": "project", "entry": "index.html"}],
+    "files": {"read": ["*.md"], "write": ["checklist/"]},
+    "data": [{"name": "items", "agents": "write"}],
+    "board": true
+  }
+}

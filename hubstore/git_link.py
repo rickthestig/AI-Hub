@@ -499,7 +499,7 @@ def _gl_commit(remote,paths,*args,**kw):
  (1.86.0)."""
  try: out=remote.commit(*args,**kw)
  except GitError as e:
-  if remote.provider!='github' or e.kind not in ('auth','missing','refused','other') or not any(gp.startswith(WORKFLOWS) for gp in paths): raise
+  if remote.provider!='github' or e.kind not in ('auth','missing','refused','other') or e.status>=500 or not any(gp.startswith(WORKFLOWS) for gp in paths): raise   # 1.307.0: a 5xx is GitHub's own trouble, not the token's
   raise GitError(f"{e} This commit changes files in {WORKFLOWS}: GitHub takes those only from a token with Workflows: read and write "
    "(a fine-grained token) or the workflow scope (a classic token). Add it to the token, enter it on the link again, and the link sends it.",e.kind,e.status) from None
  if remote.verification is not None and getattr(remote,'hub_project',''): _gl_signed(remote.hub_project,remote.verification)

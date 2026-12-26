@@ -94,11 +94,14 @@ def board_lesson_groups(state: str='all',project_id: str=''):
  out.sort(key=lambda g:(not g['duplicates'],-g['seen']))
  return dict(groups=out,duplicate_groups=sum(1 for g in out if g['duplicates']))
 
+NOT_READY=dict(stale='the hub has not heard from it for a while',unavailable='Docker does not answer there')   # 1.307.0: what a computer reports, in words
 def board_preflight(project_id: str='',size: str='small'):
  """Admin: before work is handed out, what it needs and who could take it now. For the project (or work with no project): its runtime
  profile and whether board work runs in containers, the ready workers that run that profile with their CPUs, memory, load, image and
  models, and why the others cannot (not ready, busy, an old image); the board's agents that cannot take work now and why (not listening, out
- of usage, at their limit); dependency issues the tracker found; and `missing`, the requirements nothing meets now. size: small or big."""
+ of usage, at their limit); dependency issues the tracker found; and `missing`, the requirements nothing meets now. size: small or big.
+ Hub 1.307.0: `held` is what keeps the board from handing out anything there now ({why, where}: the stop switch, the board switched off, a pause,
+ the project's policy or a cap), or null; it is the first of `missing`."""
  if size not in ('small','big'): raise ValueError('size is small or big')
  from hubstore import board, environments, worker_status
  now=time.time()
@@ -112,7 +115,7 @@ def board_preflight(project_id: str='',size: str='small'):
    rep=dict(row)
    ok=rep.get('ready') and (not containers or profile in (rep.get('profiles') or []))
    why=[]
-   if not rep.get('ready'): why.append('not ready: '+str(rep.get('reason') or 'unknown'))
+   if not rep.get('ready'): why.append(NOT_READY.get(rep.get('reason'),'not ready: '+str(rep.get('reason') or 'no reason given')))
    elif containers and profile not in (rep.get('profiles') or []): why.append(f'does not run the {profile} profile')
    if rep.get('load') is not None and rep['load']>=90: why.append(f"busy (load {rep['load']}%)")
    if (rep.get('memory_mb') or 0) and rep['memory_mb']<(4096 if size=='big' else 1024): why.append(f"little memory ({rep['memory_mb']} MB)")
@@ -126,17 +129,19 @@ def board_preflight(project_id: str='',size: str='small'):
     row=c.execute('SELECT outdated,vulnerable,issues,at FROM dep_checks WHERE project=? ORDER BY at DESC LIMIT 1',(project_id,)).fetchone()
     if row: deps=dict(row)
    except Exception: pass
+  would=board.board_would(c,project_id,now)   # 1.307.0: by the board's own choice, so a paused project is not called ready
+ held=dict(why=would['why'],where=would['where']) if would['where'] in ('stop','board','project') else None
  try: agents=list(board.board_agents().get('agents') or [])
  except Exception: agents=[]
  blocked=[dict(agent=' · '.join(x for x in (a.get('label') or a.get('agent'),a.get('model')) if x),why=a.get('why') or 'cannot take work now',
   usage_left=a.get('usage_left')) for a in agents if a.get('enabled') and not a.get('listening')]
  ready_agents=[a for a in agents if a.get('enabled') and a.get('listening')]
- missing=[]
+ missing=[held['why']] if held else []
  if containers and not any(h['eligible'] for h in hosts): missing.append(f'No ready worker runs the {profile} profile now')
  if agents and not ready_agents: missing.append('No agent on the board can take work now')
  if deps and deps.get('vulnerable'): missing.append(f"{deps['vulnerable']} dependenc{'y has' if deps['vulnerable']==1 else 'ies have'} known security issues")
  return dict(project=project_id or None,profile=profile or None,containers=containers,hosts=hosts,eligible=[h['label'] for h in hosts if h['eligible']],
-  agents_ready=len(ready_agents),agents_blocked=blocked,dependencies=deps,missing=missing,ok=not missing)
+  agents_ready=len(ready_agents),agents_blocked=blocked,dependencies=deps,held=held,missing=missing,ok=not missing)
 
 def project_health(project_id: str):
  """Admin: one project's health in one place: each home's running revision against the latest and whether its last deploy failed, with

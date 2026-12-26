@@ -38,7 +38,12 @@ function fdJump(typed){
 }
 /** Where the files go among the lines Jump to found by name (best first): under what matches well, over what has only the letters in order. */
 function fdMix(typed,named,grades){
-  const files=fdJump(typed);if(!files.length)return named;
+  let files=fdJump(typed);if(!files.length)return named;
+  const {q,line}=fdSplit(typed),same=files.filter(f=>f.label.toLowerCase()===(q.slice(q.lastIndexOf('/')+1)+(line?':'+line:'')).toLowerCase());   // 1.307.0: a file called exactly this is first, unless a page or a project is too
+  if(same.length&&!(named.length&&grades.get(named[0].group)>3)){files=files.filter(f=>!same.includes(f));return [...same,...fdUnder(files,named,grades)]}
+  return fdUnder(files,named,grades);
+}
+function fdUnder(files,named,grades){
   const strong=files.some(f=>!f.loose);let at=named.length;
   if(strong)for(let i=0;i<named.length;i++)if(!((grades.get(named[i].group)||0)>1||!grades.has(named[i].group))){at=i;break}
   return [...named.slice(0,at),...files,...named.slice(at)];
@@ -63,7 +68,7 @@ function fdLine(box,file,line,find,focus){
   at.classList.add('ww-on');at.tabIndex=0;if(find)markWords(at,[find]);
   s.view.replaceChildren(wwBar(box,`Line ${line.toLocaleString()} of ${all.length.toLocaleString()}.${shown.length<all.length?` Shown: ${(from+1).toLocaleString()} to ${(from+shown.length).toLocaleString()}.`:''}`,[back]),code);
   code.addEventListener('keydown',e=>{const n=e.target.dataset&&+e.target.dataset.line;if(n&&!(e.key==='ArrowUp'&&n===from+1||e.key==='ArrowDown'&&n===from+shown.length||shown.length<all.length&&/^(Home|End)$/.test(e.key)))wwMove(all,e)});
-  requestAnimationFrame(()=>{at.scrollIntoView({block:'center'});if(focus)at.focus({preventScroll:true})});
+  requestAnimationFrame(()=>{paneShow(at);if(focus)at.focus({preventScroll:true})});
   return true;
 }
 /* ---- what you opened last ---- */

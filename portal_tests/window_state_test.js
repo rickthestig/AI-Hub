@@ -9,7 +9,7 @@ const cut=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
 const make=tag=>{const n=mk(tag);if(tag==='select')Object.defineProperty(n,'value',{get(){return (n.children.find(o=>o.selected)||n.children[0]||{}).value??''},set(v){for(const o of n.children)o.selected=o.value===v}});return n};
 let calls=[],answer=true,policy;
 const env={el:mk,$:id=>nodes[id],document:{createElement:make},Option:function(t,v){const o=mk('option',t);o.value=v;return o},
-  busyHandler:(_,fn)=>fn,run:f=>async()=>f(),askYesNo:async()=>answer,askText:async()=>null,notice(){},Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:'America/Chicago'})})},
+  busyHandler:(_,fn)=>fn,run:f=>async()=>f(),askYesNo:async()=>answer,askText:async()=>null,said:[],notice(t){env.said.push(t)},Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:'America/Chicago'})})},
   api:async(op,args)=>{calls.push([op,args]);if(op==='control_get')return {state:'on',set:true,policy,running:{board:[],tasks:[],deploys_held_by_policy:[]},history:[]};
     if(op==='control_dry_run')return {summary:'everything by itself',actions:[{words:'Hand board work out',allowed:true,why:'Allowed by the policy'}],window:{set:true,inside:true,next_change:'',zone:'America/Chicago',follows:'local time',next:[{opens:1,closes:2,open_now:true}]},spending:[],stops_met:[],ready_tasks:[]};
     return {}}};
@@ -27,6 +27,7 @@ const press=(out,label)=>walk(out).find(n=>n.tag==='button'&&n.textContent===lab
   assert.equal(calls[0][1].policy.window.tz,'America/Chicago');
   assert(text(out).includes('The next windows')&&text(out).includes('It follows local time (America/Chicago).'));
   answer=true;calls=[];await press(out,'Save policy');
+  same(env.said,['Policy saved.'],'and says so (hub 1.307.0)');
   same(sent().map(w=>[w.end,w.tz]),[['23:59','America/Chicago']]);
   // The end of the day is its own choice and saves as 24:00.
   policy=base('24:00');const out2=mk('div');await env.wlControl(out2,'p1');

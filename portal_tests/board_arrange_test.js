@@ -43,7 +43,7 @@ const same=(a,b,m)=>assert.equal(JSON.stringify(a),JSON.stringify(b),m);
   const n=places().length;await key(grip('a'),'ArrowUp');assert.equal(places().length,n);assert.match(said(),/Already the first/);
   await p.run('undo()');await settle();same(last(),{undo:{was:1}});assert.equal(ids('todo'),'a,b,c,y');
   await key(grip('y'),'ArrowUp');assert.match(said(),/waits for your yes/);
-  await key(grip('a'),'ArrowRight');assert.match(said(),/Underway: The hub hands it to an agent by itself/);
+  await key(grip('a'),'ArrowRight');assert.match(p.run('toasts').at(-1),/Underway: The hub hands it to an agent by itself/);
   // The hub refuses (it went out meanwhile): its words, and the board is read again.
   const reads=()=>p.run(`calls.filter(c=>c[0]==='board_list').length`);let r=reads();p.run(`fail='The task next to that place has gone out meanwhile: look again'`);await key(grip('a'),'ArrowDown');await p.advance(100);assert.match(p.run('toasts.join()'),/gone out meanwhile/);assert.equal(reads(),r+1);
   // The menu: priority, places, and only the moves the hub has.

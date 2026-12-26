@@ -69,6 +69,7 @@ def _rel_lines(text):
  found={s:[] for s in _REL_SECTIONS}; section=None; item=None; fenced=False; intro=[]; seen_h2=False; intro_over=False
  def close():
   nonlocal item
+  if item is not None and section=='fixed': item=re.sub(r'^\*\*[^*]{1,80}[.]\*\*\s+(?=\S)','',item)   # 1.312.6: a fix is named by what changed, not by its area ("Projects and files.")
   if item is not None and section in found and item.strip(): found[section].append(_rel_short(item))
   item=None
  for line in text.split('\n'):

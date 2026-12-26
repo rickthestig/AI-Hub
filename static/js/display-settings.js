@@ -43,6 +43,8 @@ function displaySettingsSay(text,bad){if(typeof notice==='function')notice(text,
 function displaySettingsKeep(changes){
   if(!displaySet(changes))displaySettingsSay('This browser does not keep settings, so your choice lasts for this visit only.');
 }
+/* The examples say the time of now: drawn again every half minute (displayRepaint) and when Settings, General opens (1.307.0). */
+let displaySettingsAgain=null;
 /* Build the controls into box. Returns {refresh}: refresh() sets every control and example from the choices as they are now (after a change
    here, in another tab or on another device), without rebuilding, so the keyboard focus stays where it is. */
 function displaySettingsFill(box){
@@ -139,6 +141,7 @@ function displaySettingsFill(box){
   grid.append(row('Clock and lists',clockC.box,listsC.box),row('Time zone and week',zoneCol,weekC.box),row('Money',usdC.box,curC.box));
   box.replaceChildren(grid,acts,yours);
 
+  displaySettingsAgain=()=>{if(box.isConnected!==false&&!box.contains(document.activeElement))refresh()};
   const listTime=()=>Date.now()/1000-5*60;
   function refresh(){
     const c=displayChoices(),now=new Date(Date.now()),own=displayBrowserZone();

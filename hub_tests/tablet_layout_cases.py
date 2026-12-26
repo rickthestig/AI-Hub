@@ -56,7 +56,7 @@ class TabletLayoutTests(unittest.TestCase):
   self.assertEqual(_read('static/ui/command-palette.js').count("dialog[open]:not(.tp-docked)"),2)   # Jump to still opens beside the panel
   css=_read('static/style.css'); block=css[css.index('/* ---- Tablet layout and the task panel (hub 1.213.0) ---- */'):]
   for part in ('@media (min-width:761px) and (max-width:1100px){',':root:not([data-sidebar=full]) aside#sidebar{width:60px',':root:not([data-sidebar=full]) main{margin-left:60px}',
-               'body.tp-open main{margin-right:var(--tp-w)}','body.tp-open .toasts{right:calc(var(--tp-w) + 20px)}','.tp-more-menu[hidden]{display:none}'):
+               'body.tp-open main{margin-right:var(--tp-w)}','body.tp-open main>.toasts{right:calc(var(--tp-w) + 20px)}','.tp-more-menu[hidden]{display:none}'):
    self.assertIn(part,block)
   self.assertNotIn('style=',block)
  def test_layout_check_tablet_pass_is_advisory(self):

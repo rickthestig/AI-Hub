@@ -18,7 +18,7 @@ const SI_INTENTS=[
     why:'Tasks and routines you mark go out shortly before a plan resets, and only while enough of it is left. Nothing goes out this way until you tick a plan.'},   // hub 1.274.0
   {say:'Keep working overnight',words:'keep working overnight unattended while away night laptop off close laptop turn off computer schedule asleep',tab:'tasks',panel:'settings-slot-board-settings',where:'Tasks and board › Leader and settings',
     why:'The board hands out work while the computer that runs each agent stays on. A project\'s time windows and spending are in its Tools, Runs by itself; a task\'s What is blocking it says what it waits for.'},
-  {say:'See everything that runs by itself',words:'runs by itself automatic automation schedule scheduled nightly cron flow flows routine routines rule rules repeating recurring trigger what starts next run last run turn off',tab:'tasks',panel:'self-runs-hub',where:'Tasks and board › Runs by itself',
+  {say:'See everything that runs by itself',words:'runs by itself automatic automation schedule scheduled nightly cron flow flows routine routines rule rules repeating recurring trigger what starts next run last run turn off what is running',tab:'tasks',panel:'self-runs-hub',where:'Tasks and board › Runs by itself',
     why:'Flows, routines, rules, addresses from outside, scheduled tests, checks and repeating work, each with on or off, its last run and the next one. For one project: its Tools, Runs by itself.'},   // hub 1.276.0
   {say:'Do not send code outside',words:'do not send code outside private privacy local only cloud internet network offline outside egress allow list keep code',tab:'infrastructure',panel:'settings-environments',where:'Infrastructure › Docker environments',
     why:'Two separate controls: where an agent runs (routing rules, Setup and routing) and whether a worker container may reach the internet (each environment\'s network allow list).'},
@@ -30,12 +30,18 @@ const SI_INTENTS=[
     why:'Open the task on the Board: What is blocking it names the prerequisite, approval, missing worker or quiet agent. The Work Log\'s Queue says who goes next.'},
   {say:'Make this computer a worker',words:'make this computer a worker add computer pair enroll receiver device worker connect',go:()=>connections(),page:'connections',where:'Connect devices',
     why:'Pair the computer, start its receiver (aihub.py agent) and let it take board work; its report then shows what it can run.'},
+  {say:'Read the weekly digest',words:'weekly digest summary report week past digests send',go:()=>$('status-tab').click(),page:'status',where:'Status › Weekly digest',
+    why:'What every agent did in the last seven days, what looks stuck and what needs you. Send now, past ones, and the day it goes out are there.'},   // hub 1.312.6
+  {say:'Remove a computer',words:'remove a computer delete forget revoke disconnect unlink old lost stolen laptop device pc',go:()=>connections(),page:'connections',where:'Connect devices › the computer › Details',
+    why:'Revoke, last in the computer\'s Details, ends its key at once: it can no longer read or save here. Files already on it stay there.'},   // hub 1.312.6
   {say:'Fix the wrong agent name',words:'fix the wrong agent name label rename agent identity which agent key',tab:'security',panel:'settings-agent-keys',where:'Security › Agent security › Agent keys',
     why:'The app that sent the work, the computer, the controller, the worker and the actual author are told apart; each agent\'s own key carries its name.'},
   {say:'Where did my change go?',words:'where did my change go change proposed approval approvals merged deployed saved verified waiting review',tab:'approvals',where:'Approvals',
     why:'Proposed, saved, merged, deployed and verified are different steps: a change waiting for you is here; a saved one is in the project\'s History; a deploy shows on the project.'},
   {say:'Check texts for hidden instructions',words:'hidden planted instructions prompt injection invisible characters poisoned malicious skill memory plugin text to look at safe hold marked',tab:'security',panel:'settings-planted',where:'Security › Agent security › Texts to look at',
     why:'The hub marks texts agents read that hold something people do not see, and tells the agent. It refuses nothing. A switch there makes a marked skill wait for approval; Secret checks beside it look for keys instead.'},
+  {say:'Go back to an older version',words:'undo a save restore old version versions previous earlier revision revisions history compare difference diff changes go back mistake',go:()=>view('projects'),page:'projects',where:'A project\'s History',
+    why:'Open the project, then its History: Changes compares a revision with the one before it, and Restore brings an older one back as a new save, so nothing after it is lost.'},   // hub 1.312.6
   {say:'Undo an update',words:'undo an update rollback roll back revert downgrade previous version update history',tab:'updates',panel:'settings-updates-history',where:'Updates › History',
     why:'Rolling the hub back, pinning a client version and restoring a project revision (the project\'s History) are three different undos.'},
   {say:'Take one task\'s work back out',words:'take work back out undo a task revert remove what one agent changed keep later work go back change bad result',go:()=>view('board'),page:'board',where:'Board › the task',
@@ -46,7 +52,7 @@ const SI_INTENTS=[
     why:'Each project says how many files its folders on your computers hold that the hub does not, with Save it now. Undo on a computer is the other way round: files back as they were.'},   // 1.277.0 (static/js/unsaved.js)
   {say:'Watch an app for new errors after a deploy',words:'new errors after deploy app log logs crash exception traceback monitor watch 500 production sentry docker',go:()=>view('projects'),page:'projects',where:'A project\'s Tools › New errors',
     why:'The computer that deploys the app reads its log and tells what was not there before. Release safeguards look at whether the services are healthy, and roll back.'},   // 1.278.0 (static/js/app-errors.js)
-  {say:'Choose what Home shows',words:'hide widgets home layout customize simpler home calm dashboard panels rearrange add widget picker',go:()=>view('home'),page:'home',where:'Home',
+  {say:'Choose what Home shows',words:'hide widgets home layout customize edit page simpler home calm dashboard panels rearrange add widget picker',go:()=>view('home'),page:'home',where:'Home',
     why:'Everything on Home is a widget. Add widget puts one on or takes it off, Arrange moves and resizes them. Only you see your layout.'},
   {say:'When a deploy fails, do something',words:'when this happens do that event rule rules automatic automatically react trigger if then deploy fails failed notify needs you',tab:'projects',panel:'event-rules-hub-panel',where:'Projects › When this happens, do that',
     why:'The rules themselves are in each project\'s Settings tab: when a deploy, a check or a routine fails, files change or a project goes quiet, add an item to the board, run a routine, start a flow or send an alert. Here you turn them all off, and see which projects have some.'},
@@ -61,22 +67,34 @@ const SI_INTENTS=[
   {say:'Move my hub',words:'move my hub migrate migration move server backup restore export copy new machine',tab:'data',panel:'settings-data-export',where:'Data › Export and restore',
     why:'A full backup restores this hub elsewhere; a setup package (Work Log) carries one project\'s setup. Computers and sign-ins are reconnected after either.'},
   {say:'Keep texts I write often',words:'my words snippets snippet text expander slash type / canned reply phrase saved text reuse template shortcut write once',tab:'general',panel:'settings-my-words',where:'General › My words',
-    why:'Type / in a box where you write to an agent or a person, and pick one. Only you see them.'}];   // hub 1.305.0
-// The best few intents for a query: (nearly) every word of the query starts a word of the entry's request or its usual words.
-const SI_STOP=new Set(['a','an','the','my','me','to','is','it','its','do','how','can','when','what','where','of','for','on','in','and','or','be','am','are','i','want','would','like','please','should']);
+    why:'Type / in a box where you write to an agent or a person, and pick one. Only you see them.'},   // hub 1.305.0
+  {say:'Add another person',words:'add another person people user users member someone invite share hub friend family colleague team second account more than one',tab:'teamwork',panel:'settings-teamwork-hubmode',where:'Teamwork › Hub mode',
+    why:'A hub for more than one person gives each their own sign-in and computers. Once it is one, Settings, People is where you add them. For a look at one project, a share link is enough.'},   // hub 1.307.0, from here on
+  {say:'Change your password, two-factor or passkeys, or sign out',words:'change my password new reset two factor 2fa authenticator code passkey fingerprint log out logout sign out signout login account',link:'signin-link',where:'Your account › Sign-in and passkeys',go:()=>location.assign('#settings/account/signin'),
+    why:'How you sign in to this portal, and the button that signs this browser out. How long everybody stays signed in is in Security, Sign-in rules.'},
+  {say:'Alerts on your phone and computer, or turn them off',words:'turn off notifications notification alerts alert mute silence quiet hours push phone sound email address slack discord teams ping tell me when stop',link:'alerts-link',where:'Alerts and notifications',go:()=>$('alerts-link').click(),
+    why:'Which events tell you something, where they go, and quiet hours. When usage is high is set apart, under Usage and alerts.'},
+  {say:'Link a project to GitHub or GitLab',words:'github gitlab git link repo repository push pull commit commits branch token sync backup code',page:'projects',where:'A project\'s Settings tab › Git link',go:()=>view('projects'),
+    why:'Open the project, then its Settings tab. Each save becomes a commit, and commits made there come back here.'}];
+// The best few intents for a query: (nearly) every word of the query is in the entry's request or its usual words. 1.307.0: by the words of
+// static/js/word-match.js, so "costs" finds "cost"; a wrong letter is forgiven only when nothing matches without that.
 function siMatch(query,shown=()=>true){
-  const q=String(query||'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(w=>w.length>1&&!SI_STOP.has(w));
+  const q=wmWords(query).filter(w=>w.length>1);
   if(!q.length)return [];
-  const out=[];
-  for(const it of SI_INTENTS){
-    if(!shown(it))continue;
-    const hay=(it.say+' '+it.words).toLowerCase();
-    const hits=q.filter(w=>hay.split(/\s+/).some(h=>h.startsWith(w))).length;
-    if(hits>=(q.length<=2?q.length:Math.ceil(q.length*.75)))out.push([hits+(it.say.toLowerCase().includes(q.join(' '))?2:0),it]);
+  for(const loose of [false,true]){
+    const out=[];
+    for(const it of SI_INTENTS){
+      if(!shown(it))continue;
+      const hay=wmText(it.say+' '+it.words).words;
+      const hits=q.map(w=>wmWord(w,hay,true,loose)).filter(Boolean);
+      if(hits.length>=(q.length<=2?q.length:Math.ceil(q.length*.75)))out.push([hits.reduce((a,b)=>a+b,0)/4+(wmPlain(it.say).includes(q.join(' '))?2:0),it]);
+    }
+    if(out.length)return out.sort((a,b)=>b[0]-a[0]).slice(0,3).map(x=>x[1]);
   }
-  return out.sort((a,b)=>b[0]-a[0]).slice(0,3).map(x=>x[1]);
+  return [];
 }
 function siShown(it){
+  if(it.link){const a=$(it.link);return !!a&&!a.hidden}   // 1.307.0: a page of its own, reached by a link of the Settings menu
   if(it.tab){const t=$('settings-tabs-'+it.tab);return !!t&&!t.hidden}
   const nav=$(it.page+'-tab');return !nav||!nav.hidden;
 }
@@ -109,6 +127,9 @@ function siDraw(){
   if(results.lastElementChild?.matches?.('p'))results.lastElementChild.remove();   // "No matching settings": a suggestion matched
   results.prepend(box);results.hidden=false;
 }
+/* 1.307.0: Jump to offers them too, under what has the name, and never locked ones. */
+function siJump(){return SI_INTENTS.filter(siShown).map(it=>({label:it.say,hint:it.where.split(' › ')[0],words:it.words,run:()=>siOpen(it)}))}
+if(typeof window==='object')(window.jumpToExtras=window.jumpToExtras||[]).push(siJump);
 {
   const s=$('settings-search');
   if(s)s.addEventListener('input',siDraw);   // after settings-page.js redraws the panel matches

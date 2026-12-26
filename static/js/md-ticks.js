@@ -106,7 +106,7 @@ async function mtMoved(file,r,mixed,box){
   if(mixed)await edAfterSave(file);   // others saved as well: the list of files is drawn again (static/js/file-editor.js)
   else if(typeof current!=='undefined'&&current&&current.id===file.project_id&&current.selected_revision===was&&current.revision===was){
     const d=await api('get_project',{project_id:file.project_id,history_limit:200,include_context:true}).catch(()=>null);
-    if(d&&current&&current.id===d.id&&current.revision===was){current=d;if(d.manifest[file.path]){file.hash=d.manifest[file.path];file.revision=d.revision}if(typeof renderHistory==='function')renderHistory()}
+    if(d&&current&&current.id===d.id&&current.revision===was){current=d;if(d.manifest[file.path]){file.hash=d.manifest[file.path];file.revision=d.revision}if(typeof projectRevisionSaid==='function')projectRevisionSaid();if(typeof renderHistory==='function')renderHistory()}
   }
   if(typeof fxh!=='undefined'&&fxh&&fxh.project&&fxh.project.id===file.project_id&&fxh.project.revision===was){
     const p={...fxh.project,revision:file.revision,manifest:{...fxh.project.manifest,[file.path]:file.hash}};fxh.project=p;fxCache.set(p.id+'@'+p.revision,p);

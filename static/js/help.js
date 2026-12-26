@@ -299,7 +299,7 @@ function helpOpen(to){
   to=to||{};
   const d=helpBuild();
   if(d.open&&d._closing)d._closing=false;   // asked for again while it was closing: it stays
-  if(!d.open){helpOpener=to.from||document.activeElement;if(typeof openDialog==='function')openDialog(d);else d.showModal()}
+  if(!d.open){helpParts.find.value=helpParts.gfind.value='';helpFilter();helpGuideFilter();helpOpener=to.from||document.activeElement;if(typeof openDialog==='function')openDialog(d);else d.showModal()}
   helpNewsShown();
   const t=to.term?helpTerm(to.term):null;
   if(to.guide===true&&t&&t.doc){

@@ -8,7 +8,7 @@ PERSON_STEPUP: the calls that admit a new client or decide for others, which nee
 Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
 import urllib.parse
 import store
-from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, preview_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
+from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, plugin_ops, preview_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
 from hubweb import look_ops   # 1.273.0
 from hubweb import oidc, oauth_store as o, portal_login
 from hubweb.device_signin import device_code_approve, device_code_lookup
@@ -343,3 +343,4 @@ PERSON.update(look_ops.PERSON); PERSON_READS|=look_ops.PERSON_READS   # 1.273.0:
 PERSON.update(unsaved_ops.PERSON); PERSON_READS|=unsaved_ops.PERSON_READS   # 1.277.0: what is not saved on their own computers (hubweb/unsaved_ops.py)
 PERSON.update(note_ops.PERSON); PERSON_READS|=note_ops.PERSON_READS   # 1.292.0: their own quick notes (hubweb/note_ops.py)
 PERSON.update(words_ops.PERSON); PERSON_READS|=words_ops.PERSON_READS   # 1.305.0: the texts they keep (hubweb/words_ops.py)
+PERSON.update(plugin_ops.PERSON); PERSON_READS|=plugin_ops.PERSON_READS   # 1.310.0: the screens of plugins opened to them (hubweb/plugin_ops.py)

@@ -43,7 +43,7 @@ function updatesBuild(){
 function updatesFacts(s){
   const box=$('updates-facts');if(!box)return;
   const u=s.updater,line=(k,v)=>{const p=el('p');p.append(el('span',k+': ','muted'),v);return p};
-  const parts=[line('Installed',updatesVersion(u.installed)),line('Updates come from',updatesSource(u.source)),
+  const parts=[line('Installed',updatesVersion(u.installed&&u.installed.version?u.installed:{version:s.version})),line('Updates come from',updatesSource(u.source)),
     line('Last check',u.last_check?timeEl(u.last_check):'never')];
   if(u.late)parts.push(el('p',u.seen?'The updater has not been in touch for a while: check its timer on the hub\'s computer (UPDATING.md).':'No updater has been in touch yet: set up its timer on the hub\'s computer (UPDATING.md). Until then, run python update.py there.','muted small-note'));
   if(u.check_asked)parts.push(el('p','A check is asked for: it runs at the updater\'s next pass.','muted small-note'));

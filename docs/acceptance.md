@@ -43,4 +43,8 @@ deleted when it expires, when you press Stop, when its task ends, or when the ca
 that never answers the teardown has the preview project deleted after a day; its containers then need `docker compose -p STACK down -v`
 by hand. A computer on an older client skips preview tasks.
 
+Since hub 1.312.0 a project can also run as it is now, without a task: a plugin's screen asks for it ([point-and-fix.md](point-and-fix.md)) and the hub asks you
+first. Everything above holds for it. It needs a compose file in the project. A project has one of these at a time, next to those of its tasks. It says which
+revision it shows and goes on when the project moves on. It is taken down when its time is up, when you press Stop, or when the project is deleted.
+
 Admin calls: `board_preview_start(task, hours, computer)`, `board_preview_stop(id)`, `board_preview_get(id)`, `board_previews(task)`.

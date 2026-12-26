@@ -22,7 +22,8 @@ Only owners give tasks to people and see all of them. An agent can't give one, a
 Open tasks stand on the Board under **For people**, late ones first. Fold the list if you like: it stays folded. The board's filter holds for them too, so **Needs me** leaves
 yours, and search finds them.
 
-- The round button, or Space on a line, ticks it off. **Undo** is there for ten seconds.
+- The round button, or Space on a line, ticks it off. **Undo** is there for ten seconds, also when agent work waited for it.
+- **Done lately**, under the list, holds the last ten. **Put back** opens one again: work that has not gone out yet waits again, and the message says how much is with an agent already.
 - A press on a line, or Enter, opens it. There you change it, cancel it, or put a finished one back.
 
 What is yours and due today or late is also on Home and in the number on the browser tab.

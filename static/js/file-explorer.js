@@ -98,6 +98,13 @@ function fxView(opts){
       return b;
     }));
   }
+  // 1.307.0: the second half of a double-click landed on whatever stands there once the folder is open (".." above all, and out you went again).
+  let pressed='';
+  list.addEventListener('click',e=>{
+    const row=e.target.closest&&e.target.closest('.fx-row');if(!row)return;
+    const key=state.dir+'\n'+(row.title||'')+'\n'+(row.querySelector('.fx-name')?.textContent||'');
+    if(!(e.detail>1))pressed=key;else if(key!==pressed&&!(row.classList.contains('fx-up')&&pressed.endsWith('\n..'))){e.preventDefault();e.stopPropagation()}
+  },true);
   let timer=0;
   filter.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{state.q=filter.value.trim().toLowerCase();render()},120)};
   filter.onkeydown=e=>{if(e.key==='Escape'&&filter.value){e.stopPropagation();filter.value='';state.q='';render()}};
@@ -372,7 +379,7 @@ function fxHubRows(state){
 }
 function fxHubResetPane(){
   fxh.file=null;fxh.seq++;fxh.about='';fxh.pname.textContent=fxh.project?fxh.project.name:'Your projects';fxh.pmeta.textContent='';
-  fxh.openIn.hidden=fxh.expand.hidden=fxh.dl.hidden=true;fxh.pbody._seq=(fxh.pbody._seq||0)+1;
+  fxh.openIn.hidden=fxh.expand.hidden=fxh.dl.hidden=true;fxh.pbody._seq=(fxh.pbody._seq||0)+1;if(typeof pluginTabsFile==='function')pluginTabsFile(fxh.pbody,null);
   const latest=fxh.project?[]:fxSort(fxHubShown().filter(p=>p.updated),'updated').slice(0,6);
   fxh.pbody.replaceChildren(el('p',fxh.project?'Choose a file to preview it here.':'Open a project to see its folders and files.','muted preview-hint'));
   if(latest.length)fxh.pbody.append(el('h4','Saved last','fx-latest'),...latest.map(p=>{const b=fxRow({folder:true,name:p.name||p.id,meta:p.revision!=null?'revision '+p.revision:'',last:fxDay(p.updated),onclick:run(()=>fxHubEnter(p.id))});b.classList.remove('fx-dir');return b}));

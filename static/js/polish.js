@@ -14,6 +14,7 @@ const POLISH_PLACES={home:'',projects:'Projects',connections:'Connect devices',b
 function polishPlace(){
   const v=typeof currentView==='string'?currentView:'home';
   if(v==='detail')return typeof current==='object'&&current&&current.name?String(current.name):'Project';
+  if(v==='settings'&&typeof settingsTabs==='object'&&settingsTabs&&settingsTabs.current==='approvals'&&document.getElementById('review-tab'))return 'Review';   // 1.307.0
   return POLISH_PLACES[v]||'';
 }
 function polishTitle(name){

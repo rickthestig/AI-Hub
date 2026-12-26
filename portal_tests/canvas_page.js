@@ -64,7 +64,7 @@ function page({api,width=1200,height=800,touch=false,may=()=>true,store=new Map(
   env.window=env.globalThis=env;vm.createContext(env);
   const cut=(f,a,b)=>{const s=read(f);return s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)))};
   const load=(name,code)=>vm.runInContext(code,env,{filename:name});
-  load('highlight.js',read('highlight.js'));load('files.js',cut('files.js','const IMAGE_TYPES=','function searchWords'));load('views.js',cut('views.js','function moreMenu(','/* ---- Status pills'));load('home-calm.js',cut('home-calm.js','function hcOpenTasks(','function hcPlan('));
+  load('highlight.js',read('highlight.js'));load('files.js',cut('files.js','const IMAGE_TYPES=','function searchWords'));load('file-editor.js',cut('file-editor.js','function edWarned(','/** What check_interference'));load('views.js',cut('views.js','function moreMenu(','/* ---- Status pills'));load('home-calm.js',cut('home-calm.js','function hcOpenTasks(','function hcPlan('));
   load('home.js',cut('home.js','function homeButton(','/* The first few rows'));load('markdown.js',read('markdown.js'));load('file-views.js',read('file-views.js'));for(const f of ['canvas-core.js','canvas-view.js','canvas-edit.js'])load(f,read(f));
   const p={at:0,env,doc,$,el,said,asked,answers,opened,store,size,listeners,ev,run:c=>vm.runInContext(c,env),
     frames(n=3){for(let i=0;i<n;i++)for(const [k,f] of [...frames]){frames.delete(k);f()}},

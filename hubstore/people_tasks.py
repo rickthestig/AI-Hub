@@ -317,7 +317,8 @@ def people_task_back_of(viewer,id):
   held=gone=0
   for (work,) in c.execute("SELECT work FROM people_waits WHERE task=? AND state IN ('done','cancelled')",(id,)).fetchall():   # what has not gone out yet waits again
    try: _pt_hold(c,id,work,now); held+=1
-   except ValueError: gone+=1
+   except ValueError:   # 1.312.6: only what is with an agent has gone out and goes on: not work that was cancelled, is finished or waits for something else
+    t=c.execute('SELECT status,handoff FROM board_tasks WHERE id=?',(work,)).fetchone(); gone+=bool(t and t[0] not in ('done','cancelled') and (t[0]!='todo' or t[1]))
   c.execute("DELETE FROM people_told WHERE task=? AND what IN ('done','back','ticked','gone')",(id,))
   can=r['who']=='name' or _pt_can(c,r['who']); _pt_put(c,id,now,state='open' if can else 'back',why='' if can else _pt_called(r['who'],viewer,_pt_names(c))+" can't sign in now",answer='',finished=None)
   if not can: pt_hub_says(c,id,now)

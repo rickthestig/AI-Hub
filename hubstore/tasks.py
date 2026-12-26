@@ -172,7 +172,9 @@ def _waits_words(c,rows):
    except Exception: pass   # a note that fails leaves the row as it was
   r['waits']=' '.join(x for x in said if x) or ('Waits for its board task to finish' if r['kind']=='sync' and _board_wait(c,r['project']) else 'Waits for a yes in Settings, Approvals')
  return out
-def tasks_list(project_id: str='',target: str='',limit: int=50,auth: str=''):
+def tasks_list(project_id: str='',target: str='',limit: int=50,auth: str='',open_first: bool=False):
+ # open_first (1.307.0): what still waits or runs before what is over, however old it is, for Status, which counts it
+ order=("CASE WHEN status IN ('pending','running') THEN 0 ELSE 1 END," if open_first is True else '')+'created DESC'
  lim=max(1,min(int(limit),200))
  with connect() as c:
   mine=None
@@ -184,14 +186,14 @@ def tasks_list(project_id: str='',target: str='',limit: int=50,auth: str=''):
    if not project_id:
     if len(mine)<=500:
      ps=sorted(mine); marks=','.join('?'*len(ps))
-     return _waits_words(c,c.execute(f"SELECT * FROM tasks WHERE project IN ({marks}) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(*ps,target,target,lim)).fetchall())
+     return _waits_words(c,c.execute(f"SELECT * FROM tasks WHERE project IN ({marks}) AND (?='' OR target=?) ORDER BY {order} LIMIT ?",(*ps,target,target,lim)).fetchall())
     out=[]
-    for r in c.execute("SELECT * FROM tasks WHERE (?='' OR target=?) ORDER BY created DESC",(target,target)):
+    for r in c.execute(f"SELECT * FROM tasks WHERE (?='' OR target=?) ORDER BY {order}",(target,target)):
      if r['project'] in mine:
       out.append(dict(r))
       if len(out)>=lim: break
     return _waits_words(c,out)
-  return _waits_words(c,c.execute("SELECT * FROM tasks WHERE (?='' OR project=?) AND (?='' OR target=?) ORDER BY created DESC LIMIT ?",(project_id,project_id,target,target,lim)).fetchall())
+  return _waits_words(c,c.execute(f"SELECT * FROM tasks WHERE (?='' OR project=?) AND (?='' OR target=?) ORDER BY {order} LIMIT ?",(project_id,project_id,target,target,lim)).fetchall())
 # Deploys held by the deploy setting (hubstore/policy.py): the portal lists, approves or declines them.
 def _held_savers(c,project_id,target,revision,meta):
  """Who saved the work a held deploy would send: everyone who saved after the revision that computer last pulled, up to `revision`, in order.

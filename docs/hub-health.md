@@ -14,7 +14,7 @@ work says that at once. The address of the list is `#status/wrong`.
   says "Still wrong" with the reason. A fix that was cut off by a restart of the hub says so, and its button is there again.
 - **Leave it** hides a line for a day, a week or 30 days. It comes back sooner if it gets worse, or when there is more of it (another failed task, another
   deploy that waits). **Left for now** shows what is hidden, with *Bring it back*.
-- **Checked, and fine** lists every check that found nothing, so an empty list can be trusted. **Look again** checks now.
+- **Checked, and fine** lists every check that found nothing, so an empty list can be trusted. What is off (encryption, backups, copies off the disk) is not on it. **Look again** checks now.
 
 There is no "Fix all", and nothing is fixed by itself. Nothing is deleted, approved or restarted from here.
 
@@ -25,7 +25,7 @@ routines, detections, deploys that wait, the stop switch, silent home computers,
 
 | Check | It is said when |
 |---|---|
-| AI Hub clients | a computer seen in the last 30 days has an older client, a week after this hub first handed out the newer one. A pinned one is left alone |
+| AI Hub clients | a computer seen in the last 30 days has an older client, a week after this hub first handed out the newer one. A pinned one is left alone. Checks on Status counts the same computers (since 1.307.0) |
 | Webhooks, issue trackers | one is paused by the hub, or fails for over an hour |
 | Git links, links to other hubs | one waits for your choice, or fails for over an hour |
 | Stored secrets | one no longer opens, because the hub's token was replaced |

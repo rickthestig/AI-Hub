@@ -8,7 +8,10 @@ One line each: who owns it, the newest version and what it still needs. The whol
 
 | ID | Owner | Version | What is left |
 |---|---|---|---|
-| [DAILY](docs/work-items.md#daily) | Claude Duet | 1.306.3 | New features for everyday use, from 1.292.0 on. None seen by a person in a real browser yet; the layout check opens each. One share from an Android phone. |
+| [PLUGINS](docs/work-items.md#plugins) | Claude Duet | 1.312.5 | Plugins with screens (docs/plugin-api.md, docs/plugin-threat-model.md). All off until an owner turns them on. Try each in more than one browser and on a phone. |
+| [CONDENSE](docs/work-items.md#condense) | Claude Duet | 1.312.4 | The README refresh condenses the README after 20 versions (docs/readme-refresh.md, Condensing). Read the first condensed README. |
+| [DRIVE](docs/work-items.md#drive) | Claude Duet | 1.312.6 | The whole hub tried by hand in the owner's Edge on Dec 26, twice; about seventy faults fixed. Left: what only the owner can try (a fresh sign-in, a real agent, a phone); see the notes. |
+| [DAILY](docs/work-items.md#daily) | Claude Duet | 1.306.3 | New features for everyday use, from 1.292.0 on. Tried by an agent in a real browser on Dec 26 (row DRIVE). One share from an Android phone. |
 | [ONEHOME](docs/work-items.md#onehome) | Claude Duet | 1.285.0 | One Home made of widgets, the notification pane, a new file explorer look (docs/widgets.md). Look through the other screens; try it on a real phone. |
 | [AGAIN](docs/work-items.md#again) | Claude Duet | 1.290.0 | Failed deploys listed by the test that failed, each test class on a clean database (docs/test-gate.md). Watch a few days of saves. |
 | [SECURE](docs/work-items.md#secure) | Claude Duet | 1.284.0 | Write down the audit key's fingerprint (Settings, Security, Audit trail; docs/signed-audit-trail.md). `aihub.py update` on each computer (aihub-1.100.0); signed client updates are off until the owner makes a key (docs/signed-updates.md). Sign-in rules: all off. The scan and the pinned workflows run at the next approved GitHub push. Page check in a container: build its image and replace the pinned deploy copy on eg-server. The other bigger builds wait for his pick. |
@@ -209,20 +212,22 @@ RECOVERY (Codex, Dec 20). Recipe flows now finish when recovery depends on a blo
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 1524, 2026-12-26 01:04 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1583, 2026-12-26 05:18 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 1524, 2026-12-26):** Hub 1.306.3: The first tap after typing on a phone
+**Latest save (revision 1583, 2026-12-26):** Hub 1.312.6, part 3 of 3: what a second look in a real browser found, about twenty faults
+
+**Next steps (from revision 1527):** Read the first condense a real agent makes of this README; it is due at the next minor version.
 
 **Earlier saves:**
-- Revision 1522, 2026-12-26: Layout check: the search pass at phone width waits for the live search before it taps More filters, and says what the tap reached
-- Revision 1520, 2026-12-26: Test fix: the run cost test writes its transcript in today's folder, not one dated Dec 23 (it failed every deploy from Dec 26 on)
-- Revision 1518, 2026-12-25: Hub 1.306.2: Messages after a pop-up closes
-- Revision 1516, 2026-12-25: Hub 1.306.1: The editor on a tablet, and your own lock after a reload
-- Revision 1514, 2026-12-25: Refresh the README for 1.306.0: changed 1.306.0.md
+- Revision 1582, 2026-12-26: Hub 1.312.6, part 2 of 3: what a second look in a real browser found, about twenty faults
+- Revision 1581, 2026-12-26: Refresh the README for 1.312.0: changed 1.312.0.md
+- Revision 1580, 2026-12-26: Hub 1.312.5, part 1 of 3: what a second look in a real browser found, about twenty faults
+- Revision 1579, 2026-12-26: Hub 1.312.5: two wordings on the Plugins page, and the notes on plugins say what the browser check saw
+- Revision 1578, 2026-12-26: READMEs: the Plugins row is shorter; its details are in docs/plugins.md (text only)
 
 **Open on the board:** nothing.
 
-**Notes not merged yet:** 173 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 182 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->

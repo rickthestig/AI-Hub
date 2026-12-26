@@ -36,7 +36,7 @@ let failed=0;
 function same(got,want,what){if(JSON.stringify(got)!==JSON.stringify(want)){failed++;console.log('FAIL '+what+': got '+JSON.stringify(got)+', want '+JSON.stringify(want))}}
 /* Hub 1.231.0 (Q-06): Back and Forward, with a history that works like a browser's: entries with their own state, go() that lands a moment
    later, popstate then hashchange, and a link (location.hash=...) that adds an entry with no state. */
-function browser(at){
+function browser(at,more){
   const c=vm.createContext({console,setTimeout,clearTimeout,encodeURIComponent,decodeURIComponent});
   vm.runInContext(`
 var window=globalThis,calls=[],listeners={},notices=[],els={},scrollY=0,scrolled=[];
@@ -80,7 +80,7 @@ var allowed='';function allowLinkHash(){return allowed&&currentView==='settings'
 async function allowLinkOpen(t){openHubSettings();await routeTab(settingsTabs,'approvals');allowed=t}
 function notice(text){notices.push(text)}
 function edDirty(){return edText}var edText=false,edAsked=0;function edLeave(){edAsked++}function edClose(){els['file-editor'].open=false}
-`,c);
+`+(more||''),c);
   vm.runInContext(src,c);
   const run=k=>vm.runInContext(k,c),wait=ms=>new Promise(r=>setTimeout(r,ms||30));
   return {run,wait,at:()=>run('location.hash'),stack:()=>run('stack.map(e=>e.hash)'),back:async()=>{run('history.back()');await wait()},forward:async()=>{run('history.forward()');await wait()}};
@@ -92,6 +92,13 @@ async function quickNotes(){   // hub 1.292.0: the pop-up of static/js/quick-not
   b.run("els['qn-dialog'].close()");await b.wait();same([b.at(),b.run('currentView')],['#board','board'],'closed: back on the page under it');await b.forward();await b.wait();same([b.at(),b.run('qnShown()')],['#notes',true],'Forward opens it again');
   await b.back();await b.wait();same([b.at(),b.run('qnShown()')],['#board',false],'Back closes it');b.run("qnOpen({from:''})");await b.wait();b.run("location.hash='#board/task/t1'");await b.wait(60);same([b.at(),b.run('qnShown()')],['#board/task/t1',false],'a link from a note leaves it');
   b=await open('#notes/shared');same([b.run('from.join()'),b.at(),b.run('currentView')],['shared','#notes','home'],'what was shared opens over Home');b.run("els['qn-dialog'].close()");await b.wait();same(b.at(),'','and closes to Home');
+}
+async function workLog(){   // hub 1.307.0: the Work Log and one item of it have an address, over whatever page you are on
+  const code=`var logged=[];function workLogOpen(){logged.push('all');(els['worklog-dialog']||dialog('worklog-dialog')).show();return Promise.resolve()}function workLogTask(id){logged.push(id);(els['worklog-dialog']||dialog('worklog-dialog')).show();return Promise.resolve()}`;
+  let b=browser('',code);await b.run('routeStart()');b.run("view('board')");await b.run('workLogOpen()');await b.wait();same(b.stack(),['','#board','#work-log'],'an entry of its own');
+  await b.run("workLogTask('bt 1')");await b.wait();same([b.at(),b.stack().length],['#work-log/bt%201',3],'one item changes it');b.run("els['worklog-dialog'].close()");await b.wait();same([b.at(),b.run('currentView')],['#board','board'],'closed: the page under it');
+  b=browser('#work-log/bt_2',code);await b.run('routeStart()');await b.wait();same([b.run('logged.join()'),b.at(),b.run('currentView')],['bt_2','#work-log/bt_2','home'],'a reload opens it again');
+  b.run("els['worklog-dialog'].close()");await b.wait();same(b.at(),'','and closes to Home');b.run("location.hash='#work-log'");await b.wait();same(b.run("logged.at(-1)+els['worklog-dialog'].open"),'alltrue');await b.back();await b.wait();same(b.run("els['worklog-dialog'].open"),false,'Back closes it');
 }
 async function backAndForward(){
   let b=browser();await b.run('routeStart()');
@@ -183,8 +190,10 @@ async function main(){
   await g("routeRun('#talk/ask/aq_1')");same(g('asked'),'aq_1','opens the question');same(g('location.hash'),'#talk/ask/aq_1','and keeps it');same(g("[routePlace('#talk/ask/aq_1'),routePlace('#talk/ask-hub'),routePlace('#talk/tk_1')]"),['talk/ask/aq_1','talk/ask-hub','talk/tk_1'],'places of Talk');
   await g("routeRun('#talk')");same(g('[asked,location.hash].join()'),',#talk','Talk alone has none');await g("routeRun('#talk/ask-hub')");same(g("told.pop()"),'ask-hub','what is not a question goes to Talk');
   // A link inside the page (the skip link's #main) opens nothing and the address goes back to the place.
-  g("viewTabSets.connections.current='computers';connections();calls.length=0;location.hash='#main'");await g("listeners.hashchange()");await new Promise(r=>setTimeout(r,0));
-  same(g('calls.filter(c=>!c.startsWith("url"))'),[],'#main opens nothing');same(g('location.hash'),'#connections','#main is put back');
+  g("els.main={};viewTabSets.connections.current='computers';connections();calls.length=0;notices.length=0;location.hash='#main'");await g("listeners.hashchange()");await new Promise(r=>setTimeout(r,0));
+  same(g('calls.filter(c=>!c.startsWith("url"))'),[],'#main opens nothing');same(g('location.hash'),'#connections','#main is put back');same(g('notices.length'),0,'and nothing is said');
+  await g("routeRun('#nonsense')");same([g('notices.splice(0)'),g('location.hash')],[['That address is not a page you can open here.'],'#connections'],'an address of nothing says so (1.307.0)');
+  await g("routeRun('#settings/nope')");same([g('notices.splice(0)'),g('currentView')],[['Settings has no page with that address.'],'settings'],'and so does one of Settings');
   // Push notification deep-link (#approvals): opens Settings, Approvals and normalizes to #settings/approvals.
   g("view('projects');settingsTabs.current='general';calls.length=0");await g("routeRun('#approvals')");
   same(g('calls.filter(c=>!c.startsWith("url"))'),['view settings','tab general','tab approvals'],'#approvals opens Settings, Approvals');
@@ -193,11 +202,11 @@ async function main(){
   same(g('currentView'),'settings','hashchange #approvals opens settings');same(g('settingsTabs.current'),'approvals','hashchange #approvals selects approvals');
   // A section the admin cannot use, and a project that is gone: Projects, with the reason.
   g("els['status-tab'].hidden=true;view('projects');calls.length=0");await g("routeRun('#status')");
-  same(g('currentView'),'projects','a hidden section is not opened');
+  same(g('currentView'),'projects','a hidden section is not opened');g('notices.length=0');
   g("current=null");await g("routeRun('#project/gone')");same(g('notices'),['No such project'],'a gone project says so');
   same(g('location.hash'),'#projects','and the address is Projects again');
   await backAndForward();
-  await quickNotes();
+  await quickNotes();await workLog();
   if(failed){console.log(failed+' failed');process.exit(1)}
   console.log('route.js: ok');
 }

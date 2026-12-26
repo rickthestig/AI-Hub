@@ -17,7 +17,7 @@ function fillScopeSelects(){
 function renderMemories(animate){
   const q=$('memory-filter').value.trim().toLowerCase(),scope=$('memory-scope').value,list=$('memory-list');list.replaceChildren();
   const inScope=m=>scope==='*'||(scope==='~stale'?m.stale:scope===''?m.hub_wide:!m.hub_wide&&m.project_id===scope);
-  const shown=memoryList.filter(m=>inScope(m)&&(!q||(m.name+'\n'+m.body).toLowerCase().includes(q)));
+  const shown=memoryList.filter(m=>inScope(m)&&(!q||wmHas(q,m.name+'\n'+m.body)));
   $('memory-count').textContent=shown.length===memoryList.length?countNoun(memoryList.length,'memory','memories'):shown.length+' of '+memoryList.length;
   // 1.215.0 (static/js/memory-keep.js): the chosen order, the first screen of a long list, and a tick box beside each card
   const page=typeof memoryKeepPage==='function'?memoryKeepPage(shown):shown;

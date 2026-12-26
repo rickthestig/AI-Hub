@@ -97,7 +97,7 @@ async function projectReadyMake(x){
   if(!current||current.id!==id)return;
   boardAdd({given:{title:x.draft.title,detail:x.draft.detail,project:x.draft.project,settings,note:'About what this project could use. Read it and change what you like: nothing is made until you press Add.',
     send:sent=>{const {title,detail,kind,...add}=sent;return api('project_ready_task',{project_id:id,item:x.id,title,detail,add})},
-    done:async t=>{notice(t.already?'There is a task for it already.':t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');
+    done:async t=>{notice(t.already?'There is a task for it already.':boardAddedWords(t));
       if(current&&current.id===id){await projectReadyRefresh();if(typeof renderBoardWork==='function')await renderBoardWork()}}}});
 }
 async function projectReadyLeave(x,left){

@@ -33,7 +33,12 @@ starter.id='project-starter';
 starter.append(new Option('Blank project',''));
 for(const [key,[name]] of Object.entries(projectStarters))starter.append(new Option(name,key));
 const starterLabel=el('label','Starter files');   // 1.197.0 (START-05): starter files, apart from Project configuration (a project's Settings)
-starterLabel.append(starter,el('small','Creates README.md and AI_CONTEXT.md as the first saved version. Checks, routing and the environment are set later, in the project\'s Settings under Project configuration.','muted'));
+starterLabel.append(starter,el('small','','muted'));
+const starterHint=starterLabel.querySelector('small');
+function projectStarterHint(){   // 1.307.0: the words follow the choice; a blank project saves nothing
+  starterHint.textContent=(starter.value?'Creates README.md and AI_CONTEXT.md as the first saved version.':'Starts empty: nothing is saved until you add a file or an agent saves its work.')+' Checks, routing and the environment are set later, in the project\'s Settings under Project configuration.';
+}
+starter.onchange=projectStarterHint;$('create-form').addEventListener('reset',()=>setTimeout(projectStarterHint));projectStarterHint();
 $('create-form').querySelector('.actions').before(starterLabel,creationField);
 /* 1.203.0 (UX-12): one project for one intent. Each deliberate Create gets a request id, kept through retries while the form is unchanged;
    the hub answers a repeat with the project it already made. A lost answer leaves the form open as Still checking, with Check status (a
@@ -199,7 +204,7 @@ function renderProjects(animate){
     const last=p.last||{};
     if(last.summary){
       const who=[last.model,last.device].filter(Boolean).join(' · ');
-      const latest=el('small',undefined,'latest');latest.append(el('span','Latest: '+last.summary+(who?' ('+who+')':'')));card.append(latest);   // 1.210.2: the two-line cut is on the inner span, so a third line no longer shows through the box's padding
+      const latest=el('small',undefined,'latest');latest.append(el('span','Latest'+(last.revision&&last.revision!==p.revision?', in revision '+last.revision:'')+': '+last.summary+(who?' ('+who+')':'')));card.append(latest);   // 1.210.2: the two-line cut is on the inner span, so a third line no longer shows through the box's padding
     }
     const foot=el('small',undefined,'card-foot');foot.append(timeEl(p.updated,'','Updated '));
     card.append(foot);
@@ -264,7 +269,7 @@ async function runSearch(live){
     if(r.path){
       b.title='Preview this file';
       b.onclick=run(()=>openFoundFile(r,words));
-    }else b.onclick=run(()=>openProject(r.project,r.revision));
+    }else b.onclick=run(()=>openFoundNote(r.project,r.revision));
     hits.push(b);
   }
   const fresh=!searchShown;   // animate only when results first appear, not on every key

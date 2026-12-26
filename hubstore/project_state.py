@@ -15,6 +15,7 @@ from hubstore.lookups import _manifest, project
 from hubstore.memory import memory_stale, _fresh, _stale_days
 from hubstore.briefing import register_source, rank
 from hubstore.revisions import _commit
+from hubstore.real_work import real_work
 
 with connect() as c:
  c.execute('CREATE TABLE IF NOT EXISTS project_state_settings(project TEXT PRIMARY KEY,settings TEXT NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL)')
@@ -206,7 +207,7 @@ def state_after_sync(device_id,task_id):
 def project_state(project_id: str):
  """The project's living state in one call, for an agent starting work or a "brief me" summary: `state` is the short state page (what is true
  now; `too_long` when it outgrew state_limit), `notes` the pending notes not merged into the history archive yet, `latest` the newest save's
- summary and next steps, `recent` the five saves before it, `memories` the project's and hub-wide memories nobody saved, found or reviewed for
+ summary (the hub's own start page and notes merge saves are passed over) and the last next steps anyone named (next_revision says in which save), `recent` the five other newest saves, `memories` the project's and hub-wide memories nobody saved, found or reviewed for
  stale_days, and `settings` where the page, archive and notes live and when notes merge. `rules`: the project's rules for agents (hub 1.263.0; project_rules
  fits them to a task). Read the archive with read_file when history matters."""
  with connect() as c:
@@ -217,12 +218,13 @@ def project_state(project_id: str):
   for path in _notes(cfg,m):
    t=_text(c,m[path]); notes.append(dict(path=path,title=_title(t,path) if t else path,bytes=len(t.encode()) if t else None))
   rows=[dict(revision=r['revision'],created=r['created'],**json.loads(r['metadata'])) for r in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? ORDER BY revision DESC LIMIT 6',(project_id,))]
- latest=rows[0] if rows else {}
+  w=real_work(c,project_id,p['revision']); d=w['done']   # 1.307.0: not the hub's own start page or notes merge
+ latest=dict(d['meta'],revision=d['revision'],created=d['created']) if d else rows[0] if rows else {}; next_=w['next']
  out=dict(project_id=project_id,name=p['name'],revision=p['revision'],updated=p['updated'],settings=cfg,
   state=dict(file=cfg['state_file'],exists=page is not None,bytes=size,limit=cfg['state_limit'],too_long=size>cfg['state_limit'],truncated=bool(page) and len(page)>MAX_TEXT,text=(page or '')[:MAX_TEXT]),
   archive=dict(file=cfg['archive_file'],exists=cfg['archive_file'] in m),notes=notes,
-  latest=dict(revision=latest.get('revision'),created=latest.get('created'),summary=_cut(latest.get('summary',''),2000),next_steps=_cut(latest.get('next_steps',''),2000),device=latest.get('device',''),auth=latest.get('auth','')) if latest else None,
-  recent=[dict(revision=r['revision'],created=r['created'],summary=_cut(r.get('summary',''),300)) for r in rows[1:]])
+  latest=dict(revision=latest.get('revision'),created=latest.get('created'),summary=_cut(latest.get('summary',''),2000),next_steps=_cut(next_['text'],2000) if next_ else '',next_revision=next_['revision'] if next_ else None,device=latest.get('device',''),auth=latest.get('auth','')) if latest else None,
+  recent=[dict(revision=r['revision'],created=r['created'],summary=_cut(r.get('summary',''),300)) for r in rows if r['revision']!=latest.get('revision')][:5])
  out['memories']=memory_stale(project_id)
  try:
   from hubstore.start_page import start_page

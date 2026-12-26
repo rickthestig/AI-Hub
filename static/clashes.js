@@ -25,6 +25,12 @@ const signinUrl=(stepup,url)=>{
  if(u)return u+(u.includes('?')?'&':'?')+'next='+back();
  return '../oauth/portal?'+(stepup?'stepup=1&':'')+'next='+back();
 };
+/* 1.307.0: a yes needs a fresh sign-in: said before the question, so that you answer it once. On a person's own page the hub says it with the yes. */
+async function freshFirst(){
+ if(ME)return;
+ const w=await api('portal_whoami').catch(()=>null);
+ if(w&&w.step_up){stepupBanner(true,w.step_up.url);throw Error('Confirm it is you first (the button at the top), then press Land it again.')}
+}
 function stepupBanner(on,url){$('stepup-link').href=signinUrl(true,url);$('stepup').hidden=!on;if(on)$('stepup').scrollIntoView({block:'nearest'})}
 async function api(op,args={}){
  const r=await fetch('../api/rpc',{method:'POST',headers:{'Content-Type':'application/json','X-AI-Request':'1'},body:JSON.stringify({op,args})});
@@ -86,6 +92,8 @@ const partKey=(id,path,reg)=>[id,path,reg.lines.join('-'),reg.base].join('\n');
 const notKept=id=>[...typed.values()].filter(t=>t.id===id);
 const linesWord=reg=>{const [a,b]=reg.lines;return b<a?`New lines after line ${a-1}`:a===b?`Line ${a}`:`Lines ${a} to ${b}`};
 const forget=id=>{for(const [k,t] of [...typed])if(t.id===id)typed.delete(k)};
+/* The files of the save that ask nothing of you (1.307.0). */
+function othersWord(d){const n=((d&&d.files)||[]).filter(f=>f.status==='clean'||f.status==='merges').length;return n?`The other ${n===1?'file':n+' files'} of this save ${n===1?'goes':'go'} in by ${n===1?'itself':'themselves'}, with the project's own changes kept.`:''}
 let shown=null;   // the clash on screen: {id, d, closed}
 function bar(){
  if(!shown)return;
@@ -94,7 +102,7 @@ function bar(){
  if(shown.closed)return;
  const total=d.files.reduce((k,f)=>k+(f.status==='clash'?f.regions.length:f.status==='whole'?1:0),0);
  $('cl-left').textContent=(d.ready?(n?'':'Every choice is made. Land it to save the result as a new revision.'):`${plural(d.open,'choice')} still to make, of ${total}.`)
-  +(n?(d.ready?'':' ')+`Your own text for ${plural(n,'part')} is not kept yet: press Keep my text there, or Throw it away.`:'');
+  +(n?(d.ready?'':' ')+`Your own text for ${plural(n,'part')} is not kept yet: press Keep my text there, or Throw it away.`:'')+(othersWord(d)?' '+othersWord(d):'');
 }
 addEventListener('beforeunload',e=>{if(typed.size){e.preventDefault();e.returnValue=''}});
 function choice(id,path,region,keep,label,pickedNow,key){
@@ -106,6 +114,12 @@ function choice(id,path,region,keep,label,pickedNow,key){
  b.setAttribute('aria-pressed',pickedNow?'true':'false');return b;
 }
 async function pickAndShow(id,args,done){const d=await api(OP.pick,{id:'clash:'+id,...args});for(const k of done||[])typed.delete(k);if(current()===id)paint(id,d)}
+/* What a region comes to with this pick, as the hub puts it together (hubstore/clashes.py, _choose): where Write my own starts (1.307.0). */
+function pickedText(reg,p){
+ if(p&&typeof p==='object')return p.text;
+ const nl=/\r\n/.test(reg.project+reg.incoming)?'\r\n':'\n',join=l=>l.filter(Boolean).map((x,i,a)=>i===a.length-1||/[\r\n]$/.test(x)?x:x+nl).join('');
+ return p==='incoming'?reg.incoming:p==='both'?join([reg.project,reg.incoming]):p==='both_incoming_first'?join([reg.incoming,reg.project]):reg.project;
+}
 const KEEP_WORD={project:"The project's side",incoming:'The incoming side',both:"Both, the project's first",both_incoming_first:'Both, the incoming first'};
 function regionBox(id,f,reg){
  const box=el('div',undefined,'cl-region'),head=el('div',undefined,'cl-region-head');
@@ -120,7 +134,7 @@ function regionBox(id,f,reg){
  for(const k of ['project','incoming','both','both_incoming_first'])row.append(choice(id,f.path,reg.region,k,KEEP_WORD[k],p===k,key));
  const own=el('div',undefined,'cl-own');own.hidden=!(p&&typeof p==='object'||typed.has(key)||opened.has(key));
  const area=el('textarea');area.setAttribute('aria-label','Your own text for these lines');
- const kept=p&&typeof p==='object'?p.text:reg.project;area.value=typed.has(key)?typed.get(key).text:kept;
+ const kept=pickedText(reg,p);area.value=typed.has(key)?typed.get(key).text:kept;
  const save=button('Keep my text','sm primary',async()=>{await pickAndShow(id,{path:f.path,region:reg.region,keep:'text',text:area.value},[key])});
  const away=button('Throw it away','sm ghost');away.hidden=!typed.has(key);
  away.onclick=()=>{typed.delete(key);area.value=kept;away.hidden=true;bar()};
@@ -188,7 +202,8 @@ async function showOne(id){
 $('cl-land').onclick=run(async()=>{
  const id=current();if(!id)return;
  if(notKept(id).length)throw Error('Your own text is not kept yet: press Keep my text, or Throw it away, first.');
- if(!await askYesNo({title:'Land the result as a new revision?',text:'It is saved under the name of the agent that made the clash, and the project\'s deploy rules apply.',yes:'Land it'}))return;
+ await freshFirst();const others=othersWord(shown&&shown.d);
+ if(!await askYesNo({title:'Land the result as a new revision?',text:(others?others+' ':'')+'It is saved under the name of the agent that made the clash, and the project\'s deploy rules apply.',yes:'Land it'}))return;
  const d=await decide(id,true),said=d.revision?`Landed as revision ${d.revision}.`:'Landed: the project already had it, so nothing changed.';stepupBanner(false);
  forget(id);
  if(ME){flash=said;location.hash='';return}   // a maintainer reads only clashes that still wait

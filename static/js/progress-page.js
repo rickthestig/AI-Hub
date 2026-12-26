@@ -188,8 +188,8 @@ function progressKeep(box,project,path,note){
 function progressDraw(box,g,w){
   const out=[],again=()=>progressAgain(box),at=document.activeElement,writing=Object.values(box._pg.notes).some(n=>n.text===at);
   if(!g.on){
-    const p=el('p','Pages people outside can open are off on this hub, so no page opens. An owner turns them on in Settings, Security.','muted small-note');
-    if(typeof openHubSettings==='function'){const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');p.append(' ',go)}
+    const p=el('p','Pages people outside can open are off on this hub, so no page opens. An owner turns them on in '+(typeof openHubSettings==='function'?'':'Settings, Security.'),'muted small-note');
+    if(typeof openHubSettings==='function'){const go=el('button','Settings, Security','link-button');go.type='button';go.onclick=()=>openHubSettings('security');p.append(go,'.')}
     out.push(p);
   }
   if(box._pg.made)out.push(box._pg.made);

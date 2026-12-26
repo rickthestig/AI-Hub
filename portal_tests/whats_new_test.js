@@ -67,7 +67,7 @@ assert.equal(p.document.getElementById('whats-new'),null);assert.equal(p.local.g
 // The name of a thing: its bold lead, or its first few words. No marks of Markdown, no full stop, and a long one ends at a word.
 p=make({answer:()=>({})});
 for(const [text,want] of [['**Going in circles.** An agent that repeats a step is paused.','Going in circles'],['**Messages say where the board\'s settings are:** Settings, Tasks and board.','Messages say where the board\'s settings are'],
-  ['**Home, Deploys** shows the step a deploy is at.','Home, Deploys'],['**The `aihub.py undo` command.** It lists the moments.','The aihub.py undo command'],['**What changed?** See it.','What changed?'],
+  ['**Home, Deploys** shows the step a deploy is at.','Home, Deploys shows the step a deploy…'],['**On a phone** the menu row steps aside while you type.','On a phone the menu row steps…'],['**The `aihub.py undo` command.** It lists the moments.','The aihub.py undo command'],['**What changed?** See it.','What changed?'],
   ['In Setup and routing, **Change the rules** no longer touches the row below it.','In Setup and routing, Change the rules…'],['Two fixes, see [the guide](docs/x.md).','Two fixes, see the guide'],
   ['**A shared project no longer loses work when the other hub comes back from a backup.** More.','A shared project no longer loses work when the other…'],['<b>x</b> is text','<b>x</b> is text'],['','']]){p.env.t=text;assert.equal(p.run('whatsNewName(t)'),want)}
 // Four long names still fit: 54 letters each at most (their widths: docs/pending/four-design-changes-2026-12-23.md).
@@ -76,7 +76,7 @@ p.env.t='**'+'word '.repeat(40)+'.** x';assert(p.run('whatsNewName(t)').length<=
 const only=(section,lines)=>{const text='# AI Hub 1.268.2\n\nMore small things put right.\n\n## '+section+'\n\n'+lines.map(l=>'- '+l).join('\n')+'\n\n## Updating\n\n- Nothing to set.\n';
   return {version:'1.268.2',after:'1.268.1',available:true,more:0,notes:[{version:'1.268.2',title:'AI Hub 1.268.2',text,cut:false}],highlights:lines.map(text=>({version:'1.268.2',text}))}};
 const drawn=async r=>{const q=make({seen:'1.268.1',answer:()=>r});assert.equal(await check(q),'card');return q.document.getElementById('whats-new').querySelector('.whats-new-names')?.textContent};
-assert.equal(await drawn(only('Changed',['**Messages say where the settings are:** x','**Sub agents** says why.'])),'Changed: Messages say where the settings are · Sub agents');
+assert.equal(await drawn(only('Changed',['**Messages say where the settings are:** x','**Sub agents** says why.'])),'Changed: Messages say where the settings are · Sub agents says why');
 assert.equal(await drawn(only('Fixed',['**Home:** lessons.'])),'Fixed: Home');assert.equal(await drawn(only('New',['**Undo on a computer.** x'])),'Undo on a computer');
 assert.equal(await drawn({...only('Changed',[]),highlights:[]}),undefined,'no names: the version and the buttons alone');
 // 4. Dismiss settles it too; the next page load asks and shows nothing.

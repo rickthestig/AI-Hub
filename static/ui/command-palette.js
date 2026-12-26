@@ -11,6 +11,7 @@
    panel that Find a setting finds this way (settingsJump).
    Hub 1.252.0: a line that depends on what is typed: push a function of the typed text onto window.jumpToTyped; its lines come first.
    Hub 1.300.0: files by name and what you opened last come from static/js/find-names.js (fdMix, fdRecentLines); AIHubUI.jumpAgain draws again when its answer is there.
+   Hub 1.307.0: words in any order, everyday words and a wrong letter: static/js/word-match.js, shared with Find a setting. Review and Work Log are pages here.
    Hub 1.292.0: window.jumpToLast, the same for lines that come last: called with the typed text and how many lines match it well. */
 (() => {
 const U = window.AIHubUI = window.AIHubUI || {};
@@ -19,7 +20,7 @@ const el = U.el || ((tag, cls = '', text = '') => { const n = document.createEle
 const cachedRead = (op, args, ms) => (typeof U.cachedRead === 'function' ? U.cachedRead(op, args, ms) : window.api(op, args || {}));
 const getProjects = () => (typeof U.getProjects === 'function' ? U.getProjects() : (typeof projects !== 'undefined' && Array.isArray(projects) ? projects : []));
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Board'], ['talk', 'Talk'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status']];
+const VIEWS = [['home', 'Home'], ['projects', 'Projects'], ['connections', 'Connect devices'], ['board', 'Board'], ['review', 'Review'], ['talk', 'Talk'], ['skills', 'Skills'], ['memories', 'Memories'], ['status', 'Status'], ['work-log', 'Work Log']];
 const MAX = 40, SETTINGS_MAX = 8;   // SETTINGS_MAX: the most lines found by their search words (the Settings panels) in one list
 let dlg = null, input = null, list = null, shown = [], active = 0, skillNames = [], lines = null;
 let found = [], foundFor = '', foundTimer = 0, foundSeq = 0;
@@ -34,7 +35,7 @@ const focusLater = id => setTimeout(() => { const f = $(id); if (f) { if (window
 const settings = tab => () => { if (window.openHubSettings && settingsTabShown(tab)) window.openHubSettings(tab); };   // static/js/settings-page.js
 
 function actions() {
-  const out = VIEWS.filter(([id]) => navShown(id)).map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id)}));
+  const out = VIEWS.filter(([id]) => navShown(id)).map(([id, name]) => ({group: 'Go to', label: name, hint: 'View', run: tab(id), said: wmSaid('page:' + id)}));
   const add = (ok, item) => { if (ok) out.push(item); };
   add(navShown('projects'), {group: 'Actions', label: 'New project', hint: 'Action', run: () => { const b = $('new-project'); if (b) b.click(); }});
   add(navShown('projects') && may('search_everything'), {group: 'Actions', label: 'Search everything: files, notes, memories, skills, handoffs and board tasks', hint: 'Action', run: () => { tab('projects')(); focusLater('search'); }});
@@ -66,11 +67,12 @@ function actions() {
         const words = a.words ? String(a.words) : '';
         // 1.227.0: a place this list already names keeps its line and its name; it is now found by the place's words and opens it the same way
         const mine = a.at ? out.find(x => x.at === a.at) : null;
-        if (mine) { mine.words = words; mine.run = a.run; continue; }
+        if (mine) { mine.words = words; mine.run = a.run; continue; }   // what people call it (said) goes by its place, below
         out.push({group: a.group || 'Actions', label: String(a.label), hint: a.hint || 'Action', run: a.run, words, byWords: !!words, at: a.at || ''});
       }
     } catch (e) { /* never in the way */ }
   }
+  for (const a of out) if (!a.said) a.said = wmSaid('line:' + a.label) + (a.at && wmSaid(a.at) ? ',' + wmSaid(a.at) : '');   // hub 1.307.0
   const ps = getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
   for (const p of ps)
     out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0), project: p.id,
@@ -96,26 +98,19 @@ function score(label, q) {
   return Math.max(1, 400 - gaps * 6 - s.length * 0.2);
 }
 
-/** Hub 1.227.0. How well a line answers what was typed, as a grade (0 is no match) and the score above for lines of the same grade:
+/** How well a line answers what was typed, as a grade (0 is no match) and a score for lines of the same grade. Hub 1.227.0; since 1.307.0 by
+    static/js/word-match.js (wmScore), the same way Find a setting does:
     4  its name is exactly what was typed;
-    3  a page, action or setting has a word that starts with it; a project's or a skill's name starts with it;
-    2  it is elsewhere in the name, or in the words the line is also found by (a Settings panel's search words);
-    1  only its letters appear in the name, in order. Lines found by their words are not matched this loosely: there are too many of them. */
-function rank(a, q) {
-  const s = a.label.toLowerCase(), thing = a.group === 'Projects' || a.group === 'Skills';
-  let pts = score(a.label, q), grade = pts > 0 ? 1 : 0;
-  if (s === q) grade = 4;
-  else if (s.startsWith(q)) grade = 3;
-  else if (s.includes(q)) {
-    grade = 2;
-    if (!thing) for (let at = s.indexOf(q, 1); at > 0; at = s.indexOf(q, at + 1)) if (/[\s\-_/.(]/.test(s[at - 1])) { grade = 3; break; }
-  }
-  if (grade < 2 && a.words) {
-    const w = a.words.toLowerCase(), i = w.indexOf(q);
-    if (i >= 0) { grade = 2; pts = 600 - Math.min(i, 400) * 0.1 + (i === 0 || /\s/.test(w[i - 1]) ? 50 : 0); }
-  }
-  if (grade === 1 && a.byWords) grade = 0;
-  return {a, grade, pts};
+    3  a page, action or setting has a word that starts with it, has every word of it, or is called that by people (WM_SAID); a project's or a skill's
+       name starts with it;
+    2  it is elsewhere in the name, or in the words the line is also found by (a Settings panel's search words), in any order;
+    1  the words are scattered over what it is found by; or, when nothing better was found (loose), with one letter wrong; or only its letters appear in
+       the name, in order (letters: results() drops these when there is anything else; a line found by its words is never matched this loosely). */
+function rank(a, q, loose) {
+  const thing = a.group === 'Projects' || a.group === 'Skills', got = wmScore(q, {name: a.label, words: a.words, said: a.said, thing}, loose);
+  if (got && got.grade > 1) return {a, ...got};
+  const pts = a.byWords ? 0 : score(a.label, q);
+  return got && got.pts > pts ? {a, ...got} : {a, grade: pts > 0 ? 1 : 0, pts, letters: true};
 }
 const ORDER = {'Go to': 0, 'Actions': 1, 'Projects': 2, 'Skills': 3};
 const place = a => (a.group in ORDER ? ORDER[a.group] : 1);   // a group of a script's own sits with the actions
@@ -135,7 +130,10 @@ function results(q) {
   }
   const better = (x, y) => (y.grade - x.grade) || (y.pts - x.pts) || (place(x.a) - place(y.a));
   let byWords = 0;
-  const best = all.map(a => rank(a, q)).filter(x => x.grade > 0).sort(better)
+  let hits = all.map(a => rank(a, q)).filter(x => x.grade > 0);
+  if (q.length > 3 && !hits.some(x => x.grade > 1)) hits = all.map(a => rank(a, q, true)).filter(x => x.grade > 0);   // hub 1.307.0: a wrong letter
+  if (hits.some(x => !x.letters)) hits = hits.filter(x => !x.letters);   // hub 1.312.6: "errors" is not "Dependencies of projects"
+  const best = hits.sort(better)
     .filter(x => !x.a.byWords || ++byWords <= SETTINGS_MAX).slice(0, MAX);
   const top = {};
   for (const x of best) if (!(x.a.group in top)) top[x.a.group] = x;   // best is sorted: the first line of a section is its best
@@ -143,7 +141,7 @@ function results(q) {
     .map(x => x.a);
   if (typeof window.fdMix === 'function') named = window.fdMix(typed, named, new Map(Object.keys(top).map(g => [g, top[g].grade])));   // hub 1.300.0: files by name
   if (first.length) named.unshift(...first);
-  const out = foundFor && foundFor === q ? named.concat(found) : named, good = best.filter(x => x.grade > 1).length + named.filter(a => a.file && !a.loose).length + out.length - named.length;
+  const out = foundFor && foundFor === q ? named.concat(found) : named, good = best.filter(x => x.grade > 1 || x.pts > 400).length + named.filter(a => a.file && !a.loose).length + out.length - named.length;
   for (const more of (Array.isArray(window.jumpToLast) ? window.jumpToLast : [])) try { const add = more(typed, good); if (add && add.length) return out.concat(add); } catch (e) { /* never in the way */ }   // hub 1.292.0
   return out;   // what the search inside the hub found for this very query
 }

@@ -152,7 +152,7 @@ p5.window.jumpToExtras=[()=>[{label:'Keyboard shortcuts',hint:'Help',run:()=>{p5
 p5.window.api=async()=>[];p5.env.projects=[{id:'p1',name:'Garden notes',revision:3}];
 p5.env.navigator=p5.window.navigator;p5.window.portalMay=()=>true;
 p5.document.querySelector=s=>s==='.aside-bottom'?side:null;
-p5.load('ui/command-palette.js');
+p5.load('js/word-match.js');p5.load('ui/command-palette.js');
 const U=p5.window.AIHubUI;assert.equal(typeof U.startCommandPalette,'function');
 U.startCommandPalette();U.startCommandPalette();
 assert.equal(side.children.filter(n=>n.id==='cmdk-open').length,1,'one button, however often it is started');
@@ -167,11 +167,11 @@ assert.equal(p5.env.went,'sheet');assert.equal(pal().open,false);
 // before a skill with the same letters; choosing it runs its own way of opening (portal_tests/jump_settings_test.js has the rest).
 p5.window.jumpToExtras.push(()=>[{label:'Infrastructure settings',hint:'Settings',words:'Infrastructure',at:'infrastructure',run:()=>{p5.env.went='infrastructure'}},
   {label:'Dates, times and money',hint:'Settings, General',words:'Dates, times and money dates times clock time zone currency',at:'general/settings-display',run:()=>{p5.env.went='general/settings-display'}}]);
-const skillsTab=p5.make('button');skillsTab.id='skills-tab';p5.body.append(skillsTab);p5.env.skillList=[{name:'infographics'},{name:'genomic-coordinates'}];
+const skillsTab=p5.make('button');skillsTab.id='skills-tab';p5.body.append(skillsTab);p5.env.skillList=[{name:'infographics'},{name:'infra-notes'},{name:'genomic-coordinates'}];
 const ask=q=>{U.openCommandPalette();const box=p5.walk(pal()).find(n=>n.className==='cmdk-input');box.value=q;box.oninput();return p5.walk(pal()).filter(n=>n.className==='cmdk-item')};
 let lines=ask('infra');
 assert.equal(lines[0].children[0].textContent,'Infrastructure settings');assert.equal(lines[0].children[1].textContent,'Settings');assert.equal(lines[0].getAttribute('aria-selected'),'true');
-assert(lines.findIndex(n=>n.children[0].textContent==='infographics')>0,'the skill is listed after the setting');
+assert(lines.findIndex(n=>n.children[0].textContent==='infra-notes')>0,'the skill is listed after the setting');
 lines=ask('time zone');assert.equal(lines[0].children[0].textContent,'Dates, times and money');assert.equal(lines[0].children[1].textContent,'Settings, General');
 lines[0].onclick();assert.equal(p5.env.went,'general/settings-display');assert.equal(pal().open,false);
 assert(read('js/settings-page.js').includes('window.jumpToExtras.push(settingsJump)'),'Settings adds its tabs and panels to Jump to in both looks');

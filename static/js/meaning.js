@@ -82,7 +82,7 @@ async function meaningLoad(){
     }));
     if(!present)get.lastChild.title='Put config.json, tokenizer.json and model.safetensors in '+s.folder;
     parts.push(el('p',`Folder: ${s.folder}`,'muted small-note'),get);
-    const sets=el('div',undefined,'row-actions');
+    const sets=el('div',undefined,'row-actions meaning-sets');
     const floor=el('input');floor.type='number';floor.min='0.05';floor.max='0.95';floor.step='0.05';floor.value=String(s.min_similarity);floor.id='meaning-min';
     sets.append(meaningButton(s.on?'Turn off':'Turn on',s.on?'':'primary',async()=>{
       await api('meaning_settings_set',{on:!s.on});notice(s.on?'Search by meaning is off. The vectors are kept.':'Search by meaning is on. Vectors are worked out in the background.');await meaningLoad();

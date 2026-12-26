@@ -34,6 +34,12 @@ finished steps stay; the page lists what is still running.
 project stays paused and the reasons are shown. You can resume past the window or the spending ("anyway"), never past the stop switch or a
 stop condition still met. Held deploys go once the policy lets them.
 
+While a project is paused, or its policy or hours let nothing start, its tasks on the Board say so ("Its project is paused"), with the whole reason and a button to Runs by
+itself when you open one. **Check before adding** says it first too (hub 1.307.0).
+
+If the hub cannot check a project's pause or policy, that project's work and merges wait, with that reason on the task, and the next look (about 15 seconds later) asks
+again. Other projects go on. A saved policy that can no longer be read holds its project like a pause, until you save one again.
+
 ## Operations
 
 Admin: `control_get(project_id)`, `control_set(project_id, policy)`, `control_dry_run(project_id, policy, at)`, `control_pause(project_id,

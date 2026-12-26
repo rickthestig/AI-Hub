@@ -38,13 +38,13 @@ async function open(h,o={}){
   const dlg=box('dialog','file-dialog');for(const [t,id] of [['h2','file-title'],['p','file-meta'],['div','file-dialog-body'],['button','file-open-project'],['a','download-file'],['button','close-file']])dlg.append(box(t,id));
   doc.body.append(box('div','pane-files',panel),dlg);p.$('file-pane-download').hidden=true;
   env.notes=[];env.notice=(t,bad,x)=>{env.notes.push([t,!!bad,x&&x.action])};env.MutationObserver=class{constructor(f){this.f=f}observe(n){(env.watching=env.watching||[]).push([n,this.f])}};
-  env.skelRows=()=>[];env.emptyState=()=>el('p','No files');env.routeWrites=[];env.routeWrite=how=>env.routeWrites.push(how||'');env.fileManageNoStart=env.dropUploadNoStart=true;env.UNDO_MS=10000;env.confirmHow=[];
+  env.date=t=>'day '+t;env.skelRows=()=>[];env.emptyState=()=>el('p','No files');env.routeWrites=[];env.routeWrite=how=>env.routeWrites.push(how||'');env.fileManageNoStart=env.dropUploadNoStart=true;env.UNDO_MS=10000;env.confirmHow=[];
   delete env.openFileDialog;delete env.edAccess;delete env.fxLoadProject;
   p.run(`var detailPane='files',projects=[];function showPane(n){detailPane=n}async function edAccess(id){return api('file_edit_access',{project_id:id})}`);
   p.run(part('files.js','function fileMeta(','fileHistoryButton($(')
     .replace("$('file-pane-expand').onclick","$('file-pane-expand')._x").replace("$('close-file').onclick","$('close-file')._x"));
   p.run(`var previewed=[];renderPreview=async(b,f)=>{previewed.push(f.path)};var NARROW=${!!o.narrow};narrowFiles=()=>NARROW`);
-  p.run(read('drop-upload.js'));p.run(read('file-explorer.js').replace(/\nfxHubInit\(\);fxHomeButton\(\);\s*$/,'\n'));p.run(read('file-link.js'));p.run(read('file-manage.js'));
+  p.run(part('helpers.js','function paneShow(','/* The open project'));p.run(read('drop-upload.js'));p.run(read('file-explorer.js').replace(/\nfxHubInit\(\);fxHomeButton\(\);\s*$/,'\n'));p.run(read('file-link.js'));p.run(part('file-editor.js','function edWarned(','/** What check_interference'));p.run(read('file-manage.js'));
   p.run(`async function openProject(id,rev){const g=await api('get_project',{project_id:id});current={id,name:g.name,revision:g.revision,selected_revision:rev||g.revision,manifest:g.manifest,upload_limits:g.upload_limits,history:[]};currentView='detail';
     $('files').replaceChildren();for(const name of Object.keys(current.manifest).sort()){const b=el('button',name,'file');b.dataset.path=name;b.onclick=run(()=>selectFile(name,b));$('files').append(fmListRow(b,name))}
     resetFilePane(true);await loadFileSizes_();explorerProjectRender();explorerSizesReady()}
@@ -83,6 +83,11 @@ if(process.argv[2])return await live(process.argv[2],process.argv[3]);
 let p=await open(hub(FILES));const plan=(k,a,to,o)=>{p.env.x_=[k,a,to,{manifest:p.h.man(),sizes:{},...o}];return p.run('fmPlan(...x_)')},why=(...a)=>plan(...a).problem;
 same(plan('rename',['docs/'],'text/').edits,[['a.md','aa'],['api/x.md','xx'],['api/y.png','BINyy'],['b.md','bb']].map(([n,t])=>({path:'text/'+n,hash:'h:'+t})).concat(['a.md','api/x.md','api/y.png','b.md'].map(n=>({path:'docs/'+n,delete:true}))));
 same(plan('move',['docs/api/','docs/','README.md'],'old/').pairs.map(x=>x[1]),['old/docs/a.md','old/docs/api/x.md','old/docs/api/y.png','old/docs/b.md','old/README.md'],'what is inside a chosen folder goes with it');
+{ // New file asks the same rule for its name (hub 1.307.0): said in the question, not after the file is written
+  const name=b=>{p.env.x_=[b,p.h.man()];return p.run('fmNameWhy(...x_)')};
+  assert.match(name('readme.md'),/README\.md is already there, and only its capital letters differ/);assert.match(name('README.md'),/already there\. Choose another name/);
+  assert.match(name('README.md/x.md'),/is a file, so nothing can go inside/);assert.match(name('docs'),/a folder with this name already/);assert.equal(name('docs/new.md'),'');assert.ok(name('.env'));
+}
 same(plan('move',['docs/a.md','README.md'],'docs/').pairs,[['README.md','docs/README.md']],'one is there already');same(plan('move',['docs/a.md'],'docs/').same,true);
 assert.match(why('rename',['docs/a.md'],'docs/b.md'),/already there/);assert.match(why('rename',['docs/a.md'],'docs/A.md'),/Only capital letters/);assert.match(why('rename',['docs/a.md'],'docs/B.md'),/docs\/b\.md is already there, and only its capital/);
 assert.match(why('move',['README.md'],'Docs/'),/The folder docs\/ is there already/);assert.match(why('rename',['src/'],'DOCS/'),/The folder docs/);assert.match(why('move',['docs/'],'docs/api/'),/inside itself/);assert.match(why('copy',['docs/'],'docs/more/'),/inside itself/);

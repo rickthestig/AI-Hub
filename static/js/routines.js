@@ -173,11 +173,13 @@ function routineForm(r,done,project_id){
   const save=el('button',r?'Save routine':'Add routine','primary'),cancel=el('button','Cancel','sm ghost');cancel.type='button';cancel.onclick=finish;
   const actions=el('div',undefined,'row-actions');actions.append(save,cancel);
   const recipe=recipeFields(r,project_id);recipe.kind.addEventListener('change',()=>{text.required=!recipe.kind.value});
+  const whose=project_id&&!r?el('p',undefined,'small-note routine-whose'):null;   // 1.312.6: made inside a project, it is the project's only with a recipe: said where it is added
+  if(whose){whose.setAttribute('role','status');const say=()=>{whose.textContent=recipe.kind.value?'It belongs to the project chosen above.':'Without a recipe it belongs to the whole hub, not to this project: pausing the project does not hold it.';save.textContent=recipe.kind.value?'Add routine':'Add routine for the whole hub'};recipe.kind.addEventListener('change',say);say()}
   const blanks=typeof pbEditor==='function'?pbEditor({text:()=>text.value,fields:r?.blanks,fresh:!r,alone:()=>!!kind.value}):null;   // 1.244.0: blanks such as {{goal}} (static/js/prompt-blanks.js)
   if(blanks){text.addEventListener('input',blanks.sync);kind.addEventListener('change',blanks.sync)}
   const room=typeof roomRoutineField==='function'?roomRoutineField(r):null;   // hub 1.274.0: when there is room (static/js/plan-room.js)
   if(room){const show=()=>{room.box.hidden=!kind.value};kind.addEventListener('change',show);show()}
-  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),...(blanks?[blanks.box]:[]),recipe.box,onL,...(room?[room.box]:[]),actions);
+  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),...(blanks?[blanks.box]:[]),recipe.box,onL,...(room?[room.box]:[]),...(whose?[whose]:[]),actions);
   const draft=typeof wdDraft==='function'?wdDraft({key:'routine:'+(r?.id||'new'+(project_id?':'+project_id:'')),fields:{text,name,to,agent,needs,kind,every,unit,at,on,...Object.fromEntries(days.map(i=>['day_'+i.value,i]))},into:form,old:!!r,left:()=>recipe.kind.options?.length&&recipe.kind.value!==(r?.recipe?.kind||'')||room?.box.querySelector?.('input')?.checked!==(room?!!r?.room:undefined)?'Choose its recipe and whether it waits for room again.':''}):null;form.wdKeep=draft;if(draft)form.addEventListener('change',()=>draft.typed());   // 1.305.0: static/js/drafts.js
   form.onsubmit=busyHandler(save,async()=>{
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';

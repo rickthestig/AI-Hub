@@ -4,7 +4,8 @@
 (()=>{
   let last=Date.now();
   const used=()=>{last=Date.now()};
-  for(const kind of ['pointerdown','pointermove','keydown','wheel','touchstart'])addEventListener(kind,used,{capture:true,passive:true});
+  for(const kind of ['pointerdown','pointermove','keydown','wheel','touchstart','aihub-used'])   // 1.310.0, aihub-used: a press inside a plugin's screen (static/js/plugin-host.js)
+    addEventListener(kind,used,{capture:true,passive:true});
   const real=window.fetch;if(!real)return;
   window.fetch=function(input,init){
     const url=typeof input==='string'?input:'';

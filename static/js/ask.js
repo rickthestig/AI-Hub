@@ -140,12 +140,15 @@ function askRefocus(prev,d,saved){
 }
 /* Build and show one question; resolves with its answer when the pop-up has closed. spec: {title,text,lines,fields,yes,no,danger,
    single (one Close button), answer(values) -> what to resolve, cancelled (the "no" answer), check(values) -> a problem or '',
-   expect, accept, expectLabel, mismatch (askTyped)} */
+   expect, accept, expectLabel, mismatch (askTyped)}. 1.310.0, for what a plugin's screen asks (static/js/plugin-host.js): from (a line of the hub's own above the
+   title that says who asks), node (an element under the text) and arm (milliseconds before yes works; focus starts on no, so a key or a click meant for
+   what was there before answers nothing) */
 function askShow(spec){
   const id='ask-'+(++askState.n);
   const d=askNode('dialog',undefined,'ask-dialog'+(spec.danger?' ask-danger':'')+(spec.single?' ask-tell':'')),form=askNode('form',undefined,'ask-form'),body=askNode('div',undefined,'ask-body');
   form.noValidate=true;form.setAttribute('novalidate','');form.method='dialog';
   let labelled='',describedby=[];
+  if(spec.from){const f=askNode('p',spec.from,'ask-from muted');f.id=id+'-from';form.append(f);describedby.push(f.id)}
   if(spec.title){const h=askNode('h2',spec.title);h.id=id+'-title';form.append(h);labelled=h.id}
   if(spec.text){
     const t=askNode('div',undefined,'ask-text');t.id=id+'-text';
@@ -153,6 +156,7 @@ function askShow(spec){
     body.append(t);
     if(labelled)describedby.push(t.id);else labelled=t.id;
   }
+  if(spec.node){const n=askNode('div',undefined,'ask-node');n.id=id+'-node';n.append(spec.node);body.append(n);describedby.push(n.id)}
   if(spec.expect!==undefined){   // askTyped: the name to type, as text that can be selected and copied
     const p=askNode('p',undefined,'ask-expect-line');p.append(askNode('span',spec.expectLabel||'Type this to go on: '),askNode('strong',spec.expect,'ask-expect'));
     p.id=id+'-expect';body.append(p);describedby.push(p.id);
@@ -173,6 +177,7 @@ function askShow(spec){
   actions.append(yes);
   if(body.firstChild)form.append(body);
   form.append(actions);d.append(form);
+  let armed=!spec.arm;if(!armed){let t=0;const wait=()=>{clearTimeout(t);t=setTimeout(()=>{armed=true;yes.disabled=false},spec.arm)};yes.disabled=true;wait();yes.parentNode?.addEventListener?.('pointerdown',()=>{if(!armed)wait()})}
   const values=()=>{const out={};fields.forEach((x,i)=>{out[x.f.name||'f'+i]=x.get()});return out};
   const matches=()=>{const typed=String(fields[0].get()).trim();return typed!==''&&[spec.expect,...(spec.accept||[])].some(e=>typed===String(e).trim())};
   if(spec.expect!==undefined){const sync=()=>{yes.disabled=!matches()};sync();d.addEventListener('input',sync)}
@@ -192,7 +197,7 @@ function askShow(spec){
       resolve(answer);
     };
     const submit=()=>{
-      if(done)return;
+      if(done||!armed)return;
       const all=values();let first=null;
       for(const x of fields){const msg=x.check(all);x.setError(msg);if(msg&&!first)first=x}
       let whole='';
@@ -229,13 +234,13 @@ function askShow(spec){
       if(!prev&&askState.last&&Date.now()-askState.lastAt<1500&&askState.last.isConnected!==false)prev=askState.last;
       (document.body||document.documentElement).append(d);
       const first=fields.find(x=>x.input);
-      const target=spec.danger&&!fields.length&&no?no:(first?first.input:yes);
+      const target=(spec.danger||spec.arm)&&!fields.length&&no?no:(first?first.input:yes);
       target.setAttribute('autofocus','');
       try{if(prev&&typeof accRemember==='function')saved=accRemember(prev)}catch(e){}
       if(typeof openDialog==='function')openDialog(d);else d.showModal();
       // focus is put back here (a disabled button is waited for); access-keys.js would try at once, land on the next row and say the item is gone
       try{if(typeof accOpeners!=='undefined'&&accOpeners.delete)accOpeners.delete(d)}catch(e){}
-      if(spec.single&&!fields.length&&body.scrollHeight>body.clientHeight)body.tabIndex=0;   // a long result can be scrolled with the keyboard
+      if((spec.single||spec.node)&&!fields.length&&body.scrollHeight>body.clientHeight)body.tabIndex=0;   // a long result can be scrolled with the keyboard
       if(target.focus)target.focus();
       if(first&&target===first.input&&typeof target.select==='function'&&['text','number','email','url'].includes(first.type))try{target.select()}catch(e){}
     }catch(e){settled=true;done=true;try{d.remove()}catch(x){}reject(e)}
@@ -250,14 +255,14 @@ function askOpen(spec){
 /* Yes or no. The yes button is named for the act ("Delete memory"); danger:true colours it as a risk and puts focus on Cancel. */
 function askYesNo(opts){
   const o=askOpts(opts);
-  return askOpen({title:o.title,text:o.text,lines:o.lines,yes:o.yes||'Yes',no:o.no,danger:!!o.danger,cancelled:false,answer:()=>true});
+  return askOpen({title:o.title,text:o.text,lines:o.lines,from:o.from,node:o.node,arm:o.arm,yes:o.yes||'Yes',no:o.no,danger:!!o.danger,cancelled:false,answer:()=>true});
 }
 /* One line of text (or several with multiline:true; a number or a date with type). Resolves the text, or null when cancelled. */
 function askText(opts){
   const o=askOpts(opts);
   const f={name:'value',label:o.label,value:o.value,hint:o.hint,placeholder:o.placeholder,required:o.required,multiline:o.multiline,type:o.type,maxlength:o.maxlength,
     min:o.min,max:o.max,step:o.step,whole:o.whole,none:o.none,rows:o.rows,check:o.check};
-  return askOpen({title:o.title,text:o.text,fields:[f],yes:o.yes,no:o.no,danger:!!o.danger,cancelled:null,answer:v=>v.value});
+  return askOpen({title:o.title,text:o.text,from:o.from,fields:[f],yes:o.yes,no:o.no,danger:!!o.danger,cancelled:null,answer:v=>v.value});
 }
 /* Pick one of a few things: a list for a few options, a drop-down for many. Resolves the option's value, or null when cancelled. */
 function askChoice(opts){

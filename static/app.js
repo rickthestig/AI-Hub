@@ -98,8 +98,12 @@
       for(const [k,label] of TEXTURES)grid.append(picker('texture-pick','texture',k,label,'tex-swatch tex-'+k,v=>{tex=v;save('aihub-texture',v)}));
       const actions=el('div',undefined,'actions'),close=el('button','Done','primary');close.type='button';close.onclick=()=>dlg.close();
       actions.append(close);
-      dlg.append(h,el('p','Kept in this browser, and on your account while syncing is on (Settings, General, Your account). Every colour theme works with the Auto, Dark and Light themes, and any texture and see-through level goes with any colour theme.','muted small-note'),grid,actions);
+      dlg.append(h,el('p','Kept in this browser, and on your account while syncing is on (Settings, Your account). Every colour theme works with the Auto, Dark and Light themes, and any texture and see-through level goes with any colour theme.','muted small-note'),grid,actions);
       dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
+      dlg.addEventListener('close',()=>setTimeout(()=>{   // 1.307.0: opened from the Settings menu, which closed: the keyboard goes to its button
+        const at=document.activeElement,t=document.getElementById('settings-toggle');
+        if(!at||at===document.body)(t&&t.offsetParent?t:document.getElementById('main'))?.focus({preventScroll:true});
+      },0));
       document.body.append(dlg);
     }
     apply();

@@ -296,6 +296,33 @@ class StaticBundleAndCacheTests(unittest.TestCase):
         self.assertNotIn('look.js', r_classic.text)
         self.assertNotIn('id="look-toggle"', r_classic.text)
 
+    def test_every_page_of_its_own_names_the_version_of_what_it_loads(self):
+        # 1.312.6: a proxy in front of the hub kept the clash screen's old styles for hours after an update. The pages are found by looking, so a new one is in this test by itself.
+        v = self.server.asset_hash()
+        pages = sorted(p.name for p in (ROOT / 'static').glob('*.html') if p.name != 'index.html')
+        for want in ('alerts.html', 'clashes.html', 'login-setup.html', 'me.html', 'preview.html', 'setup-guide.html'):
+            self.assertIn(want, pages)
+        for page in pages:
+            with self.subTest(page=page):
+                at = '/me' if page == 'me.html' else '/static/' + page
+                r = self.http.get(at, headers=self.web_html)
+                self.assertEqual((r.status_code, r.headers['cache-control']), (200, 'no-cache'))
+                self.assertIn("script-src 'self'", r.headers['content-security-policy'])
+                self.assertEqual(r.headers['x-frame-options'], 'DENY')
+                named = [x for x in re.findall(r'(?:src|href)="([^"]+)"', r.text) if re.search(r'\.(?:js|css)(?:\?|$)', x)]
+                self.assertTrue(named)
+                for x in named:
+                    self.assertTrue(x.endswith('?v=' + v), x)
+                    rel = x.split('?')[0]
+                    rel = rel[7:] if page == 'me.html' else rel
+                    self.assertIn(rel, self.server._asset_state()['tracked'])   # its text counts for the version, so the address changes with it
+                    got = self.http.get('/static/' + rel + '?v=' + v, headers=self.web)
+                    self.assertEqual((got.status_code, got.headers['cache-control']), (200, 'public, max-age=31536000, immutable'), x)
+                if page != 'me.html':
+                    self.assertEqual(self.http.get(at, headers=self.web).content, (ROOT / 'static' / page).read_bytes())   # who is no browser gets the file
+                    self.assertEqual(self.http.get(at, headers={**self.web_html, 'If-None-Match': r.headers['etag']}).status_code, 304)
+                    self.assertEqual(self.http.head(at, headers=self.web_html).content, b'')
+
     def test_bundle_integrity_and_node_syntax_check(self):
         v = self.server.asset_hash()
         core_js = self.http.get(f'/static/bundle-core.js?v={v}', headers=self.web).text

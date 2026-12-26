@@ -19,7 +19,7 @@ function searchWords(q){return[...new Set(String(q).toLowerCase().split(/\s+/).m
 function markWords(root,words){
   // Wrap matches of the search words in <mark> by splitting text nodes; never touches HTML. Returns the first mark.
   if(!words.length)return null;
-  const re=new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');
+  const re=new RegExp(words.map(w=>{const x=w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return words.length>1&&/^[\p{L}\p{N}]{1,3}$/u.test(w)?`(?<![\\p{L}\\p{N}_])${x}(?![\\p{L}\\p{N}_])`:x}).join('|'),'giu');   // 1.312.6: among other words, "on" is marked as a word of its own only, not inside "version"
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),nodes=[];let first=null,n;
   while((n=walker.nextNode()))if(!n.parentNode?.closest?.('svg'))nodes.push(n);   // 1.303.0: a drawing takes no <mark>
   for(const node of nodes){
@@ -39,6 +39,7 @@ function previewInfo(box,file,why){
 async function renderPreview(box,file,words=[]){
   // file: {project_id, revision, path, hash, size, parts}
   const seq=(box._seq=(box._seq||0)+1);
+  if(typeof pluginTabsFile==='function')pluginTabsFile(box,file);   // 1.310.0: Open in a plugin (static/js/plugin-tabs.js)
   box.replaceChildren(...skelRows(3));if(typeof wwText==='function')wwText(box,null);if(typeof rdHas==='function')rdHas(box,null);
   const type=IMAGE_TYPES[fileExt(file.path)];
   if(file.parts)return previewInfo(box,file,'Stored in parts: too large to preview.');
@@ -61,7 +62,7 @@ async function renderPreview(box,file,words=[]){
   if(typeof fvShow==='function'&&await fvShow(box,file,r.text,words))return;
   if(typeof mdIs==='function'&&mdIs(file.path))return mdPreview(box,file,r.text,words);   // Rendered or Source (static/js/markdown.js)
   const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,r.text);box.replaceChildren(pre);
-  const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>hit.scrollIntoView({block:'center'}));
+  const hit=markWords(pre,words);if(hit)requestAnimationFrame(()=>paneShow(hit));
 }
 function fileMeta(file){return[file.size==null?'':fmtBytes(file.size),'revision '+file.revision,file.parts?'stored in parts':''].filter(Boolean).join(' · ')}
 async function loadFileSizes(){
@@ -82,7 +83,7 @@ function resetFilePane(hasFiles){
   paneFile=null;fileInfo={sizes:{},parts:new Set()};
   $('file-pane').hidden=!hasFiles;$('file-pane-name').textContent='No file selected';$('file-pane-meta').textContent='';
   $('file-pane-download').hidden=true;$('file-pane-expand').hidden=true;if($('file-pane-history'))$('file-pane-history').hidden=true;
-  $('file-pane-body')._seq=($('file-pane-body')._seq||0)+1;
+  $('file-pane-body')._seq=($('file-pane-body')._seq||0)+1;if(typeof pluginTabsFile==='function')pluginTabsFile($('file-pane-body'),null);
   $('file-pane-body').replaceChildren(el('p','Select a file to preview it here.','muted preview-hint'));
 }
 function projectFile(path){return{project_id:current.id,revision:current.selected_revision,path,hash:current.manifest[path],size:fileInfo.sizes[path],parts:fileInfo.parts.has(path)}}
@@ -124,7 +125,7 @@ function fileHistoryButton(anchor,id,box,get){
 }
 function fileHistoryLine(v){
   const op=v.op==='add'?'added':v.op==='delete'?'deleted':'changed';
-  return[`Revision ${v.revision}`,op,new Date(v.created*1000).toLocaleString(),v.by,v.session?'session '+v.session:'',v.pruned?'history thinned':''].filter(Boolean).join(' · ');
+  return[`Revision ${v.revision}`,op,date(v.created),v.by,v.pruned?'history thinned':''].filter(Boolean).join(' · ');
 }
 const FILE_HISTORY_MAX=500;   // the most versions the hub lists for one file
 async function showFileHistory(box,file,n=50){
@@ -133,12 +134,12 @@ async function showFileHistory(box,file,n=50){
   let h;
   try{h=await api('file_history',{project_id:file.project_id,path:file.path,limit:Math.min(n+1,FILE_HISTORY_MAX)})}catch{h=null}
   if(box._seq!==seq)return;
-  const head=el('div',undefined,'actions start'),back=el('button','Back to the file','sm'),list=el('button','Back to history','sm');
-  back.type=list.type='button';list.hidden=true;head.append(back,list);
+  const head=el('div',undefined,'actions start'),back=el('button','Back to the file','sm'),list=el('button','Back to history','sm'),which=el('strong','','file-version');
+  back.type=list.type='button';list.hidden=which.hidden=true;which.setAttribute('role','status');head.append(back,list,which);   // which: the version you look at (1.307.0)
   back.onclick=run(()=>renderPreview(box,file.now||file));if(file.now)head.append(el('strong',file.path,'fm-old'));   // now: the file whose older path this is (1.299.0)
   if(!h){box.replaceChildren(head,el('p','This hub keeps no file history.','muted small-note'));return}
   const rows=el('div',undefined,'rows file-history'),version=el('div',undefined,'preview-box');version.hidden=true;
-  list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=true};
+  list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=which.hidden=true};
   for(const v of h.versions.slice(0,n)){
     const row=el('div',undefined,'token-row');const text=el('div');
     const line=el('p',fileHistoryLine(v));
@@ -147,7 +148,7 @@ async function showFileHistory(box,file,n=50){
     row.append(text);
     if(v.op!=='delete'&&!v.pruned){
       const view=el('button','View','sm');view.type='button';
-      view.onclick=run(async()=>{rows.hidden=true;list.hidden=false;version.hidden=false;await renderPreview(version,{...file,revision:v.revision,hash:v.hash,size:v.size,parts:false})});
+      view.onclick=run(async()=>{rows.hidden=true;list.hidden=false;version.hidden=which.hidden=false;which.textContent=`Revision ${v.revision}, ${date(v.created)}`;await renderPreview(version,{...file,revision:v.revision,hash:v.hash,size:v.size,parts:false})});
       row.append(view);
     }
     rows.append(row);

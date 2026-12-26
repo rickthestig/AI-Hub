@@ -180,7 +180,9 @@ dialog.popup .dialog-body>*+*{margin-top:var(--s5)}
 .part-fold.is-closed>:not(.part-head){display:none!important}
 .part-fold.is-closed>.part-head{margin:0;cursor:pointer;flex-wrap:wrap}
 .part-fold.is-closed>.part-head>:not(.part-toggle,.part-h,:has(.part-h)){display:none!important}
-.panel.part-fold.is-closed+.panel,.panel.settings-fold.is-closed+.panel{margin-top:var(--s2)}
+.panel.part-fold.is-closed+.panel,.panel.settings-fold.is-closed+.panel,.settings-slot>.panel:is(.part-fold,.settings-fold).is-closed{margin-top:var(--s2)}
+.settings-slot:has(>.panel.is-closed:last-child)+.panel{margin-top:var(--s2)}   /* 1.312.6: after a closed panel in a place of its own as after any other */
+#settings-view .panel>h2{font-size:var(--fs-md);letter-spacing:-.01em;line-height:1.35}
 .panel.is-closed>[data-said]:not([data-said=""])::after{content:attr(data-said);display:block;flex:1 1 100%;min-width:0;margin-top:4px;padding-right:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:var(--fs-sm);font-weight:400;line-height:1.45;letter-spacing:normal}
 .part-fold.is-closed:has(.settings-unsaved)>.part-head::before{content:"Unsaved changes";display:block;flex:1 1 100%;color:var(--accent-ink);font-size:var(--fs-sm);font-weight:500}
 .panel.settings-fold.is-closed>h3[data-said]{padding-bottom:14px}.panel.settings-fold.is-closed>h3[data-said] .settings-heading{padding-bottom:0}

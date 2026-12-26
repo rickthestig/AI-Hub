@@ -22,7 +22,7 @@ const view=(problems,o={})=>({checked:Date.now()/1000,count:30,red:problems.filt
     p.run('window').hubAsk=async(op,a)=>{busy++;try{return await ask(op,a)}finally{busy--}};p.run('api=(op,a)=>{calls.push([op,a]);return hubAsk(op,JSON.parse(JSON.stringify(a||{})))}');
     const tick=async()=>{for(let still=0;still<3;){await settle();await new Promise(r=>setTimeout(r,5));still=busy?0:still+1}},box=p.nodes['hub-health'];
     p.run('hubHealthRefresh(true)');await tick();const git='git-link:'+at.project,pc='client-old:'+at.computer;
-    let t=flat(p,box);assert.equal(box.hidden,false);assert.match(t,/What is wrong/);assert.match(t,/things need a look\. 34 things checked/);assert.match(flat(p,line(p,git)),/Worth a look: The Git link of .* fails Saves do not reach .* The repository was not found/);
+    let t=flat(p,box);assert.equal(box.hidden,false);assert.match(t,/What is wrong/);assert.match(t,/things need a look\. 33 things checked/);assert.match(flat(p,line(p,git)),/Worth a look: The Git link of .* fails Saves do not reach .* The repository was not found/);
     assert.match(flat(p,line(p,pc)),new RegExp(at.name+' has an older AI Hub client'));assert.match(t,/Checked, and fine \(\d+\)/);assert.match(t,/Webhooks/);
     assert.equal(by(p,'open:'+git).href,`#project/${at.project}/settings`);
     by(p,'fix:'+pc).onclick({});await tick();t=flat(p,line(p,pc));assert.match(t,new RegExp(`Asked ${at.name} to update\\. Waiting for it\\.`));assert(!by(p,'fix:'+pc),'no second press while it waits');assert.match(p.run('toasts').join(),/Waiting for it/);

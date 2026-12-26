@@ -13,12 +13,13 @@ What must hold here:
   taken out of the words. Files are read for the README and the start page only, and counted by their endings, without those that never leave (share_links).
 - Every sentence keeps the numbers of its facts ([3]), as in Ask the hub; a number that was not sent is taken out, and a sentence without one is marked.
 - Owners only. A draft is data: nothing here saves it into the project or sends it anywhere. The last WU_KEEP of a person in a project are kept."""
-import json, re, secrets, time
+import contextvars, datetime, html, json, re, secrets, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.holds import HELD_PROJECTS, HELD_USERS, RT_GONE
 from hubstore.hub_answers import _REF, _refs, ask_parts
 from hubstore.lookups import project
+from hubstore.real_work import rw_undone
 from hubstore.text_runs import TEXT_DONE, TEXT_PROMPT, text_clean, text_look, text_run_result, text_run_start, text_run_stop, text_run_writers
 
 WU_KINDS=dict(
@@ -64,9 +65,33 @@ def _prose(text):
  text=re.sub(r'(?s)<!--.*?-->|```.*?(?:```|$)','',text[:20000]); out=[]
  for line in text.split('\n'):
   line=re.sub(r'\[([^\[\]\n]*)\]\([^()\n]*\)',r'\1',re.sub(r'!\[[^\[\]\n]*\]\([^()\n]*\)','',line)).strip()   # pictures and badges go, a link keeps its words
-  if not re.match(r'#|\||<|---|===',line): out.append(line)
+  if not re.match(r'#|\||<|---|===',line): out.append(_plain(line))
  return '\n'.join(out).strip()
-def _day(t): return time.strftime('%Y-%m-%d',time.gmtime(t)) if t else ''
+def _plain(line):
+ """One line without its Markdown and HTML marks (1.307.0): the words only."""
+ line=re.sub(r'^(?:>\s*)+','',line); line=re.sub(r'^\[!\w+\]\s*','',line); line=re.sub(r'^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?','',line)
+ line=re.sub(r'\[\^[^\]\s]+\]:?','',line); line=re.sub(r'</?[A-Za-z][^<>\n]*>',' ',line)
+ line=re.sub(r'`+([^`\n]*)`+',r'\1',line); line=re.sub(r'(\*\*\*|\*\*|~~|==)(?=\S)(.+?)(?<=\S)\1',r'\2',line)
+ line=re.sub(r'(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\w*])',r'\1',line); line=re.sub(r'(?<!\w)(__|_)(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)',r'\2',line)
+ return re.sub(r'[ \t]{2,}',' ',html.unescape(line)).strip()
+def _undone(c,pid,rows):
+ """The revisions that count for nothing any more (1.307.0), rows newest first: what a restore of the whole project went back over (restored_from), what was taken back out
+ (take_outs), and what the portal's own Undo put back (its save is called "Undo: " and the title of the save it undoes; its event id says that the portal made it)."""
+ off=set(); over=[]; undo={}; out={}
+ for r in c.execute("SELECT revision,back,landed FROM take_outs WHERE project=? AND task='' AND landed IS NOT NULL ORDER BY landed",(pid,)): out[r['revision']]=not r['back']; off.add(r['landed'])
+ off|={r for r,is_out in out.items() if is_out}
+ for r,m in rows:
+  if any(a<r<b for a,b in over): off.add(r); continue
+  if isinstance(m.get('restored_from'),int) and not m.get('restored_files'): over.append((m['restored_from'],r))
+  if rw_undone(undo,m): off.add(r)
+ return off
+_ZONE=contextvars.ContextVar('wu_zone',default=datetime.timezone.utc)   # 1.312.6: the zone of whoever asks, so that a day here is the day the page shows beside it
+def wu_zone(tz='',utc_offset=None):
+ """For the call that is running: its days are days in this zone (a name, else minutes east of UTC); neither given, UTC as before."""
+ from hubstore.day_by_day import _dd_zone
+ zone=_dd_zone(tz,utc_offset)[0]   # refuses what is no zone
+ _ZONE.set(datetime.timezone(datetime.timedelta(minutes=utc_offset)) if not tz and utc_offset is not None else zone)
+def _day(t): return datetime.datetime.fromtimestamp(t,_ZONE.get()).strftime('%Y-%m-%d') if t else ''
 
 # ---- gathering ---------------------------------------------------------------------------------------------------------------------------------------
 def _since(c,pid,since):
@@ -80,7 +105,7 @@ def _since(c,pid,since):
   r=c.execute('SELECT created FROM checkpoints WHERE project=? AND revision=?',(pid,n)).fetchone() or c.execute('SELECT created FROM pruned WHERE project=? AND revision=?',(pid,n)).fetchone()
   if not r: raise ValueError(f'This project has no revision {n}')
   return r[0]+0.000001,f'after revision {n}'
- try: return time.mktime(time.strptime(str(since),'%Y-%m-%d')),f'since {since}'
+ try: return datetime.datetime.strptime(str(since),'%Y-%m-%d').replace(tzinfo=_ZONE.get()).timestamp(),f'since {since}'   # 1.312.6: that day in the reader's zone
  except (ValueError,OverflowError): raise ValueError('Write the day as 2026-12-01, or a revision as its number') from None
 def _by_agent(meta,agent): return bool(agent or meta.get('model') or str(meta.get('event_id') or '').startswith(('task-','worker-')))
 def _by_hand(meta): return not str(meta.get('event_id') or '').startswith('portal-write-up-') and (   # those words are a writer's
@@ -114,21 +139,26 @@ def _facts(c,pid,kind,since=''):
  # What was built: what somebody named, what the board finished, what saves say.
  saves=[]; agents={}; by_agent=by_hand=unsaid=0; signed={r[0]:r[1] for r in c.execute("SELECT revision,agent FROM provenance_records WHERE project=? AND agent<>''",(pid,))}
  names={r['revision']:r['name'] for r in c.execute('SELECT revision,name FROM revision_names WHERE project=?',(pid,))}; told=set(); next_=None
- for r in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? AND created>=? ORDER BY revision DESC LIMIT ?',(pid,start,WU_SCAN)).fetchall():
-  m=json.loads(r['metadata'])
+ scan=[(r,json.loads(r['metadata'])) for r in c.execute('SELECT revision,created,metadata FROM checkpoints WHERE project=? AND created>=? ORDER BY revision DESC LIMIT ?',(pid,start,WU_SCAN)).fetchall()]
+ gone=_undone(c,pid,[(r['revision'],m) for r,m in scan])
+ for r,m in scan:
   if _hub_own(m): continue
   a=signed.get(r['revision'],'')
   if _by_agent(m,a): by_agent+=1; n=a or str(m.get('model') or ''); agents[n]=agents.get(n,0)+bool(n)
   elif _by_hand(m): by_hand+=1
   else: unsaid+=1
   if next_ is None and str(m.get('next_steps') or '').strip(): next_=(r['revision'],r['created'],str(m['next_steps']))
+  if r['revision'] in gone: continue
   said=' '.join(str(m.get('summary') or '').split()); same=said.casefold()
   if len(said)>12 and same not in told and not _SMALL.match(said): told.add(same); saves.append(dict(revision=r['revision'],at=r['created'],text=said))
  for rev,name in sorted(names.items()):
   at=c.execute('SELECT created FROM checkpoints WHERE project=? AND revision=?',(pid,rev)).fetchone()
   if at and at[0]>=start: add(f'name:{rev}','built',f'Revision {rev} was named "{name}"',at[0],revision=rev)
+ out_=c.execute("SELECT 1 FROM take_outs WHERE project=? AND task<>'' AND landed IS NOT NULL LIMIT 1",(pid,)).fetchone()   # a task whose work was taken back out was not built (1.307.0)
+ from hubstore.take_out import take_mark
  done=c.execute("SELECT id,title,COALESCE(finished,updated) AS at FROM board_tasks WHERE project=? AND status='done' AND kind='task' AND COALESCE(finished,updated)>=? ORDER BY at DESC LIMIT ?",(pid,start,WU_TASKS*3)).fetchall(); n=0
  for t in done:
+  if out_ and take_mark(c,c.execute('SELECT * FROM board_tasks WHERE id=?',(t['id'],)).fetchone()): continue
   if n<WU_TASKS and ' '.join(t['title'].split()).casefold() not in told: n+=add('task:'+t['id'],'built','Finished board task: '+t['title'],t['at'],n<20 or not far,task=t['id'])
  for s in (_spread(saves[::-1],WU_SAVES)[::-1] if far else saves[:WU_SAVES]): add(f"save:{s['revision']}",'built','A save says: '+s['text'],s['at'],revision=s['revision'])
  if len(saves)>WU_SAVES: w.saves=len(saves)-WU_SAVES

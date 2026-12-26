@@ -1,0 +1,7 @@
+/* Only what _hub/aihub.css does not have. Colours and spaces come from the hub's variables, so light, dark and other colours fit by themselves. */
+#add{margin-bottom:var(--s3)}
+.item{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.item label{flex:1 1 14rem;min-width:0;margin:0;color:var(--text);font-size:var(--fs-base)}
+.item.done label{color:var(--muted);text-decoration:line-through}
+details{margin-top:var(--s4)}
+summary{padding:var(--s2) 0;cursor:pointer}

@@ -55,7 +55,7 @@ async function previewOpenHubLoad(){
       const most=el('select');for(let h=1;h<=8;h++){const o=el('option',h===1?'1 hour':h+' hours');o.value=h;o.selected=h===g.longest;most.append(o)}
       most.id='preview-open-longest';most.onchange=busyHandler(most,async()=>{try{await api('preview_open_set',{longest:Number(most.value)})}catch(e){most.value=g.longest;throw e}notice('Saved.');await previewOpenHubLoad()});
       const ml=el('label','The longest one may stay open');ml.append(most);box.append(ml);
-      box.append(el('h4','Projects'),el('p','Members of a ticked project may open the previews of its tasks from their own page.','muted small-note'));
+      box.append(el('h4','Projects'),el('p','Members of a ticked project may open its previews from their own page.','muted small-note'));
       const rows=el('div',undefined,'rows');
       for(const p of g.projects){
         const c=el('input'),pl=el('label',undefined,'inline');c.type='checkbox';c.checked=p.on;

@@ -22,6 +22,17 @@ function moveNavIndicator(){
   list.classList.add('has-indicator');
   requestAnimationFrame(()=>list.classList.add('ready'));
 }
+/* 1.307.0: Settings, Approvals is the page that Review in the menu opens: it says so, and the menu shows where you are. Called when the view or the Settings tab changes. */
+function viewReview(){
+  const b=$('review-tab'),on=!!b&&currentView==='settings'&&typeof settingsTabs==='object'&&!!settingsTabs&&settingsTabs.current==='approvals';
+  if(currentView==='settings'){
+    $('title').textContent=on?'Review':HEAD.settings[1];
+    $('settings-tab')?.classList.toggle('active',!on);
+    for(const id of ['settings-toggle','settings-tab']){const s=$(id);if(s)if(on)s.removeAttribute('aria-current');else s.setAttribute('aria-current','page')}   // 1.312.6: the button of the menu too
+  }
+  if(b){b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+  moveNavIndicator();if(typeof polishTitle==='function')polishTitle();
+}
 function view(name){
   const prev=currentView;currentView=name;
   if((prev!==name||name==='detail')&&typeof noticeSettled==='function')noticeSettled();   // 1.258.1: 'detail' is another project (openProject)
@@ -36,9 +47,11 @@ function view(name){
   if($('home-task'))$('home-task').hidden=name!=='home'||!$('home-task').onclick||!portalMay('board_task_add');
   $('new-project').hidden=['connections','board','talk','skills','memories','status','settings'].includes(name);
   document.body.dataset.view=name;
+  if(typeof pluginTabsView==='function')pluginTabsView(name);   // 1.310.0: a plugin's screen closes when you leave its project (static/js/plugin-tabs.js)
   const h=HEAD[name];
   if(h){$('eyebrow').textContent=h[0];$('title').textContent=h[1];$('subtitle').textContent=h[2]}
-  moveNavIndicator();
+  viewReview();
+  if(prev!==name&&typeof glossHide==='function')glossHide();   // 1.307.0: a word's tip does not stay over the next page
   if(prev!==name){
     window.scrollTo(0,0);
     anim($(name+'-view'),[{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:300});
@@ -110,17 +123,27 @@ function reveal(nodes){
 }
 async function refresh(){if(!projects.length)$('project-list').replaceChildren(...skelCards(6));projects=await api('list_projects');$('project-list').removeAttribute('aria-busy');renderProjects(true)}
 function skelCards(n){const out=[];for(let i=0;i<n;i++){const c=el('div',undefined,'card skel-card');c.append(skel('sq'),skel('w60 tall'),skel('w90'),skel('w70'),skel('w40 thin'));out.push(c)}return out}
-function resumeText(){const c=current.checkpoint;return `Continue project "${current.name}" (${current.id}), revision ${current.selected_revision}.\nFirst pull the latest project files with the AI Workspace client.\nRead the shared checkpoint and inspect the files before changing them.\n\nLast prompt:\n${c.prompt||'No prompt saved yet.'}\n\nCompleted:\n${c.summary||'No checkpoint yet.'}\n\nNext steps:\n${c.next_steps||'Review the project and ask what to do next.'}\n\nSave an updated checkpoint when finished.`}
+/* hub 1.307.0: the hub's own saves (start page, merged notes, a README refresh) are passed over, and the last prompt and next steps anyone named stay until there are newer ones:
+   current.work (hubstore/real_work.py) is there where the selected revision does not say it all itself. Each part then names the revision it is from. */
+function resumeParts(){
+  const c=current.checkpoint||{},w=current.work;if(!w)return {done:c.summary,prompt:c.prompt,next:c.next_steps,from:()=>''};
+  return {done:w.done&&w.done.text,prompt:w.prompt&&w.prompt.text,next:w.next&&w.next.text,from:k=>w[k]?` (from revision ${w[k].revision})`:''};
+}
+function resumeText(){const c=resumeParts();return `Continue project "${current.name}" (${current.id}), revision ${current.selected_revision}.\nFirst pull the latest project files with the AI Workspace client.\nRead the shared checkpoint and inspect the files before changing them.\n\nLast prompt${c.from('prompt')}:\n${c.prompt||'No prompt saved yet.'}\n\nCompleted${c.from('done')}:\n${c.done||'No checkpoint yet.'}\n\nNext steps${c.from('next')}:\n${c.next||'Review the project and ask what to do next.'}\n\nSave an updated checkpoint when finished.`}
 
 // The main menu, kept in this browser only: a few pages, and the rest under More. Routes and authorization remain with the existing views.
 function setupHubNavigation(){
   const nav=document.querySelector('.nav-list');
   if(!nav||$('nav-customize'))return;
   const presets={
-    simple:['home','projects','board','talk'],
-    developer:['home','projects','board','talk','skills','memories','connections','status'],
-    administrator:['home','status','connections','board','talk','projects','skills','memories']
+    simple:['home','projects','board','review','talk'],
+    developer:['home','projects','board','review','talk','skills','memories','connections','status','work-log'],
+    administrator:['home','status','connections','board','review','talk','projects','skills','memories']
   };
+  const entry=(id,label)=>{const b=el('button',undefined,'nav nav-extra');b.type='button';b.id=id;b.append(el('span',label));return b};
+  // Review (the decisions that wait for you: Settings, Approvals) and the Work Log are entries like the others: 1.307.0
+  for(const [id,label,open] of [['review-tab','Review',typeof approvalsOpen==='function'&&(()=>approvalsOpen())],['work-log-tab','Work Log',typeof workLogOpen==='function'&&(()=>workLogOpen())]])
+    if(open&&!$(id)){const b=entry(id,label);b.onclick=open;nav.insertBefore(b,$('settings-tab'))}
   const tabs=presets.developer.filter(k=>$(k+'-tab'));
   // hub 1.286.0: one menu, the short one, and the rest under More. What somebody had picked themselves before (v1) is kept; the old full menu is not.
   const key='aihub.navigation.v2';
@@ -130,15 +153,13 @@ function setupHubNavigation(){
     saved=now?JSON.parse(now)||{}:was&&was.mode!=='developer'&&Array.isArray(was.picks)?was:{};
   }catch{}
   let mode=Object.hasOwn(presets,saved.mode)?saved.mode:'simple';
-  let picks=Array.isArray(saved.picks)?tabs.filter(k=>saved.picks.includes(k)):presets[mode];
+  // a choice kept before 1.307.0 could not name Review, which always showed
+  let picks=Array.isArray(saved.picks)?tabs.filter(k=>saved.picks.includes(k)||k==='review'&&!saved.whole):presets[mode];
   const button=(label,cls='ghost sm')=>{
     const b=el('button',label,cls);b.type='button';return b;
   };
-  const entry=(id,label)=>{const b=el('button',undefined,'nav nav-extra');b.type='button';b.id=id;b.append(el('span',label));return b};
-  const more=entry('more-tab','More'),edit=entry('nav-customize','Edit this menu'),log=typeof workLogOpen==='function'?entry('work-log-tab','Work Log'):null;
-  const review=typeof approvalsOpen==='function'?entry('review-tab','Review'):null;   // the decisions that wait for you (Settings, Approvals)
-  if(review){review.onclick=()=>approvalsOpen();nav.insertBefore(review,$('settings-tab'))}
-  nav.insertBefore(more,$('settings-tab'));if(log){log.onclick=()=>workLogOpen();nav.insertBefore(log,$('settings-tab'))}
+  const more=entry('more-tab','More'),edit=entry('nav-customize','Edit this menu');
+  nav.insertBefore(more,$('settings-tab'));
   nav.insertBefore(edit,$('settings-tab'));
   let expanded=false;
   function apply(){
@@ -147,10 +168,8 @@ function setupHubNavigation(){
       const tab=$(k+'-tab');if(!tab)continue;
       const secondary=k!=='home'&&!picks.includes(k);
       tab.classList.toggle('nav-secondary',secondary&&!expanded);
-      nav.insertBefore(tab,secondary?log||edit:more);   // the rest comes after More, which opens and closes it
-      if(k==='board'&&review)nav.insertBefore(review,more);
+      nav.insertBefore(tab,secondary?edit:more);   // the rest comes after More, which opens and closes it
     }
-    if(log)log.hidden=!expanded;
     edit.hidden=!expanded;
     more.children[0].textContent=expanded?'Less':'More';
     more.setAttribute('aria-expanded',String(expanded));
@@ -171,14 +190,14 @@ function setupHubNavigation(){
     for(const k of tabs){
       const label=el('label'),box=el('input');box.type='checkbox';
       box.checked=k==='home'||picks.includes(k);box.disabled=k==='home';
-      label.append(box,HEAD[k][1]);list.append(label);boxes.set(k,box);
+      label.append(box,k==='review'?'Review':k==='work-log'?'Work Log':HEAD[k][1]);list.append(label);boxes.set(k,box);
     }
     select.onchange=()=>{for(const [k,box] of boxes)box.checked=presets[select.value].includes(k)};
     const actions=el('div',undefined,'actions'),cancel=button('Cancel'),save=button('Apply','primary sm');
     cancel.onclick=()=>shut(dialog);
     save.onclick=()=>{
       mode=select.value;picks=tabs.filter(k=>boxes.get(k).checked);
-      try{localStorage.setItem(key,JSON.stringify({mode,picks}))}catch{notice('Navigation changed for this session only.')}
+      try{localStorage.setItem(key,JSON.stringify({mode,picks,whole:true}))}catch{notice('Navigation changed for this session only.')}
       expanded=false;apply();shut(dialog);
     };
     actions.append(cancel,save);

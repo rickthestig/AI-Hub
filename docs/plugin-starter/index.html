@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project checklist</title>
+<link rel="stylesheet" href="_hub/aihub.css">
+<link rel="stylesheet" href="style.css">
+<script src="_hub/aihub.js"></script>
+<script src="checklist.js" defer></script>
+</head>
+<body>
+<h1 class="sr-only">Project checklist</h1>
+<form id="add" class="row" hidden>
+<input id="what" class="grow" maxlength="300" placeholder="Something to do" aria-label="Something to do" autocomplete="off">
+<button class="primary">Add</button>
+</form>
+<div class="toolbar">
+<input id="find" type="search" placeholder="Search" aria-label="Search the list">
+<button id="save" type="button" hidden>Save as a file</button>
+</div>
+<p id="count" class="muted" role="status">Opening the list</p>
+<ul id="list" class="list"></ul>
+<div id="none" class="empty" hidden></div>
+<details id="import" hidden>
+<summary>Take in a list from a file</summary>
+<div class="row"><select id="from" aria-label="Markdown file"></select><button id="take" type="button">Take it in</button></div>
+</details>
+</body>
+</html>

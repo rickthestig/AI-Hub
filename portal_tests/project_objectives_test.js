@@ -8,7 +8,7 @@ function el(tag,textContent){
 }
 let release,allowed=false;
 const calls=[];
-const ctx={el,portalMay:()=>allowed,bSelect:()=>({value:'small',addEventListener(){}}),
+const ctx={el,countNoun:(n,w)=>n+' '+w+(n===1?'':'s'),portalMay:()=>allowed,bSelect:()=>({value:'small',addEventListener(){}}),
   bField:(_,input)=>input,bButton:(_,cls,click)=>({click}),api:(op,args)=>{
     calls.push([op,args]);return new Promise(resolve=>{release=resolve});
   }};
@@ -25,7 +25,10 @@ assert.equal(groups.goals.length,1);assert.equal(groups.goals[0].children.length
   assert.equal(result.children.length,0);
   size.value='big';const second=button.click();
   release({missing:['Missing image'],agents_ready:1,hosts:[]});await second;
-  assert.equal(result.children[1].textContent,'Missing image');
+  assert.equal(result.children[1].textContent,'Missing image.');
+  // hub 1.307.0: what holds the whole project comes first, and no computer is called ready under it
+  const third=button.click();release({held:{why:'Automation is paused for this project',where:'project'},missing:['Automation is paused for this project'],agents_ready:1,hosts:[{label:'eg',eligible:true,why:[]}]});await third;
+  assert.deepEqual(result.children.map(n=>n.textContent),['Nothing starts there now.','Automation is paused for this project.']);
   assert.equal(calls[1][1].project_id,'B');assert.equal(calls[1][1].size,'big');
   assert(calls.every(([op])=>op==='board_preflight'));
   console.log('Objective membership, readiness permissions and stale response handling passed');

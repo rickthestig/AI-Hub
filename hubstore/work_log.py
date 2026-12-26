@@ -102,7 +102,10 @@ def _deploy_of(c,project_id,revs):
  for (d,) in c.execute('SELECT device FROM homes WHERE project=? ORDER BY device',(project_id,)).fetchall():
   try: h=_home(c,project_id,d,max(revs))
   except Exception: continue
-  out.append(dict(home=h.get('label') or d,state=h['state'],revision=max(revs),live_revision=h.get('live_revision'),recovery=h.get('recovery'),
+  # 1.312.6: when that was: the end of the first deploy that brought it there, the last failure, or since when it waits; None when no task says so
+  k=h.get('task') or {}; first=c.execute("SELECT min(finished) FROM task_logs WHERE project=? AND target=? AND status='done' AND revision>=?",(project_id,d,max(revs))).fetchone()[0] if h['state']=='live' else None
+  at=first or (k.get('finished') if h['state'] in ('live','failed') else k.get('claimed') or k.get('created'))
+  out.append(dict(at=at,home=h.get('label') or d,state=h['state'],revision=max(revs),live_revision=h.get('live_revision'),recovery=h.get('recovery'),
    task=(h.get('task') or {}).get('id')))
  return out
 
@@ -173,7 +176,7 @@ def work_log_task(device_id='web',id: str=''):
   checks=bv_history(c,id)
   for v in checks: events.append(dict(at=v['at'],kind='check',text=f"Claims checked: {v['checked_verdict']}"+(f" (stale: {v['stale_why']})" if v['stale'] else ''),candidate=v['candidate']))
   for d in deploys:
-   events.append(dict(at=now,kind='deploy',text=f"Revision {d['revision']} on {d['home']}: {d['state']}"+(f"; recovery {d['recovery']['state']}" if d.get('recovery') else ''),revision=d['revision']))
+   events.append(dict(at=d['at'] or max((e['at'] or 0 for e in events),default=now),kind='deploy',text=f"Revision {d['revision']} on {d['home']}: {d['state']}"+(f"; recovery {d['recovery']['state']}" if d.get('recovery') else ''),revision=d['revision']))
   if t['status'] in ('done','cancelled') and not any(e['kind']=='close' for e in events):
    events.append(dict(at=t['finished'] or t['updated'],kind='close',text=('Cancelled' if t['status']=='cancelled' else 'Done')+': '+outcome['label'].lower()))
   events.sort(key=lambda e:(e['at'] or 0))

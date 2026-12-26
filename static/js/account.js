@@ -67,12 +67,12 @@ function accountRender(a){
   }
   // keys
   kids.push(el('h4',`Computers (${a.computers}) and connected apps (${a.apps})`));
-  if(!a.keys.length)kids.push(el('p','No keys yet. Add a computer on Connections, or connect an app such as Claude.','muted small-note'));
+  if(!a.keys.length)kids.push(el('p','No keys yet. Add a computer on Connect devices, or connect an app such as Claude.','muted small-note'));
   const list=el('div',undefined,'rows');list.id='account-keys';
   for(const k of a.keys)list.append(accountKeyRow(k));
   kids.push(list);
   if(a.keys.length>4&&typeof fold==='function')setTimeout(()=>fold(list,{keep:4,noun:'keys',key:'account-keys'}));
-  kids.push(el('p','Each computer and app keeps its own key, so you can rename, limit or revoke one without touching the others. Revoke keys on Connections.','muted small-note'));
+  kids.push(el('p','Each computer and app keeps its own key, so you can rename, limit or revoke one without touching the others. Revoke keys on Connect devices.','muted small-note'));
   // syncing
   kids.push(el('h4','Sync across devices'));
   const state=el('p','','small-note');

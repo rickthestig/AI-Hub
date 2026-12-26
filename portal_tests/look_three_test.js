@@ -52,7 +52,7 @@ function focusPage(){   // a page whose buttons lose the focus while they are of
     const p=page();p.env.MutationObserver=class{observe(){}};p.run(`var currentView='home',rows=[{client:'k',client_label:'x',agent:'claude',session:'s',state:'working',task:'T',updated:Date.now()/1000-3600,stale:true}];function pill(t){return el('span',t)}function timeEl(){return el('time')}
      function motionOK(){return false}function anim(){return null}function api(){return Promise.resolve(rows)}`);
     const home=p.make('section'),wrap=p.make('div'),t=p.make('button');home.id='home-view';t.id='toggle-archived';wrap.append(t);home.append(wrap);p.main.append(home);p.load('js/agents-now.js');await p.run('agentsNow()');
-    const said=p.text(p.document.getElementById('now-front'));assert.match(said,/No agent reports work right now\./);assert.doesNotMatch(said,/No agent is working/);
+    const said=p.text(p.document.getElementById('now-front'));assert.match(said,/Agents now1 without news/);assert.doesNotMatch(said,/No agent is working/);
   }
   { // the Work Log's tools: a title once, every field with a name, the task by its name, and why a cost is unknown
     const src=read('js/board.js'),p=env([],{pre:`function bButton(t,c,f){const b=el('button',t);b.onclick=f;return b}function bField(l,i){const n=el('label',l);n.append(i);return n}function bCheck(t,c){const i=el('input');i.type='checkbox';i.checked=c;const l=el('label',t);l.append(i);return [l,i]}

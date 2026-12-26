@@ -163,7 +163,7 @@ async function againMake(p){
   const settings=typeof boardSettingsState==='object'&&boardSettingsState||await api('board_settings').catch(()=>null);
   boardAdd({given:{title:g.draft.title,detail:g.draft.detail,project:g.draft.project,settings,note:'About a failure that keeps coming back. Read it and change what you like: nothing is made until you press Add.',
     send:sent=>{const {title,detail,kind,...add}=sent;return api('again_task',{id:p.id,title,detail,add})},
-    done:async t=>{notice(t.already?'Somebody was faster: there is a task for it already.':t.needs_yes?'Added: it waits for a yes, then the leader breaks it into tasks.':'Added: the leader breaks it into tasks.');await againRefresh()}}});
+    done:async t=>{notice(t.already?'Somebody was faster: there is a task for it already.':boardAddedWords(t));await againRefresh()}}});
 }
 function againShow(){   // #status/again
   const box=$('again');if(!box||box.hidden)return;

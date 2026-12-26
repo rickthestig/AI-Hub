@@ -94,7 +94,7 @@ async function statusLoad(){
   }
   const [s,tasks,devices,handoffs]=await Promise.all([
     api('hub_status'),
-    api('tasks_list',{limit:listWant('status-tasks',100,200)}),
+    api('tasks_list',{limit:listWant('status-tasks',100,200),open_first:true}),
     api('devices_list'),
     api('handoffs_list',{limit:listWant('status-handoffs',30,200)}),
     projects.length?null:api('list_projects').then(p=>{projects=p})
@@ -105,8 +105,8 @@ async function statusLoad(){
     stat('database size',fmtBytes(s.db_bytes),'',{sub:s.storage&&s.storage.storage==='postgres'?'PostgreSQL':''}),
     stat('free disk',fmtBytes(s.free_bytes)),
     stat('projects',s.projects,'',{sub:s.archived?`${s.archived} archived`:''}),
-    stat('checkpoints kept / pruned',`${s.checkpoints} / ${s.pruned}`),
-    stat('file storage',s.file_bytes==null?'n/a':fmtBytes(s.file_bytes),'',{count:false,sub:s.file_bytes==null?'':`every version · latest revisions ${fmtBytes(s.file_bytes_latest)} in ${s.files_latest} file(s)${s.upload_bytes?` · ${fmtBytes(s.upload_bytes)} in unfinished uploads`:''}`}),
+    stat('checkpoints kept / pruned',`${s.checkpoints.toLocaleString()} / ${s.pruned.toLocaleString()}`,'',{count:false}),
+    stat('file storage',s.file_bytes==null?'n/a':fmtBytes(s.file_bytes),'',{count:false,sub:s.file_bytes==null?'':`every version · latest revisions ${fmtBytes(s.file_bytes_latest)} in ${s.files_latest.toLocaleString()} file(s)${s.upload_bytes?` · ${fmtBytes(s.upload_bytes)} in unfinished uploads`:''}`}),
     stat('stored files',s.blobs),
     stat('devices seen in 24 h',`${s.devices_seen_24h} of ${s.devices}`),
     statusPop(stat('pending tasks',s.tasks_pending,s.tasks_pending?'warn':''),'tasks'),
@@ -214,7 +214,7 @@ function fullLogButton(id,pre){
 function statusTasksDraw(tasks,devices){
   const key='status-tasks';
   renderTasks(tasks.slice(0,listN(key,100)),devices);
-  listEnd($('task-list'),{key,start:100,cap:200,got:tasks.length,noun:'device tasks',foldKey:'task-list',load:async()=>statusTasksDraw(await api('tasks_list',{limit:listWant(key,100,200)}),devices)});
+  listEnd($('task-list'),{key,start:100,cap:200,got:tasks.length,noun:'device tasks',foldKey:'task-list',load:async()=>statusTasksDraw(await api('tasks_list',{limit:listWant(key,100,200),open_first:true}),devices)});
 }
 function statusHandoffsDraw(handoffs){
   const key='status-handoffs',hb=$('status-handoffs');   // in the Recent handoffs pop-up since 1.74.0
@@ -238,7 +238,7 @@ function renderTasks(tasks,devices){
   thead.append(head);
   const body=el('tbody');
   for(const t of tasks){
-    const tr=el('tr',undefined,t.status==='failed'?'bad':'');
+    const tr=el('tr',undefined,t.status==='failed'?'bad':['pending','running'].includes(t.status)?'is-open':'');   // 1.307.0: what still waits stays in sight too
     const at=t.finished||t.claimed||t.created;
     const result=typeof t.result==='string'?t.result:(t.result==null?'':JSON.stringify(t.result));
     const cell=el('td');
@@ -258,7 +258,7 @@ function renderTasks(tasks,devices){
   table.append(thead,body);
   wrap.append(table);
   box.append(wrap);
-  fold(box,{keep:10,rows:[...body.children],noun:'device tasks',pin:r=>r.classList.contains('bad')});
+  fold(box,{keep:10,rows:[...body.children],noun:'device tasks',pin:r=>r.classList.contains('bad')||r.classList.contains('is-open')});
 }
 let gcPreview=null;
 $('gc-preview').onclick=busyHandler($('gc-preview'),async()=>{

@@ -110,6 +110,17 @@ const buttons = (n, text) => n.all(x => x.tagName === 'BUTTON' && (!text || x.te
     assert.notStrictEqual(area(1).value, 'keep me');
   }
 
+  // Hub 1.307.0: Write my own starts from what is picked; the sign-in is asked for before the question; the rest of the save is named.
+  {
+    const one = JSON.parse(JSON.stringify(c)), f = one.files.find(x => x.status === 'clash'), asked = [];
+    f.regions = [{ ...f.regions[0], region: 1, project: 'mine\n', incoming: 'theirs', pick: 'both' }]; one.files = [f, { path: 'b.txt', status: 'merges' }, { path: 'c.txt', status: 'clean' }]; one.open = 0; one.ready = true;
+    p = await page('', '#' + id, op => op === 'clash_get' ? one : op === 'portal_whoami' ? { step_up: { url: '' } } : (asked.push(op), { revision: 5 }));
+    assert.strictEqual(p.byId['cl-files'].all(x => x.tagName === 'TEXTAREA')[0].value, 'mine\ntheirs');
+    assert.ok(p.byId['cl-left'].textContent.includes('The other 2 files of this save go in by themselves'));
+    await press(p, p.byId['cl-land']);
+    assert.deepStrictEqual(asked, []); assert.ok(p.byId['note'].textContent.startsWith('Confirm it is you first')); assert.strictEqual(p.byId['stepup'].hidden, false);
+  }
+
   // A maintainer's page (?me=1): the me_ operations, and the way back to /me.
   const seen = [];
   p = await page('?me=1', '', op => { seen.push(op); return { allowed: true, waiting: [{ id: c.id, kind: 'clash', title: c.summary, files: 2, project_name: 'P', asked_by: 'k', at: 1 }, { id: 'deploy:x', kind: 'deploy' }] }; });

@@ -38,6 +38,10 @@ vm.runInContext(read('board-views'),env);
   same(env.bvStatus(t3),{text:'Ready for your review',kind:'warn'});
   assert.equal(env.bvStatus(t4).text,'Paused · resume it to go on');assert.equal(env.bvStatus({...t4,flow_waits:'approval'}).text,'Waits for your approval in its flow');assert.equal(env.bvStatus({...t4,flow_waits:'person'}).text,'Waits for a person in its flow');
   assert.equal(env.bvStatus({status:'todo',kind:'product',parts:{done:1,todo:2}}).text,'1 of 3 tasks done');
+  // Hub 1.307.0: what its project holds it for, in the words of a card, and no "Being broken into tasks" for an item nobody may start.
+  const why='Automation is paused for this project: tests';
+  same(env.bvStatus({status:'todo',kind:'product',stopped:why}),{text:'Its project is paused',kind:'warn'});assert.equal(env.bvStatus({status:'todo',kind:'task',stopped:"Outside the policy's time window (it opens Mon 09:00 UTC)"}).text,"Waits for its project's hours");
+  assert.equal(env.bvStatus({status:'todo',kind:'task',stopped:"The project's policy does not let it hand board work out by itself"}).text,'Its project hands out nothing by itself');assert.equal(env.bvStatus({status:'todo',kind:'task',stopped:''}).text,'Queued');
   // The three-line card, with its tick box beside the card button, not inside it.
   env.bvPanel(panel);
   assert.equal(panel.dataset.view,'list','a phone starts on the list');

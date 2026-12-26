@@ -103,5 +103,19 @@ The computer asks the hub for requests with one call that waits up to 25 seconds
 idle connection. Each call says what arrived last and which program asks, so a request lost with a dropped connection is sent once more. Two programs that share one key do
 nothing twice: only requests that change nothing go to the second one.
 
+## Beside a plugin's screen (hub 1.312.0)
+
+A plugin with the permission to show previews, such as [Point and fix](point-and-fix.md), can ask the hub to show a preview beside its screen. Everything above holds
+there too: the same switches, the same locked frame, the same hours. It opens for one hour and closes when you leave the screen, unless you had it open already.
+When you close or reload the whole browser tab, it ends with its hour or when you press Close under Open previews.
+The hub asks before it starts or stops a preview, and it never tells the plugin the address. An app and a plugin that were written to work together could still
+send each other messages, so give only plugins you trust the permission to show previews.
+
+- **Picking.** The plugin learns what you click only while the bar above the app says that picking is on. A click then goes to the plugin and not to the app. It
+  gets the kind of element, its text, a short piece of its markup, where it is on the page, its look, and the source file when a development build names one.
+  What you typed into fields is left out. **Stop picking** or Esc ends it.
+- **An address of their own.** Beside a screen, a preview always shows in the hub's own page, also when previews have an address of their own, because only there can
+  the hub hear a click. An app that needs its own address may not work there: open it from its task, and use a picture for the plugin.
+
 Admin calls: `preview_open_settings()`, `preview_open_set(on, longest, host)`, `preview_open_project_set(project_id, on)`, `board_preview_page(id)`,
 `board_preview_open(id, hours, service, outside)`, `board_preview_enter(opening)`, `board_preview_close(opening)`, `board_preview_openings(task)`.

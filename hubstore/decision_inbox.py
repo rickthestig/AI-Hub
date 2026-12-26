@@ -93,7 +93,7 @@ def decision_inbox():
   for k,items in groups.items():
    page=_page_row(c,k); st=_state(c,page,items,now); top=items[0]
    if page['state']=='deferred' and st=='open': c.execute("UPDATE di_pages SET state='open',updated=? WHERE key=?",(now,k))
-   e=dict(key=k,kind=top.get('kind'),project=top.get('project') or '',project_name=top.get('project_name') or '',what=page['what'],
+   e=dict(key=k,kind=top.get('kind'),project=top.get('project') or '',project_name=top.get('project_name') or '',what=_cap(page['what']),
           asked_by=top.get('asked_by') or '',items=[i['id'] for i in items],waiting=len(items),repeats=max(0,_seen(c,k)-1),
           first_seen=page['first_seen'],state=st,deferred_until=page['deferred_until'] if st=='deferred' else None,
           invalidated=_invalidated(c,page,items),repair=top.get('repair'))
@@ -101,6 +101,7 @@ def decision_inbox():
  out.sort(key=lambda e:e['first_seen']); later.sort(key=lambda e:e['deferred_until'] or 0)
  return dict(incidents=out,deferred=later,count=len(out))
 
+def _cap(s): return s[:1].upper()+s[1:]   # 1.307.0: a title starts with a capital
 def _find(c,key):
  page=_page_row(c,key)
  if not page:
@@ -122,6 +123,10 @@ def decision_page(key: str):
   homes=c.execute('SELECT count(*) FROM homes WHERE project=?',(page['project'],)).fetchone()[0] if page['project'] else 0
   history=[dict(at=r['at'],what=r['what'],by=r['by']) for r in c.execute('SELECT * FROM di_events WHERE key=? ORDER BY at',(k,))]
   all_items=[r['item'] for r in c.execute('SELECT item FROM di_items WHERE key=? ORDER BY seen DESC',(k,))]
+  if all_items:   # 1.307.0: the yes or no itself, from the record of Approvals, so that a decided page says when and by whom
+   history+=[dict(at=r['at'],what=('Approved' if r['decision']=='approved' else 'Declined')+(' by '+r['decided_by'] if r['decided_by'] else ''),by=r['decided_by']) for r in c.execute(
+    f"SELECT at,decision,decided_by FROM approval_decisions WHERE item IN ({','.join('?'*len(all_items))}) ORDER BY at,id",all_items)]
+   history.sort(key=lambda h:h['at'])
   cost=_cost(c,[i['id'] for i in items] or all_items)
  top=items[0] if items else None
  evidence=_evidence(top) if top else {}
@@ -140,9 +145,9 @@ def decision_page(key: str):
   if top.get('kind') in ('change','git','deploy'):
    risk.append('Approving deploys it by the project\'s own rules' if homes else 'Nothing deploys: the project has no home computer')
  if inval: risk.insert(0,inval)
- return dict(key=k,kind=page['kind'],board_task=(top or {}).get('board_task') or '',project=page['project'],what=page['what'],state=st,latest_revision=latest,
+ return dict(key=k,kind=page['kind'],board_task=(top or {}).get('board_task') or '',project=page['project'],what=_cap(page['what']),state=st,latest_revision=latest,
              looked_revision=page['looked_revision'],deferred_until=page['deferred_until'] if st=='deferred' else None,
-             items=[dict(id=i['id'],what=i.get('what') or i.get('title') or '',at=i.get('at'),asked_by=i.get('asked_by') or '',**({'revision':i['revision']} if i.get('kind')=='deploy' and i.get('revision') else {})) for i in items],
+             items=[dict(id=i['id'],what=i.get('what') or i.get('title') or '',at=i.get('at'),asked_by=i.get('asked_by') or '',**({'asked_changes':i['asked_changes']} if i.get('asked_changes') else {}),**({'revision':i['revision']} if i.get('kind')=='deploy' and i.get('revision') else {})) for i in items],
              earlier_items=[x for x in all_items if x not in {i['id'] for i in items}],repeats=max(0,len(all_items)-1),
              evidence=evidence,risk=risk,cost=cost,owner=dict(asked_by=(top or {}).get('asked_by') or '',decides=_decider(top)),
              next=_next(st,top,inval,evidence),invalidated=inval,history=history)
@@ -274,6 +279,13 @@ def decision_request_changes(key: str,item: str,message: str,_actor=None,_by_han
    from hubstore.lessons import lessons_from_person
    offered=lessons_from_person(c,r['project'],r['title'] or 'a proposed change',[message.strip()],by,now)
   return dict(sent=True,to=r['who'] or 'the author',key=page['key'],item=item,at=now,**({'offered':len(offered)} if offered else {}))   # offered: 1.263.0, how many rules wait in Lessons
+def cr_asked(c,ids):
+ """{proposal: {at, times}} for those of these waiting changes whose author was asked for changes."""
+ out={}
+ for i in range(0,len(ids),200):
+  part=ids[i:i+200]
+  for r in c.execute(f"SELECT proposal,max(at) AS at,count(*) AS n FROM cr_feedback WHERE proposal IN ({','.join('?'*len(part))}) GROUP BY proposal",part): out[r['proposal']]=dict(at=r['at'],times=r['n'])
+ return out
 def cr_feedback_for(c,proposal):
  """The messages sent to the author of one proposed change, oldest first."""
  try: return [dict(at=r['at'],by=r['by'],message=r['message']) for r in c.execute('SELECT * FROM cr_feedback WHERE proposal=? ORDER BY at',(proposal,))]

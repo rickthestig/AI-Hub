@@ -116,7 +116,7 @@ header p{margin:0;max-width:60ch}
 body[data-view=detail] #page-header{display:none}
 .view{display:block}
 .columns{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--s5);align-items:start}
-.columns+.columns,.columns+.panel,:not(.columns)>.panel+.panel{margin-top:var(--s5)}
+.columns+.columns,.columns+.panel,:not(.columns,.checks-cols)>.panel+.panel{margin-top:var(--s5)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s6);box-shadow:var(--sh-1);min-width:0}
 .panel>h3,.panel>.eyebrow+h2,.panel>.eyebrow+h3{margin-bottom:var(--s2)}
 .panel>.eyebrow{display:block;margin-bottom:var(--s2)}
@@ -419,6 +419,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);border:
 
 /* ==== Toasts ==== */
 .toasts{position:fixed;right:20px;bottom:20px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:10px;width:min(420px,calc(100vw - 32px));pointer-events:none}
+/* In a pop-up (1.307.0) a message stands in a row of its own under the buttons, never on them. Where the pop-up itself scrolls the row stays in view at its foot, and
+   base.js (toastClear) scrolls the buttons clear of it. The canvas keeps its own place for them, and a question its own (both below). */
+dialog:where(:not(.cv-dialog))>.toasts{position:sticky;right:auto;bottom:0;flex:none;width:auto;align-items:stretch}
+dialog:where(:not(.cv-dialog))>.toasts:empty{position:absolute}   /* no row, and no gap for one, while there is nothing to say */
+dialog>.toasts>.toast{width:auto}
+dialog:where(:not(.cv-dialog))>.toasts>.toast:first-child{margin-top:var(--s4)}
+dialog:where(.wide,.pb-dialog,.cmdk)>.toasts>.toast{margin-inline:var(--s4)}
+dialog:where(.wide,.pb-dialog,.cmdk)>.toasts>.toast:last-child{margin-bottom:var(--s4)}
 .toast{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;width:100%;padding:12px 10px 12px 14px;border-radius:var(--r-md);background:color-mix(in srgb,var(--surface-2) 94%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid var(--line-2);box-shadow:var(--sh-3);font-size:13.5px;color:var(--text)}
 .toast-ico{width:20px;height:20px;padding:3px;border-radius:50%;color:var(--on-accent);background:var(--accent);stroke-width:2.6;margin-top:1px}
 .toast.error{border-color:color-mix(in srgb,var(--danger) 45%,var(--line-2))}
@@ -444,8 +452,9 @@ dialog.wide{width:min(1040px,calc(100vw - 32px));padding:0}
 .dialog-head{padding:var(--s5) var(--s6) var(--s3);border-bottom:1px solid var(--line)}
 .dialog-head p{margin:6px 0 0;display:flex;flex-wrap:wrap;gap:6px}
 .dialog-body{padding:var(--s4) var(--s6);overflow:auto;min-height:0;flex:1}
-dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line);margin:0;background:var(--surface-2);border-radius:0 0 var(--r-lg) var(--r-lg)}
+dialog.wide>.actions,dialog.wide>form>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line);margin:0;background:var(--surface-2);border-radius:0 0 var(--r-lg) var(--r-lg)}
 #skill-md{max-height:none;margin-top:0}
+#skill-file-name{margin:var(--s4) 0 var(--s2);font-size:var(--fs-sm);overflow-wrap:anywhere}#skill-files-list{max-height:220px;overflow:auto}#skills-view.is-filtered #newest-skills{display:none}
 #skill-files-list{margin:var(--s3) 0}
 #skill-versions h3{font-size:14px;margin-top:var(--s4)}
 #skill-versions p{margin:4px 0}
@@ -525,7 +534,7 @@ dialog.wide>.actions{padding:var(--s3) var(--s6);border-top:1px solid var(--line
   .empty.compact{flex-direction:row;align-items:center}
   .toasts{right:16px;bottom:16px}
   .dialog-head,.dialog-body{padding-left:var(--s4);padding-right:var(--s4)}
-  dialog.wide>.actions{padding:var(--s3) var(--s4)}
+  dialog.wide>.actions,dialog.wide>form>.actions{padding:var(--s3) var(--s4)}
   .history-head .changes{margin-left:0}
   .token-row{flex-wrap:wrap}
   .row-ico{display:none}
@@ -574,6 +583,7 @@ details>div p{margin:4px 0;font-size:var(--fs-sm)}
 .panel details{background:var(--surface-2)}
 .panel h3+.rows{margin-top:var(--s3)}
 .panel .rows+details{margin-top:var(--s4)}
+#pane-settings .actions+:is(details,textarea,.rows),#project-environment form+button{margin-top:var(--s3)}   /* 1.312.6: a fold or a box never touches the buttons above it */
 .status-more{margin-top:var(--s5)}
 .brand+.nav-list{margin-top:36px}
 /* Compact page header: just the view name. */
@@ -660,7 +670,7 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
   .toolbar{max-width:960px}
   #search-results{max-width:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));align-items:start}
   #search-results:empty{display:none}
-  #search-results>.results-note,#search-results>.empty,#search-results>.similar-head{grid-column:1/-1}
+  #search-results>:is(.results-note,.empty,.similar-head,.search-ask){grid-column:1/-1}
   .grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 }
 @media (min-width:2300px){
@@ -723,17 +733,17 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
   .now-side{grid-column:2;justify-items:start;grid-auto-flow:column;justify-content:start;align-items:center;gap:8px}
 }
 @media (prefers-reduced-motion:reduce){.is-working .now-dot::after{animation:none;opacity:0}}
-/* Approvals on the Projects front page (static/js/approvals-widget.js, hub 1.82.0): sits above Agents now and matches it (small caps label,
-   tile padding, dense rows). An item's name is a button that opens Settings, Approvals at it; its buttons are that tab's own. On a phone the
+/* Approvals on the Projects front page (static/js/approvals-widget.js, hub 1.82.0): sits above Agents now and matches it (tile padding, dense
+   rows; since 1.307.0 a title like every other widget's). An item's name is a button that opens Settings, Approvals at it; its buttons are that tab's own. On a phone the
    buttons drop under the name. approval-flash marks the item opened from here in Settings, Approvals. */
 .approvals-widget{padding:var(--s4);border-radius:var(--r-md)}
 #projects-view .approvals-widget{margin:0 0 var(--s5)}
-.approvals-widget h2{margin:0;font-size:var(--fs-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.approvals-widget h2{margin:0;font-size:var(--fs-base);line-height:1.35;font-weight:600;letter-spacing:0}
 .approvals-widget-summary{margin:2px 0 0;font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
 .approvals-widget.is-clear .approvals-widget-summary{color:var(--muted)}
 .approvals-widget-list{display:grid;gap:2px;margin-top:var(--s2);min-width:0}
 .approvals-widget-row{display:flex;align-items:center;gap:var(--s2) var(--s3);min-width:0;border-radius:var(--r-md)}
-.approvals-widget-open{flex:1;min-width:0;display:grid;justify-items:start;gap:2px;min-height:0;padding:6px 8px;border-color:transparent;background:none;text-align:left;white-space:normal;font-weight:400;color:var(--text)}
+.approvals-widget-open{flex:1;min-width:0;display:grid;justify-content:start;justify-items:start;gap:2px;min-height:0;padding:6px 8px;border-color:transparent;background:none;text-align:left;white-space:normal;font-weight:400;color:var(--text)}
 .approvals-widget-open:hover{background:var(--surface-2);border-color:transparent}
 .approvals-widget-open:active:not(:disabled){transform:none}
 .approvals-widget-open .row-title strong{font-size:var(--fs-sm)}
@@ -779,6 +789,8 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 /* Tasks for people (hub 1.259.0, static/js/people-tasks.js): the strip over the board's columns, its rows on Home, and a person's own page */
 .ppl-strip{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:flex-start;margin-top:var(--s3);padding:var(--s2) var(--s3);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
 .ppl-strip[hidden]{display:none}.ppl-none{flex:1 1 auto;margin:0;padding:4px 0}.ppl-none strong{margin-right:var(--s2)}
+.ppl-done{flex:1 1 100%;min-width:0}.ppl-done[hidden]{display:none}.ppl-done>summary{cursor:pointer;padding:4px 0;color:var(--text-2);font-size:var(--fs-sm)}   /* 1.307.0 */
+.ppl-done-list{list-style:none;margin:0;padding:0}.ppl-done-list>li{display:flex;align-items:center;gap:var(--s3);padding:6px 0;border-top:1px solid var(--line)}.ppl-done-words{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}.ppl-done-list .link-button{text-align:left;white-space:normal}
 .ppl-fold{flex:1 1 20rem;min-width:0}.ppl-fold>summary{cursor:pointer;padding:4px 0}.ppl-name{font-weight:600}
 .ppl-row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start;border-top:1px solid var(--line)}
 .ppl-tick{width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent;display:grid;place-items:center;color:var(--text-2)}
@@ -941,7 +953,9 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-fold-more{align-self:flex-start;font-size:var(--fs-sm)}
 .board-group{display:flex;flex-direction:column;gap:var(--s2);border-left:3px solid var(--line-3);padding-left:6px}
 .board-group-head{font-size:12px}
-.board-card-paused{opacity:.65;border-style:dashed}
+.board-card-paused{border-style:dashed}.board-card-paused .board-title{color:var(--text-2)}   /* 1.307.0: seeing through it made its words too faint to read */
+.wl-tools h4{scroll-margin-top:var(--s5)}
+.board-add-waits>p{margin:0 0 var(--s1)}
 /* hub 1.134.0: Move to review beside an Underway task's card */
 .board-card-wrap{display:flex;flex-direction:column;gap:4px}
 .board-card-act{align-self:flex-end}
@@ -957,6 +971,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-run-job{min-width:0}
 .board-run-job h4{margin:0 0 var(--s2)}
 .board-run-job .board-scroll{max-height:240px}
+#board-dependencies .board-card>.pill{align-self:flex-start}
 .board-done-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:var(--s2)}
 .board-done-acts{margin-top:var(--s2)}
 .board-page-bar{flex-wrap:wrap;margin:var(--s3) 0}
@@ -971,7 +986,7 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .board-presets button{white-space:normal;max-width:100%;text-align:left;justify-content:flex-start}
 .board-usage-list{margin:0;padding-left:1.2em;font-size:var(--fs-sm);overflow-wrap:anywhere}
 .board-usage-form{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-.board-settings-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.board-settings-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:end}
 .board-agent-form,.board-ctl,.board-usage{margin-top:var(--s3)}
 .board-presets{flex-wrap:wrap}
 .board-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
@@ -1062,6 +1077,8 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .widget-bars-svg rect.is-zero{fill:var(--line-2)}
 .widget-bars p{margin:var(--s1) 0 0}
 .widgets-dialog{width:min(760px,calc(100vw - 32px))}
+/* 1.307.0: a pop-up with a search box keeps its height while its list gets shorter, so the box stays under the pointer. */
+.widgets-dialog:has(.widget-picks),.help-dialog{height:min(860px,calc(100vh - 48px))}
 .widgets-dialog-body{padding:var(--s4) var(--s6);overflow:auto;display:flex;flex-direction:column;gap:var(--s3)}
 .widgets-dialog .actions{padding:var(--s3) var(--s6) var(--s5);border-top:1px solid var(--line)}
 .widgets-dialog h3{margin:var(--s2) 0 0;font-size:var(--fs-sm)}
@@ -1528,7 +1545,7 @@ dialog.ed-dialog{width:min(1180px,calc(100vw - 32px));height:calc(100vh - 48px)}
 .bt-table{border-collapse:separate;border-spacing:0;table-layout:fixed;min-width:100%;font-size:var(--fs-sm)}
 .bt-table th,.bt-table td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
 .bt-table thead th{position:sticky;top:0;z-index:2;background:var(--surface-2);padding:0;overflow:visible}
-.bt-sort-by{display:flex;align-items:center;gap:6px;width:100%;min-height:36px;margin:0;padding:0 14px 0 10px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--muted);font-size:var(--fs-xs);font-weight:650;text-align:left}
+.bt-sort-by{display:flex;align-items:center;justify-content:flex-start;gap:6px;width:100%;min-height:36px;margin:0;padding:0 14px 0 10px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--muted);font-size:var(--fs-xs);font-weight:650;text-align:left}
 .bt-sort-by:hover{background:none;color:var(--text)}.bt-sort-by:active:not(:disabled){transform:none}
 .bt-sort-by>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-num{font-variant-numeric:tabular-nums}.bt-table td.bt-num{text-align:right}.bt-num .bt-sort-by{justify-content:flex-end}
@@ -1789,7 +1806,7 @@ dialog.ask-dialog{width:min(480px,calc(100vw - 32px));padding:0}
 #board-task-dialog.tp-docked .dialog-body{flex:1 1 auto;overflow:auto}
 #board-task-dialog.tp-docked>.actions{border-radius:0}
 body.tp-open main{margin-right:var(--tp-w)}
-body.tp-open .toasts{right:calc(var(--tp-w) + 20px)}
+body.tp-open main>.toasts{right:calc(var(--tp-w) + 20px)}   /* 1.307.0: on the page only: in a pop-up it put them out of sight */
 .board-card.board-card-open{border-color:var(--accent-line);box-shadow:inset 3px 0 0 var(--accent)}
 /* 3. The task's footer: Previous and Next on the left, a few common buttons, More, the one main button, Close. */
 .tp-footer .tp-nav-end{margin-right:auto}
@@ -2410,6 +2427,7 @@ button.week-item:hover{border-color:var(--accent-line)}
 .gv-body{padding:0 12px 12px;display:grid;gap:var(--s2);min-width:0}
 .gv-body>p{margin:0}
 .gv-diff{margin:0;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);font-family:var(--mono);font-size:12.5px;background:var(--surface);overflow-wrap:anywhere}
+#diff-dialog:has(.nx-back) .gv-send-one{display:none}   /* 1.307.0: Send back at the foot sends the same notes: one button for it */
 .gv-diff.gv-side{display:grid;grid-template-columns:5ch minmax(0,1fr) 5ch minmax(0,1fr);align-content:start}
 .gv-side>span{padding:0 10px 0 8px;min-width:0}
 .gv-side .sn{padding:0 8px 0 0;text-align:right;color:var(--faint);background:var(--diff-gutter);border-right:1px solid var(--line);user-select:none;-webkit-user-select:none;font-size:11.5px}
@@ -2531,6 +2549,7 @@ p.hh-wait{color:var(--info)}
 .hh-fold{margin-top:var(--s3)}
 .hh-fold ul{list-style:none;margin:var(--s2) 0 0;padding:0;display:grid;gap:6px}
 .hh-fold li{display:flex;flex-wrap:wrap;gap:4px var(--s3);justify-content:space-between;align-items:center}
+.nav-count.is-waiting{background:var(--accent-ink)}
 .nav-count{margin-left:auto;min-width:1.7em;padding:1px 6px;border-radius:var(--r-pill);background:var(--danger);color:var(--bg);font-size:11.5px;font-weight:700;line-height:1.5;text-align:center}
 @media (min-width:761px) and (max-width:1100px){:root:not([data-sidebar=full]) .nav>.nav-count{position:absolute;top:2px;right:2px;width:auto;height:auto;margin:0;padding:0 5px;min-width:1.5em;clip-path:none;overflow:visible;font-size:10.5px}}
 @media (max-width:760px){.hh-line{grid-template-columns:auto minmax(0,1fr)}.hh-acts{grid-column:2;justify-content:flex-start;max-width:none}}
@@ -3168,10 +3187,11 @@ button.fd-line{all:unset;box-sizing:border-box;display:grid;grid-template-column
 button.fd-line:active{transform:none}button.fd-line:hover{background:var(--accent-soft)}button.fd-line:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .fd-n{color:var(--muted);text-align:right}.fd-was,.fd-now{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}.fd-now{grid-column:2;color:var(--text)}.fd-now[hidden]{display:none}
 .fd-now ins{text-decoration:none;font-weight:650;color:var(--text);border-radius:3px;background:color-mix(in srgb,var(--success) 22%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--success) 45%,transparent)}
-.fd-replacing .fd-was mark{text-decoration:line-through}.fd-hub{grid-column:2;padding:0 6px 4px}
+.fd-replacing .fd-was mark:not(.fd-stays){text-decoration:line-through}.fd-hub{grid-column:2;padding:0 6px 4px}
 .fd-panel:not(.fd-replacing) :is(.fd-tick,.fd-ticks,.fd-all,.fd-hub,.fd-now){display:none}
-.fd-code .ww-line{display:grid;grid-template-columns:3.6em minmax(0,1fr);cursor:auto;gap:0 10px;padding:0 8px 0 0}
-.fd-code .ww-line::before{content:attr(data-line);color:var(--muted);text-align:right;user-select:none}
+/* 1.307.0: the line stays one block (as a grid, each coloured word was a cell of its own); its number stands beside it */
+.fd-code .ww-line{position:relative;cursor:auto;padding-left:4.6em}
+.fd-code .ww-line::before{content:attr(data-line);position:absolute;left:0;top:0;width:3.6em;color:var(--muted);text-align:right;user-select:none}
 @container files (max-width:819.9px){.fd-list{max-height:none}}
 @media (pointer:coarse){:is(.fd-bar,.fd-past) :is(button,select),:is(.fd-offer,.fd-top,.fd-with,.fd-done) button{min-height:44px}button.fd-line{padding:9px 6px}.fd-ticks{padding-top:10px}input.fd-tick{width:22px;height:22px}}
 /* One after another (hub 1.301.0, static/js/go-through.js): the bar at the foot of what is open, and the small box at the end */
@@ -3315,3 +3335,55 @@ button.rd-num{cursor:pointer;text-decoration:underline;text-underline-offset:2px
 .history-parts>.history-head strong{min-width:0;overflow-wrap:anywhere;font-size:14.5px}
 .dd-part li ul{padding-left:var(--s4)}.dd-part .again-more>summary{padding:0;font-weight:400;color:var(--text)}.dd-part .again-more>summary>span{min-width:0}
 @media (pointer:coarse){.history-parts>details>summary,.dd-part .again-more>summary,#state-notes-names>summary{min-height:44px}}
+/* A plugin's screen (hub 1.310.0, static/js/plugin-host.js, plugin-tabs.js, plugin-app.js; static/plugin.html): the frame, what stands in for it, and what it asks */
+.ph{position:relative;display:flex;flex-direction:column;min-width:0;height:max(420px,calc(100dvh - 190px));border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;background:var(--bg)}
+.ph-stage{flex:1 1 auto;display:flex;min-height:0;min-width:0}
+.ph-frame{flex:1 1 auto;width:100%;min-width:0;border:0;background:transparent}
+.ph-frame:focus-visible{outline-offset:-2px}
+.ph-state{position:absolute;inset:0;display:grid;align-content:start;background:var(--bg);overflow:auto}
+.ph-word{margin:0;padding:var(--s6);max-width:60ch}
+/* The app's preview beside the screen (hub 1.312.0, static/js/plugin-previews.js); above it where there is little room */
+.ph{container:ph/inline-size}.plugin-own .ph{width:100%}
+.ph-pv{order:-1;flex:1.6 1 0;display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line);background:var(--surface)}
+.ph-with-pv>.ph-frame{flex:1 1 0;min-width:320px}.ph-pv-big>.ph-frame{display:none}
+.ph-pv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1);padding:6px var(--s2);border-bottom:1px solid var(--line)}
+.ph-pv-title{flex:1 1 7rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-sm)}
+.ph-pv-bar select{width:auto;min-height:30px;margin:0;padding:4px 26px 4px 8px;font-size:var(--fs-sm)}
+.ph-pv-which{display:flex;gap:2px}.ph-pv-which [aria-pressed=true],.ph-pv-bar>[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink)}
+.ph-pv-note,.ph-pv-pick{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0;padding:6px var(--s3);font-size:var(--fs-sm);background:var(--surface-2);border-bottom:1px solid var(--line)}
+.ph-pv-pick{color:var(--accent-ink);background:var(--accent-soft)}:is(.ph-pv-note,.ph-pv-pick)>span{flex:1 1 14rem;min-width:0;overflow-wrap:anywhere}
+.ph-pv :is(.ph-pv-note,.ph-pv-pick,.ph-pv-which,.ph-pv-one)[hidden]{display:none}
+.ph-pv-view{flex:1 1 auto;position:relative;min-height:0;overflow:hidden;background:var(--sunken)}.ph-pv-view.picking{box-shadow:inset 0 0 0 2px var(--accent)}
+.ph-pv-one{position:absolute;inset:0;overflow:hidden}.picking .ph-pv-one{inset:2px}
+.ph-pv-one iframe{display:block;width:100%;height:100%;border:0;background:white;transform-origin:0 0}
+.ph-pv-word{margin:0;padding:var(--s5) var(--s4) var(--s3);max-width:60ch;overflow-wrap:anywhere}.ph-pv-one>button{margin:0 var(--s4)}
+@container ph (max-width:780px){.ph-with-pv{flex-direction:column}.ph-pv{flex:1.3 1 0;border-right:0;border-bottom:1px solid var(--line)}.ph-with-pv>.ph-frame{min-width:0}}
+@media (pointer:coarse){.ph-pv-bar :is(button,select),.ph-pv-note button,.ph-pv-pick button{min-height:44px}}
+.plugin-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex-wrap:wrap;margin:0 0 var(--s2)}
+.plugin-bar span{min-width:0;overflow-wrap:anywhere}
+.plugin-choose{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s3)}
+.plugin-choose .chip{white-space:normal}
+.plugin-open{margin:0 0 var(--s3)}.file-pane>.plugin-open{margin:0;padding:var(--s3) var(--s4) 0}
+.ask-from{margin:0 0 var(--s2);font-size:var(--fs-sm);overflow-wrap:anywhere}
+.ph-ask h3{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ph-ask-detail{margin:0 0 var(--s3);padding:var(--s3);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-sm)}
+.ph-ask-files{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+.ph-ask-files li{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.ph-ask-files span{min-width:0;overflow-wrap:anywhere}.ph-ask-files small{flex:none}
+.ph-ask-files img{flex:none;width:72px;height:54px;object-fit:contain;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-xs)}
+.ph-link-host{margin:0 0 var(--s2);font-weight:600;color:var(--text)}.ph-link{font:12.5px/1.5 var(--mono);color:var(--text);overflow-wrap:anywhere}
+body.plugin-page{height:100dvh}.plugin-own{flex:1 1 auto;display:flex;margin:0;padding:0;max-width:none;min-height:0}
+.plugin-own .ph{flex:1 1 auto;height:auto;border:0;border-radius:0}
+.plugin-parts{display:grid;gap:var(--s2);margin:0 0 var(--s3)}
+.plugin-parts .token-row{padding:8px 0}
+@media (max-width:760px){.ph{height:max(420px,calc(100dvh - 130px))}}
+@media (min-width:761px){.plugin-slot .ph{height:max(420px,calc(100dvh - var(--ph-top,174px) - 16px))}}
+@media (max-width:560px){#pp-from{flex:1 1 100%}}
+@media (pointer:coarse){.plugin-bar .button,.plugin-choose .chip{min-height:44px}}
+@media print{.plugin-bar,.plugin-choose,.plugin-open{display:none}}
+
+/* ==== Hub 1.312.6: small looks from the second test drive ==== */
+.meaning-sets{align-items:end}.meaning-sets label{margin:0}   /* buttons as high as buttons, on the line of the number field */
+.market-ticks{display:grid;justify-items:start;gap:var(--s2);margin:var(--s2) 0 var(--s3)}
+#board-settings .board-settings-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}   /* wide enough for the longest choice */
+#board-settings .circle-choice{grid-column:1/-1;max-width:560px}   /* its words stand under it, so it has a row of its own */
