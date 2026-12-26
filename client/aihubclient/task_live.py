@@ -363,10 +363,14 @@ def _start(argv, cwd, env):
                             encoding='utf-8', errors='replace', **extra)
 
 
-def _reader(stream, into, live, tools=False):
+def _reader(stream, into, live, tools=False, events=None):
     for line in iter(stream.readline, ''):
-        into.append(line)
-        live.write(line)
+        if events:   # aihub-1.102.0: Claude Code's events, a line each (agent_stream.py): only what it does is shown, and events.text() is its answer
+            line = events.line(line)
+        else:
+            into.append(line)
+        if line:
+            live.write(line)
         if tools and live.circles:   # aihub-1.98.0: where OpenCode says which tool it used
             live.circles.line(line)
     stream.close()
@@ -396,28 +400,31 @@ def continue_argv(ms, spec, entry, note, out=''):
     return ms.headless_argv(spec, entry, nudge_prompt(note, again=True, tail=out))
 
 
-def run(argv_for, cwd, minutes, env, live, controls=None):
+def run(argv_for, cwd, minutes, env, live, controls=None, stream=None):
     """Run the agent like task_agents.run_agent ((exit code or reason, stdout, stderr)), sending what it prints to the live view and acting on
-    the steers that come back. argv_for(note, out): the command for the first leg (note None) and for each nudge. Raises TakenOver."""
+    the steers that come back. argv_for(note, out): the command for the first leg (note None) and for each nudge. stream (aihub-1.102.0): reads the events that
+    command prints (agent_stream.Stream). Raises TakenOver."""
     controls = controls or Controls()
     if live.circles:   # aihub-1.98.0: whether a note can reach it, for the question its owner gets
         live.circles.notes = controls.nudge
     note, outs, errs = None, [], []
     budget = minutes * 60
     while True:
-        out, err = [], []
+        out, err, events = [], [], stream.new(live) if stream else None
         try:
             proc = _start(argv_for(note, ''.join(outs)[-4000:]), cwd, env)
         except OSError as e:
             return 'could not start', ''.join(outs), ''.join(errs) + str(e)
         claim_child(proc.pid)   # aihub-1.92.0
-        readers = [threading.Thread(target=_reader, args=(s, b, live, b is err), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
+        readers = [threading.Thread(target=_reader, args=(s, b, live, b is err, events if b is out else None), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
         for r in readers:
             r.start()
         live.state = 'running'
         outcome = _watch(proc, controls, live, budget)
         for r in readers:
             r.join(timeout=10)
+        if events:   # what it said last stands for the answer of a run that was stopped
+            out = [events.text(stopped=outcome[0] != 'exit' or not isinstance(outcome[1], int))]
         outs, errs = (outs + ['\n'] if outs else []) + out, errs + err
         if outcome[0] == 'nudge':
             budget, note = outcome[2], outcome[1]
@@ -432,7 +439,8 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
                 from .run_cost import CIRCLE_NOTE, PRICE_NOTE
                 live.write('\n[AI Hub: ' + ('it went in circles' if live.circled else 'the price limit of this task is reached') + '; the agent stopped]\n')
                 said = live.meter.last_text() if live.meter else ''
-                return 0, (said or ''.join(out).strip()) + (CIRCLE_NOTE if live.circled else PRICE_NOTE), ''.join(errs)
+                said, note = said or ''.join(out).strip(), CIRCLE_NOTE if live.circled else PRICE_NOTE
+                return 0, said + note if said else note.replace(' The text above is the last thing the agent said.', '').strip(), ''.join(errs)   # aihub-1.102.0: no text above
             live.write('\n[AI Hub: a person moved this task to review; the agent stopped and hands back what it has so far]\n')
             note = ('\n\n(A person stopped this run early to move it to review, so the work may be unfinished. The output above is what the '
                     'agent had printed when it was stopped.)')

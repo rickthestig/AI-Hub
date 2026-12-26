@@ -33,20 +33,21 @@ class GlossaryHelpTests(unittest.TestCase):
   for must in ('docs/agent-board.md','docs/accounts.md','docs/share-links.md','docs/setup-guide.md','docs/clashes.md','docs/help-and-glossary.md','client/SETUP.md','UPDATING.md','docs/releases/1.210.1.md'):
    if (ROOT/must).is_file(): self.assertIn(must,paths)   # a packaged hub ships fewer guides: what is there is listed
   self.assertIn('docs/agent-board.md',paths); self.assertIn('client/SETUP.md',paths)   # every copy has these two
-  for never in ('docs/in-progress.md','docs/work-items.md','docs/plan-archive.md','docs/orchestration-roadmap.md','docs/generalization-plan.md','docs/history.md','docs/ui-redesign.md',
+  for never in ('docs/open-items.md','docs/known-limits.md','docs/in-progress.md','docs/work-items.md','docs/plan-archive.md','docs/orchestration-roadmap.md','docs/generalization-plan.md','docs/history.md','docs/ui-redesign.md',
     'docs/design.md','docs/design-teamwork.md','docs/design-skills-and-state.md','README.md','AI_CONTEXT.md','SECURITY.md'): self.assertNotIn(never,paths)
   self.assertFalse([p for p in paths if p.startswith(('docs/pending/','docs/audits/','docs/images/','docs/plugin-example/')) or not p.endswith('.md')])
   self.assertEqual(len(paths),len(set(paths)))
   groups=[g['group'] for g in got['guides']]
   self.assertEqual(groups,sorted(groups,key=['setup','guide','release'].index))   # setting up first, release notes last
   guides=[g['title'].casefold() for g in got['guides'] if g['group']=='guide']; self.assertEqual(guides,sorted(guides))
-  notes=[tuple(map(int,re.findall(r'\d+',g['path']))) for g in got['guides'] if g['group']=='release']; self.assertEqual(notes,sorted(notes,reverse=True))   # newest first
+  notes=[tuple(map(int,re.findall(r'\d+',g['path']))) for g in got['guides'] if g['group']=='release' and not g['path'].endswith('/older.md')]; self.assertEqual(notes,sorted(notes,reverse=True))   # newest first
   by={g['path']:g for g in got['guides']}
   if 'docs/accounts.md' in by: self.assertEqual(by['docs/accounts.md']['title'],'Accounts, keys and synced choices')   # the first heading without its "(hub 1.107.0)"
   if 'docs/releases/1.210.1.md' in by: self.assertEqual(by['docs/releases/1.210.1.md']['title'],'Release 1.210.1')
   self.assertEqual(by['client/SETUP.md']['group'],'setup'); self.assertEqual(by['docs/agent-board.md']['title'],'The agent board')
   for g in got['guides']:
    self.assertTrue(g['title'].strip() and len(g['title'])<=120,g); self.assertLessEqual(g['bytes'],help_docs.HELP_MAX); self.assertTrue(help_docs.help_group(g['path']),g)
+  if 'docs/releases/older.md' in by: self.assertEqual((paths[-1],by[paths[-1]]['title']),('docs/releases/older.md','Older versions'))   # 1.326.0: the versions folded to a line each, last
   for g in got['guides'][:6]+got['guides'][-2:]:   # what is listed can be read, whole
    r=help_docs.help_doc_read(g['path']); self.assertEqual((r['path'],r['title'],r['group'],r['bytes']),(g['path'],g['title'],g['group'],g['bytes']))
    self.assertEqual(r['text'],(ROOT/g['path']).read_text(encoding='utf-8'))

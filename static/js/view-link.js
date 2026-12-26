@@ -19,7 +19,7 @@ function viewLinkPlace(){
 }
 function viewLinkLocal(){return /^(localhost|127\.|\[?::1\]?$)/i.test(location.hostname||'')}
 function viewLinkOpen(){
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]')&&!(typeof fileLinkOpen==='function'&&fileLinkOpen()&&!fileLinkCovers($(fileLinkOpen().canvas?'cv-dialog':'file-dialog'))))return false;   // never over another pop-up, but for a file with an address (1.298.0)
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)')&&!(typeof fileLinkOpen==='function'&&fileLinkOpen()&&!fileLinkCovers($(fileLinkOpen().canvas?'cv-dialog':'file-dialog'))))return false;   // never over another pop-up, but for a file with an address (1.298.0)
   let d=document.getElementById('view-link-dialog');
   if(d&&d.open)return false;
   if(!d){

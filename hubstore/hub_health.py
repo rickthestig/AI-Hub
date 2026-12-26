@@ -108,6 +108,8 @@ HEALTH_WORDS={
  'agents-stopped':dict(check='The stop switch',title='Every agent is stopped',means='Nobody\'s agents work until you let them go on.',open='#settings/security'),
  'home-silent:':dict(check='Home computers',title='{name} has not contacted the hub',means='It gets no new versions while it is away.',fix='sleeps',keep=True,
   steps='Turn on {name}. If it is on, check its network and that the AI Hub receiver runs there.'),
+ 'plan-signin:':dict(check='Sign-ins of the workers',title='{name}\'s sign-in for the workers has ended',means='Workers use the other models until somebody signs in again.',
+  steps='Codex: press Sign in Codex with a device code. Claude Code: run claude setup-token and add the token it prints as a new version of the key file.',open='#settings/infrastructure'),   # 1.323.0 (hubstore/plan_signins.py)
  'client-update':dict(check='Computers that update by themselves',title='A computer could not take the new client',means='The other computers keep the version they have until you decide.',fix='client_again',
   steps='Try again goes on with the same version. To leave it until the next client: Computers, Update by themselves, Leave it.',open='#connections'),   # 1.265.0 (hubstore/client_rounds.py)
  'client-signature':dict(check='Clients that wait for a signature',title='A new client waits for your signature',means='The computers that ask for one keep the client they have, and go on working.',
@@ -115,7 +117,7 @@ HEALTH_WORDS={
  'home-waits:':dict(check='Computers that come and go',title='Work waits for {name}, which is off',means='It starts when that computer asks the hub for work again.',steps='Turn on {name}, or send the work to another computer.')}   # 1.262.0 (hubstore/computer_use.py)
 # What is offered to open: an address of the portal, and the words on the button.
 HH_OPEN={'#settings/data/storage':'Copies and clean up','#settings/security':'Security settings','#settings/security/detect':'Detections','#settings/approvals':'Approvals','#status/tasks':'See the tasks',
- '#projects':'Projects','#connections':'Connect devices','#settings/integrations':'Integrations','#settings/integrations/trackers':'Issue trackers','#settings/updates':'Updates','static/alerts.html':'Alerts',
+ '#projects':'Projects','#connections':'Connect devices','#settings/integrations':'Integrations','#settings/integrations/trackers':'Issue trackers','#settings/updates':'Updates','#settings/infrastructure':'Infrastructure','static/alerts.html':'Alerts',
  '#settings/people/signin':'Team sign-in','#settings/account/signin':'Sign-in and passkeys'}
 def _hh_words(id):
  key=next((k for k in HEALTH_WORDS if id==k or (k.endswith(':') and id.startswith(k))),'')
@@ -136,6 +138,7 @@ def _hh_name(c,key,rest):
  """What the rest of an alert's id names, in words."""
  if key.startswith('notify-'): r=c.execute('SELECT name FROM notify_targets WHERE id=?',(rest,)).fetchone(); return r[0] if r else 'An alert destination'
  if key=='home-silent:': r=c.execute('SELECT label,info FROM tokens WHERE id=?',(rest,)).fetchone(); return (_info(r['info']).get('hostname') or r['label']) if r else 'A home computer'
+ if key=='plan-signin:': from hubstore.plan_signins import ENGINES; return ENGINES.get(rest,{}).get('label') or 'A plan'   # 1.323.0
  if key=='home-waits:': return _pc_name(_pc_clients(c,rest),'') or 'A computer'
  if key=='routine-skipped:': r=c.execute('SELECT name FROM routines WHERE id=?',(rest,)).fetchone(); return _cut(r[0],80) if r else ''
  if key.startswith('offsite-'):

@@ -159,7 +159,7 @@ function shortcutsFill(d){
   body.replaceChildren(...groups,label,why);
 }
 function shortcutsOpen(){
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return false;   // never over another pop-up
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)'))return false;   // never over another pop-up
   let d=document.getElementById('shortcuts-dialog');
   if(!d){
     d=el('dialog',undefined,'wide shortcuts-dialog');d.id='shortcuts-dialog';d.setAttribute('aria-labelledby','shortcuts-title');
@@ -221,7 +221,7 @@ function shortcutsKey(e,now=Date.now()){
     e.preventDefault();return 'send';
   }
   if(e.ctrlKey||e.metaKey||e.altKey||shortcutsTyping(e.target)){shortcutsG=0;return ''}
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]')){shortcutsG=0;return ''}
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)')){shortcutsG=0;return ''}
   if(!shortcutsSingleOn()){shortcutsG=0;return ''}
   if(e.key==='?'){shortcutsG=0;e.preventDefault();shortcutsOpen();return 'sheet'}
   if(shortcutsG&&now-shortcutsG<=SHORTCUTS_G_MS){

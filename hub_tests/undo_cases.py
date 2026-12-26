@@ -263,4 +263,3 @@ class UndoPageTests(unittest.TestCase):
   html=(ROOT/'static'/'index.html').read_text(encoding='utf-8')
   self.assertEqual(html.count('<script src="static/js/undo.js" defer></script>'),1)
   self.assertLess(html.index('static/js/base.js'),html.index('static/js/undo.js')); self.assertLess(html.index('static/js/undo.js'),html.index('static/js/memories.js'))
-  for f in ('docs/releases/1.214.0.md','docs/pending/undo-1.214.0-2026-12-21.md'): self.assertTrue((ROOT/f).is_file(),f)

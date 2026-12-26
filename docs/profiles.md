@@ -1,7 +1,7 @@
 # Portable profiles (hub 1.151.0)
 
 A profile is one JSON file that says how a hub is set up to work. You can move it to another hub, preview what it would change, load it
-all at once and roll it back. It is section 5 of [the generalization plan](generalization-plan.md), part 1.
+all at once and roll it back. It is section 5 of [the generalization plan](orchestration-roadmap.md), part 1.
 
 Where: Settings, General, Profiles. Owners only. Loading and rolling back need a fresh sign-in.
 

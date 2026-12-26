@@ -496,6 +496,7 @@ Only for projects this computer deploys into Docker for the hub (`aihub.py deplo
 - At most 20,000 lines and 4 MB of each container and 20 seconds in one look, in a process beside the receiver.
 - Before anything is sent, the values this computer keeps, keys, passwords, tokens, mail and network addresses, ids, times and numbers are taken out. The hub gets the message, up to five places of the stack (file and line, never the code), how often and when. At most 20 errors for a deploy; the rest is a number.
 - `"app_errors": false` in `agent.json`: this computer reads no app's log, whatever the portal says.
+- `"tester": false` in `agent.json`: this computer runs no [app tester](../docs/app-tester.md) (hub 1.322.0, client aihub-1.101.0). `"tester": {"image": "..."}` or `{"browser": "..."}` names the browser it uses.
 
 ## The same tools and permissions on every computer (client aihub-1.99.0)
 

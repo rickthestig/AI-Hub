@@ -47,7 +47,7 @@ window.AIHubArrange=function(kit){
     kit.show(page,changed?kit.layout(page):first);   // nothing changed: the page as it was, and nothing was saved
     if(opener&&opener.isConnected)opener.focus({preventScroll:true});
   }
-  function escape(e){if(e.key!=='Escape'||e.defaultPrevented||document.querySelector('dialog[open]'))return;e.preventDefault();if(hold)cancel();else stop()}
+  function escape(e){if(e.key!=='Escape'||e.defaultPrevented||document.querySelector('dialog[open]:not(.bs-held)'))return;e.preventDefault();if(hold)cancel();else stop()}
   function bar(){
     const box=h('div',undefined,'widgets-arrange-bar'),tip=h('p',undefined,'muted');box.setAttribute('role','toolbar');box.setAttribute('aria-label','Arranging '+kit.NAMES[on.page]);
     tip.id='widgets-arrange-tip';

@@ -22,6 +22,8 @@ Everything outside the two marker lines belongs to the people and agents working
 - What is open on the board for this project (needs you, under way, in review, to do), with who has it.
 - How many notes in the notes folder (docs/pending) are not merged into the history yet.
 
+Merged and tidied notes are the hub's own saves ([docs that tidy themselves](tidy-docs.md)).
+
 Locks, intents and open questions change by the minute, so the copy in the file only points to brief_me for them. The live part (below) lists
 them as they are.
 

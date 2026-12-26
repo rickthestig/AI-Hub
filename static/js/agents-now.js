@@ -55,12 +55,18 @@ function nowPaint(row,r){
 }
 /* hub 1.251.0: what a person can press on a row. Each entry is a function (row) that gives a button, or null when it does not apply to that row.
    Another script adds its own with NOW_ACTIONS.push(fn), or unshift(fn) for what comes first; a function that fails leaves the row as it is. */
-const NOW_ACTIONS=[r=>nowReply(r)];
+const NOW_ACTIONS=[r=>nowTask(r),r=>nowReply(r)];
 function nowActions(r){const out=[];for(const f of NOW_ACTIONS){try{const b=f(r);if(b)out.push(b)}catch(e){}}return out}
+/* hub 1.323.0: work the board has out is listed too (board: its task). Its button opens that task, where it can be watched, steered and answered. */
+function nowTask(r){
+  if(!r.board||typeof boardOpen!=='function'||(typeof portalMay==='function'&&!portalMay('board_task_get')))return null;
+  const b=el('button','Open the task','sm ghost');b.type='button';b.setAttribute('aria-label','Open the task: '+(r.task||NOW_NAMES[r.agent]||r.agent));
+  b.onclick=run(()=>boardOpen(r.board),true);return b;
+}
 /* hub 1.241.0: write back to an agent about what it last did, as a conversation (static/js/talk.js). Its session on that computer's screen is not
    touched: the conversation is a new one, and begins with that result quoted. Not for another person's agent, whose computers take no work from you. */
 function nowReply(r){
-  if(!r.result||r.person||typeof talkNew!=='function'||(typeof portalMay==='function'&&!portalMay('talk_send')))return null;
+  if(!r.result||r.board||r.person||typeof talkNew!=='function'||(typeof portalMay==='function'&&!portalMay('talk_send')))return null;
   const b=el('button','Reply','sm ghost now-reply');b.type='button';b.setAttribute('aria-label','Reply to '+(NOW_NAMES[r.agent]||r.agent)+' about what it last did');
   b.onclick=()=>nowTalk(r);return b;
 }

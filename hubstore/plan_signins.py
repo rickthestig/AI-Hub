@@ -50,6 +50,9 @@ with connect() as c:   # hub 1.140.0: Codex sign-ins made on a worker computer w
     c.execute('''CREATE TABLE IF NOT EXISTS plan_signin_logins(id TEXT PRIMARY KEY,account TEXT NOT NULL,engine TEXT NOT NULL,device TEXT NOT NULL,
      task TEXT NOT NULL DEFAULT '',state TEXT NOT NULL,url TEXT NOT NULL DEFAULT '',code TEXT NOT NULL DEFAULT '',message TEXT NOT NULL DEFAULT '',
      version INTEGER NOT NULL DEFAULT 0,created REAL NOT NULL,updated REAL NOT NULL,expires REAL NOT NULL)''')
+    # hub 1.323.0: a plan's sign-in that its own service said is over (revoked, expired), by the version of the key file it was
+    c.execute('''CREATE TABLE IF NOT EXISTS plan_signin_ended(account TEXT NOT NULL,name TEXT NOT NULL,version INTEGER NOT NULL,device TEXT NOT NULL,
+     at REAL NOT NULL,PRIMARY KEY(account,name))''')
 
 LOGIN_TTL = 20 * 60          # a device code lasts 15 minutes; the computer may take a few to pick the request up
 LOGIN_OPEN = ('queued', 'waiting')
@@ -115,8 +118,9 @@ def _hold(c, account, name, h, device_id, now):
 def plan_signin_fetch(device_id, handoff_id: str, engine: str):
     """Device: the sign-in Codex or Claude Code uses for board work this computer holds: the plan's key file (CODEX_AUTH_JSON,
     CLAUDE_CODE_OAUTH_TOKEN), else the API key fallback (OPENAI_API_KEY, ANTHROPIC_API_KEY). Returns {engine, kind ('plan' or
-    'api_key'), name, version, value}; {engine, busy: true, until} while another board task holds the Codex sign-in; or {engine,
-    missing: [names]} when the hub holds neither (the computer's own secret store may)."""
+    'api_key'), name, version, value}; {engine, busy: true, until} while another board task holds the Codex sign-in; {engine, ended: true,
+    name, version, missing} when the plan's sign-in is over and nobody signed in again yet (hub 1.323.0: the API key is not used instead, as
+    it costs money apart from the plan); or {engine, missing: [names]} when the hub holds neither (the computer's own secret store may)."""
     from hubstore.opencode_setup import _claimed, _device_account, key_version_for, _purpose
     if not device_id or device_id == 'web':
         raise Forbidden('plan_signin_fetch is for a computer key')
@@ -130,6 +134,8 @@ def plan_signin_fetch(device_id, handoff_id: str, engine: str):
             r = key_version_for(c, account, name)
             if not r:
                 continue
+            if kind == 'plan' and _ended(c, account, name, r['version']):
+                return dict(engine=engine, ended=True, name=name, version=r['version'], missing=[name])
             if kind == 'plan' and e['renews']:
                 busy = _hold(c, account, name, h, device_id, now)
                 if busy:
@@ -187,6 +193,61 @@ def plan_signin_holds(c, account):
     now = time.time()
     return {r['name']: dict(until=r['until']) for r in
             c.execute('SELECT name,until FROM plan_signin_holds WHERE account=? AND until>?', (account, now))}
+
+
+# ---- a sign-in that is over (hub 1.323.0) -----------------------------------------------------------------------------------------
+def _ended(c, account, name, version):
+    """{version, at} when this version of a plan's key file is over, else None. A newer version clears it by itself."""
+    r = c.execute('SELECT version,at FROM plan_signin_ended WHERE account=? AND name=?', (account, name)).fetchone()
+    return dict(version=r['version'], at=r['at']) if r and r['version'] == version else None
+
+
+def plan_signins_ended(c, account):
+    """{engine: {name, version, at}} of the plan sign-ins workers would get now and that are over."""
+    from hubstore.opencode_setup import key_version_for
+    out = {}
+    for engine, e in ENGINES.items():
+        if not c.execute('SELECT 1 FROM plan_signin_ended WHERE account=? AND name=?', (account, e['plan'])).fetchone():
+            continue
+        r = key_version_for(c, account, e['plan'])
+        got = r and _ended(c, account, e['plan'], r['version'])
+        if got:
+            out[engine] = dict(got, name=e['plan'])
+    return out
+
+
+def plan_signin_failed(device_id, handoff_id: str, engine: str, version: int):
+    """Device: Codex or Claude Code said that the plan sign-in it was given for this board work is over (revoked or expired, so only a person
+    can sign in again). Taken only from the computer that got this version of the key file for this work, and only while it is the version
+    workers get. No worker gets it from then on, the hub says so where the sign-in is made and among its alerts, and a newer version of the
+    key file ends that. The key file itself is kept. Returns {ended}."""
+    from hubstore.opencode_setup import _device_account, key_version_for
+    if not device_id or device_id == 'web':
+        raise Forbidden('plan_signin_failed is for a computer key')
+    e = _engine(engine)
+    if type(version) is not int or not isinstance(handoff_id, str):
+        raise ValueError('version: the version of the key file this computer was given')
+    now = time.time()
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        account = _device_account(c, device_id)
+        if not c.execute('SELECT 1 FROM opencode_key_uses WHERE account=? AND name=? AND version=? AND device=? AND handoff=?',
+                         (account, e['plan'], version, device_id, handoff_id)).fetchone():
+            raise Forbidden('This computer was not given that sign-in for that work')
+        r = key_version_for(c, account, e['plan'])
+        if not r or r['version'] != version:
+            return dict(ended=False)   # a newer one is there already
+        if not _ended(c, account, e['plan'], version):
+            c.execute('DELETE FROM plan_signin_ended WHERE account=? AND name=?', (account, e['plan']))
+            c.execute('INSERT INTO plan_signin_ended(account,name,version,device,at) VALUES(?,?,?,?,?)', (account, e['plan'], version, device_id, now))
+    return dict(ended=True)
+
+
+def plan_signin_alerts(c):
+    """One alert for each plan sign-in of the workers that is over (hubstore/alerts.py)."""
+    from hubstore.opencode_setup import OWNER
+    return [('plan-signin:' + engine, 'warn', f"{ENGINES[engine]['label']}'s sign-in for the workers has ended: sign in again (Settings, "
+             'Infrastructure, OpenCode for board workers). Until then workers use the other models') for engine in plan_signins_ended(c, OWNER)]
 
 
 # ---- a Codex sign-in of the worker's own (hub 1.140.0) ----------------------------------------------------------------------------
@@ -288,6 +349,9 @@ def plan_signin_login_get(id: str = '', _actor=None):
             row = c.execute('SELECT * FROM plan_signin_logins WHERE account=? ORDER BY created DESC LIMIT 1', (account,)).fetchone()
         comps = _login_computers(c, account)
         out = dict(login=_login_view(row, now), computers=[dict(id=x['id'], label=x['label']) for x in comps])
+        ended = plan_signins_ended(c, account).get('codex')   # hub 1.323.0
+        if ended:
+            out['ended'] = ended
         if row:
             t = c.execute('SELECT label FROM tokens WHERE id=?', (row['device'],)).fetchone()
             out['login']['computer'] = (t['label'] if t and t['label'] else 'Worker')

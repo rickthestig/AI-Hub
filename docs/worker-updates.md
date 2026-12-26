@@ -81,7 +81,7 @@ The stack folder is agent.json `tasks.opencode_stack`, which `aihub.py docker-ho
 ## What it does not do
 
 - It does not rebuild the embedded Vibe gateway (it says when it should be), keep custom image revisions or add plugin image profiles.
-  Those stay in Codex's IMAGES plan (docs/in-progress.md). It pulls the gateway and profile images, it does not build them.
+  Those stay in Codex's IMAGES plan (docs/orchestration-roadmap.md). It pulls the gateway and profile images, it does not build them.
 - A Windows receiver does not restart itself after a client update.
 - The first sync on a computer has no record of what it had before, so files that differ from the hub's are replaced by the hub's
   (copies kept in `.aihub-stack-versions/`), and the image is rebuilt once.

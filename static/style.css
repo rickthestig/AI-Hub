@@ -1636,7 +1636,7 @@ body:not([data-view=home]) #home-new-wrap{display:none}
 /* Settings by what you want to do, hub 1.199.0 (UX-SETTINGS; static/js/settings-intents.js) */
 .si-suggested{display:grid;gap:6px;margin:0 0 10px;padding:0 0 10px;border-bottom:1px solid var(--line)}
 .si-head{font-weight:600}
-.si-item{display:grid;gap:3px;justify-items:start;text-align:left;width:100%;padding:10px 12px;white-space:normal;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm)}
+.si-item{display:grid;justify-content:start;gap:3px;justify-items:start;text-align:left;width:100%;padding:10px 12px;white-space:normal;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm)}
 .si-item:hover,.si-item:focus-visible{border-color:var(--accent-line)}
 .si-why{font-size:var(--fs-sm);color:var(--text-2);font-weight:400}
 
@@ -2232,7 +2232,7 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .talk-side-top h2,.talk-side-top h3{margin:0;font-size:var(--fs-base)}
 .talk-side input[type=search]{margin:0}
 .talk-list{list-style:none;margin:0;padding:2px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;min-height:0}
-.talk-item{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:1px solid transparent;background:transparent;color:var(--text);padding:8px 10px;border-radius:var(--r-sm);min-width:0;white-space:normal;line-height:1.4;font-weight:400}
+.talk-item{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:2px;width:100%;text-align:left;border:1px solid transparent;background:transparent;color:var(--text);padding:8px 10px;border-radius:var(--r-sm);min-width:0;white-space:normal;line-height:1.4;font-weight:400}
 .talk-item:hover{background:var(--surface-2)}
 .talk-item[aria-current]{background:var(--accent-soft);border-color:var(--accent-line)}
 .talk-item-top{display:flex;justify-content:space-between;align-items:center;gap:var(--s2)}
@@ -2321,8 +2321,8 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .askhub-q{display:flex;flex-direction:column;gap:4px}
 .askhub-q textarea{margin:0;width:100%;resize:none;min-height:60px}
 .askhub-row,.askhub-write{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
-.askhub-in,.askhub-write label{display:flex;align-items:center;gap:var(--s2);min-width:0;max-width:100%}
-.askhub-in select,.askhub-write select{margin:0;min-width:0;max-width:min(100%,340px)}
+.askhub-in,.askhub-write label{display:flex;align-items:center;gap:var(--s2);min-width:0;max-width:100%;white-space:nowrap}
+.askhub-in select,.askhub-write select{margin:0;flex:1 1 auto;min-width:0;max-width:min(100%,340px)}
 .askhub-tell{color:var(--danger)}
 .askhub-examples{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2)}
 .askhub-examples p{margin:0}
@@ -2387,7 +2387,7 @@ html[data-motion=off] .gloss-tip.is-shown{animation:none}
 .week-day>h3{margin:0;font-size:var(--fs-sm);position:sticky;top:0;background:var(--surface);padding:4px 0;border-bottom:1px solid var(--line)}
 :root:is([data-glass=light],[data-glass=medium],[data-glass=strong]) .week-day>h3{position:static;background:none}   /* 1.258.1: no white strips on a see-through pop-up */
 .week-today>h3{color:var(--accent-ink)}
-.week-item{display:grid;gap:2px;text-align:left;width:100%;min-width:0;min-height:0;font-weight:400;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-left:3px solid var(--line-2);border-radius:var(--r-sm);padding:var(--s2);white-space:normal;overflow-wrap:anywhere;justify-items:start}
+.week-item{display:grid;justify-content:start;gap:2px;text-align:left;width:100%;min-width:0;min-height:0;font-weight:400;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-left:3px solid var(--line-2);border-radius:var(--r-sm);padding:var(--s2);white-space:normal;overflow-wrap:anywhere;justify-items:start}
 button.week-item{cursor:pointer}
 button.week-item:hover{border-color:var(--accent-line)}
 .week-flow,.week-routine,.week-test{border-left-color:var(--accent)}
@@ -2749,6 +2749,23 @@ p.hh-wait{color:var(--info)}
 .app-error p{margin:4px 0}
 .app-error-text{font-family:var(--mono,monospace);font-size:.92em;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
 .app-error-stack{margin:6px 0;max-width:100%;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85em}
+/* Break-in test (hub 1.325.0, static/js/break-in.js): a project's Tools */
+.break-in-list,.break-in-runs{list-style:none;margin:0 0 var(--s3);padding:0}
+.break-in-hole{padding:10px 0 10px 12px;border-top:1px solid var(--line);border-left:3px solid var(--neutral);min-width:0;overflow-wrap:anywhere}
+.break-in-hole.is-high{border-left-color:var(--danger)}
+.break-in-hole.is-medium{border-left-color:var(--warn)}
+.break-in-hole p,.break-in-now p,.break-in-more p{margin:4px 0}
+.break-in-hole h4{margin:var(--s3) 0 4px;font-size:var(--fs-sm)}
+.break-in-title{font-weight:600}
+.break-in-words{white-space:pre-line;unicode-bidi:isolate}
+.break-in-code{margin:6px 0;max-width:100%;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85em;unicode-bidi:isolate}
+.break-in-now{border:1px solid var(--line);border-radius:var(--r-xs);padding:10px 12px;margin:0 0 var(--s3)}
+.break-in-form{display:grid;gap:var(--s3);max-width:34rem;margin:0 0 var(--s3)}
+.break-in-form label{display:block;margin:0;min-width:0}
+.break-in-form label[hidden]{display:none}
+.break-in-form select,.break-in-form input{width:100%;margin:4px 0}
+.break-in-form label .small-note{display:block;font-weight:400}
+.break-in-runs li,.break-in-more{min-width:0;overflow-wrap:anywhere;margin:4px 0}
 /* Show progress to someone (hub 1.260.0, static/js/progress-page.js): the panel under Share links and the pop-up of the project's Tools */
 .progress-row .row-info,.progress-said{min-width:0;overflow-wrap:anywhere}
 .progress-row .row-actions{flex-wrap:wrap}
@@ -3387,3 +3404,108 @@ body.plugin-page{height:100dvh}.plugin-own{flex:1 1 auto;display:flex;margin:0;p
 .market-ticks{display:grid;justify-items:start;gap:var(--s2);margin:var(--s2) 0 var(--s3)}
 #board-settings .board-settings-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}   /* wide enough for the longest choice */
 #board-settings .circle-choice{grid-column:1/-1;max-width:560px}   /* its words stand under it, so it has a row of its own */
+
+/* Project lead (hub 1.320.0, static/js/lead.js): the conversation uses the look of Talk (.talk-log, .talk-box). Beside it on a wide page, closed folds above it on a narrow one */
+.ld{display:grid;gap:var(--s4);min-width:0}
+.ld>*,.ld-words,.ld-in{min-width:0}.ld [hidden]{display:none}
+.ld-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--s2) var(--s3)}
+.ld-words{flex:1 1 220px}.ld-words p,.ld-head h3{margin:0;overflow-wrap:anywhere}
+.ld-doing{color:var(--text)}.ld-doing.is-thinking{color:var(--accent)}
+.ld-waits{display:grid;gap:var(--s3)}
+.ld-ask{display:grid;gap:var(--s2);border:1px solid var(--warn);border-radius:var(--r-md);padding:var(--s3);background:var(--surface-2);min-width:0}
+.ld-ask p{margin:0;overflow-wrap:anywhere}.ld-q{font-weight:600;color:var(--text)}
+.ld-ask .actions,.ld-form .actions{margin:0;flex-wrap:wrap}.ld-ask .actions button{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ld-other{display:flex;gap:var(--s2);margin:0}.ld-other input{flex:1;min-width:0;margin:0}
+.ld-side{display:grid;gap:var(--s2);align-content:start}
+.ld-fold{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.ld-fold>summary{padding:8px 12px;cursor:pointer}.ld-in{padding:0 12px 12px}
+.ld-row{display:flex;align-items:flex-start;gap:var(--s2);padding:8px 0;border-top:1px solid var(--line)}.ld-row:first-child{border-top:0}
+.ld-row .link-button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.ld-form{display:grid;gap:var(--s3);margin:0}.ld-field{display:grid;gap:4px;margin:0}.ld-field :is(select,input){width:100%;margin:0;min-width:0}
+.ld-intro ul{margin:var(--s2) 0;padding-left:1.2em}
+.ld-chat .talk-log{min-height:160px}
+@media (min-width:1101px){.ld{grid-template-columns:minmax(0,1fr) 320px;column-gap:var(--s5)}.ld-head,.ld-waits{grid-column:1/-1}.ld-chat{grid-column:1;grid-row:3}.ld-side{grid-column:2;grid-row:3}}
+@media (pointer:coarse){.ld-fold>summary{min-height:44px;display:flex;align-items:center;gap:6px}.ld-ask button{min-height:44px}.ld-other input{font-size:16px}}
+
+/* ==== Beside: two things side by side (hub 1.321.0, static/js/beside.js) ==== */
+/* The pane at the right, over the room main leaves; the task pop-up docks in it under its head. The left half's width rules are moved by the pane's width
+   in the script. A rule here with .bs- in it is left as it is. */
+.bs{position:fixed;inset:0 0 0 auto;z-index:39;width:var(--bs-w,420px);display:flex;flex-direction:column;min-width:0;background:var(--bg);border-left:1px solid var(--line-2);box-shadow:var(--sh-1)}
+.bs[hidden],.bs-bar[hidden],.bs-news[hidden]{display:none}
+body{--bs-head:52px}
+.bs-head{display:flex;align-items:center;gap:var(--s3);flex:none;height:var(--bs-head);padding:0 var(--s3) 0 var(--s4);border-bottom:1px solid var(--line);background:var(--surface)}
+.bs-words{flex:1;min-width:0}
+.bs-words h2{margin:0;font-size:var(--fs-base);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bs-words h2:focus{outline:none}
+.bs-words h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bs-words p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bs-words p:empty{display:none}
+.bs-acts{display:flex;align-items:center;gap:4px;flex:none}
+.bs-acts [hidden]{display:none}
+.bs-x{width:32px;padding:0}
+.bs-news{margin:0;padding:8px var(--s4);border-bottom:1px solid var(--line);background:var(--accent-soft)}
+.bs-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s4);overflow-wrap:anywhere}
+.bs>.plugin-open{margin:0;padding:var(--s3) var(--s4) 0}
+.bs[data-kind=task] .bs-body{display:none}
+.bs[data-kind=talk] .bs-body{padding-bottom:0}
+.bs-body>.talk-main{min-height:100%}
+.bs-body>.talk-main .talk-back{display:none}
+.bs-bar{position:fixed;inset:0 calc(var(--bs-w,420px) - 5px) 0 auto;width:10px;z-index:55;cursor:col-resize;touch-action:none}
+.bs-bar::after{content:"";position:absolute;inset:0 4px;background:transparent}
+.bs-bar:is(:hover,:focus-visible)::after,.bs-drag .bs-bar::after{background:var(--accent)}
+.bs-bar:focus-visible{outline:none}
+.bs-drag{cursor:col-resize;user-select:none}
+.bs-put{padding-inline:8px}
+@media (max-width:1179.9px){.bs-put{display:none}}
+body.bs-open{--tp-w:var(--bs-w)}
+body.bs-open main{margin-right:var(--bs-w)}
+body.bs-open .toasts{right:calc(var(--bs-w) + 20px);max-width:calc(100vw - var(--bs-w) - 40px)}
+body.bs-open dialog .toasts{right:20px}
+body.bs-open #board-task-dialog.tp-docked[open]{top:var(--bs-head);height:calc(100dvh - var(--bs-head));max-height:none;border-top:0;box-shadow:none}
+body.bs-open #board-task-dialog.tp-docked .tp-x{display:none}
+/* The pane just went and a question is still open: they wait behind it. */
+dialog.bs-left[open]{position:fixed;inset:0;margin:auto;z-index:41}
+/* A pop-up in the left half. :not(#_) gives it the weight of an id, over the sizes each pop-up has of its own. */
+body.bs-open dialog.bs-left:not(#_)[open]{position:fixed;inset:0 var(--bs-w) 0 var(--bs-side,0px);width:auto;height:auto;max-width:none;max-height:none;margin:0;border-width:0;border-radius:0;box-shadow:none;background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+body.bs-open dialog.bs-left:not(#_)>.actions{border-radius:0}
+body.bs-open dialog.bs-left:not(#_) .toasts{right:calc(var(--bs-w) + 20px)}
+.talk.talk-away.talk-away{grid-template-columns:minmax(0,1fr)}
+.talk.talk-away.talk-away .talk-side{display:flex;position:static;max-height:none}
+@media (pointer:coarse){body{--bs-head:61px}.bs-acts button{min-height:44px}.bs-x{width:44px}.bs-bar{width:20px;right:calc(var(--bs-w,420px) - 10px)}.bs-bar::after{inset:0 9px}}
+@media (forced-colors:active){.bs-bar:is(:hover,:focus-visible)::after{background:Highlight}}
+@media print{.bs,.bs-bar{display:none}body.bs-open main{margin-right:0}}
+/* The app tester (hub 1.322.0, static/js/app-tester.js): a project's Tools */
+.at-list{list-style:none;margin:0 0 var(--s3);padding:0}
+.at-find,.at-run{padding:10px 0;border-top:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.at-find p,.at-run p{margin:4px 0}
+.at-title{unicode-bidi:isolate}.at-words{overflow-wrap:anywhere}
+.at-task{white-space:normal;text-align:left;overflow-wrap:anywhere}
+.at-facts{margin:6px 0}.at-facts dt{font-weight:600;margin-top:6px}.at-facts dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}.at-facts ol{margin:0;padding-left:1.4em;white-space:normal}
+.at-diary{margin:4px 0;padding-left:1.4em}.at-run h4{margin:var(--s3) 0 0;font-size:.95em}
+.at-live{margin:var(--s3) 0;padding:var(--s3);border:1px solid var(--line);border-radius:var(--r2,10px)}.at-live p{margin:0 0 6px}
+.at-form{display:grid;gap:var(--s3);margin:var(--s3) 0;max-width:680px}.at-form>*{margin:0;min-width:0}
+.at-form label small{display:block}.at-tick{display:flex;gap:8px;align-items:flex-start}.at-tick input{flex:none;width:auto}
+/* ---- Experiments (hub 1.324.0, static/js/experiments.js, docs/experiments.md): the form, and a strip of runs per setting ---- */
+.xp-h{margin:var(--s4) 0 var(--s2);overflow-wrap:anywhere}.xp-h:focus{outline:none}.xp-h:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.xp-field{display:flex;flex-direction:column;gap:4px;margin:0 0 var(--s3);min-width:0;max-width:22rem}.xp-field.is-wide{max-width:none}
+.xp-field>input,.xp-field>select,.xp-field>textarea{margin:0;width:100%;min-width:0}
+.xp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:0 var(--s3);align-items:start}
+.xp-factor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:0 var(--s3);align-items:start}.xp-factor.is-short{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+.xp-factor>.xp-field{max-width:none}.xp-factor>button{margin-top:1.75rem}
+.xp-picks{border:0;margin:0 0 var(--s3);padding:0;min-width:0}.xp-picks>legend{padding:0;margin:0 0 4px}
+.xp-tick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 var(--s2);align-items:start;margin:0;padding:5px 0;font-weight:400;cursor:pointer;overflow-wrap:anywhere}.xp-tick>input{margin-top:3px}
+.xp-more{border-top:1px solid var(--line);padding:var(--s2) 0;margin:var(--s2) 0 0;background:none}.xp-more>summary{cursor:pointer;padding:6px 0}
+.xp-code{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 var(--s2);max-height:40vh;overflow:auto}
+.xp-said{margin:var(--s4) 0 0;padding:var(--s3);border-radius:var(--r-md);background:var(--surface-2);min-height:3.2rem}.xp-said>p{margin:0}.xp-said>p+p{margin-top:var(--s2)}
+.xp-acts{margin:var(--s3) 0}.xp-says{overflow-wrap:anywhere;max-width:75ch}
+.xp-strips{margin:var(--s4) 0}.xp-strip{display:grid;grid-template-columns:minmax(5rem,13rem) minmax(0,1fr);gap:var(--s3);align-items:center;min-height:34px;padding-right:18px}
+.xp-label{font-size:var(--fs-sm);text-align:right;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.xp-line{position:relative;height:34px}.xp-line>i{position:absolute;display:block}
+.xp-tickline{top:0;bottom:0;width:1px;background:var(--line)}
+.xp-dot{width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--info);opacity:.6}.xp-y0{top:19px}.xp-y1{top:22px}.xp-y2{top:17px}.xp-y3{top:24px}.xp-y4{top:20px}
+.xp-ci{top:9px;height:2px;background:var(--text)}.xp-mean{top:4px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--text);border:2px solid var(--surface)}
+.xp-scale{position:relative;height:18px}.xp-scale>small{position:absolute;transform:translateX(-50%);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.xp-table.data{margin:0;font-variant-numeric:tabular-nums}.xp-table.data th[scope=row]{background:none;color:var(--text);font-size:inherit;letter-spacing:0;text-transform:none;min-width:9rem}.xp-table.data td{min-width:5rem}.xp-run{flex:1 1 0;min-width:0}
+.xp-plan{margin:0 0 var(--s3);padding-left:1.2rem;overflow-wrap:anywhere}.xp-plan>li{white-space:pre-line}
+@media (max-width:600px){.xp-factor,.xp-factor.is-short{grid-template-columns:minmax(0,1fr) auto}.xp-factor>.xp-field{grid-column:1/-1}.xp-factor>button{margin:0 0 var(--s3);justify-self:start}.xp-strip{grid-template-columns:minmax(0,1fr);gap:0}.xp-label{text-align:left}.xp-strip:has(.xp-scale)>.xp-label{display:none}}
+@media (forced-colors:active){.xp-dot,.xp-mean,.xp-ci{forced-color-adjust:none;background:CanvasText}}

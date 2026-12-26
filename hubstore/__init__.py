@@ -138,6 +138,8 @@ Module map, in import order (each imports only modules above it, so there are no
                  fixes, usage left per agent, and the task controller that breaks products into tasks (docs/agent-board.md)
   board_tools  the tools board work needs (hub 1.87.0): the leader lists them, new ones wait for a person's OK in the approvals inbox, and
                  the approved list is kept per project; the AI Hub client gives Claude Code the approved ones in the task's folder
+  board_tools_found  the ordinary programs work needs that nobody named any for (hub 1.323.0): from its words and the project's files
+  agent_runs   the hub's own runs out on a computer, as rows of Agents now (hub 1.323.0)
   admin_api    admin API keys and metrics (hub 1.65.0): scoped keys (aia_...) for IT's scripts, each scope a fixed list of operations, more
                  controls on a multi-user hub, and the hub's gauges for Prometheus or OpenTelemetry (hubweb/admin_api_web.py is the HTTP side)
   tracker_remote, trackers  the issue tracker link (hub 1.66.0): work starts from a Jira or Linear issue (a label, a comment command or the
@@ -174,6 +176,8 @@ Module map, in import order (each imports only modules above it, so there are no
                  and how long each step took (docs/agent-board.md)
   start_page     the self-updating start page (hub 1.123.0): the hub keeps a "Where the work stands" part of each project's state page,
                  worked out fresh for readers and written into the file after new work; people's text and hand edits are kept (docs/start-pages.md)
+  docs_tidy      docs that tidy themselves (hub 1.326.0): project_state's merge mode tidy folds finished notes, work sections, a long history and
+                 old release pages into a line each, keeps what they leave open, and names the revision before (docs/tidy-docs.md)
   impact         the impact map (hub 1.124.0): when a package, a shared file, an outside library or a declared API changes in one project,
                  the other projects that use it are flagged to check, shown only to who may read both (docs/impact-map.md)
   demo           the try-it demo hub (hub 1.125.0, AI_DEMO=1; not in store.py, server.py imports it before the database opens): its own
@@ -346,6 +350,8 @@ Module map, in import order (each imports only modules above it, so there are no
                    times without a name, and Save it now (hubweb/unsaved_ops.py, client/aihubclient/unsaved.py)
   app_errors       New errors after a deploy (hub 1.278.0, docs/new-errors-after-a-deploy.md): what the log of an app that a computer deploys says since a
                    revision and did not before, its states, one alert and a draft for the board (hubweb/app_error_ops.py, client/aihubclient/app_errors.py)
+  break_in         Break-in test (hub 1.325.0, docs/break-in-test.md): an agent attacks a sealed copy of a project's own app on one of the owner's computers; runs, the
+                   limit in dollars, holes with a proof that is sent again after the fix (hubweb/break_in_ops.py, client/aihubclient/break_in.py)
   talk_find        Find a conversation (hub 1.280.0, docs/find-a-conversation.md): which computers one may search; the search itself is in memory alone (hubweb/find_line.py)
   quick_notes      Quick notes (hub 1.292.0, docs/quick-notes.md): a thought, a link or a picture a person keeps before they know where it belongs, theirs alone, and what
                    each became (hubweb/note_ops.py); its files are rows of ask_files
@@ -359,12 +365,19 @@ Module map, in import order (each imports only modules above it, so there are no
                    it keeps nothing itself
   write_ups        Write it up (hub 1.297.0, docs/write-it-up.md): facts of a project's history that a person ticks, and a text for a CV, a portfolio, a status update,
                    a handover or a talk that a chosen writer makes from exactly those (hubweb/write_ops.py); write_ups_store keeps the last drafts
+  project_lead     Project lead (hub 1.320.0, docs/project-lead.md): one lasting chat per project that puts work on the board, looks at what comes back and asks a person
+                   only what is theirs to decide, within a weekly limit in dollars (hubweb/lead_ops.py); off by default. lead_store keeps what it knows
   file_moves       Moved files (hub 1.299.0, docs/file-editor.md): where a file came from, worked out from the files a revision added and took away, and which files
                    name a file; it keeps nothing itself (hubweb/manage_ops.py, static/js/file-manage.js)
   find_files       Find anything, replace everywhere (hub 1.300.0, docs/find-and-replace.md): files by name in every project, exact text in one project and the edits that
                    replace it, the hub's search with filters, which remembered places are still there (hubweb/find_file_ops.py); reads only, it keeps nothing
   my_words         My words (hub 1.305.0, docs/my-words.md): short texts a person keeps under a name and puts into a box by typing /, theirs alone, and copies of a
                    request's files for Use again (hubweb/words_ops.py)
+  app_tester       The app tester (hub 1.322.0, docs/app-tester.md): runs in which an agent uses a private copy of a project's app as a person would, with their
+                   limits and what they used, and the faults it put on the board (hubweb/tester_ops.py, client/aihubclient/app_tester.py)
+  experiments      Experiments (hub 1.324.0, docs/experiments.md): one question, many settings, run several times. experiments is the plan, experiment_runs sends the runs
+                   and takes what comes back, experiment_stats does the arithmetic, experiment_results makes tables and files (hubweb/experiment_ops.py);
+                   experiments_store keeps them
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

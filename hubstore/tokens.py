@@ -72,6 +72,8 @@ def tokens_revoke_in(c,id):
  uns_forget_key(c,id)   # 1.277.0: what it said was not saved (hubstore/unsaved.py)
  from hubstore.app_errors import ae_forget_key
  ae_forget_key(c,id)   # 1.278.0: what the log of the apps it deployed said (hubstore/app_errors.py)
+ from hubstore.app_tester import at_forget_key
+ at_forget_key(c,id)   # 1.322.0: a run it was on ends (hubstore/app_tester.py)
  from hubstore.tool_list import tl_forget_key
  tl_forget_key(c,id)   # 1.279.0: how the list of tools stood there (hubstore/tool_list.py)
  return {'revoked':True}

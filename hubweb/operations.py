@@ -478,7 +478,7 @@ UNAUDITED+=('opencode_config_get','opencode_config_check','opencode_config_read'
 # 1.137.0: Codex and Claude Code in the OpenCode worker container, signed in with the account's own plan (hubstore/plan_signins.py,
 # docs/plan-signins.md): the computer holding board work fetches the sign-in (a key file of the account) and sends a renewed Codex sign-in
 # back. DEVICE only, refused to agent keys (server.COMPUTER_ONLY). Each fetch is recorded with the key file's uses; a renewal is a new version.
-DEVICE.update(plan_signin_fetch=store.plan_signin_fetch,plan_signin_return=store.plan_signin_return)
+DEVICE.update(plan_signin_fetch=store.plan_signin_fetch,plan_signin_return=store.plan_signin_return,plan_signin_failed=store.plan_signin_failed)   # plan_signin_failed: 1.323.0, that sign-in is over
 UNAUDITED+=('plan_signin_fetch',)
 # 1.140.0: a Codex sign-in of the worker's own, made on one of the account's Docker worker computers with a device code (hubstore/plan_signins.py,
 # docs/plan-signins.md, static/js/opencode-config.js). Owners start it (a fresh sign-in: it ends with a new version of CODEX_AUTH_JSON), see
@@ -831,6 +831,14 @@ ADMIN.update(_unsaved_ops.ADMIN); DEVICE.update(_unsaved_ops.DEVICE); UNAUDITED+
 # computer asks and tells are check-ins; switching it on, ignoring and handing over are audited.
 from hubweb import app_error_ops as _app_error_ops   # noqa: E402
 ADMIN.update(_app_error_ops.ADMIN); DEVICE.update(_app_error_ops.DEVICE); UNAUDITED+=_app_error_ops.UNAUDITED
+# 1.325.0: Break-in test (hubweb/break_in_ops.py, hubstore/break_in.py, docs/break-in-test.md): owners only, no MCP tool, so no agent reads how to break in or starts
+# one. What the computer that runs it asks and hands in are check-ins; everything a person does is audited, by ids.
+from hubweb import break_in_ops as _break_in_ops   # noqa: E402
+ADMIN.update(_break_in_ops.ADMIN); DEVICE.update(_break_in_ops.DEVICE); UNAUDITED+=_break_in_ops.UNAUDITED
+# 1.322.0: The app tester (hubweb/tester_ops.py, hubstore/app_tester.py, docs/app-tester.md): owners only, no MCP tool. What a computer says of its run are
+# check-ins; switching it on, starting and stopping a run, and what becomes of a fault are audited.
+from hubweb import tester_ops as _tester_ops   # noqa: E402
+ADMIN.update(_tester_ops.ADMIN); DEVICE.update(_tester_ops.DEVICE); UNAUDITED+=_tester_ops.UNAUDITED
 # 1.279.0: Tools and permissions (hubweb/tool_ops.py, hubstore/tool_list.py, docs/tools-and-permissions.md): owners write one list of tool servers and rules, and a
 # computer applies it only after a yes typed there. No MCP tool. A computer's reading and report are check-ins; saving is audited.
 from hubweb import tool_ops as _tool_ops   # noqa: E402
@@ -871,3 +879,11 @@ ADMIN.update(_words_ops.ADMIN); UNAUDITED+=_words_ops.UNAUDITED
 from hubweb import plugin_ops as _plugin_ops   # noqa: E402
 ADMIN.update({f.__name__:f for f in (store.plugin_update_put,store.plugin_parts_get,store.plugin_part_put,store.plugin_data_export)})
 ADMIN.update(_plugin_ops.ADMIN); UNAUDITED+=_plugin_ops.UNAUDITED
+# 1.320.0: Project lead (hubweb/lead_ops.py, hubstore/project_lead.py, docs/project-lead.md): owners only; no key may call it and it has no MCP tool. Reading is not
+# audited; what a person says to it, and every switch, is (that it happened, not the words).
+from hubweb import lead_ops as _lead_ops   # noqa: E402
+ADMIN.update(_lead_ops.ADMIN); UNAUDITED+=_lead_ops.UNAUDITED
+# 1.324.0: Experiments (hubweb/experiment_ops.py, hubstore/experiments.py, docs/experiments.md): owners only, on the computers and plans of the one who starts. No key and no
+# MCP tool: an agent can't start one.
+from hubweb import experiment_ops as _experiment_ops   # noqa: E402
+ADMIN.update(_experiment_ops.ADMIN); UNAUDITED+=_experiment_ops.UNAUDITED

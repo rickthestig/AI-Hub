@@ -81,6 +81,19 @@ program that can run other code (`python3`, `node`, `npm`, `uv`, `docker`, `git`
 - `project_tools_get` (MCP tool and client call) reads a project's list and what each kind of agent does with it. An agent adding a ready
   task with `board_add` (kind task) may pass `tools`.
 
+**When nobody named any** (hub 1.323.0): a ready task without `tools`, an item kept as one task, or a plan whose leader named none. When such
+work goes to an agent (or to its reviewer), the hub adds the ordinary programs it needs to the project's list, and the task's history says so:
+
+- the ones the title, detail or acceptance criteria name as a command: in backticks (`` `pytest -q` ``) or with arguments (npm test). A word in a
+  sentence, or one the task says not to use, does not count;
+- the ones the project's files show: `python3` for Python files with tests or settings, `node` and `npm` for a `package.json`, `node` for plain
+  JavaScript, `go`, `cargo`, `mvn`, `gradle`, `dotnet` and the like.
+
+They come from a short fixed list: never a shell, `docker`, `git`, `ssh`, a program that fetches others (`npx`, `pip`), a network host or a
+credential. Nothing is added while the task waits for a yes, with Use tools off, for a project whose work runs in containers, or when you took that
+program off the project's list before (until you add it again yourself). For work from outside (an address, a Git issue, a tracker, a plugin) only
+the project's files count, never its words.
+
 What each agent does with the list: the AI Hub client (aihub-1.36.0) writes the project's commands and MCP servers into the task's folder as
 Claude Code allow rules (`.claude/settings.local.json`: `Bash(<name>:*)`, `mcp__<name>`), nothing wider and never a bypass; an MCP server
 still has to be set up on that computer. Codex (`--sandbox workspace-write`) and OpenCode (`run --auto`) have no per-folder allow list, so
@@ -93,12 +106,13 @@ Board work runs in its own task folder (`~/.config/ai-hub/tasks/<id>/` on the co
 example publishing a site into its web root, it asks, and you decide each folder:
 
 - A worker ends its answer with one line per folder: `NEED FOLDER: /absolute/path | read or write | why`. The task goes back to **To do**
-  and waits as **Waits for your OK on a folder outside its own**; nothing goes out until you answer. The leader can name folders on a task of
+  and waits as **Waits for your OK on a folder outside its own**; nothing goes out until you answer, and it counts as something that needs you. The leader can name folders on a task of
   its breakdown too (`"folders": [...]`), and that task waits the same way.
-- Answer in **Approvals** (kind Folder) or on the task's pop-up: **Allow** or **Decline**. Allowed, the task goes out again and carries on
+- Answer in **Approvals** (kind Folder) or on the task's pop-up, where the question stands at the top (hub 1.323.0): **Allow** or **Decline**. Until
+  then its card says **Needs your OK on a folder**, and Needs me and the line over the columns count it. Allowed, the task goes out again and carries on
   where it stopped, with the folder in its prompt. Declined, it goes on without it and is told not to ask again; a folder inside one you
   declined is not asked for again either.
-- **Allow a folder** on a task's pop-up gives one before anyone asks; on an item it holds for all its tasks. **Remove** takes one off.
+- **Allow a folder** on a task's pop-up (under **Settings of this task**) gives one before anyone asks; on an item it holds for all its tasks. **Remove** takes one off.
   (`board_folder_allow`, `board_folder_remove`; portal only.)
 - Never allowed: the root, system folders (`/etc`, `/usr`, `C:/Windows` ...), a home folder as a whole or anything above one, folders that
   hold keys (`.ssh`, `.gnupg`, `.aws`, `.claude` ...), the AI Hub client's own folder, wildcards, `~`, `..` and relative paths.
@@ -114,7 +128,8 @@ there. Windows paths are written as `//c/path`. Codex and OpenCode are not narro
 
 Levels come from:
 
-- the AI Hub client (aihub-1.27.0 or newer), which reports Claude Code's own five-hour and weekly meters as it runs;
+- the AI Hub client (aihub-1.27.0 or newer), which reports Claude Code's own five-hour and weekly meters as it runs; since aihub-1.102.0 also after board work and
+  quick tasks with nobody at the computer, when Claude Code's service said how much is used, and for Codex from its own record of the run (no extra call);
 - any agent, with the MCP tool `usage_left_report`;
 - you, under **Usage left** (for a service that reports nothing);
 - a task's answer that says the agent is out of usage, which marks it empty until its reset (or for an hour);
@@ -208,8 +223,10 @@ installs or downloads a model by itself.
 3. **Review**. By default (hub 1.79.0) the leader reviews: a finished task of an item waits in Review until none of the item's tasks is
    still to do or underway, then the leader gets all of them in one review (a task that is not part of an item goes to the leader alone).
    You can pick a worker or the supervisor to review each task on its own instead, or nobody. The reviewer answers PASS or FIX with what to
-   change; a review of a whole item names the tasks to fix by number, and the ones it does not name are done.
-4. A FIX goes back to the agent that did it, with the notes. After the number of fix rounds you set, a worker's task moves up to the
+   change; a review of a whole item names the tasks to fix by number, and the ones it does not name are done. A check that the reviewer's computer
+   refuses to run is no reason for a FIX by itself (hub 1.323.0).
+4. A FIX goes back to the agent that did it, on the same computer, with the notes. When that agent is only busy, the task waits for it, at most the
+   check-in time after the FIX (hub 1.323.0); when it is gone, switched off or out of usage, another agent takes it at once. After the number of fix rounds you set, a worker's task moves up to the
    supervisor, and a supervisor's to **Needs you**.
 5. **Done**. Open any card to read the result, the review and the history, **Reply to the agent**, **Approve**, **Cancel**,
    **Mark done**, **Back to To do** or **Remove**.
@@ -438,7 +455,7 @@ already there; never one installed for the task), left in `shots/` of its task f
 they show side by side in the task's pop-up under Screenshots. The review gets them: attached for an API leader, in `shots/` of its task
 folder for a computer reviewer, and through the `board_shot_get` tool for any agent. With none, the reviewer judges the UI from the code and
 says it could not see the page. Turn it off in Settings, Tasks and board (UI screenshots). The OpenCode image has Chromium and `aihub-shot` once it is
-rebuilt. See [the release notes](releases/1.121.0.md).
+rebuilt. See [the release notes](releases/older.md).
 
 ### Fuller worker image (hub 1.130.0, client aihub-1.63.0)
 
@@ -447,7 +464,7 @@ ripgrep, curl, jq and sqlite3, so a Docker worker can run a project's own checks
 internet allow list lets the packages in. Downloads are cached for one attempt only. AI Hub tools stay out of the worker's container
 (Erek, 2026-12-15: "i think we keep tools out as it prevents conflicting changes"): a worker hands back a patch and its receiver saves
 it. Worker health shows the tools of each receiver's image and says when it needs `provision.py --build`. See [the
-stack](../deploy/opencode/README.md) and [the release notes](releases/1.130.0.md).
+stack](../deploy/opencode/README.md) and [the release notes](releases/older.md).
 
 ### Who has the work, and finished work moved on at once (hub 1.141.0)
 
@@ -469,7 +486,7 @@ card you press last is the one that shows, an action on one task never brings it
 it is drawn again. The hub keeps the time of each step
 (sent to taken, taken to answered, answered to moved on, and moved on to shown on an open Board page) for 30 days; `board_pickup_timings`
 gives the count, median and 95th percentile of each, against a goal of 5 seconds from answer to shown. See [the release
-notes](releases/1.141.0.md).
+notes](releases/older.md).
 
 ### Change a task where you see it (hub 1.239.0)
 
@@ -559,6 +576,9 @@ The columns are **To do**, **Underway**, **Review** and **Needs you**; each scro
 
 **What agents last did** lists the result each agent sent when it last finished (computers with client aihub-1.27.0 or newer send it with
 their stopped report; any agent can pass `result` to the MCP tool `agent_status`). Secret-looking values are removed before it is stored.
+Agents now also lists the work the hub has out on a computer, though it runs in a folder that reports nothing (hub 1.323.0): board work by its title,
+`Reviews: ...`, `Breaks down: ...`, and quick tasks and conversations by their kind only. A row goes when the run ends.
+
 **Send to that agent** hands your message back to the same computer and agent as a quick task, with that result. Agents now shows the
 same result under each agent.
 
@@ -576,12 +596,25 @@ ones you did not answer. One that you called wrong is shown again when the agent
 
 Operation (portal): `board_assumed_answer(id, answer, words)`, answer `right`, `wrong` (with words), `rule` or empty.
 
+### A task's pop-up (hub 1.323.0)
+
+What a person comes for is at the top: the summary, what waits for a yes, and, while the work is out, Watch and steer. The summary keeps up with the board while the pop-up is
+open; when the work moves on the whole task is read again, but not while you type in it. Its settings (task group, not before, when there is room, waiting for a person, stop at a
+price, thinking, skip review, folders) are in one fold, **Settings of this task**, which is open when one of them is set. A **Result** is drawn as Markdown. For work done in a
+container it begins with the worker's last words; the reviewer's words and the worker's report are in folds below it.
+
 ## 8. Watch and steer a running task
 
 Hub 1.122.0 with client aihub-1.60.0. Open a task while its work is out on a computer (Underway or Review): **Watch and steer** shows what
 the agent prints, a few seconds behind, with the project's secrets taken out on the computer and known key formats removed again on the hub.
+It stands right under the summary at the top (hub 1.323.0). Some agents print only when they finish: until then the box says that nothing is printed yet.
 While someone watches, the computer sends every 2 seconds; otherwise every 20. The hub keeps the last 200,000 characters of each run, for 2
 days.
+
+Claude Code shows what it does as it does it (client aihub-1.102.0): what it says, and one line for each tool it uses, such as "Reads words.py", "Changes words.py" or
+"Runs: python3 -m unittest". What a file or a command said is not shown. This needs a Claude Code that can print its events (`--output-format stream-json`; the
+computer asks its `--help` once for each version) and its built-in command: with a command of your own in switch.json, or an older version, only its answer shows,
+at the end. The task's answer is the same either way.
 
 - **Send the note**: the agent stops and carries on with your note. Claude Code, OpenCode and Antigravity carry on in the same conversation
   (their `--continue` in the task's own folder); Codex and other agents start again with the note and the end of what they printed.

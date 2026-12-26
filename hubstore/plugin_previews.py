@@ -63,7 +63,7 @@ def _pp_list(x):
    man=_manifest(c,x.project,rev)
    start=PP_NONE if not computers else '' if any(f in man for f in _pp_run.PV_COMPOSE) else _pp_run.PV_NO_COMPOSE
   else: start='Only the owners of this hub start a preview. Ask one of them to start it'
-  rows=[_pp_view(c,x,r) for r in c.execute("SELECT * FROM board_previews WHERE project=? AND state IN ('starting','running') AND expires>? ORDER BY created DESC LIMIT 30",(x.project,now)).fetchall()]
+  rows=[_pp_view(c,x,r) for r in c.execute("SELECT * FROM board_previews WHERE project=? AND candidate NOT LIKE 'tst:%' AND state IN ('starting','running') AND expires>? ORDER BY created DESC LIMIT 30",(x.project,now)).fetchall()]
  return dict(on=bool(computers or rows or not x.who['owner']),why='' if computers or rows or not x.who['owner'] else PP_NONE,can_start=not start,start_why=start,computers=computers,previews=rows,revision=rev)
 def _pp_may_start(x):
  _pp_need(x)

@@ -15,7 +15,7 @@ import types
 
 import re
 
-from . import development as dev, tasks, worker_skills, task_live, worker_opencode_config, worker_plans, worker_budget, effort
+from . import development as dev, tasks, worker_skills, task_live, worker_opencode_config, worker_plans, worker_budget, effort, agent_stream
 from . import worker_providers   # aihub-1.89.0 (hub 1.216.0): providers from the hub's list, beside the four built in here
 from .worker_failures import _usage, _gateway_summary, _provider_trouble, _stall_trouble, _plan_trouble, ASKED, _asked_after_finishing, WorkerExit, _failure, SECRETISH, _error_tail, _clean_tail, _startup_failure, _keep_failed_run  # noqa: F401  (moved to worker_failures.py in client aihub-1.57.0; still found here)
 from .worker_recovery import _checkpoint_writer, _recovery_prompt  # (moved to worker_recovery.py in client aihub-1.57.0; still found here)
@@ -362,12 +362,14 @@ def _until(providers_of):
     return min(times) if times else 0
 
 
-def _first_live(task, model, providers, prefer=''):
+def _first_live(task, model, providers, prefer='', ended=()):
     """aihub-1.69.0 (hub 1.139.2): (model to start on, models skipped before it). When the selected model's provider ran out on this
     computer a short while ago (Vibe Bridge out of credits), the attempt starts on the model that last worked for this work (aihub-1.71.0),
     else on the first model of the chain whose provider has not, instead of spending minutes on a provider known to refuse. aihub-1.71.0:
-    with every provider out it raises RoutesOut, which says when the first one may be back, instead of asking a provider known to refuse."""
-    out = providers_out()
+    with every provider out it raises RoutesOut, which says when the first one may be back, instead of asking a provider known to
+    refuse. ended (aihub-1.102.0): the plans whose sign-in is over; when the selected model is of one and no other is left, it is asked all
+    the same, and its answer says what to do."""
+    out = providers_out() | set(ended)
     if providers.get(model, model) not in out:
         return model, []
     chain = fallback_models(task, model)
@@ -376,6 +378,8 @@ def _first_live(task, model, providers, prefer=''):
     for i, name in enumerate(chain):
         if providers.get(name, name) not in out:
             return name, [model] + [m for m in chain[:i]]
+    if providers.get(model, model) in ended:
+        return model, []
     raise _routes_out([model] + chain, providers)
 
 
@@ -408,25 +412,28 @@ def _run_falling_back(hub, task, folder, opts, review=None):
     on = fallback_plan(task)[0]
     by_provider = fallback_steps(task) is not None
     providers = fallback_providers(task)
-    start, skipped, key, prefer = task, [], '', ''
+    start, skipped, key, prefer, ended = task, [], '', '', set()
     if by_provider:
         _attach_routes(hub)
         key = route_key(task, 'review' if review is not None else 'work', providers)
         prefer = last_good(key)
+        ended = worker_plans.ended_here(hub, task)   # aihub-1.102.0 (hub 1.323.0)
         selected = None
         with contextlib.suppress(RuntimeError):
             selected = model_for(task, opts)
         if selected:
-            first, skipped = _first_live(task, selected, providers, prefer)   # RoutesOut: every route is out here for now
+            first, skipped = _first_live(task, selected, providers, prefer, ended)   # RoutesOut: every route is out here for now
             if skipped:
                 start = dict(task, model=first)
                 names = ', '.join(FALLBACK_NAMES.get(m, m) for m in skipped)
-                hub.log(f'OpenCode {", ".join(skipped)} skipped for {task.get("id", "")}: its provider ran out here lately; starting on {first}')
-                tasks._report(hub, task['id'], 'running', f'{names}: provider ran out in the last {OUT_FOR // 60} minutes; '
+                over = [m for m in skipped if providers.get(m, m) in ended]
+                hub.log(f'OpenCode {", ".join(skipped)} skipped for {task.get("id", "")}: {"its sign-in has ended" if over == skipped else "its provider ran out here lately"}; starting on {first}')
+                tasks._report(hub, task['id'], 'running', (f'{names}: sign-in ended, sign in again in Settings, Infrastructure; ' if over == skipped else
+                              f'{names}: provider ran out in the last {OUT_FOR // 60} minutes; ') +
                               f'starting on {FALLBACK_NAMES.get(first, first)}')
-    tried, dead = [f'{m} (ran out earlier)' for m in skipped], {providers.get(m, m) for m in skipped}
+    tried, dead = [f"{m} ({'sign-in ended' if providers.get(m, m) in ended else 'ran out earlier'})" for m in skipped], {providers.get(m, m) for m in skipped}
     if by_provider:   # aihub-1.71.0: a provider still cooling down here is not asked again in the fallback either
-        dead |= providers_out()
+        dead |= providers_out() | ended
     try:
         result = _run(hub, start, folder, opts, *extra)
         if key:
@@ -881,7 +888,7 @@ def _open_workspace(w, stack):
         except task_live._LeaseLost:
             raise
         except RuntimeError as e:   # aihub-1.68.0: no sign-in, or the sign-in busy with another task; the chain may go on to another model
-            raise _provider(e, 'no sign-in available') from None
+            raise _provider(e, 'plan sign-in ended' if isinstance(e, worker_plans.SignInEnded) else 'no sign-in available') from None
         w.user_config, w.keys, w.key_values = None, None, list(w.plan.values)
         dummy = w.private/'no-provider-key'
         dummy.write_text('none', encoding='ascii')
@@ -980,8 +987,8 @@ def _compose(w):
     def down():
         if run(['down','--timeout','5'],40)[0] != 0:
             raise RuntimeError('Cannot confirm worker shutdown. Inspect Compose project '+w.group)
-    def run_live(args, deadline, live):   # aihub-1.60.0: watch and steer (task_live.py); a pause pauses this project's containers
-        return task_live.run(lambda note, so_far: compose+args, w.root, max(0.01,deadline/60), env, live, task_live.DockerControls(lambda a: run(a,60)))
+    def run_live(args, deadline, live, stream=None):   # aihub-1.60.0: watch and steer (task_live.py); a pause pauses this project's containers
+        return task_live.run(lambda note, so_far: compose+args, w.root, max(0.01,deadline/60), env, live, task_live.DockerControls(lambda a: run(a,60)), **(dict(stream=stream) if stream else {}))
     w.run = run
     w.run_live = run_live
     return down
@@ -1039,6 +1046,7 @@ def _work(w):
     if getattr(w, 'plan', None):   # aihub-1.67.0: Codex or Claude Code instead of OpenCode
         if not w.review:   # aihub-1.98.0: how hard it thinks, when the hub says so; the reviews of its own work stay as they are set
             w.think, stepped = effort.in_docker(hub, task, w.plan.engine, model.split('/', 1)[1])
+        w.stream = w.plan.engine == 'claude' and not w.review and task_live.current(task.get('id')) is not None   # aihub-1.102.0: what it does, as it does it
         command, pick = worker_plans.command(w)
         extra = (pick,)
     elif not w.review and effort.step_of(task):
@@ -1057,12 +1065,13 @@ def _work(w):
     with _monitor(hub,task,run,model,w.limit,w.review,w.checkpoint,stalled):
         work = ['exec','-T','opencode','sh','-c',command,'worker',tasks.RUN_PROMPT,*extra]
         started = time.monotonic()
-        code, answer, error = w.run_live(work,left,live) if live else run(work,left)
+        events = dict(stream=agent_stream.Stream()) if getattr(w, 'stream', None) is True else {}   # aihub-1.102.0
+        code, answer, error = w.run_live(work,left,live,**events) if live else run(work,left)
         if stepped and not (live and (live.wrapped or live.priced)) and effort.docker_refused(hub, task, w.plan.engine, model.split('/', 1)[1], stepped, code, answer, error, time.monotonic()-started):
             w.think = ()   # aihub-1.98.0: once more without it, in the same container
             work[work.index(command)] = worker_plans.command(w)[0]
             left = max(1, left-(time.monotonic()-started))
-            code, answer, error = w.run_live(work,left,live) if live else run(work,left)
+            code, answer, error = w.run_live(work,left,live,**events) if live else run(work,left)
     answer, error = worker_opencode_config.hide(answer, keys), worker_opencode_config.hide(error, keys)   # aihub-1.64.0
     asked = _asked_after_finishing(code, error, w.out, w.review)
     if asked:
@@ -1083,7 +1092,9 @@ def _work(w):
             _keep_failed_run(hub, w.folder, w.out, error, answer, session)
             kept = ' Output kept in the task folder (failed-run).'
         if getattr(w, 'plan', None) and not trouble:   # aihub-1.68.0: Codex and Claude Code talk to their own service, not the gateway
-            trouble = _plan_trouble(error, answer)
+            trouble = _plan_trouble(error, answer if type(code) is int or not events else '')   # what it said last before it was stopped is no trouble of its plan's
+        if getattr(w, 'plan', None) and worker_plans.tell_ended(hub, task, w.plan, error, answer if type(code) is int else ''):
+            trouble = 'plan sign-in ended'   # aihub-1.102.0: the hub gives it to nobody until there is a newer one, so this computer need not remember it as out
         if stalled:   # aihub-1.69.0: the client stopped it, so it counts as the provider's trouble even if the log moved on
             trouble = trouble or stalled[0]
             summary += '; OpenCode kept waiting after the provider refused, so it was stopped'

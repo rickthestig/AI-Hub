@@ -57,12 +57,14 @@ def project_context_tidy(project_id: str,batch: int=25):
  merge=cfg['merge']
  words={'off':'Merging is off: nothing is archived until someone presses Merge notes (project_notes_merge), which merges up to 50 notes at a time.',
   'on_save':'Notes merge right after a save that leaves notes (up to 50 at a time).',
-  'on_deploy':'Notes merge once the home computer reports the revision applied (up to 50 at a time).'}.get(merge,'')
+  'on_deploy':'Notes merge once the home computer reports the revision applied (up to 50 at a time).',
+  'tidy':'The docs tidy themselves: finished notes become one line each once enough of them wait, and what they leave open is kept.'}.get(merge,'')
  advice=[]
  if size>limit: advice.append(f"{cfg['state_file']} is {size:,} bytes, {size-limit:,} over its {limit:,}-byte target: move finished rows to the plan archive, starting with the biggest sections")
  if empty: advice.append(f"{len(empty)} empty note{'s' if len(empty)>1 else ''} can be removed")
  if actions: advice.append(f"{len(actions)} note{'s' if len(actions)>1 else ''} still hold open actions: settle or carry them over before archiving")
  if ready and merge=='off': advice.append(f'{len(ready)} notes are ready to merge, and merging is off')
+ if merge!='tidy' and len(notes)>10: advice.append('Let the docs tidy themselves (Settings of the project, Merge pending notes): each note becomes one line and what it leaves open is kept')
  return dict(project=project_id,state_file=cfg['state_file'],state_bytes=size,state_limit=limit,over_by=max(0,size-limit),
   sections=[dict(heading=h,bytes=b) for h,b in _sections(page)[:8]],notes_dir=cfg['notes_dir'],notes_total=len(notes),
   batches=[ready[i:i+batch] for i in range(0,len(ready),batch)],empty=empty,open_actions=actions,merge=merge,merge_words=words,advice=advice)

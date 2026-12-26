@@ -4,7 +4,8 @@
    What must hold here: an answer that arrives late is drawn only in its own conversation and never over a newer one (talkRead); a press while one is
    on its way says so; what you typed stays with its conversation, in this browser, until it is sent, under your account (drafts, whoIs); a message that is there already is
    not drawn again, so nothing is read out twice and a selection stays.
-   For other scripts: talkOpen(id), talkNew({to,agent,about,note,text}), talkFromTask(quick task id), talkHash(), talkShow(part of the address). */
+   Held beside another page (static/js/beside.js) the open conversation is this same one: its part of the page (ui.main) moves there, the list stays here.
+   For other scripts: talkOpen(id), talkHold(box, id), talkNow(), talkNew({to,agent,about,note,text}), talkFromTask(quick task id), talkHash(), talkShow(part of the address). */
 (()=>{
   const HOST=document.getElementById('talk-view')||document.getElementById('me-talk');
   if(!HOST)return;
@@ -13,11 +14,12 @@
   const FINE=typeof matchMedia==='function'&&matchMedia('(pointer:fine)').matches;
   const S={open:'',rows:[],more:false,q:'',archived:false,limit:50,places:null,placesAt:0,talks:new Map(),older:new Map(),sending:false,elsewhere:false,ready:false,none:false};
   const WORDS={pending:'Waiting',claimed:'Working',waiting:'Waiting',working:'Working',failed:'Not done',declined:'Declined',cancelled:'Stopped',expired:'Not taken'};
-  const here=()=>ME||currentView==='talk';
+  let held=null;   // the box beside that holds the open conversation, or null
+  const here=()=>ME||!!held||currentView==='talk';
   const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n};
   const press=(text,cls,fn)=>{const b=node('button',text,cls);b.type='button';b.onclick=async()=>{if(b.disabled)return;b.disabled=true;b.setAttribute('aria-busy','true');try{await fn(b)}catch(e){notice(e.message,true)}finally{b.disabled=false;b.removeAttribute('aria-busy')}};return b};
   const time=t=>typeof timeTag==='function'?timeTag(t,{}):node('span',new Date(t*1000).toLocaleString());
-  const shown=()=>!document.hidden&&HOST.dataset.ask!=='1'&&(ME?!$('me-talk-panel').hidden:currentView==='talk');
+  const shown=()=>!document.hidden&&(!!held||HOST.dataset.ask!=='1'&&(ME?!$('me-talk-panel').hidden:currentView==='talk'));
   function agentName(a){
     if(!a)return 'The agent';
     for(const p of S.places||[]){const x=p.agents.find(y=>y.id===a);if(x&&x.name!==a)return x.name}
@@ -74,8 +76,9 @@
     ui.back=press('Conversations','sm ghost talk-back',()=>{go('');ui.fresh.focus()});
     ui.title=node(ME?'h3':'h2','');ui.sub=node('p','','muted small-note');
     ui.rename=press('Rename','sm ghost',rename);ui.archive=press('Archive','sm ghost',archive);
+    ui.beside=!ME&&typeof bsButton==='function'?bsButton(()=>window.bsHold({kind:'talk',id:S.open}),'Open this conversation beside'):null;
     ui.other=press('Go on elsewhere','sm ghost',()=>{S.elsewhere=!S.elsewhere;paintBox();if(S.elsewhere)ui.to.focus()});ui.other.title='With another agent or on another computer';
-    const words=node('div',undefined,'talk-words');words.append(ui.title,ui.sub);const acts=ui.acts=node('div',undefined,'talk-acts');acts.append(ui.rename,ui.archive,ui.other);
+    const words=node('div',undefined,'talk-words');words.append(ui.title,ui.sub);const acts=ui.acts=node('div',undefined,'talk-acts');acts.append(...(ui.beside?[ui.beside]:[]),ui.rename,ui.archive,ui.other);
     head.append(ui.back,words,acts);
     ui.log=node('div',undefined,'talk-log');ui.log.setAttribute('role','log');ui.log.setAttribute('aria-label','Messages');
     ui.start=node('div',undefined,'talk-start');
@@ -97,11 +100,11 @@
     form.onsubmit=e=>{e.preventDefault();send()};
     rfZone(main,ui.text,()=>now().files);   // whichever conversation is open
     main.append(head,ui.start,ui.log,form);root.append(side,main);HOST.append(root);
-    root.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.elsewhere){S.elsewhere=false;paintBox();ui.other.focus()}});
+    main.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.elsewhere){e.preventDefault();S.elsewhere=false;paintBox();ui.other.focus()}});
   }
   function grow(){ui.text.style.height='auto';ui.text.style.height=Math.min(ui.text.scrollHeight+2,Math.max(120,innerHeight*0.4))+'px'}
   const atEnd=()=>ui.form.getBoundingClientRect().bottom<=innerHeight+4&&ui.log.getBoundingClientRect().bottom<=innerHeight+90;
-  function end(){const n=ui.log.lastElementChild;if(n)requestAnimationFrame(()=>{ui.form.scrollIntoView({block:'end'});const r=ui.log.getBoundingClientRect(),f=ui.form.getBoundingClientRect();if(r.bottom>f.top)window.scrollBy(0,r.bottom-f.top+8)})}
+  function end(){if(held){requestAnimationFrame(()=>{if(held)held.scrollTop=held.scrollHeight});return}const n=ui.log.lastElementChild;if(n)requestAnimationFrame(()=>{ui.form.scrollIntoView({block:'end'});const r=ui.log.getBoundingClientRect(),f=ui.form.getBoundingClientRect();if(r.bottom>f.top)window.scrollBy(0,r.bottom-f.top+8)})}
 
   /* ---- where a message can go ---- */
   async function places(){
@@ -258,7 +261,9 @@
       const before=S.older.has(id)?S.older.get(id).more:r.more;
       if(before)out.push(old.get('more')||Object.assign(press('Show earlier messages','sm ghost',async()=>{
         const got=await call('talk_get',{id,before:turnsOf(id)[0].n}),rest=[...got.turns,...(S.older.get(id)||[])];rest.more=got.more;S.older.set(id,rest);
-        const y=document.documentElement.scrollHeight-scrollY;if(S.open===id){paint(r);scrollTo(0,document.documentElement.scrollHeight-y)}
+        if(S.open!==id)return;
+        if(held){const y=held.scrollHeight-held.scrollTop;paint(r);held.scrollTop=held.scrollHeight-y}
+        else{const y=document.documentElement.scrollHeight-scrollY;paint(r);scrollTo(0,document.documentElement.scrollHeight-y)}
       }),{_more:true}));
       if(out[0])out[0].dataset.h='more';
       else if(r.older_gone){const p=old.get('gone')||node('p',"Earlier messages were removed after the hub's retention time.",'muted small-note talk-mark');p.dataset.h='gone';out.push(p)}
@@ -340,7 +345,9 @@
   /* ---- going to one ---- */
   function go(id){
     id=id||'';
-    if(!ME&&currentView!=='talk'){S.open=id;view('talk')}
+    if(held&&!id){window.bsClose();if(currentView!=='talk'){S.open='';delete ui.root.dataset.open;return}}   // archived: nothing is beside any more, and the page you are on stays
+    if(!ME&&!held&&currentView!=='talk'){S.open=id;view('talk')}
+    if(held&&typeof window.bsTalkAt==='function')window.bsTalkAt(id);
     const changed=S.open!==id;S.open=id;if(changed&&id&&typeof agentAskGo==='function')agentAskGo('');   // 1.251.0: the conversation's place, not that of a question above it (agent-asks.js)
     S.elsewhere=false;S.err='';
     if(changed||ui.root.dataset.open===undefined){ui.log.replaceChildren();ui.news.hidden=true}
@@ -357,6 +364,13 @@
     await Promise.all([list(),places().then(()=>paintBox())]);
   }
   window.talkOpen=id=>{if(!ui.root)build();go(id)};
+  window.talkNow=()=>/^tk_/.test(S.open)?S.open:'';
+  window.talkHold=(box,id)=>{
+    if(!ui.root)build();
+    held=box||null;(held||ui.root).append(ui.main);ui.root.classList.toggle('talk-away',!!held);if(ui.beside)ui.beside.hidden=!!held;
+    if(held){ui.main.classList.add('talk-beside');go(id||S.open||'new');begin().catch(e=>notice(e.message,true));end()}
+    else{ui.main.classList.remove('talk-beside');if(typeof routeWrite==='function')routeWrite()}
+  };
   window.talkNew=(o={})=>{
     if(!ui.root)build();
     const d=draft('new');d.about=o.about?{of:o.about,note:o.note}:null;if(o.to!==undefined){d.to=o.to;d.agent=o.agent||''}
@@ -364,8 +378,8 @@
     ui.pick._for=null;go('new');ui.text.focus();
   };
   window.talkFromTask=async handoff=>{const got=await call('talk_from',{handoff_id:handoff});window.talkOpen(got.id);ui.text.focus({preventScroll:true})};
-  window.talkHash=()=>S.open?'#talk/'+encodeURIComponent(S.open):'#talk';
-  window.talkShow=part=>{const id=/^(new|tk_[0-9a-f]{16})$/.test(part||'')?part:'';if(!ui.root)build();if(currentView!=='talk'||S.open!==id||ui.root.dataset.open===undefined)go(id)};
+  window.talkHash=()=>S.open&&!held?'#talk/'+encodeURIComponent(S.open):'#talk';
+  window.talkShow=part=>{const id=/^(new|tk_[0-9a-f]{16})$/.test(part||'')?part:'';if(!ui.root)build();if(held){if(id&&id!==S.open)go(id);if(currentView!=='talk')view('talk');return}if(currentView!=='talk'||S.open!==id||ui.root.dataset.open===undefined)go(id)};
   function tick(){
     if(!ui.root||!shown())return;
     if(ME&&!who)whoIs().catch(()=>{});   // me.js has it a moment later

@@ -46,7 +46,7 @@ LS_PROMPT_MAX=8; LS_PROMPT_CHARS=2500
 LS_SECTION='## Lessons from reviews'
 LS_SAVING_FOR=600   # an accept that never finished (the hub stopped) lets the offer be decided again after this many seconds
 _WORD=re.compile(r'[a-z][a-z0-9_-]{3,}')
-_BULLET=re.compile(r'^\s*(?:[-*'+chr(0x2022)+r']|\d{1,2}[.):])\s*')
+_BULLET=re.compile(r'^\s*(?!\*\*\w)(?:[-*'+chr(0x2022)+r']|\d{1,2}[.):])\s*')
 
 with connect() as c:
  c.executescript('''

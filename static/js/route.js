@@ -143,7 +143,8 @@ function routeDrawn(){if(current&&current.id)routeWaits=routeWaits.filter(w=>!w(
     const p=f.call(this,id,...rest);
     Promise.resolve(p).then(got=>{
       const d=$('board-task-dialog');
-      if(got===false||!d||!d.open)return;   // false: another task was asked for meanwhile
+      if(got===false||!d||!d.open||typeof bsHeld==='function'&&bsHeld(d))return;   // held beside another page: the address is that page's
+        // false: another task was asked for meanwhile
       routeTask=String(id);
       if(!d.routeWatched){d.routeWatched=true;d.addEventListener('close',()=>{routeTask='';routeWrite()})}
       routeWrite();
@@ -200,6 +201,7 @@ async function routeGo(hash){
     if(exact&&!two&&detailPane!=='overview')showPane('overview');
     if(/^plugin(s$|\.)/.test(two||'')&&typeof pluginTabsGo==='function'){await pluginTabsGo(one,two,String(hash).split('/').pop(),mine);return true}   // 1.310.0
     const bar=$('detail-tabs'),b=two&&bar&&[...bar.querySelectorAll('[role=tab]')].find(x=>x.dataset.pane===two);
+    if(two==='lead'&&typeof leadOpen==='function')leadOpen();   // 1.320.0: its tab shows once the hub said that it is on; until then, and when it is off, Overview (static/js/lead.js)
     if(b&&!b.hidden&&detailPane!==two)showPane(two);
     if(three==='at'&&typeof alertPlacePanel==='function')alertPlacePanel(four);   // 1.262.0: a panel of it, which may still be loading
     return true;
@@ -233,7 +235,7 @@ async function routeGo(hash){
   return true;
 }
 /* ---- going somewhere: what is open over the page, the move itself, and where the page was scrolled ---- */
-function routeDialogs(){return typeof document==='object'&&document.querySelectorAll?[...document.querySelectorAll('dialog[open]')]:[]}
+function routeDialogs(){return typeof document==='object'&&document.querySelectorAll?[...document.querySelectorAll('dialog[open]')].filter(d=>!(typeof bsHeld==='function'&&bsHeld(d))):[]}
 function routeTyped(d){   // a reply to a task is kept with its task (static/js/task-panel.js)
   if(d.id==='help-dialog'||d.id==='cmdk'||d.id==='qn-dialog')return false;   // a search, nothing to lose; a quick note keeps its draft
   if(d._typed)return true;
@@ -277,7 +279,7 @@ async function routeRun(hash,back){   // back: the browser is on that entry alre
   routeWaits=[];routeExact=!!back;
   try{
     if(routeReady)routeClear(hash);
-    if(!hash||hash==='#')view('home');else{ok=await routeGo(hash);if(!ok&&mine===routeSeq){if(currentView==='home')view('home');if(/^#[a-z]/i.test(hash)&&!$(hash.slice(1)))notice('That address is not a page you can open here.',true)}}
+    if(!hash||hash==='#')view('home');else{ok=await routeGo(hash);if(!ok&&mine===routeSeq){if(currentView==='home')view('home');if(/^#[a-z]/i.test(hash)&&!$(hash.slice(1))){const t=notice('That address is not a page you can open here.',true);if(t)t._from=true}}}   // _from (1.312.7): it leaves when you go to another page
   }catch(e){
     ok=false;
     const list=mine===routeSeq&&typeof alertPlaceList==='function'?alertPlaceList(hash,e):null;   // 1.262.0: the hub says it is gone: the list it stood in, and one word about it
@@ -288,7 +290,7 @@ async function routeRun(hash,back){   // back: the browser is on that entry alre
   }finally{
     if(mine===routeSeq){   // else a newer move took over, and it writes
       routeHold=0;routeExact=false;routeReady=true;
-      const h=routeHash(),moved=ok&&h!==null&&routePlace(h)!==routePlace(hash);   // you went on while it opened: that is an entry of its own
+      const h=routeHash(),moved=ok&&h!==null&&routePlace(h)!==routePlace(hash)&&!(typeof bsHolds==='function'&&bsHolds('talk')&&/^#talk\//.test(hash));   // you went on while it opened: that is an entry of its own
       routeWrite(there&&!moved?'replace':'');
       if(y!==undefined&&!moved&&routePlace(routeViewHash()||'')!==was)routeScroll(y,mine);
     }

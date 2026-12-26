@@ -402,6 +402,13 @@ over the canvas and a second strip only while something is chosen. For somebody 
 Write it up, hub 1.297.0 (static/js/write-up.js). One line in a project's Tools. In the pop-up: the choices in one row, the facts in groups that fold when long, one filled button (Write, or Copy
 for any chat when nobody can write), then the drafts. A draft replaces the facts in the same place, with a way back.
 
+Project lead, hub 1.320.0 (static/js/lead.js). Off, one line in a project's Tools. On, a tab, Lead, after Overview, hidden in every project without one. In it, top to bottom: what it does
+with Stop, what waits for you, then the conversation with its box. Work, decisions, the summary and the settings are folds: beside the conversation on a wide window, above it and closed on a
+narrow one. The conversation is drawn with Talk's classes.
+
+Two things side by side, hub 1.321.0 (static/js/beside.js). Nothing new on Home or in the menu: one small button with two halves in a file's bar and at the top of a conversation, and one line
+in a task's More, only where the window has the room (1180 px). The pane has one head with a name, Swap and a cross; the line between the halves is dragged, or moved with the arrow keys.
+
 A link to one file, hub 1.298.0 (static/js/file-link.js). The one new thing on the screen is Copy link: at the left of the file pop-up's button row, in a canvas's head while you look at it and under its
 More while you change it. The address follows the pop-up as it does for a board task.
 
@@ -428,3 +435,7 @@ find bar opens under it and has its second row (Replace) only when asked. The pr
 Type it once, hub 1.305.0 (static/js/my-words.js, drafts.js, use-again.js; [my-words.md](my-words.md)). No page and no button of its own: the list opens on a typed / under the box, in
 the top layer, and My words is a panel in Settings, General. A box that loses its words on a reload uses wdDraft or wdStore and the one line wdBack; a new box where one writes to an agent
 or a person goes into WD_BOXES. What a task will be made in stands beside Add in words.
+
+Experiments, hub 1.324.0 (static/js/experiments.js; [experiments.md](experiments.md)). A tool of the project under Test and check, no page of its own. The form shows what everybody needs and keeps the rest
+under More choices; one line under it says how many runs it is and what they cost. A result is sentences first, then a strip per setting (dots in --info, the average and its interval in the text colour), then the
+same numbers as a table. A picture of numbers in the portal is made of elements placed in percent, with a table that says the same.

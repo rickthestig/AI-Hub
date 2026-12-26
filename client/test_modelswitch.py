@@ -236,7 +236,8 @@ class SwitchBack(Base):
         self.assertEqual(ms.parse_reset('limit resets 9am', now), at(9) + 86400)  # already past today: tomorrow
         self.assertEqual(ms.parse_reset('try again in 45 minutes', now), now + 45 * 60 + 120)
         self.assertEqual(ms.parse_reset(f'rate limited|{int(now) + 600}', now), int(now) + 720)
-        for text in ('', 'rate_limit', 'resets Nov 14', 'request 1234567890 failed', 'error 429'):
+        self.assertEqual(ms.parse_reset('resets Nov 14', now), time.mktime((2026, 11, 14, 0, 0, 0, 0, 0, -1)) + 120)   # aihub-1.102.0: a day is read too
+        for text in ('', 'rate_limit', 'request 1234567890 failed', 'error 429'):
             self.assertIsNone(ms.parse_reset(text, now), text)
 
     def test_limit_schedules_the_way_back_and_cascade_keeps_the_first_agent(self):

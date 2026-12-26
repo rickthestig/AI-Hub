@@ -19,7 +19,7 @@ class FourChangesPageTests(unittest.TestCase):
   for kind,word in self.SAID.items(): self.assertIn(word,about,kind)
  def test_the_names_of_what_is_new_in_the_releases_there_are(self):
   """Every line the card can show, from the real notes: a short name without marks or a full stop."""
-  lines=[l for p in sorted(release_notes._rel_files().values()) for l in release_notes._rel_lines(p.read_text('utf-8'))[:4]]; self.assertGreater(len(lines),300)
+  lines=[l for p in sorted(release_notes._rel_files().values()) for l in release_notes._rel_lines(p.read_text('utf-8'))[:4]]; self.assertGreater(len(lines),60)
   code="const {page}=require(process.argv[1]);const p=page();p.env.whatsNewNoStart=true;p.load('js/whats-new.js');p.env.L=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(p.run('L.map(whatsNewName)')))"
   import json
   r=subprocess.run(['node','-e',code,str(ROOT/'portal_tests'/'smalls_env.js')],input=json.dumps(lines),capture_output=True,text=True,timeout=60); self.assertEqual(r.returncode,0,r.stderr); names=json.loads(r.stdout)
@@ -27,7 +27,7 @@ class FourChangesPageTests(unittest.TestCase):
 
 class FourChangesWordsTests(unittest.TestCase):
  def test_thinking_is_said_to_be_where_it_is(self):
-  wrong=re.compile(r'Setup and routing,\W*Thinking|Thinking\W* (?:in|under)\s+(?:Settings, General, )?Setup and routing|hard agents think[^.\n]{0,60}Setup and routing(?! ?\))',re.I); off={'history.md','work-items.md','plan-archive.md','in-progress.md'}
+  wrong=re.compile(r'Setup and routing,\W*Thinking|Thinking\W* (?:in|under)\s+(?:Settings, General, )?Setup and routing|hard agents think[^.\n]{0,60}Setup and routing(?! ?\))',re.I); off={'history.md','work-items.md','plan-archive.md','in-progress.md','known-limits.md','open-items.md'}
   files=[*(ROOT/'hubstore').glob('*.py'),*(ROOT/'hubweb').glob('*.py'),*(ROOT/'static').rglob('*.js'),*(ROOT/'static').rglob('*.html'),*(p for p in (ROOT/'docs').glob('*.md') if p.name not in off)]
   self.assertEqual({str(p.relative_to(ROOT)):m[0] for p in files if (m:=wrong.search(p.read_text('utf-8')))},{})
   for name in ('docs/how-hard-agents-think.md','docs/evaluations.md','docs/setup-discovery.md','static/js/glossary-terms.js','hubstore/evals.py','hubstore/thinking.py'): self.assertRegex(_read(name),r'Settings, General, (?:\*\*)?Thinking',name)

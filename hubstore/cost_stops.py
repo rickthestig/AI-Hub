@@ -69,10 +69,10 @@ def _covers(c,id):
  more=[r[0] for r in c.execute('SELECT id FROM board_tasks WHERE product=? UNION SELECT task FROM cost_gone WHERE item=?',(id,id))] if t['kind']=='product' else [m['id'] for m in _bd._group_members(c,t)]
  return list(dict.fromkeys([id,*more]))
 def _marks(xs): return ','.join('?'*len(xs))
-def _spent(c,ids):
- """What the runs of these tasks were reported to use, at the prices now: dict(usd, tokens without a price per model, at: the newest report)."""
+def _spent(c,ids,since=0):
+ """What the runs of these tasks were reported to use, at the prices now: dict(usd, tokens without a price per model, at: the newest report). since (1.320.0): only reports from then on."""
  prices=_prices(c); cache={}; usd=0.0; bare={}; at=None
- for r in c.execute(f'''SELECT p.* FROM cl_reports p JOIN cl_attempts a ON a.id=p.attempt WHERE a.task IN ({_marks(ids)})''',ids):
+ for r in c.execute(f'''SELECT p.* FROM cl_reports p JOIN cl_attempts a ON a.id=p.attempt WHERE a.task IN ({_marks(ids)}) AND p.updated>=?''',(*ids,since)):
   at=max(at or 0,r['updated'])
   if r['cost'] is not None: usd+=r['cost']; continue
   p=_price_for(prices,r['model'],cache); n=r['input']+r['output']+r['cache_read']+r['cache_write']

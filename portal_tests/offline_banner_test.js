@@ -99,7 +99,7 @@ assert(banner().classList.contains('banner-info')&&!banner().classList.contains(
 assert.deepEqual([...p.env.refreshed],[]);assert.equal(banner().querySelector('button').textContent,'Refresh this page');
 banner().querySelector('button').onclick();assert.deepEqual([...p.env.refreshed],['board']);assert.equal(banner().hidden,true);
 // a pop-up open, or text in the focused box, counts the same
-const qs=p.document.querySelector;p.document.querySelector=s=>s==='dialog[open]'?{}:qs(s);assert.equal(run('ofbBusyTyping()'),true);p.document.querySelector=qs;
+const qs=p.document.querySelector;p.document.querySelector=s=>s.startsWith('dialog[open]')?{}:qs(s);assert.equal(run('ofbBusyTyping()'),true);p.document.querySelector=qs;
 run('ofb.typed=false');p.document.activeElement={tagName:'TEXTAREA',value:'half a note',type:'textarea'};assert.equal(run('ofbBusyTyping()'),true);
 p.document.activeElement={tagName:'INPUT',value:'on',type:'checkbox'};assert.equal(run('ofbBusyTyping()'),false);p.document.activeElement=p.body;
 

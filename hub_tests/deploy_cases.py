@@ -79,6 +79,8 @@ class DeployStatusTests(unittest.TestCase):
   s=store.deploy_status(p); self.assertEqual((s['state'],s['homes'],s['revision'],s['latest']),('no_home',[],1,1)); self.assertIn('--after-pull',s['message'])
   for bad in (0,2,True,'1'):
    with self.subTest(bad=bad), self.assertRaises(ValueError): store.deploy_status(p,bad)
+ def test_a_busy_home_is_not_called_off(self):   # 1.323.0
+  p,d=homed(); store.tasks_claim(d); save(p,{'a.txt':'2'}); s=store.deploy_status(p); self.assertEqual((s['state'],s['homes'][0]['busy_with']),('waiting','revision 1')); self.assertIn('busy with revision 1',s['message']); self.assertNotIn('off',s['message'])
  def test_waiting_deploying_live_failed_and_retry(self):
   p,d=homed()
   s=store.deploy_status(p); self.assertEqual(s['state'],'waiting'); self.assertEqual(s['homes'][0]['task']['status'],'pending')

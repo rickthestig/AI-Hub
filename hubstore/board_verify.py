@@ -36,28 +36,64 @@ with connect() as c:
 BV_EXT=r'(?:py|js|mjs|cjs|ts|tsx|jsx|json|md|txt|toml|yaml|yml|ini|cfg|sh|ps1|css|html|svg|sql|go|rs|java|kt|rb|php|c|h|cpp|lock|env|xml|csv|conf)'
 BV_PATH_RE=re.compile(r'(?<![\w/.@:-])`?((?:[\w.-]+/)+[\w.-]+|[\w-]+(?:\.[\w-]+)*\.'+BV_EXT+r')`?(?![\w/])')
 BV_VERBS=dict(removed=re.compile(r'\b(?:remov|delet|drop(?:ped)?\b|rm\b|got rid)',re.I),
- added=re.compile(r'\b(?:add|creat|new file|wrote\b|introduc)',re.I),
- changed=re.compile(r'\b(?:chang|updat|edit|modif|fix|rewr|refactor|tweak|adjust|bump|replac|improv|extend|renam|trim|truncat)',re.I))
+ added=re.compile(r'\b(?:add(?:s|ed|ing)?\b|creat(?:e[sd]?|ing)\b|new file|wrote\b|introduc)',re.I),   # 1.323.0: not "address", "creator"
+ changed=re.compile(r'\b(?:chang|updat|edit(?:s|ed|ing)?\b|modif|fix(?:e[sd]|ing)?\b|rewr|refactor|tweak|adjust|bump|replac|improv|extend|renam|trim|truncat)',re.I))
+# 1.323.0: what counts as a claim about a file. A word with a slash in it and no file ending ("save/load", "sys/pathlib") is one only when the project
+# has or had a file of that name, or when its name says what it is; a verb after the path only when it is said of the path ("app.js was changed").
+BV_NAMED=frozenset(('dockerfile','containerfile','makefile','license','licence','notice','readme','changelog','authors','codeowners','procfile','gemfile','rakefile','jenkinsfile','vagrantfile','justfile','caddyfile'))
+BV_NOT_FILES=frozenset(('node.js','next.js','vue.js','nuxt.js','react.js','express.js','three.js','d3.js','chart.js','angular.js','ember.js','backbone.js','alpine.js','discord.js','p5.js'))
+BV_ENDS=re.compile(r'\.(?:'+BV_EXT[3:-1]+r'|png|jpe?g|gif|webp|ico|bmp|pdf|ipynb|scss|sass|less|vue|svelte|swift|cs|csproj|sln|bat|cmd|psm1|tf|proto|gradle|properties|graphql|tpl|j2|woff2?|ttf|db|sqlite|zip|gz|tar|wasm|lua|pl|r|jl|ex|exs|dart|scala|hs|clj|hpp|cc|hh|m|mm|rst|adoc|tex|canvas|mod|sum|log|tsv)$',re.I)
+BV_AFTER=re.compile(r"""^[`'"*_)\]]*(?:\s*(?:,|and\b|&|or\b)+\s*[`'"*_(]*[\w./-]+[`'"*_)]*){0,8}\s*(?P<sep>:|\(|\u2013|\u2014|-(?=\s))?\s*"""
+ r"""(?:(?:was|were|is|are|has|have|been|got|gets|being|now|also|both|all|each|newly|fully|then|just)\s+){0,4}"""
+ r"""(?P<verb>removed|deleted|dropped|gone|added|created|new(?: file)?|introduced|changed|updated|edited|modified|fixed|rewritten|refactored|tweaked|adjusted|bumped|replaced|improved|extended|renamed|trimmed|truncated)\b(?P<rest>.*)$""",re.I|re.S)
+BV_AFTER_OP=dict(removed='removed',deleted='removed',dropped='removed',gone='removed',added='added',created='added',new='added',introduced='added')
+BV_WOULD=re.compile(r"\b(?:can|could|should|would|will|may|might|must|cannot|please|you)\s+(?:\w+\s+)?$",re.I)
 BV_TESTS_RE=re.compile(r'(?:\b(\d{1,6})\s+(?:\w+\s+){0,2}(?:tests?|cases?|specs?)\b[^.\n]{0,40}?\b(pass(?:ed|es|ing)?|ok|green|fail(?:ed|s|ing)?)\b)'
  r'|(?:\b(?:all\s+)?(?:the\s+)?(?:tests?|test suite|checks?)\s+(pass(?:ed|es)?|are green|succeeded|fail(?:ed|s)?)\b)',re.I)
-BV_REV_RE=re.compile(r'\b(?:saved|save[sd]? as|committed|in|as|at)\s+(?:revision|rev\.?|r)\s*#?(\d{1,7})\b',re.I)
+BV_REV_RE=re.compile(r'\b(?:revision|rev\.?|r)\s*#?(\d{1,7})\b',re.I)
+# 1.323.0: a revision is claimed only where the words say that it was saved, not where they name the one the work began from or looked at
+BV_SAVED=re.compile(r'(?:\b(?:saved|saves|committed|commits|check-?pointed|landed|pushed|published|uploaded|stored|recorded|merged|went in|is in|are in)\b(?P<mid>[^;\n]{0,60}?)|\b(?:is|are|now|live)\s+as\s+)$',re.I)
+BV_NOT_SAVED=re.compile(r'\b(?:against|from|since|before|after|based|base|source|started|start|on top|onto|over|compared|than|until|latest)\b|\brev(?:ision)?\b',re.I)
 BV_DEPLOY_RE=re.compile(r'\b(?:deployed|is live|went live|now live|live on)\b',re.I)
 BV_CLAUSE=re.compile(r'(?<=[.;!?])\s+(?=[A-Z`])|;\s+')
 BV_NEGATION=re.compile(r"\b(?:not|never|no|didn't|did not|without|nothing)\b",re.I)
 
-def _verb(line,at):
- """The kind of change a line claims for the path at position `at`: the nearest verb before it, else the first after it."""
- best=None
+def _verb(line,at,end=None):
+ """The kind of change a line claims for the path at `at` to `end`: the nearest verb before it, else one after it that is said of the path."""
+ best=None; words=BV_PATH_RE.sub(lambda m:' '*len(m[0]),line[:at])   # 1.323.0: a verb in the name of another file says nothing
  for kind,rx in BV_VERBS.items():
-  for m in rx.finditer(line):
-   d=at-m.start()
-   key=(0,d) if d>=0 else (1,-d)
-   if best is None or key<best[0]: best=(key,kind)
- return best[1] if best else ''
+  for m in rx.finditer(words):
+   if BV_WOULD.search(line[:m.start()]): continue   # 1.323.0: "you can delete it" says nothing was done
+   if best is None or m.start()>best[0]: best=(m.start(),kind,m.end())
+ if best:   # 1.323.0: "removed the toggle from app.js" changed app.js
+  return 'changed' if best[1]!='changed' and re.search(r'\b(?:from|in|inside|within|to|into|of)\b[^:]*$',words[best[2]:],re.I) else best[1]
+ m=BV_AFTER.match(line[at if end is None else end:])
+ if not m: return ''
+ op=BV_AFTER_OP.get(m['verb'].lower().split()[0],'changed')
+ return 'changed' if m['sep'] and op!='changed' and re.match(r'\s*[\w`]',m['rest']) else op   # "app.js: removed the toggle"
+def _is_path(path,known):
+ name=path.rsplit('/',1)[-1].lower()
+ if known and known(path): return True
+ return name not in BV_NOT_FILES and (bool(BV_ENDS.search(name)) or name in BV_NAMED)
 
-def bv_claims(text):
+BV_HEADER=re.compile(r'^OpenCode (\S{1,100}) \| source revision \d{1,9}[ \t]*$',re.M)
+BV_ADVICE='\nIndependent review (advisory)\n'
+def bv_own_part(text):
+ """1.323.0: a container worker's answer without what stands before it: the note that its change was staged, the checks, and the words of its advisory
+ reviewer, which are no claims of the worker (client project_worker.py puts them together; each answer begins with the line BV_HEADER). An answer
+ of any other shape is given back whole."""
+ text=text or ''; heads=list(BV_HEADER.finditer(text)); at=text.find(BV_ADVICE)
+ if not heads or not text.startswith(('Staged ','OpenCode ')): return text
+ if at<0: return text[heads[0].start():]
+ mine=[m for m in heads if m.start()>=at+len(BV_ADVICE)]   # the reviewer's own line comes first, then the worker's
+ return text[mine[1].start():] if len(mine)>1 and mine[0].start()==at+len(BV_ADVICE) else text
+def bv_worker_model(text):
+ """The model a container worker says it ran with, or ''."""
+ m=BV_HEADER.match(bv_own_part(text)); return m[1] if m else ''
+
+def bv_claims(text,known=None):
  """What an answer claims, as a list of {kind, ...}: file (path, op added|changed|removed), tests (passed: bool, count), revision (n),
- deploy. Lines that deny ("did not change X") are left out."""
+ deploy. Lines that deny ("did not change X") are left out. known(path): whether the project has or had that file."""
  out=[]; seen=set()
  parts=[]
  for line in (text or '').splitlines():
@@ -67,8 +103,9 @@ def bv_claims(text):
   if BV_NEGATION.search(re.sub(r'\bno longer\b','',bare,flags=re.I)): continue
   for m in BV_PATH_RE.finditer(bare):
    path=m.group(1).strip('`').rstrip('.,:;)')
-   if '//' in path or path.startswith(('http','www.')) or path.count('.')>6: continue
-   op=_verb(bare,m.start())
+   while path.startswith('./'): path=path[2:]   # 1.323.0
+   if '//' in path or path.startswith(('http','www.')) or path.count('.')>6 or not _is_path(path,known): continue
+   op=_verb(bare,m.start(),m.end())
    if not op or ('file',path) in seen: continue
    seen.add(('file',path)); out.append(dict(kind='file',path=path,op=op,said=_cut(bare,200)))
   for m in BV_TESTS_RE.finditer(bare):
@@ -77,8 +114,8 @@ def bv_claims(text):
    if ('tests',passed) in seen: continue
    seen.add(('tests',passed)); out.append(dict(kind='tests',passed=passed,count=int(m.group(1)) if m.group(1) else None,said=_cut(bare,200)))
   for m in BV_REV_RE.finditer(bare):
-   n=int(m.group(1))
-   if ('revision',n) in seen: continue
+   n=int(m.group(1)); said=BV_SAVED.search(bare[:m.start()])
+   if ('revision',n) in seen or not said or BV_NOT_SAVED.search(said['mid'] or ''): continue
    seen.add(('revision',n)); out.append(dict(kind='revision',n=n,said=_cut(bare,200)))
   if BV_DEPLOY_RE.search(bare) and ('deploy',) not in seen:
    seen.add(('deploy',)); out.append(dict(kind='deploy',said=_cut(bare,200)))
@@ -241,11 +278,23 @@ def _deploy_finding(ev,cl):
  if all(d['state']=='live' for d in ev['deploys']): return dict(f,state='verified',evidence=f"Revision {ev['deploys'][0]['revision']} is live")
  return dict(f,state='unverified',evidence='Its revision is not live yet')
 
+def _known_files(c,t,ev):
+ """1.323.0: known(path) for bv_claims: a file (or, without its folders, the end of one) the run touched or the project had before, after or has now."""
+ have=set()
+ def known(path):
+  if not have:
+   have.update(ev.get('touched') or (),ev.get('full_before') or (),ev.get('full_after') or (),('',))
+   try: have.update(_manifest_at(c,t['project'],c.execute('SELECT revision FROM projects WHERE id=?',(t['project'],)).fetchone()[0]))
+   except Exception: pass   # no project, or a revision that is not kept
+   try: have.update(_manifest_at(c,t['project'],ev['proposal']['base'] if ev.get('proposal') else 0))
+   except Exception: pass
+  return path in have or any(p.endswith('/'+path) for p in have)
+ return known
 def bv_check(c,t,text=None,ev=None):
  """(verdict, findings, evidence) for task row t and its answer (t['result'] unless text is given). No writes."""
  ev=bv_evidence(c,t) if ev is None else ev
  found=[]
- for cl in bv_claims(t['result'] if text is None else text):
+ for cl in bv_claims(bv_own_part(t['result'] if text is None else text),_known_files(c,t,ev)):
   if cl['kind']=='file': found.append(_file_finding(ev,cl))
   elif cl['kind']=='tests': found.append(_tests_finding(ev,cl))
   elif cl['kind']=='revision': found.append(_revision_finding(c,ev,cl))

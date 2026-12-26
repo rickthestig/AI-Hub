@@ -188,7 +188,7 @@ function pluginMount(box,{plugin,screen,project='',params={},mine=false,base='',
   /* ---- questions, in the hub's own pop-ups ---- */
   async function ask(show){
     const now=Date.now();noes=noes.filter(t=>now-t<60000);
-    if(asking||!visible()||document.querySelector('dialog[open]'))throw pluginHostFault('busy','The person cannot be asked just now.');
+    if(asking||!visible()||document.querySelector('dialog[open]:not(.bs-held)'))throw pluginHostFault('busy','The person cannot be asked just now.');
     if(noes.length>=3)throw pluginHostFault('busy','The person said no three times. Wait a minute before you ask again.');
     asking=true;
     try{const a=await show({from:'From the plugin '+name(),arm:PLUGIN_HOST_ARM});if(a===false||a===null)noes.push(Date.now());if(closed)throw pluginHostFault('closed','This screen was closed.');return a}
@@ -280,7 +280,7 @@ function pluginMount(box,{plugin,screen,project='',params={},mine=false,base='',
     if(!await ask(q=>askYesNo({...q,title:'Open this page?',node:show,yes:'Open it',no:'Not now'})))return false;
     window.open(u.href,'_blank','noopener,noreferrer');return true;
   }
-  const go=async(f,v,ok)=>{if(!f)throw pluginHostFault('refused','That cannot be opened from here.');if(!ok)throw pluginHostFault('bad','That names nothing the hub can open.');if(!visible()||!pluginHostPressed()||document.querySelector('dialog[open]'))throw pluginHostFault('busy','Something else is open.');await f(v);return true};
+  const go=async(f,v,ok)=>{if(!f)throw pluginHostFault('refused','That cannot be opened from here.');if(!ok)throw pluginHostFault('bad','That names nothing the hub can open.');if(!visible()||!pluginHostPressed()||document.querySelector('dialog[open]:not(.bs-held)'))throw pluginHostFault('busy','Something else is open.');await f(v);return true};
   const own=new Map(Object.entries({
     'board.ask':boardAsk,'files.bytes':fileBytes,'files.save':filesSave,'ui.download':download,'ui.copy':copy,'ui.open_link':openLink,
     'ui.notice':async a=>{

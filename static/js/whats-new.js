@@ -86,7 +86,7 @@ function whatsNewNote(n){
 }
 function whatsNewAll(r){
   if(!r||!r.notes||!r.notes.length)return false;
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return false;
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)'))return false;
   let d=document.getElementById('whats-new-dialog');
   if(!d){
     d=el('dialog',undefined,'wide whats-new-dialog');d.id='whats-new-dialog';d.setAttribute('aria-labelledby','whats-new-all-title');

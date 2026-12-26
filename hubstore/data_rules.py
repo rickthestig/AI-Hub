@@ -43,6 +43,7 @@ from hubstore.prompt_handoffs import _tidy as _prompt_tidy
 from hubstore.review_store import review_tidy
 from hubstore.quick_notes import qn_forget_person, qn_tidy   # its table too, for the triggers below (1.292.0)
 from hubstore.my_words import mw_forget_person   # the same (1.305.0)
+from hubstore.experiments_store import experiments_person_gone   # the same (1.324.0)
 import hubstore.plugin_store   # noqa: F401  (its table, for the triggers below; 1.310.0)
 from hubstore.revisions import _project_delete_in
 from hubstore.teamwork import _teamwork_values, hub_mode
@@ -90,6 +91,8 @@ _KEEP+=(('outside_calls','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)
 _KEEP+=(('write_ups','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'),)   # 1.297.0: drafts of Write it up (hubstore/write_ups_store.py)
 _KEEP+=(('my_words',"''",'OLD.owner',f'OLD.owner IN {HELD_USERS}'),)   # 1.305.0: the texts a person keeps for themselves (hubstore/my_words.py)
 _KEEP+=(('plugin_items','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.310.0: what plugins keep in a project (hubstore/plugin_store.py)
+_KEEP+=tuple((t,'OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}') for t in ('pl_notes','pl_asks','pl_work','pl_leads'))+(('pl_says','OLD.project',f"CASE WHEN OLD.by_user IN {HELD_USERS} THEN OLD.by_user ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.by_user IN {HELD_USERS}'),)   # 1.320.0: a project lead's conversation, decisions and work (hubstore/lead_store.py)
+_KEEP+=tuple((t,'OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}') for t in ('experiments','exp_trials'))   # 1.324.0: an experiment and its runs are the project's (hubstore/experiments_store.py)
 def _json(c,table,ref):
  return 'json_object('+','.join(f"'{n}',{ref}.\"{n}\"" for n in (r[1] for r in c.execute(f'PRAGMA table_info({table})')))+')'
 def _copy(c,table,project_expr,user_expr,ref='OLD'):
@@ -171,6 +174,8 @@ def _view(c):
  also.append(dict(what='Requests to bring files back on a computer',keeps=30,where=''))   # 1.266.0 (hubstore/local_undo.py LU_KEEP); the files stay on the computer
  also.append(dict(what='Requests to save a project folder on a computer',keeps=30,where=''))   # 1.277.0 (hubstore/unsaved.py UNS_KEEP)
  also.append(dict(what="Errors in the log of an app deployed by a computer, after they were last seen",keeps=90,where=''))   # 1.278.0 (hubstore/app_errors.py AE_KEEP)
+ also.append(dict(what='Runs of the break-in test, and holes that are closed or ignored',keeps=180,where=''))   # 1.325.0 (hubstore/break_in.py BI_KEEP)
+ also.append(dict(what='Runs of the app tester, and the faults it found after they were last seen',keeps=180,where=''))   # 1.322.0 (hubstore/app_tester.py AT_KEEP)
  also.append(dict(what='How the list of tools stands on each computer',keeps=90,where=''))   # 1.279.0 (hubstore/tool_list.py tl_tidy): since it last said so
  projects=[dict(id=r['id'],name=r['name'],archived=bool(r['archived']),held=bool(r['held'])) for r in
   c.execute(f'SELECT p.id,p.name,f.archived,p.id IN {HELD_PROJECTS} AS held FROM projects p LEFT JOIN project_flags f ON f.project=p.id ORDER BY p.name COLLATE NOCASE')]
@@ -255,7 +260,7 @@ def legal_hold_copies_clear(_actor=None):
  return dict(id='hold_copies',cleared=n,left=left)
 
 # ---- exports ------------------------------------------------------------------------------------------------------------------------------
-DR_OWNERS_ROWS={'people_tasks':'tasks_for_people','progress_pages':'progress_pages','progress_steps':'progress_steps','progress_notes':'progress_notes','outside_calls':'outside_calls','quick_notes':'quick_notes','my_words':'my_words'}   # 1.259.0 to 1.261.0: tables whose words are for owners alone: their kinds in an export
+DR_OWNERS_ROWS={'people_tasks':'tasks_for_people','progress_pages':'progress_pages','progress_steps':'progress_steps','progress_notes':'progress_notes','outside_calls':'outside_calls','quick_notes':'quick_notes','my_words':'my_words','bi_projects':'break_in_projects','bi_runs':'break_in_runs','bi_holes':'break_in_holes','pl_leads':'project_lead','pl_says':'project_lead_chat','pl_notes':'project_lead_decisions','pl_asks':'project_lead_questions','pl_work':'project_lead_work','experiments':'experiments','exp_trials':'experiment_runs'}   # 1.259.0 to 1.261.0: tables whose words are for owners alone: their kinds in an export
 class _Export:
  """What an export holds. An owner's is whole; anybody else's (a security admin's) leaves out the rows only owners may read, kept copies of them too, and says how many."""
  def __init__(self,actor=None): self.data={}; self.cut=[]; self.count=0; self.whole=((actor or {}).get('role') or 'owner')=='owner'; self.left={}
@@ -357,6 +362,10 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'save_requests','SELECT * FROM unsaved_asks WHERE project=? ORDER BY made DESC',(project_id,))
   _maybe(ex,c,'new_errors','SELECT * FROM app_errors WHERE project=? ORDER BY last DESC',(project_id,))   # 1.278.0 (hubstore/app_errors.py)
   _maybe(ex,c,'new_errors_watch','SELECT * FROM app_error_watch WHERE project=?',(project_id,))
+  for name in ('bi_projects','bi_runs','bi_holes'): _maybe(ex,c,'break_in_'+name[3:],f'SELECT * FROM {name} WHERE project=?',(project_id,))   # 1.325.0 (hubstore/break_in.py)
+  _maybe(ex,c,'app_tester','SELECT * FROM at_settings WHERE project=?',(project_id,))   # 1.322.0 (hubstore/app_tester.py)
+  _maybe(ex,c,'app_tester_runs','SELECT * FROM at_runs WHERE project=? ORDER BY created DESC',(project_id,))
+  _maybe(ex,c,'app_tester_faults','SELECT * FROM at_finds WHERE project=? ORDER BY last DESC',(project_id,))
   _maybe(ex,c,'tasks_for_people','SELECT * FROM people_tasks WHERE project=? ORDER BY made DESC',(project_id,))   # 1.259.0 (hubstore/people_tasks.py)
   _maybe(ex,c,'progress_pages','SELECT id,title,about,label,made,by,expires,off,off_by,views,last_view,updated FROM progress_pages WHERE project=? ORDER BY made DESC',(project_id,))   # 1.260.0: never what opens one (hubstore/progress_store.py)
   _maybe(ex,c,'progress_steps','SELECT * FROM progress_steps WHERE project=? ORDER BY page,n',(project_id,))
@@ -373,6 +382,9 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'group_colour_mark','SELECT grp,colour,mark,updated,by_whom FROM project_looks WHERE project=?',(project_id,))   # 1.295.0 (hubstore/project_groups.py)
   _maybe(ex,c,'waiting_for_you_at_most','SELECT * FROM look_limits WHERE project=?',(project_id,))   # 1.273.0 (hubstore/look_limit.py)
   _maybe(ex,c,'write_ups',"SELECT id,kind,ask,facts,text,created,updated FROM write_ups WHERE project=? AND owner='' ORDER BY created DESC",(project_id,))   # 1.297.0: the hub account's own drafts; another person's are in their own export
+  for t in ('pl_leads','pl_says','pl_notes','pl_asks','pl_work'): _maybe(ex,c,DR_OWNERS_ROWS[t],f'SELECT * FROM {t} WHERE project=?',(project_id,))   # 1.320.0 (hubstore/lead_store.py)
+  _maybe(ex,c,'experiments','SELECT * FROM experiments WHERE project=? ORDER BY created DESC',(project_id,))   # 1.324.0 (hubstore/experiments_store.py)
+  _maybe(ex,c,'experiment_runs','SELECT * FROM exp_trials WHERE project=? ORDER BY finished DESC',(project_id,))
   ex.rows(c,'audit_trail','SELECT * FROM audit_trail WHERE project=? ORDER BY id DESC',(project_id,))
   _flight(ex,c,project=project_id)   # 1.127.0: the agent flight recorder's entries, opened (hubstore/flight_recorder.py)
   ex.rows(c,'legal_holds',"SELECT * FROM legal_holds WHERE scope='project' AND target=? ORDER BY placed DESC",(project_id,))
@@ -438,6 +450,8 @@ def person_export(user: str,_actor=None):
   _maybe(ex,c,'agent_conversation_messages','SELECT x.* FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE t.owner=? ORDER BY x.talk,x.n DESC',(user,))
   _maybe(ex,c,'questions_asked','SELECT id,thread,question,project,sources,text,created FROM hub_answers WHERE owner=? ORDER BY created DESC',(user,))   # 1.252.0 (hubstore/hub_answers.py)
   _maybe(ex,c,'write_ups','SELECT id,project,kind,ask,facts,text,created,updated FROM write_ups WHERE owner=? ORDER BY created DESC',(user,))   # 1.297.0 (hubstore/write_ups_store.py)
+  _maybe(ex,c,DR_OWNERS_ROWS['pl_says'],'SELECT project,text,at FROM pl_says WHERE by_user=? ORDER BY id DESC',(user,))   # 1.320.0: what they wrote to project leads
+  _maybe(ex,c,'experiments_started','SELECT id,project,name,state,plan,limits,log,created,started,finished FROM experiments WHERE owner=? ORDER BY created DESC',(user,))   # 1.324.0: the runs are the project's (hubstore/experiments_store.py)
   _maybe(ex,c,'previews_opened','SELECT * FROM preview_openings WHERE person=? ORDER BY created DESC',(user,))   # 1.246.0 (hubstore/preview_open.py)
   _maybe(ex,c,'suggestions','SELECT * FROM lesson_more WHERE person=? ORDER BY at DESC',(user,))   # 1.253.0: from their finished sessions, and their switch (hubstore/session_lessons.py)
   _maybe(ex,c,'session_looks','SELECT * FROM session_looks WHERE person=? ORDER BY looked DESC',(user,))
@@ -582,8 +596,11 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
   for t in ('hub_answers','write_ups','text_runs'): c.execute(f'DELETE FROM {t} WHERE owner=?',(user,))   # 1.252.0: their questions (hubstore/hub_answers.py)
   try: c.execute('DELETE FROM preview_openings WHERE person=?',(user,))   # 1.246.0: the previews they opened (hubstore/preview_open.py)
   except sqlite3.OperationalError: pass
+  from hubstore.lead_store import lead_person_gone
+  lead_person_gone(c,user)   # 1.320.0: a project's conversation stays, without their name
   qn_forget_person(c,user)   # 1.292.0: their own notes
   mw_forget_person(c,user)   # 1.305.0: and their own words
+  experiments_person_gone(c,user)   # 1.324.0: experiments are the project's and stay, without their name
   try:   # 1.253.0: the suggestions from their finished sessions, and their switch
    from hubstore.session_lessons import sug_forget_person
    sug_forget_person(c,user)
@@ -629,6 +646,10 @@ def data_rules_tick(now=None,force=False):
   uns_tidy(c,now)   # 1.277.0: requests to save a folder
   from hubstore.app_errors import ae_tidy
   ae_tidy(c,now)   # 1.278.0: errors in the log of a deployed app
+  from hubstore.break_in import bi_tidy
+  bi_tidy(c,now)   # 1.325.0: old runs and closed holes of the break-in test
+  from hubstore.app_tester import at_tidy
+  at_tidy(c,now)   # 1.322.0: runs of the app tester, and what it found
   from hubstore.tool_list import tl_tidy
   tl_tidy(c,now)   # 1.279.0: how the list of tools stands on a computer that has not said so for long
   qn_tidy(c,now)   # 1.292.0: sorted quick notes after a month

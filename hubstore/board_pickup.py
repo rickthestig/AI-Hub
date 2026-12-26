@@ -21,7 +21,7 @@ import hashlib, json, re, time
 from hubstore.db import connect
 
 TIMINGS_DAYS=30; TIMINGS_KEEP=20000; SHOWN_WITHIN=3600
-PHASES=dict(blocked='Waits for the tasks it depends on',paused='Paused',needs_yes='Waits for your OK',waiting='Waits for a free agent',
+PHASES=dict(blocked='Waits for the tasks it depends on',paused='Paused',needs_yes='Waits for your OK',needs_folder='Waits for your OK on a folder',waiting='Waits for a free agent',
  retry='Waits to try again',dispatched='Sent: not taken yet',claimed='Taken: not started yet',running='Running',finalizing='Finished: moving on',
  waiting_batch='Waits for its item\'s review',review_queue='Waits for a reviewer',reviewing='Being reviewed',leader='With the leader')
 TIMING_KINDS=('pickup','work','collect','shown')
@@ -91,18 +91,21 @@ def progressed(c,handoff,now):
  """watch and steer: the agent printed something new for this hand-off (hubstore/board_live.prompt_handoff_live)."""
  c.execute('INSERT INTO board_progress(handoff,at) VALUES(?,?) ON CONFLICT(handoff) DO UPDATE SET at=excluded.at',(handoff,now))
 
-def pickup_view(c,t,now=None,s=None,paused='',failure=None):
+FOLDER_NEXT='Open the task and press Allow or Decline beside the folder it asks for (also in Settings, Approvals)'
+def pickup_view(c,t,now=None,s=None,paused='',failure=None,folder=False):
  """The pickup phase of one board task or item (dict), or None once it is done or cancelled. s: the board settings (for the alert
- thresholds); paused: why it is paused ('' when it is not); failure: its last failed try ({at, who, text}) or None."""
+ thresholds); paused: why it is paused ('' when it is not); failure: its last failed try ({at, who, text}) or None; folder (1.323.0): it waits for
+ a person's yes on a folder. needs_you and next say that it waits for a person, and what to press."""
  now=now or time.time()
  if t['status'] in ('done','cancelled','needs_you'): return None
  h=_hand(c,t['handoff']); out=dict(phase='',label='',since=None,sent=t['sent'] if t['handoff'] else None,taken_by='',computer='',taken=None,heartbeat=None,
-  progress=None,model='',provider='',blocking=[],retry_reason='',retry_at=None,alert='',lease='',quiet_for=None,quiet_allowed=None)
+  progress=None,model='',provider='',blocking=[],retry_reason='',retry_at=None,alert='',lease='',quiet_for=None,quiet_allowed=None,needs_you=False,next='')
  if h:
   out['model']=h['model'] or ''; out['provider']=_provider(h['model']); out['computer']=_computer(c,h)
  if t['status']=='todo':
-  if t['needs_yes']: out['phase']='needs_yes'
+  if t['needs_yes']: out.update(phase='needs_yes',needs_you=True,next='Open the task and press Approve')
   elif paused: out['phase']='paused'
+  elif folder: out.update(phase='needs_folder',needs_you=True,next=FOLDER_NEXT)   # 1.323.0: it said that it waits for a free agent
   else:
    blocking=_blocking(c,t) if t['kind']=='task' else []
    if blocking: out.update(phase='blocked',blocking=blocking)

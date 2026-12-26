@@ -680,7 +680,8 @@ def _condense_findings(s,ev):
  """1.306.4: each README this run condensed, before and after: how much shorter it is, and what a reader needs that went missing."""
  files=ev.get('full_after') or {**(ev.get('staged_files') or {}),**ev.get('after',{})}
  archive=_text_of(ev,rc.ARCHIVE,files.get(rc.ARCHIVE),README_MAX) or ''; path=s.get('release_notes') or ''
- noted=lambda v: '{version}' in path and any(path.replace('{version}',x) in files for x in (v,v+'.0'))
+ older=path.rsplit('/',1)[0]+'/older.md' if '/' in path else ''; older=_text_of(ev,older,files.get(older),README_MAX) or '' if older in files else ''   # 1.326.0: versions folded to a line each (hubstore/docs_tidy.py)
+ noted=lambda v: '{version}' in path and any(path.replace('{version}',x) in files or f'- **{x}** ' in older for x in (v,v+'.0'))
  out=[]
  for p,old,new in _readmes_touched(s,ev):
   a,b=len(old.encode()),len(new.encode()); f=dict(claim=f'condensed {p} and lost nothing a reader needs',kind='condense',path=p,said='')

@@ -14,6 +14,7 @@ function railPinned(){
   try{return localStorage.getItem(RAIL_KEY)==='full'}catch(e){return document.documentElement.dataset.sidebar==='full'}
 }
 function railOn(){
+  if(typeof bsHolds==='function'&&bsHolds())return railWanted(innerWidth-bsPx,document.documentElement.dataset.sidebar==='full');   // the left half is a window of its own width (static/js/beside.js)
   return typeof matchMedia==='function'&&!!matchMedia(RAIL_Q).matches&&document.documentElement.dataset.sidebar!=='full';
 }
 // The words an entry goes by (exported for the node test): its aria-label, else the words in it (the hub's name beside its mark, a

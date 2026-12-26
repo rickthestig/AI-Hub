@@ -27,7 +27,7 @@ from hubstore.agent_asks import ak_body
 from hubstore.db import connect
 from hubstore import worker_status
 from hubstore.holds import HELD_KEYS, RT_GONE, rt_days
-from hubstore.formats import _cut, _info, _pc
+from hubstore.formats import _cut, _info, _pc, no_colours
 from hubstore.handoffs import _handoff_target, _own_pc
 from hubstore.inbox import _inbox_allows, _inbox_check
 from hubstore.lookups import _label, _pc_clients, _pc_name
@@ -210,6 +210,10 @@ def _tidy(c,now):
  text_tidy(c,now); answers_tidy(c,now)   # 1.252.0
  from hubstore.write_ups_store import write_ups_tidy
  write_ups_tidy(c,now)   # 1.297.0: drafts of Write it up
+ from hubstore.lead_store import lead_tidy
+ lead_tidy(c,now)   # 1.320.0: what was said to a project lead
+ from hubstore.experiments_store import experiments_tidy
+ experiments_tidy(c,now)   # 1.324.0: the words of an experiment's runs, where the owner set a time for replies
 def _row(c,handoff_id):
  if not isinstance(handoff_id,str): raise ValueError('No such prompt handoff')
  r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
@@ -278,21 +282,23 @@ def prompt_new(device_id,prompt,to='',agent='',model='',background=False,project
   kind,text=('note',out['route']['note']) if needs is not None else _reach(c,target)
   if kind: out[kind]=text
   return with_secrets(out,found)
-def prompt_handoffs_poll(device_id,since=0,capabilities=None):
+def prompt_handoffs_poll(device_id,since=0,capabilities=None,taking=None):
  """Device: one call for a receiver's loop. `waiting`: prompt handoffs this key may take (addressed to it, its computer, its connector name or
  anyone), oldest first, each with `my_state` (what this key last reported: shown, running). `replies`: the ones this key sent that finished after
  `since` (answered, failed, declined, cancelled or expired), with the whole reply. `now`: the hub's clock, to pass as `since` next time. A
  waiting task longer than 20000 characters (from the board) comes cut to that, with prompt_length: prompt_handoff_claim gives it whole.
  `nearby` (hub 1.97.1): tasks waiting for another client of this same computer, in short, which this key may also take by hand.
- A receiver may attach its structured Docker capabilities. Omission keeps the normal read-only poll."""
+ A receiver may attach its structured Docker capabilities. Omission keeps the normal read-only poll. taking=false (1.323.0): its tasks are switched off there,
+ so it gets no `waiting` and nothing is routed to it."""
  if isinstance(since,bool) or not isinstance(since,(int,float)): raise ValueError('since must be a number')
- _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
+ if taking is False and device_id and device_id!='web': _routing().route_off(device_id)   # 1.323.0
+ else: _routing().route_tick(device_id)  # notes that this key listens for tasks, and routes waiting ones now and then (its own short writes)
  if capabilities is not None and device_id and device_id!='web':
   with connect() as c: worker_status.record(c,device_id,capabilities,time.time())
  with connect() as c:  # read-only otherwise: every receiver polls this
   from hubstore.talks import talk_goes_on
   mine=_mine(c,device_id); now=time.time(); waiting=[]
-  if mine:
+  if mine and taking is not False:
    keys=','.join('?'*len(mine))
    rows=c.execute(f"SELECT * FROM prompt_handoffs WHERE status='pending' AND created>=? AND from_device!=? AND (to_device IN ({keys}) OR (to_device=? AND routed_to!='' AND routed_to IN ({keys}))) ORDER BY created",
     (now-HANDOFF_DAYS*86400,device_id,*mine,ROUTE,*mine)).fetchall()
@@ -390,7 +396,10 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
   if cloud: task['cloud']=cloud
   env=None if cloud else _claim_environment(c,r,development,device_id)
   if env:
-   task['environment']=env
+   from hubstore.opencode_setup import OWNER as _account
+   from hubstore.plan_signins import plan_signins_ended
+   ended=plan_signins_ended(c,_account)   # 1.323.0: the computer goes past these models without a try (the key itself is asked for apart)
+   task['environment']=dict(env,plan_ended=sorted(ended)) if ended else env
    board=c.execute('SELECT size,stage,tries,attempts FROM board_tasks WHERE handoff=?',(handoff_id,)).fetchone()
    if board:
     from hubstore.environments import worker_tier
@@ -435,7 +444,7 @@ def prompt_handoff_report(device_id,handoff_id,state,detail='',checkpoint=None):
  """Device or connector: tell the sender what is happening: shown (the question is on screen here), running (an agent is working on it, after
  a claim), heartbeat (renew a negotiated board lease), or declined (the person here said no; this ends it)."""
  if state not in REPORT_STATES: raise ValueError('state must be one of: '+', '.join(REPORT_STATES))
- detail=_cut(str(detail),DETAIL_MAX)
+ detail=_cut(no_colours(str(detail)),DETAIL_MAX)   # 1.323.0
  if checkpoint is not None:
   if state!='running' or not isinstance(checkpoint,dict) or type(checkpoint.get('revision')) is not int:
    raise ValueError('Invalid checkpoint')
@@ -488,6 +497,7 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
  says the task could not be done, with the reason as the reply. A waiting one addressed to you is taken first, so one call is enough."""
  if not isinstance(reply,str): raise ValueError('reply must be text')
  if not isinstance(failed,bool): raise ValueError('failed must be true or false')
+ reply=no_colours(reply)   # 1.323.0
  if not reply.strip(): raise ValueError('The reply is empty: say what came of it, or why it failed')
  # Possible secrets in a reply: warned, or with the refuse setting replaced by [redacted], since the work is done (hubstore/secret_checks.py).
  found=secret_gate('handoffs',device_id,dict(reply=reply),redact_refused=True)
@@ -511,6 +521,10 @@ def prompt_handoff_reply(device_id,handoff_id,reply,failed=False):
    _problem('prompt_handoff_failed','failed','handoff',text[:AUDIT_WHY],device_id,r,later=True,rerouted=True)   # inside this transaction: written just after
    return _view(c,_row(c,handoff_id),full=False)
   c.execute("UPDATE prompt_handoffs SET status=?,reply=?,finished=?,progress='',detail='' WHERE id=?",('failed' if failed else 'answered',text,now,handoff_id))
+  if not failed and not r['model'] and r['from_device']=='web' and r['project']:   # 1.323.0: a container worker says which model it ran with, for the Work Log
+   from hubstore.board_verify import bv_worker_model
+   ran=bv_worker_model(text)
+   if MODEL_RE.fullmatch(ran): c.execute("UPDATE prompt_handoffs SET model=? WHERE id=?",(ran,handoff_id))
   out=_view(c,_row(c,handoff_id),full=False)
   from hubstore.talks import talk_stamp
   talk_stamp(c,handoff_id,now)   # 1.241.0: its conversation, if any

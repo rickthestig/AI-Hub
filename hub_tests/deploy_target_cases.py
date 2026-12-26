@@ -2,7 +2,7 @@
 computers that allow Docker deploys report their stacks, an owner picks a new stack or one to join for a project in Settings or the board's
 Add box, and the computer checks the project's compose file before it starts anything."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import importlib.util, json, sys, tempfile, time, unittest
+import importlib, json, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 import store
@@ -120,9 +120,9 @@ class DeployTargetBoardTests(unittest.TestCase):
 
 
 def _client_module():
- path=Path(__file__).resolve().parents[1]/'client'/'aihubclient'/'docker_deploy.py'
- spec=importlib.util.spec_from_file_location('aihub_docker_deploy_test',path); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
- return m
+ client=str(Path(__file__).resolve().parents[1]/'client')
+ if client not in sys.path: sys.path.insert(0,client)
+ return importlib.import_module('aihubclient.docker_deploy')   # as part of its package: it uses compose_source.py since aihub-1.105.0
 
 class DockerDeployClientTests(unittest.TestCase):
  def setUp(self):

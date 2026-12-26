@@ -87,6 +87,7 @@ ADMIN_ACTOR_OPS|={'cloud_agents_set','cloud_project_set'}   # 1.247.0: who turne
 ADMIN_ACTOR_OPS|={'again_task','again_list','again_get'}   # 1.249.0: whose files go with the task, and whose words they may read (hubstore/again.py)
 ADMIN_ACTOR_OPS|={'hub_health_fix','hub_health_leave'}   # 1.248.0: who pressed it, and whether they may (hubstore/hub_health.py)
 ADMIN_ACTOR_OPS|={'planted_list','planted_fine','planted_settings_set'}   # 1.234.0: who said a text is fine (hubstore/planted_marks.py)
+ADMIN_ACTOR_OPS|={'lead_get','lead_writers','lead_set','lead_say','lead_answer','lead_work','lead_note_drop','lead_stop','lead_go','lead_now','lead_wipe'}   # 1.320.0: who switched it on, and whose words (hubstore/project_lead.py)
 ADMIN_ACTOR_OPS|={'talk_send','talk_from','talks_list','talk_get','talk_message','talk_places','talk_set','talk_stop','talk_file_put','talk_file_drop','talk_file_read','board_task_add','talk_links','prompt_handoff_send','prompt_handoffs_list'}   # 1.241.0: whose conversations and files (hubstore/talks.py)
 ADMIN_ACTOR_OPS|={'ask_sources','ask_write','ask_get','ask_source','asks_list','ask_stop','ask_forget'}   # 1.252.0: whose question (hubstore/hub_answers.py)
 ADMIN_ACTOR_OPS|={'review_guide','review_file','review_mark','review_note_save','review_note_delete','review_drafts','review_notes_send','revision_name_set'}   # 1.243.0: whose marks and notes on a change, and who sent them (hubstore/review_guide.py, review_notes.py)
@@ -118,10 +119,14 @@ ADMIN_ACTOR_OPS|={'new_packages_yes'}   # 1.272.0: who said yes to a new package
 ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'new_packages_get'},security=ROLE_OPS['security']|{'new_packages_get','new_packages_set','new_packages_yes','new_packages_forget'})   # 1.272.0: as for the other checks before going live
 ADMIN_ACTOR_OPS|={'unsaved_list','unsaved_save','unsaved_cancel','unsaved_switch','unsaved_hours_set'}   # 1.277.0: owners only, and who asked (hubweb/unsaved_ops.py)
 ADMIN_ACTOR_OPS|={'app_errors_list','app_errors_get','app_errors_set','app_errors_task','app_errors_watch'}   # 1.278.0: owners only, and who switched it on (hubweb/app_error_ops.py)
+ADMIN_ACTOR_OPS|={'break_in_get','break_in_hole','break_in_set','break_in_start','break_in_check','break_in_stop','break_in_hole_set','break_in_task'}   # 1.325.0: owners only, and who started it (hubweb/break_in_ops.py)
+ADMIN_ACTOR_OPS|={'app_tester_get','app_tester_set','app_tester_run','app_tester_stop','app_tester_find'}   # 1.322.0: owners only, and who started a run (hubweb/tester_ops.py)
 _QN_OPS=frozenset({'quick_notes_list','quick_note_add','quick_note_set','quick_note_sorted','quick_note_back','quick_note_remove','quick_note_file_put','quick_note_file_drop','quick_note_file','quick_note_files_out'})
 ROLE_OPS.update({r:ROLE_OPS[r]|_QN_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_QN_OPS   # 1.292.0: everybody's own quick notes and nobody else's (hubweb/note_ops.py)
 _MW_OPS=frozenset({'my_words_list','my_words_save','my_words_used','my_words_remove'})
 ROLE_OPS.update({r:ROLE_OPS[r]|_MW_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_MW_OPS|{'request_files_again','plugin_screens','plugin_open','plugin_call','plugin_update_put','plugin_parts_get','plugin_part_put','plugin_data_export'}   # 1.305.0: everybody's own words; the files of an earlier request are an owner's (hubweb/words_ops.py). 1.310.0: owners only, and whose name a screen's work carries (hubweb/plugin_ops.py)
+ADMIN_ACTOR_OPS|={'experiment_list','experiment_check','experiment_save','experiment_start','experiment_get','experiment_run_get','experiment_stop','experiment_go_on','experiment_more','experiment_copy',
+ 'experiment_remove','experiment_export'}   # 1.324.0: owners only, on the computers and plans of the one who starts it (hubweb/experiment_ops.py)
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')
 _PERSON_ARGS=dict(person_set='id',guardrail_person_set='user',sso_identity_remove='user',sso_invite='user',project_member_set='user',tokens_create='user',

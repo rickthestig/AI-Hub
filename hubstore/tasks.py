@@ -148,6 +148,7 @@ def _task_failed(device_id,t,text):
  from hubstore.audit_trail import audit_trail_problem
  lines=[l.strip() for l in text.splitlines() if l.strip()]
  errs=[l for l in lines if _ERRORISH.search(l)][-3:] or lines[-3:]
+ if t.get('created_by')=='experiment': return   # 1.324.0: a run without a result belongs to the experiment, which shows it (hubstore/experiment_runs.py)
  what=f"{t['kind']} {t['name']}".strip() if t['kind']=='run' else t['kind']
  asked=t.get('created_by') or ''
  if asked not in ('','checkpoint','home'):

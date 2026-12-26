@@ -127,7 +127,7 @@ viewTabs('connections','Connect devices sections',[['computers','Computers'],['a
 /* ---- The agent board (static/js/board.js; its own view since hub 1.62.0): Tasks, Agents, Agent results. Its leader and settings are on
    Settings, Tasks and board since 1.74.0. ---- */
 viewTabs('board','Board sections',[['tasks','Tasks'],['completed','Completed'],['lessons','Lessons'],['agents','Sub agents'],['results','Agent results']],
-  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents','board-done-page':'completed','board-lessons':'lessons'})[n.id]||'tasks');   // 1.89.0: Completed; 1.119.0: Lessons (static/js/lessons.js)
+  n=>({'board-roster':'agents','board-results':'results','board-moved':'agents','board-done-page':'completed','board-lessons':'lessons'})[n.id]||'tasks')?.waiting(true);   // 1.89.0: Completed; 1.119.0: Lessons (static/js/lessons.js); 1.323.0: Loading until its first read is back (board.js)
 /* ---- Skills: Library, Add skills. Who gets which is on Settings, Skills and memories since 1.74.0 ---- */
 viewTabs('skills','Skills sections',[['library','Library'],['add','Add skills']],n=>{
   if(n.id==='skill-subs-moved'||n.parentNode&&n.parentNode.classList.contains('columns'))return 'add';
@@ -247,7 +247,7 @@ const TEAMWORK_MULTI=[
   ['lock_break_by','Who may break locks',[['owner','Only you, in this portal'],['maintainers','You, and each project\'s maintainers']]],
   ['require_session','Require a session on saves',[['on','On: on other people\'s keys, a save counts as a lock\'s holder only with the same session'],['off','Off: a save from the same key counts, with or without a session']]],
   ['scratch_read','Who can read the scratchpad',[['members','Every project member, viewers too'],['editors','Members and maintainers, not viewers']]]];   // people_deploys: Settings, Approvals (1.43.0)
-const DEFAULT_MERGE=[['off','Only when I press Merge'],['on_save','After every save'],['on_deploy','After a home computer deploys']];
+const DEFAULT_MERGE=[['off','Only when I press Merge'],['on_save','After every save'],['on_deploy','After a home computer deploys'],['tidy','By themselves, one line each: the docs stay small']];
 let settingsTabs=null;
 function settingsPanel(pane,id,title,text){
   const p=el('article',undefined,'panel');p.id=id;

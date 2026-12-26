@@ -33,5 +33,11 @@ const {env,settle}=require('./portal_data_env.js');
   const s=p.nodes['state-notes'],names=p.nodes['state-notes-names'];assert.equal(s.textContent,'172 notes in docs/pending are not merged into docs/history.md yet.');assert(!names.hidden&&!names.open);assert.equal(names.querySelector('summary').textContent,'Show their names');assert.equal(names.querySelectorAll('li').length,172);
   names.open=true;p.run('renderProjectState()');await settle();assert(names.open,'read again: it stays open');
   p.run(`N=2;current={id:'B'};renderProjectState()`);await settle();assert.equal(s.textContent,'2 notes in docs/pending not merged into docs/history.md yet: Note 1, Note 2.');assert(names.hidden&&!names.open);assert.equal(names.querySelectorAll('li').length,0);
+  // docs that tidy themselves (hub 1.326.0): offered when many notes wait and nothing merges them; its settings show only with it
+  const offer=p.nodes['state-tidy-on'],tidy=p.nodes['state-tidy'],press=p.nodes['state-merge'],mode=p.nodes['state-merge-mode'];assert(offer.hidden&&tidy.hidden);assert.equal(press.textContent,'Merge notes now');
+  p.run(`N=30;current={id:'A'};renderProjectState()`);await settle();assert(!offer.hidden,'offered');
+  p.run(`var asked=[];auto=(op,a)=>{if(op==='project_state')return Object.assign(state(N),{settings:{notes_dir:'docs/pending',archive_file:'docs/history.md',merge:asked.length?'tidy':'off',open_file:'docs/open-items.md',releases_keep:0}});asked.push([op,a]);return {}}`);
+  offer.onclick();await settle();await settle();same(p.run('asked'),[['project_state_configure',{project_id:'A',merge:'tidy'}]]);
+  assert(offer.hidden&&!tidy.hidden);assert.equal(press.textContent,'Tidy the docs now');assert(!press.disabled);assert.equal(p.nodes['state-releases-keep'].value,'0');mode.value='off';mode.onchange();assert(tidy.hidden);
   console.log('parts and notes: ok');
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -2,14 +2,15 @@
 docs/plan-signins.md): the key files CODEX_AUTH_JSON and CLAUDE_CODE_OAUTH_TOKEN are checked by shape only, fetched only by the computer
 holding board work, a ChatGPT sign-in is held by one task at a time and its renewal comes back as the next version."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import json, unittest
+import json, shutil, subprocess, unittest
+from unittest.mock import patch
 from pathlib import Path
 import store, server
 from hubstore import plan_signins as ps, access, environments
 from hubstore.policy import Forbidden
 from hubweb import operations
 from hub_tests.opencode_setup_cases import _Base, board_work
-__all__ = ['PlanSigninShapeTests', 'PlanSigninFetchTests', 'PlanSigninFilesTests']
+__all__ = ['PlanSigninShapeTests', 'PlanSigninFetchTests', 'PlanSigninFilesTests', 'PlanSigninEndedTests']
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -24,6 +25,7 @@ TOKEN = 'sk-ant-oat01-' + 'y' * 60
 def clear_holds():
     with store.connect() as c:
         c.execute('DELETE FROM plan_signin_holds')
+        c.execute('DELETE FROM plan_signin_ended')
 
 
 class PlanSigninShapeTests(_Base):
@@ -155,3 +157,73 @@ class PlanSigninFilesTests(unittest.TestCase):
             from unittest import mock
             with mock.patch.dict(os.environ, EGRESS_HOSTS=''):
                 gw.serve_plan('codex/default', 1)
+
+
+class PlanSigninEndedTests(_Base):   # hub 1.323.0
+    def setUp(self):
+        super().setUp(); clear_holds(); self.addCleanup(clear_holds)
+        self.k = store.tokens_create('ended worker ' + tag())['id']
+        self.o = store.tokens_create('ended other ' + tag())['id']
+
+    def alerts(self):
+        return [a['id'] for a in store.alerts() if a['id'].startswith('plan-signin:')]
+
+    def test_a_sign_in_that_is_over_is_said_once_and_given_to_nobody_until_there_is_a_new_one(self):
+        store.opencode_key_put('CODEX_AUTH_JSON', auth()); store.opencode_key_put('OPENAI_API_KEY', 'synthetic-api-key')
+        work = board_work(self.k); store.plan_signin_fetch(self.k, work, 'codex')
+        self.assertEqual(self.alerts(), []); self.assertNotIn('ended', store.plan_signin_login_get())
+        self.assertEqual(store.plan_signin_failed(self.k, work, 'codex', 1), dict(ended=True))
+        self.assertEqual(store.plan_signin_failed(self.k, work, 'codex', 1), dict(ended=True))   # again: still one
+        self.assertEqual(self.alerts(), ['plan-signin:codex'])
+        self.assertEqual(store.plan_signin_login_get()['ended']['version'], 1)
+        key = {k['name']: k for k in store.opencode_config_get()['keys']}['CODEX_AUTH_JSON']
+        self.assertEqual((key['ended']['version'], [v['version'] for v in key['versions']]), (1, [1]))   # the key file is kept
+        got = store.plan_signin_fetch(self.o, board_work(self.o), 'codex')
+        self.assertEqual((got.get('ended'), got.get('value')), (True, None))   # and the API key, which costs money, is not used in its place
+        store.plan_signin_return(self.k, work, 'codex', '')
+        store.opencode_key_put('CODEX_AUTH_JSON', auth('a-new-refresh-token-0123456789'))
+        self.assertEqual(self.alerts(), []); self.assertNotIn('ended', store.plan_signin_login_get())
+        self.assertEqual(store.plan_signin_fetch(self.o, board_work(self.o), 'codex')['version'], 2)
+        self.assertEqual(store.plan_signin_failed(self.k, work, 'codex', 1), dict(ended=False))   # late word of the old one
+        self.assertEqual(self.alerts(), [])
+
+    def test_only_the_computer_that_got_it_can_say_so(self):
+        store.opencode_key_put('CLAUDE_CODE_OAUTH_TOKEN', TOKEN)
+        work = board_work(self.k); store.plan_signin_fetch(self.k, work, 'claude')
+        for key, id, version in ((self.o, work, 1), (self.k, board_work(self.k), 1), (self.k, work, 2), ('web', work, 1)):
+            with self.assertRaises(Forbidden):
+                store.plan_signin_failed(key, id, 'claude', version)
+        for version in ('1', True, None):
+            with self.assertRaises(ValueError):
+                store.plan_signin_failed(self.k, work, 'claude', version)
+        with self.assertRaises(ValueError):
+            store.plan_signin_failed(self.k, work, 'gemini', 1)
+        self.assertEqual(self.alerts(), [])
+        self.assertIn('plan_signin_failed', operations.DEVICE); self.assertIn('plan_signin_failed', server.COMPUTER_ONLY); self.assertNotIn('plan_signin_failed', operations.ADMIN)
+
+    def test_the_alert_has_words_and_a_place(self):
+        from hubstore import hub_health
+        from hubstore.faults import alert_cleared_words
+        store.opencode_key_put('CLAUDE_CODE_OAUTH_TOKEN', TOKEN)
+        work = board_work(self.k); store.plan_signin_fetch(self.k, work, 'claude'); store.plan_signin_failed(self.k, work, 'claude', 1)
+        with store.connect() as c:
+            [p] = [p for p in hub_health._hh_alerts(c, 0) if p['id'] == 'plan-signin:claude']
+        self.assertEqual((p['title'], p['open']), ("Claude Code's sign-in for the workers has ended", '#settings/infrastructure'))
+        self.assertIn('Claude Code', alert_cleared_words('plan-signin:claude'))
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_the_portal_says_it_where_the_sign_in_is_made(self):
+        r = subprocess.run(['node', str(ROOT / 'portal_tests' / 'plan_signin_ended_test.js')], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_claim_names_the_plans_that_are_over(self):
+        from hubstore import environments, prompt_handoffs
+        store.opencode_key_put('CODEX_AUTH_JSON', auth())
+        work = board_work(self.k); store.plan_signin_fetch(self.k, work, 'codex')
+        def claimed():
+            h = store.prompt_handoff_create('web', 'Do it', to=self.k, agent='opencode')
+            with patch.object(prompt_handoffs, '_claim_environment', lambda *a, **k: dict(active=True)):
+                return store.prompt_handoff_claim(self.k, h['id'])['environment']
+        self.assertNotIn('plan_ended', claimed())
+        store.plan_signin_failed(self.k, work, 'codex', 1)
+        self.assertEqual(claimed()['plan_ended'], ['codex'])

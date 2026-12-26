@@ -48,11 +48,12 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
   const attention=[];
   for(const r of (d.asks?.rows||[]).filter(r=>r.mine&&r.state==='open'))attention.push({kind:'ask',id:r.id,title:agentAskTitle(r),why:[r.computer,r.project_name||r.folder].filter(Boolean).join(' · '),urgent:true});   // 1.251.0
   if(typeof pplDue==='function')for(const t of pplDue(d.people?.tasks))attention.push({kind:'person',id:t.id,title:t.words,why:pplWhen(t),t,urgent:true});   // 1.259.0: your own tasks that are due, and what came back to you
+  for(const r of d.leads?.rows||[])attention.push({kind:'lead',id:r.project,project:r.project,title:r.first||(r.starts?countNoun(r.starts,'piece')+' of work to start':'The project lead stopped'),why:[r.name,r.paused?'could not go on':r.asks>1?r.asks+' questions':'the project lead asks'].join(' · '),urgent:true});   // 1.320.0
   if(d.incidents)for(const e of d.incidents.incidents||[])attention.push({kind:'decision',key:e.key,title:e.kind==='lesson'&&e.waiting>1?e.waiting+' lessons to keep or drop':hcCap(e.what||'Approval requested'),why:[e.project_name!==e.what&&e.project_name,e.kind==='lesson'&&e.waiting>1?'from board reviews':e.repeats?'came '+(e.repeats+1)+' times':'',e.invalidated?'changed since you looked':''].filter(Boolean).join(' · ')||'Waiting for your decision',urgent:true});
   else if(d.inbox)for(const w of d.inbox.waiting||[])attention.push({kind:'approval',id:w.id,title:hcCap(w.what||w.title||w.project_name||'Approval requested'),why:[w.project_name,w.asked_by].filter(Boolean).join(' · ')||'Waiting for your yes',urgent:true});
   for(const t of open){
     if(t.plan&&(d.incidents||d.inbox))continue;   // 1.264.0: a plan to look at stands once, with Approvals
-    if(t.status==='needs_you')attention.push({kind:'task',id:t.id,title:t.title,why:t.result&&!t.circle?.waits?'Ready for your review':t.note||'Needs your answer',urgent:true});
+    if(t.status==='needs_you')attention.push({kind:'task',id:t.id,title:t.title,why:t.result&&!t.circle?.waits&&!t.cost?.stopped?'Ready for your review':t.note||'Needs your answer',urgent:true});
     else if(t.pickup?.alert==='unclaimed')attention.push({kind:'task',id:t.id,title:t.title,why:'No worker has taken it yet',urgent:true});
     else if(t.pickup?.alert==='stalled')attention.push({kind:'task',id:t.id,title:t.title,why:'The agent has gone quiet',urgent:true});
   }
@@ -78,6 +79,7 @@ function hcPlan(d,ok,asked=new Set(Object.keys(ok))){
 function hcCap(s){const a=[...String(s)];return a.length?a[0].toUpperCase()+a.slice(1).join(''):''}
 /* ---- drawing ---- */
 function hcOpen(x){
+  if(x.kind==='lead')return leadGo(x.id);   // 1.320.0 (static/js/lead.js)
   if(x.kind==='ask')return agentAskOpen(x.id);   // 1.251.0 (static/js/agent-asks.js)
   if((x.kind==='decision'||x.kind==='deferred')&&typeof approvalsDecisionOpen==='function')return approvalsDecisionOpen(x.key);
   if(x.kind==='approval'){if(x.id&&typeof approvalsFocusOn==='function')approvalsFocusOn(x.id);return approvalsOpen()}
@@ -87,7 +89,7 @@ function hcOpen(x){
   if(x.kind==='deploy'||x.kind==='project')return openProject(x.project||x.id);
   if(x.kind==='check')return approvalsOpen();
 }
-const HC_BADGE={ask:['Answer','warn'],decision:['Decide','warn'],approval:['Decide','warn'],deploy:['Failed','danger'],check:['Run again','warn'],unsaved:['Not saved','warn'],deferred:['Later','neutral']};
+const HC_BADGE={ask:['Answer','warn'],lead:['Answer','warn'],decision:['Decide','warn'],approval:['Decide','warn'],deploy:['Failed','danger'],check:['Run again','warn'],unsaved:['Not saved','warn'],deferred:['Later','neutral']};
 function hcRow(x){
   if(x.kind==='person')return pplRow(x.t,'group');   // 1.259.0: with its tick (static/js/people-tasks.js)
   const s=typeof bvStatus==='function'&&x.t?bvStatus(x.t):null,badge=s?pill(s.text,s.kind):x.at?timeEl(x.at):HC_BADGE[x.kind]?pill(...HC_BADGE[x.kind]):x.kind==='task'?pill('Needs you','warn'):null;

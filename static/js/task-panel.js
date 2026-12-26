@@ -28,6 +28,7 @@ function tpIsButton(n){return String(n&&(n.tagName||n.tag)||'').toLowerCase()===
 // Pure (exported for the node test): beside the board only when there is room, the Board is the page, and nothing modal is open.
 function tpMode(wide,onBoard,otherPopUp){return wide&&onBoard&&!otherPopUp?'docked':'modal'}
 function tpWant(d){
+  if(typeof bsTaskWant==='function'&&bsTaskWant())return bsTaskWant();   // held beside, or in the left half: static/js/beside.js
   const wide=typeof matchMedia==='function'&&!!matchMedia(TP_DOCK).matches;
   const other=document.querySelectorAll?[...document.querySelectorAll('dialog[open]')].some(x=>x!==d&&tpIsModal(x)):false;
   return tpMode(wide,typeof currentView==='undefined'||currentView==='board',other);
@@ -94,8 +95,8 @@ function tpMark(id){
 // The part of the panel a control stands in: the heading above it, without the state that may stand beside the heading's words.
 function tpPart(n){
   const body=$('board-task-body');let x=n;
-  while(x&&x.parentNode&&x.parentNode!==body)x=x.parentNode;
-  for(;x;x=body.children[[...body.children].indexOf(x)-1])if(String(x.tagName||x.tag||'').toUpperCase()==='H3')return String((x.firstChild||x).textContent||'').trim();
+  while(x&&x.parentNode&&x.parentNode!==body&&!x.parentNode.classList?.contains('board-own'))x=x.parentNode;   // 1.323.0: the settings stand in a fold, each part under its own heading
+  const box=x&&x.parentNode||body;for(;x;x=box.children[[...box.children].indexOf(x)-1])if(String(x.tagName||x.tag||'').toUpperCase()==='H3')return String((x.firstChild||x).textContent||'').trim();
   return '';
 }
 function tpControls(){
@@ -250,6 +251,7 @@ function tpAfter(id,state){
   const d=tpDialog();if(!d||!d.open)return;
   tpTask=id;
   const acts=$('board-task-actions'),body=$('board-task-body'),box=$('board-reply-text'),draft=tpDrafts.get(id);
+  if(acts&&typeof bsTaskButton==='function'){const b=bsTaskButton(id);if(b)acts.append(b)}   // Open beside (static/js/beside.js)
   if(acts)tpFooter(acts);
   if(box&&draft&&!box.value){box.value=draft;if(!state.same&&typeof wdBack==='function')(box.closest('label')||box).before(wdBack(()=>{tpDrafts.delete(id);box.value='';box.focus()}))}
   try{tpBoxesBack(id)}catch(e){}
@@ -259,7 +261,7 @@ function tpAfter(id,state){
   // pressed on the board while the panel is open moves focus into the panel, as opening it did.
   const at=document.activeElement;
   if(at&&at!==document.body&&d.contains(at))return;
-  if(!state.inside&&!d.classList.contains('tp-docked'))return;
+  if(!state.inside&&(state.still||!d.classList.contains('tp-docked')))return;   // still (1.323.0): drawn again by itself, so the focus stays where the person is
   const to=state.inside&&state.focus?tpFind(d,state.focus):null;
   if(to){try{to.focus({preventScroll:true})}catch(e){}tpInside=true}else tpTitleFocus();
 }
@@ -267,7 +269,7 @@ function tpAfter(id,state){
   const wrap=(name,fn)=>{const f=window[name];if(typeof f==='function')window[name]=fn(f)};
   wrap('boardOpen',f=>async function(id,...a){
     let state={same:false,scroll:0,inside:false,focus:null};
-    try{state=tpBefore(id)}catch(e){}
+    try{state=tpBefore(id);state.still=!!a[0]?.still}catch(e){}
     const r=await f.call(this,id,...a);
     if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn
     try{tpAfter(id,state)}catch(e){}
@@ -276,7 +278,7 @@ function tpAfter(id,state){
   wrap('boardRefresh',f=>async function(...a){const r=await f.apply(this,a);try{const d=tpDialog();if(d&&d.open&&tpTask)tpMark(tpTask)}catch(e){}return r});
   // Leaving the Board closes the panel beside it (a pop-up cannot be left open: the page under it does not react).
   wrap('view',f=>function(name,...a){
-    try{const d=tpDialog();if(name!=='board'&&d&&d.open&&d.classList.contains('tp-docked')){tpQuiet=true;d._closing=false;document.body.classList.remove('tp-open');d.close()}}catch(e){}
+    try{const d=tpDialog();if(name!=='board'&&d&&d.open&&d.classList.contains('tp-docked')&&!(typeof bsHeld==='function'&&bsHeld(d))){tpQuiet=true;d._closing=false;document.body.classList.remove('tp-open');d.close()}}catch(e){}
     return f.call(this,name,...a);
   });
   if(typeof document!=='undefined'&&document.addEventListener){
@@ -300,6 +302,7 @@ function tpAfter(id,state){
       if([...document.querySelectorAll('dialog[open]')].some(x=>x!==d&&tpIsModal(x)))return;
       const t=e.target;
       if(typeof accQueryBox==='function'&&accQueryBox(t))return;
+      if(typeof bsHeld==='function'&&bsHeld(d)&&!d.contains(t))return;   // held beside: Escape at the left is for the left
       if(t&&!d.contains(t)&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||''))return;
       e.preventDefault();shut(d);
     });

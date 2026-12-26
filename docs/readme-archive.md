@@ -1,6 +1,22 @@
 # README archive
 
-Texts moved out of the README when it was condensed for 1.306.4, word for word, newest first. They stand nowhere else: either the version has no release notes, or the text came from a table row whose page does not hold it. Release notes for every other version are in [`releases/`](releases/).
+Texts moved out of the README when it was condensed for 1.306.4 and again for 1.326.0, word for word, newest first. They stand nowhere else: either the version has no release notes, or the text came from a table row whose page does not hold it. Release notes for every other version are in [`releases/`](releases/).
+
+## Feature rows as they were before 1.326.0
+
+When the feature tables were shortened for 1.326.0, each old row was checked sentence by sentence against the guide it links, the release notes and the README as it is now. Only these sentences stood nowhere else; they are here word for word, once where both READMEs said the same.
+
+### **Projects with history** (README.md and the shipped README)
+
+Browse and edit files in the portal, with Markdown, tables, notebooks, JSON and logs shown properly; rename, move, copy and remove them with **Undo**. Guides: [editor](file-editor.md), [reviewing changes](reviewing-changes.md).
+
+### **More than one person** (README.md; the shipped README said the same of **Mine** and **Everyone**)
+
+A one-person hub keeps the settings only an organisation needs out of the way; a team hub separates yours from everyone's, with **Mine** and **Everyone** on Connect devices. Guides: [accounts](accounts.md), [team sign-in](team-sign-in.md).
+
+### **Work Log** (the shipped README)
+
+More tools cover scheduled tests, costs, releases, incidents and recovery. Guide: [Work Log](work-log.md).
 
 ## Versions with no release notes
 
@@ -71,7 +87,7 @@ A board deploy used to need a home computer set up by hand first. Since 1.153.0,
 - **1.156.0, replay and capacity.** Replay a task from its original revision with the same instructions, files and checks; retry it from a revision it saved; or compare two or three agents on it, each in an isolated preview that expires and never deploys. Ask for a regression test from a task that went wrong. The board gives work only to a computer with the CPUs, memory, GPU and disk it needs, and keeps small tasks moving when one is busy.
 - **1.157.0, flows, links and the hub assistant.** A recipe can carry a visual flow of board tasks with conditions on changed files, approval steps, deploy steps and recovery steps. Keep requirements, decisions, defects and releases in a project's impact map, linked to the files and changes behind them, and see every project's open items at once. Ask the hub plain questions about your work and get answers from its records, with any suggested action shown as a preview until you press it.
 
-Update each computer with `python aihub.py update`. See [`docs/releases/1.153.0.md`](releases/1.153.0.md), [`docs/releases/1.154.0.md`](releases/1.154.0.md), [`docs/releases/1.155.0.md`](releases/1.155.0.md), [`docs/releases/1.156.0.md`](releases/1.156.0.md) and [`docs/releases/1.157.0.md`](releases/1.157.0.md).
+Update each computer with `python aihub.py update`. See [`docs/releases/1.153.0.md`](releases/older.md), [`docs/releases/1.154.0.md`](releases/older.md), [`docs/releases/1.155.0.md`](releases/older.md), [`docs/releases/1.156.0.md`](releases/older.md) and [`docs/releases/1.157.0.md`](releases/older.md).
 
 </details>
 
@@ -92,7 +108,7 @@ A board deploy used to need a home computer set up by hand first. Since 1.153.0,
 - **1.156.0, replay and capacity.** Replay a task from its original revision with the same instructions, files and checks; retry it from a revision it saved; or compare two or three agents on it, each in an isolated preview that expires and never deploys. Ask for a regression test from a task that went wrong. The board gives work only to a computer with the CPUs, memory, GPU and disk it needs, and keeps small tasks moving when one is busy.
 - **1.157.0, flows, links and the hub assistant.** A recipe can carry a visual flow of board tasks with conditions on changed files, approval steps, deploy steps and recovery steps. Keep requirements, decisions, defects and releases in a project's impact map, linked to the files and changes behind them, and see every project's open items at once. Ask the hub plain questions about your work and get answers from its records, with any suggested action shown as a preview until you press it.
 
-Update each computer with `python aihub.py update`. See [`docs/releases/1.153.0.md`](releases/1.153.0.md), [`docs/releases/1.154.0.md`](releases/1.154.0.md), [`docs/releases/1.155.0.md`](releases/1.155.0.md), [`docs/releases/1.156.0.md`](releases/1.156.0.md) and [`docs/releases/1.157.0.md`](releases/1.157.0.md).
+Update each computer with `python aihub.py update`. See [`docs/releases/1.153.0.md`](releases/older.md), [`docs/releases/1.154.0.md`](releases/older.md), [`docs/releases/1.155.0.md`](releases/older.md), [`docs/releases/1.156.0.md`](releases/older.md) and [`docs/releases/1.157.0.md`](releases/older.md).
 
 </details>
 

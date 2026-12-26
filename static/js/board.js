@@ -52,7 +52,7 @@ let boardTasks=new Map(),boardAgentsState=null,boardSettingsState=null,boardBusy
 const boardFoldShut=new Set(),boardFoldMore=new Set(),BOARD_FOLD_SHOWN=6;   // hub 1.108.0: To do folds by item and task group (1.112.0: Underway, Review and Needs you too); which you closed or opened up
 const BOARD_FOLDED=['todo','underway','review','needs_you'];   // hub 1.112.0
 function bField(label,input){const l=el('label',label);l.append(input);return l}
-function bInput(value,ph,max=200,type='text'){const i=document.createElement('input');i.type=type;i.value=value??'';i.placeholder=ph||'';i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;return i}
+function bInput(value,ph,max=200,type='text'){const i=document.createElement('input');i.type=type;i.value=value??'';i.placeholder=ph||'';i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;if(type==='password')Object.assign(i.dataset,{'1pIgnore':'true',lpignore:'true',bwignore:'true'});return i}   // 1.323.0: a key is no sign-in: password managers leave the box, and the page, alone
 function bNum(value,min,max){const i=document.createElement('input');i.type='number';i.min=min;i.max=max;i.step=1;i.value=value??'';return i}
 function bArea(value,ph,max){const t=document.createElement('textarea');t.value=value||'';t.placeholder=ph||'';t.maxLength=max;t.rows=4;return t}
 function bSelect(options,value,multi){const s=document.createElement('select');if(multi)s.multiple=true;for(const [v,t] of options){const o=new Option(t,v);o.selected=multi?(value||[]).includes(v):v===String(value??'');s.append(o)}return s}
@@ -60,6 +60,17 @@ function bCheck(label,checked){const i=document.createElement('input');i.type='c
 function bButton(text,cls,fn){const b=el('button',text,cls||'sm');b.type='button';b.onclick=busyHandler(b,fn);return b}
 function bPre(text){const p=el('pre',text,'preview-text board-pre');return p}
 const bProjects=()=>(typeof projects!=='undefined'&&Array.isArray(projects)?projects:[]).filter(p=>!p.archived).map(p=>[p.id,p.name]);
+/* A project's name (hub 1.323.0). One made after this page was loaded is not in the list yet: boardNames reads the list again, once for each id it does not know, and says whether
+   a name came of it. '' while there is none. */
+const boardNamesAsked=new Set();
+function boardProjectName(id){const p=(typeof projects!=='undefined'&&Array.isArray(projects)?projects:[]).find(x=>x.id===id);return p?p.name:typeof bvNames!=='undefined'&&bvNames&&bvNames.get(id)||''}
+async function boardNames(ids){
+  const miss=[...new Set(ids)].filter(id=>id&&!boardProjectName(id)&&!boardNamesAsked.has(id));
+  if(!miss.length||typeof portalMay==='function'&&!portalMay('list_projects'))return false;
+  for(const id of miss)boardNamesAsked.add(id);
+  try{const list=await api('list_projects');if(Array.isArray(list))projects=list}catch(e){return false}
+  return miss.some(boardProjectName);
+}
 const bPct=v=>v==null?'not reported':Math.round(v)+'% left';
 const bUp=v=>v==null?'':'online '+Math.round(v*100)+'% of the week';
 /* The agents installed on your computers (hub 1.64.0): [{agent, name, models, computers: [{target, label, listening, uptime, models, unattended}]}] */
@@ -434,6 +445,7 @@ function boardDraw(){   // the items, the repeating jobs and the columns, from b
   if(typeof pplDraw==='function'&&$('ppl-strip'))pplDraw();   // hub 1.259.0: the filter holds for these too
 }
 async function boardRefresh(drawSettings){
+  if(document.hidden&&!boardAsked&&currentView==='board'&&typeof viewTabSets==='object')viewTabSets.board?.waiting?.(true);   // 1.323.0: a tab in the background asks when it is looked at: until then nothing is known
   if(boardBusy||boardHeld(true)||document.hidden||currentView!=='board')return;
   boardBusy=true;const moves=typeof baMoves==='number'?baMoves:0,tabs=typeof viewTabSets==='object'?viewTabSets.board:null;
   if(!boardAsked&&tabs?.waiting)tabs.waiting(true);   // 1.258.1: the first read: "Nothing here yet." is not known yet
@@ -446,16 +458,18 @@ async function boardRefresh(drawSettings){
     const box=boardPanel();
     // 1.210.1: a read that fails says so with a Retry, and a board already on the page stays there (it used to vanish with no word)
     if(!b){if(!boardTasks.size||boardLoadMissing(failed))box.hidden=true;boardLoadNote(failed);return}
+    if(typeof termPlain==='function')termPlain(b);   // 1.323.0
     await boardPressOver();
     boardLoadNote(null);
     box.hidden=false;
     boardTasks=new Map();for(const t of b.items||[])boardTasks.set(t.id,t);for(const k in b.columns)for(const t of b.columns[k])boardTasks.set(t.id,t);
     if(moves!==(typeof baMoves==='number'?baMoves:0)&&boardLast?.queue)b.queue=boardLast.queue;   // 1.239.0: asked before a move whose answer is here already: the newer order stays
     boardLast=b;boardDraw();
+    boardNames([...boardTasks.values()].map(t=>t.project)).then(got=>{if(got&&!boardHeld())boardDraw()});   // 1.323.0
     if(typeof pplBoard==='function')pplBoard();   // hub 1.259.0: For people, over the columns (static/js/people-tasks.js)
     boardDrawnAt=Date.now();
     api('board_shown',{cards:[...boardTasks.values()].slice(0,500).map(t=>({id:t.id,updated:t.updated}))}).catch(()=>{});   // hub 1.155.0: the cards this browser drew
-    const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0),held=(b.items||[]).filter(t=>t.status==='todo'&&t.stopped).length,broken=Math.max(0,(ic.todo||0)-held),waits=held+(b.columns?.todo||[]).filter(t=>t.stopped).length;
+    const c=b.counts,ic=b.item_counts||{},open=c.todo+c.underway+c.review,you=c.needs_you+(ic.needs_you||0)+(b.repeating?.counts?.needs_you||0)+[...(b.items||[]),...(b.columns?.todo||[])].filter(t=>boardFolderAsked(t,true)&&!t.stopped).length,held=(b.items||[]).filter(t=>t.status==='todo'&&t.stopped).length,broken=Math.max(0,(ic.todo||0)-held),waits=held+(b.columns?.todo||[]).filter(t=>t.stopped).length;
     $('board-summary').textContent=[open?`${open} open`:waits||broken||you?'':'Nothing open',broken?`${broken} being broken into tasks`:'',waits?`${waits} held by ${waits===1?'its':'their'} project`:'',you?`${you} need${you===1?'s':''} you`:'',c.underway?`${c.underway} with an agent`:''].filter(Boolean).join(' · ');
     if(typeof lookMostBoard==='function')lookMostBoard(b.look);   // hub 1.273.0: where as many things wait for you as you set (static/js/look-limit.js)
     await boardDoneDraw(b.completed_total);
@@ -566,6 +580,53 @@ function boardResultRow(r){
 /* ---- one task ---- */
 /* One long text of a task (1.258.1). The leader's answer to a new item is JSON for the board: what it holds is listed below it (Its tasks, the tools), so
    the text itself is folded. A review is written in Markdown and shown as such. */
+/* A result as a worker in a container hands it in (hub 1.323.0; client/aihubclient/project_worker.py puts it together): which change it staged, the reviewer's words, which model
+   worked, its report file and its last words. Told apart only when every line stands where the client puts it, and null otherwise: the text is then shown whole. */
+const BOARD_RESULT_BY=/^OpenCode (\S+) \| source revision (\d+)$/;
+function boardResultRead(text){
+  const ls=String(text||'').replace(/\r\n?/g,'\n').split('\n'),heads=ls.flatMap((l,i)=>BOARD_RESULT_BY.test(l)?[i]:[]),out={change:'',by:'',revision:'',notes:[],left:'',review:'',said:'',report:''};
+  const staged=/^Staged (\S+) for approval\.$/.exec(ls[0]);let at=0;
+  if(staged){
+    if(!/^OpenCode worker_\S+ from revision \d+$/.test(ls[1]||''))return null;
+    const r=ls.indexOf('Independent review (advisory)',2),reviewed=r>0&&heads[0]===r+1;
+    if(heads.length!==(reviewed?2:1))return null;
+    at=heads[heads.length-1];out.change=staged[1];
+    let mid=ls.slice(reviewed?r+1:2,at).join('\n');
+    const cut=mid.search(/(^|\n)Left out because another task changed the same lines while this one ran: /);if(cut>=0){out.left=mid.slice(cut).trim();mid=mid.slice(0,cut)}
+    if(reviewed){out.review=mid.trim();out.notes=ls.slice(2,r)}else out.notes=mid.split('\n');
+    out.notes=out.notes.filter(x=>x.trim());
+  }else if(heads.length!==1||heads[0]!==0)return null;
+  [,out.by,out.revision]=BOARD_RESULT_BY.exec(ls[at]);
+  let from=at+1;if(/^Fell back from /.test(ls[from]||''))out.notes.push(ls[from++]);
+  let body=ls.slice(from).join('\n').trim();const tail=[],mark='Worker report (unverified)\n',reported=body.startsWith(mark);if(reported)body=body.slice(mark.length).trim();
+  for(let m;(m=/\n\n((?:Sites the worker was refused, because|\((?:OpenCode then asked for a permission|Moved to review early:|Stopped because it went in circles:|Stopped at its price:|The worker's patch (?:did not fit|could not be read)|The project check of this change failed))[^\n]*)$/.exec(body));body=body.slice(0,m.index).trim())tail.unshift(m[1]);
+  out.notes.push(...tail);if(!body)return null;
+  const end=reported&&body.length>500?boardResultEnd(body):0;
+  out.said=body.slice(end);out.report=body.slice(0,end).trim();
+  return out;
+}
+/* Where the last words of a long answer begin: its last paragraph, with what it cannot stand without (the start of its list, table or code, the heading or the line over it). */
+function boardResultEnd(body){
+  const starts=[];let at=0,fence=false,gap=true;
+  for(const l of body.split('\n')){
+    if(!fence&&gap&&l.trim())starts.push([at,l]);
+    if(/^ {0,3}(`{3,}|~{3,})/.test(l))fence=!fence;
+    gap=!l.trim();at+=l.length+1;
+  }
+  let i=starts.length-1;const before=k=>body.slice(starts[k-1][0],starts[k][0]).trim();
+  while(i>0&&(/^(\s|[-*+] |\d+[.)] |\||>|`{3}|~{3})/.test(starts[i][1])||/(^|\n)#{1,6} [^\n]*$|:$/.test(before(i))||body.length-starts[i][0]<80))i--;
+  return starts[i]?.[0]||0;
+}
+function boardResultPart(t){
+  const md=text=>{if(typeof mdParse!=='function')return bPre(text);const n=mdBuild(mdParse(text),{});n.classList.add('board-review');return n};
+  const r=boardResultRead(t.result),out=[el('h3','Result')];if(!r)return [...out,md(t.result)];
+  const fold=(name,text)=>{const d=el('details',undefined,'bv-history');d.append(el('summary',name),md(text));return d},say=text=>el('p',text,'muted small-note');
+  out.push(md(r.said),say(`By ${r.by}, from revision ${r.revision}.`+(r.change&&t.take_out&&!t.take_out.saved&&!t.take_out.out&&!['done','cancelled'].includes(t.status)?` Its change is not in the project yet (${r.change}).`:'')),...r.notes.map(say));
+  if(r.left)out.push(fold('Left out of its change',r.left));
+  if(r.review)out.push(fold('Independent review',r.review));
+  if(r.report)out.push(fold("Worker's report",r.report));
+  return out;
+}
 function boardText(label,text){
   if(label==="The leader's answer"){
     let sent=null;try{sent=JSON.parse(text.trim().replace(/^```\w*\s*|\s*```$/g,''))}catch(e){}
@@ -597,7 +658,7 @@ async function boardOpen(id,{again:redo=false}={}){
   if(redo&&(boardWanted!==id||boardToolsOpen||!was||!was.open||was._closing))return false;
   const seq=++boardOpenSeq;boardWanted=id;boardOpenPast=!!(was&&was.open&&was._closing);
   let t;
-  try{t=await api('board_task_get',{id})}catch(e){if(seq!==boardOpenSeq)return false;throw e}
+  try{t=await api('board_task_get',{id});if(typeof termPlain==='function')termPlain(t)}catch(e){if(seq!==boardOpenSeq)return false;throw e}
   if(seq!==boardOpenSeq||(typeof currentView!=='undefined'&&currentView!==place))return false;
   const d=boardDialog();boardToolsOpen=false;
   $('board-task-title').textContent=t.title;
@@ -606,10 +667,11 @@ async function boardOpen(id,{again:redo=false}={}){
   if(t.intent==='deploy')bits.push('Deployment requires approval');
   if(t.intent==='plan')bits.push('Planning only');
   if(t.intent==='profile')bits.push('Profile selection only');
-  if(t.project){const p=bProjects().find(x=>x[0]===t.project);bits.push('project '+(p?p[1]:t.project))}
-  meta.append(' '+bits.join(' · '));
+  const named=()=>' '+[...bits,t.project&&'project '+(t.project_name||boardProjectName(t.project)||t.project)].filter(Boolean).join(' · '),facts=el('span',named());meta.append(facts);
+  if(t.project&&!t.project_name)boardNames([t.project]).then(got=>{if(got)facts.textContent=named()});   // 1.323.0
   const body=$('board-task-body');body.replaceChildren();
   if(t.note&&!t.circle?.waits&&!t.stopped&&!(/^Not before /.test(t.note)&&t.not_before))body.append(el('p',t.note,'note'));   // 1.307.0: what its project holds it for, and its time, stand once, in the parts below
+  body.append(...boardFolderAskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // 1.323.0: Allow and Decline first
   if(t.circle&&typeof circlePart==='function')body.append(...circlePart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.267.0: it goes in circles (static/js/circles.js)
   if(t.plan&&typeof boardPlanButton==='function')body.append(boardPlanButton(id));   // hub 1.264.0: the leader's list of tasks waits for you
   if(t.git_work&&typeof gitWorkOut==='function'){const w=t.git_work,p=el('p',undefined,'small-note');p.append('Came from '+w.forge+': ',gitWorkOut(w.url,gitWorkName(w)),w.note?'. '+w.note:'');body.append(p)}   // hub 1.245.0 (static/js/git-work.js)
@@ -617,7 +679,8 @@ async function boardOpen(id,{again:redo=false}={}){
   const item=t.kind==='product';
   if(t.cloud&&typeof caTaskPart==='function')body.append(...caTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.247.0
   if(t.early?.state==='review')body.append(el('p','Moved to review early: the reviewer is told the work may be unfinished.','muted small-note'));   // hub 1.134.0
-  for(const [label,text] of [[item?'What you asked for':'What to do',t.detail],[item?'The leader\'s answer':'Result',t.result],['Review',t.review],['What it goes back with',t.fix]])if(text)body.append(...boardText(label,text));
+  if(t.live?.out&&typeof boardLivePart==='function')body.append(...boardLivePart(t));   // hub 1.122.0: watch and steer (static/js/board_live.js); 1.323.0: up here, since it is what a running task is opened for
+  for(const [label,text] of [[item?'What you asked for':'What to do',t.detail],[item?'The leader\'s answer':'Result',t.result],['Review',t.review],['What it goes back with',t.fix]])if(text)body.append(...(label==='Result'?boardResultPart(t):boardText(label,text)));
   if(typeof boardAssumedPart==='function')body.append(...boardAssumedPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.264.0 (static/js/board-assumed.js)
   if(t.packages&&typeof newPackagesTask==='function')body.append(...newPackagesTask(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.272.0 (static/js/new-packages.js)
   if(item&&t.tasks?.length){
@@ -643,21 +706,23 @@ async function boardOpen(id,{again:redo=false}={}){
   }
   related('Prerequisites',t.depends||[]);
   related('Depends on this task',[...boardTasks.values()].filter(task=>task.depends?.includes(id)).map(task=>task.id));
+  if(t.held&&typeof lookMostTaskPart==='function')body.append(...lookMostTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.273.0
+  const own=[];   // 1.323.0: its settings, in one fold
   if(t.kind==='task'&&(t.status==='todo'&&!t.handoff||t.group)){   // hub 1.108.0: a task group goes to one agent as one prompt
     const g=bInput(t.group,'none',60),alone=typeof outsideFrom==='function'&&!!outsideFrom(t),fixed=t.status!=='todo'||!!t.handoff||(alone||!!t.needs_yes)&&!t.group;g.disabled=fixed;
     const row=el('div',undefined,'actions board-group-edit');row.append(bField('Task group',g));
     if(!fixed)row.append(bButton('Save group','sm',async()=>{await api('board_task_set',{id,group:g.value.trim()});notice(g.value.trim()?'In task group '+g.value.trim()+'.':'Out of its task group.');await boardRefresh();await boardOpen(id,{again:true})}));
-    body.append(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.'+(alone?' This one came from outside, so it goes out by itself.':t.needs_yes?' This one waits for your yes: say it first, then put it in a group.':''),'muted small-note'),row);
+    own.push(el('h3','Task group'),el('p','Tasks of one item with the same group name go to one agent as one prompt: it does them together in one copy of the project and saves once, so they never clash. Leave it empty to run this task on its own.'+(alone?' This one came from outside, so it goes out by itself.':t.needs_yes?' This one waits for your yes: say it first, then put it in a group.':''),'muted small-note'),row);
   }
-  if(t.held&&typeof lookMostTaskPart==='function')body.append(...lookMostTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.273.0
-  if(typeof laterTaskPart==='function')body.append(...laterTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.242.0
-  if(typeof roomPart==='function')body.append(...roomPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.274.0: when there is room (static/js/plan-room.js)
-  if(typeof pplTaskPart==='function')body.append(...pplTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.259.0: wait for a person (static/js/people-tasks.js)
-  if(typeof costStopPart==='function')body.append(...costStopPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.257.0
-  if(typeof thinkPart==='function')body.append(...thinkPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.268.0
-  if(t.skip_review&&!['done','cancelled'].includes(t.status))body.append(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.134.0
+  if(typeof laterTaskPart==='function')own.push(...laterTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.242.0
+  if(typeof roomPart==='function')own.push(...roomPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.274.0: when there is room (static/js/plan-room.js)
+  if(typeof pplTaskPart==='function')own.push(...pplTaskPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.259.0: wait for a person (static/js/people-tasks.js)
+  if(typeof costStopPart==='function')own.push(...costStopPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.257.0
+  if(typeof thinkPart==='function')own.push(...thinkPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.268.0
+  if(t.skip_review&&!['done','cancelled'].includes(t.status))own.push(...boardSkipPart(t,id,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.134.0
+  if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))own.push(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.98.0
+  if(own.length)body.append(boardOwnFold(t,own));
   if(t.tools)body.append(...boardToolsPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.87.0: the tools it needs
-  if(t.folders&&(t.folders.length||!['done','cancelled'].includes(t.status)))body.append(...boardFoldersPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.98.0
   if(t.took_over){const p=el('p');p.append(timeEl(t.took_over.at),' '+boardTakeover(t.took_over));body.append(el('h3','Who has it now'),p)}   // hub 1.117.0
   if(t.verified)body.append(...boardVerifiedPart(t.verified));   // hub 1.154.0: its claims next to what the hub found
   if(t.acceptance)body.append(...boardAcceptancePart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}));   // hub 1.163.0: what done means
@@ -666,7 +731,6 @@ async function boardOpen(id,{again:redo=false}={}){
     if(typeof takeOutPart==='function')body.append(...takeOutPart(t,async()=>{await boardRefresh();await boardOpen(id,{again:true})}))}   // take back out: hub 1.271.0 (static/js/take-out.js); 1.243.0: read its change (static/js/guided-review.js); hub 1.155.0 (1.194.1: append() returns nothing, so chaining it threw and no card opened)
   if(t.files?.length&&typeof rfShown==='function')body.append(el('h3','Files that came with it'),rfShown(t.files,id=>api('talk_file_read',{id})));   // hub 1.241.0
   if(t.shots?.length)body.append(...boardShotsPart(t));   // hub 1.121.0: before and after pictures from its last try
-  if(t.live?.out&&typeof boardLivePart==='function')body.append(...boardLivePart(t));   // hub 1.122.0: watch and steer (static/js/board_live.js)
   if(t.last_failure?.text){   // hub 1.106.1: what the last failed try reported; the next try is told the same
     const box=el('div');box.append(timeEl(t.last_failure.at),' '+(t.last_failure.who||'An agent')+' reported:');
     body.append(el('h3','Last failed try'),box,el('pre',t.last_failure.text,'board-failure'));
@@ -738,6 +802,31 @@ async function boardOpen(id,{again:redo=false}={}){
   boardShow(d);boardOpenPast=false;
   return t;   // 1.258.1: what was read, for the summary at its top (board-views.js)
 }
+/* ---- the settings of a task in one fold (hub 1.323.0): open when one of them is set or needs an answer; drawn again it stays as you left it, unless something more was set ---- */
+let boardOwnLast={id:'',why:'',box:null};
+function boardOwnWhy(t){return [t.group,t.not_before,t.room&&'room',t.waits_person&&'person',t.cost&&(t.cost.stopped?'stopped':'limit'),t.thinking?.own,t.skip_review?.choice,...(t.folders||[]).filter(x=>x.state!=='needs_ok').map(x=>x.id)].filter(Boolean).join('|')}
+function boardOwnFold(t,parts){
+  const d=el('details',undefined,'bv-history board-own'),why=boardOwnWhy(t),was=boardOwnLast.id===t.id?boardOwnLast:null;
+  d.open=was?was.box.open||!!why&&why!==was.why:!!why;
+  d.append(el('summary','Settings of this '+(t.kind==='product'?'item':'task')),...parts);boardOwnLast={id:t.id,why,box:d};return d;
+}
+/* It stands still until you say Allow or Decline (1.323.0; the hub says folder_ask from then on). own: the ask is its own, not its item's, so that one ask counts once. */
+function boardFolderAsked(t,own){const rows=(t.folders||[]).filter(x=>x.state==='needs_ok'&&(!own||!x.from_item));return !!rows.length&&(t.folder_ask===undefined?t.status==='todo':t.folder_ask)}
+/* What waits for a yes, over everything else in the pop-up (1.323.0). One its item asked for is answered there. */
+function boardFolderAskPart(t,after){
+  const rows=['done','cancelled'].includes(t.status)?[]:(t.folders||[]).filter(x=>x.state==='needs_ok');if(!rows.length)return [];
+  const list=el('ul',undefined,'board-tools');
+  for(const x of rows){
+    const li=el('li');li.append(el('strong',x.path),' '+(x.access==='read'?'read only':'read and change')+(x.reason?': '+x.reason:''),' ');
+    if(x.from_item)li.append(bButton('Open its item to answer','sm',()=>boardOpen(t.product)));
+    else li.append(bButton('Allow','sm primary',async()=>{
+      if(!await askYesNo({title:'Allow this folder?',text:`This task may then ${x.access==='read'?'read':'read and change'} ${x.path}.`+(x.access==='write'?' It may also delete files there.':''),yes:'Allow folder'}))return;
+      await api('approval_approve',{id:'folder:'+x.id});notice("Allowed. The task goes out at the board's next look.");await after()}),
+      ' ',bButton('Decline','sm danger-ghost',async()=>{await api('approval_decline',{id:'folder:'+x.id});notice('Declined. The task goes ahead without it.');await after()}));
+    list.append(li);
+  }
+  return [el('h3',rows.length===1?'Needs your OK on a folder':'Needs your OK on '+rows.length+' folders'),list];
+}
 /* ---- skip review (hub 1.134.0, hubstore/board_fast.py): put working code first ---- */
 function boardSkipPart(t,id,after){
   const sk=t.skip_review,item=t.kind==='product';
@@ -752,20 +841,16 @@ function boardSkipPart(t,id,after){
 }
 /* ---- folders outside a task's own (hub 1.98.0, hubstore/board_folders.py) ---- */
 function boardFoldersPart(t,after){
-  const rows=t.folders||[],list=el('ul',undefined,'board-tools'),out=[el('h3','Folders outside its own')];
+  const rows=(t.folders||[]).filter(x=>x.state!=='needs_ok'||['done','cancelled'].includes(t.status)),waits=(t.folders||[]).length-rows.length,list=el('ul',undefined,'board-tools'),out=[el('h3','Folders outside its own')];
   for(const x of rows){
     const [word,tone]=BOARD_FOLDER_STATES[x.state]||[x.state,'neutral'],li=el('li');
     li.append(pill(word,tone),' ',el('strong',x.path),' '+(x.access==='read'?'read only':'read and change')+(x.reason?': '+x.reason:'')+(x.from_item?' (allowed on its item)':''));
-    if(x.state==='needs_ok'&&!x.from_item)li.append(' ',bButton('Allow','sm primary',async()=>{
-      if(!await askYesNo({title:'Allow this folder?',text:`This task may then ${x.access==='read'?'read':'read and change'} ${x.path}.`+(x.access==='write'?' It may also delete files there.':''),yes:'Allow folder'}))return;
-      await api('approval_approve',{id:'folder:'+x.id});notice("Allowed. The task goes out at the board's next look.");await after()}),
-      ' ',bButton('Decline','sm danger-ghost',async()=>{await api('approval_decline',{id:'folder:'+x.id});notice('Declined. The task goes ahead without it.');await after()}));
-    else if(x.state!=='declined'&&!x.from_item)li.append(' ',bButton('Remove','sm ghost',async()=>{
+    if(!['declined','needs_ok'].includes(x.state)&&!x.from_item)li.append(' ',bButton('Remove','sm ghost',async()=>{
       if(!await askYesNo({title:'Take this folder off?',text:`Work handed out from now on no longer gets ${x.path}.`,yes:'Take it off',danger:true}))return;
       await api('board_folder_remove',{id:x.id});await after()}));
     list.append(li);
   }
-  out.push(rows.length?list:el('p','None. Its agent works in its own task folder; it can ask for another folder, and you decide.','muted small-note'));
+  out.push(rows.length?list:el('p',waits?'What it asked for waits for you at the top.':'None. Its agent works in its own task folder; it can ask for another folder, and you decide.','muted small-note'));
   if(!['done','cancelled'].includes(t.status)){
     const det=document.createElement('details');det.className='board-tools-how';
     const path=bInput('','/absolute/path or C:/path',400),acc=bSelect([['write','Read and change'],['read','Read only']],'write'),why=bInput('','Why (optional)',200);
@@ -1539,7 +1624,7 @@ function wlOutcome(o){
   return n;
 }
 async function workLogTask(id){
-  const w=await api('work_log_task',{id}),d=wlDialog(),body=$('worklog-body');
+  const w=await api('work_log_task',{id}).then(x=>typeof termPlain==='function'?termPlain(x):x),d=wlDialog(),body=$('worklog-body');
   $('worklog-title').textContent='Work Log: '+w.title;
   const head=el('p',undefined,'muted');head.append(wlOutcome(w.outcome));
   if(w.revisions.length)head.append(' · revisions '+w.revisions.join(', '));

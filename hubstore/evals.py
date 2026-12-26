@@ -145,13 +145,28 @@ def _detail(case,v):
  parts.append(RP_NOTE)
  return '\n\n'.join(p for p in parts if p)
 
+def eval_start_case(rid,case,v,hours,now):
+ """One case on one variant ({entry, label, prompt, skills, thinking}): a replay preview of its own, held to the variant's agent, with the case's criteria on it.
+ {preview, task, replay}. Also for a run of an experiment (hub 1.324.0, hubstore/experiment_runs.py)."""
+ from hubstore import board
+ from hubstore.board_replay import _preview
+ rec=dict(title=case['title'],task=case['task'],project=case['project'])
+ pid=_preview(None,rec,case['base_revision'],v['label'],hours,now)
+ bt=board.board_task_add(_cut('Evaluation: '+case['title'],200),_detail(case,v),project_id=pid,size=case['size'],kind='task',use_tools=True,thinking=v.get('thinking') or '')['id']
+ rpid='rp_'+secrets.token_hex(6)
+ with connect() as c:
+  c.execute('INSERT INTO board_replay_pins(task,entry) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET entry=excluded.entry',(bt,v['entry']))
+  c.execute('INSERT INTO board_acceptance(task,criteria,updated,by) VALUES(?,?,?,?)',(bt,json.dumps(case['criteria']),now,'evaluation'))
+  c.execute('INSERT INTO board_replays(id,task,kind,project,preview,revision,entry,board_task,created,expires,state,record) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            (rpid,case['task'],'eval',case['project'],pid,case['base_revision'],v['entry'],bt,now,now+hours*3600,'running',json.dumps(dict(eval=rid,case=case['id']))))
+ return dict(preview=pid,task=bt,replay=rpid)
+
 def board_eval_run(name: str,variants: list,budget: dict,version: int | None=None,by: str='web'):
  """Admin: run every case of an evaluation set (version: the latest when left out) once per variant, each in an isolated replay preview held
  to the variant's roster entry, with the case's criteria copied onto it. variants: 2 to 4 of {entry, label, prompt, skills, thinking}, the first being
  the baseline. budget: {runs, cost_usd, hours}: the most runs (cases times variants), the most known spend in USD (runs not yet started are
  cancelled once it is reached) and the hours before the previews expire. Nothing deploys and no secrets are copied."""
  from hubstore import board
- from hubstore.board_replay import _preview
  now=time.time()
  with connect() as c:
   s=_set(c,name,version); cases=json.loads(s['cases'])
@@ -163,15 +178,8 @@ def board_eval_run(name: str,variants: list,budget: dict,version: int | None=Non
             (rid,s['name'],s['version'],json.dumps(vs),json.dumps(bud),now,now+bud['hours']*3600,'running',str(by)[:80]))
  for case in cases:
   for v in vs:
-   rec=dict(title=case['title'],task=case['task'],project=case['project'])
-   pid=_preview(None,rec,case['base_revision'],v['label'],bud['hours'],now)
-   bt=board.board_task_add(_cut('Evaluation: '+case['title'],200),_detail(case,v),project_id=pid,size=case['size'],kind='task',use_tools=True,thinking=v.get('thinking') or '')['id']
-   rpid='rp_'+secrets.token_hex(6)
+   got=eval_start_case(rid,case,v,bud['hours'],now); pid,bt,rpid=got['preview'],got['task'],got['replay']
    with connect() as c:
-    c.execute('INSERT INTO board_replay_pins(task,entry) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET entry=excluded.entry',(bt,v['entry']))
-    c.execute('INSERT INTO board_acceptance(task,criteria,updated,by) VALUES(?,?,?,?)',(bt,json.dumps(case['criteria']),now,'evaluation'))
-    c.execute('INSERT INTO board_replays(id,task,kind,project,preview,revision,entry,board_task,created,expires,state,record) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-              (rpid,case['task'],'eval',case['project'],pid,case['base_revision'],v['entry'],bt,now,now+bud['hours']*3600,'running',json.dumps(dict(eval=rid,case=case['id']))))
     c.execute('INSERT INTO eval_results(run,variant,case_id,replay,preview,board_task,state) VALUES(?,?,?,?,?,?,?)',(rid,v['id'],case['id'],rpid,pid,bt,'running'))
     board._event(c,case['task'],f"In evaluation {s['name']} v{s['version']} on {v['label']}",now)
  try: board.board_tick()

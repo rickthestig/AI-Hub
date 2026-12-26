@@ -10,7 +10,7 @@ import types
 
 # Loaded by name so no module object lands here: hubstore.alerts must not hide the alerts() function.
 MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
-    'settings', 'db', 'formats', 'places', 'lookups', 'holds', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'revision_names', 'review_store', 'answers_store', 'people_store', 'outside_store', 'progress_store', 'write_ups_store', 'real_work', 'projects', 'redact', 'faults', 'deploys', 'tasks', 'holders', 'save_hooks', 'teamwork', 'secret_checks', 'planted_marks', 'sync_names', 'revisions',
+    'settings', 'db', 'formats', 'places', 'lookups', 'holds', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'revision_names', 'review_store', 'answers_store', 'people_store', 'outside_store', 'progress_store', 'write_ups_store', 'lead_store', 'experiments_store', 'real_work', 'projects', 'redact', 'faults', 'deploys', 'tasks', 'holders', 'save_hooks', 'teamwork', 'secret_checks', 'planted_marks', 'sync_names', 'revisions',
     'textpatch', 'patches', 'chunks', 'file_versions', 'review_rules', 'undo', 'memory_versions', 'memory', 'memory_keep', 'users', 'access', 'memory_history', 'guardrails', 'blob_delta', 'atrest', 'partials', 'backups', 'backup_full', 'offsite_targets', 'offsite', 'offsite_pull', 'computer_use', 'alert_faults', 'alerts', 'status', 'modes', 'key_life', 'tokens', 'agent_keys', 'activity', 'audit_sign', 'audit_trail', 'computers', 'agent_status', 'agent_asks',
     'conversation_carry',
     'handoffs', 'ask_files', 'prompt_handoffs', 'talks', 'task_routing', 'task_inbox', 'routines', 'skill_tags', 'skills', 'briefing', 'skill_subs',
@@ -36,6 +36,7 @@ MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
     'person_steps', 'self_runs',   # 1.276.0
     'unsaved',   # 1.277.0
     'app_errors',   # 1.278.0
+    'break_in',   # 1.325.0
     'tool_list',   # 1.279.0
     'talk_find',   # 1.280.0
     'quick_notes',   # 1.292.0
@@ -45,7 +46,11 @@ MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
     'write_ups',   # 1.297.0
     'file_moves',   # 1.299.0
     'find_files',   # 1.300.0
-    'my_words'))   # 1.305.0
+    'my_words',   # 1.305.0
+    'project_lead',   # 1.320.0
+    'app_tester',   # 1.322.0
+    'experiment_stats', 'experiments', 'experiment_runs', 'experiment_results',   # 1.324.0
+    'docs_tidy'))   # 1.326.0
 
 for _module in MODULES:
     for _name, _value in vars(_module).items():

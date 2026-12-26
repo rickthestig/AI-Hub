@@ -325,7 +325,7 @@ function approvalsRules(s){
 let approvalsShown='',approvalsLooking=false;
 async function approvalsLook(){
   const list=$('approvals-waiting');
-  const still=()=>!document.hidden&&currentView==='settings'&&list.offsetParent!==null&&!list.contains(document.activeElement)&&!document.querySelector('dialog[open]')&&!(typeof approvalsManyTicked!=='undefined'&&approvalsManyTicked.size);
+  const still=()=>!document.hidden&&currentView==='settings'&&list.offsetParent!==null&&!list.contains(document.activeElement)&&!document.querySelector('dialog[open]:not(.bs-held)')&&!(typeof approvalsManyTicked!=='undefined'&&approvalsManyTicked.size);
   if(!list||approvalsLooking||!approvalsShown||!still())return;
   approvalsLooking=true;
   try{const was=approvalsShown,inbox=await api('approvals_inbox');if(was===approvalsShown&&approvalsSig(inbox)!==was&&still()){approvalsWaiting(inbox);approvalsCount(inbox.count)}}catch(e){}finally{approvalsLooking=false}

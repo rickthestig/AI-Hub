@@ -87,6 +87,7 @@ def _routines(stop):
   with store.loop_step('Event rules'): store.event_rules_tick()   # 1.233.0: a project's "when this happens, do that" rules (hubstore/event_rules.py); none on a new hub
   with store.loop_step('Plugin jobs'): store.plugins_tick()   # 1.100.0: plugins' board jobs that are due (hubstore/plugins.py)
   with store.loop_step('Start pages'): store.start_page_tick()   # 1.123.0: start pages of projects quiet since their newest work (hubstore/start_page.py)
+  with store.loop_step('Docs that tidy themselves'): store.docs_tidy_tick()   # 1.326.0: projects whose merge setting is tidy, once quiet (hubstore/docs_tidy.py)
   with store.loop_step('Impact map'): store.impact_tick()   # 1.124.0: flag the projects a quiet project's new saves affect (hubstore/impact.py)
 AUDIT_TICK=5          # seconds between sends of new audit trail entries to the owner's syslog server or webhook (hubstore/audit_trail.py)
 AUDIT_PRUNE=3600      # seconds between removals of entries older than the kept days
@@ -139,7 +140,7 @@ SWEEPS=(('pv_sweep','Docker previews'),('eval_sweep','Evaluations'),('rg_sweep',
  ('cl_sweep','Cost ledger'),('ac_sweep','Automation control'),('bs_sweep','Breaking revision searches'),('mq_sweep','Merge queue'),('rp_sweep','Replay previews'),('fx_sweep','Test fixtures'),
  ('rs_sweep','Release sets'),('mp_sweep','Model pool'),
  ('wake_up_sweep','Waking computers'),('sug_sweep','Finished sessions'),('again_sweep','Failures that keep coming back'),
- ('outside_sweep','Start from outside'),('wl_sweep','Work Log'))   # 1.249.0: again_sweep (hubstore/again.py); 1.261.0: outside_sweep, at once after a call (hubstore/outside.py); 1.275.0: wl_sweep (hubstore/work_sum.py)
+ ('outside_sweep','Start from outside'),('bi_sweep','Break-in tests'),('lead_sweep','Project leads'),('wl_sweep','Work Log'),('at_sweep','App tester'),('xp_sweep','Experiments'))   # 1.322.0: at_sweep (hubstore/app_tester.py); 1.249.0: again_sweep (hubstore/again.py); 1.261.0: outside_sweep, at once after a call (hubstore/outside.py); 1.275.0: wl_sweep (hubstore/work_sum.py); 1.324.0: xp_sweep (hubstore/experiment_runs.py)
 def _board(stop):
  """Background thread (1.61.0): the agent board (hubstore/board.py) collects answers, checks in on work out and hands ready tasks to agents.
  Its own thread, because asking an API task controller to break a product into tasks can take a minute."""

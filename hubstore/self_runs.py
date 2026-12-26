@@ -13,8 +13,8 @@ from hubstore.formats import _cut
 from hubstore.lookups import _label, project as _sr_project
 from hubstore.redact import redact
 
-SR_KINDS=dict(flow='Flow',routine='Routine',rule='Rule',address='Address from outside',test='Scheduled test',deps='Dependency check',readme='README refresh',git='Work from Git',job='Repeating board work')
-SR_PARTS=dict(flow='routines_list',routine='routines_list',rule='event_rules_get',address='outside_get',test='maint_tests_get',deps='deps_get',readme='readme_refresh_get',git='git_work_get',job='plugins_list')   # kind: the read that part has
+SR_KINDS=dict(flow='Flow',routine='Routine',rule='Rule',address='Address from outside',test='Scheduled test',tester='App tester',deps='Dependency check',readme='README refresh',git='Work from Git',job='Repeating board work')
+SR_PARTS=dict(flow='routines_list',routine='routines_list',rule='event_rules_get',address='outside_get',test='maint_tests_get',tester='app_tester_get',deps='deps_get',readme='readme_refresh_get',git='git_work_get',job='plugins_list')   # kind: the read that part has
 _LOG=logging.getLogger('aihub.self_runs')
 
 class _Sr:
@@ -124,6 +124,18 @@ def _tests(c,x):
    y=s['last']; now=next((r for r in s['runs'] if r['state'] not in ('passed','failed','timed_out','infra','skipped','missed','cancelled')),None); a=dict(project_id=pid,id=s['id'])
    last=dict(at=now['started'] or now['occurrence'],state='going',detail=now['outcome']) if now else dict(at=y['finished'] or y['occurrence'],state=_state(y['state']),detail=f"{y['outcome']}, revision {y['revision']}"+(': '+y['detail'] if y['detail'] and y['state']!='passed' else '')) if y else None
    x.add('test',s['id'],s['name'],pid,s['state']=='on',s['when'],last,s['next_at'],yes=('maint_tests_state',dict(a,state='on')),no=('maint_tests_state',dict(a,state='paused')),run=('maint_tests_run_now',a) if s['state']=='on' else None,off_why='' if s['state']=='on' else s['reason'])
+def _testers(c,x):   # 1.322.0 (hubstore/app_tester.py)
+ from hubstore.app_tester import AT_LIVE, _at_next, _at_row
+ from hubstore.routines import _parse, _when, _zone
+ for (pid,) in c.execute('SELECT project FROM at_settings').fetchall():
+  if pid not in x.names: continue
+  state,s,row=_at_row(c,pid); on=state=='on'
+  if not on and not x.one: continue
+  y=c.execute('SELECT * FROM at_runs WHERE project=? ORDER BY created DESC LIMIT 1',(pid,)).fetchone()
+  last=dict(at=y['finished'] or y['started'] or y['created'],state='going' if y['state'] in AT_LIVE else 'held' if y['state']=='stopped' else _state(y['state']),detail=y['detail']) if y else None
+  if row['said'] and (not y or row['last_planned'] and row['last_planned']>y['created']): last=dict(at=row['last_planned'],state='held',detail=row['said'])
+  a=lambda v: ('app_tester_set',dict(project_id=pid,on=v))
+  x.add('tester',pid,SR_KINDS['tester'],pid,on,_first(_when(_parse(s['schedule']),_zone(s['tz'],s['utc_offset'])[1])) if s['schedule'] else 'Only when you press Run now',last,_at_next(s,row,x.now),'',x.held(c,pid) if s['schedule'] else '',a(True),a(False),('app_tester_run',dict(project_id=pid)) if on else None)
 def _deps(c,x):
  from hubstore.deps import _dp_row, _dp_schedule, _dp_settings
  from hubstore.routines import _when
@@ -169,7 +181,7 @@ def _jobs(c,x):
     st='' if not t else 'ok' if t['status']=='done' else 'bad' if t['status'] in ('needs_you','cancelled') else 'going'; a=lambda off: ('plugin_settings_set',dict(id=p['id'],jobs={j['key']:dict(off=off)}))
     x.add('job',f"{p['id']}:{j['key']}:{pid}",f"{j['title']} ({p['m'].get('name') or p['id']})",pid,sched is not None,_when(sched,_pl_zone(s['tz'],None)[1]) if sched and sched[0] else 'Only when you press Run now',dict(at=y['last'],state=st or ('held' if y['note'] else 'ok'),detail=(t['note'] if t and st=='bad' else '') or y['note'] or {'ok':'Done','going':'On the board'}.get(st,'')) if y and y['last'] else None,
      y['next'] if y else None,'',('' if live else 'Plugins are off, or this one may not add to the board') or (x.held(c,pid) if pid else x.stop),a(False),a(True),('plugin_job_run_now',dict(id=p['id'],job=j['key'],project_id=pid)) if live else None,more=dict(plugin=p['id']))
-SR_LOOKS=dict(flow=_flows,routine=_routines,rule=_rules,address=_addresses,test=_tests,deps=_deps,readme=_readme,git=_git,job=_jobs)
+SR_LOOKS=dict(flow=_flows,routine=_routines,rule=_rules,address=_addresses,test=_tests,tester=_testers,deps=_deps,readme=_readme,git=_git,job=_jobs)
 
 # ---- what holds everything back ----------------------------------------------------------------------------------------------------------------------
 def _holds(c,x):

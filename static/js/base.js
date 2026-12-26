@@ -43,7 +43,7 @@ function toastHost(box){
   try{
     let host=null;
     if(document.querySelectorAll){
-      const open=[...document.querySelectorAll('dialog[open]')].filter(d=>{try{return d.matches(':modal')}catch(e){return false}});
+      const open=[...document.querySelectorAll('dialog[open]')].filter(d=>{try{return d.matches(':modal')||d.classList.contains('bs-left')}catch(e){return false}});
       host=open.find(d=>d.contains(document.activeElement))||open[open.length-1]||null;
     }
     if(!box._home&&box.parentNode)box._home={parent:box.parentNode,next:box.nextSibling};
@@ -157,7 +157,7 @@ function apiUnreachable(e){
 /* Reads that timers make over and over (hub 1.231.0, N7): each gives up after 20 seconds, so a connection that died while the laptop slept
    cannot hold a panel still until the page is loaded again. Reads only, by name: a change is never cut off, it may have been made. */
 const API_READ_MS=20000,API_TIMED=new Set(['board_list','board_stamp','board_task_get','board_completed','board_agents','board_settings','board_lessons','agent_results_list',
-  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get','agent_asks_list','people_tasks_list']);
+  'agent_status_list','task_inbox_list','routing_get','routines_list','prompt_handoffs_list','computers_list','approvals_inbox','offsite_get','backup_full_get','agent_asks_list','people_tasks_list','lead_get','leads_waiting']);
 function apiLate(){const e=Error('The hub has not answered for 20 seconds.');e.name='TimeoutError';return e}
 async function api(op,args={},signal){
   if(typeof reauthHeld==='function'&&reauthHeld(op))throw reauthError(true);   // 1.231.0: signed out, and nobody pressed anything (static/js/reauth.js)
@@ -226,6 +226,8 @@ function noticeSettled(btn){
   const box=noticeBox();if(!box||!box.querySelectorAll)return;
   for(const t of box.querySelectorAll('.toast.error'))if(t._from&&(!btn||t._from===btn)||t._form&&t._form.isConnected===false)dismissToast(t);
 }
+// 1.312.7: a plain Cancel, which does not go through run(), takes a form away too. {} is no button: only what a form that is gone had said leaves.
+if(typeof document.addEventListener==='function')document.addEventListener('click',()=>setTimeout(()=>noticeSettled({}),0));
 function runPlace(){return typeof currentView==='string'?currentView:''}
 function run(fn,again){return async e=>{
   if(e)e.preventDefault();
@@ -245,6 +247,7 @@ function run(fn,again){return async e=>{
 /* ---- Dialogs: animated open/close, Esc animates, light dismiss for read-only dialogs ---- */
 function openDialog(d){
   if(d.open)return;
+  if(typeof bsLeftDock==='function'&&bsLeftDock(d))return;   // while something is held beside, it opens in the left half: static/js/beside.js
   d._closing=false;
   d.showModal();
   anim(d,[{opacity:0,transform:'translateY(14px) scale(.97)'},{opacity:1,transform:'none'}],{duration:300,easing:SPRING});

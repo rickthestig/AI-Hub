@@ -144,9 +144,9 @@ def board_previews(task: str=''):
   rows=c.execute("SELECT * FROM board_previews WHERE ?='' OR task=? ORDER BY created DESC LIMIT 50",(task,task)).fetchall()
   return [_row_view(c,r) for r in rows]
 
-def _live(task,project=''):
+def _live(task,project=''):   # tst: the app tester's own copy, which ends with its run (hub 1.322.0, hubstore/app_tester.py)
  with connect() as c:
-  return [dict(r) for r in c.execute("SELECT * FROM board_previews WHERE task=? AND (task!='' OR project=?) AND state IN ('starting','running','stale')",(task,project))]
+  return [dict(r) for r in c.execute("SELECT * FROM board_previews WHERE task=? AND (task!='' OR project=? AND candidate NOT LIKE 'tst:%') AND state IN ('starting','running','stale')",(task,project))]
 
 def _stop(id,why):
  from hubstore.tasks import _queue

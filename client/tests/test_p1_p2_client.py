@@ -524,6 +524,7 @@ class ReceiverMcpTasksSwitchTests(unittest.TestCase):
             self.assertTrue(any('already running' in str(c) for c in mlog.call_args_list))
 
     def test_agent_bin_used_in_start_agent_cmd_run_and_list_models(self):
+        self.addCleanup(os.chdir, os.getcwd())   # 1.325.0: start_agent goes to a folder that is gone afterwards; the next file's tests stood in it
         with tempfile.TemporaryDirectory() as td:
             fake_home = Path(td)
             extra = fake_home / '.opencode' / 'bin'

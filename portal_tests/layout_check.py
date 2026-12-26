@@ -539,6 +539,8 @@ def talk_pass(browser, url, out):
             page.evaluate(MENU_OPEN)
             page.evaluate("async () => { if (!(await api('talks_list')).rows.length) await api('talk_send', {message: 'What is new in this project?\\n' + 'A long line of words. '.repeat(40)}) }")
             page.evaluate("location.hash = '#talk'"); page.wait_for_selector('.talk-item'); page.wait_for_timeout(400); page.screenshot(path=str(out / f'{width}-talk-list.png'), full_page=True)
+            wide = page.evaluate("[...document.querySelectorAll('.talk-list .talk-item')].filter(b => b.getBoundingClientRect().width > b.closest('.talk-list').clientWidth + 1 || b.firstElementChild.getBoundingClientRect().left - b.getBoundingClientRect().left > 14).length")   # 1.323.0
+            if wide: notes.append(f'{wide} rows of the list are wider than it, or centred')
             page.locator('.talk-item').first.click(); page.wait_for_selector('.talk-turn'); page.wait_for_timeout(600); page.screenshot(path=str(out / f'{width}-talk.png')); checked[0] += 2
             notes += page.evaluate(PROBE, [MIN_CONTROL, ROWS])
             box = page.locator('.talk-box').bounding_box()
@@ -967,6 +969,40 @@ def canvas_pass(browser, url, out, problems):
         ctx.close()
 
 
+def lead_pass(browser, url, out, problems, store):
+    """1.320.0: Project lead (static/js/lead.js): the switch in the Tools pop-up, then the tab with a question, work and a long conversation, put in the database here."""
+    p = store.create_project('Lead check', 'A shop for tea, for the layout check')['id']; now = time.time(); long = 'averyveryverylongunbrokenword' * 4
+    for width in (390, 980, 1400):
+        for scheme in ('dark', 'light'):
+            touch = width == 390
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=touch); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} project lead'
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+
+            def look(where):
+                checked[0] += 1; page.wait_for_timeout(250); page.screenshot(path=str(out / f'{width}-{scheme}-lead-{where}.png'))
+                for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+                errors.clear()
+            try:
+                press = page.tap if touch else page.click
+                with store.connect() as c:
+                    for t in ('pl_leads', 'pl_says', 'pl_asks', 'pl_work', 'pl_notes'): c.execute(f'DELETE FROM {t} WHERE project=?', (p,))
+                page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate('p => openProject(p)', p); page.wait_for_load_state('networkidle')
+                if page.is_visible('#tab-lead'): problems.append(f'{tag}: the tab shows without a lead')
+                press('#project-tools'); page.wait_for_selector('#project-tools-menu:not([hidden])'); press('#project-tools-menu .hc-menu-item:has-text("Project lead")'); page.wait_for_selector('#ptool-body .ld-form'); look('switch')
+                with store.connect() as c:
+                    c.execute("INSERT INTO pl_leads(project,is_on,state,settings,stand,made,updated) VALUES(?,1,'stopped',?,?,?,?)", (p, json.dumps({'first': {'computer': 'pc-x', 'agent': 'claude', 'model': '', 'label': 'Claude Code on laptop'}}), 'Goal: a shop.\n\n- Next: the bill', now, now))
+                    for who, text in (('person', 'I want people to pay by invoice.'), ('lead', 'I start with the bill.\n\n1. The choice at checkout\n2. The mail ' + long), ('hub', 'Done: W1 (The choice at checkout)'), ('person', long)): c.execute('INSERT INTO pl_says(project,who,text,at) VALUES(?,?,?,?)', (p, who, text, now))
+                    c.execute("INSERT INTO pl_asks(id,project,n,question,options,why,state,at) VALUES('pq_l',?,1,?,?,?,'open',?)", (p, 'Should the bill go out by mail or stand in the account?', json.dumps(['By mail', 'In the account', 'Both, and ' + 'a longer answer ' * 5]), 'It decides what is stored', now))
+                    for n, state, title in ((1, 'dropped', 'The choice at checkout'), (2, 'asks', 'The mail with the bill ' + long)): c.execute("INSERT INTO pl_work(id,project,n,title,detail,why,state,at,updated) VALUES(?,?,?,?,'Do it well','You asked for it',?,?,?)", (f'pw_l{n}', p, n, title, state, now, now))
+                    c.execute("INSERT INTO pl_notes(id,project,n,kind,text,quote,at) VALUES('pn_l',?,1,'person','Prices are in euros','always in euros',?)", (p, now))
+                page.goto(url + '#project/' + p + '/lead'); page.reload(); page.wait_for_selector('#pane-lead .ld-ask'); look('tab')
+                page.evaluate("for (const d of document.querySelectorAll('#pane-lead .ld-fold')) d.open = true"); page.wait_for_selector('#pane-lead .ld-form'); look('folds')
+                seen = page.evaluate("""() => { const r = s => document.querySelector('#pane-lead ' + s).getBoundingClientRect(), b = document.getElementById('pane-lead'); return {beside: r('.ld-side').left >= r('.ld-chat').right, above: r('.ld-side').bottom <= r('.ld-chat').top + 1, waits: r('.ld-waits').bottom <= r('.ld-chat').top + 1, wide: b.scrollWidth - b.clientWidth, count: document.getElementById('count-lead').textContent} }""")
+                if not (seen['beside'] if width > 1100 else seen['above']) or not seen['waits'] or seen['wide'] > 1 or seen['count'] != '2': problems.append(f'{tag}: not laid out as meant: {seen}')
+            except Exception as e: problems.append(f'{tag}: {e}')
+            finally: ctx.close()
+
+
 def write_up_pass(browser, url, out, problems, store):
     """1.297.0: Write it up (static/js/write-up.js), from the Tools menu: the facts, no writer, and a draft that is put in the database here. As lines_pass."""
     p = store.create_project('Write it up check', 'A shop for tea, for the layout check')['id']
@@ -1001,6 +1037,54 @@ def write_up_pass(browser, url, out, problems, store):
                 lit = page.inner_text('#ptool-body .is-lit')[:60]; press('#ptool-body .wu-acts button:has-text("Edit")'); page.wait_for_selector('#ptool-body .wu-edit textarea'); look('edit'); wide = page.evaluate("Math.round(document.querySelector('.wu-edit textarea').getBoundingClientRect().width)")
                 arranged.append(f'{tag}: {seen}; a tick: {before} then {after}; the pressed number shows: {lit}; the editor is {wide}px')
                 if seen['sideways'] > 1 or len(seen['filled']) != 1 or before == after: arranged.append(f'{tag}: NOT AS EXPECTED, see the line above')
+            except Exception as e: arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+            finally:
+                for x in errors: problems.append(f'{tag}: {x}')
+                ctx.close()
+
+
+def experiments_pass(browser, url, out, problems, store):
+    """1.324.0: Experiments (static/js/experiments.js), from the Tools menu: the list, the form of each kind, and a finished experiment made in the database here. As write_up_pass."""
+    import random
+    p = store.create_project('Experiments check', 'For the layout check')['id']; store.patch_files(p, 0, 'A program', [{'path': 'train.py', 'content': 'print(1)\n'}])
+    key = store.tokens_create('Lab box with a rather long name')['id']; r = random.Random(4)
+    with store.connect() as c: c.execute('INSERT OR IGNORE INTO grants(project,device) VALUES(?,?)', (p, key))
+    plan = {'question': 'Which model finds more of the harmful files, and does a higher rate help it?', 'expect': 'The big one', 'what': {'kind': 'command', 'check': 'train', 'host': key, 'image': 'python:3.12-slim'},
+            'factors': [{'name': 'model', 'levels': ['small', 'medium', 'averyveryverylongunbrokenword' * 2]}, {'name': 'rate', 'levels': ['0.1', '0.5']}], 'repeats': 6, 'measures': [{'name': 'detection_rate'}, {'name': 'false_alarms'}], 'limits': {'usd': 5, 'hours': 24}}
+    id = store.xp_start('', store.xp_save('', p, plan)); now = time.time()
+    with store.connect() as c:
+        for t in c.execute('SELECT id,combo FROM exp_trials WHERE experiment=?', (id,)).fetchall():
+            bad = r.random() < .1
+            c.execute('UPDATE exp_trials SET state=?,vals=?,seconds=?,cost=?,facts=?,output=?,why=?,started=?,finished=? WHERE id=?', ('failed' if bad else 'done', '{}' if bad else json.dumps({'detection_rate': round(.6 + t['combo'] * .05 + r.gauss(0, .03), 3), 'false_alarms': r.randint(0, 9)}),
+                      2.0, .01, json.dumps({'revision': 1, 'computer': 'Lab box'}), 'epoch 1\n' + 'averyveryverylongunbrokenword' * 6, 'It ended with an error: boom' if bad else '', now, now, t['id']))
+        c.execute("UPDATE experiments SET state='done',finished=? WHERE id=?", (now, id))
+    store.xp_save('', p, dict(plan, question='A draft'))
+    for width in (390, 980, 1400):
+        for scheme in ('dark', 'light'):
+            touch = width == 390
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=touch); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} experiments'
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('dialog', lambda d: d.dismiss())
+
+            def look(where):
+                checked[0] += 1; page.wait_for_timeout(250); page.screenshot(path=str(out / f'{width}-{scheme}-experiments-{where}.png'))
+                for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+                errors.clear()
+            try:
+                press = page.tap if touch else page.click; B = '#ptool-body '
+                page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate('p => openProject(p)', p); page.wait_for_load_state('networkidle')
+                page.wait_for_selector('#project-tools'); press('#project-tools'); page.wait_for_selector('#project-tools-menu:not([hidden])'); press('#project-tools-menu .hc-menu-item:has-text("Experiments")')
+                page.wait_for_selector('#xp-new'); look('list'); press('#xp-new'); page.wait_for_selector('#xp-question')
+                sizes = {}
+                for kind in ('question', 'command', 'task'):
+                    page.select_option('#xp-kind', kind); page.wait_for_timeout(200); page.evaluate("for (const d of document.querySelectorAll('#ptool-body details')) d.open = true"); page.wait_for_timeout(700); look('form-' + kind)
+                    sizes[kind] = page.evaluate("""() => { const b = document.getElementById('ptool-body'); return {sideways: b.scrollWidth - b.clientWidth, high: b.scrollHeight, filled: b.querySelectorAll('button.primary').length, narrow: Math.min(...[...b.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n => n.getClientRects().length).map(n => Math.round(n.getBoundingClientRect().width)))}; }""")
+                press(B + 'button:has-text("Back to the list")'); page.wait_for_selector('#xp-new'); press(B + '.token-row button >> nth=-1'); page.wait_for_selector(B + '.xp-strips', state='attached'); look('result')
+                seen = page.evaluate("""() => { const b = document.getElementById('ptool-body'), r = n => n.getBoundingClientRect(), l = b.querySelector('.xp-line'), dots = [...b.querySelectorAll('.xp-dot')];
+                  return {sideways: b.scrollWidth - b.clientWidth, strips: b.querySelectorAll('.xp-strip').length, dots: dots.length, outside: dots.filter(d => r(d).left < r(d.parentNode).left - 6 || r(d).right > r(d.parentNode).right + 6).length, line: Math.round(r(l).width), dot: getComputedStyle(dots[0]).backgroundColor, bar: Math.round(r(b.querySelector('.xp-ci')).width), scale: [...b.querySelectorAll('.xp-scale small')].map(n => n.textContent)}; }""")
+                page.evaluate("for (const d of document.querySelectorAll('#ptool-body details')) d.open = true"); page.evaluate("document.querySelector('.xp-strips').scrollIntoView()"); look('strips'); press(B + '.token-row button >> nth=0'); page.wait_for_selector(B + '.xp-raw'); page.evaluate("document.querySelector('.xp-raw').scrollIntoView()"); look('raw')
+                arranged.append(f'{tag}: forms {sizes}; the result {seen}')
+                if seen['sideways'] > 1 or seen['outside'] or seen['strips'] != 7 or seen['bar'] < 2 or any(s['sideways'] > 1 or s['filled'] != 1 for s in sizes.values()): arranged.append(f'{tag}: NOT AS EXPECTED, see the line above')
             except Exception as e: arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
             finally:
                 for x in errors: problems.append(f'{tag}: {x}')
@@ -1282,6 +1366,76 @@ def waits_pass(browser, url, out, problems, store):
 READ_SAW = """b => { const box = document.querySelector(b); if (!box) return 'no box'; const q = box.getBoundingClientRect(), size = s => { const n = box.querySelector(s); if (!n || !n.getClientRects().length) return s + ' none'; const r = n.getBoundingClientRect(); return s + ' ' + [r.left - q.left, r.top - q.top, r.width, r.height].map(Math.round).join('/'); };
   const out = [...box.querySelectorAll('button,input,.rd-row,.rd-l,.rd-call,img')].filter(n => n.getClientRects().length && !n.closest('.rd-log,.rd-math,.md-table') && (n.getBoundingClientRect().right > q.right + 1 || n.getBoundingClientRect().left < q.left - 1)).map(n => n.className || n.tagName);
   return `box ${Math.round(q.width)}x${Math.round(q.height)}, sideways ${box.scrollWidth - box.clientWidth}; ` + ['.rd-toc', '.md-body', '.rd-call', '.rd-math math', 'mfrac', '.copy-btn', '.rd-top', '.rd-pick', '.rd-tree', '.rd-row', '.rd-mark', '.rd-folds', '.rd-turn', '.rd-log', '.rd-l', '.rd-level', '.rd-pair img', '.rd-slide input'].map(size).filter(x => !x.endsWith('none')).join(', ') + (out.length ? '; OUTSIDE: ' + [...new Set(out)].slice(0, 6).join(', ') : ''); }"""
+
+
+BESIDE_SAW = r"""() => { const p = document.getElementById('beside'), shown = p && !p.hidden, r = n => { if (!n || !n.getClientRects().length) return 'none'; const b = n.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join('/'); };
+  const edge = shown ? p.getBoundingClientRect().left : innerWidth, name = e => (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className).split(' ').join('.')) + ' "' + (e.textContent || '').trim().slice(0, 24) + '"', seen = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const over = d => { for (let n = d.parentElement; n && n !== document.body; n = n.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(n).overflowX)) return true; return false; };
+  const main = document.getElementById('main'), left = [...document.querySelectorAll('main button, main a.button, main input:not([type=file]), main select, main textarea, main h2, main h3, dialog.bs-left[open] button, dialog.bs-left[open] textarea')].filter(e => seen(e) && !over(e) && e.getBoundingClientRect().right > edge + 1);
+  const box = document.querySelector('#board-task-dialog.tp-docked[open]') || p, inside = shown ? [...box.querySelectorAll('button, input, select, textarea, h2')].filter(e => seen(e) && !over(e) && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < edge - 1)) : [];
+  const d = document.querySelector('dialog.bs-left[open]'), side = document.getElementById('sidebar').getBoundingClientRect();
+  return `pane ${shown ? r(p) : 'away'}, menu ${Math.round(side.width)}, main ${r(main)}` + (d ? `, at the left ${d.id} ${r(d)}` : '') + (box !== p ? `, task ${r(box)}` : '') + `, page ${document.documentElement.scrollWidth}/${innerWidth}`
+    + (left.length ? `; UNDER THE PANE: ${left.slice(0, 6).map(e => name(e) + ' to ' + Math.round(e.getBoundingClientRect().right)).join(', ')}` : '') + (inside.length ? `; OUT OF THE PANE: ${inside.slice(0, 6).map(name).join(', ')}` : ''); }"""
+
+
+def beside_pass(browser, url, out, problems, store):
+    """Two things side by side (static/js/beside.js): a file, a task and a conversation held at the right while every page is opened at the left. Script errors stop the release;
+    how it is laid out and what is expected is told in advisory lines, each by its name."""
+    p = store.create_project('Side by side check', 'For the layout check')['id']
+    store.patch_files(p, 0, 'Files', [{'path': 'docs/plan.md', 'content': '# The plan\n\n[The code](../src/app.py)\n\n' + '\n\n'.join(f'## Step {i}\n\n' + 'Some words that fill a line. ' * 9 for i in range(1, 25)) + '\n\n| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n'}, {'path': 'src/app.py', 'content': ''.join(f'def step_{i}():\n    return {i}  # {"a long comment " * 8}\n\n' for i in range(60))}])
+    for width, scheme in ((1200, 'dark'), (1400, 'light'), (1920, 'dark')):
+        ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} beside'
+        page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+        page.on('dialog', lambda d: d.dismiss())
+
+        def look(where):
+            checked[0] += 1; page.wait_for_timeout(300); page.screenshot(path=str(out / f'{width}-{scheme}-beside-{where}.png'))
+            for x in errors: problems.append(f'{tag} {where}: {x}')
+            errors.clear(); arranged.append(f'{tag} {where}: {page.evaluate(BESIDE_SAW)}')
+            for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]): arranged.append(f'{tag} {where}: {x}')
+
+        def expect(what, ok): arranged.append(f"{tag}: {'seen to work' if ok else 'NOT AS EXPECTED'}: {what}")
+        at = lambda: page.evaluate('location.hash')
+        show = lambda path: (page.evaluate("async f => { const p = await fxLoadProject(f[0]); await openFileDialog({project_id: f[0], revision: p.revision, path: f[1], hash: p.manifest[f[1]], size: p.sizes[f[1]], parts: false}); }", [p, path]), page.wait_for_load_state('networkidle'))
+        opened = lambda d: page.evaluate("i => { const d = document.getElementById(i); return !!d && d.open; }", d)
+        left = lambda d: page.evaluate("i => { const d = document.getElementById(i); return !!d && d.open && d.classList.contains('bs-left') && !d.matches(':modal'); }", d)
+        try:
+            page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate(MENU_OPEN); page.evaluate("p => openProject(p)", p); page.wait_for_load_state('networkidle')
+            show('docs/plan.md'); look('before'); page.click('#file-dialog .bs-put'); page.wait_for_selector('#beside:not([hidden]) .md-body'); page.wait_for_load_state('networkidle'); look('file')
+            expect('the focus is on the name of what is beside', page.evaluate("document.activeElement.id") == 'beside-name'); expect(f"the address is the page's own ({at()})", at().startswith('#project/'))
+            page.evaluate("showPane('files')"); page.wait_for_timeout(300); look('files')
+            page.click('#beside .md-body .md-link'); until(page, "document.getElementById('file-dialog').open"); page.wait_for_load_state('networkidle'); expect('a link in the plan opens its file at the left', left('file-dialog') and page.inner_text('#file-title') == 'src/app.py'); look('two-files')
+            page.mouse.move(width - 100, 500); page.mouse.wheel(0, 600); page.wait_for_timeout(300); expect('the pane scrolls while a file is open at the left', page.evaluate("document.getElementById('beside-body').scrollTop") > 100)
+            if page.is_visible('#file-dialog-edit'):
+                page.click('#file-dialog-edit'); page.wait_for_selector('#file-editor[open] textarea'); expect('the editor opens at the left', left('file-editor')); page.keyboard.type('# typed here'); look('editor')
+                page.click('#beside .bs-x'); page.wait_for_timeout(300); expect('closing the pane keeps the editor and its text', page.evaluate("(() => { const d = document.getElementById('file-editor'); return d.open && d.matches(':modal') && d.querySelector('textarea').value.includes('typed here'); })()")); look('editor-alone')
+                page.evaluate("edClose(true)"); page.wait_for_timeout(500); show('docs/plan.md'); page.click('#file-dialog .bs-put'); page.wait_for_selector('#beside:not([hidden]) .md-body')
+            else: arranged.append(f'{tag}: no Edit here'); page.keyboard.press('Escape'); page.wait_for_timeout(300)
+            box = page.locator('#beside-bar').bounding_box(); before = page.evaluate('bsPx'); page.mouse.move(box['x'] + 5, 450); page.mouse.down(); page.mouse.move(box['x'] - 60, 450, steps=4); page.mouse.up(); page.wait_for_timeout(300); after = page.evaluate('bsPx'); expect(f'the line can be dragged ({before} to {after})', after > before or width == 1200)
+            page.focus('#beside-bar'); page.keyboard.press('End'); expect('and moved with the keyboard', page.evaluate('bsPx') == 380); page.dblclick('#beside-bar'); page.wait_for_timeout(200)
+            for v in ('home',) + VIEWS: page.evaluate("v => document.getElementById(v + '-tab').click()", v); page.wait_for_load_state('networkidle'); look('with-' + v)
+            page.evaluate("openHubSettings()"); page.wait_for_load_state('networkidle'); look('with-settings')
+            tid = page.evaluate("async p => { const r = await api('board_task_add', {title: 'Read the plan and do step 1', detail: 'As it says.', project_id: p}); return r.id; }", p); page.evaluate("view('home')"); page.wait_for_load_state('networkidle')
+            page.evaluate("t => boardOpen(t)", tid); page.wait_for_selector('#board-task-dialog[open]'); page.wait_for_timeout(300); expect('a task opens at the left beside its file', left('board-task-dialog')); look('task-and-file')
+            if page.locator('#board-reply-text').count(): page.fill('#board-reply-text', 'half a reply')
+            page.click('#beside >> text=Swap'); page.wait_for_selector('#board-task-dialog.tp-docked[open]'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(300); expect('swapped: the task is beside, the file at the left', left('file-dialog') and page.evaluate("bs.kind") == 'task'); look('swapped')
+            if page.locator('#board-reply-text').count(): expect('the reply being written came along', page.input_value('#board-reply-text') == 'half a reply'); page.fill('#board-reply-text', '')
+            page.evaluate("document.getElementById('projects-tab').click()"); page.wait_for_load_state('networkidle'); expect('the menu works, and the task stays', page.evaluate("currentView") == 'projects' and opened('board-task-dialog') and not opened('file-dialog')); look('task')
+            page.evaluate("async () => { if (!(await api('talks_list')).rows.length) await api('talk_send', {message: 'What is in the plan?'}); }"); page.evaluate("location.hash = '#talk'"); page.wait_for_selector('.talk-item'); page.locator('.talk-item').first.click(); page.wait_for_selector('.talk-turn'); page.fill('.talk-box textarea', 'not sent yet')
+            page.click('.talk-head .bs-put'); page.wait_for_selector('#beside-body .talk-turn'); page.wait_for_load_state('networkidle'); expect('the conversation moved with what was typed', page.input_value('#beside-body .talk-box textarea') == 'not sent yet' and not opened('board-task-dialog')); look('talk')
+            box = page.locator('#beside-body .talk-box').bounding_box(); expect(f'the box to write in is in view {box}', bool(box) and box['y'] + box['height'] <= 901 and box['y'] > 0)
+            show('src/app.py'); expect('a chat next to its file', left('file-dialog')); look('talk-and-file'); page.focus('#file-dialog-body') if page.locator('#file-dialog-body[tabindex]').count() else page.focus('#close-file'); page.keyboard.press('Escape'); page.wait_for_timeout(400); expect('Escape closes the file, not the conversation', not opened('file-dialog') and page.evaluate("!!bs"))
+            page.reload(); page.wait_for_load_state('networkidle'); page.wait_for_selector('#beside-body .talk-turn'); expect('it is there after a reload, words and all', page.input_value('#beside-body .talk-box textarea') == 'not sent yet'); look('reload')
+            page.set_viewport_size({'width': 1000, 'height': 900}); page.wait_for_timeout(500); expect('a narrow window puts the pane away', not page.is_visible('#beside')); look('narrow'); page.set_viewport_size({'width': width, 'height': 900}); page.wait_for_selector('#beside-body .talk-turn'); expect('and room brings it back', True)
+            page.set_viewport_size({'width': 390, 'height': 800}); page.wait_for_timeout(400); expect('on a phone there is no pane', not page.is_visible('#beside')); show('docs/plan.md'); expect('and no button for it', not page.locator('.bs-put >> visible=true').count()); look('phone-file'); page.keyboard.press('Escape'); page.wait_for_timeout(300)
+            page.set_viewport_size({'width': width, 'height': 900}); page.wait_for_selector('#beside-body .talk-turn'); page.fill('#beside-body .talk-box textarea', ''); page.click('#beside .bs-x'); page.wait_for_timeout(300); expect('closed, the page is as it was', page.evaluate("document.getElementById('main').getBoundingClientRect().right") >= min(width, 1720) - 20 and not page.evaluate("bsShifted.length")); look('closed')
+        except Exception as e:
+            arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+            try: page.screenshot(path=str(out / f'{width}-{scheme}-beside-stopped.png'))
+            except Exception: pass
+        finally:
+            for x in errors: problems.append(f'{tag}: {x}')
+            ctx.close()
 
 
 def read_pass(browser, url, out, problems, store):
@@ -1698,12 +1852,136 @@ def own_plugins_pass(browser, url, out, store):
                 ctx.close()
 
 
+def tester_drive_pass(browser, url, out):
+    """1.322.0: the app tester's own browser part (client/aihubclient/tester_browser.py, app_tester.py) once for real, in this Chromium, against portal_tests/faulty_app.py. The model is a list of
+    what to press; everything else is as on a computer. Advisory."""
+    sys.path[:0] = [str(ROOT / 'client'), str(ROOT / 'portal_tests')]
+    import faulty_app
+    from aihubclient import app_tester as at, tester_browser as tb
+    say = lambda x: arranged.append('app tester, its browser: ' + x)
+    def expect(ok, what): say(('as expected: ' if ok else 'NOT AS EXPECTED: ') + what)
+    srv, port = faulty_app.start(); other, closed = faulty_app.start(); wall = tb.Wall({port}); b = None; base = f'http://127.0.0.1:{port}'
+    try:
+        notes = []; b = tb.Browser(wall, dict(browser=browser.browser_type.executable_path, sandbox=False), notes.append); say(f"{b.version.get('product')}, {b.what}, notes {notes}")
+        page = b.page(); page.open(base + '/'); got = page.look(); say(repr(got['text'])[:900]); ref = lambda name: next((int(l.split(']')[0].strip('[ ')) for l in page.look()['text'].split('\n') if l.strip().startswith('[') and json.dumps(name) in l), None)
+        expect('Buy milk' in got['text'] and '# Notes' in got['text'], 'it reads the page'); got = [e for e in page.take() if not e.get('url', '').endswith('/favicon.ico')]; expect(got == [], f'a page without trouble says nothing: {got}')
+        said = page.type(ref('New note'), 'Call Ann', True); got = page.look(); expect(not said and 'Home: Call Ann' in got['text'], f'typing and Enter: {said!r}'); expect(any(c['kind'] == 'odd-word' for c in page.checks()), 'it sees NaN')
+        said = page.fill(ref('Kind'), 'Work'); page.type(ref('New note'), 'Tidy'); page.click(ref('Add')); expect(not said and 'Work: Tidy' in page.look()['text'], f'a list and a button: {said!r}')
+        page.type(ref('New note'), 'x'); page.press('Escape'); expect('Emptied with Escape' in page.look()['text'], 'a key reaches the field')
+        page.click(ref('Added')); expect('(ticked)' in page.look()['text'], 'a tick box')
+        page.click(ref('Ask me')); got = page.take(); expect('You said yes' in page.look()['text'] and any(e['kind'] == 'dialog' for e in got), 'a question of the browser is answered with OK')
+        page.click(ref('Sort')); got = page.take(); expect(any(e['kind'] == 'error' and 'undefinedThing' in e['text'] for e in got), f'a script error is heard: {got}')
+        said = page.click(ref('At the end')); expect(not said and 'Pressed at the end' in page.look()['text'], f'a button far down: {said!r}')
+        page.click(ref('In a new tab')); page.settle(); got = page.take(); expect(any(e['kind'] == 'tab' and e['url'].endswith('/other') for e in got), f'a new tab is caught: {got}')
+        page.click(ref('Help')); got = page.look()['text']; expect('pop-up is open' in got and 'Sort' not in got, 'only what is in a pop-up shows'); said = page.click(ref('Close help')); expect('div' in str(said), f'what lies over a button is in the way: {said!r}'); page.press('Escape')
+        page.size('phone'); page.settle(); expect(any(c['kind'] == 'sideways' and 'table' in c['what'] for c in page.checks()), f'too wide for a phone: {page.checks()}'); shot = page.picture(ref('Sort')); expect(bool(shot) and shot[:3] == b'\xff\xd8\xff', f'a picture, {len(shot or b"")} bytes'); (out / 'app-tester-saw.jpg').write_bytes(shot or b'')
+        page.size('desktop'); page.open(base + '/about'); got = page.take(); expect(any(e['kind'] == 'failed' and e['status'] == 500 for e in got), 'an answer of 500 is heard'); expect(page.back() and 'Buy milk' in page.look()['text'], 'back')
+        wrong = page.open(f'http://127.0.0.1:{closed}/'); expect('Buy milk' not in page.look()['text'] and '127.0.0.1' in wall.turned, f'another port of this computer stays shut: {wrong!r}'); page.open('http://example.com/'); expect('example.com' in wall.turned, 'so does every other site'); page.take(); b.close(); b = None
+        class Hub:
+            told = []
+            @staticmethod
+            def api(op, **a):
+                Hub.told.append((op, a)); return dict(go=True, ratio=0, state='open')
+        def think(text, system):
+            shown = text.split('=== page ===')[1]; at_ = lambda n: next((int(l.split(']')[0].strip('[ ')) for l in shown.split('\n') if l.strip().startswith('[') and json.dumps(n) in l), 0); n = think.n = think.n + 1
+            answer = (dict(again=True, ref=at_('Clear all')) if 'All notes are cleared' in shown and 'milk' in shown else dict(do=[dict(act='click', ref=at_('Clear all'))])) if 'has to be seen twice' in text else \
+                dict(do=[dict(act='click', ref=at_('Clear all'))]) if n == 1 else dict(do=[dict(act='click', ref=at_('About'))], fault=dict(title='Clear all clears nothing', tried='Pressed Clear all', happened='It says that all notes are cleared, and they are still there', expected='An empty list', ref=at_('Clear all'), weight='wrong')) if n == 2 else dict(done=True, do=[])
+            return json.dumps(answer), dict(input=1, output=1, cache_read=0, cache_write=0, model='x')
+        think.n = 0; b = tb.Browser(wall, dict(browser=browser.browser_type.executable_path, sandbox=False)); r = at.Run(Hub, dict(run='at_x', name='Notes', steps=20, minutes=5, start='/'), [('web', port)], b.page(), wall, think); end = r.whole()
+        found = [(a['fault']['kind'], a['fault']['width'], a['fault']['title'][:80], bool(a['picture'])) for op, a in Hub.told if op == 'app_test_fault']; say(f'a whole run: {r.n} steps, ended {end!r}, found {found}'); expect({k for k, *_ in found} >= {'tried', 'call', 'sideways'} and all(x[3] for x in found), 'it found the faults of the small app')
+    except Exception as e:
+        import traceback
+        say(f'this pass stopped early ({type(e).__name__}: {str(e)[:200]}) at {traceback.extract_tb(e.__traceback__)[-1].name} line {traceback.extract_tb(e.__traceback__)[-1].lineno}, here line {traceback.extract_tb(e.__traceback__)[0].lineno}')
+    finally:
+        if b: b.close()
+        wall.close()
+        for s in (srv, other): s.shutdown(); s.server_close()
+
+
+def tester_page_pass(browser, url, out, problems, store):
+    """1.322.0: a project's Tools, App tester (static/js/app-tester.js): off, on with what it found, the settings, a run that goes on. As lines_pass."""
+    from hubstore import app_tester as at
+    p = store.create_project('App tester check', 'For the layout check')['id']; store.patch_files(p, 0, 'Files', [{'path': 'compose.yaml', 'content': 'services: {web: {image: app}}'}]); now = time.time()
+    def rows(state):
+        with store.connect() as c:
+            for t in ('at_settings', 'at_runs', 'at_finds'): c.execute(f'DELETE FROM {t} WHERE project=?', (p,))
+            if not state: return
+            c.execute("INSERT INTO at_settings(project,state,data,last_planned,at) VALUES(?,'on',?,?,?)", (p, json.dumps(dict(at._at_default(), schedule='daily 03:00', tz='UTC')), now, now)); d = json.dumps(dict(at._at_default(), label='Claude Code on a server with a rather long name (uses your plan)', priced=True, local=False))
+            c.execute("INSERT INTO at_runs(id,project,how,revision,state,detail,data,steps,tokens,usd,diary,result,created,started,finished) VALUES('at_a',?,'now',1,'done','',?,31,412000,0.87,?,?,?,?,?)", (p, d, json.dumps(['I open the list and add a note', 'I press Clear all and look whether the notes are gone']), json.dumps(dict(unsure=['The search was slow once'], pages=6)), now - 4000, now - 3800, now - 3000))
+            if state == 'going': c.execute("INSERT INTO at_runs(id,project,how,revision,state,data,steps,tokens,usd,diary,created,started,seen) VALUES('at_b',?,'now',1,'trying',?,4,60000,0.12,?,?,?,?)", (p, d, json.dumps(['I try the form with a very long input: ' + 'x' * 120]), now - 200, now - 100, now))
+            for i, (title, st) in enumerate((('Clear all says that it cleared and clears nothing', 'listed'), ('GET /reports/aVeryLongAddressWithoutAnyPlaceToBreakItAnywhere/' + 'x' * 60 + ' answered 500', 'listed'), ('A button without a name', 'no_fault'))):
+                c.execute("INSERT INTO at_finds(id,project,run,kind,mark,title,route,data,state,first_rev,last_rev,last_run,first,last) VALUES(?,?,'at_a','tried','x',?,'/',?,?,1,1,'at_a',?,?)", (f'af_{i}', p, title, json.dumps(dict(title=title, happened='It says "All notes are cleared", and the three notes are still in the list.', tried='Pressed Clear all with three notes in the list', expected='An empty list', page='/notes?sort=' + 'y' * 80, route='/', width='phone', weight='wrong', steps=['Open /', 'Click button "Clear all"'], back=False)), st, now - 3500, now - 3500))
+    for width, scheme in ((1400, 'dark'), (980, 'light'), (390, 'dark'), (390, 'light')):
+        ctx = browser.new_context(viewport={'width': width, 'height': 860}, color_scheme=scheme, has_touch=width == 390); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} app tester'
+        page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+        def look(where):
+            checked[0] += 1; page.wait_for_timeout(350); page.screenshot(path=str(out / f'{width}-{scheme}-app-tester-{where}.png'))
+            for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+            errors.clear(); saw = page.evaluate("""() => { const d = document.querySelector('#ptool-dialog'), r = d.getBoundingClientRect(), b = document.getElementById('ptool-body'); return {box: [r.left, r.top, r.width, r.height].map(Math.round), sideways: [d, b].map(n => n.scrollWidth - n.clientWidth),
+              out: [...d.querySelectorAll('*')].filter(n => n.getClientRects().length && n.getBoundingClientRect().right > r.right + 1).slice(0, 5).map(n => n.tagName + '.' + n.className), text: b.innerText.replace(/\\s+/g, ' ').slice(0, 260)}; }""")
+            arranged.append(f'{tag} {where}: {saw}'); 
+            if saw['out'] or max(saw['sideways']) > 1: arranged.append(f'{tag} {where}: NOT AS EXPECTED: something sticks out')
+        try:
+            rows(''); page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate('p => openProject(p)', p); page.wait_for_load_state('networkidle'); page.evaluate("ptOpen('tester')"); page.wait_for_selector('#ptool-body p.banner'); look('off'); page.evaluate("shut(document.getElementById('ptool-dialog'))"); page.wait_for_timeout(300)
+            for state in ('on', 'going'):
+                rows(state); page.evaluate("ptOpen('tester')"); page.wait_for_selector('#ptool-body .at-find'); look(state)
+                page.evaluate("document.querySelectorAll('#ptool-body details').forEach(d => { d.open = true; })"); look(state + '-open'); page.evaluate("(b => { b.scrollTop = b.scrollHeight; })(document.getElementById('ptool-body'))"); look(state + '-settings'); page.evaluate("shut(document.getElementById('ptool-dialog'))"); page.wait_for_timeout(300)
+        except Exception as e:
+            arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+        finally:
+            for x in errors: problems.append(f'{tag}: {x}')
+            ctx.close()
+    rows('')
+
+
+def break_in_pass(browser, url, out, store):
+    """1.325.0: a project's Tools, Break-in test (static/js/break-in.js): off, on with holes in every state and one opened, the settings, a test under way. What does not fit
+    is told in advisory lines, each by its name."""
+    from hubstore import break_in as bi
+    p = store.create_project('Break-in check', 'For the layout check')['id']; store.patch_files(p, 0, 'Files', [{'path': 'compose.yaml', 'content': 'services: {web: {image: app}}'}]); now = time.time(); long = 'averyveryverylongunbrokenword' * 4
+    real, bi._bi_writers = bi._bi_writers, lambda c, pid, at: [(dict(id='w', computer='pc-x', device='pc-x', name='Server', agent='claude', model='', local=False, label='Claude Code on ' + long), ''), (dict(id='v', computer='pc-y', device='pc-y', name='Laptop', agent='claude', model='', local=False, label='Claude Code on Laptop'), 'needs a newer client there')]
+    run_sql = "INSERT INTO bi_runs(id,project,revision,kind,device,state,why,doing,writer,usd,used,minutes,turns,requests,found,data,by_name,created,started,heard,finished) VALUES(?,?,1,?,'pc-x',?,?,?,'{\"agent\":\"claude\",\"label\":\"Claude Code on Server\"}',2,0.84,30,6,120,2,?,'',?,?,?,?)"
+    data = json.dumps(dict(doubts=['No limit on sign-ins ' + long], left_out=['web: privileged'], out=dict(names=[['news.' + long, 2]], blocked=1), sealed=dict(containers=2, places=7, network='ipvlan'), still_there=[], checked=None))
+
+    def rows(state):
+        with store.connect() as c:
+            for t in ('bi_projects', 'bi_runs', 'bi_holes'): c.execute(f'DELETE FROM {t} WHERE project=?', (p,))
+            if not state: return
+            c.execute("INSERT INTO bi_projects(project,computer,agent,model,usd,minutes,by_name,at) VALUES(?,'pc-x','claude','',2,30,'',?)", (p, now))
+            c.execute(run_sql, ('bir_a', p, 'test', 'done', '', '', data, now - 900, now - 890, now, now))
+            if state == 'under way': c.execute(run_sql, ('bir_b', p, 'test', 'running', '', 'Turn 3: thinking', '{}', now, now, now, None))
+            for i, (st, sev) in enumerate((('new', 'high'), ('new', 'low'), ('fixed', 'medium'), ('ignored', 'low'))):
+                c.execute("INSERT INTO bi_holes(id,project,kind,route,file,line,code,severity,title,what,fix,note,answer,proof,state,first_rev,last_rev,gone_rev,created,last) VALUES(?,?,'runs',?,'app/routes/orders.py',41,?,?,?,?,?,?,?,?,?,1,1,1,?,?)",
+                          (f'bih_{i}', p, 'GET /orders/' + long, 'row = ' + long, sev, 'Anybody can read every order ' + long, 'What is wrong. ' * 12 + long, 'Compare the owner.\n' + long, 'Only you can say whether that is meant.', '{"id": 1, "x": "' + long + '"}',
+                           json.dumps(dict(kind='runs', step=1, steps=[dict(to='web:8000', path='/orders/1?q=' + long)])), st, now, now))
+    try:
+        for width in (390, 980, 1400):
+            for scheme in ('dark', 'light'):
+                ctx = browser.new_context(viewport={'width': width, 'height': 860}, color_scheme=scheme, has_touch=width == 390); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} break-in test'
+                page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+
+                def look(where):
+                    checked[0] += 1; page.wait_for_timeout(300); page.screenshot(path=str(out / f'{width}-{scheme}-break-in-{where.replace(" ", "-")}.png'))
+                    for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: arranged.append(f'{tag} {where}: {x}')
+                    errors.clear()
+                try:
+                    rows(''); page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate('p => openProject(p)', p); page.wait_for_load_state('networkidle')
+                    page.evaluate("ptOpen('breakin')"); page.wait_for_selector('#ptool-body .break-in-form'); look('off')
+                    rows('on'); page.evaluate("ptOpen('breakin')"); page.wait_for_selector('#ptool-body .break-in-hole'); look('holes')
+                    page.evaluate("for (const d of document.querySelectorAll('#ptool-body details')) d.open = true"); page.wait_for_selector('#ptool-body .break-in-code'); page.wait_for_selector('#ptool-body .break-in-form'); look('opened')
+                    rows('under way'); page.evaluate("ptOpen('breakin')"); page.wait_for_selector('#ptool-body .break-in-now'); look('under way')
+                    arranged.append(f'{tag}: seen in every state')
+                except Exception as e: arranged.append(f'{tag}: {type(e).__name__}: {str(e)[:300]}')
+                finally: ctx.close()
+    finally: bi._bi_writers = real; rows('')
+
+
 BUDGET = 780   # seconds for the whole check: the deploy stops it at 900 and then nothing goes live
 
 
 # What runs side by side: each part has a hub and a browser of its own, so no pass sees what another part left behind. The first four must finish.
 MUST = ('views-2560', 'views-1400', 'views-390', 'base')
-PARTS = MUST + ('quick', 'canvas', 'days', 'files', 'find', 'waits', 'read', 'write')
+PARTS = MUST + ('quick', 'canvas', 'days', 'files', 'find', 'waits', 'read', 'write', 'tester')
 
 
 def passes(part, browser, url, out, problems, store):
@@ -1717,12 +1995,13 @@ def passes(part, browser, url, out, problems, store):
                  ('board drag', lambda: board_drag_pass(b, u, o, arranged)), ('widgets', lambda: widgets_pass(b, u, o)), ('talk', lambda: talk_pass(b, u, o))],   # board drag: printed, never part of problems
         'quick': [('quick notes', lambda: notes_pass(b, u, o, p)), ('lines', lambda: lines_pass(b, u, o, p, s))],   # 1.292.0, 1.293.0
         'canvas': [('canvas', lambda: canvas_pass(b, u, o, p)), ('groups', lambda: groups_pass(b, u, o, p))],   # 1.294.0, 1.295.0
-        'days': [('days', lambda: days_pass(b, u, o, p)), ('write it up', lambda: write_up_pass(b, u, o, p, s)), ('file link', lambda: file_link_pass(b, u, o, p, s))],   # 1.296.0 to 1.298.0
+        'days': [('days', lambda: days_pass(b, u, o, p)), ('write it up', lambda: write_up_pass(b, u, o, p, s)), ('project lead', lambda: lead_pass(b, u, o, p, s)), ('file link', lambda: file_link_pass(b, u, o, p, s))],   # 1.296.0 to 1.298.0
         'files': [('files', lambda: files_pass(b, u, o, p, s)), ('plugin screens', lambda: plugins_pass(b, u, o, p, s)), ('own plugins', lambda: own_plugins_pass(b, u, o, s))],   # 1.299.0, 1.310.0
         'find': [('find', lambda: find_pass(b, u, o, p, s))],   # 1.300.0
-        'waits': [('one after another', lambda: waits_pass(b, u, o, p, s))],   # 1.301.0
-        'read': [('easier to read', lambda: read_pass(b, u, o, p, s)), ('diagrams', lambda: diagrams_pass(b, u, o, p, s))],   # 1.302.0, 1.303.0
+        'waits': [('one after another', lambda: waits_pass(b, u, o, p, s)), ('side by side', lambda: beside_pass(b, u, o, p, s))],   # 1.301.0, 1.321.0
+        'read': [('easier to read', lambda: read_pass(b, u, o, p, s)), ('diagrams', lambda: diagrams_pass(b, u, o, p, s)), ('experiments', lambda: experiments_pass(b, u, o, p, s))],   # 1.302.0, 1.303.0
         'write': [('editor tools', lambda: editor_tools_pass(b, u, o, p, s)), ('type once', lambda: type_once_pass(b, u, o, p, s))],   # 1.304.0, 1.305.0
+        'tester': [('the app tester, its browser', lambda: tester_drive_pass(b, u, o)), ('the app tester, its page', lambda: tester_page_pass(b, u, o, p, s)), ('break-in test', lambda: break_in_pass(b, u, o, s))],   # 1.322.0
     }.get(part, [])
 
 

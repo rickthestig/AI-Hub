@@ -20,6 +20,7 @@ function weekGo(i){
   if(i.kind==='routine')return may('routine_save')?()=>weekRoutine(i.id):null;
   if(i.kind==='flow')return may('recipe_flow_get')&&typeof recipeFlowOpen==='function'?()=>recipeFlowOpen({id:i.id,name:i.name}):null;
   if(i.kind==='test')return may('maint_tests_get')?project('tests'):null;
+  if(i.kind==='tester')return may('app_tester_get')?project('tester'):null;
   if(i.kind==='window')return may('control_get')?project('automation'):null;
   if(i.kind==='later')return may('later_list')&&typeof laterOpen==='function'?()=>laterOpen(i.id,()=>weekOpen()):null;
   if(i.kind==='task')return typeof boardOpen==='function'?()=>boardOpen(i.id):null;
@@ -41,7 +42,7 @@ function weekItem(i,kinds,close){
   const go=weekGo(i),n=el(go?'button':'div',undefined,'week-item week-'+i.kind);
   if(go){n.type='button';n.onclick=run(async()=>{close();await go()})}
   const top=el('span',undefined,'week-when');top.append(el('b',weekTimes(i)));
-  n.append(top,el('span',i.name,'week-name'),el('small',[({routine:'Routine',flow:'Flow',test:'Scheduled test',window:'Automation window',update:'Update window',later:'Sent later',task:'Board, not before',person:'Task for a person'})[i.kind]||kinds[i.kind]||i.kind,i.project_name].filter(Boolean).join(' · '),'muted'));
+  n.append(top,el('span',i.name,'week-name'),el('small',[({routine:'Routine',flow:'Flow',test:'Scheduled test',tester:'App tester',window:'Automation window',update:'Update window',later:'Sent later',task:'Board, not before',person:'Task for a person'})[i.kind]||kinds[i.kind]||i.kind,i.project_name].filter(Boolean).join(' · '),'muted'));
   if(i.hosts&&i.hosts.length)n.append(el('small',(i.kind==='person'?(i.hosts[0]==='You'?'Yours':'For '+i.hosts[0]):'→ '+i.hosts.join(', ')),'muted'));
   if(i.reason)n.append(el('small','Would not run now: '+i.reason,'warn-text'));
   if(i.note)n.append(el('small',i.note,'muted'));

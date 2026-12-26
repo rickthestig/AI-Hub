@@ -482,6 +482,7 @@ out.append(f'''
 {swatches}{{display:block}}
 .tex-swatch{{display:block;flex:none;height:36px;border-radius:6px;border:1px solid rgb(127 127 127/.25);background:var(--surface-3)}}
 .tex-swatch::after{{content:"";position:absolute;inset:0;background:var(--tx-ink,var(--accent));-webkit-mask-position:0 -110px;mask-position:0 -110px}}
+.tex-swatch.tex-satin::after{{-webkit-mask-position:0 -60px;mask-position:0 -60px}}
 .tex-swatch.tex-none::after{{display:none}}
 ''')
 out.append('''

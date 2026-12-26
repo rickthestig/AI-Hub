@@ -245,6 +245,50 @@ class RunTests(unittest.TestCase):
             self.assertEqual(json.loads(sent[-1][1]['value']), json.loads(RENEWED))
             self.assertFalse(list(root.rglob('auth.json')))
 
+    def attempt(self, model, answers, run, live=False):
+        """One attempt of a plan model with stand-ins for Docker; run(args, env) is the agent. Returns (its answer or error, what the hub was told, what was shown)."""
+        from aihubclient import task_live
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as st:
+            root = Path(tmp).resolve(); stack_files(root); hub = MagicMock(CONFIG=root/'config.json'); hub.secrets_in.return_value = set(); sent = []
+            def api(op, **kw):
+                sent.append((op, kw)); return answers.get(op, {})
+            hub.api.side_effect = api; hub.secret_scrub.side_effect = lambda text, values: text
+            st.enter_context(patch.dict(os.environ, DEEPRELAY_KEY_FILE='', VIBE_KEY_FILE='')); st.enter_context(patch.object(wp, '_over', set()))
+            st.enter_context(patch.object(pw.dev, 'check', return_value=('docker', 'linux'))); st.enter_context(patch.object(pw.dev, 'docker', return_value='build gateway opencode'))
+            st.enter_context(patch.object(pw.worker_skills, 'refresh', return_value=None)); st.enter_context(patch.object(pw, '_out', {}))
+            st.enter_context(patch.object(pw.dev, 'workspace')).return_value.__enter__.return_value = dict(deadline=time.monotonic()+120, revision=8, folder='src', name='build')
+            shown = []
+            def invoke(args, cwd, minutes, env):
+                return run(args, env) if 'exec' in args else (0, '', '')
+            def watched(argv_for, cwd, minutes, env, live_, controls=None, stream=None):
+                args = argv_for(None, ''); code, out, err = run(args, env)
+                if not stream:
+                    return code, out, err
+                r = stream.new(live_); shown.extend(r.line(x) for x in out.splitlines(True)); return code, r.text(), err
+            st.enter_context(patch.object(tasks, 'run_agent', side_effect=invoke)); st.enter_context(patch.object(task_live, 'run', side_effect=watched)); st.enter_context(patch.object(tasks, '_hub_save', return_value=''))
+            task = dict(id='a124', prompt='do it', agent='opencode', project='p', model=model, from_device='web', environment={'active': True})
+            with task_live.watch(hub, task) if live else contextlib.nullcontext():
+                try:
+                    got = tasks.execute(hub, task, dict(opencode_stack=str(root)), MagicMock())
+                except RuntimeError as e:
+                    got = e
+            return got, sent, ''.join(shown)
+
+    def test_a_sign_in_that_is_over_is_told_to_the_hub(self):   # aihub-1.102.0
+        answers = {'plan_signin_fetch': dict(engine='codex', kind='plan', name='CODEX_AUTH_JSON', version=3, value=AUTH), 'plan_signin_failed': dict(ended=True)}
+        got, sent, _ = self.attempt('codex/default', answers, lambda args, env: (1, '', 'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.'))
+        self.assertEqual(getattr(got, 'provider_problem', ''), 'plan sign-in ended')
+        self.assertIn(('plan_signin_failed', dict(handoff_id='a124', engine='codex', version=3)), sent)
+        self.assertEqual(sent[-1][0], 'plan_signin_return')   # and its hold ends as ever
+
+    def test_a_watched_claude_shows_what_it_does(self):   # aihub-1.102.0
+        lines = [dict(type='system', subtype='init', cwd='/task/source'), dict(type='assistant', message={'content': [{'type': 'tool_use', 'name': 'Read', 'input': {'file_path': '/task/source/a.py'}}]}),
+                 dict(type='result', subtype='success', result='Looked at it.')]
+        def agent(args, env):
+            self.assertIn('stream-json', ' '.join(args)); return 0, '\n'.join(map(json.dumps, lines)) + '\n', ''
+        got, _, shown = self.attempt('claude/opus', {'plan_signin_fetch': dict(engine='claude', kind='plan', name='CLAUDE_CODE_OAUTH_TOKEN', version=1, value=TOKEN)}, agent, live=True)
+        self.assertEqual(got, 'OpenCode claude/opus | source revision 8\nLooked at it.'); self.assertEqual(shown, 'Reads a.py\nLooked at it.\n')
+
 
 if __name__ == '__main__':
     unittest.main()

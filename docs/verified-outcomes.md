@@ -15,6 +15,10 @@ When a worker hands back finished work, the hub reads the claims in its answer a
 | A revision it saved | The project's revisions | The revision exists and is one of its saves. A revision that does not exist is a mismatch. |
 | A deploy that went live | The deploy heads of the project's home computers | Its revision is live. A failed deploy is a mismatch. |
 
+What counts as a claim about a file (hub 1.323.0): a name with a file ending, a well-known name in a folder (`deploy/Dockerfile`), or any path the project has
+or had; "save/load" is none. The words must say it of that file ("removed the toggle from app.js" changed it). A revision counts where the words say it was
+saved, not where they name the one the work began from. Of a container worker's answer only its own part is read, not its advisory reviewer's words.
+
 Each claim is **verified**, **does not match** (with the exact difference) or **no evidence**. A line that denies ("did not change X") is
 not read as a claim.
 

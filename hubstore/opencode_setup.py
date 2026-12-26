@@ -184,11 +184,12 @@ def _keys_view(c,account):
   k=out.setdefault(r['name'],dict(name=r['name'],versions=[],pinned=pins.get(r['name'],0)))
   t=tests.get((r['name'],r['version']))
   k['versions'].append(dict(version=r['version'],size=r['size'],note=r['note'],created=r['created'],**({'test':t} if t else {})))
- from hubstore.plan_signins import plan_signin_holds   # hub 1.137.0: a Codex sign-in one board task holds now
- holds=plan_signin_holds(c,account)
+ from hubstore.plan_signins import plan_signin_holds, plan_signins_ended   # hub 1.137.0: a Codex sign-in one board task holds now
+ holds=plan_signin_holds(c,account); ended={e['name']:e for e in plan_signins_ended(c,account).values()}   # 1.323.0: a plan sign-in that is over
  for k in out.values():
   r=key_version_for(c,account,k['name']); k['in_use']=r['version'] if r else 0
   if k['name'] in holds: k['held_until']=holds[k['name']]['until']
+  if k['name'] in ended: k['ended']=dict(version=ended[k['name']]['version'],at=ended[k['name']]['at'])
   u=c.execute('SELECT version,device,at FROM opencode_key_uses WHERE account=? AND name=? ORDER BY at DESC LIMIT 1',(account,k['name'])).fetchone()
   k['last_used']=dict(version=u['version'],device=u['device'],at=u['at']) if u else None
  return list(out.values())

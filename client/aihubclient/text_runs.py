@@ -68,10 +68,10 @@ def _names(text, flags):
     return all(re.search(r'(?<![\w-])' + re.escape(f) + r'(?![\w-])', text) for f in flags)
 
 
-def _opencode_env(model=''):
+def _opencode_env(model='', system=SYSTEM):
     """OpenCode's settings for one run: an agent of its own whose every tool is denied, and no other model for its side jobs."""
     conf = {'share': 'disabled', 'autoupdate': False, 'permission': {'*': 'deny'}, **({'small_model': model} if model else {}),
-            'agent': {OPENCODE_AGENT: {'mode': 'primary', 'prompt': SYSTEM, 'permission': {'*': 'deny'}, 'tools': {'*': False}, **({'model': model} if model else {})}}}
+            'agent': {OPENCODE_AGENT: {'mode': 'primary', 'prompt': system, 'permission': {'*': 'deny'}, 'tools': {'*': False}, **({'model': model} if model else {})}}}
     return {'OPENCODE_CONFIG_CONTENT': json.dumps(conf), 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
 
 
@@ -118,10 +118,10 @@ def can(ms, key, spec, opts):
 
 
 # ---- running one ----
-def argv(agent, path, model=''):
-    """The command line of one run. The text is never on it: it goes in on standard input."""
+def argv(agent, path, model='', system=SYSTEM):
+    """The command line of one run. The text is never on it: it goes in on standard input. system: another part's own first words (app_tester.py, aihub-1.101.0)."""
     if agent == 'claude':
-        return [path, '-p', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence', '--output-format', 'json', '--system-prompt', SYSTEM,
+        return [path, '-p', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence', '--output-format', 'json', '--system-prompt', system,
                 *(['--model', model] if model else [])]
     if agent == 'codex':
         return [path, 'exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', *_codex_off(), '-c', 'web_search=disabled',
@@ -217,7 +217,8 @@ def _codex_answer(out):
     return text, entry
 
 
-def _agent(hub, t, run, text, ms, minutes, live):
+def _agent(hub, t, run, text, ms, minutes, live, system=SYSTEM, used=None):
+    """used: called with what the answer took, in place of the report to the hub (aihub-1.101.0)."""
     agent, model = run['agent'], run['model']
     conf = ms.load_config()
     spec = ms.registry(conf).get(agent) or {}
@@ -231,7 +232,7 @@ def _agent(hub, t, run, text, ms, minutes, live):
         raise RuntimeError(f'{name}: {why}')
     cwd = tempfile.mkdtemp(prefix='aihub-text-')   # empty, and gone when it is done
     try:
-        code, out, err = _program(argv(agent, path, model), text, cwd, _env(agent, model), minutes, live)
+        code, out, err = _program(argv(agent, path, model, system), text if agent == 'claude' or system is SYSTEM else system + '\n\n' + text, cwd, _env(agent, model), minutes, live)
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     said = (err + '\n' + out)[-4000:]
@@ -252,7 +253,9 @@ def _agent(hub, t, run, text, ms, minutes, live):
         answer, entry = _codex_answer(out)
     else:
         answer = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', out)
-    if entry:   # its run leaves no transcript, so nothing else would tell the hub what it used
+    if used:
+        used(entry or {})
+    elif entry:   # its run leaves no transcript, so nothing else would tell the hub what it used
         with contextlib.suppress(Exception):
             hub.api('usage_tokens_report', _retries=False, _timeout=20, entries=[dict(entry, agent=agent, event='text-' + str(t.get('id')))])
     return answer
@@ -271,7 +274,7 @@ def _listed(kind):
     return {str(m.get('name') or m.get('model') if kind == 'ollama' else m.get('id')): bool(m.get('remote_host') or m.get('remote_model')) for m in rows if isinstance(m, dict)}
 
 
-def _service(run, text, minutes, live):
+def _service(run, text, minutes, live, system=SYSTEM):
     kind, model = run['agent'], run['model']
     listed = _listed(kind)
     if listed is None:
@@ -280,20 +283,22 @@ def _service(run, text, minutes, live):
         raise RuntimeError(f'{kind} does not list the model {model or "(none)"} here, and nothing is downloaded for this')
     if listed[model] or CLOUD.search(model):
         raise RuntimeError(f'{model} does not run on this computer: {kind} passes it on to a cloud service')
-    messages = [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': text}]
+    messages = [{'role': 'system', 'content': system}, {'role': 'user', 'content': text}]
     limits = run.get('limits') if isinstance(run.get('limits'), dict) else {}
     if limits.get('paused') or local_ai.quiet_now(limits):
         raise RuntimeError('The limits for local AI on this computer say not now (paused, or its quiet hours)')
+    tune = (run.get('extra') or {}).get('tune') if isinstance(run.get('extra'), dict) else None   # aihub-1.103.0: an experiment's settings (hub 1.324.0)
+    tune = {k: v for k, v in (tune if isinstance(tune, dict) else {}).items() if k in ('temperature', 'seed') and type(v) in (int, float) and 0 <= v < 2**31}
     if kind == 'ollama':
-        need = (len(SYSTEM) + len(text.encode('utf-8', 'replace'))) // 3 + WORDS + 300   # by bytes: other scripts take about a token a character
-        body = dict(model=model, messages=messages, stream=False, options=dict(num_predict=WORDS, num_ctx=min(32768, max(4096, -(-need // 1024) * 1024))))
+        need = (len(system) + len(text.encode('utf-8', 'replace'))) // 3 + WORDS + 300   # by bytes: other scripts take about a token a character
+        body = dict(model=model, messages=messages, stream=False, options=dict(num_predict=WORDS, num_ctx=min(32768, max(4096, -(-need // 1024) * 1024)), **tune))
         if run.get('shape') == 'json':
             body['format'] = 'json'
         if type(limits.get('keep_alive_minutes')) is int and 0 < limits['keep_alive_minutes'] <= 1440:
             body['keep_alive'] = f"{limits['keep_alive_minutes']}m"
         path = '/api/chat'
     else:
-        body = dict(model=model, messages=messages, stream=False, max_tokens=WORDS)
+        body = dict(model=model, messages=messages, stream=False, max_tokens=WORDS, **tune)
         path = '/v1/chat/completions'
     got = {}
 

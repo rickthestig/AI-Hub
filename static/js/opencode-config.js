@@ -60,6 +60,7 @@ function openCodeKeyRow(k){
   i.append(el('strong',k.name+' '),el('small',`version ${k.in_use} in use`+(k.pinned?' (pinned)':' (the newest)')+` · ${k.versions.length} ${k.versions.length===1?'version':'versions'} kept`));
   i.append(el('p',k.last_used?`Last given to a worker ${openCodeWhen(k.last_used.at)} (version ${k.last_used.version})`:'Not given to a worker yet','muted small-note'));
   if(k.held_until)i.append(el('p',`A board task holds this sign-in now (one at a time, until ${openCodeWhen(k.held_until)} at the latest)`,'muted small-note'));   // hub 1.137.0
+  if(k.ended)i.append(el('p',`Ended: sign in again. Version ${k.ended.version} was turned away on ${openCodeWhen(k.ended.at)}, so workers do not get it. `+(k.name==='CODEX_AUTH_JSON'?'Use the button under Codex sign-in for the workers.':'Run claude setup-token and add the token it prints as a new version.'),'error small-note'));   // hub 1.323.0
   for(const v of k.versions)if(v.note)i.append(el('p',`Version ${v.version}: ${v.note}`,'muted small-note'));
   for(const v of k.versions)if(v.test&&v.test.ok===false)i.append(el('p',`Version ${v.version} failed its test, so workers do not get it: ${(v.test.problems||[])[0]||'an MCP server turned it away'}`,'error small-note'));
   const pick=el('select');pick.append(new Option('Always the newest','0'));
@@ -222,8 +223,9 @@ async function openCodeLoginLoad(){
 }
 function openCodeLoginView(d){
   const box=$('opencode-plan-login');if(!box)return;box.replaceChildren();
-  const comps=(d&&d.computers)||[],l=d&&d.login,open=l&&(l.state==='queued'||l.state==='waiting');
-  if(l){
+  const comps=(d&&d.computers)||[],l=d&&d.login,open=l&&(l.state==='queued'||l.state==='waiting'),over=d&&d.ended;
+  if(over&&!open)box.append(el('p',`Ended: sign in again. ChatGPT turned the sign-in away on ${openCodeWhen(over.at)}, and workers use the other models until then.`,'error small-note'));   // hub 1.323.0
+  if(l&&!(over&&l.state==='done')){
     const p=el('p','','small-note'),where=l.computer||'the computer';
     if(l.state==='queued')p.append(el('span',`Waiting for ${where} to start Codex. It picks the request up within a minute when its AI Hub receiver runs.`));
     else if(l.state==='waiting'){

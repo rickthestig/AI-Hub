@@ -68,7 +68,7 @@ const cells=p.walk(sheet).filter(n=>n.tag==='kbd').map(n=>n.textContent);
 assert(cells.includes('Ctrl')&&cells.includes('?')&&cells.includes('g')&&!cells.includes('⌘'),'the keys of this computer');
 assert(p.walk(sheet).some(n=>n.className==='sr-only'&&n.textContent==='Control K'),'the keys are also spelled out for a screen reader');
 assert(p.walk(sheet).some(n=>n.tag==='th'&&n.textContent==='What it does'),'a table with its headings');
-const fakeQS=p.document.querySelector;p.document.querySelector=s=>s==='dialog[open]'?(sheet.open?sheet:null):fakeQS(s);
+const fakeQS=p.document.querySelector;p.document.querySelector=s=>s.startsWith('dialog[open]')?(sheet.open?sheet:null):fakeQS(s);
 p.env.went='';key('g',{at:1000});assert.equal(key('b',{at:1100}).did,'');assert.equal(p.env.went,'','no go-to key under a pop-up');
 assert.equal(run('shortcutsOpen()'),false,'never over another pop-up');
 sheet.close();

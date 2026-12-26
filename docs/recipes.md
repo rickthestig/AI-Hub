@@ -1,7 +1,7 @@
 # Automation recipes (hub 1.150.0)
 
 A routine (Connect, Routines and saved prompts) can carry an **automation recipe**: a set job on one project that the hub knows how to
-read for, run and check, instead of a free-form task. This is section 4 of the generalization plan (docs/generalization-plan.md), built on
+read for, run and check, instead of a free-form task. This is section 4 of the generalization plan (GENERALIZE in docs/orchestration-roadmap.md), built on
 routines, the quick-task inbox, the start page and proposed changes. There is no new scheduler and no new credential store.
 
 ## The recipes

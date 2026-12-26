@@ -6,7 +6,7 @@ let fileLinkAt=null,fileLinkButton=null;   // what the file pop-up shows, {id, p
 function fileLinkHash(id,path,at){   // at: a heading of a Markdown file (1.302.0), as a last part that starts with ~
   try{return '#file/'+[id,path,...(at?['~'+at]:[])].map(s=>encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())).join('/')}catch(e){return ''}   // a bracket at the end would be cut off where a link is pasted into a text
 }
-function fileLinkCovers(d){return typeof document.querySelectorAll==='function'&&[...document.querySelectorAll('dialog[open]')].some(x=>x!==d&&!x._closing)}
+function fileLinkCovers(d){return typeof document.querySelectorAll==='function'&&[...document.querySelectorAll('dialog[open]')].some(x=>x!==d&&!x._closing&&!(typeof bsHeld==='function'&&bsHeld(x)))}
 /* The newest as far as this page knows: a project's page says which revision it shows; for the rest the list of projects does. */
 function fileLinkNewest(file){
   if(current&&current.id===file.project_id&&current.selected_revision===file.revision)return current.selected_revision===current.revision;

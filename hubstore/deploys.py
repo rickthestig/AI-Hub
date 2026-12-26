@@ -83,6 +83,9 @@ def _home(c,project_id,device,rev):
     rec=_recovery(log['log'])   # 1.154.0: what putting the earlier version back came to (client aihub-1.80.0)
     if rec: out['recovery']=rec
  if failed and state!='failed': out['note']='The last attempt failed; a newer one is queued or running.'
+ if state=='waiting':   # 1.323.0: a computer that works on something else takes one job at a time, and is not off
+  busy=c.execute("SELECT kind,name,project,revision FROM tasks WHERE target=? AND status='running' ORDER BY claimed DESC LIMIT 1",(device,)).fetchone()
+  if busy: out['busy_with']='another project' if busy['project']!=project_id else f"revision {busy['revision']}" if busy['revision'] else 'another job'
  out['state']=state
  try:   # 1.159.0: saved, pulled, tested and live, and the step that failed (hubstore/deploy_steps.py)
   from hubstore.deploy_steps import pipeline
@@ -140,6 +143,8 @@ def deploy_status(project_id: str,revision: int | None=None):
  if state=='approval' and waiting and all(r.get('parts') for r in waiting) and 'parts' in MESSAGES: message=MESSAGES['parts']   # 1.154.0: a save in parts
  bad=[r['recovery'] for r in rows if r.get('recovery') and r['recovery']['state'] in ('failed','unknown')]
  if state=='failed' and bad: message+=' Recovery '+bad[0]['state']+': '+bad[0]['next']   # 1.154.0: never shown as recovered until confirmed
+ busy=next((r['busy_with'] for r in rows if r.get('busy_with')),'')
+ if state=='waiting' and busy: message=f'Queued: the home device is busy with {busy} and takes this one when that has ended.'   # 1.323.0
  where=[r['failed_step'] for r in rows if r.get('failed_step')]
  if state=='failed' and where: message+=' Failed at '+where[0]+'.'   # 1.159.0: the step that failed (hubstore/deploy_steps.py)
  return dict(project=project_id,revision=rev,latest=p['revision'],state=state,message=message,homes=rows,**extra)

@@ -72,6 +72,9 @@ def _receivers(c,now,o):
  for r in c.execute('SELECT device,agent,observed,resets FROM usage_reports WHERE observed IS NOT NULL'):
   until=min(r['resets'] or r['observed']+o['usage_hours']*3600,r['observed']+7*86400)  # a report counts until its reset, or for usage_hours
   if until>now: spent.setdefault(_spent_scope(r['device'],o,multi,people),set()).add(r['agent'])
+ # 1.323.0: a question about a task stands on that screen unanswered: nobody is there now. Whether a computer asks at all it does not tell the hub.
+ asks={r[0] for r in c.execute("SELECT DISTINCT progress_by FROM prompt_handoffs WHERE status='pending' AND progress='shown' AND created>=?",(now-HANDOFF_DAYS*86400,))}
+ doing=keys_at_work(c); takes=keys_that_take(c,now)   # 1.323.0
  catalog=_catalog(c)   # 1.64.0: the agents and models each client reports (its enrollment list can be cut short)
  out=[]
  keys=c.execute('SELECT id,label,info,last_seen,enrolled,fingerprint,restricted,expires FROM tokens ORDER BY id').fetchall()
@@ -82,10 +85,19 @@ def _receivers(c,now,o):
    files=files_key(c,r['id']),   # 1.241.0: its client can take a task's files
    agents=k['agents']+[a for a in cat if a not in k['agents']],restricted=bool(r['restricted']),expired=bool(r['expires'] and r['expires']<=now),seen=seen.get(r['id']),
    mode=s['mode'] if s else '',tags=_rjson(s['tags'],[]) if s else [],priority=s['priority'] if s else 0,max_open=s['max_open'] if s else None,
-   performance=performance.get(r['id'],{}),open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
+   performance=performance.get(r['id'],{}),asks=r['id'] in asks,at_work=r['id'] in doing,open=load.get(r['id'],0),spent=sorted(spent.get(r['id'],set())|spent.get('*',set())|(spent.get('person:'+people.get(r['id'],''),set()) if multi else set())),
    models={a:v['models'] for a,v in cat.items()},names={a:v['name'] for a,v in cat.items() if v['name']},
    unattended={a for a,v in cat.items() if v['unattended']} if cat else None))
+ for x in out: x['idle']=bool(x['pc']) and x['id'] not in takes and any(y['pc']==x['pc'] and y['id'] in takes for y in out)   # another client of that computer does the work
  return out
+def keys_at_work(c):
+ """1.323.0: the keys whose client is on a deploy, a check or another job of the hub now, which can take a quarter of an hour
+ and all of its computer's attention: another client goes first."""
+ return {r[0] for r in c.execute("SELECT DISTINCT target FROM tasks WHERE status='running'")}
+def keys_that_take(c,now):
+ """1.323.0: the keys that took a task here in the last two weeks. A client whose tasks are switched off (agent.json, tasks.mode) asks for work and never takes any, and
+ before aihub-1.102.0 it does not say so: next to a client that does, it goes last."""
+ return {r[0] for r in c.execute('SELECT DISTINCT claimed_by FROM prompt_handoffs WHERE claimed>=? AND claimed_by IS NOT NULL',(now-14*86400,))}
 def _people(c):
  """{key: its person on a multi-user hub}; keys with none (the owner's, the portal's) are the owner's ('')."""
  return {r[0]:r[1] or '' for r in c.execute('SELECT token,user FROM token_users')}
@@ -154,7 +166,7 @@ def _rank(x,t):
  wins,total=x.get('performance',{}).get(t['agent'],(0,0))
  # Smooth small samples toward the same neutral score used for new receivers.
  score=(wins+2)/(total+4) if total>=3 else 0.5
- return (x['id']==t['avoid'],pref,-x['priority'],known,x['open'],-score,-(x['seen'] or 0),x['id'])
+ return (x['id']==t['avoid'],pref,-x['priority'],known,bool(x.get('asks')),bool(x.get('at_work')),bool(x.get('idle')),x['open'],-score,-(x['seen'] or 0),x['id'])
 def _agent_for(x,t):
  """The agent to ask for there: the one asked for; else, when the computer's first agent is out of usage, its first one with usage left."""
  if t['agent'] or not x['agents'] or x['agents'][0] not in x['spent']: return t['agent']
@@ -211,6 +223,13 @@ def route_new(c,handoff_id,needs,agent):
  """A task just sent to "auto": keep what it asked for and route it now."""
  c.execute('UPDATE prompt_handoffs SET route=? WHERE id=?',(json.dumps(dict(needs=needs,agent=agent,tried=[],mode='')),handoff_id))
  route_tasks(c,[handoff_id])
+def route_off(device_id):
+ """1.323.0: this client says that it takes no tasks (aihub-1.102.0): it only fetches its answers, so nothing is sent its way."""
+ _SEEN.pop(device_id,None)
+ try:
+  with connect() as c:
+   if c.execute('SELECT 1 FROM routing_seen WHERE device=?',(device_id,)).fetchone(): c.execute('DELETE FROM routing_seen WHERE device=?',(device_id,))
+ except sqlite3.Error: pass
 def route_tick(device_id):
  """From each receiver's poll: note that this key listens for tasks (at most every 30 s) and route the tasks that are due (at most every 10 s)."""
  now=time.time()

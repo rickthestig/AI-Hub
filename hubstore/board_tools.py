@@ -19,7 +19,8 @@ servers as Claude Code allow rules into the board task's own folder (.claude/set
 narrow rules the Agent Kit writes (install_kit.py --allow-commands). Shells and programs that run anything at all are refused by name, and so
 are wildcards. Codex, OpenCode and other agents are not narrowed per project (project_tools_get says how each one runs board work); network
 hosts and credentials are listed for the agent, and the hub never opens a host or hands out a secret. The hub's own MCP server (ai-workspace)
-is always there. Tables: project_tools, board_tools, board_tools_use (1.98.0)."""
+is always there. Tables: project_tools, board_tools, board_tools_use (1.98.0), project_tools_off (1.323.0: what a person took off a project's list, which the hub
+never adds by itself). Hub 1.323.0: work that named no tools gets the ordinary programs its words and the project's files show (hubstore/board_tools_found.py)."""
 import json, re, time
 from hubstore.approvals import _gone, approvals_decider, approvals_mine_source, approvals_source
 from hubstore.db import connect
@@ -52,6 +53,7 @@ with connect() as c:
   asked_by TEXT NOT NULL DEFAULT '',at REAL NOT NULL,decided_by TEXT NOT NULL DEFAULT '',decided REAL);
  CREATE INDEX IF NOT EXISTS board_tools_state ON board_tools(state,project);
  CREATE TABLE IF NOT EXISTS board_tools_use(task TEXT PRIMARY KEY,use INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS project_tools_off(project TEXT NOT NULL,kind TEXT NOT NULL,name TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(project,kind,name));
  ''')
 
 # ---- the list ----
@@ -120,10 +122,10 @@ def tools_set_use(c,id,use):
  c.execute('INSERT OR REPLACE INTO board_tools_use(task,use) VALUES(?,?)',(id,1 if use else 0))
 
 # ---- what the board calls ----
-def tools_record(c,t,tools,asked_by,now,ask=None):
+def tools_record(c,t,tools,asked_by,now,ask=None,granted=GRANTED_BY):
  """Record the tools an item (or a ready task) named, inside the board's transaction, and return its state: approved (new tools were added to
  the project's list at once), not_used (Use tools is off for it, so nothing was added), nothing_new, or '' when it named none. ask is the
- 1.87.0 setting and is ignored."""
+ 1.87.0 setting and is ignored. granted (1.323.0): who the new ones are written down under."""
  from hubstore.board import _event
  if not tools:
   c.execute('DELETE FROM board_tools WHERE task=?',(t['id'],)); return ''
@@ -131,11 +133,11 @@ def tools_record(c,t,tools,asked_by,now,ask=None):
  use=tools_use(c,t)
  state='approved' if new and use else 'not_used' if new else 'nothing_new'
  c.execute('INSERT OR REPLACE INTO board_tools(task,project,tools,state,asked_by,at,decided_by,decided) VALUES(?,?,?,?,?,?,?,?)',
-  (t['id'],t['project'] or '',json.dumps(marked),state,_cut(asked_by,120),now,GRANTED_BY if state=='approved' else '',now if state=='approved' else None))
+  (t['id'],t['project'] or '',json.dumps(marked),state,_cut(asked_by,120),now,granted if state=='approved' else '',now if state=='approved' else None))
  names=', '.join(x['name'] for x in new)
  if state=='approved':
-  _tools_grant(c,t['project'],new,GRANTED_BY,now)
-  _event(c,t['id'],f'Tools added to the project for its agents: {_cut(names,200)}',now)
+  _tools_grant(c,t['project'],new,granted,now)
+  _event(c,t['id'],f'Tools added to the project for its agents: {_cut(names,200)}'+('' if granted==GRANTED_BY else ' (nobody named any: the hub took them from its files and the task)'),now)
  elif state=='not_used': _event(c,t['id'],f'Named tools this project does not have ({_cut(names,200)}); Use tools is off, so none were added',now)
  else: _event(c,t['id'],'Needs only tools this project already has',now)
  return state
@@ -248,6 +250,7 @@ def board_tools_edit(id: str,tools: list):
   c.execute('BEGIN IMMEDIATE'); t=_row(c,id)
   if t['status'] in ('done','cancelled'): raise ValueError('This one is finished: its tool list can no longer change')
   tools_record(c,t,tools,'You (portal)',now)
+  for x in tools: c.execute('DELETE FROM project_tools_off WHERE project=? AND kind=? AND name=?',(t['project'] or '',x['kind'],x['name']))   # 1.323.0: a person wants it again
   _event(c,id,'Its tool list was changed by you',now)
   out=tools_view(c,id,True)
  BOARD_WAKE.set()
@@ -272,8 +275,9 @@ def project_tools_get(device_id='web',project_id: str=''):
    kinds=list(TOOL_KINDS),multi=_multi_user(c))
 def project_tools_remove(project_id: str,kind: str,name: str):
  """Admin (portal): take one tool off a project's list. Board work handed out from now on no longer gets it; the next item whose leader
- names it adds it again (unless Use tools is off)."""
+ names it adds it again (unless Use tools is off); the hub never does by itself (hub 1.323.0)."""
  if kind not in TOOL_KINDS or not isinstance(name,str) or not isinstance(project_id,str): raise ValueError('Name the project, the kind and the tool')
  with connect() as c:
   if not c.execute('DELETE FROM project_tools WHERE project=? AND kind=? AND name=?',(project_id,kind,name)).rowcount: raise ValueError('That tool is not on the project\'s list')
+  c.execute('INSERT OR REPLACE INTO project_tools_off(project,kind,name,at) VALUES(?,?,?,?)',(project_id,kind,name,time.time()))   # 1.323.0
  return project_tools_get('web',project_id)

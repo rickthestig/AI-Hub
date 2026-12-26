@@ -1,6 +1,6 @@
 # Setup and routing (setup discovery and the routing preview)
 
-Hub 1.142.0. The first milestone of the [generalization plan](generalization-plan.md): a read-only screen that shows what this hub can use for
+Hub 1.142.0. The first milestone of the [generalization plan](orchestration-roadmap.md): a read-only screen that shows what this hub can use for
 AI work and where each kind of work would go now. Code: hubstore/setup_discovery.py, static/js/setup-discovery.js, tests in
 hub_tests/setup_discovery_cases.py.
 

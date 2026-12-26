@@ -19,18 +19,23 @@ from hubstore.real_work import real_work
 
 with connect() as c:
  c.execute('CREATE TABLE IF NOT EXISTS project_state_settings(project TEXT PRIMARY KEY,settings TEXT NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL)')
-DEFAULTS=dict(state_file='AI_CONTEXT.md',archive_file='docs/history.md',notes_dir='docs/pending',merge='off',recent=10,state_limit=8000,start_page='when_quiet',start_quiet=15)
-MERGE_MODES=('off','on_save','on_deploy')
+DEFAULTS=dict(state_file='AI_CONTEXT.md',archive_file='docs/history.md',notes_dir='docs/pending',merge='off',recent=10,state_limit=8000,start_page='when_quiet',start_quiet=15,
+ open_file='docs/open-items.md',work_file='docs/in-progress.md',archive_limit=100000,releases_keep=30)   # 1.326.0: what the merge mode tidy uses (hubstore/docs_tidy.py)
+MERGE_MODES=('off','on_save','on_deploy','tidy')
 START_MODES=('off','live','when_quiet','on_save')   # 1.123.0: the self-updating start page (hubstore/start_page.py)
 HISTORY_MARK='<!-- aihub:history -->'  # new archive entries go right after this line (at the top when it is missing)
 RECENT_OPEN,RECENT_CLOSE='<!-- aihub:recent -->','<!-- /aihub:recent -->'  # the state page's list of recent changes, kept by the merge
 MAX_TEXT=20000  # characters of the state page returned by project_state
 MAX_NOTES=50  # notes merged in one go
+PS_FILES=('state_file','archive_file','open_file','work_file')
+PS_NUMBERS=dict(recent=(0,50),state_limit=(500,200000),archive_limit=(5000,5000000),releases_keep=(0,1000))   # releases_keep 0: release pages are left alone
+def _apart(eff):
+ if len({eff[k] for k in PS_FILES})<4: raise ValueError('The state page and the archive must be different files, and so must the open items page and the work page')
 def _valid(settings):
  out={}
  for k,v in settings.items():
   if k not in DEFAULTS: raise ValueError('Unknown setting: '+k+'. Settings: '+', '.join(DEFAULTS))
-  if k in ('state_file','archive_file'):
+  if k in PS_FILES:
    v=clean_path(v)
    if not v.lower().endswith(('.md','.txt')): raise ValueError(k+' must be a .md or .txt file')
   elif k=='notes_dir': v=clean_path(str(v).strip().rstrip('/'))
@@ -40,9 +45,8 @@ def _valid(settings):
    if v not in START_MODES: raise ValueError('start_page must be one of: '+', '.join(START_MODES))
   elif k=='start_quiet':
    if not isinstance(v,int) or isinstance(v,bool) or not 1<=v<=1440: raise ValueError('start_quiet must be 1 to 1440 minutes')
-  elif not isinstance(v,int) or isinstance(v,bool) or not (0<=v<=50 if k=='recent' else 500<=v<=200000): raise ValueError('recent must be 0 to 50 and state_limit 500 to 200000')
+  elif not isinstance(v,int) or isinstance(v,bool) or not PS_NUMBERS[k][0]<=v<=PS_NUMBERS[k][1]: raise ValueError(f'{k} must be {PS_NUMBERS[k][0]} to {PS_NUMBERS[k][1]}')
   out[k]=v
- if 'state_file' in out and out.get('state_file')==out.get('archive_file'): raise ValueError('The state page and the archive must be different files')
  return out
 def _settings(c,project_id):
  """Effective settings of a project: the code defaults, then the hub-wide defaults ("*"), then the project's own."""
@@ -60,22 +64,29 @@ def _store_settings(project_id,changes,by):
   r=c.execute('SELECT settings FROM project_state_settings WHERE project=?',(project_id,)).fetchone()
   merged={**(json.loads(r[0]) if r else {}),**changes}
   eff={**DEFAULTS,**merged} if project_id=='*' else {**_settings(c,project_id),**changes}
-  if eff['state_file']==eff['archive_file']: raise ValueError('The state page and the archive must be different files')
+  _apart(eff)
   c.execute('INSERT INTO project_state_settings VALUES(?,?,?,?) ON CONFLICT(project) DO UPDATE SET settings=excluded.settings,updated=excluded.updated,by=excluded.by',(project_id,json.dumps(merged),time.time(),str(by or 'web')[:64]))
   return {'project_id':project_id,'settings':eff}
-def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,by: str=''):
+def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,by: str='',
+ open_file: str | None=None,work_file: str | None=None,archive_limit: int | None=None,releases_keep: int | None=None):
  """Set how a project keeps its living state (only the arguments given change). state_file: the short page saying what is true now (default
  AI_CONTEXT.md). archive_file: the dated history, newest first (default docs/history.md). notes_dir: where agents leave notes to merge (default
- docs/pending). merge: off (only project_notes_merge merges), on_save (right after a save that leaves notes there) or on_deploy (once the
- project's home computer reports it applied the revision, e.g. deployed it). recent: lines kept in the state page's recent block.
+ docs/pending). merge: off (only project_notes_merge merges), on_save (right after a save that leaves notes there), on_deploy (once the
+ project's home computer reports it applied the revision, e.g. deployed it) or tidy (1.326.0: the docs stay small by themselves; when enough
+ finished notes wait and the project is quiet, each becomes one line in the archive and what it leaves open goes to open_file, default
+ docs/open-items.md; sections with a line "State: done" leave work_file, default docs/in-progress.md; the archive stays under archive_limit bytes;
+ release pages past the newest releases_keep, 0 for all, fold into docs/releases/older.md; the revision before is named and never pruned). recent: lines kept in the state page's recent block.
  state_limit: bytes after which project_state flags the state page as too long. start_page (1.123.0): how the hub keeps the state page's
  "Where the work stands" part (between <!-- aihub:start --> and <!-- /aihub:start -->): when_quiet (once the project has been quiet for
  start_quiet minutes after new work), on_save (right after each save), live (only shown fresh by start_page, brief_me and the portal; the file
  is left alone) or off."""
- return _store_settings(project_id,dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit,start_page=start_page,start_quiet=start_quiet),by)
-def project_state_defaults(state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None):
+ return _store_settings(project_id,dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit,start_page=start_page,start_quiet=start_quiet,
+  open_file=open_file,work_file=work_file,archive_limit=archive_limit,releases_keep=releases_keep),by)
+def project_state_defaults(state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,
+ open_file: str | None=None,work_file: str | None=None,archive_limit: int | None=None,releases_keep: int | None=None):
  """Admin (portal): the defaults for every project without settings of its own (same settings as project_state_configure)."""
- return _store_settings('*',dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit,start_page=start_page,start_quiet=start_quiet),'web')
+ return _store_settings('*',dict(state_file=state_file,archive_file=archive_file,notes_dir=notes_dir,merge=merge,recent=recent,state_limit=state_limit,start_page=start_page,start_quiet=start_quiet,
+  open_file=open_file,work_file=work_file,archive_limit=archive_limit,releases_keep=releases_keep),'web')
 def project_state_defaults_get():
  """Admin (portal Settings, Projects): the defaults for every project without settings of its own, as project_state_defaults leaves them. Only reads."""
  with connect() as c:
@@ -175,10 +186,15 @@ def project_notes_merge(project_id: str,by: str='',include_open: bool=False):
  """Merge the project's pending notes (the .md files in its notes folder, docs/pending by default) into its history archive now, newest first,
  add a line for each to the state page's recent block (between <!-- aihub:recent --> and <!-- /aihub:recent -->, when the page has it),
  and remove the notes, as one new revision, up to 50 at a time. Does nothing when there are no notes. A note that still holds an open action
- (an unticked box, or a TODO, Blockers, Next or Open line) stays until it is settled (listed under kept); include_open=true merges it too."""
+ (an unticked box, or a TODO, Blockers, Next or Open line) stays until it is settled (listed under kept); include_open=true merges it too.
+ With the merge setting tidy every note becomes one line, what it leaves open goes to the open items page, and the rest of the docs is tidied
+ too (project_state_configure says how); the answer counts what was folded."""
  if not isinstance(include_open,bool): raise ValueError('include_open is true or false')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  if _settings(c,project_id)['merge']=='tidy':
+   from hubstore.docs_tidy import tidy
+   return tidy(c,project_id,by)
   return _merge(c,project_id,project(c,project_id)['revision'],by,include_open=include_open)
 def state_after_save(project_id,revision,by=''):
  """After a save: merge its notes when the project's merge setting is on_save, then (1.123.0) bring its start page up to date when that is set
@@ -222,7 +238,7 @@ def project_state(project_id: str):
  latest=dict(d['meta'],revision=d['revision'],created=d['created']) if d else rows[0] if rows else {}; next_=w['next']
  out=dict(project_id=project_id,name=p['name'],revision=p['revision'],updated=p['updated'],settings=cfg,
   state=dict(file=cfg['state_file'],exists=page is not None,bytes=size,limit=cfg['state_limit'],too_long=size>cfg['state_limit'],truncated=bool(page) and len(page)>MAX_TEXT,text=(page or '')[:MAX_TEXT]),
-  archive=dict(file=cfg['archive_file'],exists=cfg['archive_file'] in m),notes=notes,
+  archive=dict(file=cfg['archive_file'],exists=cfg['archive_file'] in m),open_items=dict(file=cfg['open_file'],exists=cfg['open_file'] in m),notes=notes,
   latest=dict(revision=latest.get('revision'),created=latest.get('created'),summary=_cut(latest.get('summary',''),2000),next_steps=_cut(next_['text'],2000) if next_ else '',next_revision=next_['revision'] if next_ else None,device=latest.get('device',''),auth=latest.get('auth','')) if latest else None,
   recent=[dict(revision=r['revision'],created=r['created'],summary=_cut(r.get('summary',''),300)) for r in rows if r['revision']!=latest.get('revision')][:5])
  out['memories']=memory_stale(project_id)
@@ -235,9 +251,21 @@ def project_state(project_id: str):
  return out
 # brief_me's "living" source: what brief_me's own state source (latest save, AI_CONTEXT.md) does not already give. Pending notes (news not merged
 # into the archive yet) rank above other matches; archive entries count only when they match the task; stale memories are general context.
-def _archive_entries(text):
- body=text.split(HISTORY_MARK,1)[1] if HISTORY_MARK in text else text
- return [e.strip() for e in re.split(r'\n-{3,}\s*\n',body) if e.strip()]
+ENTRY_LINE=re.compile(r'- (?:\d{4}-\d{2}-\d{2}|earlier): [^\n]*\Z')   # 1.326.0: an entry folded to one line (hubstore/docs_tidy.py)
+def archive_entries(body):
+ """The entries of a history: those between rules, and each line of a run of one-line entries."""
+ out=[]
+ for part in re.split(r'\n-{3,}\s*\n','\n'+body):
+  part=part.strip()
+  while part:
+   first,_,rest=part.partition('\n')
+   if not ENTRY_LINE.match(first.rstrip()): out.append(part); break
+   out.append(first.rstrip()); part=rest.strip()
+ return out
+def _archive_entries(text): return archive_entries(text.split(HISTORY_MARK,1)[1] if HISTORY_MARK in text else text)
+def _entry_title(e,path):
+ m=ENTRY_LINE.match(e) and re.search(r'\*\*(.+?)\*\*',e)
+ return _cut(m.group(1).rstrip('.'),160) if m else _title(e,path)
 def _living(c,project_id,q,item_max):
  if not project_id: return []
  cfg=_settings(c,project_id); m=_manifest(c,project_id,project(c,project_id)['revision']); items=[]
@@ -250,8 +278,8 @@ def _living(c,project_id,q,item_max):
  archive=_text(c,m.get(cfg['archive_file'])) if q else None
  if archive:
   entries=_archive_entries(archive)
-  hits=sorted(((e,s) for e,s in zip(entries,rank(q,[(_title(e,cfg['archive_file']),e) for e in entries])) if s>0),key=lambda x:-x[1])[:10]
-  items+=[dict(title='History: '+_title(e,cfg['archive_file']),text=_clean_heading(e),ref='read_file '+cfg['archive_file'],score=round(s,3)) for e,s in hits]
+  hits=sorted(((e,s) for e,s in zip(entries,rank(q,[(_entry_title(e,cfg['archive_file']),e) for e in entries])) if s>0),key=lambda x:-x[1])[:10]
+  items+=[dict(title='History: '+_entry_title(e,cfg['archive_file']),text=_clean_heading(e),ref='read_file '+cfg['archive_file'],score=round(s,3)) for e,s in hits]
  rows=[dict(name=r['name'],updated=r['updated'],hub_wide=False,project_id=project_id) for r in c.execute('SELECT name,updated FROM memories WHERE project=?',(project_id,))]
  rows+=[dict(name=r['name'],updated=r['updated'],hub_wide=True,project_id='') for r in c.execute('SELECT name,updated FROM hub_memories')]
  days=_stale_days(c); stale=sorted((r for r in _fresh(c,rows,days) if r['stale']),key=lambda r:r['touched'])

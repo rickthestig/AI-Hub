@@ -7,7 +7,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 
 WK_RUNS=2000; WK_TIMES=8   # runs of one thing worked out at most; times shown in one row
-WK_KINDS=dict(routine='Routines',flow='Flows',test='Scheduled tests',window='Automation windows',update='Update window',later='Sent later',task='Board tasks',person='Tasks for people')
+WK_KINDS=dict(routine='Routines',flow='Flows',test='Scheduled tests',tester='App tester',window='Automation windows',update='Update window',later='Sent later',task='Board tasks',person='Tasks for people')
 def wk_once(c,now,end,actor=None):
  """What happens once between now and end: flows waiting for quiet, tasks kept for later, board work with "not before". For the 48 hours and the week.
  actor: who looks; only owners send quick tasks, so another admin sees no words of one."""
@@ -70,6 +70,12 @@ def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
    from hubstore.lookups import _label
    found.append((dict(kind='test',id=s['id'],name=s['name'],project=s['project'],project_name=names[s['project']],zone=s['tz'],hosts=[_label(c,h) for h in s['hosts']],when=_when(_parse(s['schedule']),_zone(s['tz'],s['utc_offset'])[1]),reason=''),
     _occurrences(dict(s,last_planned=s['last_planned'] or s['created']),max(now,s['last_planned'] or 0),end,WK_RUNS)))   # counted from when it was made while nothing was planned, as the hub does
+  from hubstore.app_tester import _at_default   # 1.322.0
+  for x in c.execute("SELECT * FROM at_settings WHERE state='on'").fetchall():
+   s=dict(_at_default(),**json.loads(x['data']))
+   if not s['schedule'] or x['project'] not in names or x['project'] in archived: continue
+   found.append((dict(kind='tester',id=x['project'],name='App tester',project=x['project'],project_name=names[x['project']],zone=s['tz'],hosts=[],when=_when(_parse(s['schedule']),_zone(s['tz'],s['utc_offset'])[1]),reason=''),
+    _occurrences(dict(s,last_planned=x['last_planned'] or x['at']),max(now,x['last_planned'] or 0),end,WK_RUNS)))
   pols=[(x[0],json.loads(x[1])) for x in c.execute('SELECT project,policy FROM ac_policies')]
   from hubstore.updates import _up_settings
   from hubstore.lookups import _multi_user

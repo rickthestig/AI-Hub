@@ -88,6 +88,16 @@ Before anything starts, the computer reads `docker compose config` and refuses:
 - anything read from outside the project's folder: bind mounts (`..` and links resolved), the Docker socket, build contexts and Dockerfiles,
   build contexts from the network, env files, secret and config files, and volume devices.
 
+### Files from outside the project (client aihub-1.105.0)
+
+Docker Compose opens more files while it only reads the compose file: other compose files (`include`, `extends`), `env_file` and `label_file`. So
+the computer reads the project's file itself first, checks those paths, and gives Compose a copy with them written out (`.aihub/compose` in the
+project's folder). A path outside the project's folder, on the network or with a variable in it is refused before Compose runs; files of the project
+work as usual. A compose file written in a way the check cannot read (tags such as `!reset`, for one) is refused too, with the line. A build may not
+take an SSH key file from outside, and `use_api_socket`, `provider` and the volumes of another project's container are refused.
+
+Values a deploy needs from the computer belong in its deploy keys (`aihub.py secrets`), as `${NAME}` in the compose file.
+
 Ports, images, networks and everything else are the project's own choice. A published port is reachable as written, so publish on
 `127.0.0.1` unless something in front of it (a reverse proxy with a login) should be the way in.
 

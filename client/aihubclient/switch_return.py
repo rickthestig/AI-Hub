@@ -10,14 +10,19 @@ import re
 import shlex
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
 def parse_reset(ms, text, now):
     """When a limit message says it resets, as a timestamp; None if it does not say. Understands "resets 3pm", "resets at 15:30",
-    "resets 5pm (UTC)", "in 45 minutes" / "in 2 hours" and a ten-digit Unix time. Two minutes are added so the switch back does not arrive early."""
+    "resets 5pm (UTC)", a day ("resets 2027-01-01 00:00 UTC", "resets Jan 1, 2027": reset_date, aihub-1.102.0), "in 45 minutes" / "in 2 hours" and a
+    ten-digit Unix time. Two minutes are added so the switch back does not arrive early."""
+    from .reset_dates import reset_date, zone
     text = text or ''
+    day = reset_date(text, now)
+    if day:
+        return day + 120
     m = re.search(r'resets?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(\s*([^)]+?)\s*\)|\s+(UTC|GMT|Z)(?:([+-]\d{1,2}(?::?\d{2})?))?(?=\b|$))?', text, re.I)
     if m and (m.group(3) or m.group(2)):
         hour, minute = int(m.group(1)), int(m.group(2) or 0)
@@ -25,23 +30,7 @@ def parse_reset(ms, text, now):
             hour = hour % 12 + (12 if m.group(3).lower() == 'pm' else 0)
         if hour < 24 and minute < 60:
             tz_label = (m.group(4) or ((m.group(5) or '') + (m.group(6) or ''))).strip()
-            tz = None
-            if tz_label:
-                up = tz_label.upper()
-                if up in ('UTC', 'GMT', 'Z'):
-                    tz = timezone.utc
-                else:
-                    om = re.fullmatch(r'(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?', up)
-                    if om:
-                        sign = 1 if om.group(1) == '+' else -1
-                        mins = int(om.group(3) or 0)
-                        if mins < 60:
-                            with contextlib.suppress(ValueError):
-                                tz = timezone(timedelta(seconds=sign * (int(om.group(2)) * 3600 + mins * 60)))
-                    else:
-                        with contextlib.suppress(Exception):
-                            from zoneinfo import ZoneInfo
-                            tz = ZoneInfo(tz_label)
+            tz = zone(tz_label)
             if tz is not None:
                 dt_now = datetime.fromtimestamp(now, tz)
                 at_dt = dt_now.replace(hour=hour, minute=minute, second=0, microsecond=0)

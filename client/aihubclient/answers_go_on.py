@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import answers, task_live, task_talk
+from . import agent_stream, answers, task_live, task_talk
 
 NOT_THERE = 'That session went on without this, or is no longer there, so nothing was sent to it. Look at it on that computer.'
 
@@ -101,7 +101,17 @@ def run(hub, t, folder, ms, entries, reg, opts):
             hub.undo_keep(root, agent, 'task', 15.0)
         minutes, live = float(opts.get('minutes', tasks.MINUTES)), task_live.current(t['id'])
         if live:
-            code, out, err = task_live.run(lambda more, so_far: first if more is None else argv(ms, spec, entry, more, mine['session']), cwd, minutes, env, live)
+            stream = agent_stream.start(hub, ms, agent, spec)   # aihub-1.102.0
+            while True:
+                def leg(more, so_far, stream=stream):
+                    line = first if more is None else argv(ms, spec, entry, more, mine['session'])
+                    return stream.dress(line) if stream else line
+                code, out, err = task_live.run(leg, cwd, minutes, env, live, stream=stream)
+                if not (stream and stream.refused(code, err)):
+                    break
+                stream = None
+            if stream:
+                stream.report(ms)
         else:
             code, out, err = tasks.run_agent(first, Path(cwd), minutes, env)
         with (Path(folder) / 'run.log').open('a', encoding='utf-8') as f:

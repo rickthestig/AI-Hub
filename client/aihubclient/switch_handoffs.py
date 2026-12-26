@@ -193,6 +193,7 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
     log_path = root / '.aihub' / f'headless-{hid}.log'
     log_path.parent.mkdir(parents=True, exist_ok=True)
     minutes = float(conf.get('headless_minutes', 60))
+    from .run_failure import failure, no_colours, used_up   # aihub-1.102.0
     out = []
     try:
         project = (ms.aihub.load(root / '.aihub' / 'state.json') or {}).get('project') or ''
@@ -229,10 +230,10 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
         if code == 0:
             return entry, output
         if isinstance(code, int) and ms.OUT_OF_USAGE.search(output[-4000:]):
-            out.append(label)
+            out.append((label, ms.parse_reset(no_colours(output[-4000:]), time.time())))
             continue
-        raise RuntimeError(f"{label} {'ended with status ' + str(code) if isinstance(code, int) else code}. Log: {log_path}\n{output[-400:].strip()}")
-    raise ms.OutOfUsage('Every model here is out of usage (' + ', '.join(out) + ')')
+        raise RuntimeError(failure(out, label, code, output, '') + f'\nLog: {log_path}')   # aihub-1.102.0: a model that was out before it is said first
+    raise ms.OutOfUsage('Every model here is out of usage (' + used_up(out) + ')')
 
 
 def headless_pickup(ms, conf, reg, root, h, project, revision, note, args):

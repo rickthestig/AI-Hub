@@ -1,0 +1,256 @@
+# Older versions
+
+One line for each version whose notes are no longer kept as a page of their own, newest first. Versions before 1.88.0 had no page: the [README archive](../readme-archive.md) tells of them.
+
+<!-- aihub:older -->
+- **1.300.0** Any file opens by its name from anywhere, a search can be narrowed and kept, and a text can be replaced in a whole project in one save.
+- **1.299.0** Files and folders in a project can now be renamed, moved, copied and removed like files on your own computer.
+- **1.298.0** A file you open large, or a canvas, now has a link you can copy and open on any device.
+- **1.297.0** This version turns a project's real history into a write-up for a CV, a portfolio page, a status update, a handover, or answers to the questions somebody would ask about it.
+- **1.296.0** See what happened across all your projects on any day or in any week, and copy it as text for a stand-up, a timesheet or a lab journal.
+- **1.295.0** A long list of projects can now be sorted into groups, each project with its own colour and mark, so you find the right one at a glance.
+- **1.294.0** A project can now have a canvas: a board of cards, files and tasks joined by arrows, which you and your agents both read and change.
+- **1.293.0** Open any text file and see who wrote each line and what was asked, ask for a change right at the lines, and tick boxes in your lists.
+- **1.292.0** Quick notes keep a thought, a link or a picture in two seconds and sort it later into a task, a memory or a project file.
+- **1.291.0** Skills, Memories, the board's sub agents and Connect devices now put what you use most first, with the rest one press away, so each page is quicker to read.
+- **1.290.0** **Keeps coming back** on Status now names the test that failed, and lets go of what is over.
+- **1.289.0** Settings and project pages are now short lists of panels, each one press away, so a page reads at a glance.
+- **1.287.0** The Status page is calmer and easier to scan: what needs you comes first, each line says one thing, and the rest is one press away.
+- **1.286.0** The project header, the main menu, the board and Settings now show only what you need most of the time, with the rest one press further in and nothing taken away.
+- **1.285.2** **File explorer on a phone in desktop mode or in a small window.** Names were squeezed to one letter per line. The explorer now goes by the room it has: with little room it shows one list and opens a file over the page, and with more it puts the preview beside it.
+- **1.285.1** Small fixes after a look at the new Home and file explorer in a real browser, on a wide screen and at a phone's width.
+- **1.285.0** Home is one page of widgets now, notifications are in one place, and the file explorer has a new look.
+- **1.284.0** This version signs the audit trail, so a change made directly in the database shows.
+- **1.283.0** A computer can now take a new client only after you signed it, and an agent that runs with nobody there leaves a project's own settings out.
+- **1.282.0** Signing in can be made stricter, for a workplace's rules or your own, and the hub's code is scanned for known faults on GitHub.
+- **1.281.0** This version can run the hub's cryptography in a FIPS 140-validated module for people whose rules ask for one.
+- **1.280.2** A flow waits for your approval, also when somebody presses Resume.
+- **1.280.1** Small things put right on the screens of 1.269.0 to 1.280.0.
+- **1.280.0** This version finds an old conversation with an agent on whichever of your computers it happened, so you can carry on with it.
+- **1.279.0** The same tools and permissions for your agents on every computer.
+- **1.278.0** See which errors an app's log has since a deploy that it did not have before, and give one to an agent.
+- **1.277.0** See what isn't saved yet, on which computer, and save it from where you are.
+- **1.276.0** Everything that runs by itself is on one page, and a person can be a step in a flow.
+- **1.275.0** The Work Log, the board and Home stay fast with thousands of finished tasks.
+- **1.274.0** Use up what your plan would lose at its reset, with work you marked for it.
+- **1.273.0** Say how much may wait for you, and agents stop piling up more.
+- **1.272.0** New packages are looked at first.
+- **1.271.0** Take one task's work back out and keep everything that was saved after it.
+- **1.270.0** Every way into your hub that somebody opened is now on one page, so you can see what is open and close what shouldn't be.
+- **1.269.0** Four places are easier to read: What's new, Thinking, a project's Tools and two explanations.
+- **1.268.2** Four more small things put right.
+- **1.268.1** 23 small things put right on the screens that came with 1.262.0 to 1.268.0, after a look at them signed in.
+- **1.268.0** Small tasks can think little and hard ones much, so your plan lasts longer.
+- **1.267.0** An agent that goes in circles is paused, and you are asked.
+- **1.266.0** Get files back that an agent wiped before they were saved to the hub.
+- **1.265.0** Your computers can follow a hub release by themselves, one first and then the others.
+- **1.264.0** See what the agents are going to do before they do it, and what they took for granted afterwards.
+- **1.263.0** What you decide once reaches every agent, and small decisions take one press.
+- **1.262.0** Alerts now take you to what they are about and stop repeating the same fault, and a laptop marked Comes and goes can sleep without raising an alarm.
+- **1.261.2** This version removes an error that showed when you opened a project by its link; nothing needs updating on your computers.
+- **1.261.1** This version sets right small things that a look at the newest screens showed; nothing needs updating on your computers.
+- **1.261.0** A project can now have an address that a script or a service outside the hub calls to start work you wrote beforehand, and, as installed, each task it starts for an agent waits for your yes.
+- **1.260.0** Show someone without an account how it's going.
+- **1.259.0** Give a task to a person, yourself included, and let agent work wait until it is done.
+- **1.258.2** This version makes sure that work which waits for your yes really waits; nothing needs updating on your computers.
+- **1.258.1** This version fixes 39 faults that a look through the signed-in portal found; nothing needs updating on your computers.
+- **1.258.0** AI Hub 1.258.0 wakes a sleeping computer when work waits for it.
+- **1.257.0** Say how much a board task may use. At about that price its agent stops and waits for you.
+- **1.256.0** See what the work your plan did would have cost by use.
+- **1.255.0** Copy a project to try another way, and see what runs next in your own calendar.
+- **1.254.0** AI Hub 1.254.0 shows on each project's Overview what would help an agent find its way there, with a button on each line to act on it.
+- **1.253.0** Ask a finished session what is worth keeping, and decide on each suggestion yourself.
+- **1.252.0** Ask the hub a question in your own words, and see what it holds about it.
+- **1.251.0** When an agent on one of your computers asks whether it may do something, you can now answer from your phone or any browser. It is off until you switch it on at a computer (client aihub-1.96.0).
+- **1.250.0** Bring in the rules and chats you already have, and pick what to keep as memories.
+- **1.249.0** The same failure in several runs is now one line on Status.
+- **1.248.0** Status now opens with what is wrong, in plain words, and one button or the steps to fix it.
+- **1.247.0** Board tasks can now run on Codex Cloud or Claude Code in the cloud, on your own plan, and come back as a change you review.
+- **1.246.0** You can now open a running preview on your phone or any other device.
+- **1.245.0** Issues, failed checks and pull requests on GitHub or GitLab can become work for your agents. Off until you switch it on.
+- **1.244.0** See the board as a table, make more pages of widgets, and keep prompts and tasks with blanks to fill in. Nothing needs updating on your computers.
+- **1.243.0** Reading a change is easier: its files come in an order that tells the story, read marks follow you, and notes on a line reach the agent that made the change.
+- **1.242.0** Flows can start by themselves, work can be sent later, and your week ahead is on one page.
+- **1.241.1** This version stops asking for your approval while an agent is still saving a big change in several parts; nothing needs updating on your computers.
+- **1.241.0** You can now talk with an agent from the portal or your phone, and send pictures and files with a request.
+- **1.240.0** Your widgets now take you to the projects, tasks and other things they show, and you can start from ready-made ones. Nothing needs updating on your computers.
+- **1.239.0** You can now change, order, find and act on board tasks where you see them. Nothing needs updating on your computers.
+- **1.238.0** An outage or a power cut no longer costs you an alert or a routine. Run `python aihub.py update` on each computer for the part about power cuts (client aihub-1.92.0).
+- **1.237.0** Shared projects, replaced keys, skills and the Git link now keep what you set up and what you approved.
+- **1.236.0** You can now arrange Home, Status and your own page by dragging their widgets where you want them and pulling their edges to resize them.
+- **1.235.0** A project folder that is not a Git repository now follows its `.gitignore` files, so files you never meant to share stay on your computer.
+- **1.234.0** The hub now marks hidden or planted instructions in the texts your agents share, so you can see what an agent may be reading without your knowledge.
+- **1.233.0** This version lets a project act when something happens: add an item to the board, run a routine or send an alert.
+- **1.232.0** Setting up a computer, updating the hub and adding a second computer now work for every kind of install.
+- **1.231.0** The portal keeps your place, stays on the project and task you chose, and says so when something could not load. Nothing needs updating on your computers.
+- **1.230.0** This version makes saving and syncing on your computers safer, so a failure or a conflict no longer loses work or holds up the rest.
+- **1.229.0** A memory that was saved over or deleted can now be brought back, and a save made in the portal no longer overwrites a change made meanwhile.
+- **1.228.0** One thing going wrong no longer stops everything else: a bad answer on the board, a job that fails in the background, a half-written backup or a full disk.
+- **1.227.0** This version lets you reopen What's new from the Settings menu or Help, find settings with Jump to and copy a computer's id, and it tidies several screens.
+- **1.226.0** Every yes or no question in the portal is now a pop-up that says what is about to happen and names its buttons for the act.
+- **1.225.0** The hub explains its own words where you meet them, and its guides can be read inside the portal. From the usability audit (docs/audits/qol-2026-12-21/usability.md, findings Q-26 and Q-27 and feature idea 5).
+- **1.224.0** After the hub updates, the portal tells you what changed, once.
+- **1.223.0** Copy buttons where you need them, and a link (or a code for your phone) to the page you are on.
+- **1.222.0** The browser tab says when the hub needs you, and messages that vanished can be read again.
+- **1.221.0** When the hub cannot be reached, the portal now says so once, keeps trying, and catches up by itself.
+- **1.220.0** A list of every keyboard shortcut, a few new ones, and Jump to in both looks and on a phone.
+- **1.219.0** Uploading files in the portal shows what it will do before it does it, and files can be dropped or pasted. Until now Upload files sent everything to the top folder at once and replaced files of the same name without a word.
+- **1.218.0** A project can be renamed, and its description edited, after it is made. Until now a typo in a project's name was permanent.
+- **1.217.0** Display choices: each person decides how dates, times and money are written for them, and the choices follow their account from one browser to the next. From the quality-of-life audit (docs/audits/qol-2026-12-21/: usability Q-16 and feature idea 7, generic A9, A10, A14 and A15).
+- **1.216.0** Docker workers can now run on any provider you add, not only on the four the hub was built around. With client aihub-1.89.0.
+- **1.215.0** Memory housekeeping. The Memories page stays usable with hundreds of memories: sort them, rename and move one, do one thing to many at once, and take them out to a file or bring them in from one.
+- **1.214.0** Undo instead of "Are you sure?". Deleting a memory, a scheduled task, a widget on Home or a lesson no longer stops to ask. The item goes at once, and a message says what was deleted with an Undo button for ten seconds.
+- **1.213.1** A fix found while the feature releases after 1.210.2 were going through the deploy gate.
+- **1.213.0** A layout for tablets and half-width windows, and the task you open on the Board now sits beside the board instead of over it.
+- **1.212.0** One-person and team views. A hub for one person no longer shows every organisation setting in the open, and a hub for several people can tell your computers from everyone's. Nothing was removed or switched off on either kind of hub.
+- **1.211.0** Questions in the portal's own pop-ups. The portal used the browser's grey boxes to ask for text and to show results: no title, no named buttons, no dark theme, and some expected an exact word typed by hand.
+- **1.210.2** Two fixes from the first look at the signed-in portal in a real browser (docs/audits/qol-2026-12-21/browser-look.md).
+- **1.210.1** A quality-of-life pass over the portal: messages you can see, fields you can reach and read, a calmer phone layout, and example text that no longer assumes one person's setup. From a code audit of the whole portal (docs/audits/qol-2026-12-21/).
+- **1.210.0** Two pilots you can switch on and off: a shorter main menu, and Settings grouped by area.
+- **1.209.0** The graph starts at the change you are looking at, and offline edits are settled field by field.
+- **1.208.0** See why a project's spending caps, internet access or automation have the value they have.
+- **1.207.0** Review a repair with its before-and-after checks, its changes, and a way to ask the author for changes.
+- **1.206.0** Home tells you what happened while you were away, what runs next, and why a task is stuck.
+- **1.205.0** An action whose answer got lost no longer leaves you guessing, and your choices say how long they last.
+- **1.204.0** Your review notes stay yours, and closing a pop-up brings you back to the right place.
+- **1.203.0** Creating a project makes exactly one, even when the connection drops.
+- **1.202.0** Keyboard use that does what you expect.
+- **1.201.0** A review page that says what you are deciding before it shows the evidence.
+- **1.200.0** Automation windows say exactly what they mean, and a Work Log part that fails no longer hides.
+- **1.199.0** Find a setting by saying what you want: "stop spending", "keep working overnight", "undo an update".
+- **1.198.0** Open a project's tests, changes, graph or automation from the project itself, in two taps.
+- **1.197.0** Try the hub on a practice project before you set anything up: nothing is saved, sent or spent.
+- **1.196.0** A calmer Home you can try and switch back from: what needs you, where to pick up, and the rest folded.
+- **1.195.0** The board reads at a glance: one status per card, a list on a phone, and a task pop-up that starts with what is going on.
+- **1.194.1** Board cards open again, and Home reads well on a phone.
+- **1.194.0** Review projects and queue comments, task edits and plans while offline; the hub settles them when you are back.
+- **1.193.0** Check a plugin before you install it, try it in a test hub of its own, and see what an update adds before you agree.
+- **1.192.0** Hand a partner hub one job on the files you approve, and review its result before anything is published.
+- **1.191.0** Let your GPU computers share their local models, with work placed where the model is already loaded.
+- **1.190.0** Set how fast each project must come back and how much work it may lose, and see who would miss.
+- **1.189.0** See where projects and worker computers have moved away from what you set, and bring them back when you approve.
+- **1.188.0** See an outage across services as one incident, and fix it on your own say-so.
+- **1.187.0** Plan and rehearse a release across several services.
+- **1.186.0** Give every piece of work its own test data and services.
+- **1.185.0** Step in on an agent's task, fix it and hand it back.
+- **1.184.0** Reopen a failure on another computer with exactly the inputs it had.
+- **1.183.0** Catch changes that pass alone but break together, before either lands.
+- **1.182.0** Report a problem with one redacted file you have read first.
+- **1.181.0** See what new routing rules would have done before you adopt them.
+- **1.180.0** Carry a working project setup to another hub in one file.
+- **1.179.0** Tell agents once what was decided, with the evidence, and give each task only what it needs.
+- **1.178.0** Board work in a fair order, with room kept for what you ask for.
+- **1.177.0** Know which projects an API change breaks before you approve it.
+- **1.176.0** When a scheduled test starts failing, find the save that broke it.
+- **1.175.0** Decide per project what may happen by itself, and stop it with one press.
+- **1.174.0** One page per thing to decide, with everything you need on it, also from your phone.
+- **1.173.0** See what board work was estimated, what is held, what it really cost and what is still unknown, without mixing them.
+- **1.172.0** Watch the hub catch and repair a regression on your always-on computer, then decide.
+- **1.171.0** Hand off to another computer and keep talking: the agent there picks up the same conversation.
+- **1.170.0** See what a change to one file reaches before you make it, with the evidence for every step.
+- **1.169.0** Similar results under your searches.
+- **1.168.0** When a scheduled test fails, get a repair that was proven on a computer before you can approve it.
+- **1.167.0** Run a project's tests on a schedule on an always-on computer, also on days without saves.
+- **1.166.0** See what a setup needs before you move it to another computer, and have that computer rehearse it without changing anything.
+- **1.165.0** Try each release on a stage first, watch it after it goes live, and go back only to a version known to fit.
+- **1.164.0** Compare agents, models, instructions and skills on the same past tasks before you change where work goes.
+- **1.163.0** Say what done means for board work, see where it stands against the exact change, and try that change running before you approve it.
+- **1.162.0** A one-press drill shows the board recovering from a lost computer without anyone stepping in.
+- **1.161.0** The hub's own start page is less than half its old size, and merging notes no longer buries an open question.
+- **1.160.0** The board stops overfilling a computer's disk and reads resource requests the way you wrote them.
+- **1.159.0** Saves no longer fail their deploy just because the tests take too long, and Home now shows how far each deploy has got.
+- **1.158.0** Set a project up for the kind of work it does, preview every change, and undo it in one step.
+- **1.157.0** Recipe flows, impact links and a hub assistant. Client unchanged (aihub-1.80.0).
+- **1.156.0** Replay board work, and capacity across computers. Client unchanged (aihub-1.80.0).
+- **1.155.0** The Work Log: one board task's whole history, and search, reports and health across your work. Client unchanged (aihub-1.80.0).
+- **1.154.0** The board now checks what a worker says it did against what it actually saved. Client aihub-1.80.0.
+- **1.153.2** A Docker deploy now leaves the project ready to use. Client aihub-1.79.0.
+- **1.153.1** Board workers can run projects that need Python 3.12 or newer. Client aihub-1.78.1.
+- **1.153.0** This version lets the board deploy a project into a Docker Compose stack on one of your own computers, a new stack or one already running, without setting up a home computer by hand first.
+- **1.152.0** Board work no longer goes round and round when a worker's patch does not fit the revision it started from. Client aihub-1.77.0.
+- **1.151.0** You can now save how your hub is set up to work as one file, load it on another hub, and roll it back. No client update is needed.
+- **1.150.0** Routines can now do set jobs on a project by themselves: a status, a summary of the changes, a README or release notes proposal, a failed-check summary, or a look for duplicate tasks on the board. No client update is needed.
+- **1.149.0** You can now set rules for where the board sends work, for the whole hub or one project, without code, and try them in a dry run first. No client update is needed.
+- **1.148.0** Docker worker computers can measure how fast a worker starts, and can be told how many workers to start at once. Client aihub-1.76.0.
+- **1.147.0** You can now get a model into a computer's own Ollama from the hub, after you confirm it, and set limits for local AI work on each computer. Client aihub-1.75.0 is needed on each computer that should do it.
+- **1.146.0** Docker workers pick up a new hub version sooner and more safely. Client aihub-1.74.0.
+- **1.145.0** You can now test a local model a computer found, and the Setup and routing screen says which model sizes each computer suits. Client aihub-1.73.0 is needed on each computer that should run tests.
+- **1.144.0** Computers can now tell the hub which GPUs and local model services they have, when you allow it. Client aihub-1.72.0 is needed on each computer that should look.
+- **1.143.0** Docker board workers waste less time and usage: they resume on the model that last worked, offer every model they can run, and check their images far less often. Client aihub-1.71.0.
+- **1.142.0** A new read-only screen, Settings, General, Setup and routing, shows what your hub can use for AI work and where each kind of work would go now. No client update is needed.
+- **1.141.0** The board now shows who has each task's work, warns when nobody takes it or its agent goes quiet, and moves finished work to review as soon as the answer arrives. Hub only: no client update is needed.
+- **1.140.2** Move to review on the board now works while a finished task's advisory review is running. Receivers need client aihub-1.70.2 (Docker workers update themselves when idle, or run `aihub.py update`).
+- **1.140.1** Board workers move down the fallback chain at once when a provider answers 429. Receivers need client aihub-1.70.1 (Docker workers update themselves when idle).
+- **1.140.0** Board workers now have a Codex sign-in of their own, made with a device code, so signing in or out of Codex on your own computer no longer breaks them.
+- **1.139.2** Board workers now move down the fallback chain when a provider refuses, every time. Receivers need client aihub-1.69.0 (Docker workers update themselves when idle).
+- **1.139.1** Board tasks stuck in To do on a Docker project now go to Codex or Claude Code on your plan when the OpenCode worker's own providers are out of usage.
+- **1.139.0** One fallback chain for board workers, by provider, with Codex and Claude Code in it. Client aihub-1.68.0.
+- **1.138.0** A skill and plugin marketplace between hubs, off by default.
+- **1.137.0** Board tasks can run on Codex with your ChatGPT plan or Claude Code with your Claude plan, in the same Docker worker as OpenCode. Client aihub-1.67.0.
+- **1.136.1** Finished board work lands instead of starting over. Client aihub-1.66.1.
+- **1.136.0** Docker workers update themselves after a deploy, and an OpenCode config is tested before any worker uses it. Client aihub-1.66.0.
+- **1.135.0** A hosted mode, off by default, where one control service runs a separate hub for each team.
+- **1.134.0** Send board work to review when you choose, or let finished work skip review when working code matters most.
+- **1.133.0** Change a project's files right in the portal, with a diff before anything is saved.
+- **1.132.0** Find memories, skills and project files that are about the same thing, even when the words differ.
+- **1.131.0** Choose what OpenCode board workers can use, and keep their keys safe.
+- **1.130.0** A fuller OpenCode worker image, and a safe way to rebuild it.
+- **1.129.0** Policy as code: export the hub's rules as one file, review and keep it in version control, and load it on any hub, with a dry run first.
+- **1.128.1** Client aihub-1.61.1.
+- **1.128.0** Signed provenance: every save carries a signed record of which agent, computer, person and model made it, and exactly what it changed.
+- **1.127.0** Agent flight recorder: a record of what each agent did, kept encrypted and chained so a changed or removed entry shows.
+- **1.126.0** Detection rules: the hub watches what agents do and opens a case to review when one does something risky.
+- **1.125.0** A try-it demo hub: a hub anyone can open and try without a key, with sample projects, that goes back to its starting state every night.
+- **1.124.0** The impact map: when a library or an API changes in one project, the hub flags the other projects that use it, so a change in one place does not quietly break another.
+- **1.123.0** Every project now has a start page that keeps itself up to date, like the hub's own AI_CONTEXT.md.
+- **1.122.0** You can now watch a board task while an agent works on it, and step in.
+- **1.121.0** The board's UI review can now see the pages. Until now a leader judged a change to a user interface from the code alone.
+- **1.120.0** OpenCode workers fall back to another model when a provider fails. Until now an attempt used one model and stopped when its provider refused the work, so a big task, a review or (with escalation on) a retry sent to a Vibe Bridge model failed on Vibe's out-of-credits answer (HTTP 402) and never…
+- **1.119.0** This version adds the lessons loop: fixes that board reviews keep asking for are offered back as memories or skill changes, so agents stop repeating the same mistakes.
+- **1.118.0** This version adds compliance evidence: a report of what your hub's own settings and records show for SOC 2 and FedRAMP High, ready to hand to an auditor.
+- **1.117.0** This version makes the board hand work to another agent when one fails or runs out of usage, and go back to the other options when those are all out, instead of stopping.
+- **1.116.0** Read-only share links: show one project to someone who has no way into the hub.
+- **1.115.1** The computer's client (aihub-1.57.0) is reshaped into short, readable parts, with six security fixes from the client audit. The hub itself is unchanged.
+- **1.115.0** Each agent now has its own key, your account is set up whole when the hub is created, sign-in and passkeys moved into Settings, and the long Settings sections open in parts.
+- **1.114.1** A fix for the weekly digest added in 1.114.0.
+- **1.114.0** This version adds a weekly digest of agent work: once a week the hub tells you what every agent did across your projects, what looks stuck and what needs you.
+- **1.113.1** The Linux Flatpak of the desktop app now builds on GitHub.
+- **1.113.0** This version lets plugins collect data about what happens on your hub: which agents are working, board tasks at each stage with the agents' and reviewers' answers, what needs you, and hand-offs.
+- **1.112.0** This version lets you change a project's settings while its board work is running, and makes every board column fold like To do.
+- **1.111.2** The desktop apps are now built on GitHub after each release.
+- **1.111.1** The desktop apps now compile, and their alerts work on a hub that runs without a proxy in front.
+- **1.111.0** This version brings AI Hub desktop apps for Windows, macOS and Linux, so your hub can live in its own window with a tray icon and send its alerts as your computer's own notifications.
+- **1.110.0** Board reviews now check the code and the interface, workers can use your skills, and Docker workers can be given internet access to the sites you choose.
+- **1.109.0** Alerts on your phone are easier to live with: pick what reaches each phone in one step, set quiet hours, and tap an alert to land where you act on it.
+- **1.108.0** The board copes better with big items: tasks that belong together can go to one agent as a group, any task waiting in To do can be put on hold, and the To do column folds by item.
+- **1.107.0** One account for all your computers and apps, with your look and views following you from one device to the next, plus steadier board work when tasks run side by side.
+- **1.106.1** Board tasks that run side by side in a Docker project no longer fail because another task finished first. Needs client aihub-1.54.4 on the computers that run OpenCode board work.
+- **1.106.0** A new hub can now start from a saved backup of another hub, so moving a hub to another computer or install type takes a few minutes in the browser.
+- **1.105.0** Board work in Docker projects now finishes on its own: reviewed changes merge by themselves, and one computer can run several OpenCode tasks at once.
+- **1.104.10** An OpenCode board task whose review fails still hands in its finished work.
+- **1.104.9** A failed OpenCode board run now leaves its output on the computer, and its label comes from the error itself.
+- **1.104.8** A board worker now does its own task, not the whole item it belongs to.
+- **1.104.7** Board work in a Docker project no longer spends its time trying to install packages it cannot download.
+- **1.104.6** An OpenCode board task that runs out of time now says so.
+- **1.104.5** A board task that failed once no longer waits with nobody to take it, and workers are told which files the hub never keeps.
+- **1.104.4** Board tasks for a Docker project no longer wait while the same computer does other board work.
+- **1.104.3** The board's leader can now be set to a full model name such as Claude-Opus-5-5.
+- **1.104.2** AI Workspace Hub 1.104.2 keeps the board's leader on your computers' own agents for projects that run in Docker.
+- **1.104.1** AI Workspace Hub 1.104.1 fixes board items in Docker projects that were never broken down. No client update is needed.
+- **1.104.0** AI Workspace Hub 1.104.0 makes every backup one you can check, and lets one of your computers keep copies of it by itself.
+- **1.103.1** AI Workspace Hub 1.103.1 fixes three problems found in a review of unattended board work. Computers should run `python3 aihub.py update` to get client aihub-1.53.1.
+- **1.103.0** AI Workspace Hub 1.103.0 adds a file explorer and proper Markdown previews, and makes unattended board work easier to watch, recover and check.
+- **1.102.0** AI Workspace Hub 1.102.0 encrypts the sign-in secrets and backups your hub keeps, and warns you when a computer's key is sent over plain HTTP.
+- **1.100.0** AI Workspace Hub 1.100.0 adds plugins: widgets, agents and repeating board jobs that anyone can write and you can add to your hub without changing its code. The Agent Kit is now the first one, and it comes with the hub.
+- **1.99.0** AI Workspace Hub 1.99.0 keeps your projects' keys and passwords on your own computers: a project lists the names it needs, each computer fills in the values when it runs the work, and the hub never sees them.
+- **1.98.0** AI Workspace Hub 1.98.0 lets board work ask for a folder outside its own and wait for your answer (applied as folder permissions for Claude Code), and stops making you approve its tools first.
+- **1.97.0** AI Workspace Hub 1.97.0 lets you draw your widgets as charts, keep only the rows you care about, and choose which of the Right now tiles to show.
+- **1.96.0** AI Workspace Hub 1.96.0 keeps a save that clashes with another agent's work, so you can choose what to keep instead of losing it.
+- **1.95.0** AI Workspace Hub 1.95.0 lets you set checks that a saved revision must pass before a home computer puts it live.
+- **1.94.0** AI Workspace Hub 1.94.0 adds a setup guide that helps you choose how a new hub works.
+- **1.93.0** AI Workspace Hub 1.93.0 lets agents propose changes to a project that wait for your approval before they land.
+- **1.92.0** AI Workspace Hub 1.92.0 lets you arrange your pages with panels you can reorder, remove and build yourself.
+- **1.91.0** AI Workspace Hub 1.91.0 makes search across your hub easier to scan, with one list of the best matches first.
+- **1.90.0** AI Workspace Hub 1.90.0 adds a dependency tracker, so each project can watch the packages it uses for newer versions and known security problems.
+- **1.89.0** Hub 1.89.0 tidies the board: finished work moves to a Completed page and each project's Overview, and jobs that come back again and again wait in one group instead of crowding the columns.
+- **1.88.0** Hub 1.88.0 makes what the hub sends to Git describe itself: clearer commit messages, release notes for each version, and a README that gets a full rebuild only when a version really calls for one.

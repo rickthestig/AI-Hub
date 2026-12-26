@@ -7,6 +7,7 @@ let boardLiveTimer=null;
 
 function boardLivePart(t){
   const box=el('div',undefined,'board-live'),state=el('p',undefined,'muted small-note'),out=el('pre','','board-live-out');
+  const none=el('p','','muted board-live-none');out.hidden=none.hidden=true;   // 1.323.0: an empty box says why it is empty
   out.setAttribute('aria-live','off');out.tabIndex=0;
   const controls=el('div',undefined,'board-live-controls'),history=el('ol',undefined,'board-events board-live-steers');
   const note=bArea('','A note for the agent: what to change or check. It stops, reads this, and carries on.',4000);note.rows=3;
@@ -17,8 +18,8 @@ function boardLivePart(t){
     await steer('takeover')});
   const row=el('div',undefined,'actions');row.append(send,pause,resume,take);
   controls.append(note,row);
-  box.append(state,out,controls,el('h4','Steers'),history);
-  let have=0,stopped=false,seen=false;
+  box.append(state,out,none,controls,el('h4','Steers'),history);
+  let have=0,stopped=false,seen=false,half='';
   async function steer(kind,text){
     await api('board_steer',{task:t.id,kind,text:text||''});
     notice({nudge:'Note sent. The agent gets it in a few seconds.',pause:'Pausing the agent.',resume:'The agent goes on.',takeover:'Stopping the agent. The task moves to Needs you.'}[kind]);
@@ -28,7 +29,11 @@ function boardLivePart(t){
     const [word,tone]=BOARD_LIVE_STATES[v.state]||['Waiting for output','neutral'];
     state.replaceChildren(pill(word,tone),' '+(v.steerable?'You see what the agent prints, a few seconds behind. Secrets the hub knows are taken out.':v.why||''));
     const wasEnd=out.scrollTop+out.clientHeight>=out.scrollHeight-8;
-    if(v.cut){out.textContent='[earlier output not kept]\n'+v.text}else if(v.text){out.textContent+=v.text}
+    if(v.cut)half='';
+    let text=half+(v.text||'');const part=/\x1b(?:\[[0-?]*[ -\/]*|\][^\x07\x1b]{0,200})?$/.exec(text);   // 1.323.0: a colour code cut in two between two looks waits for its other half
+    half=part?part[0]:'';if(part)text=text.slice(0,part.index);if(typeof termPlain==='function')text=termPlain(text);
+    if(v.cut){out.textContent='[earlier output not kept]\n'+text}else if(text){out.textContent+=text}
+    out.hidden=!out.textContent.trim();none.hidden=!out.hidden;none.textContent=v.state==='ended'?'It printed nothing.':'Nothing printed yet. Some agents only print when they finish.';
     if(out.textContent.length>400000)out.textContent=out.textContent.slice(-300000);
     if(wasEnd)out.scrollTop=out.scrollHeight;
     have=v.total;

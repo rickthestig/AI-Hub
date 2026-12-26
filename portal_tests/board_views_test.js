@@ -36,6 +36,7 @@ vm.runInContext(read('board-views'),env);
   same(env.bvStatus(t1),{text:'Waiting for a worker · 8 min',kind:'warn'});
   assert.equal(env.bvStatus(t2).text,'Waiting for 1 prerequisite');
   same(env.bvStatus(t3),{text:'Ready for your review',kind:'warn'});
+  same(env.bvStatus({...t3,note:'Stopped at about $1.00, your limit was $1.00',cost:{stopped:{}}}),{text:'Needs you: Stopped at about $1.00, your limit was $1.00',kind:'warn'});   // hub 1.323.0
   assert.equal(env.bvStatus(t4).text,'Paused · resume it to go on');assert.equal(env.bvStatus({...t4,flow_waits:'approval'}).text,'Waits for your approval in its flow');assert.equal(env.bvStatus({...t4,flow_waits:'person'}).text,'Waits for a person in its flow');
   assert.equal(env.bvStatus({status:'todo',kind:'product',parts:{done:1,todo:2}}).text,'1 of 3 tasks done');
   // Hub 1.307.0: what its project holds it for, in the words of a card, and no "Being broken into tasks" for an item nobody may start.

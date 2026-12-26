@@ -26,7 +26,7 @@ KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_sta
  ('create_receipts','caller'),('deploy_found','device'),('dr_findings','device'),('fx_instances','host'),('git_proposals','key'),('git_proposal_saves','key'),
  ('handoff_reports','device'),('handoffs','claimed_by'),('talks','device'),('talks','target'),('install_rehearsals','computer'),('mp_loaded','computer'),('mp_requests','host'),('mt_runs','device'),
  ('opencode_key_uses','device'),('opencode_setup_runs','computer'),('peer_shares','key'),('pj_jobs','key'),('plan_signin_holds','device'),
- ('plan_signin_logins','device'),('release_good','home'),('release_runs','home'),('release_runs','stage_device'),('removal_asks','key'),('rl_runs','host'),('rl_runs','drill_key'),
+ ('plan_signin_logins','device'),('plan_signin_ended','device'),('release_good','home'),('release_runs','home'),('release_runs','stage_device'),('removal_asks','key'),('rl_runs','host'),('rl_runs','drill_key'),
  ('routing_seen','device'),('rp_runs','host'),('secret_presence','device'),('setup_found','device'),('setup_jobs','device'),('setup_managed','device'),
  ('setup_tests','device'),('skill_installs','caller'),('skill_subscriptions','by'),('skill_usage','caller'),('skill_use_log','caller'),('staged_by','device'),('usage_alert_rules','target'),
  ('usage_alert_state','who'),('usage_budget_alerts','who'),('usage_budgets','target'),('usage_reports','device'),('usage_tokens','key'),
@@ -37,11 +37,14 @@ KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_sta
  ('unsaved_computers','device'),('unsaved_folders','device'),('unsaved_asks','device'),   # 1.277.0 (hubstore/unsaved.py)
  ('client_signatures','device'),   # 1.283.0 (hubstore/client_signatures.py)
  ('app_error_looks','device'),('app_errors','device'),   # 1.278.0 (hubstore/app_errors.py)
+ ('bi_runs','device'),   # 1.325.0 (hubstore/break_in.py)
+ ('at_runs','device'),   # 1.322.0 (hubstore/app_tester.py)
  ('tool_reports','device'))   # 1.279.0 (hubstore/tool_list.py)
 KM_LISTS=(('secret_names','computers'),('inbox_rules','allowed'),('plans','keys'))   # plans: 1.256.0 (hubstore/plans.py)
 KM_TEXT_EARLY=(('live_checks','settings'),('mt_schedules','hosts'),('release_rules','rules'))
 KM_TEXT=(('board_tasks','avoid'),('conv_carry','recipients'),('conv_carry','wrapped'),('eval_runs','variants'),('event_rules','params'),('git_links','settings'),
- ('meta','value'),('recipe_flows','steps'),('route_rules','rules'),('tasks','actors'),('tracker_links','settings'))
+ ('meta','value'),('recipe_flows','steps'),('route_rules','rules'),('tasks','actors'),('tracker_links','settings'),
+ ('experiments','plan'),('experiments','frozen'),('exp_trials','who'))   # 1.324.0: the computer or model an experiment goes on with; its fingerprint stays the one of the start
 # Rows of KM_ROWS and KM_EARLY of which a key may have only one with the same values here: a unique index says so, or (the board's roster, usage
 # alert rules) two would do the same thing twice. links_cases.py fails for a unique index over a moved column that is not listed.
 KM_ONE={('usage_tokens','key'):('event',),('usage_budgets','target'):('scope',),('board_agents','target'):('agent','model'),
@@ -71,9 +74,13 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
 KM_STAYS['client_signatures.key']=KM_STAYS['client_signatures.who']=_OTHER   # 1.283.0: an SSH key's public half, and a person
 KM_STAYS['plugin_asks.who']=KM_STAYS['plugin_items.by_who']=KM_STAYS['plugin_items.value']=_OTHER   # 1.310.0: names, and what a plugin keeps (hubstore/plugin_store.py)
 KM_STAYS['quick_notes.owner']=_OTHER   # 1.292.0: a person (hubstore/quick_notes.py)
+KM_STAYS['pl_says.who']=KM_STAYS['pl_leads.owner']=KM_STAYS['pl_leads.settings']=_OTHER   # 1.320.0: a person, and limits with a computer's own id (hubstore/lead_store.py)
 KM_STAYS['my_words.owner']=_OTHER   # 1.305.0: a person (hubstore/my_words.py)
+KM_STAYS['experiments.owner']=_OTHER   # 1.324.0: a person (hubstore/experiments_store.py)
 KM_STAYS['circle_runs.steps']=_OTHER   # 1.267.0: how many steps repeat (hubstore/circles.py)
 KM_STAYS['wl_sums.hosts']=_OTHER   # 1.275.0: made from the hand-offs, and made again when their key moves (hubstore/work_sum.py ws_forget)
+KM_STAYS['bi_projects.computer']=_OTHER   # 1.325.0: a computer's own id, not a key's (hubstore/break_in.py)
+KM_STAYS['at_runs.steps']=_OTHER   # 1.322.0: how many steps a run made (hubstore/app_tester.py)
 KM_STAYS['app_errors.key']=_OTHER   # 1.278.0: what tells one error from another (hubstore/app_errors.py)
 
 with connect() as c: c.execute('CREATE TABLE IF NOT EXISTS key_moved(old TEXT NOT NULL,new TEXT NOT NULL,what TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(old,new,what))')

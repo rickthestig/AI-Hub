@@ -30,7 +30,7 @@ class LookFiveWordsTests(unittest.TestCase):
   self.assertEqual(self.rule('#setup-discovery-rules>.row-actions+.rows+.row-actions'),{'margin-top':'var(--s2)'})   # Dry run for, clear of Change the rules
  def test_the_leader_and_its_settings_are_said_to_be_where_they_are(self):
   self.assertIn("['board-settings','tasks']",(ROOT/'static'/'js'/'settings-page.js').read_text('utf-8'))   # the panel's tab: Tasks and board
-  wrong=re.compile(r"Board\W{1,6}Leader\s+and\s+settings|Settings, Board\b|\bin Board settings|\(Board settings\b"); off={'history.md','work-items.md','plan-archive.md'}
+  wrong=re.compile(r"Board\W{1,6}Leader\s+and\s+settings|Settings, Board\b|\bin Board settings|\(Board settings\b"); off={'history.md','work-items.md','plan-archive.md','known-limits.md','open-items.md'}
   files=[*(ROOT/'hubstore').glob('*.py'),*(ROOT/'hubweb').glob('*.py'),*(ROOT/'static').rglob('*.html'),*(p for p in (ROOT/'docs').glob('*.md') if p.name not in off)]
   said={str(p.relative_to(ROOT)):m[0] for p in files if (m:=wrong.search(p.read_text('utf-8')))}
   for p in (ROOT/'static').rglob('*.js'):

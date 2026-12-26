@@ -48,6 +48,10 @@ def alerts():
    if names: add('deps-issues','warn',f"Known security issues in the dependencies of {', '.join(names[:5])}"+(f' and {len(names)-5} more' if len(names)>5 else '')+" (each project's Settings tab, Dependencies)")
   except Exception: pass
   try:
+   from hubstore.plan_signins import plan_signin_alerts   # 1.323.0, here for the same reason: a worker's sign-in to a plan that is over
+   for a in plan_signin_alerts(c): add(*a)
+  except Exception: pass
+  try:
    from hubstore.routines import routine_alerts   # 1.238.0, here for the same reason: a routine that stands still
    for a in routine_alerts(c): add(*a)
   except Exception: pass

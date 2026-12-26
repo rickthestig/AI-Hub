@@ -50,9 +50,12 @@ def candidates(t, opts, conf, reg, headless_argv, resolve=None):
 
 def _limit_hit(ms, agent, text):
     """An agent ran out of usage on a task here: the hub hears of it, so the board and routing wait for it to reset (client aihub-1.34.0, hub
-    1.81.0; one quick try that never stops the run)."""
+    1.81.0; one quick try that never stops the run). Returns when it resets, or None (aihub-1.102.0)."""
+    until = None
     with contextlib.suppress(Exception):
-        ms.report_limit(agent, ms.parse_reset(text[-4000:], time.time()), timeout=5)
+        until = ms.parse_reset(text[-4000:], time.time())
+        ms.report_limit(agent, until, timeout=5)
+    return until
 
 def run_agent(argv, cwd, minutes, env=None):
     """(exit code or reason, stdout, stderr) of one non-interactive run. env: the environment with the project's secrets (aihub-1.39.0)."""
@@ -83,6 +86,7 @@ def _files_note(folder, workspace=None, since=0):
     for base, dirs, files in os.walk(folder):
         if Path(base) == folder and workspace in dirs:
             dirs.remove(workspace)
+        dirs[:] = [d for d in dirs if d not in ('__pycache__', '.pytest_cache', 'node_modules', '.git')]   # aihub-1.102.0: made by programs, not by the agent
         made.extend((Path(base) / name).relative_to(folder).as_posix() for name in files if name not in ('TASK.md', 'run.log', 'answer.txt', '.aihub-end.json', '.aihub-talk.json', '.aihub-files.json'))
     sent = tasks.task_files.known(folder)   # aihub-1.93.0: files that came with it
     made = sorted(m for m in made if not (m.startswith('files/') and m[6:] in sent) and (not since or _changed(folder / m) >= since - 2))

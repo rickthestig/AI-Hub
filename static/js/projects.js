@@ -300,7 +300,7 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;
   const t=e.target;
   if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
-  if(document.querySelector('dialog[open]'))return;
+  if(document.querySelector('dialog[open]:not(.bs-held)'))return;
   const field=currentView==='projects'?$('search'):currentView==='skills'?$('skill-filter'):currentView==='memories'?$('memory-filter'):null;
   if(field){e.preventDefault();if(typeof revealIn==='function')revealIn(field);field.focus();field.select()}   // a view tab may hide it
 });

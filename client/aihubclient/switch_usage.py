@@ -175,10 +175,11 @@ def usage_metrics(ms, data):
     return out
 
 
-def report_usage_left(ms, metrics, now=None):
+def report_usage_left(ms, metrics, now=None, agent='claude', file='usage-left.json'):
     """Tell the hub how much of Claude Code's usage is left (hub 1.61.0: the agent board hands work to the agent with the most left). At most
     every USAGE_LEFT_EVERY seconds, sooner when a meter moved by USAGE_LEFT_STEP points (never twice in a minute); one quick try that never
     prints and never fails the status line. A hub that does not know usage_left_report (before 1.61.0) is left alone for a day.
+    agent, file (aihub-1.102.0): runs with nobody there report too (agent_stream.py), each with a file of its own for what was sent last.
     Returns True when a report was sent."""
     meters = {}
     for kind in ('five_hour', 'seven_day', 'spend_limit'):
@@ -192,7 +193,7 @@ def report_usage_left(ms, metrics, now=None):
         return False
     now = time.time() if now is None else now
     try:
-        last = ms.aihub.load(ms.STATE_DIR / 'usage-left.json')
+        last = ms.aihub.load(ms.STATE_DIR / file)
     except (OSError, ValueError):
         last = {}
     last = last if isinstance(last, dict) else {}
@@ -209,14 +210,14 @@ def report_usage_left(ms, metrics, now=None):
         return False
     record = {'at': now, 'sent': {k: m['left'] for k, m in meters.items()}, 'meters': meters}   # meters: for `modelswitch.py usage` (aihub-1.34.0)
     try:
-        ms.aihub.api('usage_left_report', _retries=False, _timeout=2, agent='claude', meters=meters)
+        ms.aihub.api('usage_left_report', _retries=False, _timeout=2, agent=agent, meters=meters)
     except RuntimeError as e:
         if 'Unknown operation' in str(e):
             record['quiet_until'] = now + 86400
     except Exception:  # offline or slow: tried again at the next report time
         pass
     with contextlib.suppress(OSError):
-        ms.aihub.save(ms.STATE_DIR / 'usage-left.json', record)
+        ms.aihub.save(ms.STATE_DIR / file, record)
     return True
 
 

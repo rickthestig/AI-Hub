@@ -13,6 +13,7 @@ function uxDay(ts){return typeof laterWhen==='function'?laterWhen(ts):new Date(t
 function uxBlocker(t,now){
   now=now||Date.now()/1000;
   if(!t||['done','cancelled'].includes(t.status))return null;
+  if(typeof termPlain==='function')termPlain(t);   // hub 1.323.0
   const p=t.pickup||{},who=p.taken_by?p.computer||p.taken_by:'',beat=p.heartbeat||null,fresh=beat&&now-beat<15*60;
   const on=who?'on '+who:'';
   const reason=String(p.retry_reason||'');
@@ -28,10 +29,14 @@ function uxBlocker(t,now){
     action:'Wait, or press Send it now on the task.',offline:'It waits for that plan, and for a computer that uses it.'};   // hub 1.274.0 (static/js/plan-room.js)
   if(t.held==='look')return {kind:'look',why:(t.note||'').replace(/^Waits: (\d)/,'$1')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or whoever decides in that project',
     action:'Decide one of them, and the next task goes out. Or press Send it now on the task.',offline:'It does not run until a place is free.'};   // hub 1.273.0 (static/js/look-limit.js)
-  if(t.needs_yes||t.tools?.state==='needs_ok'||t.folder_ask)return {kind:'approval',why:t.needs_yes?'It waits for your yes before it runs.':'It waits for your OK on what it asked to use.',
+  if(!t.needs_yes&&typeof boardFolderAsked==='function'&&boardFolderAsked(t))return {kind:'approval',why:'It waits for your OK on a folder outside its own.',age:uxAgo(t.updated,now),who:'You, or whoever may approve on this hub',
+    action:'Press Allow or Decline on the task, or in Approvals.',offline:'Nothing runs until someone answers, from any device.'};   // hub 1.323.0
+  if(t.needs_yes||t.tools?.state==='needs_ok')return {kind:'approval',why:t.needs_yes?'It waits for your yes before it runs.':'It waits for your OK on what it asked to use.',
     age:uxAgo(p.since||t.updated,now),who:'You, or whoever may approve on this hub',action:'Open Approvals and approve or decline it.',offline:'Nothing runs until someone answers, from any device.'};
   if(t.plan)return {kind:'approval',why:'Its plan is ready and waits for you: '+countNoun(t.plan.tasks,'task')+'.',age:uxAgo(t.plan.at,now),who:'You, or another owner of the hub',
     action:'Press Look at the plan, change what you like, then start it.',offline:'Nothing of it runs before you start it.'};   // hub 1.264.0
+  if(t.status==='needs_you'&&t.cost?.stopped)return {kind:'answer',why:(t.note||'It stopped at its price limit').replace(/[.]?$/,'.'),age:uxAgo(t.updated,now),who:'You',
+    action:'Let it use some more, look at the work first, or leave it here (Stop at a price, on the task).',offline:'Nothing runs until you answer.'};   // hub 1.323.0
   if(t.status==='needs_you')return {kind:'answer',why:t.note?'It asks: '+t.note:'It waits for your answer or review.',age:uxAgo(t.updated,now),who:'You',
     action:t.result||t.review?'Open the task and review its result.':'Open the task and reply to the agent.',offline:'Nothing runs until you answer.'};
   if(t.stopped){const held=typeof bvHeld==='function'?bvHeld(t):{kind:'other',why:t.stopped+'.'};   // hub 1.307.0: its project is paused, or its policy or hours hold it

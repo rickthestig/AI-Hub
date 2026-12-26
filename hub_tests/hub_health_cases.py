@@ -54,7 +54,7 @@ class HealthWordsTests(unittest.TestCase):
  def test_every_alert_in_the_code_has_words(self):
   """A new alert without words fails here: add it to HEALTH_WORDS in hubstore/hub_health.py."""
   ids=set()
-  for name in ('alerts','atrest','offsite','backup_full','routines','notify_retry','computer_use','client_rounds','audit_sign'):
+  for name in ('alerts','atrest','offsite','backup_full','routines','notify_retry','computer_use','client_rounds','audit_sign','plan_signins'):
    text=(ROOT/'hubstore'/(name+'.py')).read_text('utf-8')
    if name=='alerts': ids|=set(re.findall(r"add\('([a-z:-]+)'",text))
    elif name=='computer_use': ids|=set(re.findall(r"id='(home-[a-z]+:)'",text))   # 1.262.0

@@ -103,7 +103,7 @@ async function ofbTry(by){
 /* Is something being typed, or a pop-up open? Then nothing is redrawn under the person. */
 function ofbBusyTyping(){
   if(ofb.typed||(typeof reauthTyped==='function'&&reauthTyped()))return true;   // 1.231.0: also what was typed before, in a box you have left since
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return true;
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)'))return true;
   const at=document.activeElement;
   return !!at&&(!!at.isContentEditable||(/^(TEXTAREA|INPUT)$/.test(at.tagName||'')&&!/^(checkbox|radio|button|submit)$/.test(at.type||'')&&!!at.value));
 }

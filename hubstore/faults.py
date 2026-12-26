@@ -91,7 +91,8 @@ def loop_unsure(id):
  return not x or bool(x['times']) or not x.get('ok')
 def alert_cleared_words(id):
  """The line sent when an alert is over: a background job by its name, anything else by its id, as before."""
- return 'Resolved: '+(f"the hub's background job \"{id[len('job-failing:'):]}\" is working again" if id.startswith('job-failing:') else 'no work sent to a computer fails any more' if id=='tasks-failed' else id)
+ return 'Resolved: '+(f"the hub's background job \"{id[len('job-failing:'):]}\" is working again" if id.startswith('job-failing:') else 'no work sent to a computer fails any more' if id=='tasks-failed' else
+  'the workers no longer use a '+{'codex':'Codex','claude':'Claude Code'}.get(id[12:],'plan')+' sign-in that has ended' if id.startswith('plan-signin:') else id)   # 1.323.0
 def fault_line(e):
  """One line on an error for the hub's log: its type, its words without secrets, and where in the hub's code it came from."""
  at=_where(e)

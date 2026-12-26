@@ -65,8 +65,6 @@ For new buttons, use one word per act:
 | Keep what was typed | **Save** | Apply, Keep, Save settings |
 | Leave a pop-up without changing anything | **Close** (nothing to lose), **Cancel** (typed text is dropped) | Done |
 
-Buttons that still differ from this table are listed in `docs/pending/glossary-help-1.225.0-2026-12-21.md`.
-
 ## For people changing the hub
 
 - **The words** are one table, `static/js/glossary-terms.js`. An entry has an id, the term, one short sentence, a longer explanation, the

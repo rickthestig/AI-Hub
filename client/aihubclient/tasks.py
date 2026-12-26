@@ -50,6 +50,8 @@ from .task_agents import candidates, _limit_hit, run_agent, _files_note, _change
 from . import task_live  # aihub-1.60.0: watch and steer (hub 1.122.0)
 from . import task_files, task_talk  # aihub-1.93.0: files that came with a task, and conversations (hub 1.241.0)
 from . import run_cost  # aihub-1.97.0: what a run uses, while it runs (hub 1.257.0)
+from .run_failure import failure, no_colours, used_up   # aihub-1.102.0
+from . import agent_stream  # aihub-1.102.0: Claude Code's events as lines, and what is left of a plan after a run
 from . import effort  # aihub-1.98.0: how hard the agent thinks, when the hub says so (hub 1.268.0)
 from . import receiver_outbox as outbox, receiver_tidy  # aihub-1.90.0: answers kept until the hub has them; how a run ended
 
@@ -147,7 +149,9 @@ def _worker_report(hub):
         return {}
     # Opt-in only: `aihub.py docker-host --setup` sets report_capabilities. Probing every receiver by default started docker.exe about
     # every 95 seconds on computers that never asked for Docker work.
-    if opts.get('mode') == 'off' or opts.get('report_capabilities') is not True:
+    if opts.get('mode') == 'off':
+        return {'taking': False}   # aihub-1.102.0 (hub 1.323.0): or the hub gives it work that nobody here will do
+    if opts.get('report_capabilities') is not True:
         return {}
 
     def probe():
@@ -405,6 +409,10 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
         spec = reg[entry['agent']]
         return task_talk.argv(ms, spec, entry, folder, prompt) if going_on else ms.headless_argv(spec, entry, prompt)
 
+    def leg(entry, spec, stream, note, so_far):
+        argv = command(entry) if note is None else task_live.continue_argv(ms, spec, entry, note, so_far)
+        return stream.dress(argv) if stream else argv
+
     use = 'board' if t.get('background') is True or str(t.get('id') or '').startswith('bt_') else 'tasks'
     for entry in entries:
         label = ms.entry_label(entry, reg)
@@ -426,6 +434,8 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
         task_talk.tell(hub, t, agent=entry['agent'])
         entry = effort.give(hub, ms, reg[entry['agent']], entry, t)   # aihub-1.98.0: as it was, unless the claim names a step
         live = task_live.current(t['id'])
+        stream = agent_stream.start(hub, ms, entry['agent'], reg[entry['agent']]) if live else None   # aihub-1.102.0: what Claude Code does, as it does it
+        ran_at = time.time()
         while True:
             started, run_env = time.monotonic(), effort.environment(entry, env)
             if live:   # aihub-1.60.0: what it prints goes to the task's pop-up, and a person may nudge, pause or take over the run
@@ -433,8 +443,12 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
                 spec = reg[entry['agent']]
                 with live.meter.during(run_cost.on_computer(entry['agent'], folder, run_env)) if live.meter else contextlib.nullcontext(), \
                     live.circles.during(entry['agent'], run_cost.on_computer(entry['agent'], folder, env), folder) if live.circles else contextlib.nullcontext():   # aihub-1.97.0, aihub-1.98.0
-                    code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
-                                                   else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, run_env, live)
+                    code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry, stream=stream: leg(entry, spec, stream, note, so_far),
+                                                   folder, minutes, run_env, live, stream=stream)
+                if stream and stream.refused(code, err):   # it does not take the option after all, and did nothing yet
+                    stream = None
+                    _check_lease(t)
+                    continue
             else:
                 code, out, err = run_agent(command(entry), folder, minutes, run_env)
             # aihub-1.98.0: an agent that did not take the step it was told runs once more without it (then `think` is gone: never a third time)
@@ -444,6 +458,10 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
                 break
             _check_lease(t)
             entry = plain
+        if stream:
+            stream.report(ms)
+        elif entry['agent'] == 'codex':
+            agent_stream.report_codex(ms, folder, env, ran_at)
         out, err = _scrub(hub, out, values), _scrub(hub, err, values)
         with (folder / 'run.log').open('a', encoding='utf-8') as f:
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
@@ -458,15 +476,13 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
             return out.strip() + _files_note(folder, runtime['folder'] if runtime else None, began) + (
                 f'\n\n(It had left {left} on {socket.gethostname()}. That was not saved to the project.)' if left.is_file() else '')
         if code == 0:
-            answer = out.strip() or err.strip()[-4000:] or '(The agent finished without an answer.)'
+            answer = out.strip() or no_colours(err).strip()[-4000:] or '(The agent finished without an answer.)'
             return answer + _files_note(folder, runtime['folder'] if runtime else None, began) + _hub_save(hub, t, folder)
         if isinstance(code, int) and ms.OUT_OF_USAGE.search((out + err)[-4000:]):
-            busy.append(label)
-            _limit_hit(ms, entry['agent'], out + err)
+            busy.append((label, _limit_hit(ms, entry['agent'], no_colours(out + err))))
             continue
-        status = 'ended with status ' + str(code) if isinstance(code, int) else code
-        raise RuntimeError(f'{label} {status}: {(err.strip() or out.strip())[-400:]}')
-    raise RuntimeError('Every agent here is out of usage (' + ', '.join(busy) + ')')
+        raise RuntimeError(failure(busy, label, code, out, err))
+    raise RuntimeError('Every agent here is out of usage (' + used_up(busy) + ')')
 
 
 def run(hub, task_id, ask=False, ms=None):

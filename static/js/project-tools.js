@@ -16,7 +16,11 @@ const PT_TOOLS=[   // in the order of the menu, each in the group it stands unde
   {key:'changes',group:'check',label:'Changes',about:'Queued changes tested together',op:'merge_queue_view',open:(o,p)=>wlMergeQueue(o,p)},
   {key:'bisect',group:'check',label:'Find the breaking revision',about:'Run a scheduled test on revisions in between',op:'bisect_list',open:(o,p)=>wlBisect(o,p)},
   {key:'fixtures',group:'check',label:'Fixtures',about:'Private test data and services',op:'fixtures_list',open:(o,p)=>wlFixtures(o,p)},
+  {key:'experiments',group:'check',label:'Experiments',about:'One question, many settings, run several times',op:'experiment_list',open:(o,p)=>xpInto(o,p)},   // 1.324.0 (static/js/experiments.js)
   {key:'errors',group:'check',label:'New errors',about:'What the app\'s log says since a deploy and did not before',op:'app_errors_list',open:(o,p)=>window.appErrors.tool(o,p)},   // 1.278.0 (static/js/app-errors.js)
+  {key:'breakin',group:'check',label:'Break-in test',about:'An agent looks for ways into a sealed copy of the app',op:'break_in_get',open:(o,p)=>window.breakIn.tool(o,p)},   // 1.325.0 (static/js/break-in.js)
+  {key:'tester',group:'check',label:'App tester',about:'An agent uses the app like a person and reports what breaks',op:'app_tester_get',open:(o,p)=>window.appTester.tool(o,p)},   // 1.322.0 (static/js/app-tester.js)
+  {key:'lead',group:'rules',label:'Project lead',about:'One chat that plans the work and runs your agents',op:'lead_get',open:(o,p)=>typeof leadTool==='function'&&leadTool(o,p)},   // 1.320.0 (static/js/lead.js)
   {key:'decisions',group:'rules',label:'Rules for agents',about:'What whoever works on it should follow (decisions)',op:'decisions_list',open:(o,p)=>agentRulesInto(o,p)},   // 1.263.0 (static/js/agent-rules.js)
   {key:'automation',group:'rules',label:'Runs by itself',about:'Flows, routines and rules, and what may run by itself',op:'control_get',open:(o,p)=>window.selfRuns?window.selfRuns.tool(o,p):wlControl(o,p)},   // 1.276.0 (static/js/self-runs.js); the key stays, so pins and links keep working
   {key:'why',group:'rules',label:'Why a setting wins',about:'Spending caps, internet and automation: what holds and why',op:'setting_effective',open:(o,p)=>typeof seTool==='function'&&seTool(o,p)},   // 1.208.0 (UX-21)

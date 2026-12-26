@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 from . import secrets_local
@@ -36,6 +37,10 @@ WAIT = 600          # how long a task waits for another task's Codex sign-in bef
 POLL = 15
 IDLE = 600          # gateway tunnel idle seconds for these runs (an answer can stream for minutes)
 LABEL = 'aihub.worker.plans'
+
+
+class SignInEnded(RuntimeError):
+    """The hub's key file for a plan is there, but its service said that it is over (aihub-1.102.0)."""
 
 
 def engine_of(model):
@@ -152,7 +157,44 @@ def _fetch(hub, task, engine, check):
             continue
         if isinstance(got.get('value'), str) and got['value']:
             return 'hub', got.get('name'), got['value'], got.get('version')
-        return None
+        return ('ended', got.get('name'), '', got.get('version')) if got.get('ended') is True else None   # aihub-1.102.0
+
+
+# aihub-1.102.0 (hub 1.323.0): what each program prints when its sign-in is over and only a person can make a new one. Nothing that may pass by itself (a limit,
+# a refusal without a reason, a service that is down) is in here.
+ENDED = {
+    'codex': re.compile(r'refresh token (?:was|has been|is|has) (?:already )?(?:revoked|expired|used|invalidated)|because you have since logged out|refresh_token_(?:reused|expired|invalidated)', re.I),
+    'claude': re.compile(r'oauth (?:access )?token (?:was |is |has )?(?:been )?(?:revoked|expired)|invalid bearer token', re.I),
+}
+
+
+_over = set()   # said by this very process: the review of the same task does not ask again
+
+
+def ended_here(hub, task):
+    """The engines whose sign-in is over, as the hub said with this task, and for which this computer keeps none of its own."""
+    said = (task.get('environment') or {}).get('plan_ended')
+    said = (said if isinstance(said, list) else []) + sorted(_over)
+    project = task.get('project') if isinstance(task.get('project'), str) else ''
+    return {e for e in said if e in ENGINES and not _local_entry(hub, ENGINES[e]['plan'], project)}
+
+
+def tell_ended(hub, task, plan, error, answer):
+    """After a failed run: tell the hub that the sign-in it gave is over, when the last lines the program printed say so. True when the hub took it: no worker gets
+    that version again. A sign-in of this computer's own, an API key and an older hub: False."""
+    if getattr(plan, 'source', '') != 'hub' or plan.kind != 'plan' or type(plan.version) is not int:
+        return False
+    last = [x for text in (error, answer) for x in [x for x in str(text or '').splitlines() if x.strip()][-6:]]
+    if not any(ENDED[plan.engine].search(x[:2000]) for x in last):
+        return False
+    try:
+        ended = hub.api('plan_signin_failed', handoff_id=task.get('id'), engine=plan.engine, version=plan.version).get('ended') is True
+    except Exception as e:
+        getattr(hub, 'log', print)(f"{ENGINES[plan.engine]['name']}'s sign-in is over, and the hub could not be told: {str(e)[:200]}")
+        return False
+    if ended:
+        _over.add(plan.engine)
+    return ended
 
 
 def _write(path, text, mode=0o600):
@@ -169,9 +211,11 @@ def prepare(hub, task, private, stack, check=lambda: None):
     spec = ENGINES[engine]
     project = task.get('project') if isinstance(task.get('project'), str) else ''
     got = _fetch(hub, task, engine, check)
-    entry = None
+    entry, over = None, got if got and got[0] == 'ended' else None
+    if over:
+        got = None
     if got is None:
-        for name in (spec['plan'], spec['api']):
+        for name in (spec['plan'],) if over else (spec['plan'], spec['api']):   # an API key costs money apart from the plan: never in place of a plan that ended
             entry = _local_entry(hub, name, project)
             if entry:
                 if name == spec['plan'] and spec['renews']:
@@ -181,6 +225,8 @@ def prepare(hub, task, private, stack, check=lambda: None):
                     got = ('local', name, value, None)
                     break
             entry = None
+    if got is None and over:   # the hub's key file is there, but its service turned it away
+        raise SignInEnded(f"{spec['name']}'s sign-in for the workers has ended. Sign in again in Settings, Infrastructure, OpenCode for board workers.")
     if got is None:
         raise RuntimeError(f"No sign-in for {spec['name']}: add the key file {spec['plan']} (your plan's sign-in, docs/plan-signins.md) or "
                            f"{spec['api']} in Settings, Infrastructure, OpenCode for board workers, or on this computer with "
@@ -207,7 +253,7 @@ def prepare(hub, task, private, stack, check=lambda: None):
         f"for {task.get('id', '')}")
     if engine == 'codex' and kind == 'plan':
         stack.callback(_give_back, hub, task, source, name, value, home / 'auth.json', entry)
-    return types.SimpleNamespace(engine=engine, home=home, name=name, kind=kind, values=secrets_of(name, value), hosts=spec['hosts'])
+    return types.SimpleNamespace(engine=engine, home=home, name=name, kind=kind, values=secrets_of(name, value), hosts=spec['hosts'], source=source, version=version)
 
 
 def _renewed(before, path):
@@ -266,10 +312,15 @@ def command(w):
                 '[ -f /task/plan-home/.api-key ] && export CODEX_API_KEY="$(cat /task/plan-home/.api-key)"; '
                 'exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox' + pick + think + ' "$1"'), model
     tier = w.model.split('/', 1)[1]
+    # aihub-1.102.0: when somebody may watch (w.stream), its events instead of only its answer, if the image's Claude Code has them (agent_stream.py reads both)
+    show, form = '', ' --output-format text'
+    if getattr(w, 'stream', None) is True:
+        show = 'f="--output-format text"; case "$(claude --help 2>/dev/null)" in *stream-json*) f="--output-format stream-json --verbose";; esac; '
+        form = ' $f'
     # aihub-1.97.0: when the run is counted (run_cost.py), or looked after (circles.py, aihub-1.98.0), its transcripts go to the sign-in folder, which this
     # computer can read
     keep = 'export CLAUDE_CONFIG_DIR=/task/plan-home/claude; ' if getattr(w, 'task', None) and (w.task.get('count') is True or w.task.get('circles') in ('ask', 'tell')) else ''
     return ('cd /task/source && ' + keep + 'if [ -f /task/plan-home/.oauth-token ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat /task/plan-home/.oauth-token)"; '
             'else export ANTHROPIC_API_KEY="$(cat /task/plan-home/.api-key)"; fi; '
-            'exec claude -p "$1" --model "$2"' + think + (' --setting-sources user' if getattr(w, 'contained', False) else '') +   # aihub-1.100.0: contained.py
-            ' --dangerously-skip-permissions --output-format text'), tier
+            + show + 'exec claude -p "$1" --model "$2"' + think + (' --setting-sources user' if getattr(w, 'contained', False) else '') +   # aihub-1.100.0: contained.py
+            ' --dangerously-skip-permissions' + form), tier

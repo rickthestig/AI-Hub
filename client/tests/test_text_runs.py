@@ -269,6 +269,18 @@ class TextRunTests(Base):
         self.assertEqual(s.asked[1][0], '/v1/chat/completions')
         self.run_it('ollama', 'llama3.1:8b', shape='json')
         self.assertEqual(s.asked[2][1]['format'], 'json')
+        self.assertNotIn('seed', s.asked[0][1]['options'])
+
+    def test_an_experiments_temperature_and_seed_reach_the_model_and_nothing_else_of_it(self):
+        s = service(self, 'llama3.1:8b', reply='4')
+        extra = {'tune': {'temperature': 0.2, 'seed': 7, 'num_predict': 9, 'top_p': 'x'}}
+        self.run_it('ollama', 'llama3.1:8b', extra=extra)
+        self.run_it('vllm', 'llama3.1:8b', extra=extra)
+        a, b = s.asked[0][1]['options'], s.asked[1][1]
+        self.assertEqual((a['temperature'], a['seed'], a['num_predict'], 'top_p' in a), (0.2, 7, tr.WORDS, False))
+        self.assertEqual((b['temperature'], b['seed'], b['max_tokens']), (0.2, 7, tr.WORDS))
+        self.run_it('ollama', 'llama3.1:8b', extra={'tune': {'temperature': True, 'seed': -1}})
+        self.assertNotIn('temperature', s.asked[2][1]['options'])
 
     def test_a_model_that_is_not_listed_or_not_here_is_refused(self):
         s = service(self, 'llama3.1:8b', {'name': 'big', 'remote_host': 'https://ollama.com'}, 'gpt-oss:120b-cloud')

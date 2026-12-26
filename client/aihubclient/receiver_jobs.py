@@ -29,7 +29,7 @@ OLD_HUB = 1500        # under the hub's 30 minutes (CLAIM_TTL)
 STARTS = 5            # tries to start a job's process
 UNKNOWN = 2           # the exit status of a program that does not know `task job` (argparse)
 MOST = 10             # jobs kept here at once: with more the loop leaves new ones on the hub
-COMMANDS = ('run', 'check', 'maint_test', 'fixture_cleanup', 'deploy_setup', 'deploy_teardown', 'deploy_rollback', 'rehearse', 'usage_backfill', 'undo', 'save_here')
+COMMANDS = ('run', 'check', 'maint_test', 'fixture_cleanup', 'deploy_setup', 'deploy_teardown', 'deploy_rollback', 'rehearse', 'usage_backfill', 'undo', 'save_here', 'app_test', 'break_in')
 SAVE = '_save'        # a save that did not work, tried again (save_problems.py): this computer's own job, the hub knows nothing of it
 ERRORS = '_errors'    # a look at the log of an app deployed here (aihub-1.99.0, app_errors.py): this computer's own too
 OWN = (SAVE, ERRORS)
@@ -60,6 +60,8 @@ def _starts(hub, job):
 
 def key_of(task, conf):
     """What must not be worked on twice at once: the project's folder here, else the project, else the kind of job."""
+    if task.get('kind') == 'break_in':   # aihub-1.104.0: it works on a copy of its own, one at a time on this computer, and no deploy waits for it
+        return 'kind:break_in'
     entry = (conf.get('projects') or {}).get(task.get('project') or '') if isinstance(conf, dict) else None
     if isinstance(entry, dict) and entry.get('dir'):
         return os.path.realpath(os.path.expanduser(str(entry['dir'])))
@@ -114,7 +116,7 @@ def add(hub, task, key, lane='', **more):
     for end in ('.done', '.starts'):   # the hub offers it again, or a folder's save is tried again: a new round
         with contextlib.suppress(OSError):
             _file(hub, task['id'], end).unlink()
-    lane = lane or ('watch' if task.get('kind') in ('deploy_observe', 'undo', 'save_here') else 'work')   # undo: aihub-1.98.0, a person waits for it; the folder's own lock keeps it from a sync
+    lane = lane or ('watch' if task.get('kind') in ('deploy_observe', 'undo', 'save_here', 'app_test', 'break_in') else 'work')   # undo: aihub-1.98.0, a person waits for it; the folder's own lock keeps it from a sync
     hub.save(_file(hub, task['id']), dict(id=task['id'], task=task, key=key, lane=lane, added=time.time(), **more))
 
 
@@ -236,7 +238,7 @@ def rest(hub, seconds):
 def _load_all(hub):
     """Everything a job may need, now: an update that replaces the client's files while it runs then changes nothing under it."""
     for name in ('projects', 'delta', 'transfer', 'docker_deploy', 'maint_tests', 'rehearsal', 'token_usage', 'token_backfill', 'secrets_local', 'signing',
-                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox', 'wake', 'undo', 'undo_back', 'tool_list', 'tool_files', 'tool_check', 'talk_find', 'preview_line', 'unsaved', 'app_errors'):
+                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox', 'wake', 'undo', 'undo_back', 'tool_list', 'tool_files', 'tool_check', 'talk_find', 'preview_line', 'unsaved', 'app_errors', 'app_tester', 'tester_browser', 'text_runs', 'break_in', 'break_in_box', 'break_in_build', 'break_in_driver', 'break_in_proof', 'break_in_yaml', 'compose_source', 'carry_redact'):
         with contextlib.suppress(Exception):
             hub.client_part(name)
 

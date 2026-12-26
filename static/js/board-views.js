@@ -29,6 +29,7 @@ function bvAgo(at){const m=bvMins(at);return m&&m!=='just now'?m+' ago':m}
 function bvProject(t){
   if(!t.project)return '';
   if(t.project_name)return t.project_name;
+  if(typeof boardProjectName==='function'){const n=boardProjectName(t.project);if(n)return n}   // 1.323.0: an archived one and one made meanwhile too
   const p=(typeof bProjects==='function'?bProjects():[]).find(x=>x[0]===t.project);
   if(p)return p[1];
   return bvNames&&bvNames.get(t.project)||'';
@@ -60,9 +61,10 @@ function bvStatus(t){
   if(t.not_before&&t.not_before>Date.now()/1000&&typeof laterWhen==='function')return {text:'Not before '+laterWhen(t.not_before),kind:'neutral'};   // hub 1.242.0
   if(t.needs_yes)return {text:'Waits for your yes',kind:'warn'};
   if(t.tools?.state==='needs_ok')return {text:'Needs your OK on tools',kind:'warn'};
+  if(typeof boardFolderAsked==='function'&&boardFolderAsked(t))return {text:'Needs your OK on a folder',kind:'warn'};   // 1.323.0
   if(t.plan)return {text:'Plan ready: '+countNoun(t.plan.tasks,'task'),kind:'warn'};   // hub 1.264.0 (static/js/board-plan.js)
   if(t.status==='needs_you'){
-    if((t.result||t.review)&&!t.circle?.waits)return {text:'Ready for your review',kind:'warn'};
+    if((t.result||t.review)&&!t.circle?.waits&&!t.cost?.stopped)return {text:'Ready for your review',kind:'warn'};   // 1.323.0: one that stopped at its price is not
     return {text:t.note?'Needs you: '+t.note:'Needs your answer',kind:'warn'};
   }
   if(t.stopped)return {text:bvHeld(t).text,kind:'warn'};
@@ -78,6 +80,7 @@ function bvStatus(t){
     if(p.alert==='stalled')return {text:'The agent has gone quiet · last check-in '+(bvAgo(p.heartbeat)||bvAgo(p.since||t.updated)),kind:'warn'};
     if(p.lease==='lost')return {text:'The agent lost its hold on it · '+since,kind:'warn'};
     if(p.alert==='quiet')return {text:'Running, no output for '+bvMins(p.progress||p.since)+' (maybe a long build)',kind:'info'};
+    if(p.phase==='dispatched')return {text:'Sent, not taken yet'+(since?' · '+since:''),kind:'info'};   // 1.323.0: it said Running before any computer had it
     return {text:'Running'+(p.taken_by?' on '+(p.computer||p.taken_by):'')+(since?' · '+since:''),kind:'info'};
   }
   if(open)return {text:'Waiting for '+open+' prerequisite'+(open===1?'':'s'),kind:'neutral'};
@@ -265,6 +268,7 @@ function bvSummary(t,acts){
   const blocks=[];
   if(t.needs_yes)blocks.push('It waits for your yes before it runs.');
   if(t.tools?.state==='needs_ok')blocks.push('It needs your OK on the tools it asked for.');
+  if(typeof boardFolderAsked==='function'&&boardFolderAsked(t))blocks.push('It waits for your OK on a folder outside its own. Press Allow or Decline below.');   // 1.323.0
   if(t.waits_person)blocks.push('It waits for a person to do something first.');if(t.flow_waits)blocks.push(t.flow_waits==='approval'?"It waits for your approval: press Approve in its flow's run.":'It waits for a person in its flow.');else if(t.paused&&(!t.waits_person||t.paused_too))blocks.push('It is paused.');
   const open=(['done','cancelled'].includes(t.status)?[]:t.depends||[]).filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)});
   if(open.length)blocks.push('It waits for '+open.length+' prerequisite'+(open.length===1?'':'s')+' to finish.');
@@ -292,7 +296,7 @@ function bvEnhance(id,read){   // read (1.258.1): the task as boardOpen just rea
   const d=$('board-task-dialog'),body=$('board-task-body'),acts=$('board-task-actions');
   if(!d||!body||!acts)return;
   const t={id,status:'',...boardTasks.get(id),...read};
-  body.prepend(bvSummary(t,acts));
+  body.prepend(bvSummary(t,acts));bvDrawn=read?{id,read}:null;
   // The history folds: it is there when wanted and does not push the actions down.
   for(const h of [...body.querySelectorAll('h3')]){
     if(h.textContent!=='History')continue;
@@ -309,6 +313,28 @@ function bvEnhance(id,read){   // read (1.258.1): the task as boardOpen just rea
     acts.insertBefore(prev,close);acts.insertBefore(next,close);
   }
   d.classList.add('bv-inspector');
+}
+/* An open task keeps up with the board (hub 1.323.0): its summary said "No computer has taken it yet" for as long as it stood open. After each look of the board the summary is
+   written anew from the task's card, when it says something else. Once the work moved on (taken up, in review, finished) the whole task is read again, but never under somebody
+   who types in it, has its menu or a question open, or has marked text in it. */
+let bvDrawn=null;   // the task the pop-up shows, as it was read
+function bvInUse(d){
+  const at=document.activeElement,sel=typeof getSelection==='function'?getSelection():null,menu=$('board-task-more-menu');
+  return !!(typeof boardToolsOpen!=='undefined'&&boardToolsOpen||at&&d.contains(at)&&/^(input|textarea|select)$/i.test(at.tagName||'')||menu&&!menu.hidden||d.querySelector('[aria-busy="true"]')
+    ||sel&&!sel.isCollapsed&&sel.anchorNode&&d.contains(sel.anchorNode)||document.querySelector('dialog.ask-dialog[open]'));
+}
+function bvKeepUp(){
+  const d=$('board-task-dialog'),was=bvDrawn,card=was&&boardTasks.get(was.id),old=d&&d.open&&!d._closing&&boardWanted===(was&&was.id)?$('board-task-body').querySelector('.bv-summary'):null;
+  if(!card||!old)return;
+  const moved=k=>String(card[k]||'')!==String(was.read[k]||'');
+  if(['status','stage','handoff'].some(moved)){
+    const seq=boardOpenSeq;   // a button's own redraw, on its way now, comes first
+    setTimeout(()=>{if(seq===boardOpenSeq&&bvDrawn===was&&d.open&&!d._closing&&!bvInUse(d))boardOpen(was.id,{again:true,still:true}).catch(()=>{})},700);
+  }
+  const at=document.activeElement,sel=typeof getSelection==='function'?getSelection():null;
+  if(at&&old.contains(at)||sel&&!sel.isCollapsed&&sel.anchorNode&&old.contains(sel.anchorNode))return;
+  const now=bvSummary({...was.read,...card},$('board-task-actions'));
+  if(boardSig(now)!==boardSig(old))old.replaceWith(now);
 }
 // The full detail could not be read: open with what the board already holds, and a Retry.
 function bvFallback(id,err){
@@ -330,11 +356,12 @@ function bvFallback(id,err){
   const wrap=(name,fn)=>{const f=window[name];if(typeof f==='function')window[name]=fn(f)};
   wrap('boardPanel',f=>function(...a){return bvPanel(f.apply(this,a))});
   wrap('boardCard',f=>function(t,...a){const n=f.call(this,t,...a);try{return bvCard(n,t)}catch(e){return n}});
-  wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvTicks();bvBulkBar()}catch(e){}return r});   // project names show from the next refresh
+  wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvTicks();bvBulkBar();bvKeepUp()}catch(e){}return r});   // project names show from the next refresh
   wrap('boardOpen',f=>async function(id,...a){
     let r;
     try{r=await f.call(this,id,...a)}catch(e){
       if(/^No such board task/.test(e&&e.message||'')&&!(typeof boardTasks!=='undefined'&&boardTasks.get(id)))throw e;   // gone, and the board has nothing of it to show: whoever asked says so (static/js/route.js)
+      if(a[0]?.still)return false;   // 1.323.0: nobody asked for this read, so what stands there stays
       bvFallback(id,e);return;
     }
     if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn

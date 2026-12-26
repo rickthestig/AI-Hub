@@ -70,7 +70,8 @@ automated start page updates); every revision stays reachable and Changes still 
 
 ## Routing and recovery
 
-- **Failure causes.** Each failed try of board work is classified as provider (out of usage, rate limits, the model's service or its key),
+- **Failure causes.** Each failed try of board work is classified as provider (out of usage, rate limits, the model's service, its key or a sign-in
+  that ended: the line then says "its sign-in or key was refused"),
   environment (a missing tool or file, disk, network, the container or image), check (tests or checks failed), code (a syntax error, a
   patch that does not apply, a conflict) or unknown. The task's timeline says "Failure cause: ...", and the Work Log's search finds work by
   cause (`failure=environment`) and exports it.

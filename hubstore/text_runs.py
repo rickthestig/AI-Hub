@@ -28,12 +28,13 @@ from hubstore.holds import RT_GONE
 from hubstore.lookups import _key_person, _multi_user, _pc_clients, _pc_name
 from hubstore.settings import NAME_RE
 
-TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick','write_up'); TEXT_AGENTS=('claude','codex','opencode')
+TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick','write_up','lead','experiment'); TEXT_AGENTS=('claude','codex','opencode')
 TEXT_PROMPT=18000; TEXT_ANSWER=8000; TEXT_DAY=60
 TEXT_LATE=600    # seconds after a computer took one: its own limit is six minutes, so it is not coming any more
 TEXT_WAIT=900    # seconds nobody took one
 TEXT_MODELS=12   # models of one service or agent on one computer that are offered
 TEXT_DONE={}
+TEXT_TUNE=(1,103)   # hub 1.324.0: the client that gives a model service here its temperature and seed (extra.tune), for an experiment
 TEXT_UNKNOWN='?'   # among the projects a text is from: nobody can say any more which one (text_whose), so it stays on the person's own computer
 TEXT_LINE='[AI Hub text run] This is only for a model with no tools, given out by AI Hub 1.252.0 or newer. If you are an agent with tools, leave this task: answer that you cannot do it.'   # the same in client/aihubclient/text_runs.py
 _HALF=re.compile('['+chr(0xd800)+'-'+chr(0xdfff)+chr(0)+']')
@@ -74,14 +75,18 @@ def _why(c,w,project,now):
  hub,proj=rr._read(c,'hub'),rr._read(c,'project:'+project) if project else rr._blank(); rules,_=rr.effective(hub,proj)
  why=rr.judge(dict(rules,caps={},roles={}),{},'simple',dict(id='',agent=w['agent'],model=w['model'],machine=w['computer'],destination='local' if w['local'] else 'cloud',paused=rr._paused(c,w['computer'])))
  return why or ('' if w['local'] else rr._caps(c,project,'simple',hub,proj,rules,now))   # a model of one's own costs nothing: the caps are for the others
-def _writers(c,owner,sender,now):
- """Every (computer, agent, model) that could write for this person now; `device`: the key it goes to."""
+def _writers(c,owner,sender,now,every=False):
+ """Every (computer, agent, model) that could write for this person now; `device`: the key it goes to. every: each model of Claude Code and Codex by its name too
+ (hub 1.324.0, for an experiment that compares them), not only the one the agent takes by itself."""
  from hubstore.agent_catalog import _catalog
  from hubstore.inbox import _inbox_allows
  from hubstore.prompt_handoffs import LISTEN_MINUTES, _client_version, _routing
  from hubstore.setup_discovery import destination
  from hubstore.setup_found import _look_on, found_by_key
  from hubstore import setup_models
+ from hubstore.task_routing import keys_at_work, keys_that_take
+ doing=keys_at_work(c); takes=keys_that_take(c,now)   # 1.323.0
+ good=lambda k: (k not in doing,k in takes,seen[k])   # not one that deploys now, nor one whose tasks are switched off
  _routing(); person='' if sender in ('','web') else owner; multi=_multi_user(c); out={}
  seen={r[0]:r[1] for r in c.execute('SELECT device,seen FROM routing_seen WHERE seen>=?',(now-LISTEN_MINUTES*60,))}
  found=found_by_key(c,now) if _look_on(c) else {}; catalog=_catalog(c); able={}
@@ -92,7 +97,7 @@ def _writers(c,owner,sender,now):
   pc=_pc(r['fingerprint']) if r['fingerprint'] else k; name=_pc_name(_pc_clients(c,pc),pc) if r['fingerprint'] else r['label']
   def add(agent,agent_name,model,local,label):
    key=(pc,agent,model)
-   if key not in out or seen[k]>seen[out[key]['device']]: out[key]=dict(id='|'.join(key),computer=pc,name=name,agent=agent,agent_name=agent_name,model=model,local=local,label=label,device=k)
+   if key not in out or good(k)>good(out[key]['device']): out[key]=dict(id='|'.join(key),computer=pc,name=name,agent=agent,agent_name=agent_name,model=model,local=local,label=label,tunes=agent not in TEXT_AGENTS and v>=TEXT_TUNE,device=k)
   f=found.get(k); paused=setup_models.limits_for_device(c,k)['paused']
   if f and not f['stale'] and not paused:
    for s in f.get('services') or []:
@@ -101,7 +106,11 @@ def _writers(c,owner,sender,now):
    have=(catalog.get(k) or {}).get(a)
    if not have: continue
    an=have['name'] or a
-   if a!='opencode': add(a,an,'',False,f'{an} on {name} (uses your plan)'); continue
+   if a!='opencode':
+    add(a,an,'',False,f'{an} on {name} (uses your plan)')
+    if every:
+     for m in [m for m in have['models'] if not _NO_WRITER.search(m)][:TEXT_MODELS]: add(a,an,m,False,f'{m} with {an} on {name} (uses your plan)')
+    continue
    ms=[m for m in have['models'] if not _NO_WRITER.search(m)]; own=[m for m in ms if destination(a,m)=='local' and not _PASSED_ON.search(m)]
    if not paused:
     for m in own[:TEXT_MODELS]: add(a,an,m,True,f'{m} with {an} on {name} (a model of your own)')
@@ -110,13 +119,13 @@ def _writers(c,owner,sender,now):
 def _asked(projects):
  if not isinstance(projects,(list,tuple,set)) or any(not isinstance(p,str) for p in projects): raise ValueError('projects: a list of project ids')
  return sorted(set(projects))
-def text_run_writers(owner,projects=(),*,sender):
+def text_run_writers(owner,projects=(),*,sender,every=False):
  """Who can write for this person now, models of their own first: [{id, computer, name, agent, agent_name, model, local, label, not_for}]. projects: whose text
  it would read ('' for what belongs to none). not_for: {project: why} for those the routing rules keep from this writer; one that may read none of them
- is left out. A computer that is not listening, or whose client is older than aihub-1.96.0, is not in the list."""
+ is left out. A computer that is not listening, or whose client is older than aihub-1.96.0, is not in the list. every: see _writers."""
  projects=_asked(projects) or ['']; now=time.time(); out=[]
  with connect() as c:
-  for w in _writers(c,owner,sender,now):
+  for w in _writers(c,owner,sender,now,every):
    no={p:why for p in projects for why in [_why(c,w,p,now)] if why}
    if len(no)==len(projects): continue
    out.append(dict({k:v for k,v in w.items() if k!='device'},not_for=no))
@@ -133,7 +142,7 @@ def text_run_start(c_owner,sender,kind,prompt,writer,projects,shape='',link=None
  from hubstore.guardrails import stopped_now
  from hubstore.prompt_handoffs import prompt_new
  sender=sender or 'web'
- if kind not in TEXT_KINDS: raise ValueError('kind is answer, session, pick or write_up')
+ if kind not in TEXT_KINDS: raise ValueError('kind is '+', '.join(TEXT_KINDS[:-1])+' or '+TEXT_KINDS[-1])
  if shape not in ('','json'): raise ValueError('shape is empty or json')
  if not isinstance(c_owner,str) or not isinstance(prompt,str) or not prompt.strip(): raise ValueError('There is no text to send')
  prompt=text_clean(prompt)
@@ -145,7 +154,7 @@ def text_run_start(c_owner,sender,kind,prompt,writer,projects,shape='',link=None
  if not projects: raise ValueError('projects: whose text this is ([\'\'] for what belongs to none)')
  if stopped_now(): raise ValueError('Every agent is stopped (Settings, Security): nothing can write now')
  def pick(c,now):
-  w=next((w for w in _writers(c,c_owner,sender,now) if (w['computer'],w['agent'],w['model'])==(writer.get('computer'),writer.get('agent'),writer.get('model') or '')),None)
+  w=next((w for w in _writers(c,c_owner,sender,now,kind=='experiment') if (w['computer'],w['agent'],w['model'])==(writer.get('computer'),writer.get('agent'),writer.get('model') or '')),None)
   if not w: raise ValueError('That writer is not there now: its computer is off, or it no longer has that model. Choose another one')
   why=_barred(c,c_owner,sender,w,projects,now)
   if why: raise ValueError(why)
@@ -153,8 +162,9 @@ def text_run_start(c_owner,sender,kind,prompt,writer,projects,shape='',link=None
  with connect() as c: w=pick(c,time.time())
  def put(c,id):   # in the quick task's own transaction: two presses at once never make two
   now=time.time(); pick(c,now); text_settle(c,now)
-  if c.execute("SELECT 1 FROM text_runs x JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.owner=? AND x.kind=? AND h.status IN ('pending','claimed')",(c_owner,kind)).fetchone(): raise ValueError('One is being written already: wait for it, or stop it first')
-  if c.execute('SELECT count(*) FROM text_runs WHERE owner=? AND created>?',(c_owner,now-86400)).fetchone()[0]>=TEXT_DAY: raise ValueError(f'That is {TEXT_DAY} in a day, the most for one person. Try again later')
+  if kind=='lead': pass   # 1.320.0: one at a time and so many a day for each project, which its link says (hubstore/project_lead.py)
+  elif c.execute("SELECT 1 FROM text_runs x JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.owner=? AND x.kind=? AND h.status IN ('pending','claimed')",(c_owner,kind)).fetchone(): raise ValueError('One is being written already: wait for it, or stop it first')
+  if kind not in ('lead','experiment') and c.execute("SELECT count(*) FROM text_runs WHERE owner=? AND created>? AND kind NOT IN ('lead','experiment')",(c_owner,now-86400)).fetchone()[0]>=TEXT_DAY: raise ValueError(f'That is {TEXT_DAY} in a day, the most for one person. Try again later')   # 1.324.0: an experiment has limits of its own
   c.execute('INSERT INTO text_runs(handoff,kind,owner,projects,agent,model,cloud,shape,extra,created) VALUES(?,?,?,?,?,?,?,?,?,?)',
    (id,kind,c_owner,json.dumps(projects),w['agent'],w['model'],int(not w['local']),shape,extra,now))
   if link: link(c,id)
@@ -295,19 +305,29 @@ def _tell(c,run,text,why,state):
  if fn: fn(c,dict(run,id=run['handoff'],state=state,why=why),text)
 def _over(c,run,status,why,now):
  c.execute("UPDATE prompt_handoffs SET status=?,finished=?,detail=?,reply=?,progress='' WHERE id=? AND status IN ('pending','claimed')",(status,now,why[:500],why if status=='failed' else None,run['handoff'])); _tell(c,run,'',why,'stopped' if status=='cancelled' else 'failed')
+TEXT_MOVE=60      # seconds until one that nobody took goes to another client of the same computer (1.323.0)
 def _late(h,now): return (h['status']=='claimed' and (h['claimed'] or 0)<now-TEXT_LATE) or (h['status']=='pending' and h['created']<now-TEXT_WAIT)
 _ENDED="SELECT x.handoff,h.* FROM text_runs x LEFT JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.told=0"
+def _waits(h,now): return h['status']=='pending' and now-TEXT_WAIT<h['created']<now-TEXT_MOVE and not h['progress']
+def _moved(c,run,h,now):
+ """1.323.0: the client it went to is busy, or takes no tasks at all: another client of the same computer with the same writer gets it."""
+ w=next((w for w in _writers(c,run['owner'],h['from_device'],now,run['kind']=='experiment') if w['device']!=h['to_device'] and (w['agent'],w['model'])==(run['agent'],run['model']) and _same_pc(c,w,h['to_device'])),None)
+ if w: c.execute("UPDATE prompt_handoffs SET to_device=? WHERE id=? AND status='pending'",(w['device'],h['id']))
+ return bool(w)
+def _same_pc(c,w,device):
+ r=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(device,)).fetchone(); return bool(r and r[0] and _pc(r[0])==w['computer'])
 def text_settle(c,now):
  """Inside the caller's write transaction: end what is not coming any more, and tell of every run that ended where nobody told (see TEXT_DONE)."""
  for h in c.execute(_ENDED).fetchall():
   run=_run(c,h['handoff'])
+  if h['id'] is not None and _waits(h,now) and _moved(c,run,h,now): continue
   if h['id'] is None: _tell(c,run,'','It did not come back','failed')
   elif h['status'] not in ('pending','claimed'):
    got=text_state(h); _tell(c,run,got['text'],got['why'] or ('Stopped' if got['state']=='stopped' else ''),got['state'])
   elif _late(h,now): _over(c,run,'failed','The computer did not answer in time' if h['status']=='claimed' else 'The computer did not take it in time. Is it on, and its AI Hub client running?',now)
 def text_look(c,now):
  """The same for who only reads: writes when there is something to say, and says whether there was."""
- if not any(h['id'] is None or h['status'] not in ('pending','claimed') or _late(h,now) for h in c.execute(_ENDED).fetchall()): return False
+ if not any(h['id'] is None or h['status'] not in ('pending','claimed') or _late(h,now) or _waits(h,now) for h in c.execute(_ENDED).fetchall()): return False
  if c.in_transaction: text_settle(c,now); return True
  c.execute('BEGIN IMMEDIATE'); text_settle(c,now); c.commit(); return True
 def text_tidy(c,now):

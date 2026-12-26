@@ -39,7 +39,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.312.6'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.327.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -59,10 +59,12 @@ def hub_status(include_storage: bool=True):
 OPS['hub_status']=hub_status
 OPS['demo_info']=demo.demo_info   # 1.125.0: whether this is the demo hub and when it next resets (the portal's banner)
 
-COMPUTER_ONLY=frozenset({'agent_key_issue','key_rotate_own','device_enroll','agent_keys_mine','signing_key_set','opencode_worker_config','opencode_key_fetch','worker_stack_files','plan_signin_fetch','plan_signin_return','plan_signin_login_report','setup_found_report','wake_report','wake_target','undo_report','undo_request','tool_list_get','tool_list_report'})   # 1.115.0: refused to an agent's own key (rpc below); 1.128.0: registering signing keys (hubstore/provenance.py)
+COMPUTER_ONLY=frozenset({'agent_key_issue','key_rotate_own','device_enroll','agent_keys_mine','signing_key_set','opencode_worker_config','opencode_key_fetch','worker_stack_files','plan_signin_fetch','plan_signin_return','plan_signin_failed','plan_signin_login_report','setup_found_report','wake_report','wake_target','undo_report','undo_request','tool_list_get','tool_list_report'})   # 1.115.0: refused to an agent's own key (rpc below); 1.128.0: registering signing keys (hubstore/provenance.py)
 COMPUTER_ONLY|=frozenset({'client_signature_put'})   # 1.283.0 (hubstore/client_signatures.py)
 COMPUTER_ONLY|=frozenset({'unsaved_report','unsaved_request'})   # 1.277.0 (hubstore/unsaved.py)
 COMPUTER_ONLY|=frozenset({'app_errors_want','app_errors_report'})   # 1.278.0 (hubstore/app_errors.py)
+COMPUTER_ONLY|=frozenset({'break_in_take','break_in_step','break_in_done'})   # 1.325.0 (hubstore/break_in.py)
+COMPUTER_ONLY|=frozenset({'app_test_begin','app_test_step','app_test_fault','app_test_end'})   # 1.322.0 (hubstore/app_tester.py)
 COMPUTER_ONLY|=frozenset({'conversation_key_set','handoff_conversation_keys','handoff_conversation_put','handoff_conversation_get'})   # conversation carrying: only the computer's own key holds the sealing keys (docs/conversation-carry.md)
 SERVER_ARGS=frozenset({'_actor','_break_glass','_session_fresh','_by_hand','_step_up'})   # arguments only the hub sets (rpc below), dropped from what a caller sends
 # 1.228.0: always a 503 when the database is at fault, since a client older than this hub gives up on any code it does not try again: it stops the

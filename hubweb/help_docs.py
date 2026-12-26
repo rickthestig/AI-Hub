@@ -7,7 +7,7 @@ takes no HTML from the file. Nothing here writes, and nothing here reads the dat
 What counts as a guide is an allow-list by pattern, checked on the path as it was sent, before the disk is touched:
 - docs/<name>.md, lower-case letters, digits and hyphens, except the pages kept for the people and agents building the hub (HELP_INTERNAL:
   work in progress, work items, plans and the roadmap, the change history, the design notes);
-- docs/releases/<version>.md, the release notes;
+- docs/releases/<version>.md, the release notes, and docs/releases/older.md, a line for each older version (hub 1.326.0);
 - the few guides that live elsewhere (HELP_ELSEWHERE: the client's setup guide and the updating guide).
 So docs/pending, docs/audits, docs/images, source files and anything with "..", a backslash, an absolute path or another ending are refused
 without looking. A file must also be a regular file inside the hub's own folder once links are followed, and at most HELP_MAX bytes.
@@ -23,11 +23,12 @@ from hubstore import admins as _admins, demo as _demo
 ROOT=Path(__file__).resolve().parent.parent
 HELP_MAX=400_000   # bytes; the portal's renderer shows the source instead of rendering beyond 400,000 characters
 HELP_PATH_MAX=120
-HELP_INTERNAL=frozenset({'in-progress','work-items','plan-archive','orchestration-roadmap','generalization-plan','history','ui-redesign','design','design-teamwork','design-skills-and-state'})
+HELP_INTERNAL=frozenset({'open-items','known-limits','in-progress','work-items','plan-archive','orchestration-roadmap','generalization-plan','history','ui-redesign','design','design-teamwork','design-skills-and-state'})
 HELP_ELSEWHERE={'client/SETUP.md':'Setting up a computer: the client guide','UPDATING.md':''}   # path: the title to show ('' for the file's own first heading)
 HELP_SETUP=frozenset({'client/SETUP.md','UPDATING.md','docs/setup-guide.md'})   # listed under "Setting up and updating"
 _GUIDE=re.compile(r'docs/([a-z0-9][a-z0-9-]{0,80})\.md')
 _RELEASE=re.compile(r'docs/releases/(\d{1,4})\.(\d{1,4})\.(\d{1,4})\.md')
+HELP_OLDER='docs/releases/older.md'
 _TITLE=re.compile(r'^#\s+(.+?)\s*#*\s*$',re.M)
 _VERSION_NOTE=re.compile(r'\s*\((?:(?:hub|client)\s+)?(?:aihub-)?\d+\.\d+[^)]*\)\s*$',re.I)
 _TITLES={}   # path -> (mtime_ns, size, title): the list reads each file's first lines once
@@ -38,7 +39,7 @@ def help_group(path):
  if path in HELP_ELSEWHERE: return 'setup'
  m=_GUIDE.fullmatch(path)
  if m: return '' if m.group(1) in HELP_INTERNAL or m.group(1).startswith('design-') else ('setup' if path in HELP_SETUP else 'guide')
- return 'release' if _RELEASE.fullmatch(path) else ''
+ return 'release' if path==HELP_OLDER or _RELEASE.fullmatch(path) else ''
 def _help_file(path):
  """The file of an allowed path, or None when this copy does not hold it as a regular file of its own of a size the portal shows."""
  try:
@@ -80,6 +81,7 @@ def help_docs_list():
   try: found.append(dict(path=path,title=_help_title(path,f),group=group,bytes=f.stat().st_size))
   except OSError: continue
  def order(g):
+  if g['path']==HELP_OLDER: return (3,(),'')
   if g['group']=='release': return (2,tuple(-int(x) for x in _RELEASE.fullmatch(g['path']).groups()),'')
   return (0 if g['group']=='setup' else 1,(),g['title'].casefold())
  return dict(guides=sorted(found,key=order),max_bytes=HELP_MAX)

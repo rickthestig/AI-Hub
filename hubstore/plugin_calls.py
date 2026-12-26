@@ -288,10 +288,14 @@ def _asked(c,x,id=None):
  return c.execute(q+' ORDER BY a.at DESC LIMIT 100',args).fetchall()
 PC_STATE={'todo':'Waiting','underway':'Underway','review':'In review','needs_you':'Needs you','done':'Done','cancelled':'Cancelled'}
 def _tasks_of(c,t): return c.execute("SELECT * FROM board_tasks WHERE product=? AND status!='cancelled' ORDER BY created,id",(t['id'],)).fetchall() or [t]
-def _ask_view(t): return dict(id=t['id'],title=t['title'],status=t['status'],words=PC_STATE.get(t['status'],t['status']),needs_you=t['status']=='needs_you' or bool(t['needs_yes']),updated=t['updated'],by=t['asked_by'],at=t['asked_at'])
+def _on_folder(c,t):
+ """1.323.0: whether this work waits for a person's yes on a folder."""
+ from hubstore.board_folders import folders_wait
+ return any(k['status']=='todo' and folders_wait(c,k) for k in _tasks_of(c,t))
+def _ask_view(t,folder=False): return dict(id=t['id'],title=t['title'],status=t['status'],words=PC_STATE.get(t['status'],t['status']),needs_you=t['status']=='needs_you' or bool(t['needs_yes']) or folder,updated=t['updated'],by=t['asked_by'],at=t['asked_at'])
 def _board_list(x):
  x.in_project(); x.need('ask_board','ask agents for work'); _may(x.who,'board_list',x.project)
- with connect() as c: return [_ask_view(t) for t in _asked(c,x)]
+ with connect() as c: return [_ask_view(t,_on_folder(c,t)) for t in _asked(c,x)]
 def _one(c,x,id):
  x.in_project(); x.need('ask_board','ask agents for work'); _may(x.who,'board_list',x.project)
  t=(_asked(c,x,str(id)) or [None])[0]
@@ -302,7 +306,7 @@ def _board_get(x,id):
  with connect() as c:
   t=_one(c,x,id); tasks=_tasks_of(c,t)
   parts=[(k['result'] or '').strip() for k in tasks]
-  return dict(_ask_view(t),result=_cut('\n\n'.join(p for p in parts if p) or (t['result'] or ''),40000),note=t['note'] or '',tasks=[dict(id=k['id'],title=k['title'],status=k['status'],words=PC_STATE.get(k['status'],k['status'])) for k in tasks],
+  return dict(_ask_view(t,_on_folder(c,t)),result=_cut('\n\n'.join(p for p in parts if p) or (t['result'] or ''),40000),note=t['note'] or '',tasks=[dict(id=k['id'],title=k['title'],status=k['status'],words=PC_STATE.get(k['status'],k['status'])) for k in tasks],
    pictures=[dict(name=k['id']+'/'+s['name'],mime=s['mime']) for k in tasks for page in shots_view(c,k['id']) for s in (page['before'],page['after']) if s])   # <task>/before-<page>.<ending>, <task>/after-…
 def _board_picture(x,id,name):
  from hubstore.board_shots import board_shot_read

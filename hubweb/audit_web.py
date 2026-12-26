@@ -41,6 +41,8 @@ CHECKINS=frozenset({'client_signatures','device_register','agent_status_report',
  'undo_report','undo_request',   # 1.266.0 (hubstore/local_undo.py)
  'unsaved_report','unsaved_request',   # 1.277.0 (hubstore/unsaved.py)
  'app_errors_want','app_errors_report',   # 1.278.0 (hubstore/app_errors.py)
+ 'break_in_take','break_in_step','break_in_done',   # 1.325.0 (hubstore/break_in.py)
+ 'app_test_begin','app_test_step','app_test_fault','app_test_end',   # 1.322.0 (hubstore/app_tester.py)
  'tool_list_get','tool_list_report',   # 1.279.0 (hubstore/tool_list.py)
  'thinking_report',   # 1.268.0
  'agent_ask_open','agent_ask_look','agent_ask_close'})   # agent_ask_*: 1.251.0, a computer waiting for an answer; the answer itself is recorded

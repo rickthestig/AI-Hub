@@ -10,9 +10,10 @@
 const HOME_EVERY=15000;
 const HOME_SOURCES=[['board','board_list','Tasks',{done:5}],['incidents','decision_inbox','Decisions'],['inbox','approvals_inbox','Approvals'],['insights','board_insights','Workers and runs'],
   ['list','list_projects','Projects'],['deploys','deploy_pipelines','Deployments'],['asks','agent_asks_list','Waiting agents'],['people','people_tasks_list','Tasks for people',{done:0}],
+  ['leads','leads_waiting','Project leads',{},60000],   // 1.320.0
   ['notes','quick_notes_list','Quick notes',{limit:5}],   // 1.292.0
   ['unsaved','unsaved_list','Work not saved yet',{},60000]];   // the last: at most once a minute
-const HOME_WAITING=['board','incidents','inbox','insights','deploys','asks','people','unsaved'];
+const HOME_WAITING=['board','incidents','inbox','insights','deploys','asks','people','unsaved','leads'];
 const HOME_NEEDS={'calm-attention':HOME_WAITING,'calm-continue':['board','list'],'calm-progress':['board','insights'],'calm-recent':['board','list','deploys'],'calm-system':['insights','deploys'],
   'home-totals':['board','inbox'],'home-attention':HOME_WAITING,'home-running':['insights'],'home-queue':['board','insights'],'home-checks':['insights'],'home-deploys':['deploys'],'home-recent':['list'],'home-systems':['insights'],'home-notes':['notes'],'home-canvas':[],
   'home-days':[]};   // 1.296.0: static/js/day-by-day.js reads and draws it
@@ -38,6 +39,7 @@ function homeUse(){
   if(!counts&&may('decision_inbox'))need.delete('inbox');
   if(typeof agentAskOpen!=='function')need.delete('asks');   // 1.251.0 (static/js/agent-asks.js)
   if(typeof pplRow!=='function')need.delete('people');   // 1.259.0 (static/js/people-tasks.js)
+  if(typeof leadGo!=='function')need.delete('leads');   // 1.320.0 (static/js/lead.js)
   if(typeof qnOpen!=='function')need.delete('notes');   // 1.292.0 (static/js/quick-notes.js)
   if(typeof window.unsavedOpen!=='function')need.delete('unsaved');   // 1.277.0 (static/js/unsaved.js)
   return HOME_SOURCES.filter(([k,op])=>need.has(k)&&may(op));

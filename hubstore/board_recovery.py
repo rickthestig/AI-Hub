@@ -16,6 +16,10 @@ import json, re, statistics, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
+# 1.323.0: a sign-in or a key that is refused. It counts as the model service's (provider), and the history says which of the two it is.
+RC_SIGN_IN=re.compile(r'invalid api key|incorrect api key|unauthori[sz]ed|\b401\b|(?:missing|malformed|invalid) (?:or \w+ )?(?:authorization|authentication)|authorization header|'
+ r'(?:access|refresh|oauth|auth) token.{0,80}(?:revoked|expired|invalid|could not be refreshed|has been)|(?:log|sign) ?(?:out and (?:log|sign) ?)?in again|not (?:logged|signed) in|'
+ r'(?:run|use) `?/login|please (?:log|sign) ?in|authentication (?:failed|error|required)|authentication_error|invalid (?:credentials|bearer token)',re.I)
 RC_CAUSES=('provider','environment','check','code','unknown')
 RC_LIMITS=dict(provider=6,environment=2,check=3,code=3,unknown=3)
 RC_PATTERNS=(
@@ -30,7 +34,7 @@ RC_PATTERNS=(
  ('code',r'syntaxerror|indentationerror|hunk .{0,60}does not match|patch (?:does not|did not|failed to) apply|merge conflict|conflict(?:s)? in|'
   r'nameerror|typeerror|attributeerror|referenceerror|traceback \(most recent call last\)'))
 RC_RE=[(k,re.compile(rx,re.I)) for k,rx in RC_PATTERNS]
-RC_ADVICE=dict(provider='The model service kept failing (usage, rate limits or its key): wait for usage to reset, add another agent, or check the key.',
+RC_ADVICE=dict(provider='The model service kept failing (usage, rate limits or its key): wait for usage to reset, add another agent, check the key, or sign the agent in again on that computer.',
  environment='The computer or container lacks something the work needs: run Before dispatch in the Work Log, fix the tool, image, disk or network, then send it back.',
  check='The work keeps failing its checks: read the failing check, narrow the task or fix the test, then send it back.',
  code='The change itself keeps failing (syntax, a patch that does not apply, a conflict): look at the last answer and send it back with clearer words, or take it on yourself.',
@@ -43,11 +47,15 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS board_failure_causes_task ON board_failure_causes(task,id);
  ''')
 
+def rc_sign_in(text):
+ """Whether a failed try reported that its sign-in or key was refused."""
+ return bool(RC_SIGN_IN.search((text or '')[:6000]))
 def rc_classify(text):
  """The cause of a failed try from what it reported: provider, environment, check, code or unknown (the first that matches, in that order)."""
  head=(text or '')[:6000]
  for k,rx in RC_RE:
   if rx.search(head): return k
+  if k=='provider' and rc_sign_in(head) and not dict(RC_RE)['check'].search(head): return k   # 1.323.0: not where the failing tests are about signing in
  return 'unknown'
 
 def rc_record(c,task,who,text,now=None,cause=None):

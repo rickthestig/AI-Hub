@@ -20,6 +20,14 @@ function boardAddedWords(t,plan){
   if((t.depends||[]).length)return said+'. It waits for '+countNoun(t.depends.length,'other task')+' first.';
   return one?'Added as one ready task.':said+': '+then+'.';
 }
+/* The colour codes a terminal program prints (ESC [0m and the like) taken out of what is drawn (hub 1.323.0): the hub and the client drop them from now on, but what was kept before
+   still has them. A text comes back without them; a list or an object is cleaned in place. */
+const TERM_CODES=/\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]*[0-~]?|\x9b[0-?]*[ -\/]*[@-~]/g;
+function termPlain(x){
+  if(typeof x==='string')return /[\x1b\x9b]/.test(x)?x.replace(TERM_CODES,''):x;
+  if(x&&typeof x==='object')for(const k of Object.keys(x)){const v=x[k];if(v&&(typeof v==='string'||typeof v==='object')){const w=termPlain(v);if(w!==v)x[k]=w}}
+  return x;
+}
 function countNoun(n,one,many){return n+' '+(n===1?one:(many||one+'s'))}
 /* Bring a line or row into view inside the part that scrolls (hub 1.307.0): scrollIntoView moved the whole page as well, so the button just pressed was gone. The page
    moves only when the line would still be out of sight. how: center, start (at the top, as a heading: 1.312.6) or nearest (nothing moves when it can be seen already). smooth: only

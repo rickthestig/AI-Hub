@@ -380,7 +380,7 @@ function duPasteWanted(e){
   if(!duTabShown())return false;
   const t=e&&e.target;
   if(t&&(t.isContentEditable||(typeof t.closest==='function'&&t.closest('input,textarea,select,[contenteditable],dialog'))))return false;
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return false;
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)'))return false;
   return !!(e&&e.clipboardData&&e.clipboardData.files&&e.clipboardData.files.length);
 }
 function duPaste(e){
@@ -394,7 +394,7 @@ function duPaste(e){
    upload list opens; elsewhere nothing is taken and a line says where files go. Places that take files themselves (Talk, a new task, a pop-up) come first. */
 let duAny=null,duAnyTimer=0;
 function duNoPlace(){
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return 'Close this first, then drop the files again.';
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]:not(.bs-held)'))return 'Close this first, then drop the files again.';
   return typeof currentView!=='undefined'&&currentView==='detail'&&typeof current!=='undefined'&&current?'':'To upload, open a project first, then drop the files on it.';
 }
 const duOwnField=e=>!!(e.target&&typeof e.target.matches==='function'&&e.target.matches('input[type=file]'));

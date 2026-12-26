@@ -90,7 +90,8 @@ def _computer(c,fingerprint,label):
 def agent_status_list():
  """Admin (portal): every reported agent, newest first, with its computer (id, name) and client key (id, name), the project and folder,
  state, task, when it last reported, and stale=true for a row still working or asking with no news for 30 minutes. A row from another person's
- key names them (person). save_problem and save_problem_at (1.230.0): the save at the end of a turn that did not work, until a later one does."""
+ key names them (person). Hub 1.323.0: also the runs the hub has out on a computer that do not report themselves (run true; board: its task's id;
+ hubstore/agent_runs.py). save_problem and save_problem_at (1.230.0): the save at the end of a turn that did not work, until a later one does."""
  now=time.time(); out=[]; names={}
  with connect() as c:
   rows=c.execute('''SELECT a.*,t.label,t.fingerprint,p.name AS project_name,u.name AS person,r.text AS result,r.at AS result_at,
@@ -107,6 +108,8 @@ def agent_status_list():
     stale=r['state']!='stopped' and r['updated']<now-STALE_MINUTES*60,**(dict(person=r['person']) if r['person'] else {}),   # another person's key (hubstore/users.py)
     **(dict(result=_cut(r['result'],RESULT_LIST),result_at=r['result_at']) if r['result'] else {}),
     **(dict(save_problem=r['save_problem'],save_problem_at=r['save_problem_at']) if r['save_problem'] else {})))
+  from hubstore.agent_runs import runs_add
+  runs_add(c,out,now)   # 1.323.0: what the hub itself has out on a computer
   for fn in LISTED: fn(c,out)
  return out
 

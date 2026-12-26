@@ -144,7 +144,7 @@ class SelfRunsTests(_Self):
   return d
  def rows(self,who=None,**kw): got=self.me(who,'self_runs',**kw).json() if who else self.admin('self_runs',**kw); return got,{(r['kind'],r['id']):r for r in got['rows']}
  def test_every_kind_is_there_with_its_last_run_and_its_next(self):
-  d=self.everything(); now=time.time(); got,by=self.rows(project_id=self.p); self.assertEqual((got['failed'],got['hidden'],got['holds']),([],[],[])); self.assertEqual({k for k,_ in by},set(sr.SR_KINDS)); self.assertEqual(got['new'],['flow','routine','rule','address'])
+  d=self.everything(); store.app_tester_get(self.p); _sql("INSERT INTO at_settings(project,state,data,at) VALUES(?,'on','{}',?)",self.p,time.time()); now=time.time(); got,by=self.rows(project_id=self.p); self.assertEqual((got['failed'],got['hidden'],got['holds']),([],[],[])); self.assertEqual({k for k,_ in by},set(sr.SR_KINDS)); self.assertEqual(got['new'],['flow','routine','rule','address'])
   self.assertNotIn(self.q_,json.dumps(got))   # what a person is asked is not on this page
   near=lambda a,b,s=5: self.assertTrue(a and abs(a-b)<=s,(a,b)); f=by['flow',d['flow']]; self.assertEqual((f['on'],f['starts'],f['last']['state'],f['drop']['op']),(True,'Every 6 hours','none','routine_delete')); near(f['next'],self.admin('flow_starts_get',id=d['flow'])['next_run'],1)
   r=by['routine',d['routine']]; self.assertEqual(r['next'],next(x for x in self.admin('routines_list')['routines'] if x['id']==d['routine'])['next_run']); self.assertNotIn(('routine',d['bare']),by); self.assertNotIn(('routine',d['flow']),by)
@@ -193,14 +193,14 @@ class SelfRunsTests(_Self):
  def test_who_sees_what(self):
   d=self.everything(); self.admin('outside_make',project_id=self.q,name='Elsewhere '+self.t,work=dict(title='Look')); aud,aud_u=self.make_admin('aud-'+self.t,'auditor'); store.project_member_set(self.p,aud_u,'member'); ppl,_=self.make_admin('ppl-'+self.t,'people'); own,_=self.make_admin('own-'+self.t,'owner')
   got,by=self.rows(own); self.assertEqual((got['hidden'],len(got['new'])),([],4)); self.assertIn('Elsewhere',json.dumps(got))
-  got,by=self.rows(aud); self.assertEqual((got['hidden'],got['new']),(['flow','routine'],[])); self.assertNotIn('Elsewhere',json.dumps(got)); self.assertEqual({r['switch'] is None and r['run'] is None and r['drop'] is None for r in got['rows']},{True}); self.assertIn(('test',d['test']),by)
+  got,by=self.rows(aud); self.assertEqual((got['hidden'],got['new']),(['flow','routine','tester'],[])); self.assertNotIn('Elsewhere',json.dumps(got)); self.assertEqual({r['switch'] is None and r['run'] is None and r['drop'] is None for r in got['rows']},{True}); self.assertIn(('test',d['test']),by)
   self.assertEqual(self.me(aud,'self_runs',project_id=self.q).status_code,400)
   for who in (ppl,self.maya): self.assertIn(self.me(who,'self_runs').status_code,(400,403))
   for op,a in (('flow_new',dict(project_id=self.p,name='x',steps=[dict(id='a',title='a')])),('self_routine_switch',dict(id=d['routine'],on=False)),('self_flow_switch',dict(id=d['flow'],on=False))):
    for who in (aud,ppl,self.maya): self.assertIn(self.me(who,op,**a).status_code,(400,403),op)
   names={'self_runs','flow_new','self_routine_switch','self_flow_switch'}; self.assertLessEqual(names,set(operations.ADMIN)); self.assertFalse(names&(set(operations.DEVICE)|set(operations.OPS))); self.assertEqual(names&set(operations.UNAUDITED),{'self_runs'})
  def test_one_part_that_cannot_be_read_does_not_take_the_page_away(self):
-  self.everything(); from hubstore import outside
+  self.everything(); _sql("INSERT INTO at_settings(project,state,data,at) VALUES(?,'on','{}',?)",self.p,time.time()); from hubstore import outside
   with unittest.mock.patch.object(outside,'_od_closed',side_effect=RuntimeError('x')),self.assertLogs('aihub.self_runs','ERROR'): got,by=self.rows(project_id=self.p)
   self.assertEqual(got['failed'],['address']); self.assertEqual({k for k,_ in by},set(sr.SR_KINDS)-{'address'})
 

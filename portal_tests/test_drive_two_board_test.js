@@ -85,6 +85,8 @@ function misused(src){
     d.showModal();d._closing=true;await fail('It was not saved.');d._closing=false;d.close();assert.deepEqual(errs(),['It was not saved.'],'nobody has read this one yet');box.replaceChildren();
     const inline=p.make('form'),add=p.make('button'),cancel=p.make('button');inline.append(add);p.main.append(inline,cancel);p.env.t_='How often? Give a number.';await p.run('run(()=>{throw Error(t_)})')({currentTarget:add,preventDefault(){}});await p.run('run(()=>{})')({currentTarget:cancel,preventDefault(){}});assert.equal(errs().length,1,'the form is still there');
     inline.remove();inline.isConnected=false;await p.run('run(()=>{})')({currentTarget:cancel,preventDefault(){}});assert.deepEqual(errs(),[]);
+    const two=p.make('form'),b2=p.make('button');two.append(b2);p.main.append(two);p.env.t_='Pick a recipe first.';await p.run('run(()=>{throw Error(t_)})')({currentTarget:b2,preventDefault(){}});p.run('noticeSettled({})');assert.equal(errs().length,1,'1.312.7: a press elsewhere leaves it while the form is there');
+    two.remove();two.isConnected=false;p.run('noticeSettled({})');assert.deepEqual(errs(),[],'a plain Cancel takes it along');assert.match(src,/addEventListener\('click',\(\)=>setTimeout\(\(\)=>noticeSettled\(\{\}\),0\)\)/);
   }
   { // N12: the sign-in window says it; no red message says it again. A cancelled task is held by nothing. The Board's line does not say nothing is open beside what is held
     const p=env([],{pre:"stepUp=null"});p.load('js/reauth.js');const quiet=t=>{p.env.t_=t;return p.run('reauthQuiet(t_)')};assert.equal(quiet('Confirm it is you (sign in again), then try that again.'),false);

@@ -20,6 +20,10 @@ def clean_path(p):
 def _cut(text,limit):
  text=text if isinstance(text,str) else ''
  return text if len(text)<=limit else text[:limit].rstrip()+'…'
+_COLOURS=re.compile(r'\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]{0,300}(?:\x07|\x1b\\)?|[@-Z\\-_])?')
+def no_colours(text):
+ """1.323.0: text from a program without a terminal's colour and cursor codes, which show as rubbish on a page ("[0m")."""
+ return _COLOURS.sub('',text) if isinstance(text,str) and chr(27) in text else text
 def _brief(meta,limit=300):
  """The short form of a checkpoint's metadata used in lists: who, what, and the ids clients match on. Never the full prompt or notes."""
  out=dict(summary=_cut(meta.get('summary',''),limit),model=meta.get('model',''),device=meta.get('device',''),event_id=meta.get('event_id',''))

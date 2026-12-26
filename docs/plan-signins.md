@@ -89,6 +89,20 @@ Keeping a sign-in on the computer instead of the hub also works: `aihub.py secre
   managed by the hub yet.
 - Untried with a real ChatGPT or Claude sign-in in a real worker, and the device code sign-in untried with a real ChatGPT account.
 
+## When a sign-in ends (hub 1.323.0, client aihub-1.102.0)
+
+A sign-in can be revoked or run out, and then only you can make a new one. When Codex or Claude Code says so in a worker, the computer tells the hub
+(`plan_signin_failed`: only the computer that was given that version of the key file for that work, and only while it is the version in use). From then on:
+
+- **What is wrong** on Status, and your alerts, say once that Codex's (or Claude Code's) sign-in for the workers has ended.
+- Settings, Infrastructure, OpenCode for board workers says **Ended: sign in again** above **Sign in Codex with a device code**, and at the key file. For Claude
+  Code: run `claude setup-token` and add the token as a new version.
+- Board work goes past that model without trying it, to the next one of the fallback chain. The API key is not used in its place, because it costs money apart
+  from the plan.
+
+A newer version of the key file ends all of this by itself. The old one is kept until you remove it. A usage limit, a service that is down or a refusal without a
+reason never counts as ended. A sign-in kept on the computer itself (`aihub.py secrets set`) is not looked after this way.
+
 ## How the device code sign-in works (hub 1.140.0, client aihub-1.70.0)
 
 - `plan_signin_login_start` (owners, after a fresh sign-in to the portal) picks a computer whose worker report says it runs the Docker

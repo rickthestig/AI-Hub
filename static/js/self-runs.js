@@ -5,7 +5,7 @@
    Also here: the fields that say who does a person's step, for a flow (board.js recipeFlowOpen) and for a rule (event-rules.js). One name goes out: selfRuns. */
 (()=>{
 const SELF_STATES={ok:['ended well','success'],bad:['failed','danger'],going:['running','info'],next:['waiting','neutral'],held:['did not run','warn']};
-const SELF_RUNS={flow:'Run now',test:'Run now',routine:'Run now',deps:'Check now',readme:'Refresh now',git:'Look now',job:'Run now'};
+const SELF_RUNS={flow:'Run now',test:'Run now',tester:'Run now',routine:'Run now',deps:'Check now',readme:'Refresh now',git:'Look now',job:'Run now'};
 const SELF_MADE={flow:'New flow',routine:'New routine',rule:'New rule',address:'New address'};
 const selfMay=(op,w)=>typeof portalMay!=='function'||portalMay(op,w);
 const selfClock=()=>({tz:(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return ''}})(),utc_offset:-new Date().getTimezoneOffset()});
@@ -45,6 +45,7 @@ async function selfPlace(r){   // where a part is set, when it has no form that 
   if(r.kind==='git')return goProject('git-link-panel',()=>{const n=$('git-work');if(n&&!n.hidden)n.scrollIntoView({block:'start'})});   // a part of the Git link's panel
   if(r.kind==='job'&&typeof openHubSettings==='function'){const d=$('ptool-dialog');if(d&&d.open)shut(d);return openHubSettings('plugins')}
   if(r.kind==='test'){if(!current||current.id!==r.project)await openProject(r.project);return ptOpen('tests')}
+  if(r.kind==='tester'){if(!current||current.id!==r.project)await openProject(r.project);return ptOpen('tester')}   // hub 1.322.0 (static/js/app-tester.js)
 }
 function selfRuleIo(pid,done){   // the rule form's own calls, for a project that need not be the one on the page
   const names={save:'event_rule_save',switch:'event_rule_switch',delete:'event_rule_delete',try:'event_rule_try',history:'event_rule_history',why:'event_rule_decisions'};

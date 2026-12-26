@@ -90,6 +90,7 @@ def failed_open(c,now=None):
   WHERE t.status='failed' AND t.kind NOT IN ('wake','undo','save_here') AND t.finished>? ORDER BY t.finished DESC LIMIT ?""",(now-FL_DAYS*86400,FL_LOOK)).fetchall()
  for r in rows:
   if r['kind']=='plan_login': continue   # a sign-in is tried once, and its page says how it went
+  if r['created_by']=='experiment': continue   # 1.324.0: a run without a result is part of the experiment and is said on its page (hubstore/experiment_runs.py)
   if r['created_by']=='update-round': continue   # 1.265.0: Update by themselves says what became of it, and stops there (client_rounds.py)
   deploy=r['kind']=='sync' or r['kind']=='run' and r['name'] in DEPLOY_ACTIONS
   test=_fl_test(c,r['name']) if r['kind']=='maint_test' else None

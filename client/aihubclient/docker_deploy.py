@@ -36,7 +36,8 @@ While it is on:
 
 What the check refuses, before anything starts: privileged containers, the host's network, process, IPC or user namespace, added
 capabilities, devices, an unconfined security profile, and any file the stack would read from outside the project's folder (bind mounts,
-the Docker socket, build contexts, env files, secrets, configs and volume devices). Joining refuses a service name that another project's
+the Docker socket, build contexts, env files, secrets, configs and volume devices). aihub-1.105.0: Compose reads a checked copy of
+the compose file (compose_source.py), so include, extends, env_file and label_file cannot bring in a file of this computer either. Joining refuses a service name that another project's
 service already uses in that stack. Ports, images and everything else in the compose file are the project's own choice, as written in it.
 """
 import contextlib
@@ -48,6 +49,8 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+
+from . import compose_source
 
 STACK_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
 SERVICE_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}')
@@ -153,6 +156,13 @@ def problems(cfg, root):
                     out.append(f'{name}: bind mount from outside the project folder is refused ({src})')
             elif v.get('type') not in (None, 'volume', 'tmpfs'):
                 out.append(f"{name}: volume type {v.get('type')} is refused")
+        if s.get('use_api_socket'):
+            out.append(f'{name}: the Docker socket is refused (use_api_socket)')
+        if s.get('provider'):
+            out.append(f'{name}: provider is refused (it runs a program of this computer)')
+        for v in s.get('volumes_from') or []:
+            if str(v).startswith('container:'):
+                out.append(f'{name}: volumes of a container outside the project are refused (volumes_from {v})')
         b = s.get('build')
         if isinstance(b, str):
             b = {'context': b}
@@ -169,10 +179,14 @@ def problems(cfg, root):
                 if '://' in extra or not _inside(extra, root):
                     out.append(f'{name}: additional build context outside the project folder is refused')
             df = b.get('dockerfile')
-            if df and os.path.isabs(str(df)) and not _inside(df, root):
+            if df and '://' not in ctx and not _inside(os.path.join(ctx, str(df)), root):
                 out.append(f'{name}: Dockerfile outside the project folder is refused')
             if b.get('privileged') or b.get('network') == 'host' or b.get('entitlements'):
                 out.append(f'{name}: privileged or host-network builds are refused')
+            for key in b.get('ssh') or []:   # "ID=PATH", or an ID alone for this computer's own agent, which opens no file
+                path = str(key).partition('=')[2]
+                if path and not _inside(os.path.join(root, path), root):
+                    out.append(f'{name}: an SSH key from outside the project folder is refused')
     for vname, vol in (cfg.get('volumes') or {}).items():
         if not isinstance(vol, dict):
             continue
@@ -278,8 +292,8 @@ def _base(conf):
     return Path(d).expanduser() if d else Path.home() / 'aihub-deploys'
 
 
-def _config(f, root, stack, env=None, raw=False):
-    args = ['compose', '-p', stack, '-f', str(f), '--profile', CHECK_PROFILE, 'config', '--format', 'json']
+def _config(files, root, stack, env=None, raw=False):
+    args = ['compose', '-p', stack, *files, '--profile', CHECK_PROFILE, 'config', '--format', 'json']
     if raw:
         args.insert(-2, '--no-interpolate')
     r = _docker(args, timeout=120, env=env, cwd=root)
@@ -303,13 +317,23 @@ def split(cfg):
     return sorted(n for n in services if n not in checks), checks
 
 
+def compose_args(f, root):
+    """(the arguments that give Compose the project's compose file, problems). aihub-1.105.0: Compose gets a checked copy (compose_source.py), and
+    counts the paths in it from the folder of the project's own file, as before."""
+    copy, found = compose_source.prepared(f, root)
+    return ([] if found else ['--project-directory', str(Path(f).parent), '-f', str(copy)]), found
+
+
 def check_all(hub, root, project, stack, mode, env=None):
     """(services, checks, problems) for the project's compose file in `root`, as it would run in `stack`."""
     f = compose_file(root)
     if not f:
         return [], [], ['the project has no compose file (deploy/compose.yaml or compose.yaml)']
-    cfg = _config(f, root, stack, env)
-    found = problems(cfg, root) + problems_raw(_config(f, root, stack, env, raw=True), root)
+    files, found = compose_args(f, root)
+    if found:
+        return [], [], found
+    cfg = _config(files, root, stack, env)
+    found = problems(cfg, root) + problems_raw(_config(files, root, stack, env, raw=True), root)
     ours, checks = split(cfg)
     if mode == 'join':
         taken = clashes(ours + checks, [(s['name'], s['project']) for s in _services(stack)], project)
@@ -535,16 +559,18 @@ def deploy(hub, root, entry, project, revision):
     elif n is None:
         out.append('The project folder is open to other users here, so its files were left as they are; an image that runs as a '
                    'non-root user may not be able to read files the hub pulled')
-    f = compose_file(root)
+    files, found = compose_args(compose_file(root), root)
+    if found:
+        return False, 'The compose file was refused, nothing started:\n- ' + '\n- '.join(found)
     preview = bool(spec.get('preview'))
     if preview:   # aihub-1.81.0: only on the computer's own address, with sample-data flags
         cfg_file = Path(root) / '.aihub' / 'docker-preview.json'
-        cfg_file.write_text(json.dumps(preview_compose(_config(f, root, stack, env)), indent=1), encoding='utf-8')
-        f = cfg_file
+        cfg_file.write_text(json.dumps(preview_compose(_config(files, root, stack, env)), indent=1), encoding='utf-8')
+        files = ['-f', str(cfg_file)]
         out.append('Preview: every published port is bound to 127.0.0.1 on a port Docker picks; AIHUB_PREVIEW=1 and AIHUB_SYNTHETIC_DATA=1 are set')
     override = Path(root) / '.aihub' / 'docker-override.yaml'
     override.write_text(json.dumps({'services': {s: {'labels': {LABEL: project}} for s in ours}}, indent=1), encoding='utf-8')
-    base = ['compose', '-p', stack, '-f', str(f), '-f', str(override)]
+    base = ['compose', '-p', stack, *files, '-f', str(override)]
     before = []
     ids = _docker(base + ['ps', '-a', '-q'] + ours, env=env, cwd=root)
     if ids.returncode == 0 and ids.stdout.split():
@@ -587,7 +613,7 @@ def deploy(hub, root, entry, project, revision):
                            + ' from the earlier stack (remove with docker volume rm once no longer needed)')
         out.append(f"Revision {revision} is live in the stack {stack} ({', '.join(ours)})")
         if preview:
-            for a in preview_addresses(stack, ['-f', str(f), '-f', str(override)], env=env, cwd=root):
+            for a in preview_addresses(stack, [*files, '-f', str(override)], env=env, cwd=root):
                 out.append('Preview at ' + a)
         return True, '\n'.join(out)
     out.append(f'Last {LOG_LINES} log lines of the services:')
@@ -721,7 +747,10 @@ def rollback_task(hub, task, conf):
     override = Path(root) / '.aihub' / 'docker-override.yaml'
     if not f or not Path(f).is_file() or not override.is_file():
         return 'failed', 'The compose files of the last deploy are not here, so nothing was changed'
-    base = ['compose', '-p', stack, '-f', str(f), '-f', str(override)]
+    files, found = (['-f', str(f)], []) if spec.get('preview') else compose_args(f, root)
+    if found:
+        return 'failed', 'The compose file was refused, so nothing was changed:\n- ' + '\n- '.join(found)
+    base = ['compose', '-p', stack, *files, '-f', str(override)]
     ours = sorted(seen)
     out = [f'Going back to the images of revision {name[1:]} for ' + ', '.join(ours)]
     state = _recover(out, values, hub, base, ours, [tuple(seen[s]) for s in ours], env, root)

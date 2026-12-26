@@ -88,6 +88,11 @@ class PollTests(Base):
             tasks.poll(aihub.HERE, {})
             self.assertNotIn('capabilities', api.ops('prompt_handoffs_poll')[-1])
 
+    def test_a_client_whose_tasks_are_off_says_so(self):   # aihub-1.102.0: the hub sent it work that nobody took
+        api = self.hub({'prompt_handoffs_poll': {'waiting': [], 'replies': []}})
+        for mode, said in (('off', False), ('ask', None)):
+            self.settings(mode=mode); tasks.poll(aihub.HERE, {}); self.assertEqual(api.ops('prompt_handoffs_poll')[-1].get('taking'), said)
+
     def test_docker_is_not_probed_until_docker_host_setup_opts_in(self):
         # Without `aihub.py docker-host --setup` a receiver never starts docker.exe (it flashed a console window on Windows every ~95 s).
         self.settings(mode='ask')

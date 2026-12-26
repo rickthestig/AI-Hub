@@ -237,9 +237,11 @@ def project_notes_merge(project_id: str,include_open: bool=False,ctx: Context=No
  who=_caller(ctx); store.authorize(who,'project_notes_merge',{'project_id':project_id})
  return store.project_notes_merge(project_id,by=who,include_open=include_open)
 project_notes_merge.__doc__=store.project_notes_merge.__doc__
-def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,ctx: Context=None):
+def project_state_configure(project_id: str,state_file: str | None=None,archive_file: str | None=None,notes_dir: str | None=None,merge: str | None=None,recent: int | None=None,state_limit: int | None=None,start_page: str | None=None,start_quiet: int | None=None,
+ open_file: str | None=None,work_file: str | None=None,archive_limit: int | None=None,releases_keep: int | None=None,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'project_state_configure',{'project_id':project_id})
- return store.project_state_configure(project_id,state_file,archive_file,notes_dir,merge,recent,state_limit,start_page,start_quiet,by=who)
+ return store.project_state_configure(project_id,state_file,archive_file,notes_dir,merge,recent,state_limit,start_page,start_quiet,by=who,
+  open_file=open_file,work_file=work_file,archive_limit=archive_limit,releases_keep=releases_keep)
 project_state_configure.__doc__=store.project_state_configure.__doc__
 def start_page(project_id: str,ctx: Context=None):
  who=_caller(ctx); store.authorize(who,'start_page',{'project_id':project_id})

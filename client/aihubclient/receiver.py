@@ -132,10 +132,12 @@ def handle_task(hub,task,conf):
  if task['kind']=='deploy_observe': return hub.client_part('docker_deploy').observe_task(hub,task,conf)   # aihub-1.82.0: a live deploy watched
  if task['kind']=='deploy_rollback': return hub.client_part('docker_deploy').rollback_task(hub,task,conf)   # aihub-1.82.0: back to a known version
  if task['kind']=='maint_test': return hub.client_part('maint_tests').task(hub,task,conf)   # aihub-1.84.0: a scheduled test on a pinned revision
+ if task['kind']=='break_in': return hub.client_part('break_in').task(hub,task,conf)   # aihub-1.104.0: a break-in test of a sealed copy of the project's app (hub 1.325.0)
  if task['kind']=='wake': return hub.client_part('wake').task(hub,task,conf)   # aihub-1.97.0: wake another computer on this network, only where its owner allowed it (hub 1.258.0)
  if task['kind']=='fixture_cleanup': return hub.client_part('maint_tests').cleanup_task(hub,task,conf)   # aihub-1.88.0: a fixture instance's volumes removed (hub 1.186.0)
  if task['kind']=='undo': return hub.client_part('undo_back').task(hub,task,conf)   # aihub-1.98.0: a person's request in the portal about the moments kept here (hub 1.266.0)
  if task['kind']=='save_here': return hub.client_part('unsaved').task(hub,task,conf)   # aihub-1.99.0: Save it now, a person's press in the portal (hub 1.277.0)
+ if task['kind']=='app_test': return hub.client_part('app_tester').task(hub,task,conf)   # aihub-1.101.0: a preview used as a person would, to find what breaks (hub 1.322.0)
  entry=conf['projects'].get(task['project'])
  if not entry: return 'skipped','This device has no local folder for the project (agent.json)'
  root=hub.project_root(entry)
@@ -330,6 +332,8 @@ def agent_loop(hub,once=False,interval=30):
    if unsaved: unsaved()
    app_errors=None if once else getattr(hub,'app_errors_tick',None)   # aihub-1.99.0: what the log of an app deployed here says since its last deploy, where its owner switched that on (hub 1.278.0)
    if app_errors: app_errors()
+   boxes=None if once else getattr(hub,'break_in_tick',None)   # aihub-1.104.0: the box of a break-in test that outlived its run is thrown away
+   if boxes: boxes()
    finding=None if once else getattr(hub,'find_line_tick',None)   # aihub-1.99.0: the portal's search through this computer's conversations, only after `aihub.py find on`
    if finding: finding()
    if not once and time.time()-tidy_at>3600: tidy_at=time.time(); tidy.tick(hub)

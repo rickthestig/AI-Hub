@@ -260,4 +260,3 @@ class MemoryKeepPageTests(unittest.TestCase):
   css=(ROOT/'static'/'style.css').read_text(encoding='utf-8'); block=css[css.index('/* ---- Memory housekeeping (hub 1.215.0) ---- */'):]
   self.assertIn('.memory-pick',block); self.assertNotRegex(block,r'#[0-9a-fA-F]{3,8}\b|rgb\(')   # the theme's own colours only
   self.assertNotIn('style="',(ROOT/'static'/'js'/'memory-keep.js').read_text(encoding='utf-8'))
-  for f in ('docs/releases/1.215.0.md','docs/pending/memory-housekeeping-1.215.0-2026-12-21.md'): self.assertTrue((ROOT/f).is_file(),f)

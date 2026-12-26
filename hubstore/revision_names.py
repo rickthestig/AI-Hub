@@ -30,11 +30,14 @@ def revision_name_set(project_id: str,revision: int,name: str='',_actor=None):
   if not name: c.execute('DELETE FROM revision_names WHERE project=? AND revision=?',(project_id,revision)); return dict(project_id=project_id,revision=revision,name='')
   if not c.execute('SELECT 1 FROM checkpoints WHERE project=? AND revision=?',(project_id,revision)).fetchone():
    raise ValueError('That revision was pruned: only its summary is kept, so it cannot be named' if c.execute('SELECT 1 FROM pruned WHERE project=? AND revision=?',(project_id,revision)).fetchone() else 'Revision not found')
-  same=c.execute('SELECT revision FROM revision_names WHERE project=? AND lower(name)=lower(?) AND revision<>?',(project_id,name,revision)).fetchone()
-  if same: raise ValueError(f'Revision {same["revision"]} already has that name: pick another, or take it away there first')
-  if c.execute('SELECT count(*) FROM revision_names WHERE project=? AND revision<>?',(project_id,revision)).fetchone()[0]>=REV_NAMES_MAX: raise ValueError(f'{REV_NAMES_MAX} revisions of this project have a name: take some away first')
-  c.execute('INSERT OR REPLACE INTO revision_names(project,revision,name,by_whom,at) VALUES(?,?,?,?,?)',(project_id,revision,name,who,time.time()))
+  revision_name_put(c,project_id,revision,name,who)
  return dict(project_id=project_id,revision=revision,name=name)
+def revision_name_put(c,project_id,revision,name,who):
+ """Inside a transaction: give one revision its name, or say why not."""
+ same=c.execute('SELECT revision FROM revision_names WHERE project=? AND lower(name)=lower(?) AND revision<>?',(project_id,name,revision)).fetchone()
+ if same: raise ValueError(f'Revision {same["revision"]} already has that name: pick another, or take it away there first')
+ if c.execute('SELECT count(*) FROM revision_names WHERE project=? AND revision<>?',(project_id,revision)).fetchone()[0]>=REV_NAMES_MAX: raise ValueError(f'{REV_NAMES_MAX} revisions of this project have a name: take some away first')
+ c.execute('INSERT OR REPLACE INTO revision_names(project,revision,name,by_whom,at) VALUES(?,?,?,?,?)',(project_id,revision,name,who,time.time()))
 def rev_names_find(c,words,has):
  """Named revisions whose name holds every word (the search across everything): [row with project, revision, name, created, metadata]."""
  return [dict(r) for r in c.execute('SELECT n.project,n.revision,n.name,k.created,k.metadata FROM revision_names n JOIN checkpoints k ON k.project=n.project AND k.revision=n.revision ORDER BY k.created DESC') if has(r['name'],words)]
