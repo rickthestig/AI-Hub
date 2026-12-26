@@ -53,8 +53,8 @@ class RedirectTests(unittest.TestCase):
     def test_requests_without_the_key_redirect_as_before(self):
         self.assertIsNotNone(self.follow('https://hub.example/x', 'https://other.example/y', key=False))
 
-    def test_the_opener_is_installed(self):
-        self.assertTrue(any(isinstance(h, aihub._KeyStaysHome) for h in urllib.request._opener.handlers))
+    def test_the_opener_is_installed(self):   # by name: a test file beside this one may have loaded the client a second time
+        self.assertTrue(any(type(h).__name__ == '_KeyStaysHome' for h in urllib.request._opener.handlers))
 
 
 class ScrubTests(unittest.TestCase):

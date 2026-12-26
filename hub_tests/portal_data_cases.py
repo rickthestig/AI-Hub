@@ -30,6 +30,9 @@ class PortalDataPageTests(unittest.TestCase):
     def test_history_goes_back_to_the_first_revision(self):
         self.assertIn('history pages: ok', self.node('history_pages_test.js'))
 
+    def test_a_save_in_parts_and_many_notes_are_one_line(self):
+        self.assertIn('parts and notes: ok', self.node('parts_and_notes_test.js'))
+
     def test_lessons_keep_the_words_you_typed(self):
         self.assertIn('lessons keep edits: ok', self.node('lessons_keep_test.js'))
 

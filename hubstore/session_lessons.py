@@ -243,7 +243,7 @@ def _sug_tell(c,project,n):
  """The opt-in lessons alert, for what the hub looked through by itself: a count and the project, no words of it."""
  try:
   from hubstore.notify_send import notify_event
-  notify_event('lessons','Something from a finished session waits for you',f"{_ls._pname(c,project)}: {n} suggestion{'s' if n!=1 else ''} to keep or drop (Board, Lessons)")
+  notify_event('lessons','Something from a finished session waits for you',f"{_ls._pname(c,project)}: {n} suggestion{'s' if n!=1 else ''} to keep or drop (Board, Lessons)",open='#board/lessons')
  except Exception: pass
 def _sug_settle(c):
  """Looks that are not coming any more: text_runs tells of each run that ended, however it did; and one whose run is gone altogether."""
@@ -377,12 +377,12 @@ def suggestion_keep_of(key,person,id,name='',text='',target='',project_id='',ski
  waits=bool(got.get('waiting')); result=where+(' (waits for a yes)' if waits else '')
  with connect() as c: c.execute("UPDATE lesson_more SET state='kept',decided=?,result=?,name=?,target=?,skill=? WHERE id=?",(time.time(),_cut(result,300),name,target,skill if target=='skill' else '',id))
  return dict(kept=True,waiting=waits,result=result,**{k:got[k] for k in ('warnings','secrets') if got.get(k)})
-def suggestion_drop_of(person,id):
+def suggestion_drop_of(person,id,token=''):
  """Drop a suggestion, with Undo for an hour. One like it is not offered again for 90 days."""
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_sug_row(c,person,id,now)
-  token=undo_keep(c,'suggestion',r['name'],dict(id=id,dropped=now),project=r['project'],person=person,who='web')
+  token=undo_keep(c,'suggestion',r['name'],dict(id=id,dropped=now),project=r['project'],person=person,who='web',token=token)
   c.execute("UPDATE lesson_more SET state='dropped',decided=? WHERE id=?",(now,id))
  return dict(dropped=True,undo=token)
 def _sug_undrop(c,p,ctx,row):
@@ -482,12 +482,12 @@ def sug_items(c):
   out.append(dict(id=f"lesson:{r['id']}.{_sug_mark(d)}",kind='lesson',project=r['project'],project_name=d['project_name'],what=_cut('keep a suggestion as '+where,300),asked_by=_cut(f"a finished session on {d['computer'] or 'a computer'}",160),at=r['last'],
    lesson=r['id'],name=r['name'],text=r['text'],target=r['target'],skill=r['skill'],seen=r['seen'],why=r['why'],suggestion=True,**({'there':d['there']} if d.get('there') else {}),**(dict(old=d['old'],moved=bool(d.get('moved'))) if r['target']=='skill' else {}),decide=['approve','decline']))
  return out
-def sug_decide(ref,decision):
+def sug_decide(ref,decision,token=''):
  id=ref.partition('.')[0]
  with connect() as c:
   item=next((i for i in sug_items(c) if i['lesson']==id),None)
   if not item: raise _gone()
   if decision=='approved' and item['id']!='lesson:'+ref: raise ValueError('Conflict: what it would change is not what you were shown any more. Load the list again, look, then approve')
   d=_sug_view(c,_sug_row(c,'',id,time.time()))
- if decision!='approved': suggestion_drop_of('',id); return dict(item,done=dict(state='dropped'))
+ if decision!='approved': suggestion_drop_of('',id,token); return dict(item,done=dict(state='dropped'))
  return dict(item,done=dict(state='accepted',result=suggestion_keep_of('web','',id,base=d.get('base'),version=d.get('version'))['result']))

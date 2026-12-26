@@ -1,4 +1,4 @@
-/* Weekly digest of agent work (hub 1.114.0, hubstore/weekly_digest.py): a panel on the Status page, under the figures. It shows the last seven
+/* Weekly digest of agent work (hub 1.114.0, hubstore/weekly_digest.py): a part of the Status page that opens, with the week in one line on it (1.287.0). It shows the last seven
    days as the digest would send them (what needs you, what looks stuck, saves per project and agent, board work, agents' reports, hand-offs and
    approvals), its settings (day, time, zone), Send now, and the digests before it in a pop-up. Owner only. Loads before status.js, which calls
    weeklyDigestRefresh(). Every top-level name here starts with weeklyDigest or WEEKLY_DIGEST. */
@@ -7,8 +7,8 @@ let weeklyDigestSeq=0;
 function weeklyDigestPanel(){
   let box=$('weekly-digest');
   if(box)return box;
-  box=el('article',undefined,'panel');box.id='weekly-digest';
-  const head=el('div',undefined,'panel-heading');head.append(el('h3','Weekly digest'));
+  box=el('details');box.id='weekly-digest';
+  const head=el('summary'),line=el('small','','muted');line.id='weekly-digest-line';head.append(el('h3','Weekly digest'),line);
   const status=el('p','','small-note');status.id='weekly-digest-status';
   const week=el('div');week.id='weekly-digest-week';week.append(...skelRows(2));
   const shown=el('div');shown.id='weekly-digest-shown';
@@ -19,7 +19,8 @@ function weeklyDigestPanel(){
   const form=el('form');form.id='weekly-digest-form';form.hidden=true;
   box.append(head,el('p','What every agent did across your projects in the last seven days, what looks stuck and what needs you. Once a week the hub sends a short summary to the alerts that tick Weekly digest.','muted small-note'),
     status,acts,form,shown,week);
-  ($('status-grid')||$('status-view')).after(box);
+  const tools=$('status-tools');
+  if(tools)tools.prepend(box);else ($('status-grid')||$('status-view')).after(box);
   set.onclick=()=>{form.hidden=!form.hidden;set.setAttribute('aria-expanded',String(!form.hidden))};
   send.onclick=busyHandler(send,async()=>{
     const r=await api('weekly_digest_now');
@@ -35,6 +36,11 @@ function weeklyDigestStatus(c){
   const parts=[c.on?`On: ${c.when}. Next ${c.next?date(c.next):'not set'}.`:'Off: turn it on in Settings below to get it every week.'];
   if(c.latest)parts.push(`Last made ${date(c.latest.at)}${c.latest.sent?', sent':', not sent'}.`);
   return parts.join(' ');
+}
+/* The week in one line, for the closed part. */
+function weeklyDigestLine(d){
+  const n=d.needs_you.total,s=d.stuck.total,sv=d.saves.total,b=d.board.done;
+  return [`${sv} ${sv===1?'save':'saves'}`,`${b} board ${b===1?'task':'tasks'} done`,n?`${n} ${n===1?'needs':'need'} you`:'nothing needs you',s?`${s} ${s===1?'looks':'look'} stuck`:'nothing looks stuck'].join(' · ');
 }
 function weeklyDigestForm(c){
   const f=$('weekly-digest-form');if(!f)return;
@@ -78,6 +84,7 @@ function weeklyDigestView(d){
   const needs=[
     ...n.board_tasks.map(t=>[t.title,['Board, Needs you',weeklyDigestWho(t),t.why].filter(Boolean).join(' · ')]),...weeklyDigestMore(n.board_tasks.length,n.board,'board tasks'),
     ...n.approval_items.map(x=>[x.what||x.kind,['Approvals',x.project_name].filter(Boolean).join(' · ')]),...weeklyDigestMore(n.approval_items.length,n.approvals,'approvals'),
+    ...(d.people&&d.people.week?[[`${d.people.week} ${d.people.week===1?'task for a person is':'tasks for people are'} due within seven days`,['Board, For people',d.people.late?`${d.people.late} late`:''].filter(Boolean).join(' · ')]]:[]),   // hub 1.262.0
     ...n.asking_agents.map(x=>[`${x.agent} on ${x.computer||'a computer'} asks`,[x.project_name,x.question].filter(Boolean).join(' · ')])];
   const stuck=[
     ...s.board_tasks.map(t=>[t.title,[t.status==='review'?'In review':'Underway',weeklyDigestWho(t),'not moved since '+date(t.updated)].filter(Boolean).join(' · ')]),
@@ -115,6 +122,7 @@ async function weeklyDigestRefresh(){
   d.open_hours=c.open_hours;
   $('weekly-digest-status').textContent=weeklyDigestStatus(c);
   weeklyDigestForm(c);
+  $('weekly-digest-line').textContent=weeklyDigestLine(d);
   const week=$('weekly-digest-week');
   const head=el('h4',`Last ${c.days||7} days, up to now`);
   week.replaceChildren(head,weeklyDigestView(d));

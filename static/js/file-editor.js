@@ -12,6 +12,7 @@
      secret checks, checks before going live, audit, deploys). Where the project's change review makes the person's changes wait, the button
      says Send for review and it goes through propose_change instead. While you have changes the file is locked for you (when the hub uses
      locks), renewed while you work and released when you save or close.
+   Since 1.304.0 static/js/editor-tools.js adds find and replace, wrap, the Markdown preview and pictures, drafts, and choosing between two changes of the same lines.
    File text is untrusted: it only ever goes into text nodes and the textarea's value. */
 /* ---- Editor text helpers (pure; tested by portal_tests/file_editor_test.js) ---- */
 const ED_HIGHLIGHT_MAX=100000,ED_LOCK_MINUTES=30,ED_RENEW_MS=10*60*1000,ED_ACCESS_MS=60000,ED_SUMMARY_MAX=300;
@@ -105,12 +106,15 @@ async function edAccess(projectId,fresh){
   edAccessCache.set(projectId,{at:Date.now(),data});
   return data;
 }
+/* 1.306.1: what comes back after a reload goes on under the session it was typed in, so the lock it took is still yours. It was "someone else's", and a hub that
+   refuses saves over a lock refused yours for a quarter of an hour. */
 function edSession(){const a=new Uint8Array(6);crypto.getRandomValues(a);return'portal-edit-'+[...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
 const edLangNames={python:'Python',js:'JavaScript',json:'JSON',css:'CSS',markup:'HTML/XML',shell:'Shell',powershell:'PowerShell',yaml:'YAML',markdown:'Markdown',sql:'SQL',toml:'TOML',ini:'INI',docker:'Dockerfile',go:'Go',rust:'Rust',c:'C',java:'Java'};
 let ed=null;   // the open editor: {file, base, access, text, eol, indent, session, lock, ...}
 
 /** Open the editor on a file ({project_id, revision, path, hash, size, parts}); newFile: an empty file at that path. */
-async function edOpen(file,newFile=false){
+async function edOpen(file,newFile=false,asText=false,at=null){   // 1.304.0, at: the line you were at (static/js/editor-tools.js)
+  if(!asText&&typeof cvOpen==='function'&&cvIs(file.path))return cvOpen(file,newFile?{fresh:cvEmpty()}:{});   // 1.294.0: a canvas has an editor of its own (static/js/canvas-edit.js)
   if(ed&&ed.dialog.open){if(!await edConfirmLeave())return;edClose(true)}
   const access=await edAccess(file.project_id,true);
   if(!newFile){
@@ -137,10 +141,12 @@ async function edOpen(file,newFile=false){
     if(r.size!=null&&r.size>access.edit_max){notice(`${file.path}: ${edRefusal({...file,size:r.size},access.edit_max)}`,true);return}
     text=r.text;
   }
+  const back=typeof ed2Back==='function'&&access.may_edit&&!access.archived?await ed2Back(file,newFile,text):null;   // 1.304.0: what was typed here before and not saved
+  if(back)text=back.text;
   const eol=edEol(text),plain=edToEditor(text);
-  ed={file,newFile,base:file.revision,access,original:text,eol:eol.eol,mixed:eol.mixed,indent:edIndent(plain,file.path),session:edSession(),
+  ed={file,newFile:back?back.newFile:newFile,base:back?back.base:file.revision,access,original:back?back.original:text,eol:eol.eol,mixed:eol.mixed,indent:edIndent(plain,file.path),session:back&&back.by||edSession(),
     lock:null,renew:0,escaped:false,mode:'edit',dry:null,ci:null,lang:plain.length<=ED_HIGHLIGHT_MAX?syntaxFor(file.path,plain):null};
-  edBuild(plain);
+  edBuild(plain,at,back);
 }
 function edDirty(){return!!ed&&(edFromEditor(ed.ta.value,ed.eol)!==ed.original||ed.newFile&&ed.ta.value!=='')}
 /* Hub 1.226.0: the portal's own question (static/js/ask.js), so this gives a promise of true (leave) or false (stay) and every caller waits
@@ -154,7 +160,7 @@ function edConfirmLeave(){
 /* Close the editor once the person agrees to lose what they typed; only the editor that asked is closed. */
 async function edLeave(){const mine=ed;try{if(await edConfirmLeave()&&ed===mine)edClose()}catch(e){notice(e.message,true)}}
 /* Escape, or the browser's own request to close the pop-up: from the review back to the text, else leave (asking first). */
-function edEscape(){if(ed&&ed.mode==='review'){edBackToEdit();return}edLeave()}
+function edEscape(){if(ed&&(ed.mode==='review'||ed.mode==='settle')){edBackToEdit();return}edLeave()}
 /* Hub 1.226.0: the "Discard your changes?" question is the portal's own pop-up now, and a browser lets a page refuse to close a pop-up
    only once until something else is pressed (Chrome's close watcher): a second Escape would close the question and this editor with it.
    So Escape is taken as a key, before it becomes a close request (a key held down does nothing more). A close request that cannot be
@@ -173,7 +179,7 @@ function edCloseGuard(d,ta){
     setTimeout(()=>d.remove(),400);
   });
 }
-function edBuild(plain){
+function edBuild(plain,at,typed){
   $('file-editor')?.remove();
   const d=el('dialog',undefined,'wide ed-dialog');d.id='file-editor';d.setAttribute('aria-labelledby','ed-title');
   const head=el('div',undefined,'dialog-head ed-head'),title=el('h2',ed.file.path);title.id='ed-title';
@@ -195,7 +201,7 @@ function edBuild(plain){
   actions.append(pos,close,back,go);
   d.append(head,body,actions);document.body.append(d);
   Object.assign(ed,{dialog:d,meta,notes,code,gutter:gin,hl,ta,review,help,pos,close,back,go,lines:0,timer:0});
-  edMeta();edNotes();edPaint(true);
+  edMeta();edNotes();edPaint(true);if(typeof ed2Build==='function')ed2Build(ed,typed);
   const readOnly=!ed.access.may_edit||ed.access.archived;
   ta.readOnly=readOnly;go.hidden=readOnly;
   ta.addEventListener('input',()=>{edPaint(false);edTouched()});
@@ -207,9 +213,9 @@ function edBuild(plain){
   edCloseGuard(d,ta);
   close.onclick=()=>{edLeave()};
   back.onclick=()=>edBackToEdit();
-  go.onclick=busyHandler(go,()=>ed.mode==='edit'?edReview():edSave());
+  go.onclick=busyHandler(go,()=>ed.mode==='edit'?edReview():ed.mode==='settle'?ed.settled():edSave());
   openDialog(d);
-  requestAnimationFrame(()=>{ta.focus({preventScroll:true});ta.setSelectionRange(0,0);edCaret()});
+  requestAnimationFrame(()=>{ta.focus({preventScroll:true});if(!(typeof ed2Start==='function'&&ed2Start(at)))ta.setSelectionRange(0,0);edCaret();if(typed)edTouched()});
 }
 function edMeta(){
   const a=ed.access,bits=[ed.newFile?'New file':'Revision '+ed.base,ed.lang?(edLangNames[ed.lang]||ed.lang):'Plain text',ed.eol==='\r\n'?'CRLF':'LF',ed.indent==='\t'?'Tabs':ed.indent.length+' spaces'];
@@ -243,7 +249,7 @@ async function edOthersLocks(){
 function edPaint(force){
   const v=ed.ta.value,n=edLineCount(v);
   if(force||n!==ed.lines){ed.lines=n;ed.gutter.textContent=edGutter(n)}
-  const colour=ed.lang&&v.length<=ED_HIGHLIGHT_MAX;
+  const colour=ed.lang&&!ed.wrap&&v.length<=ED_HIGHLIGHT_MAX;
   ed.ta.classList.toggle('plain',!colour);ed.hl.hidden=!colour;
   if(!colour)return;
   clearTimeout(ed.timer);
@@ -269,6 +275,7 @@ function edReplace(r){
   ta.setSelectionRange(r.start,r.end);edCaret();
 }
 function edKey(e){
+  if(typeof ed2Key==='function'&&ed2Key(e))return;
   const ta=ed.ta;
   if(e.key==='Escape'&&!ed.escaped){ed.escaped=true;e.preventDefault();e.stopPropagation();ed.help.textContent='Tab now moves focus on. Press Esc again to close.';return}
   if(e.key==='Tab'&&!ed.escaped&&!ta.readOnly&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();edReplace(edTab(ta.value,ta.selectionStart,ta.selectionEnd,ed.indent,e.shiftKey));return}
@@ -298,7 +305,7 @@ async function edUnlock(state){
 }
 function edClose(quiet){
   if(!ed)return;
-  const state=ed;ed=null;clearTimeout(state.timer);edUnlock(state);
+  const state=ed;ed=null;clearTimeout(state.timer);edUnlock(state);if(typeof ed2Closed==='function')ed2Closed(state);
   if(state.dialog.open)shut(state.dialog);
   if(!quiet)return state;
 }
@@ -309,7 +316,7 @@ async function edReview(){
   if(!edDirty()){notice('No changes to save.');return}
   const mine=ed,edits=edEdits(),args={project_id:ed.file.project_id,base_revision:ed.base,edits};
   const ev=new Uint8Array(8);crypto.getRandomValues(ev);ed.event='portal-edit-'+[...ev].map(b=>b.toString(16).padStart(2,'0')).join('');   // one id per reviewed text: pressing Save again after a lost answer can't save twice
-  ed.mode='review';ed.code.hidden=ed.help.hidden=ed.notes.hidden=true;ed.review.hidden=false;ed.back.hidden=false;
+  ed.mode='review';ed.code.hidden=ed.help.hidden=ed.notes.hidden=true;ed.review.hidden=false;ed.back.hidden=false;if(typeof ed2Show==='function')ed2Show(false);
   ed.review.replaceChildren(...skelRows(4));
   ed.go.textContent=ed.access.review==='propose'?'Send for review':'Save';   // the button stays busy (disabled) until the check comes back
   const [dry,ci]=await Promise.all([
@@ -317,9 +324,10 @@ async function edReview(){
     api('check_interference',{...args,session:ed.session,agent:'portal editor'}).catch(()=>null)
   ]);
   if(ed!==mine||ed.mode!=='review')return;
-  ed.dry=dry;ed.ci=ci;edReviewPaint();
+  ed.dry=dry;ed.ci=ci;return edReviewPaint();
 }
 function edReviewPaint(saveError){
+  if(!ed.dry.error&&ed.dry.would_merge===false&&!ed.noSettle&&typeof ed2Settle==='function')return ed2Settle();   // 1.304.0: both texts of those lines, to choose from
   const {dry,ci}=ed,box=ed.review,parts=[];
   let block='',warn=false;
   if(dry.error)block=dry.error;
@@ -355,13 +363,14 @@ function edReviewPaint(saveError){
     input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();ed.go.click()}};
     label.append(input);parts.push(label);
   }
+  if(!block&&typeof ed2With==='function')parts.splice(-1,0,...ed2With(ed));   // the pictures that go along
   box.replaceChildren(...parts);
   ed.go.hidden=!!block;   // hidden, not disabled: the busy wrapper gives a button back its old disabled state when the check ends
   ed.go.textContent=ed.access.review==='propose'?'Send for review':warn?'Save anyway':'Save';
 }
 function edBackToEdit(){
   if(!ed)return;
-  ed.mode='edit';ed.code.hidden=ed.help.hidden=ed.notes.hidden=false;ed.review.hidden=true;ed.back.hidden=true;
+  ed.mode='edit';ed.code.hidden=ed.help.hidden=ed.notes.hidden=false;ed.review.hidden=true;ed.back.hidden=true;if(typeof ed2Show==='function')ed2Show(true);
   ed.go.textContent='Review changes';ed.go.hidden=false;ed.ta.focus({preventScroll:true});
 }
 async function edSave(){
@@ -369,6 +378,7 @@ async function edSave(){
   const edits=edEdits(),file=ed.file,a=ed.access;
   let r;
   try{
+    if(typeof ed2Send==='function')edits.push(...await ed2Send(mine));
     if(a.review==='propose'){
       r=await api('propose_change',{project_id:file.project_id,base_revision:ed.base,title:summary.split('\n')[0],edits,body:'Edited in the portal editor.',session:ed.session});
     }else{
@@ -376,6 +386,11 @@ async function edSave(){
     }
   }catch(err){
     if(ed!==mine)throw err;
+    if(/not uploaded yet/i.test(err.message)&&typeof ed2Unsent==='function')ed2Unsent(mine);
+    if(/^Conflict: nothing saved/.test(err.message)&&typeof ed2Settle==='function'){   // somebody saved while the review was open: look again
+      const why=typeof ed2Free==='function'?await ed2Free(mine).catch(()=>''):'';if(ed!==mine)return;
+      await edReview();if(ed===mine&&ed.mode==='review'&&!ed.dry.error)ed.review.prepend(el('p',why||'Somebody saved meanwhile, so nothing is saved yet. Look at it again, then press Save.','ed-note info'));return;
+    }
     if(/^Review:/.test(err.message)){a.review='propose';edMeta();edReviewPaint('This project now makes your changes wait for review. Press Send for review to propose them.');return}
     edReviewPaint(err.message);return;
   }
@@ -413,7 +428,7 @@ async function edDeployNote(projectId,revision){
 function edButton(anchor,id,get){
   if(!anchor||$(id))return null;
   const b=el('button','Edit','sm');b.id=id;b.type='button';b.hidden=true;b.title='Change this file here, with a diff before it is saved';
-  anchor.before(b);
+  anchor.before(b);anchor._ed=b;b._file=get;   // 1.304.0: Edit from here, in Who wrote this
   let seq=0;
   const update=()=>{
     const f=get(),n=++seq;
@@ -421,7 +436,7 @@ function edButton(anchor,id,get){
     edAccess(f.project_id).then(a=>{if(n!==seq)return;b.hidden=!a.may_edit||a.archived||!!edRefusal(f,a.edit_max)}).catch(()=>{if(n===seq)b.hidden=true});
   };
   new MutationObserver(update).observe(anchor,{attributes:true,attributeFilter:['hidden','href']});
-  b.onclick=run(()=>{const f=get();if(!f)return;const host=anchor.closest('dialog');if(host&&host.open)shut(host);return edOpen(f)});   // from the file dialog: the editor takes its place, so no stale preview stays under it
+  b.onclick=run(()=>{const f=get();if(!f)return;const p=typeof ed2Place==='function'?ed2Place(anchor):null,at=p?ed2At(p.box):null,host=anchor.closest('dialog');if(host&&host.open)shut(host);return edOpen(f,false,false,at)});   // from the file dialog: the editor takes its place, so no stale preview stays under it
   update();
   return b;
 }
@@ -429,7 +444,8 @@ function edNewFileButton(get){
   const b=el('button','New file','ghost sm ed-new');b.type='button';b.hidden=true;b.title='Make a new text file in this folder';
   b.onclick=run(async()=>{
     const g=get();if(!g)return;
-    const name=await askText({title:`New file in ${g.name}${g.dir?' / '+g.dir:''}`,label:'Its name (folders with /)',value:g.dir||'',yes:'Make the file',
+    const kept=typeof ed2Drafts==='function'?ed2Drafts(await ed2Who()).find(x=>x.project===g.id&&x.d.fresh):null;   // 1.304.0: a new file that was never saved
+    const name=await askText({title:`New file in ${g.name}${g.dir?' / '+g.dir:''}`,label:'Its name (folders with /)',value:kept?kept.path:g.dir||'',yes:'Make the file',hint:kept?`You began ${kept.path} here and did not save it: with this name it comes back.`:'A name that ends in .canvas makes a canvas: cards and arrows to think on.',
       check:v=>{const p=v.trim().replace(/^\/+/,'');return !p||p.endsWith('/')||p.split('/').some(x=>!x||x==='.'||x==='..')?'Give the new file a name, like notes/todo.md.':''}});
     if(name==null)return;
     const path=name.trim().replace(/^\/+/,'');

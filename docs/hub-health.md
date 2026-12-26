@@ -1,7 +1,8 @@
 # What is wrong, with a fix button (hub 1.248.0)
 
-**Status** opens with **What is wrong**: "Everything looks fine", or one line for each problem, worst first. A line says what is wrong, what it means for
-you and since when, and has one button that fixes it, or the steps when only you can do it. The address of the list is `#status/wrong`.
+**Status** opens with **What is wrong**: "Everything looks fine", or one line for each problem, worst first. A line says what is wrong and has one
+button that fixes it, or the steps when only you can do it. **Why** on the line says what it means for you and since when (hub 1.287.0); a line that can lose
+work says that at once. The address of the list is `#status/wrong`.
 
 ## Read a line
 
@@ -33,10 +34,15 @@ routines, detections, deploys that wait, the stop switch, silent home computers,
 | Work that waits | something waits for a day for a computer that has not asked for a day |
 | Backups | they are switched off, the newest is less than half the size of the one before, or all of them are on the hub's own disk |
 | The disk | it is full within 14 days at the pace of the last 7 |
+| Computers that come and go | work has waited an hour for one that is off (1.262.0, [other-computers.md](other-computers.md#always-on-or-comes-and-goes)) |
 | Hub updates | the last one failed and is still on offer |
 
 These show here and in the number only. They are not sent as alerts, and the alerts you get are what they were ([phone-alerts.md](phone-alerts.md)).
 A check that breaks becomes a line of its own, "The hub could not check ...". No check asks the internet or a computer.
+
+Failed work on computers counts only what has not worked since (1.262.0). A silent home computer has a button of its own: **This computer comes and goes**.
+
+When the round of [computers that update by themselves](updates-by-themselves.md) stopped (1.265.0), the problem **A computer could not take the new client** has the button **Try again**. Leave it is in Computers.
 
 ## Who sees it
 

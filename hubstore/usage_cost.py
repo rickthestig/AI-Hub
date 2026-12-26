@@ -75,6 +75,7 @@ with connect() as c:
  c.execute('CREATE INDEX IF NOT EXISTS usage_tokens_at ON usage_tokens(at)')
  c.execute('CREATE INDEX IF NOT EXISTS usage_tokens_user ON usage_tokens(user,at)')
  c.execute('CREATE INDEX IF NOT EXISTS usage_tokens_project ON usage_tokens(project,at)')
+ c.execute('CREATE INDEX IF NOT EXISTS usage_tokens_session ON usage_tokens(session)')   # 1.275.0: How work went asks by hand-off
  c.execute('CREATE TABLE IF NOT EXISTS usage_prices(model TEXT PRIMARY KEY,input REAL NOT NULL,output REAL NOT NULL,cache_read REAL,cache_write REAL,updated REAL NOT NULL,source TEXT NOT NULL DEFAULT \'\')')
  c.execute('''CREATE TABLE IF NOT EXISTS usage_budgets(id TEXT PRIMARY KEY,scope TEXT NOT NULL,target TEXT NOT NULL DEFAULT '',metric TEXT NOT NULL,
   amount REAL NOT NULL,warn_at INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,UNIQUE(scope,target))''')
@@ -684,7 +685,7 @@ def _storage_alerts(c,now):
 
 # ---- the background tick ----
 def _send(event,alerts):
- for title,body,people in alerts: notify_event(event,title,body,people=people)
+ for title,body,people in alerts: notify_event(event,title,body,people=people,open='#status/usage')
 def _check(now):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')

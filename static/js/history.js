@@ -36,7 +36,9 @@ async function historyOlder(){
   historyPaged={project:id,kept:current.history_total,pruned:current.pruned_total,rows:[...current.history],before:r.history.length?r.history[r.history.length-1].revision:before,end:!r.more};
   foldOpen.add('history');renderHistory();
   const first=fresh.length&&[...$('history').querySelectorAll('.rev-link')].find(b=>b.textContent==='Revision '+fresh[0].revision);
-  if(first&&!first.disabled)first.focus();
+  const within=first&&first.closest&&first.closest('details');
+  if(within&&!within.open)within.querySelector('summary').focus();
+  else if(first&&!first.disabled)first.focus();
 }
 // Any revision by its number, also one that is not in the list yet.
 function historyOpenForm(){
@@ -63,6 +65,89 @@ async function historyName(project,h){
   renderHistory();
   const again=[...$('history').querySelectorAll('.rev-name-set')].find(b=>b.getAttribute('aria-label').endsWith(' '+r.revision));if(again)again.focus();
 }
+/* A big change saved in parts ("Type it once, part 1 of 4 (new files first)") is one line, at its newest part. One save: the same key, the same title before
+   the part words, the same number of parts, each part once; going back in time, a last part begins an earlier save. hubstore/day_by_day.py goes by the same rule. */
+function historyPart(h){
+  const m=h.metadata||{},s=String(m.summary||''),at=/\bpart\s+(\d{1,2})\s+of\s+(\d{1,2})\b/i.exec(s);
+  if(!at||h.readable)return null;
+  const n=+at[1],of=+at[2],title=s.slice(0,at.index).replace(/[\s,;:.(\[–—-]+$/,'').trim();
+  return title&&n>=1&&n<=of&&of>1?{n,of,title,key:JSON.stringify([m.auth||m.device||'',of,title.toLowerCase()])}:null;
+}
+function historyGroups(rows){   // newest first: [{parts: [revision, ...], of, title, over}]
+  const out=[],open=new Map();
+  for(const h of rows){
+    const p=historyPart(h),g=p&&open.get(p.key);
+    if(g&&p.n!==p.of&&!g.ns.has(p.n)){g.parts.push(h);g.ns.add(p.n);continue}
+    const x={parts:[h]};out.push(x);
+    if(p){Object.assign(x,{ns:new Set([p.n]),of:p.of,title:p.title,over:p.n===p.of});open.set(p.key,x)}
+  }
+  return out;
+}
+const historyPartsOpen=new Set();   // 'project revision' of the parts in every group someone opened
+function historyMeta(h){
+  const m=h.metadata||{},meta=el('small');meta.append(timeEl(h.created,'both'));
+  const bits=[m.model?'Agent '+m.model:(h.pruned?'':'Agent unspecified'),m.device&&'Device '+m.device];
+  if(m.auth&&!h.pruned)bits.push('Key: '+m.auth);
+  const rest=bits.filter(Boolean).join(' · ');
+  if(rest)meta.append(' · '+rest);
+  return meta;
+}
+function historyItem(h,all,project,inGroup){   // inGroup: the group is what is marked as selected
+  const m=h.metadata||{};
+  const n=el('div',undefined,'history-item'+(h.pruned?' pruned':'')+(h.revision===current.selected_revision&&!inGroup?' selected':''));
+  const head=el('div',undefined,'history-head');
+  const b=el('button','Revision '+h.revision,'rev-link');b.type='button';
+  if(h.pruned){
+    b.disabled=true;
+    b.title='Pruned: only the summary is kept';
+  }else{
+    b.onclick=run(()=>openProject(current.id,h.revision),true);
+  }
+  head.append(b);
+  if(h.revision===current.revision)head.append(pill('latest','success'));
+  if(h.revision===current.selected_revision&&h.revision!==current.revision)head.append(pill('viewing','warn'));
+  if(h.name)head.append(pill(h.name,'info rev-name'));   // 1.243.0: what someone called it (hubstore/revision_names.py)
+  if(h.pruned)head.append(pill('pruned'));
+  if(m.restored_from)head.append(pill((m.restored_files?`restored ${m.restored_files} file${m.restored_files===1?'':'s'} from `:'restored from ')+m.restored_from,'info'));
+  if(h.taken_out)head.append(pill('taken back out in '+h.taken_out,'warn'));   // hub 1.271.0
+  if(h.provenance&&typeof provenancePill==='function'){const mark=provenancePill(h.provenance);if(mark)head.append(mark)}   // hub 1.128.0: signed provenance (static/js/provenance.js)
+  if(!h.pruned){
+    const c=el('button','Changes','sm ghost changes');c.type='button';
+    c.title='What changed compared with the previous kept revision, and Take this revision back out';
+    c.onclick=busyHandler(c,()=>showDiff(previousKept(all,h),h.revision));
+    head.append(c);
+    if(typeof portalMay!=='function'||portalMay('revision_name_set')){
+      const nm=el('button',h.name?'Rename':'Name','sm ghost rev-name-set');nm.type='button';nm.setAttribute('aria-label',`${h.name?'Rename':'Name'} revision ${h.revision}`);
+      nm.title='A short label, such as "sent to my professor": search finds it, and pruning keeps the revision';
+      nm.onclick=busyHandler(nm,()=>historyName(project,h));
+      head.append(nm);
+    }
+    if(h.provenance&&typeof provenanceShow==='function'){
+      const pv=el('button','Provenance','sm ghost');pv.type='button';pv.title='Who made this save, as the hub verified and signed it';
+      pv.onclick=busyHandler(pv,()=>provenanceShow(project,h.revision,pv));
+      head.append(pv);
+    }
+  }
+  if(h.readable){   // hub 1.155.0: a worker's save named by its board task and what changed; the worker's own title stays in the details
+    n.append(head,el('p',h.readable.title));
+    const w=el('small',h.readable.worker+(h.readable.handoff?' · hand-off '+h.readable.handoff:''),'muted');n.append(w,el('br'));
+  }else n.append(head,el('p',m.summary||''));
+  n.append(historyMeta(h));
+  return n;
+}
+function historyGroup(g,all,project){
+  const at=current.selected_revision,picked=g.parts.some(h=>h.revision===at),keys=g.parts.map(h=>project+' '+h.revision);
+  const n=el('div',undefined,'history-item history-parts'+(picked?' selected':'')),head=el('div',undefined,'history-head'),d=el('details',undefined,'again-more'),box=el('div');
+  head.append(el('strong',g.title));
+  if(g.parts[0].revision===current.revision)head.append(pill('latest','success'));
+  for(const h of g.parts){if(h.name)head.append(pill(h.name,'info rev-name'));if(h.taken_out)head.append(pill(`${h.revision} taken back out in ${h.taken_out}`,'warn'))}
+  box.append(...g.parts.map(h=>historyItem(h,all,project,true)));
+  d.append(el('summary',partsWords(g.parts,g.of,g.over)),box);
+  d.open=picked&&g.parts[0].revision!==at||keys.some(k=>historyPartsOpen.has(k));
+  d.ontoggle=()=>{for(const k of keys)if(d.open)historyPartsOpen.add(k);else historyPartsOpen.delete(k)};
+  n.append(head,historyMeta(g.parts[0]),d);
+  return n;
+}
 let historyShowAuto=false;   // hub 1.155.0: the hub's own start page saves are folded until asked for
 function renderHistory(){
   const box=$('history'),project=current.id;
@@ -72,54 +157,8 @@ function renderHistory(){
   const rows=historyShowAuto?all:all.filter(h=>!auto.includes(h));
   const note=$('history-note');
   note.textContent=`${countNoun(current.history_total,'revision')} kept`+(current.pruned_total?`, ${current.pruned_total} pruned`:'')+(current.history.length<current.history_total+current.pruned_total?` · showing ${current.history.length} of ${current.history_total+current.pruned_total}`:'');
-  for(const h of rows){
-    const m=h.metadata||{};
-    const n=el('div',undefined,'history-item'+(h.pruned?' pruned':'')+(h.revision===current.selected_revision?' selected':''));
-    const head=el('div',undefined,'history-head');
-    const b=el('button','Revision '+h.revision,'rev-link');b.type='button';
-    if(h.pruned){
-      b.disabled=true;
-      b.title='Pruned: only the summary is kept';
-    }else{
-      b.onclick=run(()=>openProject(current.id,h.revision),true);
-    }
-    head.append(b);
-    if(h.revision===current.revision)head.append(pill('latest','success'));
-    if(h.revision===current.selected_revision&&h.revision!==current.revision)head.append(pill('viewing','warn'));
-    if(h.name)head.append(pill(h.name,'info rev-name'));   // 1.243.0: what someone called it (hubstore/revision_names.py)
-    if(h.pruned)head.append(pill('pruned'));
-    if(m.restored_from)head.append(pill((m.restored_files?`restored ${m.restored_files} file${m.restored_files===1?'':'s'} from `:'restored from ')+m.restored_from,'info'));
-    if(h.provenance&&typeof provenancePill==='function'){const mark=provenancePill(h.provenance);if(mark)head.append(mark)}   // hub 1.128.0: signed provenance (static/js/provenance.js)
-    if(!h.pruned){
-      const c=el('button','Changes','sm ghost changes');c.type='button';
-      c.title='What changed compared with the previous kept revision';
-      c.onclick=busyHandler(c,()=>showDiff(previousKept(all,h),h.revision));
-      head.append(c);
-      if(typeof portalMay!=='function'||portalMay('revision_name_set')){
-        const nm=el('button',h.name?'Rename':'Name','sm ghost rev-name-set');nm.type='button';nm.setAttribute('aria-label',`${h.name?'Rename':'Name'} revision ${h.revision}`);
-        nm.title='A short label, such as "sent to my professor": search finds it, and pruning keeps the revision';
-        nm.onclick=busyHandler(nm,()=>historyName(project,h));
-        head.append(nm);
-      }
-      if(h.provenance&&typeof provenanceShow==='function'){
-        const pv=el('button','Provenance','sm ghost');pv.type='button';pv.title='Who made this save, as the hub verified and signed it';
-        pv.onclick=busyHandler(pv,()=>provenanceShow(project,h.revision,pv));
-        head.append(pv);
-      }
-    }
-    if(h.readable){   // hub 1.155.0: a worker's save named by its board task and what changed; the worker's own title stays in the details
-      n.append(head,el('p',h.readable.title));
-      const w=el('small',h.readable.worker+(h.readable.handoff?' · hand-off '+h.readable.handoff:''),'muted');n.append(w,el('br'));
-    }else n.append(head,el('p',m.summary||''));
-    const meta=el('small');meta.append(timeEl(h.created,'both'));
-    const bits=[m.model?'Agent '+m.model:(h.pruned?'':'Agent unspecified'),m.device&&'Device '+m.device];
-    if(m.auth&&!h.pruned)bits.push('Key: '+m.auth);
-    const rest=bits.filter(Boolean).join(' · ');
-    if(rest)meta.append(' · '+rest);
-    n.append(meta);
-    box.append(n);
-  }
-  fold(box,{keep:3,noun:'revisions',pin:r=>r.classList.contains('selected')});
+  for(const g of historyGroups(rows))box.append(g.parts.length>1?historyGroup(g,all,project):historyItem(g.parts[0],all,project));
+  fold(box,{keep:3,noun:'revisions',total:rows.length,pin:r=>r.classList.contains('selected')});
   if(auto.length){
     const t=el('button',historyShowAuto?`Hide the ${auto.length} automated start page update${auto.length===1?'':'s'}`:`Show ${auto.length} automated start page update${auto.length===1?'':'s'}`,'link-button');
     t.type='button';t.onclick=()=>{historyShowAuto=!historyShowAuto;renderHistory()};box.append(t);
@@ -167,6 +206,7 @@ async function showDiff(a,b,restore){
   const go=diffRestoreButton();
   go.hidden=!restore;go.disabled=!!restore&&!d.added.length&&!d.removed.length&&!d.changed.length;
   if(restore)go.textContent=`Restore revision ${restore}`;
+  if(typeof takeOutDiff==='function')takeOutDiff({project,a:d.a,b:d.b,restore});   // hub 1.271.0: take this revision back out (static/js/take-out.js)
   if(!$('diff-dialog').open)openDialog($('diff-dialog'));
   // 1.243.0: the files in the order to read them, with marks and notes (static/js/guided-review.js); a restore preview keeps its list
   if(typeof gvDialog==='function'){if(restore||!d.added.length&&!d.removed.length&&!d.changed.length||typeof portalMay==='function'&&!portalMay('review_guide'))gvDialogOff();else await gvDialog({project_id:project,a:d.a,b:d.b},{changed:()=>shut($('diff-dialog'))})}
@@ -263,6 +303,8 @@ function paintFileDiff(){
   pre.replaceChildren();
   pre.hidden=false;
   pre.classList.remove('plain');
+  const pair=typeof rdPairDiff==='function'?rdPairDiff(path,f):null;   // 1.302.0: a picture, before and after
+  if(pair&&f.binary){pre.classList.add('plain');pre.append(pair);return}
   if(f.binary){pre.classList.add('plain');pre.textContent=path+': binary or too large to show as text.';return}
   if(!f.diff){pre.classList.add('plain');pre.textContent=path+': no textual difference.';return}
   const rows=diffLines(f.diff),adds=rows.filter(r=>r.cls==='dl-add').length,dels=rows.filter(r=>r.cls==='dl-del').length;
@@ -275,7 +317,7 @@ function paintFileDiff(){
     flip.onclick=()=>{diffSideBySide=!diffSideBySide;try{localStorage.setItem('aihub-diff-side',diffSideBySide?'1':'0')}catch(e){}paintFileDiff()};
     head.append(flip);
   }
-  pre.append(head);
+  pre.append(head);if(pair)pre.append(pair);
   if(side)pre.append(diffSideRows(rows));
   else pre.append(...rows.map(r=>diffRow(r.cls,r.o,r.n,r.text)));
   if(f.truncated)pre.append(diffRow('dl-hunk','','','… diff truncated'));

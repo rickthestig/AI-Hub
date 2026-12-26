@@ -29,6 +29,7 @@ The hub runs these itself, on the revision's own files:
 | `syntax` | every JSON, Python, TOML and YAML file (pick with `formats`) reads without an error; YAML only where the hub can read it |
 | `no_secrets` | no file holds what the hub's secret checks see as a key, a token or a password; the result names the file, never what it found |
 | `deps_clean` | none of the project's dependencies (Settings, Dependencies) has a known issue of `severity` or worse that is not muted |
+| `new_packages` | each package that a save adds is real, at least `days` old, from the public list and not one letter from a well known one, or you said yes to it (hub 1.272.0, [new-packages.md](new-packages.md)). It asks public lists, so it runs beside the save: `on_fail` is `hold` or `say` |
 
 A pattern without a `/` matches a file name in any folder; a pattern with a `/` matches the whole path. Most kinds take optional
 `patterns` to narrow them to some files. Files over 1 MiB are not read for text, syntax or secrets.

@@ -113,7 +113,9 @@ def _variants(c,variants):
   if e not in roster: raise ValueError(f'variant {n}: entry is a roster entry id (Board, Sub agents)')
   a=roster[e]
   if a['agent'].endswith('-cloud'): raise ValueError(f'variant {n}: a cloud agent cannot be evaluated here: it works from GitHub, not from a copy on the hub')   # 1.247.0
-  label=str(v.get('label') or '').strip() or ' · '.join(x for x in (a['label'] or a['agent'],a['model']) if x) or e
+  think=v.get('thinking') or ''   # 1.268.0: the same model at two steps (hubstore/thinking.py)
+  if think not in ('','set','low','medium','high','highest'): raise ValueError(f'variant {n}: thinking is low, medium, high, highest, set or empty')
+  label=str(v.get('label') or '').strip() or ' · '.join(x for x in (a['label'] or a['agent'],a['model'],think and 'thinking '+('as set' if think=='set' else think)) if x) or e
   label=_cut(label,60)
   if label in labels: raise ValueError('each variant has its own label')
   labels.add(label)
@@ -122,7 +124,7 @@ def _variants(c,variants):
   skills=v.get('skills') or []
   if not isinstance(skills,list) or len(skills)>EV_SKILLS or not all(isinstance(s,str) and s in names for s in skills):
    raise ValueError(f'variant {n}: skills is a list of up to {EV_SKILLS} skill names from the skill store')
-  out.append(dict(id=f'v{n}',label=label,entry=e,agent=a['agent'],model=a['model'] or '',target=a['target'],prompt=prompt,skills=list(dict.fromkeys(skills))))
+  out.append(dict(id=f'v{n}',label=label,thinking=think,entry=e,agent=a['agent'],model=a['model'] or '',target=a['target'],prompt=prompt,skills=list(dict.fromkeys(skills))))
  return out
 
 def _budget(b,runs):
@@ -145,7 +147,7 @@ def _detail(case,v):
 
 def board_eval_run(name: str,variants: list,budget: dict,version: int | None=None,by: str='web'):
  """Admin: run every case of an evaluation set (version: the latest when left out) once per variant, each in an isolated replay preview held
- to the variant's roster entry, with the case's criteria copied onto it. variants: 2 to 4 of {entry, label, prompt, skills}, the first being
+ to the variant's roster entry, with the case's criteria copied onto it. variants: 2 to 4 of {entry, label, prompt, skills, thinking}, the first being
  the baseline. budget: {runs, cost_usd, hours}: the most runs (cases times variants), the most known spend in USD (runs not yet started are
  cancelled once it is reached) and the hours before the previews expire. Nothing deploys and no secrets are copied."""
  from hubstore import board
@@ -163,7 +165,7 @@ def board_eval_run(name: str,variants: list,budget: dict,version: int | None=Non
   for v in vs:
    rec=dict(title=case['title'],task=case['task'],project=case['project'])
    pid=_preview(None,rec,case['base_revision'],v['label'],bud['hours'],now)
-   bt=board.board_task_add(_cut('Evaluation: '+case['title'],200),_detail(case,v),project_id=pid,size=case['size'],kind='task',use_tools=True)['id']
+   bt=board.board_task_add(_cut('Evaluation: '+case['title'],200),_detail(case,v),project_id=pid,size=case['size'],kind='task',use_tools=True,thinking=v.get('thinking') or '')['id']
    rpid='rp_'+secrets.token_hex(6)
    with connect() as c:
     c.execute('INSERT INTO board_replay_pins(task,entry) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET entry=excluded.entry',(bt,v['entry']))
@@ -267,7 +269,7 @@ def _summary(c,v,scores,ncases):
  costs=[s['cost'] for s in fin if s.get('cost') is not None and s.get('cost_covered')]
  secs=[s['seconds'] for s in fin if s.get('seconds') is not None]
  quality=round(sum(s['quality'] for s in fin)/ncases,3) if ncases else 0.0   # a case that did not finish counts as nothing met
- return dict(id=v['id'],label=v['label'],entry=v['entry'],model=v['model'],prompt=v['prompt'],skills=v['skills'],cases=ncases,finished=len(fin),
+ return dict(id=v['id'],label=v['label'],thinking=v.get('thinking') or '',entry=v['entry'],model=v['model'],prompt=v['prompt'],skills=v['skills'],cases=ncases,finished=len(fin),
   passed=sum(1 for s in fin if s['passed']),quality=quality,median_seconds=round(statistics.median(secs),1) if secs else None,
   retries=sum(s.get('retries') or 0 for s in fin),cost=round(sum(costs),4) if costs else None,cost_per_case=round(sum(costs)/len(costs),4) if costs else None,
   cost_coverage=f'{len(costs)} of {len(fin)}',cost_known=bool(fin) and len(costs)==len(fin),price_per_mtok=_price_hint(c,v['model']),
@@ -342,10 +344,10 @@ def board_eval_adopt(id: str,variant: str,role: str='simple',project_id: str='',
  old=list(((rules.get('roles') or {}).get(role) or {}).get('prefer') or [])
  new=[v['entry']]+[x for x in old if x!=v['entry']]
  new=new[:route_rules.MAX_PREFER]
- left=[x for x in (('prompt',v['prompt']),('skills',', '.join(v['skills']))) if x[1]]
+ left=[x for x in (('prompt',v['prompt']),('skills',', '.join(v['skills'])),('thinking',v['thinking'])) if x[1]]
  plan=dict(evaluation=id,variant=variant,label=v['label'],role=role,project=project_id,prefer_before=old,prefer_after=new,
   not_adopted=[f'{k}: {_cut(t,200)}' for k,t in left],
-  note='Prompt and skill changes are not adopted here: add them to the project\'s instructions yourself.' if left else '')
+  note='Prompt and skill changes are not adopted here: add them to the project\'s instructions yourself.'+(' Set the thinking step in Settings, General, Thinking.' if v['thinking'] else '') if left else '')
  if not approve: return dict(plan,approved=False,next='Call again with approve=true to make the change.')
  roles=dict(rules.get('roles') or {}); cur=dict(roles.get(role) or {}); cur['prefer']=new; roles[role]=cur
  route_rules.setup_route_rules_set(project_id,data=rules.get('data') or '',computers=rules.get('computers') or [],roles=roles,caps=rules.get('caps') or {})

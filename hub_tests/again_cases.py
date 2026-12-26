@@ -175,6 +175,39 @@ class AgainSweepTests(_Base):
   t=time.monotonic(); n=0
   while (got:=self.sweep()): n+=got; self.assertLess(time.monotonic()-t,400)
   self.assertEqual(n,20000); t=time.monotonic(); g=store.again_list(); self.assertEqual((len(g['problems']),sum(p['total'] for p in g['problems'])),(50,20000)); self.assertLess(time.monotonic()-t,5)
+ def gate(self,rev,*tests,at,last='RuntimeError: Tests failed (exit 1) after 287 s'):
+  """A deploy whose tests failed, as deploy/home-deploy.py leaves it."""
+  log='AIHUB-STEP tests running\n[tests] 9 tests in 3 classes on 6 workers\n'+''.join(f"{'='*70}\n{h}\n{'-'*70}\nTraceback (most recent call last):\n  File \"/app/x.py\", line {rev}\nAssertionError: {rev} != 4\n\n" for h in tests)
+  log+=f'{"-"*70}\nRan 4249 tests in 279.4s\n\nFAILED (failures={len(tests)}, skipped=144)\nTraceback (most recent call last):\n  File "/home/ann/deploy.py", line 242, in run_tests\n    raise RuntimeError(x)\n{last}\n'; id=self.name('tk_')
+  put("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by,claimed,finished,result) VALUES(?,?,'d1','sync','',?,'failed',?,'web',?,?,'short')",id,self.p,rev,at-90,at-80,at)
+  put("INSERT INTO task_logs(task,project,target,kind,name,revision,status,finished,size,log) VALUES(?,?,'d1','sync','',?,'failed',?,1,?)",id,self.p,rev,at,log)
+ def went(self,rev,at,result='ok'): put("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by,claimed,finished,result) VALUES(?,?,'d1','sync','',?,'done',?,'web',?,?,?)",self.name('tk_'),self.p,rev,at-90,at-80,at,result)
+ def test_deploys_are_told_apart_by_the_test_that_failed(self):
+  one,two='FAIL: test_doors (hub_tests.doors_cases.DoorsTests)','ERROR: test_flow (hub_tests.look_cases.LookTests)'
+  for i in range(3): self.gate(20+i,one,at=self.now-3000+i)
+  self.gate(23,'ERROR: test_doors (hub_tests.doors_cases.DoorsTests.test_doors)',two,at=self.now-2900); self.gate(24,two,at=self.now-2800)
+  self.gate(25,'ERROR: OnceTests) (hub_tests.parallel.setUpClass (hub_tests.once_cases)',at=self.now-2700,last="subprocess.CalledProcessError: Command '('docker', 'run', '-p', 'test_hub.py')' returned non-zero exit status 1.")
+  self.sweep(); [p]=self.listed(); self.assertEqual((p['title'],p['runs'],p['cause'],p['kind_name']),('test_doors (hub_tests.doors_cases.DoorsTests) fails',4,'check','Deploy'))
+  g=store.again_get(p['id']); self.assertIn('AssertionError: 23 != 4',g['sample']); self.assertNotIn('Ran 4249',g['sample']); self.assertEqual(g['runs_list'][0]['what'],'Deploy of revision 23')
+  self.gate(26,two,at=self.now-2600); self.sweep(self.now+400); self.assertEqual({p['title'].split()[0]:p['runs'] for p in self.listed()},dict(test_doors=4,test_flow=3)); self.assertEqual(sql("SELECT count(*) FROM again_runs WHERE source='deploy'"),[(8,)])
+  self.sweep(self.now+800); self.assertEqual(sum(p['total'] for p in self.listed()),7,'nothing counts twice')
+ def test_over_once_the_computer_deployed_five_times_since(self):
+  one='FAIL: test_doors (hub_tests.doors_cases.DoorsTests)'
+  for i in range(3): self.gate(30+i,one,at=self.now-3000+i)
+  for i in range(4): self.went(40+i,self.now-2000+i)
+  self.went(44,self.now-1500,'AIHUB-STEP tests skipped documentation only'); self.went(44,self.now-1400,'Already at revision 44'); self.sweep(); self.assertEqual(self.listed()[0]['state'],'open')
+  self.went(45,self.now-1000); self.sweep(self.now+400); [p]=self.listed(); self.assertEqual((p['state'],round(p['fixed_at'])),('fixed',round(self.now-1000)))
+  self.gate(46,one,at=self.now+500); self.sweep(self.now+800); [p]=self.listed(); self.assertEqual((p['state'],p['returned']),('open',1))
+ def test_an_update_reads_the_old_lines_anew_and_says_nothing(self):
+  self.three()
+  for i in range(3): self.gate(50+i,'FAIL: test_doors (hub_tests.doors_cases.DoorsTests)',at=self.now-200+i)
+  with mock.patch.object(ag,'again_all',lambda r: [ag.again_of(r)]): self.sweep(self.now+300)
+  self.assertIn('RuntimeError: Tests failed (exit 1) after 287 s',[p['title'] for p in self.listed()]); put("DELETE FROM again_marks WHERE source='lines'")
+  with mock.patch.object(ag,'notify_event') as told: self.sweep(self.now+700); self.sweep(self.now+1100)
+  self.assertEqual(told.call_count,0); self.assertEqual({(p['title'].split()[0],p['runs']) for p in self.listed()},{('test_doors',3),('uv:',3)}); self.assertEqual(sql("SELECT at FROM again_marks WHERE source='lines'"),[(ag.AG_LINES,)])
+ def test_a_provider_out_of_credit_is_left_out(self):
+  for i in range(3): self.broke('OpenCode task failed: upstream 402\nError: Provider request failed with HTTP 402',at=self.now-10-i)
+  self.sweep(); self.assertEqual(self.listed(),[])
  def test_the_background_runs_it(self): self.assertIn('again_sweep',[s for s,_ in maintenance.SWEEPS])
 
 class AgainStateTests(_Base):

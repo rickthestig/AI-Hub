@@ -612,10 +612,10 @@ class UpdateTaskTests(unittest.TestCase):
 
     def test_client_only_sets_restart_when_replaced(self):
         task = self.task()
-        with patch.object(aihub, 'update', side_effect=lambda restart: print('Updated to aihub-9.9') or True) as up, \
+        with patch.object(aihub, 'update', side_effect=lambda **k: print('Updated to aihub-9.9') or True) as up, \
              patch.object(aihub.subprocess, 'run') as run:
             self.assertEqual(aihub.handle_task(task, {'projects': {}}), ('done', 'Updated to aihub-9.9'))
-        up.assert_called_once_with(restart=False); run.assert_not_called()
+        up.assert_called_once_with(restart=False, trial=True, newer=False); run.assert_not_called()
         self.assertTrue(task['restart'])
 
     def test_kit_step_runs_in_the_new_program_and_up_to_date_needs_no_restart(self):

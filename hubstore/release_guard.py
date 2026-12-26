@@ -150,15 +150,19 @@ def _set(c,pid,rev,**kw):
 def _alert(title,body,pid):
  try:
   from hubstore.notify_send import notify_event
-  notify_event('deploys',_cut(title,120),_cut(body,600),also=('alerts',),open=f'#project/{pid}')
+  from hubstore.places import place_project
+  notify_event('deploys',_cut(title,120),_cut(body,600),also=('alerts',),open=place_project(pid))
  except Exception: pass
 
 def _pause(c,pid,rev,why,home=''):
  if not _run(c,pid,rev):
   now=time.time(); c.execute("INSERT INTO release_runs(project,revision,phase,home,started,updated) VALUES(?,?,'paused',?,?,?)",(pid,rev,home,now,now))
- _set(c,pid,rev,phase='paused',reason=_cut(why,400))
+ _set(c,pid,rev,phase='paused',reason=_cut(why,400)); why+=_rg_log(c,pid,rev)
  return lambda: _alert(f'Releases paused on revision {rev}',f'{why}. The version that is running stays as it is and new saves wait until you resume (Work Log, Release safeguards).',pid)
 
+def _rg_log(c,pid,rev):
+ from hubstore.app_errors import ae_note   # 1.278.0, here: app_errors comes later (store.py MODULES)
+ return ae_note(c,pid,rev)
 def _good(c,pid,rev,home):
  c.execute('INSERT OR IGNORE INTO release_good(project,revision,home,at) VALUES(?,?,?,?)',(pid,rev,home,time.time()))
 
@@ -204,8 +208,8 @@ def _rg_reported(c,task,status,text):
   if not run: return None
   if status=='done' and 'Recovery: confirmed' in (text or ''):
    _set(c,pid,run['revision'],phase='rolled_back',reason=f"went back to revision {run['known_good']}, which runs and is healthy")
-   rev,kg=run['revision'],run['known_good']
-   return lambda: _alert(f'Rolled back revision {rev}',f'Revision {rev} turned unhealthy after it went live, so its computer went back to revision {kg}, which runs and is healthy. Fix the revision and save again.',pid)
+   rev,kg=run['revision'],run['known_good']; said=_rg_log(c,pid,rev)
+   return lambda: _alert(f'Rolled back revision {rev}',f'Revision {rev} turned unhealthy after it went live, so its computer went back to revision {kg}, which runs and is healthy{said}. Fix the revision and save again.',pid)
   last=[l for l in (text or '').splitlines() if l.strip()][-1:] or ['no answer']
   return _pause(c,pid,run['revision'],'going back to revision '+str(run['known_good'])+' could not be confirmed: '+_cut(last[0],200),run['home'])
  return None
@@ -342,6 +346,9 @@ def release_status(project_id: str):
   runs=[dict(r) for r in c.execute('SELECT * FROM release_runs WHERE project=? ORDER BY revision DESC LIMIT 15',(project_id,))]
   good=[r[0] for r in c.execute('SELECT DISTINCT revision FROM release_good WHERE project=? ORDER BY revision DESC LIMIT 5',(project_id,))]
   waiting=c.execute("SELECT count(*) FROM release_holds h JOIN tasks t ON t.id=h.task WHERE h.project=? AND t.status='held'",(project_id,)).fetchone()[0]
+ from hubstore.app_errors import ae_count   # 1.278.0
+ with connect() as c:
+  for r in runs: r['errors']=ae_count(c,project_id,r['revision'])
  for r in runs:
   for k in ('stage_since','teardown'): r.pop(k,None)
  return dict(project=project_id,rules=rules,paused=dict(revision=p['revision'],reason=p['reason']) if p else None,waiting=waiting,

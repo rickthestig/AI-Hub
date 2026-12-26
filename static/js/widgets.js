@@ -13,9 +13,10 @@
    - On a hub for more than one person, the hub's owners also get For everyone: whether people build widgets, what people may build on on
      their own page, the layout people start with (for everyone or a group), locks (a locked widget stays on everyone's page) and sharing.
    - 1.236.0: Arrange (beside Customize) lets the person drag widgets anywhere on a page of twelve columns and resize them, with a mouse, a
-     finger or the keys (static/js/widgets-arrange.js; the sums are in widget-grid.js). An arranged page keeps a place for each widget, and on
-     Home its own panels (the work queue, decisions, recent projects...) are widgets too: home.js hands them over with AIHubWidgets.panels().
-     A page nobody arranged looks as it always did.
+     finger or the keys (static/js/widgets-arrange.js; the sums are in widget-grid.js). An arranged page keeps a place for each widget.
+   - 1.285.0: Home is always such a page, and everything on it is a widget: its own panels (home.js hands them over with AIHubWidgets.panels()),
+     the built-in ones above and the ones people build. Add widget opens the picker: every built-in one with a line on what it shows, yours, shared
+     ones and ready-made ones. Home starts with a few; someone whose Home was arranged before gets that arrangement offered back.
    - 1.240.0: a row, a number, a bar or a part of a chart opens what is behind it (static/js/widgets-open.js says where; a reader gives each row
      its go). The builder starts from ready-made widgets the hub offers (state.ready: ordinary specs). A number may have limits, a widget may be
      copied beside itself, and cost and tokens are a source.
@@ -46,12 +47,12 @@ const LIMIT_WORDS={ok:['✓','Fine'],warn:['▲','Warning'],bad:['✕','Bad'],un
 const CACHE_FOR=25000,STALE_AFTER=60000,ONLINE_FOR=600;
 const SVG='http://www.w3.org/2000/svg';
 const arranger=window.AIHubArrange&&window.AIHubGrid?window.AIHubArrange({h,btn,say,field,choose,NAMES,area,slot,titleOf,idsOf,itemsOf,modeOf,placeOf,sizeOf,layOut,blend,keep,isFree,
-  layout:page=>state&&state.layouts[page],home:page=>((state&&state.home||{})[page]||[]).filter(p=>p.look===homeLook()),widgetOf,defaultOf,known:(page,id)=>!!(defaultOf(page,id)||homeOf(page,id,true)||widgetOf(id)),locked:(page,id)=>!!((defaultOf(page,id)||widgetOf(id)||{}).locked),
+  layout:page=>state&&state.layouts[page],widgetOf,defaultOf,known:(page,id)=>!!(ownOf(page,id)||widgetOf(id)),locked:(page,id)=>!!((ownOf(page,id)||widgetOf(id)||{}).locked),
   show(page,lay){state.layouts[page]=lay;paint()},drawn(){const got=parked;parked=null;if(got)take(got);else if(later)paint()},reset:page=>keep(page,null),
-  ready:()=>state?Promise.resolve(state):load(true),frame,customize:page=>openCustomize(page),edit:(page,w)=>openBuilder(page,w),mayCopy,copy:copyWidget}):null;   // static/js/widgets-arrange.js
+  ready:()=>state?Promise.resolve(state):load(true),frame,customize:page=>openPicker(page),edit:(page,w)=>openBuilder(page,w),mayCopy,copy:copyWidget}):null;   // static/js/widgets-arrange.js
 const opens=window.AIHubOpens?window.AIHubOpens({h,btn,say,frame,ME,off,resting:()=>!!(arranger&&arranger.arranging()),close(){if(dialog&&dialog.open)dialog.close()}}):null;   // static/js/widgets-open.js
 const pageKit=window.AIHubWidgetPages?window.AIHubWidgetPages({h,btn,say,field,choose,frame,call,ME,NAMES,names,area,take,deleted,close(){if(dialog&&dialog.open)dialog.close()},state:()=>state,ready:()=>state?Promise.resolve(state):load(true),draw:page=>{if(state&&state.layouts[page]){arrange(page);tick(true)}},
-  build:page=>openReady(page),customize:page=>openCustomize(page),arranging:()=>!!(arranger&&arranger.arranging()),arrangeStop(){const p=arranger&&arranger.arranging();if(p)arranger.start(p)}}):null;   // static/js/widget-pages.js
+  build:page=>openReady(page),customize:page=>openPicker(page),arranging:()=>!!(arranger&&arranger.arranging()),arrangeStop(){const p=arranger&&arranger.arranging();if(p)arranger.start(p)}}):null;   // static/js/widget-pages.js
 let state=null,loading=null,projectNames=null,hubPick={who:'',page:''},listN=0;
 const watchers=[];
 const areas={},cards=new Map(),cache=new Map();   // cards: page+' '+id, so one widget may sit on two pages
@@ -68,7 +69,7 @@ function deleted(title,got,then,says){
   const back=async()=>{take(await call(OP.get));if(then)then()};
   if(!token){say(text);return}
   if(!ME&&typeof undoOffer==='function'){undoOffer(text,got,back);return}
-  const host=$('me-notice')||$('notice');if(!host){say(text);return}
+  const host=$('me-notice')||(typeof noticeBox==='function'?noticeBox():$('notice'));if(!host){say(text);return}
   const t=h('div',undefined,'toast has-action');t.setAttribute('role','status');
   const undo=h('button','Undo','toast-action');undo.type='button';
   let timer=0;const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>t.remove(),10000)};
@@ -106,14 +107,16 @@ function area(page){
   const box=h('section',undefined,'widgets-area');box.id='widgets-'+page;box.dataset.page=page;box.setAttribute('aria-label',NAMES[page]+' widgets');
   const grid=h('div',undefined,'widgets-grid');
   const bar=h('div',undefined,'widgets-bar');bar.hidden=true;
+  const add=h('button','Add widget','chip widgets-add');add.type='button';add.setAttribute('aria-haspopup','dialog');add.onclick=()=>openPicker(page);
   const move=h('button','Arrange','chip widgets-arrange');move.type='button';move.hidden=!arranger;
   move.title='Drag the widgets of '+NAMES[page]+' where you want them and resize them. Only you see your layout.';
   move.onclick=()=>arranger.start(page,move);
   const custom=h('button','Customize','chip widgets-customize');custom.type='button';custom.setAttribute('aria-haspopup','dialog');
   custom.title='Arrange '+NAMES[page]+': reorder, resize, take a panel off or add a widget. Only you see your layout.';
   custom.onclick=()=>openCustomize(page);
-  bar.append(custom);if(arranger)bar.prepend(move);box.append(grid,bar);
+  bar.append(add,...(arranger?[move]:[]),custom);box.append(grid,bar);
   at[1][at[0]](box);
+  const top=page==='projects'&&$('home-refresh');if(top)top.parentNode.append(bar);   // 1.285.0: Home's own buttons stand above its widgets
   return areas[page]={box,grid,bar,slots:new Map()};
 }
 function slot(page,id){
@@ -125,6 +128,7 @@ function slot(page,id){
     if(at<0)a.grid.append(s);
     else{const after=[...a.grid.children].find(n=>{const i=builtIn.indexOf(n.dataset.widgetId);return i>at});after?after.before(s):a.grid.append(s)}
     if(at>=0&&!state)s.classList.add('is-wide');
+    const lay=state&&state.layouts&&state.layouts[page];if(lay&&!lay.order.includes(id))s.dataset.widgetOff='';   // a panel that comes in later than the layout, and is not on the page
   }
   return s;
 }
@@ -140,8 +144,8 @@ function place(id,box){
 }
 function off(id){
   if(!state)return false;
-  for(const l of Object.values(state.layouts||{}))if(l.removed.includes(id))return true;
-  return false;
+  const page=pageOf(id),l=(state.layouts||{})[page];if(l&&!l.order.includes(id))return true;   // 1.285.0: Home starts without some of them, and they read nothing
+  return Object.values(state.layouts||{}).some(x=>x.removed.includes(id));
 }
 /* The parts of a built-in panel this person took off (Right now's tiles), [] when none or before the layout is known. */
 function hidden(id){
@@ -155,40 +159,40 @@ function watch(fn){if(typeof fn==='function')watchers.push(fn)}
 /* ---- arranging a page from the layout the hub sent ---- */
 function widgetOf(id){return (state&&state.widgets||[]).find(w=>w.id===id)||null}
 function defaultOf(page,id){return ((state&&state.defaults||{})[page]||[]).find(d=>d.id===id)||null}
-function titleOf(page,id){const d=defaultOf(page,id)||homeOf(page,id);if(d)return d.title;const w=widgetOf(id);return w?w.spec.title:'A widget'}
-function sizeOf(page,id,lay){return lay.size[id]||(defaultOf(page,id)?'wide':(widgetOf(id)||{spec:{}}).spec.size||'small')}
+/* One of Home's own panels, or any built-in widget of the page. */
+function homeOf(page,id){return ((state&&state.home||{})[page]||[]).find(p=>p.id===id)||null}
+function ownOf(page,id){return defaultOf(page,id)||homeOf(page,id)}
+function titleOf(page,id){const d=ownOf(page,id);if(d)return d.title;const w=widgetOf(id);return w?w.spec.title:'A widget'}
+function sizeOf(page,id,lay){return page===HOME?(placeOf(page,id).w>6?'wide':'small'):lay.size[id]||(defaultOf(page,id)?'wide':(widgetOf(id)||{spec:{}}).spec.size||'small')}
 function arrange(page){
   const a=area(page),lay=state&&state.layouts&&state.layouts[page];if(!a||!lay)return;
   const free=isFree(page),ids=idsOf(page),keep=new Set(ids),want=[];
   for(const id of ids){
-    const s=slot(page,id),own=defaultOf(page,id)||homeOf(page,id);
+    const s=slot(page,id),own=ownOf(page,id);
     s.classList.toggle('is-wide',sizeOf(page,id,lay)==='wide');
-    if(homeOf(page,id))s.classList.add('home-grid');
     delete s.dataset.widgetOff;want.push(s);
     if(!own)card(page,id,s);
     else if(free&&parts[id]&&empty(s))content(s,parts[id]);   // put back: what it last showed, until Home reads again
   }
   for(const [id,s] of a.slots){
     if(keep.has(id))continue;
-    if((BUILT_IN[page]||[]).includes(id)||homeOf(page,id,true)){s.dataset.widgetOff='';want.push(s)}
+    if((BUILT_IN[page]||[]).includes(id)||homeOf(page,id)){s.dataset.widgetOff='';want.push(s)}
     else{s.remove();a.slots.delete(id);cards.delete(page+' '+id)}
   }
   inOrder(a.grid,want);
   a.grid.classList.toggle('is-free',free);
   if(free)layOut(page);else plain(a);
-  a.bar.hidden=false;
+  a.bar.hidden=false;a.box.classList.add('is-ready');if(page===HOME)offerBack(page,a,lay);
   if(pageKit){pageKit.bar(page,a);pageKit.empty(page,a,lay)}
   if(arranger)arranger.dress(page);
 }
 
 /* ---- 1.236.0: an arranged page (widget-grid.js) ---- */
 const Grid=window.AIHubGrid||null,ROW=4;   // the page's rows are 4 px, so a widget takes as many as it is tall
-function isFree(page){const l=state&&state.layouts&&state.layouts[page];return !!(Grid&&l&&l.place&&Object.keys(l.place).length)}
-function homeLook(){return typeof hcMode==='function'&&hcMode()==='simple'?'simple':'classic'}
-/* One of Home's own panels: of the Home this person uses, or with any, of either. */
-function homeOf(page,id,any){return ((state&&state.home||{})[page]||[]).find(p=>p.id===id&&(any||p.look===homeLook()))||null}
-/* The widgets on the page now, in order: the panels of the other Home are left out. */
-function idsOf(page){return state.layouts[page].order.filter(id=>!homeOf(page,id,true)||(isFree(page)&&homeOf(page,id)))}
+const HOME='projects';   // the page's id from when these panels stood on Projects
+function isFree(page){const l=state&&state.layouts&&state.layouts[page];return !!(Grid&&l&&l.place&&(page===HOME&&l.v||Object.keys(l.place).length))}
+/* The widgets on the page now, in order. */
+function idsOf(page){return state.layouts[page].order.slice()}
 /* Put the slots in this order, moving none that is right already: moving one takes the keyboard's focus and a list's scrolling away. */
 function inOrder(grid,want){
   const now=[...grid.children].filter(n=>n.dataset&&n.dataset.widgetId);
@@ -197,8 +201,33 @@ function inOrder(grid,want){
   if(had&&had!==document.activeElement&&typeof grid.contains==='function'&&grid.contains(had))had.focus({preventScroll:true});
 }
 function plain(a){for(const s of a.slots.values())if(s.style){s.style.gridColumn=s.style.gridRow='';s.classList.remove('has-height')}a.grid.classList.remove('is-one')}
-function empty(s){return ![...s.children].some(n=>!n.hidden&&!n.classList.contains('widget-frame'))}
-function placeOf(page,id){const l=state.layouts[page];const own=homeOf(page,id);return l.place[id]||(own?{x:own.x,w:own.w,h:0}:{w:sizeOf(page,id,l)==='wide'?Grid.COLS:4,h:0})}
+function empty(s){return ![...s.children].some(n=>!n.hidden&&!n.classList.contains('widget-frame')&&!n.classList.contains('widget-quiet'))}
+function placeOf(page,id){
+  const l=state.layouts[page],own=page===HOME&&ownOf(page,id);if(l.place[id])return l.place[id];
+  if(own)return {x:own.x||0,w:own.w||Grid.COLS,h:0};
+  return {w:(page===HOME?(l.size[id]||(widgetOf(id)||{spec:{}}).spec.size):sizeOf(page,id,l))==='wide'?Grid.COLS:page===HOME?6:4,h:0};
+}
+/* 1.285.0: a widget somebody put on Home always shows. One whose panel has nothing to show now (no approvals, no agents) says so in a line. */
+let quietFrom=0;
+function quiet(page){
+  if(!quietFrom){quietFrom=Date.now()+4000;setTimeout(()=>{if(state&&area(HOME).grid.clientWidth&&!(arranger&&arranger.holding()))layOut(HOME)},4100)}   // the panels read first
+  for(const id of idsOf(page)){
+    const s=slot(page,id),was=[...s.children].find(n=>n.classList.contains('widget-quiet'));
+    if(!empty(s)||Date.now()<quietFrom){if(was)was.remove();continue}
+    if(was)continue;
+    const box=h('article',undefined,'panel home-widget widget-quiet'),head=h('div',undefined,'home-head');head.append(h('h2',titleOf(page,id)));box.append(head,h('p','Nothing here right now.','muted home-none'));s.append(box);
+  }
+}
+/* Home as someone had it before 1.285.0, offered back until they choose. */
+function offerBack(page,a,lay){
+  let n=a.back;if(!lay.earlier||arranger&&arranger.arranging()){if(n){n.remove();a.back=null}return}
+  if(n)return;
+  n=a.back=h('div',undefined,'home-earlier');
+  const keepIt=l=>keep(page,Object.assign({},l,{earlier:null,forget:true}));
+  n.append(h('span','Home now starts with fewer widgets. The rest are in Add widget, and yours from before is kept.'),
+    btn('Bring mine back','',()=>keepIt(state.layouts[page].earlier)),btn('Keep this one','ghost',()=>keepIt(state.layouts[page])));
+  a.grid.before(n);
+}
 /* The page as widget-grid.js wants it: each widget with its place and how tall it is now. */
 function itemsOf(page){
   const a=area(page);
@@ -208,7 +237,7 @@ function modeOf(page){return Grid.modeOf(area(page).grid.clientWidth||1200,page=
 let watching=null;const due=new Set(),watched=new WeakSet();
 function layOut(page){
   const a=area(page),mode=modeOf(page);
-  a.grid.classList.toggle('is-one',mode==='one');
+  a.grid.classList.toggle('is-one',mode==='one');if(page===HOME)quiet(page);
   for(const id of idsOf(page)){
     const s=slot(page,id),tall=placeOf(page,id).h,on=!!tall&&(!empty(s)||a.grid.classList.contains('is-arranging'));
     s.classList.toggle('has-height',on);if(on)s.style.setProperty('--wh',tall*Grid.STEP+'px');
@@ -225,14 +254,13 @@ function layOut(page){
   return at;
 }
 function again(){for(const p of due)if(state&&isFree(p)&&area(p).grid.clientWidth&&!(arranger&&arranger.holding()))layOut(p);due.clear()}
-/* Home's own panels, handed over by home.js and home-calm.js while Home is arranged: {id: the panel}. One that is not in the map has
-   nothing to show now. True: they are placed, so Home keeps no copy. */
+/* Home's own panels, handed over by home.js: {id: the panel}. True: they are placed. */
 function panels(page,map){
   if(!isFree(page)||!area(page))return false;
   const on=new Set(idsOf(page));parts=map;
   for(const p of (state.home||{})[page]||[]){
     if(on.has(p.id))content(slot(page,p.id),map[p.id]||null);
-    else{const s=area(page).slots.get(p.id);if(s)content(s,null)}   // taken off, or of the other Home
+    else{const s=area(page).slots.get(p.id);if(s)content(s,null)}   // taken off
   }
   layOut(page);if(arranger)arranger.dress(page);
   return true;
@@ -262,13 +290,13 @@ async function send(){
     }
   }
 }
-function sendable(lay){return {order:lay.order,size:lay.size,removed:lay.removed,hidden:lay.hidden||{},place:lay.place||{}}}
+function sendable(lay){return Object.assign({order:lay.order,size:lay.size,removed:lay.removed,hidden:lay.hidden||{},place:lay.place||{}},lay.v?{v:lay.v}:{},lay.forget?{forget_earlier:true}:{})}
 function placeStatic(){for(const [id,boxId] of Object.entries(STATIC_BOX)){const b=$(boxId);if(b)place(id,b)}}
 async function load(fresh){
   if(loading&&!fresh)return loading;
   loading=(async()=>{
     try{take(await call(OP.get))}
-    catch(e){return state}   // an older hub, or one that refuses: the page stays as it was
+    catch(e){for(const a of Object.values(areas))a.box.classList.add('is-ready');return state}   // an older hub, or one that refuses: the page stays as it was
     return state;
   })();
   return loading;
@@ -688,7 +716,7 @@ setInterval(()=>tick(false),15000);
 document.addEventListener('visibilitychange',()=>tick(true));
 if(!ME)new MutationObserver(()=>tick(true)).observe(document.body,{attributes:true,attributeFilter:['data-view']});
 
-/* The whole order with the widgets on show in their new order; the ones not on show (the other Home's) keep their place in it. */
+/* The whole order with these widgets in their new order; any other keeps its place in it. */
 function blend(order,shownIds){const on=new Set(shownIds),next=[...shownIds];return order.map(id=>on.has(id)?next.shift():id)}
 
 /* ---- Customize: one page's layout, for this person ---- */
@@ -696,7 +724,7 @@ let dialog=null;
 function dlg(){
   if(dialog)return dialog;
   dialog=h('dialog',undefined,'wide widgets-dialog');dialog.setAttribute('aria-labelledby','widgets-dialog-title');
-  dialog.addEventListener('close',()=>{dialog.replaceChildren()});
+  dialog.addEventListener('close',()=>{dialog.replaceChildren();showAdded()});
   document.body.append(dialog);return dialog;
 }
 function frame(title,sub){
@@ -726,19 +754,19 @@ async function openCustomize(page,keepTab){
   customizeMine(page,mine);
   if(hubToo)hubPane(page,hub);
   pick(keepTab||'mine');
-  if(state.may&&state.may.build&&state.count.mine<state.count.max)actions.prepend(btn('Build a widget','',()=>openReady(page)));
+  actions.prepend(btn('Add widget','',()=>openPicker(page)));
   if(!(own&&pageKit.mine(page)))actions.prepend(btn(own?'Reset to how it was shared':state.mode==='multi'?'Reset to the hub\'s layout':'Reset to the built-in layout','ghost',async()=>{
     if(going)await going;
     take(await call(OP.reset,{page}));say('Reset '+NAMES[page]);openCustomize(page);
   }));
 }
 function customizeMine(page,box){
-  const lay=state.layouts[page],locked=new Set([...(state.defaults[page]||[]).filter(d=>d.locked).map(d=>d.id),...state.widgets.filter(w=>w.locked).map(w=>w.id)]);
+  const lay=state.layouts[page],locked=new Set([...[...(state.defaults[page]||[]),...((state.home||{})[page]||[])].filter(d=>d.locked).map(d=>d.id),...state.widgets.filter(w=>w.locked).map(w=>w.id)]);
   const list=h('ol',undefined,'widgets-order');list.setAttribute('aria-label','On this page, top first');
   const redo=async next=>{await setLayout(page,next);openCustomize(page)};
   const free=isFree(page),ids=idsOf(page);
   ids.forEach((id,i)=>{
-    const li=h('li',undefined,'widgets-order-row'),d=defaultOf(page,id)||homeOf(page,id),w=widgetOf(id);
+    const li=h('li',undefined,'widgets-order-row'),d=ownOf(page,id),w=widgetOf(id);
     const info=h('span',undefined,'row-info');info.append(h('strong',titleOf(page,id)));
     info.append(h('small',d?'Built in'+(d.locked||locked.has(id)?' · locked by the hub\'s owners':''):w?(w.mine?'Yours':w.plugin?'From '+w.by:'Shared by '+w.by)+(w.usable?'':' · '+w.why)+(locked.has(id)?' · locked by the hub\'s owners':''):'','muted'));
     const size=sizeOf(page,id,lay);
@@ -761,15 +789,62 @@ function customizeMine(page,box){
     list.append(li);
   });
   box.append(h('h3','On this page'),list);
-  const addable=[...lay.removed.filter(id=>!homeOf(page,id,true)||free&&homeOf(page,id)).map(id=>[id,'Put back: '+titleOf(page,id)]),...state.widgets.filter(w=>!lay.order.includes(w.id)).map(w=>[w.id,w.spec.title+(w.mine?'':w.plugin?' (from '+w.by+')':' (shared by '+w.by+')')])];
-  if(addable.length){
-    const sel=choose([['','Choose a widget'],...addable],''),row=h('div',undefined,'actions start');
-    row.append(field('Add to this page',sel),btn('Add','',async()=>{if(!sel.value)return;await redo({...lay,order:[sel.value,...lay.order],removed:lay.removed.filter(x=>x!==sel.value)})}));
-    box.append(row);
-  }
   if(!state.may.build)box.append(h('p',"The hub's owners have turned off building widgets for people.",'muted small-note'));
   else if(state.count.mine>=state.count.max)box.append(h('p','You keep up to '+state.count.max+' widgets: delete one to build another.','muted small-note'));
   else box.append(h('p',(arranger?'Arrange, beside this button, lets you drag widgets and resize them on the page. ':'')+'Only you see your layout and the widgets you build'+(state.mode==='multi'?", unless an owner shares one":'')+'. A widget reads with your own rights.','muted small-note'));
+}
+
+/* ---- Add widget (1.285.0): everything that can stand on the page, with what it shows. A press puts it on, or takes it off again. ---- */
+let added='';
+function showAdded(){   // the pop-up closed: the page shows the widget added last
+  const [page,id]=added?added.split(' '):[];added='';if(!id||!state||!idsOf(page).includes(id)||!shown(page))return;
+  const s=slot(page,id);if(typeof s.scrollIntoView==='function')s.scrollIntoView({block:'center'});
+  s.classList.add('is-new');setTimeout(()=>s.classList.remove('is-new'),2200);
+}
+/* Where a widget goes when it is added: under the shorter half of the page, so nothing already there moves. */
+function freshPlace(page,id){
+  if(!isFree(page))return null;
+  const own=ownOf(page,id),w=own&&own.w||((widgetOf(id)||{spec:{}}).spec.size==='wide'?Grid.COLS:page===HOME?6:4);if(w>6)return {x:0,w,h:0};
+  const items=itemsOf(page),{at}=Grid.pack(items,'wide'),low=x=>Math.max(0,...items.filter(i=>at[i.id].x<x+w&&at[i.id].x+at[i.id].w>x).map(i=>at[i.id].top+i.px));
+  let best=0;for(let x=0;x+w<=Grid.COLS;x+=w)if(low(x)<low(best))best=x;
+  return {x:best,w,h:0};
+}
+function aboutWidget(w){
+  const s=w.spec,src=sourceOf(s.source),what=s.kind==='note'?'A note':s.kind==='links'?plural((s.links||[]).length,'link'):(src?src.label:'Live data')+' · '+(DISPLAY_NAMES[s.display]||'').toLowerCase();
+  return what+(w.mine?'':' · '+(w.plugin?'from '+w.by:'shared by '+w.by));
+}
+async function openPicker(page){
+  if(!state)await load(true);
+  if(!state){say('This hub does not keep widget layouts yet',true);return}
+  const {body,actions}=frame('Add widgets','To '+(NAMES[page]||'this page')+'. Press one to put it on, and again to take it off. Only you see your layout.');
+  const find=h('input'),none=h('p','No widget matches those words.','muted'),groups=[];find.type='search';find.placeholder='Search widgets';find.setAttribute('aria-label','Search widgets');none.hidden=true;
+  body.append(find,none);
+  const card=(title,text,press,id,locked)=>{
+    const li=h('li'),b=btn(undefined,'widget-ready-one',press),mark=h('span','','widget-pick-state');
+    b.append(h('strong',title),h('small',text||'','muted'),mark);li.append(b);
+    const draw=()=>{const on=id&&state.layouts[page].order.includes(id);if(id)b.setAttribute('aria-pressed',String(!!on));mark.textContent=on?locked?'Locked on':'✓ On the page':id?'+ Add':'Change and add';b.classList.toggle('is-on',!!on)};
+    draw();if(locked){b.disabled=true;b.title="The hub's owners keep it on the page"}
+    return {li,draw,words:(title+' '+(text||'')).toLowerCase()};
+  };
+  const group=(name,cards)=>{if(!cards.length)return;const t=h('h3',name),ul=h('ul',undefined,'widget-ready widget-picks');ul.append(...cards.map(c=>c.li));body.append(t,ul);groups.push({t,ul,cards})};
+  const toggle=id=>async()=>{
+    if(going)await going;
+    const lay=state.layouts[page],on=lay.order.includes(id),own=ownOf(page,id),place=Object.assign({},lay.place);
+    if(on)delete place[id];else{const p=freshPlace(page,id);if(p)place[id]=p}
+    await setLayout(page,{...lay,order:on?lay.order.filter(x=>x!==id):[...lay.order,id],removed:on&&own?[...lay.removed,id]:lay.removed.filter(x=>x!==id),place});
+    added=on?'':page+' '+id;for(const g of groups)for(const c of g.cards)c.draw();
+    say(titleOf(page,id)+(on?' is off the page':' is on the page'));
+  };
+  const own=[...((state.home||{})[page]||[]),...(state.defaults[page]||[])],mine=state.widgets.filter(w=>w.mine),others=state.widgets.filter(w=>!w.mine);
+  const pick=w=>card(w.spec.title,aboutWidget(w),toggle(w.id),w.id,w.locked);
+  group('Built in',own.map(d=>card(d.title,d.text,toggle(d.id),d.id,d.locked)));
+  group('Yours',mine.map(pick));group('Shared with you',others.map(pick));
+  const may=state.may&&state.may.build&&state.count.mine<state.count.max;
+  if(may)group('Ready-made, yours to change',(state.ready||[]).map(r=>card(r.spec.title,r.text,()=>openBuilder(page,null,here(page,r.spec)))));
+  find.oninput=()=>{const words=find.value.toLowerCase().split(/\s+/).filter(Boolean);let any=false;
+    for(const g of groups){let n=0;for(const c of g.cards){const hit=words.every(w=>c.words.includes(w));c.li.hidden=!hit;if(hit)n++}g.t.hidden=g.ul.hidden=!n;any=any||n>0}none.hidden=any};
+  if(may)actions.prepend(btn('Build your own','',()=>openBuilder(page,null)));
+  else if(state.may&&!state.may.build)body.append(h('p',"The hub's owners have turned off building widgets for people.",'muted small-note'));
 }
 
 /* The tiles of a built-in panel (Right now): each chip shows or hides one; the last one shown stays (take the panel off to hide it all). */
@@ -987,20 +1062,21 @@ function hubPane(page,box){
   const drawEditor=()=>{
     hubPick.who=who.value;hubPick.page=where.value;
     const p=where.value,g=who.value,saved=g?((s.group_layouts[g]||{})[p]):s.default_layouts[p];
-    const builtIn=ALL_BUILT_IN[p]||[],cand=[...builtIn,...s.shared.map(w=>w.id)];
-    const order=saved?saved.order.filter(i=>cand.includes(i)):[...builtIn],size=saved&&saved.size||{},removed=new Set(saved?saved.removed||[]:[]);
+    const homes=(state.home||{})[p]||[],builtIn=[...homes.map(d=>d.id),...(ALL_BUILT_IN[p]||[])],cand=[...builtIn,...s.shared.map(w=>w.id)];
+    const usual=i=>{const d=ownOf(p,i);return d&&d.w?{x:d.x||0,w:d.w,h:0}:{x:0,w:6,h:0}},at=i=>saved&&saved.place&&saved.place[i]||usual(i);
+    const order=saved?saved.order.filter(i=>cand.includes(i)):homes.length?homes.filter(d=>d.start).map(d=>d.id):[...builtIn],size=saved&&saved.size||{},removed=new Set(saved?saved.removed||[]:[]);
     const rows=[...order,...cand.filter(i=>!order.includes(i))];
-    const title=id=>{const w=s.shared.find(x=>x.id===id);return w?w.title+(w.plugin?' (from '+w.by+')':' (shared by '+w.by+')'):BUILT_IN_NAMES[id]||id};
+    const title=id=>{const w=s.shared.find(x=>x.id===id);return w?w.title+(w.plugin?' (from '+w.by+')':' (shared by '+w.by+')'):(homeOf(p,id)||{}).title||BUILT_IN_NAMES[id]||id};
     const on={},wide={},partOn={},list=h('ol',undefined,'widgets-order'),hid=saved&&saved.hidden||{};
     const saveStart=async(ordered)=>{
       const o=ordered.filter(i=>on[i].checked);
       const sizes={};for(const i of o)sizes[i]=wide[i].checked?'wide':'small';
       const hidden={};for(const [i,boxes] of Object.entries(partOn)){const offParts=boxes.filter(([,c])=>!c.checked).map(([k])=>k);if(offParts.length)hidden[i]=offParts}
-      // 1.236.0: an arranged start layout keeps its places and Home's own panels; ticking Wide or not sets that widget's width
-      const place=JSON.parse(JSON.stringify(saved&&saved.place||{})),home=i=>homeOf(p,i,true),gone=((saved&&saved.removed)||[]).filter(home);
-      for(const i of o)if(place[i]&&(place[i].w>6)!==wide[i].checked)Object.assign(place[i],wide[i].checked?{x:0,w:12}:{w:4});
-      const before=((saved&&saved.order)||[]).filter(i=>home(i)||o.includes(i)),stay=o.filter(i=>before.includes(i));
-      await saveLayout({order:[...blend(before,stay),...o.filter(i=>!before.includes(i))],size:sizes,removed:[...builtIn.filter(i=>!on[i].checked),...gone],hidden,place});
+      // 1.236.0: an arranged start layout keeps its places; ticking Wide or not sets that widget's width
+      const place=JSON.parse(JSON.stringify(saved&&saved.place||{}));
+      if(homes.length)for(const i of o)if(!place[i])place[i]=usual(i);
+      for(const i of o)if(place[i]&&(place[i].w>6)!==wide[i].checked)Object.assign(place[i],wide[i].checked?{x:0,w:12}:{w:homes.length?6:4});
+      await saveLayout({order:o,size:sizes,removed:builtIn.filter(i=>!on[i].checked),hidden,place});
     };
     const saveLayout=async layout=>{
       if(layout.place)for(const i of Object.keys(layout.place))if(!layout.order.includes(i))delete layout.place[i];
@@ -1010,8 +1086,8 @@ function hubPane(page,box){
     rows.forEach((id,i)=>{
       const li=h('li',undefined,'widgets-order-row'),show=h('input'),big=h('input'),lock=h('input');
       show.type=big.type=lock.type='checkbox';
-      show.checked=order.includes(id)||(builtIn.includes(id)&&!removed.has(id));   // a built-in one neither placed nor taken off joins the end
-      big.checked=(size[id]||(builtIn.includes(id)?'wide':'small'))==='wide';lock.checked=s.locked.includes(id);
+      show.checked=order.includes(id)||(!homes.length&&builtIn.includes(id)&&!removed.has(id));   // a built-in one neither placed nor taken off joins the end, but on Home
+      big.checked=homes.length?at(id).w>6:(size[id]||(builtIn.includes(id)?'wide':'small'))==='wide';lock.checked=s.locked.includes(id);
       on[id]=show;wide[id]=big;
       const l1=h('label',undefined,'inline'),l2=h('label',undefined,'inline'),l3=h('label',undefined,'inline');
       l1.append(show,' '+title(id));l2.append(big,' Wide');l3.append(lock,' Locked');
@@ -1044,7 +1120,7 @@ function hubPane(page,box){
 }
 
 /* ---- start ---- */
-window.AIHubWidgets=Object.freeze({place,off,hidden,watch,panels,arranged:isFree,redraw:paint,load:()=>load(true),get ready(){return loading||load()}});
+window.AIHubWidgets=Object.freeze({place,off,hidden,watch,panels,arranged:isFree,shown:page=>idsOf(page),redraw:paint,load:()=>load(true),get ready(){return loading||load()}});
 for(const p of Object.keys(BUILT_IN))area(p);
 placeStatic();
 if(pageKit)pageKit.host();

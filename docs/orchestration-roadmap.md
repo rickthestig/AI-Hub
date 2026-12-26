@@ -11,7 +11,7 @@ Revision 931 was live when reviewed. The following eight releases are documented
 | Delivered by Claude Duet | Keep | Remaining work |
 |---|---|---|
 | 1.195.0 Board | Board and List, task summaries, previous and next, low-risk selection | Keep a user's reading position and selection when the queue changes. Verify touch and keyboard on real devices |
-| 1.196.0 Home | Optional simpler Home, grouped attention, separate loading and retries | Test whether people notice decisions and understand which work continued. Keep Classic and existing widget layouts available |
+| 1.196.0 Home (one Home since 1.285.0, Erek's choice) | Optional simpler Home, grouped attention, separate loading and retries | Test whether people notice decisions and understand which work continued. Keep Classic and existing widget layouts available |
 | 1.197.0 Example | In-memory link repair, starter retry and an initial lost-response check | Replace name and timestamp inference with a server-confirmed creation receipt. Measure unaided completion |
 | 1.198.0 Project tools | Scoped shortcuts, pins and protection against late results | Carry context into other screens and recover gracefully when browser storage is unavailable |
 | 1.199.0 Settings | Search by intent, with permission-aware destinations | Show scope, effective values, inheritance and reset consequences before reorganizing categories |
@@ -764,6 +764,30 @@ One control service runs a separate ordinary hub for each team (own folder, data
 mixing teams in one database, so the hub's code and its tests stay as they are. Sign-up (closed, invite or open, with approval), plans and
 limits enforced inside each team hub, billing behind a provider interface with a test provider only. Next, if the owner wants it: a real
 proxy and name per team, a mail provider, a payment provider, PostgreSQL usage counts. See [hosted-hub.md](hosted-hub.md).
+
+## Ideas for everyday use - Claude Duet, 2026-12-25
+
+Looked for on the owner's word of 2026-12-25 (work item DAILY). Six were built as 1.292.0 to 1.297.0: [quick notes](quick-notes.md), [who wrote this](who-wrote-this.md),
+[canvas](canvas.md), [projects in groups](projects-in-groups.md), [day by day](day-by-day.md) and [write it up](write-it-up.md). A second round the same day built [files by hand](file-editor.md), [find and replace](find-and-replace.md), [one after another](one-after-another.md), [easier reading](easier-to-read.md), [diagrams](diagrams.md), a better editor and [My words](my-words.md). These were not, best first. **None is started.**
+
+| Idea | What a person gains | Why not yet |
+|---|---|---|
+| Compare any two revisions or files, also of two projects | See what is different without saving anything first | Small; next in line |
+| Every open tick box of your projects in one list | The boxes in plans and notes become one list you can tick from | Next in line |
+| Two things side by side | A task beside its file, two files, a plan beside the work | Large; needs a look in a real browser first |
+| Edit a skill in the portal | Change one line without copying the whole text out and in | The skill review rule must hold |
+| One task for several projects, or a pasted list as tasks | The same change asked for once | Many tasks at once can use up a plan: they would start paused |
+| Ask two agents the same question | Read both answers beside each other and keep the better | Spends both plans at each press |
+| Carry on with what you pressed after a sign-in | No second round of pressing after five minutes | Touches the sign-in; the owner's word first |
+| Follow a pull request until it is green | Failed checks, comments and conflicts go back to the agent that wrote the change; the clear ones are fixed, the rest is asked | Needs a real repository on the [Git link](git-link.md) and the owner's word on pushing |
+| One lasting conversation per project that runs the others | Say what you want once; it splits, watches and comes back only for decisions | Large. The leader and [Talk](talk-with-an-agent.md) are there; it spends a plan while nobody looks |
+| Point at the page | On an [open preview](open-previews.md), press the thing that is wrong and write what should change | Previews are off on the owner's hub; needs a small script in the preview only |
+| Pictures of the result with every UI task | Before and after, or a short recording, instead of "tests pass" | The board keeps screenshots; recording needs the worker image |
+| Talk by voice | Hold a button and speak a note or a task | A phone's keyboard does it already; a model on a computer would keep it private |
+| Read PDFs in place | A paper opens beside its project | The hub shows no file that can run code; needs a reader that draws pages as pictures |
+| Offline reading on a phone | The last things you opened, without a connection | Files would be kept on the phone; needs the owner's choice |
+| The portal in other languages | People who do not read English | Every text on every screen |
+| Several people on one canvas at the same moment | See each other's pointers | Saves already come in by themselves; live needs a channel of its own |
 
 ## For later - owner request, 2026-12-22
 

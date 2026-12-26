@@ -428,17 +428,21 @@ def _run(r,how,now,source=None):
    except ValueError as e: return _skip(rid,plan,how,now,str(e))
    why=rr._caps(c,x['project'],role,hub,proj,rules,now)
    if why: return _skip(rid,plan,how,now,'Not sent: '+why)
+   if how!='now':   # 1.273.0: a run that starts by itself is new work too
+    from hubstore.look_limit import look_run_waits
+    if why:=look_run_waits(c,x['project'],now): return _skip(rid,plan,how,now,'Left out this time. '+why)
  if x['kind'] not in AI_KINDS:
   with connect() as c:
    c.execute('BEGIN IMMEDIATE')
    _record(c,rid,plan['key'],plan,how,now,'done',plan['text'],detail='Review suggested' if plan.get('goals') else '')
    c.execute('UPDATE recipes SET done_source=CASE WHEN done_source>? THEN done_source ELSE ? END,attempts=0,retry_at=NULL WHERE routine=?',(plan['source'] or 0,plan['source'] or 0,rid))
    _routine_run(c,rid,now,how,'done',_cut(plan['text'],600))
-  if x['destination']=='alert': _alert(r['name'],plan['text'])
+  if x['destination']=='alert': _alert(r['name'],plan['text'],rid)
   return dict(routine=rid,outcome='done',source=plan['source'],text=plan['text'])
  from hubstore.prompt_handoffs import prompt_handoff_create
  try:
-  h=prompt_handoff_create('web',plan['prompt'],r['target'],r['agent']); state,handoff,detail='sent',h['id'],h.get('warning') or ''
+  from hubstore.thinking import think_routine
+  h=think_routine(plan['prompt'],r['target'],r['agent']) or prompt_handoff_create('web',plan['prompt'],r['target'],r['agent']); state,handoff,detail='sent',h['id'],h.get('warning') or ''
  except (ValueError,PermissionError) as e: state,handoff,detail='failed','',str(e)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -456,10 +460,11 @@ def _retry(c,rid,source,now):
  x=_row(c,rid)
  if not x or x['attempts']>=len(RETRY_AFTER): c.execute('UPDATE recipes SET attempts=0,retry_at=NULL WHERE routine=?',(rid,)); return
  c.execute('UPDATE recipes SET attempts=attempts+1,retry_at=?,pending=CASE WHEN pending>? THEN pending ELSE ? END WHERE routine=?',(now+RETRY_AFTER[x['attempts']],source,source,rid))
-def _alert(name,text):
+def _alert(name,text,rid=''):
  try:
   from hubstore.notify_send import notify_event
-  notify_event('handoffs',_cut(f'Recipe: {name}',120),_cut(text,600))
+  from hubstore.places import place
+  notify_event('handoffs',_cut(f'Recipe: {name}',120),_cut(text,600),open=place('connections','tasks',rid) if rid else '#connections/tasks')
  except Exception: pass
 
 # ---- save trigger --------------------------------------------------------------------------------------------------------------------------
@@ -529,7 +534,7 @@ def _answers(now):
    c.execute("UPDATE recipe_runs SET state=?,text=?,proposal_key=? WHERE id=? AND state='sent'",(state,_cut(reply,TEXT_KEEP),x['who'] or '',x['id']))
    c.execute('UPDATE recipes SET done_source=CASE WHEN done_source>? THEN done_source ELSE ? END,attempts=0 WHERE routine=?',(x['source'],x['source'],x['routine']))
    name=c.execute('SELECT name FROM routines WHERE id=?',(x['routine'],)).fetchone()
-  if rec['destination']=='alert' and name: _alert(name[0],reply)
+  if rec['destination']=='alert' and name: _alert(name[0],reply,rec['routine'])
   if state=='answered' and rec['approval']=='review':
    try: _propose(x['routine'],x['id'])
    except ValueError: pass   # the run keeps why (stale, no diff): the owner sees it there

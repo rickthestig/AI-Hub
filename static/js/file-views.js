@@ -6,13 +6,13 @@
    of its own, the hub's pages allow no plugin, and browsers do not show a PDF inside the locked (sandboxed) frame that would keep it apart.
    The parsers (fvCsv, fvCells) have no page in them, so portal_tests/file_views_test.js runs them. Every top-level name starts with fv or FV. */
 const FV_TABLE_MAX=25*1024*1024,FV_BOOK_MAX=10*1024*1024,FV_ROWS=200,FV_PART=1000,FV_COLS=100,FV_CELL=500,FV_CELLS=100,FV_OUT=20000,FV_VIEW='aihub.data.view';
-function fvKind(path){const e=fileExt(path);return e==='csv'||e==='tsv'||e==='tab'?'table':e==='ipynb'?'book':e==='pdf'?'pdf':''}
+function fvKind(path){const e=fileExt(path);return e==='csv'||e==='tsv'||e==='tab'?'table':e==='ipynb'?'book':e==='pdf'?'pdf':e==='canvas'?'canvas':typeof rdKind==='function'?rdKind(path):''}   // 1.294.0: canvas (static/js/canvas-view.js); 1.302.0: JSON, YAML, logs (static/js/file-tree-view.js)
 /** The largest file of this kind the preview opens (files.js checks it before anything is fetched). */
 function fvMax(path){const k=fvKind(path);return k==='table'?FV_TABLE_MAX:k==='book'?FV_BOOK_MAX:0}
 /** Draw it, or answer false when it is none of these. text: the whole file, or null for a table too large to fetch whole. */
 async function fvShow(box,file,text,words){
   const k=fvKind(file.path);
-  if(k==='table')fvTable(box,file,text,words||[]);else if(k==='book')fvBook(box,file,text,words||[]);else return false;
+  if(k==='table')fvTable(box,file,text,words||[]);else if(k==='book')fvBook(box,file,text,words||[]);else if(k==='canvas')cvShow(box,file,text);else return !!k&&k!=='pdf'&&rdShow(box,file,text,words||[],k);
   return true;
 }
 function fvBar(names,on,pick,label){

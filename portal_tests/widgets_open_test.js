@@ -1,7 +1,7 @@
 // What a widget opens, ready-made widgets, limits and copies (hub 1.240.0; static/js/widgets-open.js with widgets.js): node
 // portal_tests/widgets_open_test.js, run by hub_tests/widget_ready_cases.py when node is installed. A stand-in portal and a stand-in own page read
 // widgets from made-up answers; the test presses rows, numbers, bars and parts and looks at where they lead.
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {page}=require('./smalls_env.js');
 const plain=x=>JSON.parse(JSON.stringify(x)),same=(a,b,m)=>assert.deepEqual(plain(a),plain(b),m);
 const COLS=o=>Object.entries(o).map(([id,label])=>({id,label}));
@@ -36,7 +36,7 @@ function start(opts={}){
     const tokens=make('div');tokens.id='tokens';main.append(tokens);
   }
   const widgets=(opts.widgets||[]).map((spec,i)=>({id:'w_'+i,spec:{kind:'data',size:'small',filters:{},refresh:0,rows:5,title:'Widget '+i,...spec},mine:true,shared:false,by:'x',usable:true,why:'',updated:1,locked:false,...(opts.each||{})}));
-  const lay={order:widgets.map(x=>x.id),size:{},removed:[],hidden:{},place:{},came:'yours'};
+  const lay={...(w==='projects'?{v:2}:{}),order:widgets.map(x=>x.id),size:{},removed:[],hidden:{},place:{},came:'yours'};
   const state=()=>plain({mode:'single',surface:me?'me':'portal',pages:[{id:w,name:'x'}],may:{build:true,hub:false,share:false},count:{mine:widgets.length,max:40},sources:SOURCES,ready:opts.ready===undefined?READY:opts.ready,defaults:{[w]:[]},home:{},layouts:{[w]:lay},widgets});
   answers[me?'me_widgets_get':'widgets_get']=state;answers[me?'me_widget_save':'widget_save']=state;
   for(const f of ['widget-grid','widgets-arrange','widgets-open','widgets'])load('js/'+f+'.js');
@@ -105,7 +105,7 @@ async function building(){
   const custom=()=>t.all(t.body).find(n=>/widgets-customize/.test(n.className)).onclick();
   await custom();await t.press(t.find(t.dialog(),'Duplicate My projects'));
   const saved=()=>t.calls.filter(c=>c[0]==='widget_save').pop()[1];same([saved().beside,saved().page,saved().spec.title,saved().spec.source],['w_0','projects','My projects (copy)','projects']);
-  const asked=t.find(t.dialog(),'Build a widget');t.document.activeElement=asked;await t.press(asked);assert(t.links(t.dialog()).concat(t.dialog().querySelectorAll('h2')).some(n=>n.id==='widgets-dialog-title'&&n.focused),'1.258.1: the keyboard is on the new heading, not on a button that is gone');same(t.links(t.dialog()).filter(n=>/widget-ready-one/.test(n.className)).map(n=>t.text(n.children[0])),['Empty','Board by status','Failed calls this week']);
+  const asked=t.find(t.dialog(),'Add widget');t.document.activeElement=asked;await t.press(asked);assert(t.links(t.dialog()).concat(t.dialog().querySelectorAll('h2')).some(n=>n.id==='widgets-dialog-title'&&n.focused),'1.258.1: the keyboard is on the new heading, not on a button that is gone');same(t.links(t.dialog()).filter(n=>/widget-ready-one/.test(n.className)).map(n=>t.text(n.children[0])),['My projects','Board by status','Failed calls this week']);
   await t.press(t.links(t.dialog()).find(n=>t.text(n).startsWith('Failed calls')));await t.advance(500);
   assert.match(t.text(t.dialog()),/2\+ entries that match ▲ Warning/);   // the hub has more than it sent
   assert.ok(!t.links(t.all(t.dialog()).find(n=>/widget-preview/.test(n.className))).length,'a preview opens nothing');
@@ -120,7 +120,7 @@ async function building(){
   // Straight to an empty builder where the hub offers nothing to start from (an older hub has no copies either).
   const old=start({ready:null,answers:{},widgets:[{source:'projects',display:'list',title:'My projects'}]});await old.go();
   await old.all(old.body).find(n=>/widgets-customize/.test(n.className)).onclick();assert.ok(!old.find(old.dialog(),'Duplicate My projects'));
-  await old.press(old.find(old.dialog(),'Build a widget'));assert.match(old.text(old.dialog()),/Live data from this hub/);
+  await old.press(old.find(old.dialog(),'Add widget'));await old.press(old.find(old.dialog(),'Build your own'));assert.match(old.text(old.dialog()),/Live data from this hub/);
 }
 async function mine(){   // a person's own page: its own parts and nothing else
   const t=start({me:true,answers:{project_activity_summary:{p1:[now-60]},computers_list:[{id:'pc-1',name:'Desk',last_seen:now-10,clients:[]}],memory_find:[{name:'A fact',hub_wide:true,body:'x'}],me_approvals:{waiting:[{id:'deploy:1',what:'send it',at:now}]}},
@@ -183,4 +183,28 @@ async function copies(){
   await t.all(t.body).find(n=>/widgets-customize/.test(n.className)).onclick();await t.press(t.links(t.dialog()).find(n=>/^Duplicate/.test(n.attrs['aria-label']||'')));
   same(t.calls.filter(c=>c[0]==='widget_save').pop()[1].spec.title,'A'.repeat(72)+String.fromCodePoint(0x1f600)+' (copy)');
 }
-(async()=>{await portal();await roles();await building();await mine();await limits();await reading();await nearest();await copies();console.log('widgets open ok')})().catch(e=>{console.log('FAIL '+e.stack);process.exit(1)});
+// 1.306.2: widgets switched on and off over and over, with the hub's real messages (base.js) and the pop-up closed and opened between: every message shows,
+// none is an error, the box they show in is never lost, and the hub is sent each choice, which is there again after a reload.
+async function switching(){
+  const kept={},make=layout=>start({widgets:[{source:'projects',display:'list',title:'Mine one'},{source:'projects',display:'number',title:'Mine two'}],answers:{}});
+  const t=make(),env=t.env,box=t.make('div');box.id='notice';t.main.append(box);
+  const base=fs.readFileSync(path.join(__dirname,'..','static/js/base.js'),'utf8');env.anim=()=>null;env.SPRING='';
+  t.run('{const el=window.el,$=window.$,icon=window.icon;'+base.slice(base.indexOf('const TOAST_MS'),base.indexOf('const API_BAD')).replace(/^const noticeListeners.*$/m,'').replace('const notice=','window.notice=').replace('function noticeBox()','window.noticeBox=noticeBox;function noticeBox()')+'}');
+  const ask=env.api,all=env.document.querySelectorAll;let sent=null;
+  env.document.querySelectorAll=q=>q==='dialog[open]'?t.all(t.body).filter(n=>n.tag==='dialog'&&n.open).map(n=>{n.matches=()=>true;return n}):all.call(env.document,q);
+  env.api=async(op,args)=>{if(/widgets?_(layout_)?set$/.test(op)){sent=plain(args.layout);const s=plain(await ask('widgets_get',{}));s.layouts[args.page]={...s.layouts[args.page],...sent};kept.state=s;return s}
+    return op==='widgets_get'&&kept.state?plain(kept.state):ask(op,args)};
+  await t.go();
+  const open=async()=>{await t.all(t.body).find(n=>/widgets-add/.test(n.className)).onclick();await t.flush()},one=()=>t.links(t.dialog()).find(b=>/^Mine two/.test(t.text(b)));
+  const said=()=>t.all(box).filter(n=>/toast-text/.test(n.className)).map(n=>t.text(n)),bad=()=>t.all(box).filter(n=>/toast error/.test(n.className)).length,here=()=>t.all(t.body).includes(box);
+  let on=true;
+  for(let round=0;round<3;round++){
+    await open();
+    for(let i=0;i<3;i++){await t.press(one());on=!on;assert.ok(here(),'the box is on the page');assert.equal(bad(),0);assert.ok(said().includes('Mine two is '+(on?'on':'off')+' the page'),said().join('|'));assert.equal(one().attrs['aria-pressed'],String(on));assert.equal(sent.order.includes('w_1'),on)}
+    if(round===1)await t.press(t.find(t.dialog(),'Build your own'));   // another part of the same pop-up takes its place
+    t.dialog().close();await t.flush();assert.ok(here(),'closing the pop-up leaves the box on the page');assert.equal(box.parentNode,t.main);
+  }
+  assert.equal(on,false);env.notice('Still heard',true);assert.equal(bad(),1);
+  assert.ok(!kept.state.layouts.projects.order.includes('w_1'),'the choice is kept');
+}
+(async()=>{await switching();await portal();await roles();await building();await mine();await limits();await reading();await nearest();await copies();console.log('widgets open ok')})().catch(e=>{console.log('FAIL '+e.stack);process.exit(1)});

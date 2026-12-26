@@ -243,12 +243,12 @@ def _leader_routes(inv):
    key=L['backend']=='local' or L.get('key_stored')
    if not key: miss.append('a key')
    st=dict(installed=_state(not miss[:2],'needs '+' and '.join(miss[:2]) if miss[:2] else ''),
-    reachable=_state(None,'not tested: press Test in Board, Leader and settings (the preview sends nothing)'),
+    reachable=_state(None,'not tested: press Test in Settings, Tasks and board (the preview sends nothing)'),
     authenticated=_state(True if L['backend']=='local' else bool(L.get('key_stored')),'' if key else 'no key stored'),
     permitted=_state(True),ready=_state(not miss,'needs '+', '.join(miss) if miss else ''))
    out.append(_route(id='leader:'+w,label=f"{name}: {'an API' if L['backend']=='api' else 'a local model server'} at {L.get('host') or '(no address)'}",kind=L['backend'],
     model=L.get('model',''),destination=destination(base_url='http://'+L['host'] if L.get('host') else ''),states=st,skipped=st['ready']['why'],source='board settings',
-    next_action='' if not miss else 'Board, Leader and settings: add '+', '.join(miss)))
+    next_action='' if not miss else 'Settings, Tasks and board: add '+', '.join(miss)))
   else:
    best=None; whys=[]
    cands=[m for m in inv['machines'] if m.get('kind')!='app' and (not L.get('computer') or m['id']==L['computer'] or L['computer'] in (m.get('keys') or ()))]
@@ -389,12 +389,12 @@ def _checklist(inv,leaders,roles):
    action='' if agents or roles['simple']['winner'] else 'Install an agent such as Claude Code, Codex or OpenCode where the client runs; the client finds it by itself'),
   dict(id='leader',required=True,ok=bool(roles['delegation']['winner']),text='Someone can break items into tasks (a leader or a supervisor)',
    detail=roles['delegation']['winner']['label'] if roles['delegation']['winner'] else roles['delegation']['note'],
-   action='' if roles['delegation']['winner'] else 'Board, Leader and settings: pick a leader, or put a supervisor on the roster in Board, Sub agents'),
+   action='' if roles['delegation']['winner'] else 'Settings, Tasks and board: pick a leader, or put a supervisor on the roster in Board, Sub agents'),
   dict(id='worker',required=True,ok=bool(roles['simple']['winner']),text='An agent can take ordinary board tasks',
    detail=roles['simple']['winner']['label'] if roles['simple']['winner'] else roles['simple']['note'],
    action='' if roles['simple']['winner'] else 'Board, Sub agents: add a worker, or leave "any available agent" on'),
   dict(id='review',required=False,ok=roles['review']['ready'],text='Finished work gets a review',
-   detail=roles['review']['note'],action='' if roles['review']['ready'] else 'Board, Leader and settings: set who reviews, once that route can take work'),
+   detail=roles['review']['note'],action='' if roles['review']['ready'] else 'Settings, Tasks and board: set who reviews, once that route can take work'),
   dict(id='private',required=False,ok=any(w['destination'] in ('local','network') for r in (roles['simple'],roles['complex'],roles['delegation']) for w in [r['winner'],*r['fallbacks']] if w),
    text='Some work can stay on your own computers or network',detail='Only cloud agents can take work now' if agents or api else 'No agent yet',
    action=_private_action(inv))]
@@ -480,6 +480,6 @@ def setup_discovery(fixture: str='',project_id: str=''):
  view['fixtures']=[dict(id=k,title=v[0],about=v[1]) for k,v in FIXTURES.items()]
  view['project']=project_id or ''
  view['took_ms']=round((time.monotonic()-t0)*1000,1)
- view['note']=('Read-only: this screen sends nothing, tests no provider and changes nothing. An API leader shows as not tested until you press Test '
-  'in Board, Leader and settings. Installing agents or models stays with you.')
+ view['note']=('An API leader shows as not tested until you press Test '
+  'in Settings, Tasks and board. Installing agents or models stays with you.')
  return view

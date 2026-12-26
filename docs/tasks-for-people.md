@@ -59,6 +59,17 @@ go on without them.
 If you put a task back that was ticked by mistake, or cancelled with its work let go, work that has not gone out yet waits again. Work that has gone out goes on, and the hub says so. Work you let go with
 **Resume** stays let go.
 
+## From a flow or a rule
+
+Hub 1.276.0. A [flow](recipes.md#a-step-for-a-person) can have a step that a person does, and a [rule](event-rules.md#then) can give a person a task. Both make an ordinary task here, given by the hub account.
+
+- The row says which flow waits for it. Done lets the flow go on, and what the person wrote goes to the agents of the next steps as a quote.
+- "I can't do this", a day that has passed, or cancelling the task stops the flow, or lets it go on without them if the step says so. The task itself stays in the list; giving it to someone else then does not start the flow again. Mark the step
+  done on the board for that.
+- A rule can also start when a task for a person is done or late. It never passes on what the task says.
+
+The words of a step or a rule stand in the flow or rule as well, where owners read them, and security admins and auditors read a rule's (of a flow they see only that a person has a step). Keep private things out of them.
+
 ## Reminders
 
 With a day, and **Remind** on, the person gets an alert:
@@ -74,6 +85,8 @@ What is for the hub's own account rings on its phones and in the chat channels i
 were on, and you can switch it off for each phone or channel.
 
 The words go only to devices that the person added. A chat channel reads only that a task is due, and names the project only when its reader may see that project.
+
+Their days also stand in the [seven days](week.md), as "A task is due" in your calendar feed, and as a number in the daily and weekly digest and the chat command `waiting` (1.262.0).
 
 ## Who can read them
 

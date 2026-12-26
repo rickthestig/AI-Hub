@@ -4,7 +4,7 @@ docs/recipes.md#flows).
 A recipe (hubstore/recipes.py) can carry a flow: up to 20 steps that run as board tasks in the recipe's project.
 
 - A step is one of: task (an agent does the work its title and detail say), approval (waits for a person to approve it in the flow's run;
-  no agent takes it) or deploy (an agent prepares the work and the board's usual deployment follows, held for approval as always).
+  no agent takes it), person (1.276.0: a person gets it as a task, and the flow waits for them: hubstore/person_steps.py) or deploy (an agent prepares the work and the board's usual deployment follows, held for approval as always).
 - after: the steps it waits for. Steps that wait for the same steps run side by side (parallel).
 - when: success (the default: runs once every step it waits for finished), failure (a recovery step: runs only when one of the steps it
   waits for failed) or always (runs once they have all ended, however they ended).
@@ -21,7 +21,7 @@ import fnmatch, json, re, secrets, threading, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
-RF_KINDS=('task','approval','deploy'); RF_WHEN=('success','failure','always'); RF_MAX=20; RF_ID=re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
+RF_KINDS=('task','approval','deploy','person'); RF_WHEN=('success','failure','always'); RF_MAX=20; RF_ID=re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
 RF_RUNS_KEEP=50
 
 with connect() as c:
@@ -35,7 +35,7 @@ with connect() as c:
 
 def rf_clean(steps):
  """A flow's steps checked and tidied: [{id, kind, title, detail, after, when, paths, size}], in an order where each step comes after the
- steps it waits for. Raises ValueError with what is wrong."""
+ steps it waits for. One for a person comes out as it is kept: kind approval with ask (hubstore/person_steps.py). Raises ValueError with what is wrong."""
  if not isinstance(steps,list) or not 1<=len(steps)<=RF_MAX: raise ValueError(f'A flow has 1 to {RF_MAX} steps')
  out=[]; ids=set()
  for s in steps:
@@ -60,6 +60,9 @@ def rf_clean(steps):
   size=s.get('size') or 'small'
   if size not in ('small','big'): raise ValueError(f'Step {sid}: size is small or big')
   out.append(dict(id=sid,kind=kind,title=title,detail=detail,after=sorted(set(a.strip().lower() for a in after)),when=when,paths=paths,size=size))
+  if kind=='person':
+   from hubstore.person_steps import ps_step
+   out[-1]=ps_step(out[-1],s,sid)
  for s in out:
   for a in s['after']:
    if a not in ids: raise ValueError(f"Step {s['id']} waits for {a}, which is not in the flow")
@@ -94,14 +97,17 @@ def rf_simulate(steps,failed=(),changed=None,approved=True):
    if st[s['id']]=='recovery' and s['id'] in failed: st[s['id']]='failed'
    continue
   if s['when']=='success' and bad: st[s['id']]='blocked'; continue
-  if s['when']=='success' and any(u=='approval' for u in ups) and not approved: st[s['id']]='blocked'; continue
+  if s['when']=='success' and any(u in ('approval','person') for u in ups) and not approved: st[s['id']]='blocked'; continue
   if not _matches(s['paths'],changed): st[s['id']]='skipped'; continue
   if s['id'] in failed: st[s['id']]='failed'; continue
-  st[s['id']]='approval' if s['kind']=='approval' else 'runs'
+  st[s['id']]='person' if s.get('ask') else 'approval' if s['kind']=='approval' else 'runs'
  return st
 
-RF_WORDS=dict(runs='runs',failed='fails (picked to fail)',skipped='skipped: its paths did not change',approval='waits for your approval',
+RF_WORDS=dict(runs='runs',failed='fails (picked to fail)',skipped='skipped: its paths did not change',approval='waits for your approval',person='a person gets a task, and the flow waits for them',
  recovery='runs to recover',not_needed='not needed: nothing it watches failed',blocked='blocked: a step it needs failed')
+def _shown(s):
+ from hubstore.person_steps import ps_shown
+ return ps_shown(s)
 def _routine(c,routine_id):
  r=c.execute('SELECT r.id,r.name,x.project FROM routines r LEFT JOIN recipes x ON x.routine=r.id WHERE r.id=?',(routine_id,)).fetchone()
  if not r: raise ValueError('No such routine')
@@ -143,7 +149,7 @@ def _plan_requests(c,project):
   if row['status']=='done':
    try:
     parsed=rf_clean(json.loads(row['result']))
-    if all(s['kind'] in ('task','approval') for s in parsed): draft=parsed
+    if all(s['kind'] in ('task','approval') and not s.get('ask') for s in parsed): draft=parsed
    except (TypeError,ValueError): pass
   out.append(dict(id=row['id'],title=row['title'],status=row['status'],note=row['note'],steps=draft))
  return out
@@ -152,22 +158,30 @@ def _flow_limit(c,id):
  row=c.execute('SELECT max_agents FROM recipe_flow_limits WHERE routine=?',(id,)).fetchone()
  return row[0] if row else 0
 
-def recipe_flow_get(id: str):
- """Admin: the flow of a recipe (routine id): its steps, each with its lane (how many steps come before it), or steps [] when it has none."""
+def recipe_flow_get(id: str,_actor=None):
+ """Admin: the flow of a recipe (routine id): its steps, each with its lane (how many steps come before it), or steps [] when it has none. What a
+ person is asked is there for owners alone."""
+ from hubstore.person_steps import _pt, ps_hidden, ps_hides, ps_people
+ hide=ps_hides(_actor); shown=(lambda s: ps_hidden(_shown(s))) if hide else _shown
  with connect() as c:
+  people=[] if hide else ps_people(c,_routine(c,id)['project']); multi=_pt._multi_user(c)   # 1.276.0: who a step for a person can ask
   r=_routine(c,id); limit=_flow_limit(c,id); plans=_plan_requests(c,r['project']); row=c.execute('SELECT steps,updated FROM recipe_flows WHERE routine=?',(id,)).fetchone()
  steps=json.loads(row['steps']) if row else []
  lanes=_depth(steps) if steps else {}
- return dict(routine=id,name=r['name'],project=r['project'],plans=plans,steps=[dict(s,lane=lanes[s['id']]) for s in steps],updated=row['updated'] if row else None,
-  kinds=RF_KINDS,when=RF_WHEN,max_steps=RF_MAX,max_agents=limit)
+ return dict(routine=id,name=r['name'],project=r['project'],plans=plans,steps=[dict(shown(s),lane=lanes[s['id']]) for s in steps],updated=row['updated'] if row else None,
+  kinds=RF_KINDS,when=RF_WHEN,max_steps=RF_MAX,max_agents=limit,people=people,multi=multi)
 
 def recipe_flow_set(id: str,steps: list | None=None,max_agents: int | None=None):
  """Admin: save the flow. Empty steps remove it. Omit max_agents to preserve the cap, or pass zero to disable it."""
  if max_agents is not None and (type(max_agents) is not int or not 0<=max_agents<=RF_MAX):
   raise ValueError(f'Agent step limit must be an integer from 0 to {RF_MAX}')
  clean=rf_clean(steps) if steps else []
+ asks=[s for s in clean if s.get('ask')]
+ from hubstore.person_steps import ps_check
+ from hubstore.secret_checks import secret_gate, with_secrets
+ found=secret_gate('handoffs','web',{f"{k} of {s['id']}":s[k] for s in asks for k in ('title','detail') if s[k]}) if asks else {}   # an owner's own words: warned only, as a task for a person
  with connect() as c:
-  _routine(c,id)
+  ps_check(c,asks,_routine(c,id)['project'])
   if not clean or max_agents==0:
    c.execute('DELETE FROM recipe_flow_limits WHERE routine=?',(id,))
   elif max_agents is not None:
@@ -176,7 +190,7 @@ def recipe_flow_set(id: str,steps: list | None=None,max_agents: int | None=None)
    c.execute('DELETE FROM recipe_flows WHERE routine=?',(id,)); return dict(routine=id,steps=[],max_agents=0)
   c.execute('INSERT INTO recipe_flows(routine,steps,updated) VALUES(?,?,?) ON CONFLICT(routine) DO UPDATE SET steps=excluded.steps,updated=excluded.updated',
    (id,json.dumps(clean),time.time()))
- return recipe_flow_get(id)
+ return with_secrets(recipe_flow_get(id),found)
 
 def _project_samples(c,project,now):
  """Project-only historical medians. Count a task once across retries and review."""
@@ -214,12 +228,12 @@ def _project_samples(c,project,now):
    dollars=statistics.median(costs) if len(costs)>=5 else None)
  return result
 
-def recipe_flow_preview(id: str='',steps: list | None=None,fail: list | None=None,changed: list | None=None):
+def recipe_flow_preview(id: str='',steps: list | None=None,fail: list | None=None,changed: list | None=None,_actor=None):
  """Admin: walk a flow without running it: the saved flow of recipe `id`, or `steps` as given. fail: steps to treat as failed (a failed
  branch); changed: the paths a save changed (for steps with paths; left out, every condition holds). Returns each step's state and why,
  deploys_blocked (every deploy step that stays blocked) and deploys_run. Nothing runs."""
  if steps is None:
-  got=recipe_flow_get(id); steps=[{k:v for k,v in s.items() if k!='lane'} for s in got['steps']]
+  got=recipe_flow_get(id,_actor); steps=[{k:v for k,v in s.items() if k!='lane'} for s in got['steps']]
   if not steps: raise ValueError('This recipe has no flow yet')
  clean=rf_clean(steps)
  fail=list(fail or [])
@@ -232,7 +246,7 @@ def recipe_flow_preview(id: str='',steps: list | None=None,fail: list | None=Non
  history={}
  if id:
   with connect() as c: history=_project_samples(c,_routine(c,id)['project'],time.time())
- rows=[dict(id=s['id'],kind=s['kind'],size=s['size'],title=s['title'],when=s['when'],after=s['after'],lane=lanes[s['id']],state=st[s['id']],words=RF_WORDS[st[s['id']]]) for s in clean]
+ rows=[dict(id=s['id'],kind=_shown(s)['kind'],size=s['size'],title=s['title'],when=s['when'],after=s['after'],lane=lanes[s['id']],state=st[s['id']],words=RF_WORDS[st[s['id']]]) for s in clean]
  return dict(history=history,steps=rows,deploys_blocked=[r['id'] for r in rows if r['kind']=='deploy' and r['state']=='blocked'],
   deploys_run=[r['id'] for r in rows if r['kind']=='deploy' and r['state']=='runs'],sends_nothing='A preview runs nothing.')
 
@@ -259,7 +273,7 @@ def _can_approve(c,run,step):
  x=state.get(step)
  if not x or not x.get('task') or x['state']!='started' or run['state']!='running': return False
  definition=next((s for s in _run_plan(c,run) if s['id']==step),None)
- if not definition or definition['kind']!='approval': return False
+ if not definition or definition['kind']!='approval' or definition.get('ask'): return False   # a person's step is theirs to do, not yours to approve
  if definition['when']=='success':
   for key in definition['after']:
    dep=state.get(key,{})
@@ -320,8 +334,8 @@ def rf_start(id,rid='',by='web',since=None):
 def _by(run_id):
  with connect() as c: return next((b for b in (fn(c,run_id) for fn in STARTED_BY) if b),'web')
 def _add(board,r,s,deps,rid,by='web',held=False):
- detail='\n\n'.join(x for x in (s['detail'],f"Step {s['id']} of the flow of recipe \"{r['name']}\" (run {rid}).") if x)
- title=('Approve: ' if s['kind']=='approval' else '')+s['title']
+ detail='\n\n'.join(x for x in ('' if s.get('ask') else s['detail'],f"Step {s['id']} of the flow of recipe \"{r['name']}\" (run {rid}).") if x)
+ title='For a person: step '+s['id'] if s.get('ask') else ('Approve: ' if s['kind']=='approval' else '')+s['title']   # 1.276.0: what a person is asked is for them, not for the board
  t=board.board_add(by,_cut(title,200),detail,project_id=r['project'],size=s['size'],depends=deps,kind='task',_flow_gate=held or s['kind']=='approval')
  if s['kind']=='deploy':   # once it is done, the board's usual deployment follows, held for approval as always
   try:
@@ -339,9 +353,13 @@ def rf_tick():
  """Bring running flows forward: note each step's task state, start recovery steps for failed steps and always steps once theirs ended,
  and end a run when nothing in it can move."""
  with _RF_LOCK: _rf_tick()
+def _asks(steps): return any(s.get('ask') for s in steps)
 def _rf_tick():
  from hubstore import board
- with connect() as c: runs=c.execute("SELECT * FROM recipe_flow_runs WHERE state='running'").fetchall()
+ from hubstore.person_steps import ps_move, ps_revive, ps_stopped
+ with connect() as c:
+  ps_revive(c)
+  runs=c.execute("SELECT * FROM recipe_flow_runs WHERE state='running'").fetchall()
  fault=None
  for run in runs:
   with connect() as c:
@@ -351,8 +369,13 @@ def _rf_tick():
    for sid,x in state.items():
     if x.get('task') and x['state'] in ('started','done','failed'): x['state']=_task_state(c,x['task'])
   if not r or not r['project'] or r['project']!=run['project']:
-   with connect() as c: c.execute("UPDATE recipe_flow_runs SET state='stopped' WHERE id=?",(run['id'],))
+   with connect() as c:
+    c.execute('BEGIN IMMEDIATE'); c.execute("UPDATE recipe_flow_runs SET state='stopped' WHERE id=?",(run['id'],))
+    if _asks(steps): ps_stopped(c,run['id'],time.time())
    continue
+  if _asks(steps):   # 1.276.0
+   try: ps_move(run,steps,state,_by(run['id']))
+   except Exception as e: fault=fault or e
   changed=json.loads(run['changed'] or '[]')
   def step(s,state=state,run=run,r=r,changed=changed):
    x=state.get(s['id'])
@@ -380,7 +403,7 @@ def _rf_tick():
     ('failed' if any(x['state'] in ('failed','blocked') for x in state.values()) else 'done'),run['id']))
  if fault: raise fault
 
-def _run_view(rid):
+def _run_view(rid,hide=False):
  with connect() as c:
   run=c.execute('SELECT * FROM recipe_flow_runs WHERE id=?',(rid,)).fetchone()
   if not run: raise ValueError('No such flow run')
@@ -391,16 +414,22 @@ def _run_view(rid):
    d=defs.get(sid,{})
    t=c.execute('SELECT id,title,status,note FROM board_tasks WHERE id=?',(x['task'],)).fetchone() if x.get('task') else None
    waiting=d.get('kind')=='approval' and _can_approve(c,run,sid)
-   steps.append(dict(id=sid,kind=d.get('kind'),title=d.get('title'),state='approval' if waiting else x['state'],task=x.get('task'),
+   steps.append(dict(id=sid,kind=_shown(d).get('kind'),title=d.get('title'),state='approval' if waiting else x['state'],task=x.get('task'),
     task_status=t['status'] if t else None,note=t['note'] if t else ''))
+   if d.get('ask'):
+    from hubstore.person_steps import ps_run_view
+    steps[-1].update(ps_run_view(c,d,x,time.time()))
+    if hide: steps[-1].update(title='For a person',who_label='A person')
+    if x['state']=='started' and (steps[-1]['asked'] or steps[-1]['held']): steps[-1]['state']='person'
  return dict(id=rid,pinned=all(x.get("plan") for x in state.values()),routine=run['routine'],project=run['project'],revision=run['revision'],started=run['started'],state=run['state'],steps=steps)
 
-def recipe_flow_runs(id: str,limit: int=10):
+def recipe_flow_runs(id: str,limit: int=10,_actor=None):
  """Admin: a recipe's latest flow runs (1 to 50), each step with its state and board task."""
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=RF_RUNS_KEEP: raise ValueError(f'limit is 1 to {RF_RUNS_KEEP}')
  rf_tick()
  with connect() as c: ids=[r[0] for r in c.execute('SELECT id FROM recipe_flow_runs WHERE routine=? ORDER BY started DESC LIMIT ?',(id,limit))]
- return [_run_view(i) for i in ids]
+ from hubstore.person_steps import ps_hides
+ return [_run_view(i,ps_hides(_actor)) for i in ids]
 
 def recipe_flow_approve(run: str,step: str):
  """Admin: approve an approval step of a flow run: its board task is marked done, so the steps after it can start."""

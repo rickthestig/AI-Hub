@@ -35,6 +35,7 @@ def _key(item):
  if item.get('kind')=='change' and rep and rep.get('id'): return 'repair:'+rep['id']
  if item.get('kind')=='deploy': return 'deploy:'+(item.get('project') or '')
  if item.get('kind') in ('change','clash','git'): return item['id']
+ if item.get('kind')=='plan': return 'plan:'+item['board_id']   # 1.264.0: one page, whatever version its plan has
  return f"{item.get('kind')}:{item.get('project') or ''}:{_norm(item.get('what') or item.get('title'))}"
 
 def _latest(c,project):
@@ -132,6 +133,8 @@ def decision_page(key: str):
   kc=top.get('contracts') if isinstance(top.get('contracts'),dict) else None
   if kc and kc.get('breaks'): risk.append('It breaks the contract of '+', '.join(b['project'] for b in kc['breaks']))
   if kc and kc.get('unverified'): risk.append('Not checked against '+', '.join(kc['unverified'])+' (no contract file or rehearsal)')
+  pk=top.get('packages') if isinstance(top.get('packages'),dict) else None
+  if pk and pk['state']!='fine': risk.append(pk['line'])   # 1.272.0
   rep=top.get('repair') if isinstance(top.get('repair'),dict) else None
   if rep and rep.get('state')!='verified': risk.append('The repair is not verified ('+(rep.get('words') or rep.get('state') or '')+'): a yes is refused')
   if top.get('kind') in ('change','git','deploy'):
@@ -139,7 +142,7 @@ def decision_page(key: str):
  if inval: risk.insert(0,inval)
  return dict(key=k,kind=page['kind'],board_task=(top or {}).get('board_task') or '',project=page['project'],what=page['what'],state=st,latest_revision=latest,
              looked_revision=page['looked_revision'],deferred_until=page['deferred_until'] if st=='deferred' else None,
-             items=[dict(id=i['id'],what=i.get('what') or i.get('title') or '',at=i.get('at'),asked_by=i.get('asked_by') or '') for i in items],
+             items=[dict(id=i['id'],what=i.get('what') or i.get('title') or '',at=i.get('at'),asked_by=i.get('asked_by') or '',**({'revision':i['revision']} if i.get('kind')=='deploy' and i.get('revision') else {})) for i in items],
              earlier_items=[x for x in all_items if x not in {i['id'] for i in items}],repeats=max(0,len(all_items)-1),
              evidence=evidence,risk=risk,cost=cost,owner=dict(asked_by=(top or {}).get('asked_by') or '',decides=_decider(top)),
              next=_next(st,top,inval,evidence),invalidated=inval,history=history)
@@ -155,6 +158,7 @@ def _evidence(item):
     files.append(dict(path=f.get('path'),status=f.get('status'),diff=diff[:max(0,left)],truncated=bool(f.get('truncated') or cut))); left-=len(diff)
    out.update(files=files,conflicts=d.get('conflicts') or [],body=_cut(d.get('body') or '',4000))
    if isinstance(item.get('contracts'),dict): out['contracts']=item['contracts']   # 1.177.0: who a contract change breaks
+   if isinstance(item.get('packages'),dict): out['packages']=item['packages']   # 1.272.0: what its new packages are
   except Exception as e: out['diff_error']=_cut(str(e),200)
   rep=item.get('repair') if isinstance(item.get('repair'),dict) else None
   if rep and rep.get('id'):
@@ -163,6 +167,7 @@ def _evidence(item):
     v=maint_fix_view(item['project'],rep['id'])
     out['repair']=dict(id=rep['id'],state=rep.get('state'),words=rep.get('words'),failure=v.get('failure'),test=v.get('test'),suite=v.get('suite'))
    except Exception as e: out['repair']=dict(id=rep['id'],error=_cut(str(e),200))
+ elif item.get('kind')=='plan': out['summary']=_cut('Its tasks: '+'; '.join(item.get('titles') or [])+('; and more' if item.get('tasks',0)>len(item.get('titles') or []) else ''),1200)   # 1.264.0
  else:
   out['summary']=_cut(item.get('what') or '',600)
  return out
@@ -181,14 +186,17 @@ def _cost(c,ids):
              unknown=sum(1 for r in rows if r['state']!='settled'),estimated=round(sum(r['estimate'] or 0 for r in rows),6))
 def _decider(item):
  if not item: return ''
+ if item.get('kind')=='plan': return 'You, or another owner of the hub'
  return 'You, or a maintainer of the project where maintainers decide' if item.get('kind') in ('change','clash') else 'You (the hub\'s owner or an approver)'
 def _next(state,item,inval,evidence):
  if state in ('approved','declined','gone'): return 'Nothing: it was '+('approved' if state=='approved' else 'declined' if state=='declined' else 'settled or withdrawn elsewhere')+'.'
  if not item: return 'Nothing waits.'
+ if item.get('kind')=='plan': return 'Open the plan, change what you like, then start it. Nothing of it is on the board before that.'
  rep=item.get('repair') if isinstance(item.get('repair'),dict) else None
  if inval and rep: return 'Wait for the repair to be verified again on the latest revision (Verify again on the repair), then decide.'
  if inval: return 'Look again: something changed since you last looked. Then approve or decline.'
  if rep and rep.get('state')!='verified': return 'Wait for the verification; declining is safe now.'
+ if item.get('packages') and item['packages']['holds'] and item['packages']['state']=='looking': return 'Wait a moment: its new packages are being looked at. Declining is safe now.'   # 1.272.0
  if evidence.get('conflicts'): return 'Decline, or approve to settle it as a clash.'
  return 'Approve or decline. Deferring keeps the page and its place.'
 
@@ -238,17 +246,19 @@ with connect() as _c:
  _c.execute('CREATE TABLE IF NOT EXISTS cr_feedback(proposal TEXT NOT NULL,at REAL NOT NULL,by TEXT NOT NULL,message TEXT NOT NULL)')
  _c.execute('CREATE INDEX IF NOT EXISTS cr_feedback_p ON cr_feedback(proposal,at)')
 CR_FEEDBACK_MAX=4000
-def decision_request_changes(key: str,item: str,message: str,_actor=None):
+def decision_request_changes(key: str,item: str,message: str,_actor=None,_by_hand=False):
  """Admin (portal): ask the author of a waiting proposed change (item change:<id> of the decision `key`) for changes, with `message` (1 to
  4000 characters, composed for them; a private note is never sent). The change keeps waiting: nothing is approved, declined or deployed.
- Returns who it went to."""
+ Returns who it went to. What reads like a rule in the words of a person who is signed in here (_by_hand, set by the hub) is offered back as one
+ (1.263.0, hubstore/lessons.py)."""
  if not isinstance(message,str) or not message.strip(): raise ValueError('Write the message to send to the author')
  if len(message)>CR_FEEDBACK_MAX: raise ValueError(f'A message is at most {CR_FEEDBACK_MAX} characters')
  if not isinstance(item,str) or not item.startswith('change:'): raise ValueError('Request changes works on a proposed change (change:...)')
  ref=item[7:]; now=time.time(); by='You (portal)' if not _actor else str(_actor.get('name') or 'admin')
  with connect() as c:
-  r=c.execute('SELECT state FROM change_proposals WHERE id=?',(ref,)).fetchone()
+  r=c.execute('SELECT state,key FROM change_proposals WHERE id=?',(ref,)).fetchone()
   if not r or r['state']!='open': raise ValueError('That change is no longer waiting: it may have been decided or withdrawn')
+  if r['key']=='web': raise ValueError('The hub made this change for a person here, so nobody would read the message: decline it, and make it again with other choices')   # 1.271.0 (hubstore/take_out.py)
  try:
   with connect() as c: _find(c,key)
  except ValueError: decision_page(item)   # gathers a waiting change into its decision first, as opening its page does
@@ -259,7 +269,11 @@ def decision_request_changes(key: str,item: str,message: str,_actor=None):
   if not c.execute('SELECT 1 FROM di_items WHERE key=? AND item=?',(page['key'],item)).fetchone(): raise ValueError('That change is not part of this decision')
   c.execute('INSERT INTO cr_feedback(proposal,at,by,message) VALUES(?,?,?,?)',(ref,now,_cut(by,120),message.strip()))
   _event(c,page['key'],'Changes requested from '+(r['who'] or 'the author')+': '+_cut(message.strip(),120),by,now)
-  return dict(sent=True,to=r['who'] or 'the author',key=page['key'],item=item,at=now)
+  offered=[]
+  if _by_hand is True:
+   from hubstore.lessons import lessons_from_person
+   offered=lessons_from_person(c,r['project'],r['title'] or 'a proposed change',[message.strip()],by,now)
+  return dict(sent=True,to=r['who'] or 'the author',key=page['key'],item=item,at=now,**({'offered':len(offered)} if offered else {}))   # offered: 1.263.0, how many rules wait in Lessons
 def cr_feedback_for(c,proposal):
  """The messages sent to the author of one proposed change, oldest first."""
  try: return [dict(at=r['at'],by=r['by'],message=r['message']) for r in c.execute('SELECT * FROM cr_feedback WHERE proposal=? ORDER BY at',(proposal,))]

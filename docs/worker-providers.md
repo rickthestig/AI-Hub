@@ -38,7 +38,7 @@ The Codex and Claude plan sign-ins and the keys of the two older providers are s
   model from a provider you added, the medium model does the small tasks too.
 - **Fallback when a provider fails**: the chain runs across every listed provider, one step each.
 
-A board worker entry (Board, Agents) may also name a listed model, as before.
+A board worker entry (Board, Sub agents) may also name a listed model, as before.
 
 A provider that is the medium or small model, in the fallback chain, or named by a board worker cannot be turned off or removed, and
 none of its picked models can be taken away, until something else is picked. **Remove** says where it is used and offers another model

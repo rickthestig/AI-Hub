@@ -106,20 +106,18 @@ def _sign_in(c):
  return out
 def _token_kek():
  """This hub's key for wrapping the data key (the same as hubstore/atrest.py, which opens the live database when imported)."""
- from cryptography.hazmat.primitives import hashes
- from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+ from hubstore.fips import hkdf
  try: token=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip().encode()
  except OSError: token=b''
  if not token: raise ValueError('The hub cannot read its web token file, so it cannot take over this backup\'s encrypted values')
- return HKDF(algorithm=hashes.SHA256(),length=32,salt=b'aihub-atrest-v1',info=b'data key').derive(token)
+ return hkdf(token,b'aihub-atrest-v1',b'data key')
 def _slot_box(kek,key,slot,open_=False):
- from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+ from hubstore.fips import box_open, box_seal
  aad=b'aihub-atrest-slot:'+slot.encode()
- if open_: raw=base64.urlsafe_b64decode(key.encode('ascii')); return AESGCM(kek).decrypt(raw[:12],raw[12:],aad)
- nonce=secrets.token_bytes(12); return base64.urlsafe_b64encode(nonce+AESGCM(kek).encrypt(nonce,key,aad)).decode('ascii')
+ return box_open(kek,key,aad) if open_ else box_seal(kek,key,aad)
 def _prepare(path,rk):
  """Make the opened copy work under this hub's web token (see the module text). Writes nothing until every key has opened."""
- from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+ from hubstore.fips import box_open
  from hubstore.sealed import CARRIED_ROW, SealError, _seal_key, carried_open, carried_wrap
  c=sqlite3.connect(path)
  try:
@@ -135,8 +133,7 @@ def _prepare(path,rk):
    raise ValueError('The stored secrets in this backup cannot be opened on a new hub: it has no recovery key slot')
   r=c.execute('SELECT value FROM meta WHERE key=?',(CARRY_ROW,)).fetchone()
   if r and rk:
-   raw=base64.urlsafe_b64decode(r[0].encode('ascii'))
-   try: old_seal=AESGCM(rk).decrypt(raw[:12],raw[12:],CARRY_AAD)
+   try: old_seal=box_open(rk,r[0],CARRY_AAD)
    except Exception: raise ValueError('That recovery key does not open the secrets this backup carries') from None
    try: mine=_seal_key()
    except SealError as e: raise ValueError(str(e)) from None
@@ -258,6 +255,7 @@ def apply_at_start(log=lambda line: print(line,flush=True)):
   if moved: old.mkdir(parents=True)
   for f in moved: os.replace(f,old/f.name)
   os.replace(_f('PLAIN'),DB)
+  DB.with_name('audit-mark.json').unlink(missing_ok=True)   # 1.284.0: it named this new hub's own audit trail (hubstore/audit_sign.py)
   out['ok']=True
   for f in (_f('STATE'),_f('UPLOAD')): f.unlink(missing_ok=True)
  except (OSError,ValueError,sqlite3.Error) as e:

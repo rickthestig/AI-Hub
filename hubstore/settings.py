@@ -1,7 +1,9 @@
 """Every tunable and fixed limit of the hub store, read once from the environment (AI_* variables)."""
 import os, re, time
 from pathlib import Path
+from hubstore import fips
 
+fips.start()   # 1.281.0: a hub told to run in FIPS mode (AI_HUB_FIPS=1) stops here when it cannot, before it opens its data (docs/fips.md)
 DATA = Path(os.environ.get('AI_DATA', '/data'))
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'hub.sqlite3'

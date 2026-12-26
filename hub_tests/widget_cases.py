@@ -18,6 +18,7 @@ def read(name): return (ROOT/name).read_text(encoding='utf-8')
 def clean():
  with store.connect() as c:
   for t in ('widget_defs','widget_layouts','widget_settings'): c.execute(f'DELETE FROM {t}')
+START=[i for i,_,_,on,_ in wg.WG_HOME['projects'] if on]; ALL=[i for i,*_ in wg.WG_DEFAULTS['projects']]+[i for i,*_ in wg.WG_HOME['projects']]; REST=[i for i in ALL if i not in START]
 DATA=dict(kind='data',title='My projects',source='projects',filters={'words':'hub'},display='list')
 
 class WidgetSingleTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class WidgetSingleTests(unittest.TestCase):
  def test_the_built_in_layout_and_what_a_one_person_hub_offers(self):
   w=store.widgets_get()
   self.assertEqual(w['mode'],'single'); self.assertEqual([p['id'] for p in w['pages']],['projects','status','project'])
-  self.assertEqual(w['layouts']['projects'],dict(order=['right-now','approvals','agents-now'],size={},removed=[],hidden={},place={},came='built-in'))
+  self.assertEqual(w['layouts']['projects'],dict(order=START,size={},removed=REST,hidden={},place={},v=2,came='built-in'))
   self.assertEqual(w['layouts']['status']['order'],['checks'])
   self.assertEqual(w['may'],dict(build=True,hub=False,share=False)); self.assertNotIn('settings',w)
   self.assertEqual({s['id'] for s in w['sources']},set(wg.WG_SOURCES))   # the hub's own account reads everything
@@ -50,42 +51,42 @@ class WidgetSingleTests(unittest.TestCase):
  def test_a_new_widget_goes_on_top_of_its_page_and_the_layout_is_yours(self):
   got=store.widget_save(DATA,page='projects')
   self.assertTrue(got['id'].startswith('w_'))
-  self.assertEqual(got['layouts']['projects']['order'],[got['id'],'right-now','approvals','agents-now'])
+  self.assertEqual(got['layouts']['projects']['order'],[got['id'],*START])
   self.assertEqual(got['layouts']['projects']['came'],'yours'); self.assertEqual(got['layouts']['status']['order'],['checks'])
   [w]=got['widgets']; self.assertTrue(w['mine'] and w['usable']); self.assertEqual(w['spec']['filters'],{'words':'hub'})
   changed=store.widget_save(dict(DATA,title='Hub projects',size='wide'),id=got['id'])
   self.assertEqual(changed['widgets'][0]['spec']['title'],'Hub projects')
  def test_take_a_built_in_panel_off_resize_reorder_and_reset(self):
-  got=store.widget_layout_set('projects',dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals']))
-  self.assertEqual(got['layouts']['projects'],dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals'],hidden={},place={},came='yours'))
-  # a built-in panel neither placed nor taken off joins the end, so nothing goes missing by accident
-  got=store.widget_layout_set('projects',dict(order=['agents-now']))
-  self.assertEqual(got['layouts']['projects']['order'],['agents-now','right-now','approvals'])
+  got=store.widget_layout_set('projects',dict(v=2,order=['agents-now','right-now'],size={'agents-now':'small'},removed=['approvals']))
+  self.assertEqual(got['layouts']['projects'],dict(order=['agents-now','right-now'],size={'agents-now':'small'},removed=[i for i in ALL if i not in ('agents-now','right-now')],hidden={},place={},v=2,came='yours'))
+  # 1.285.0: what is on Home is exactly what they put on it; the rest waits in the picker, and a tab from before the update is told to refresh
+  got=store.widget_layout_set('projects',dict(v=2,order=['agents-now']))
+  self.assertEqual(got['layouts']['projects']['order'],['agents-now']); self.assertEqual(got['layouts']['projects']['removed'],[i for i in ALL if i!='agents-now'])
+  self.assertEqual(store.widget_layout_set('projects',dict(v=2,order=[]))['layouts']['projects']['order'],[])
+  with self.assertRaises(ValueError) as e: store.widget_layout_set('projects',dict(order=['agents-now']))
+  self.assertIn('refresh this page',str(e.exception))
   for bad,why in ((dict(order=['nope']),'no widget nope'),(dict(order=[],size={'x':'huge'}),'no widget x'),(dict(order=['checks']),'no widget checks'),(dict(colour=1),'Unknown layout')):
-   with self.assertRaises(ValueError) as e: store.widget_layout_set('projects',bad)
+   with self.assertRaises(ValueError) as e: store.widget_layout_set('projects',dict(bad,v=2))
    self.assertIn(why,str(e.exception))
   with self.assertRaises(ValueError): store.widget_layout_set('me',dict(order=[]))   # a person's own page is not arranged from the portal
   got=store.widget_layout_reset('projects'); self.assertEqual(got['layouts']['projects']['came'],'built-in')
- def test_an_arranged_page_keeps_every_place_and_homes_own_panels_join_it(self):
-  home=[p['id'] for p in store.widgets_get()['home']['projects']]
+ def test_an_arranged_page_keeps_every_place(self):
   place={'right-now':dict(x=0,w=8,h=0),'approvals':dict(x=8,w=4,h=6),'home-queue':dict(x=0,w=12,h=0)}
-  got=store.widget_layout_set('projects',dict(order=['right-now','approvals','home-queue','agents-now'],place=place,removed=['home-totals']))['layouts']['projects']
+  got=store.widget_layout_set('projects',dict(v=2,order=['right-now','approvals','home-queue','agents-now'],place=place,removed=['home-totals']))['layouts']['projects']
   self.assertEqual(got['place'],place); self.assertEqual(got['size'],{'right-now':'wide','approvals':'small','home-queue':'wide'})   # what an older hub reads
-  self.assertEqual(got['order'],[i for i in home if i not in ('home-totals','home-queue')]+['right-now','approvals','home-queue','agents-now']); self.assertEqual(got['removed'],['home-totals'])
+  self.assertEqual(got['order'],['right-now','approvals','home-queue','agents-now']); self.assertIn('home-totals',got['removed'])
   # a new widget goes on top, one that is deleted takes its place along, and Undo brings both back
   new=store.widget_save(DATA,page='projects'); wid=new['id']; self.assertEqual(new['layouts']['projects']['place'],place)
   lay=new['layouts']['projects']; self.assertEqual(lay['order'][0],wid)
-  store.widget_layout_set('projects',dict(order=lay['order'],removed=lay['removed'],place=dict(place,**{wid:dict(x=3,w=5,h=9)})))
+  store.widget_layout_set('projects',dict(v=2,order=lay['order'],removed=lay['removed'],place=dict(place,**{wid:dict(x=3,w=5,h=9)})))
   gone=store.widget_delete(wid,undo=True); self.assertEqual(gone['layouts']['projects']['place'],place)
   store.undo_restore(gone['undo']); self.assertEqual(store.widgets_get()['layouts']['projects']['place'][wid],dict(x=3,w=5,h=9))
   for bad in (dict(x=10,w=4,h=0),dict(x=0,w=2,h=0),dict(x=0,w=12,h=1),dict(x=0,w=12,h=31),dict(x=-1,w=6,h=0),dict(x=0,w=6.5,h=0),dict(x=0,w=True,h=0),dict(x=0,w=6,h=0,y=4),'wide'):
-   with self.assertRaises(ValueError,msg=bad) as e: store.widget_layout_set('projects',dict(order=['approvals'],place={'approvals':bad}))
+   with self.assertRaises(ValueError,msg=bad) as e: store.widget_layout_set('projects',dict(v=2,order=['approvals'],place={'approvals':bad}))
    self.assertIn('A place is x',str(e.exception))
-  with self.assertRaises(ValueError): store.widget_layout_set('projects',dict(order=[],place={'nope':dict(x=0,w=6,h=0)}))
-  # without places the page is as it always was: Home's own panels are not widgets then
-  got=store.widget_layout_set('projects',dict(order=['approvals','right-now']))['layouts']['projects']; self.assertEqual(got['place'],{k:place[k] for k in ('approvals','right-now')})   # a tab from before 1.236.0 sends none: they stay
-  got=store.widget_layout_set('projects',dict(order=['home-queue','approvals'],place={}))['layouts']['projects']
-  self.assertEqual((got['order'],got['place']),(['approvals','right-now','agents-now'],{}))
+  with self.assertRaises(ValueError): store.widget_layout_set('projects',dict(v=2,order=[],place={'nope':dict(x=0,w=6,h=0)}))
+  got=store.widget_layout_set('projects',dict(v=2,order=['home-queue','approvals'],place={}))['layouts']['projects']
+  self.assertEqual((got['order'],got['place']),(['home-queue','approvals'],{}))
   # and a damaged or newer layout in the database never breaks the page
   with store.connect() as c: c.execute("UPDATE widget_layouts SET layout=? WHERE page='projects'",(json.dumps(dict(order=['approvals'],place={'approvals':{'x':99},'right-now':dict(x=0,w=6,h=0),'later':{}})),))
   self.assertEqual(store.widgets_get()['layouts']['projects']['place'],{})
@@ -129,30 +130,50 @@ class WidgetSingleTests(unittest.TestCase):
   for k,x in src.items():   # every source a chart or a table draws says its columns, and a chart counts by one of them or by day
    if 'table' in x['displays'] or 'chart' in x['displays']: self.assertTrue(x['columns'],k)
    if 'chart' in x['displays']: self.assertIn(x['by'],[c['id'] for c in x['columns'] if c['id']!='when']+(['day'] if x['days'] else []),k)
+ def before(self,**lay):   # a Home saved by a hub from before 1.285.0
+  store.widget_layout_reset('projects')
+  with store.connect() as c: c.execute('INSERT INTO widget_layouts(person,page,layout,updated) VALUES(?,?,?,?)',('','projects',json.dumps(lay),1.0))
+  return store.widgets_get()['layouts']['projects']
+ def test_a_home_from_before_starts_small_and_is_offered_back(self):   # 1.285.0
+  mine=store.widget_save(DATA)['id']; old=dict(x=6,w=6,h=9)
+  got=self.before(order=['right-now',mine,'home-queue','approvals','calm-continue'],removed=['home-totals','agents-now'],size={mine:'small'},place={mine:old,'home-queue':dict(x=0,w=12,h=0),'approvals':dict(x=0,w=6,h=5)},hidden={'right-now':['latest']})
+  self.assertEqual(got['order'],START+[mine]); self.assertEqual(got['place'],{mine:old}); self.assertEqual(got['v'],2)
+  back=got['earlier']; self.assertEqual(back['order'],['right-now',mine,'home-queue','approvals']); self.assertEqual(back['place'][mine],old); self.assertEqual(back['hidden'],{'right-now':['latest']}); self.assertIn('home-totals',back['removed'])
+  # any change keeps the offer; a widget deleted meanwhile leaves it; taking it or turning it down ends it
+  got=store.widget_layout_set('projects',dict(v=2,order=START[:2]+[mine]))['layouts']['projects']; self.assertEqual(got['earlier']['order'],back['order'])
+  got=store.widget_save(DATA,page='projects')['layouts']['projects']; self.assertEqual(got['earlier']['order'],back['order'])
+  store.widget_delete(mine); back=store.widgets_get()['layouts']['projects']['earlier']; self.assertEqual(back['order'],['right-now','home-queue','approvals'])
+  got=store.widget_layout_set('projects',dict(v=2,forget_earlier=True,**{k:back[k] for k in ('order','size','place','hidden')}))['layouts']['projects']
+  self.assertNotIn('earlier',got); self.assertEqual(got['order'],back['order']); self.assertEqual(got['hidden'],{'right-now':['latest']})
+  # one nobody arranged was the Home with every panel; and one that comes out the same has nothing to offer
+  got=self.before(order=['approvals','right-now'],removed=['agents-now']); self.assertEqual(got['order'],START); self.assertEqual(got['earlier']['order'],[*wg.WG_HOME_CLASSIC,'approvals','right-now'])
+  got=self.before(order=[*START],removed=[i for i in ALL if i not in START],place={i:dict(x=0,w=6,h=0) for i in START}); self.assertEqual(got['order'],START); self.assertNotIn('earlier',got)
+  self.assertNotIn('earlier',store.widget_layout_reset('projects')['layouts']['projects'])
  def test_right_nows_tiles_come_off_one_by_one(self):
-  got=store.widget_layout_set('projects',dict(order=['right-now','approvals','agents-now'],hidden={'right-now':['waiting','saves']}))
+  got=store.widget_layout_set('projects',dict(v=2,order=['right-now','approvals','agents-now'],hidden={'right-now':['waiting','saves']}))
   self.assertEqual(got['layouts']['projects']['hidden'],{'right-now':['saves','waiting']})   # in the panel's own order
   self.assertEqual(got['layouts']['projects']['order'],['right-now','approvals','agents-now'])
   self.assertEqual(store.widgets_get()['layouts']['projects']['hidden'],{'right-now':['saves','waiting']})   # kept
-  self.assertEqual(store.widget_layout_set('projects',dict(order=['right-now'],hidden={'right-now':[]}))['layouts']['projects']['hidden'],{})
+  self.assertEqual(store.widget_layout_set('projects',dict(v=2,order=['right-now'],hidden={'right-now':[]}))['layouts']['projects']['hidden'],{})
   for page,hid,why in (('projects',{'right-now':['saves','computers','waiting','latest']},'Keep at least one part of Right now'),
-                       ('projects',{'right-now':['clock']},'Right now has no such parts to take off on Projects'),
+                       ('projects',{'right-now':['clock']},'Right now has no such parts to take off on Home'),
                        ('projects',{'approvals':['x']},'approvals has no parts to take off'),
                        ('projects',['saves'],'hidden must be an object'),
                        ('status',{'right-now':['saves']},'Right now has no such parts to take off on Status')):
-   with self.assertRaises(ValueError,msg=hid) as e: store.widget_layout_set(page,dict(order=[],hidden=hid))
+   with self.assertRaises(ValueError,msg=hid) as e: store.widget_layout_set(page,dict(v=2,order=[],hidden=hid))
    self.assertIn(why,str(e.exception))
   # a layout kept before (or by hand) that hides them all shows them all rather than an empty panel
   with store.connect() as c: c.execute("UPDATE widget_layouts SET layout=? WHERE page='projects'",(json.dumps(dict(order=['right-now'],hidden={'right-now':['saves','computers','waiting','latest'],'x':1})),))
   self.assertEqual(store.widgets_get()['layouts']['projects']['hidden'],{})
-  store.widget_layout_set('projects',dict(order=['right-now'],hidden={'right-now':['latest']}))
+  store.widget_layout_set('projects',dict(v=2,order=['right-now'],hidden={'right-now':['latest']}))
   self.assertEqual(store.widget_layout_reset('projects')['layouts']['projects']['hidden'],{})
  def test_a_panel_taken_off_stays_off_when_a_later_version_adds_one(self):
-  store.widget_layout_set('projects',dict(order=['right-now','agents-now'],removed=['approvals']))
-  more=dict(wg.WG_DEFAULTS,projects=wg.WG_DEFAULTS['projects']+(('new-one','New one','A panel from a later version'),))
+  store.widget_layout_set('projects',dict(v=2,order=['right-now','agents-now'])); store.widget_layout_set('status',dict(order=[],removed=['checks']))
+  more={k:v+(('new-one','New one','A panel from a later version'),) for k,v in wg.WG_DEFAULTS.items()}
   with unittest.mock.patch.object(wg,'WG_DEFAULTS',more):
-   lay=store.widgets_get()['layouts']['projects']
-  self.assertEqual(lay['order'],['right-now','agents-now','new-one']); self.assertEqual(lay['removed'],['approvals'])
+   w=store.widgets_get(); lay=w['layouts']['status']; home=w['layouts']['projects']
+  self.assertEqual(lay['order'],['new-one']); self.assertEqual(lay['removed'],['checks'])
+  self.assertEqual(home['order'],['right-now','agents-now']); self.assertIn('new-one',home['removed'])   # 1.285.0: Home offers it in the picker
  def test_delete_and_the_limit(self):
   a=store.widget_save(DATA,page='status')['id']
   got=store.widget_delete(a); self.assertTrue(got['deleted']); self.assertEqual(got['layouts']['status']['order'],['checks']); self.assertEqual(got['widgets'],[])
@@ -238,7 +259,7 @@ class WidgetMultiTests(AdminBase):
   r=self.me(other,'me_widget_layout_set',page='me',layout=dict(order=['me-usage'],removed=['me-approvals'])); self.assertEqual(r.status_code,400); self.assertIn('locked',r.json()['error'])
   self.assertIn('me-approvals',self.ok(self.me(person,'me_widgets_get'))['layouts']['me']['order'])
   with self.assertRaises(AssertionError): self.admin('widgets_hub_set',locked=[mine])   # neither built in nor shared
-  self.admin('widget_layout_set',page='projects',layout=dict(order=[],removed=['approvals','agents-now','right-now']))   # the hub account is an owner
+  self.admin('widget_layout_set',page='projects',layout=dict(v=2,order=[],removed=['approvals','agents-now','right-now']))   # the hub account is an owner
   # what people build on, and whether they build at all
   self.admin('widgets_hub_set',member_sources=['projects'])
   self.assertEqual([s['id'] for s in self.ok(self.me(person,'me_widgets_get'))['sources']],['projects'])
@@ -298,8 +319,10 @@ class WidgetPageTests(unittest.TestCase):
  def test_arranging_is_on_both_pages_and_every_part_of_home_is_known(self):   # 1.236.0
   for page in ('static/index.html','static/me.html'):
    src=read(page); at=[src.index('static/js/'+n) for n in ('widget-grid.js','widgets-arrange.js','widgets.js')]; self.assertEqual(at,sorted(at),page)
-  used=set(re.findall(r"dataset\.part='([a-z-]+)'",read('static/js/home.js')+read('static/js/home-calm.js')))
-  self.assertEqual(used,{i for i,*_ in wg.WG_HOME['projects']})
+  home=read('static/js/home.js'); needs=re.search(r'const HOME_NEEDS=\{(.*?)\};',home,re.S)[1]; ids={i for i,*_ in wg.WG_HOME['projects']}
+  self.assertEqual(set(re.findall(r"'([a-z]+-[a-z]+)':",needs)),ids)   # 1.285.0: each says what it reads, and is drawn by one of the two scripts
+  drawn=home[home.index('const HOME_DRAW='):]+read('static/js/home-calm.js')+read('static/js/quick-notes.js'); self.assertEqual({i for i in ids if f"'{i}'(" not in drawn},set())
+  self.assertEqual(re.findall(r"'([a-z-]+)'",re.search(r'const HOME_START=\[(.*?)\]',home)[1]),[i for i,_,_,start,_ in wg.WG_HOME['projects'] if start])
   css=read('static/style.css')
   for part in ('.widgets-grid.is-free{','.widget-handle.at-se{','.widget-grip{','touch-action:none','.widgets-arrange-bar{'): self.assertIn(part,css)
   for name in ('widget-grid','widgets-arrange'):
@@ -307,6 +330,6 @@ class WidgetPageTests(unittest.TestCase):
  def test_the_page_scripts_work_in_node(self):
   node=shutil.which('node')
   if not node: self.skipTest('node is not installed')
-  for test,script in (('widgets_test.js','widgets.js'),('widget_grid_test.js','widget-grid.js'),('widgets_arrange_test.js','widgets-arrange.js')):
+  for test,script in (('widgets_test.js','widgets.js'),('widget_grid_test.js','widget-grid.js'),('widgets_arrange_test.js','widgets-arrange.js'),('file_explorer_test.js','file-explorer.js')):
    r=subprocess.run([node,str(ROOT/'portal_tests'/test),str(ROOT/'static'/'js'/script)],capture_output=True,text=True,timeout=60)
    self.assertEqual(r.returncode,0,test+'\n'+r.stdout+r.stderr)

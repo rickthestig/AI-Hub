@@ -26,6 +26,7 @@ New tables only (conv_carry_rules, conv_carry_keys, conv_carry); plain SQL for S
 """
 import base64, hashlib, json, re, time
 from hubstore.db import connect
+from hubstore.fips import enforced, refuse
 from hubstore.formats import _cut, _pc
 from hubstore.lookups import _key_person, _label, _pc_clients, _pc_name
 from hubstore.settings import HANDOFF_DAYS
@@ -34,6 +35,7 @@ CC_MAX=24<<20                 # sealed content at most (bytes, after compression
 CC_HOURS=72.0                 # content not fetched after this long is deleted, whatever the handoff's state
 CC_KEY_RE=re.compile(r'[A-Za-z0-9_-]{43}=?')   # an X25519 public key, 32 bytes in URL-safe base64
 CC_AGENT_RE=re.compile(r'[A-Za-z0-9._-]{1,64}')
+CC_REFUSED='Conversations are not carried between computers while the hub runs in FIPS mode: they are sealed with X25519, which is not approved'
 CC_HEX=re.compile(r'[0-9a-f]{64}')
 CC_FORMATS=('aihub-carry-v1',)
 CC_META_KEYS=('format','agent','kind','lines','bytes','redacted','dropped','client')
@@ -93,6 +95,7 @@ def conversation_key_set(device_id,public: str=''):
  if not device_id or device_id=='web' or device_id.startswith(('ps_','oc_')): raise ValueError('conversation_key_set is for a computer key')
  if not isinstance(public,str) or (public and not CC_KEY_RE.fullmatch(public)): raise ValueError('public is an X25519 public key in URL-safe base64 (43 characters)')
  if public and len(base64.urlsafe_b64decode(public.rstrip('=')+'='))!=32: raise ValueError('public is 32 bytes')
+ if public: refuse(CC_REFUSED)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if not c.execute('SELECT 1 FROM tokens WHERE id=?',(device_id,)).fetchone(): raise ValueError('Device not found')
@@ -106,7 +109,7 @@ def handoff_conversation_keys(device_id,handoff_id: str):
  lists {device, label, public} for each client of the receiving computer that published a key and belongs to the same person."""
  with connect() as c:
   h=_cc_handoff(c,handoff_id)
-  why=_cc_why_not(c,h,device_id)
+  why=_cc_why_not(c,h,device_id) or (CC_REFUSED if enforced() else '')
   if why: return dict(allowed=False,why=why,recipients=[])
   me=_cc_person(c,device_id)
   rec=[r for r in _cc_recipients(c,h) if _cc_person(c,r['device'])==me]

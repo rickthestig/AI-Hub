@@ -33,7 +33,7 @@ WORKER_ENV = 'AIHUB_TEST_WORKER_FD'
 # Classes that spend their time in processes of their own (the client and updater suites, a PostgreSQL standby), with their seconds in one
 # process (a cloud copy, Dec 20, 2026). They go out first; every other class goes out in the order a one-process run takes them
 # (unittest's: by name), so each worker runs its classes in that same order and sees no state left by a class that would have come later.
-KNOWN_COST = {'LinuxClientTests': 40, 'UpdaterSuiteTests': 32, 'PgStandbyTests': 16}
+KNOWN_COST = {**{f'LinuxClient{n}Tests': 40 for n in range(1, 7)}, 'UpdaterSuiteTests': 32, 'PgStandbyTests': 16}
 
 
 def workers_wanted(env=os.environ):
@@ -67,6 +67,7 @@ class _Reported(unittest.TestCase):
         super().__init__('runTest'); self._id = test_id; self._said = outcome; self._text = text; self._seconds = seconds   # never _outcome: TestCase.run uses it
     def id(self): return self._id
     def __str__(self):
+        if self._id.startswith(('setUp', 'tearDown')): return self._id   # setUpClass (hub_tests.x_cases.XTests)
         head, _, name = self._id.rpartition('.')
         return f'{name} ({head})'
     def shortDescription(self): return None
@@ -266,19 +267,49 @@ def _one_person_again(test_hub):
     except Exception: pass   # a class that puts another database in its place: the next one's own setUp says what is wrong
 
 
+class _CleanStart:
+    """The hub's database as the import left it, put back before each class (hub 1.290.0): what a class leaves behind (people, keys, waiting tasks,
+    settings) is gone for the next one. Which class ran before which changes with every run, so what was left failed another test now and then,
+    on the deploy gate and not on the computer that wrote it. SQLite only: on PostgreSQL the classes share one database as before."""
+    def __init__(self, test_hub):
+        self.saved = None
+        try:
+            from hubstore import db
+            if db.PG or not hasattr(test_hub, 'store'): return
+            import sqlite3
+            self.db = db; self.path = str(db.DB); self.saved = sqlite3.connect(':memory:')
+            self._copy(self.path, None)
+        except Exception as e:
+            print(f'no clean start between classes: {e}', file=sys.stderr); self.saved = None
+
+    def _copy(self, source, target):
+        import sqlite3
+        c = sqlite3.connect(source or target, timeout=60)
+        try: c.backup(self.saved) if source else self.saved.backup(c)
+        finally: c.close()
+
+    def again(self):
+        """Put it back, in the same file, and let every cache that goes by the database's writes read again."""
+        if self.saved is None: return
+        if str(self.db.DB) != self.path: return   # a class left another database in its place: not ours to write to
+        self.db.close_cached(); self._copy(None, self.path); self.db.close_cached(); self.db._bump_write_seq()
+
+
 def worker():
     """Run the classes the parent names on stdin, one at a time, in this process's own copy of the suite."""
     fd = int(os.environ[WORKER_ENV])
     os.environ['AIHUB_TEST_IN_WORKER'] = '1'
     import importlib
     test_hub = importlib.import_module(os.environ.get('AIHUB_TEST_MODULE') or 'test_hub')
-    loader = unittest.TestLoader()
+    loader = unittest.TestLoader(); clean = _CleanStart(test_hub); ran = False
     _send(fd, e='ready')
     for line in sys.stdin:
         name = line.strip()
         if not name: continue
         t0 = time.monotonic()
         try:
+            if ran: clean.again()
+            ran = True
             loader.loadTestsFromTestCase(getattr(test_hub, name)).run(_Relay(fd))
         except Exception:
             _send(fd, e='module_error', name=name, text=traceback.format_exc())

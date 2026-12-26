@@ -610,7 +610,7 @@ class BoardControllerTests(_Base):
   self.assertEqual(_t(p['id'])['parts'],{'underway':2})
  def test_with_no_controller_a_product_waits_for_you(self):
   p=store.board_task_add('A product','Details.',kind='product'); store.board_tick()
-  got=_t(p['id']); self.assertEqual(got['status'],'todo'); self.assertIn('no leader is set up (Board, Leader and settings)',got['note'])
+  got=_t(p['id']); self.assertEqual(got['status'],'todo'); self.assertIn('no leader is set up (Settings, Tasks and board)',got['note'])
   presets=store.board_settings()['presets']
   self.assertEqual(len(presets),6)
   self.assertTrue({'https://api.openai.com/v1','https://api.anthropic.com/v1'} <= {p.get('base_url') for p in presets})

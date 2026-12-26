@@ -306,7 +306,7 @@ class BackgroundJobTests(unittest.TestCase):
   look(False); self.assertEqual(len(told),2); self.assertIn('working again',told[1])
  def test_every_sweep_of_the_board_thread_exists(self):
   from hubweb import maintenance
-  self.assertEqual([n for n,_ in maintenance.SWEEPS if not callable(getattr(store,n,None))],[]); self.assertEqual(len({x for _,x in maintenance.SWEEPS}),18)
+  self.assertEqual([n for n,_ in maintenance.SWEEPS if not callable(getattr(store,n,None))],[]); self.assertEqual(len({x for _,x in maintenance.SWEEPS}),19)
 
 class PartialBackupTests(unittest.TestCase):
  def setUp(self):

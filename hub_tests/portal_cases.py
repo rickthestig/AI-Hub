@@ -44,11 +44,31 @@ class PortalLayoutTests(unittest.TestCase):
   r=subprocess.run([sys.executable,str(root/'portal_tests'/'layout_check.py')],capture_output=True,text=True,timeout=900)
   if r.returncode==2: self.skipTest(r.stdout.strip())
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
-@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux client deployment checks')
-class LinuxClientTests(unittest.TestCase):
+# 1.262.0: the client's own tests in six parts beside each other, each a class of its own: as one test they took three minutes, near where the runner takes a test for stuck.
+_CLIENT_PARTS=6
+_RUN_PART="""import sys,unittest
+folder,names=sys.argv[1],sys.argv[2:]; sys.path.insert(0,folder)
+suite=unittest.TestSuite(unittest.TestLoader().discover(folder,pattern=n) for n in names)
+r=unittest.TextTestRunner().run(suite); sys.exit(0 if r.wasSuccessful() and r.testsRun else 1)"""
+class ClientPart:
+ part=0
  def test_client_suites(self):
   import subprocess
   for directory in ('client','client/tests'):
+   files=sorted((ROOT/directory).glob('test*.py'),key=lambda f:(-f.stat().st_size,f.name)); names=[f.name for f in files][self.part::_CLIENT_PARTS]
+   if not names: continue
    with self.subTest(directory=directory):
-    result=subprocess.run([sys.executable,'-m','unittest','discover','-s',directory],cwd=ROOT,capture_output=True,text=True,timeout=120)
+    result=subprocess.run([sys.executable,'-c',_RUN_PART,directory,*names],cwd=ROOT,capture_output=True,text=True,timeout=220)
     self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient1Tests(ClientPart,unittest.TestCase): part=0
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient2Tests(ClientPart,unittest.TestCase): part=1
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient3Tests(ClientPart,unittest.TestCase): part=2
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient4Tests(ClientPart,unittest.TestCase): part=3
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient5Tests(ClientPart,unittest.TestCase): part=4
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux client deployment checks')
+class LinuxClient6Tests(ClientPart,unittest.TestCase): part=5

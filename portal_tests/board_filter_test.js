@@ -51,8 +51,8 @@ const same=(a,b,m)=>assert.equal(JSON.stringify(a),JSON.stringify(b),m);
   p.run(`name='n'.repeat(40)`);for(let i=0;i<9;i++){set({q:'w'+i});p.run(`name='View ${i}'`);await press('Save view')}set({q:'one too many'});p.run(`name='No room'`);await press('Save view');assert.match(p.run('toasts.pop()'),/12 views, which is the most/);
   // An account that is not synced: kept in this browser.
   p.run(`account={sync:false,prefs:{}};bfViews=[]`);p.run(`name='Here'`);await press('Save view');assert.match(p.run('toasts.pop()'),/saved in this browser/);same(p.run(`prefGet('aihub.board.views',[])`).map(v=>v.n),['Here']);
-  // A board task found by the hub's search opens on the Board.
+  // A board task found by the hub's search opens over the page you are on (1.301.0).
   same(p.run('searchHitLines')('board',{title:'Fix it',status:'needs_you',name:'Jobsite',item:false}),['Fix it','Board task · Needs you · Jobsite']);
-  p.run(`var opened='';boardOpen=async id=>{opened=currentView+':'+id};currentView='projects'`);await p.run(`openSearchHit('board',{id:'a'})`);assert.equal(p.run('opened'),'board:a');
+  p.run(`var opened='';boardOpen=async id=>{opened=currentView+':'+id};currentView='projects'`);await p.run(`openSearchHit('board',{id:'a'})`);assert.equal(p.run('opened'),'projects:a');
   console.log('board filter: ok');
 })().catch(e=>{console.error(e);process.exit(1)});

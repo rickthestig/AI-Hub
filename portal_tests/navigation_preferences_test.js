@@ -14,14 +14,14 @@ const nav=el('nav'),HEAD={};
 for(const k of ['home','projects','connections','board','skills','memories','status','settings']){
   HEAD[k]=['',k];const tab=nodes[k+'-tab']=el('button',k);nav.append(tab);
 }
-const storage={getItem(){return this.value},setItem(k,v){this.value=v}};
-let dialog,chosen;
-const ctx={HEAD,$:id=>nodes[id],el,localStorage:storage,moveNavIndicator(){},document:{querySelector:()=>nav,body:el('body')},
+const kept={'aihub.navigation.v1':JSON.stringify({mode:'developer',picks:['home','skills']})},storage={getItem:k=>kept[k]??null,setItem:(k,v)=>{kept[k]=v}};   // the old full menu is not brought back
+let dialog,chosen,reviewed=0;
+const ctx={HEAD,JSON,approvalsOpen(){reviewed++},workLogOpen(){},$:id=>nodes[id],el,localStorage:storage,moveNavIndicator(){},document:{querySelector:()=>nav,body:el('body')},
   openDialog:d=>dialog=d,shut(){},busyHandler:(_,fn)=>fn,portalMay:()=>true,homeContinueProject:id=>chosen=id};
 const views=src('views');
 vm.runInNewContext(views.slice(views.indexOf('function setupHubNavigation'),views.lastIndexOf('if(document.readyState')),ctx);
 ctx.setupHubNavigation();
-const [more,edit]=nav.children.slice(-2);
+const at=id=>nav.children.find(n=>n.id===id),more=at('more-tab'),edit=at('nav-customize'),order=()=>nav.children.filter(n=>!n.hidden).map(n=>n.id||n.textContent);
 const hidden=k=>nodes[k+'-tab'].classList.contains('nav-secondary');
 function choose(mode){
   edit.onclick();
@@ -29,10 +29,22 @@ function choose(mode){
   select.value=mode;select.onchange();assert(list.children[1].children[0].disabled);
   actions.children[1].onclick();
 }
-choose('simple');assert(hidden('skills')&&!hidden('board'));assert.equal(JSON.parse(storage.value).mode,'simple');
-more.onclick();assert(!hidden('skills'));more.onclick();assert(hidden('skills'));
+// hub 1.286.0: the short menu is where everybody starts; More opens the rest under it, with the Work Log and Edit this menu.
+assert(['connections','skills','memories','status'].every(hidden)&&['home','projects','board'].every(k=>!hidden(k)));
+assert.deepEqual(order(),['home','projects','board','review-tab','more-tab','skills','memories','connections','status','settings'],'Review after Board, the rest after More');
+assert(at('work-log-tab').hidden&&edit.hidden);
+more.onclick();assert(!hidden('skills')&&!edit.hidden&&!at('work-log-tab').hidden);assert.equal(more.children[0].textContent,'Less');assert.equal(more['aria-expanded'],'true');
+at('review-tab').onclick();assert.equal(reviewed,1);
+more.onclick();assert(hidden('skills')&&edit.hidden);
+choose('simple');assert(hidden('skills')&&!hidden('board'));assert.equal(JSON.parse(kept['aihub.navigation.v2']).mode,'simple');
 choose('administrator');assert.equal(nav.children[1],nodes['status-tab']);
-choose('developer');assert.equal(nav.children[1],nodes['projects-tab']);assert(more.hidden);
+choose('developer');assert.equal(nav.children[1],nodes['projects-tab']);assert(!hidden('status'));
+{   // pages somebody had picked themselves are kept
+  const nav2=el('nav'),mine={};for(const k of ['home','projects','connections','board','skills','memories','status','settings']){mine[k+'-tab']=el('button',k);nav2.append(mine[k+'-tab'])}
+  const c2={...ctx,$:id=>mine[id],localStorage:{getItem:k=>k==='aihub.navigation.v1'?JSON.stringify({mode:'simple',picks:['home','projects','status']}):null,setItem(){}},document:{querySelector:()=>nav2,body:el('body')}};
+  vm.runInNewContext(views.slice(views.indexOf('function setupHubNavigation'),views.lastIndexOf('if(document.readyState')),c2);c2.setupHubNavigation();
+  assert(!mine['status-tab'].classList.contains('nav-secondary')&&mine['board-tab'].classList.contains('nav-secondary'));
+}
 const detail=src('detail');
 vm.runInNewContext(detail.slice(detail.indexOf('function projectShortcuts'),detail.indexOf('function renderDetail')),ctx);
 nodes['historical-banner']=el('p');nodes['project-release-status']=el('details');

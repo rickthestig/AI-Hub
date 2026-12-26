@@ -9,7 +9,9 @@
    words (more text it is found by: the typed text anywhere in it, as Find a setting matches) and at (the Settings tab, or tab/panel, it
    opens, so that this file's own line for the same place is not listed twice). static/js/settings-page.js adds every Settings tab and
    panel that Find a setting finds this way (settingsJump).
-   Hub 1.252.0: a line that depends on what is typed: push a function of the typed text onto window.jumpToTyped; its lines come first. */
+   Hub 1.252.0: a line that depends on what is typed: push a function of the typed text onto window.jumpToTyped; its lines come first.
+   Hub 1.300.0: files by name and what you opened last come from static/js/find-names.js (fdMix, fdRecentLines); AIHubUI.jumpAgain draws again when its answer is there.
+   Hub 1.292.0: window.jumpToLast, the same for lines that come last: called with the typed text and how many lines match it well. */
 (() => {
 const U = window.AIHubUI = window.AIHubUI || {};
 const $ = U.$ || (id => document.getElementById(id));
@@ -71,7 +73,7 @@ function actions() {
   }
   const ps = getProjects().slice().sort((a, b) => (!!a.archived - !!b.archived) || ((b.updated || 0) - (a.updated || 0)));
   for (const p of ps)
-    out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0),
+    out.push({group: 'Projects', label: String(p.name || p.id), hint: p.archived ? 'Archived' : 'Revision ' + (p.revision || 0), project: p.id,
       run: () => call(() => openProject(p.id))});
   if (navShown('skills'))
     for (const name of skillNames)
@@ -125,10 +127,11 @@ const place = a => (a.group in ORDER ? ORDER[a.group] : 1);   // a group of a sc
 function results(q) {
   const all = lines || (lines = actions()), first = [];
   for (const more of (Array.isArray(window.jumpToTyped) ? window.jumpToTyped : [])) try { first.push(...(more(q.trim()) || [])); } catch (e) { /* never in the way */ }   // hub 1.252.0
-  q = q.trim().toLowerCase();
+  const typed = q.trim();
+  q = typed.toLowerCase();
   if (!q) {
     const recent = all.filter(a => a.group === 'Projects').slice(0, 6);
-    return [...all.filter(a => (a.group === 'Go to' || a.group === 'Actions') && !a.byWords), ...recent];   // the Settings panels wait to be asked for
+    return [...(typeof window.fdRecentLines === 'function' ? window.fdRecentLines() : []), ...all.filter(a => (a.group === 'Go to' || a.group === 'Actions') && !a.byWords), ...recent];   // the Settings panels wait to be asked for
   }
   const better = (x, y) => (y.grade - x.grade) || (y.pts - x.pts) || (place(x.a) - place(y.a));
   let byWords = 0;
@@ -136,10 +139,13 @@ function results(q) {
     .filter(x => !x.a.byWords || ++byWords <= SETTINGS_MAX).slice(0, MAX);
   const top = {};
   for (const x of best) if (!(x.a.group in top)) top[x.a.group] = x;   // best is sorted: the first line of a section is its best
-  const named = best.sort((x, y) => x.a.group === y.a.group ? better(x, y) : (top[y.a.group].grade - top[x.a.group].grade) || (place(x.a) - place(y.a)) || (x.a.group < y.a.group ? -1 : 1))
+  let named = best.sort((x, y) => x.a.group === y.a.group ? better(x, y) : (top[y.a.group].grade - top[x.a.group].grade) || (place(x.a) - place(y.a)) || (x.a.group < y.a.group ? -1 : 1))
     .map(x => x.a);
+  if (typeof window.fdMix === 'function') named = window.fdMix(typed, named, new Map(Object.keys(top).map(g => [g, top[g].grade])));   // hub 1.300.0: files by name
   if (first.length) named.unshift(...first);
-  return foundFor && foundFor === q ? named.concat(found) : named;   // what the search inside the hub found for this very query
+  const out = foundFor && foundFor === q ? named.concat(found) : named, good = best.filter(x => x.grade > 1).length + named.filter(a => a.file && !a.loose).length + out.length - named.length;
+  for (const more of (Array.isArray(window.jumpToLast) ? window.jumpToLast : [])) try { const add = more(typed, good); if (add && add.length) return out.concat(add); } catch (e) { /* never in the way */ }   // hub 1.292.0
+  return out;   // what the search inside the hub found for this very query
 }
 
 /** Search inside the hub a moment after typing stops (three letters or more), then add what it found under the name matches. */
@@ -179,6 +185,8 @@ function paint() {
       li.id = 'cmdk-opt-' + i;
       li.setAttribute('role', 'option');
       li.append(el('span', 'cmdk-label', a.label), el('span', 'cmdk-hint', a.hint || ''));
+      if (a.file) li.classList.add('cmdk-file');   // hub 1.300.0
+      if (a.project && typeof window.pgBefore === 'function') window.pgBefore(li.firstChild, a.project);   // hub 1.295.0: the project's mark
       li.onmousemove = () => { if (active !== i) { active = i; mark(); } };
       li.onclick = () => choose(i);
       list.append(li);
@@ -188,6 +196,13 @@ function paint() {
   if (!shown.length) { const none = el('li', 'cmdk-none', 'Nothing matches "' + input.value.trim() + '".'); none.setAttribute('role', 'presentation'); list.append(none); }
   mark();
 }
+U.jumpAgain = q => {   // hub 1.300.0: an answer for exactly this text is there; the line somebody moved to stays the one that is lit
+  if (!dlg || !dlg.open || input.value.trim() !== q) return;
+  const keep = shown[active], weak = !active && (!keep || rank(keep, q.toLowerCase()).grade < 2);
+  paint();
+  const i = keep && !weak ? shown.indexOf(keep) : -1;
+  if (i >= 0 && i !== active) { active = i; mark(); }
+};
 function mark() {
   for (const li of list.querySelectorAll('.cmdk-item')) li.setAttribute('aria-selected', String(li.id === 'cmdk-opt-' + active));
   const cur = $('cmdk-opt-' + active);
@@ -208,7 +223,7 @@ function build() {
   const box = el('div', 'cmdk-box');
   input = el('input', 'cmdk-input');
   input.type = 'text';
-  input.placeholder = 'Jump to a page, setting, project or skill, or search your hub…';
+  input.placeholder = 'Jump to a page, setting, project or skill, a file by name, or search your hub…';
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.setAttribute('role', 'combobox');

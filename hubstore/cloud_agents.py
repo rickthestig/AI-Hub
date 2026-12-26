@@ -264,7 +264,7 @@ def _may_go(c,t,group,e,now,given=False,text='',run=None):
  if not got or not got['enabled']: return 'that cloud agent is off the board\'s list'
  if _bd._allowed(c,got,t,None) is False: return 'that cloud agent is kept to other projects'
  if _stop(c): return 'the stop switch is on'
- if not _bd._settings(c)['running']: return 'the board is stopped: turn on Hand board tasks to agents (Board, Leader and settings) first'
+ if not _bd._settings(c)['running']: return 'the board is stopped: turn on Hand board tasks to agents (Settings, Tasks and board) first'
  if run and len(group)!=len([x for x in run['mates'].split(',') if x]): return 'its task group changed after it went out'
  return (_bd._paused(c,t) or note(lambda m: _bd._paused(c,m) and 'a task in its group is paused') or note(lambda m: 'it waits for a yes first' if m['needs_yes'] else '') or (_bd._group_apart(c,all_) if group else '')
   or ('it waits for the tasks it depends on' if not (_bd._group_ready(c,all_) if group else _bd._ready(c,t)) else '') or _bd.send_later.not_before_wait(c,t,now,group)

@@ -34,7 +34,9 @@ function compare(a, b) {
 }
 function arrange() {
   const list = $('project-list');
-  if (!list) return;
+  if (list) for (const box of [list, ...list.querySelectorAll('.pg-cards')]) arrangeIn(box);   // hub 1.295.0: each group of projects by itself
+}
+function arrangeIn(list) {
   const cards = [...list.querySelectorAll(':scope > .card')];
   if (!cards.length) return;
   tag(cards);
@@ -74,12 +76,13 @@ function toolbar() {
   for (const [k, text] of SORTS) { const o = el('option', '', text); o.value = k; if (k === sort) o.selected = true; select.append(o); }
   select.onchange = () => { sort = select.value; write(SORT_KEY, sort); arrange(); };
   label.append(select);
-  const hint = el('span', 'order-hint muted', 'Pin a project from its page to keep it first.');
+  const hint = el('span', 'order-hint muted', '');
   row.append(label, hint);
-  list.before(row);
+  const line = document.querySelector('#projects-view>.toggle-row');   // hub 1.291.0: one row with List, Explorer and the filter
+  if (line) line.append(row); else list.before(row);
   const plain = $('project-sort-plain');   // the default look's own sort menu (static/js/projects.js), when it was made first
   if (plain) plain.parentNode.hidden = true;
-  const paintHint = () => { hint.textContent = pins.length ? `${pins.length} pinned · Alt+←/→ moves a pinned card` : 'Pin a project from its page to keep it first.'; };
+  const paintHint = () => { hint.textContent = pins.length ? `${pins.length} pinned · Alt+←/→ moves a pinned card` : ''; select.title = 'Pin a project from its page to keep it first.'; };
   paintHint();
   U.__paintPinHint = paintHint;
 }
@@ -88,6 +91,7 @@ function setPins(next) {
   pins = next;
   write(PIN_KEY, pins);
   if (U.__paintPinHint) U.__paintPinHint();
+  if (typeof window.pgAgain === 'function' && document.querySelector('#project-list .pg-cards')) window.pgAgain();   // hub 1.298.0: in groups, the pinned ones are a part of their own
   arrange();
 }
 function pinButton() {
@@ -98,7 +102,8 @@ function pinButton() {
   b.type = 'button';
   const paint = () => {
     const p = getCurrent(), on = !!(p && pins.includes(p.id));
-    b.textContent = on ? 'Unpin' : 'Pin to top';
+    b.textContent = on ? 'Pinned' : 'Pin';
+    b.setAttribute('aria-label', 'Pin to the top of Projects');
     b.setAttribute('aria-pressed', String(on));
     b.title = on ? 'Stop keeping this project first on the Projects page' : 'Keep this project first on the Projects page (this browser only)';
   };
@@ -109,8 +114,8 @@ function pinButton() {
     paint();
     if (typeof notice === 'function') notice(pins.includes(p.id) ? `Pinned ${p.name || 'this project'} to the top of Projects.` : `Unpinned ${p.name || 'this project'}.`);
   };
-  const archive = $('archive-project');
-  if (archive && archive.parentNode === actions) archive.before(b); else actions.append(b);
+  const more = $('project-more-button');   // hub 1.286.0: Pin stays in sight, before the header's More
+  if (more && more.parentNode && more.parentNode.parentNode === actions) more.parentNode.before(b); else actions.append(b);
   paint();
   watch('project-name', paint, {childList: true, characterData: true, subtree: true});
   onView('detail', paint);
@@ -129,7 +134,7 @@ function keys() {
     const next = pins.slice();
     [next[i], next[j]] = [next[j], next[i]];
     setPins(next);
-    card.focus({preventScroll: true});
+    (card.isConnected ? card : [...list.querySelectorAll('.card')].find(x => x.dataset.pid === id) || list).focus({preventScroll: true});   // hub 1.298.0: the groups may have been drawn again
   });
 }
 
@@ -140,6 +145,7 @@ function startProjectOrder() {
   toolbar();
   pinButton();
   keys();
+  if (pins.length && typeof window.pgAgain === 'function') window.pgAgain();   // hub 1.295.0: with groups, the pinned ones are a part of their own
   watch('project-list', () => { prune(); arrange(); });
   arrange();
 }

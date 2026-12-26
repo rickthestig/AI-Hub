@@ -72,17 +72,17 @@ class SecurityAlertTests(AlertBase):
   self.assertLessEqual(set(_nt.NT_SECURITY),set(store.notify_webhook_add('slack',SLACK)['events']))
   self.assertLessEqual(set(_nt.NT_PERSON_EVENTS),set(_nt.NT_EVENTS)); self.assertFalse({'people','mode','alerts','admins','secrets'}&set(_nt.NT_PERSON_EVENTS))
  def test_a_new_key_a_new_computer_and_a_new_app_each_alert(self):
-  self.on(['keys']); t=self.t; tail=' If you did not expect it, revoke it.'
+  self.on(['keys']); t=self.t; tail=' If you did not expect it, revoke it.'; pc=lambda k: tail+f'\n<https://hub.test/ai/#connections/computers/{k}|Open it>'   # 1.262.0: its Details
   made=store.tokens_create('Lab box '+t)['id']; store.alert_key_new(made,'computer')
   app=store.tokens_create('Connector: Claude '+t)['id']; store.alert_key_new(app,'app')
   store.alert_key_new('dk_missing','made')   # a key that is gone already: nothing
-  self.assertEqual(self.texts(),[f'New key: Lab box {t}\nA key named Lab box {t} was made.'+tail,
-   f'New computer: Lab box {t}\nLab box {t} signed in to the hub as one of your computers.'+tail,
-   f'New key: Connector: Claude {t}\nA key named Connector: Claude {t} was made.'+tail,
-   f'New app: Claude {t}\nThe app Claude {t} connected to the hub as you.'+tail])
+  self.assertEqual(self.texts(),[f'New key: Lab box {t}\nA key named Lab box {t} was made.'+pc(made),
+   f'New computer: Lab box {t}\nLab box {t} signed in to the hub as one of your computers.'+pc(made),
+   f'New key: Connector: Claude {t}\nA key named Connector: Claude {t} was made.'+pc(app),
+   f'New app: Claude {t}\nThe app Claude {t} connected to the hub as you.'+pc(app)])
   store.hub_mode_set('multi'); sam=store.person_add('Sam keys '+t); self.sent.clear()
   store.tokens_create('Sam laptop '+t,sam['id'])
-  [text]=self.texts(); self.assertEqual(text,f'New key: Sam laptop {t}\nA key named Sam laptop {t} was made for Sam keys {t}. If you did not expect it, revoke it.')
+  [text]=self.texts(); self.assertEqual(text.split('\n<')[0],f'New key: Sam laptop {t}\nA key named Sam laptop {t} was made for Sam keys {t}. If you did not expect it, revoke it.')
  def test_the_key_hooks_are_where_keys_are_made(self):
   from hubstore import tokens
   from hubweb import device_signin, oauth_store
@@ -138,7 +138,8 @@ class KeyNetworkTests(AlertBase):
   self.assertEqual(self.texts(),[])
   self.assertEqual(seen(key,'203.0.113.0/24','the network 203.0.113.0/24','203.0.113.7'),'new')
   self.assertEqual(seen(key,'203.0.113.0/24','the network 203.0.113.0/24','203.0.113.8'),'known')
-  self.assertEqual(self.texts(),[f'Key used from a new network\nRoaming laptop {self.t} was used from the network 203.0.113.0/24 for the first time. If that was not expected, revoke the key and check the audit trail.'])
+  [text]=self.texts(); self.assertIn('#connections/computers/',text)   # 1.262.0: a link to that computer
+  self.assertEqual([text.split('\n<')[0]],[f'Key used from a new network\nRoaming laptop {self.t} was used from the network 203.0.113.0/24 for the first time. If that was not expected, revoke the key and check the audit trail.'])
   [e]=[e for e in store.audit_trail_list(op='key_new_network',limit=20)['entries'] if e['key']==key]
   self.assertEqual((e['kind'],e['outcome'],e['target'],e['address'],e['detail']),('sign-in','ok','the network 203.0.113.0/24','203.0.113.7',{'network':'203.0.113.0/24'}))
   for who in ('web','',None,'dk_missing'): self.assertEqual(seen(who,'192.0.2.0/24','x'),'known')   # the portal, nobody, a key that is gone
@@ -231,7 +232,7 @@ class PersonAlertTests(AlertBase):
   with self.assertRaises(ValueError): store.notify_mine_set(self.keys['mia'],t,quiet='23:00-06:00')   # only their own
   self.on(); store.agent_status_report(self.keys['sam'],'codex','asking',session='q1'); self.flush()
   endpoint,key,auth=self.phones['sam']; [m]=[open_push(d,key,auth) for u,d,_ in self.sent if u==endpoint]
-  self.assertEqual(m['quiet'],'23:00-06:00'); self.assertNotIn('open',m)   # a person's own page has none of the portal's places
+  self.assertEqual(m['quiet'],'23:00-06:00'); self.assertEqual(m['open'],'#me-asks-panel')   # 1.262.0: a panel of a person's own page, never one of the portal's places
  def test_an_alert_reaches_the_people_it_is_about_and_nobody_else(self):
   t=self.t; desk=store.tokens_create(f'sam desktop {t}',self.people['sam'])['id']; self.all_phones(); self.on()
   h=store.handoff_create(self.keys['sam'],self.p,desk,note='PRIVATE')['id']; store.handoff_report(desk,h,'done')

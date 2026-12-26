@@ -30,6 +30,8 @@ and nothing is sent. The same happens when a project or computer it names is gon
 
 In a [recipe](recipes.md) the blanks are in your own words that are added to it.
 
+**In your own words.** A text you keep in [My words](my-words.md) may hold blanks too (hub 1.305.0). They are always asked for, each as a line of text.
+
 ## Task templates
 
 **Board, Templates** lists the board tasks you keep for later: title, detail, how it is done, priority, what done means, and who gets them first.

@@ -2,7 +2,7 @@
    or when an agent's usage limit resets, and board work that does not go out before a time.
    - Beside Send task and beside a routine's Send now there is Later: tonight, tomorrow morning, a day and time in your own zone, or the reset of
      that agent's limit where the hub knows it.
-   - What is kept shows under the quick tasks form, in What runs next on Home and in the week (static/js/week.js), with Change, Send now and
+   - What is kept shows under the quick tasks form, in Coming up behind the bell and in the week (static/js/week.js), with Change, Send now and
      Cancel; what went out, or did not and why, stays in the list for a week.
    - A board task or item has "Not before" when you add it and in its pop-up.
    Loaded before prompt-handoffs.js, routines.js and board.js use it. Every top-level name starts with later. Nothing here uses innerHTML. */

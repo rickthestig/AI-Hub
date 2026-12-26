@@ -112,7 +112,10 @@ def install_bundled(hub,plug,check=False,force=False):
  if (not force and digest and old.get('digest')==digest and old.get('installed')
      and old.get('targets')==_kit_targets() and old.get('files')
      and all(kit_rel(hub,name) and (root/name).is_file() for name in old['files'])):
-  print(f"Agent Kit is up to date (version {plug.get('version','?')} from the hub, {root})"); return False
+  print(f"Agent Kit is up to date (version {plug.get('version','?')} from the hub, {root})")
+  signed=hub.signed_updates()
+  if signed and not check: signed.seen(hub,{name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in old['files']},'kit')   # aihub-1.100.0
+  return False
  if not check and not isinstance(plug.get('files'),dict): plug=kit_plugin(hub,files=True) or {}
  if check: print(f"Agent Kit update available: version {old.get('version','none')} -> {plug.get('version','?')} (from the hub). Run: aihub.py update"); return True
  files=plug.get('files')
@@ -127,6 +130,8 @@ def install_bundled(hub,plug,check=False,force=False):
   except ValueError: print(f'Agent Kit: {name} did not arrive whole; nothing was changed'); return False
   if hashlib.sha256(raw).hexdigest()!=f.get('hash'): print(f'Agent Kit: {name} does not match its hash; nothing was changed'); return False
   data[rel]=raw
+ signed=hub.signed_updates()   # aihub-1.100.0: its installer runs here, so where updates must be signed the kit must be too
+ made=signed and signed.check(hub,{name:hashlib.sha256(data[kit_rel(hub,name)]).hexdigest() for name in files},'kit')
  root.mkdir(parents=True,exist_ok=True)
  if root.is_symlink(): print(f'Agent Kit: {root} is a symlink; nothing was changed'); return False
  base=root.resolve()
@@ -146,6 +151,7 @@ def install_bundled(hub,plug,check=False,force=False):
  print(f"Agent Kit: version {plug.get('version','?')} from the hub written to {root}")
  ok=run_installer(hub,root/run)
  if not ok: raise RuntimeError('Agent Kit installation failed. Retry with update --kit-only.')
+ if made: signed.took(hub,made,'kit')
  state['targets']=_kit_targets(); state['installed']=True; state_file.write_text(json.dumps(state,indent=1),encoding='utf-8')
  return True
 def run_installer(hub,installer):
@@ -173,7 +179,13 @@ def update_kit(hub,check=False,force=False,kit_project=''):
   if not plug.get('on'): print('Agent Kit: skipped: '+str(plug.get('why') or 'turned off on the hub')); return False
   if not own:
    if plug.get('source')=='project' and plug.get('project'): kit_project=plug['project']; pin_it=False
-   else: return install_bundled(hub,plug,check,force)
+   else:
+    try: return install_bundled(hub,plug,check,force)
+    except RuntimeError as e:
+     if type(e).__name__!='Unsigned': raise
+     print('Agent Kit: '+str(e)); return False   # aihub-1.100.0: it waits, and the client that came with it stays
+ if hub.signed_updates() and hub.client_part('update_signing').trusted(hub):   # aihub-1.100.0: a signature covers the kit that comes with the hub, never a project's files
+  print('Agent Kit: left as it is. This computer takes signed updates only, and a kit that comes from a project is not signed. The one that comes with the hub is (Settings, Plugins).'); return False
  kit,why=hub.find_kit(hub.api('list_projects'),kit_project)
  if not kit: print(why); return False
  root=hub.kit_folder(kit['id']); local=hub.load(root/'.aihub'/'state.json').get('revision',0) if root else 0

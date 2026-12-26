@@ -19,6 +19,7 @@ async function projectReload(id,revision){if(current&&current.id===id&&(typeof c
 function projectDraftSent(id,sent){
   const d=typeof polishDrafts!=='undefined'&&polishDrafts.get(id);
   if(d)for(const [f,text] of Object.entries(sent))if(d[f]===text)delete d[f];
+  if(d)polishDrafts.set(id,d);   // 1.305.0: a store gives a copy
 }
 function dur(s){
   if(s<3600)return Math.floor(s/60)+' min';
@@ -109,9 +110,10 @@ function listEnd(box,{key,start,cap,got,noun,foldKey,load}){
   (box._foldBtn||box).after(line);box._listEnd=line;paint();
 }
 /* ---- Long lists: show the first few rows and a button for the rest. The choice is kept per list while the page is open.
-   rows: the rows to fold (default: the box's children); pin(row): rows always shown (a failed task, the open revision). ---- */
+   rows: the rows to fold (default: the box's children); pin(row): rows always shown (a failed task, the open revision);
+   total: how many things the rows hold, when one row stands for several. ---- */
 const foldOpen=new Set();
-function fold(box,{keep=2,rows,noun='items',key,pin}={}){
+function fold(box,{keep=2,rows,noun='items',key,pin,total}={}){
   if(!box)return;
   if(box._foldBtn){box._foldBtn.remove();box._foldBtn=null}
   box._foldPaint=null;if(box._listEnd)box._listEnd.hidden=false;
@@ -123,7 +125,7 @@ function fold(box,{keep=2,rows,noun='items',key,pin}={}){
   const paint=()=>{
     const open=foldOpen.has(k);
     for(const r of extra)r.hidden=!open;
-    btn.textContent=open?'Show fewer':`Show ${box._listEnd?'the newest':'all'} ${list.length} ${noun}`;
+    btn.textContent=open?'Show fewer':`Show ${box._listEnd?'the newest':'all'} ${total||list.length} ${noun}`;
     if(box._listEnd)box._listEnd.hidden=!open;
     btn.setAttribute('aria-expanded',String(open));
   };
@@ -131,6 +133,11 @@ function fold(box,{keep=2,rows,noun='items',key,pin}={}){
   paint();
   box.after(btn);
   box._foldBtn=btn;box._foldPaint=paint;
+}
+/* One save made in parts, in words: "4 parts, revisions 1500 to 1504". over: no more parts are to come. */
+function partsWords(parts,of,over){
+  const at=parts.map(x=>x.revision),n=parts.length;
+  return (n>=of?`${of} parts`:`${n} of ${of} parts${over?'':' so far'}`)+`, revisions ${Math.min(...at)} to ${Math.max(...at)}`;
 }
 /* ---- A panel that could not be read (hub 1.231.0, Q-07). It used to stay away with no word. Now it says "Couldn't load …" with a Retry,
    and what it already shows stays. No word where there is nothing to do about it: an older hub that has no such thing, a role that may not

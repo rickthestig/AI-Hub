@@ -397,7 +397,7 @@ def _after(events,s,now):
  for kind,r in rows:
   try:
    title=_cut(('Detection again: ' if kind=='again' else 'Detection: ')+r['name']+(' (high)' if r['severity']=='high' else ''),80)
-   notify_event('detections',title,_summary(r,names,_rule_conf(s,r['rule']))+' Review it in Settings, Security, Detections.',open='#settings/security')
+   notify_event('detections',title,_summary(r,names,_rule_conf(s,r['rule']))+' Review it in Settings, Security, Detections.',open='#settings/security/detect')
   except Exception: pass
 
 # ---- reviewing cases -------------------------------------------------------------------------------------------------------------------

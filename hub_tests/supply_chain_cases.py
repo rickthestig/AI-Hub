@@ -15,8 +15,8 @@ __all__=['SecurityOverviewTests','ReleaseWorkflowTests','BuildAndReleaseWorkflow
 ROOT=Path(__file__).resolve().parents[1]
 TEMPLATE=ROOT/'release/template'
 OVERVIEW=ROOT/'docs/security-overview.md'
-ACTION_OWNERS=('actions/','docker/','sigstore/','anchore/')   # the publishers whose actions the workflows may use
-WORKFLOWS=('build-and-release.yml','release.yml','tests.yml','desktop.yml')   # desktop.yml: hub 1.111.0's desktop apps
+ACTION_OWNERS=('actions/','docker/','sigstore/','anchore/','github/codeql-action/','pypa/gh-action-pip-audit@')   # the publishers whose actions the workflows may use
+WORKFLOWS=('build-and-release.yml','release.yml','tests.yml','desktop.yml','security-scan.yml')   # desktop.yml: hub 1.111.0's desktop apps; security-scan.yml: 1.282.0
 
 def package_file(name):
     """A file as a package carries it: release/template's copy, which the build lays over the hub's root, or else the root's."""
@@ -132,12 +132,28 @@ class ReleaseWorkflowTests(unittest.TestCase):
             for uses in re.findall(r'uses:\s*(\S+)',workflow(name).read_text(encoding='utf-8')):
                 if uses.startswith('./.github/workflows/'): continue
                 self.assertTrue(uses.startswith(ACTION_OWNERS),f'{name} uses {uses}')
-                self.assertRegex(uses,r'@v\d+$|@[0-9a-f]{40}$')
+                self.assertRegex(uses,r'@[0-9a-f]{40}$',f'{name}: name an outside action by its commit, which nobody can move, with the version beside it (hub 1.282.0)')
+
+    def test_the_version_stands_beside_each_commit_and_one_action_has_one_commit(self):
+        seen={}
+        for name in WORKFLOWS:
+            for action,sha,version in re.findall(r'uses: ([\w-]+/[\w-]+)(?:/[\w/-]+)?@([0-9a-f]{40})([^\n]*)',workflow(name).read_text(encoding='utf-8')):
+                self.assertRegex(version,r'^   # v\d+\.\d+\.\d+',f'{name}: {action}')
+                self.assertEqual(seen.setdefault(action,sha),sha,f'{name}: {action}')
+        self.assertGreater(len(seen),12)
+
+    def test_the_scan_holds_up_no_release_and_writes_only_findings(self):
+        text=workflow('security-scan.yml').read_text(encoding='utf-8'); on=triggers(text)
+        for trigger in ('push:','schedule:','workflow_dispatch:'): self.assertIn(trigger,on)
+        for trigger in ('pull_request','workflow_run','workflow_call'): self.assertNotIn(trigger,on)
+        self.assertEqual(set(re.findall(r'([\w-]+): write',text)),{'security-events'})
+        self.assertNotIn('secrets.',text); self.assertEqual(text.count('persist-credentials: false'),3)
+        for name in ('release.yml','build-and-release.yml'): self.assertNotIn('security-scan',workflow(name).read_text(encoding='utf-8'))
 
     def test_shell_scripts_take_values_from_the_environment(self):
         for name in WORKFLOWS:
             scripts=run_scripts(workflow(name).read_text(encoding='utf-8'))
-            self.assertGreaterEqual(len(scripts),3 if name=='build-and-release.yml' else 5,name)
+            self.assertGreaterEqual(len(scripts),{'build-and-release.yml':3,'security-scan.yml':1}.get(name,5),name)
             for script in scripts: self.assertNotIn('${{',script,f'{name}: expressions go through env: so a value cannot change the script')
 
 class BuildAndReleaseWorkflowTests(unittest.TestCase):

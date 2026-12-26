@@ -41,4 +41,7 @@ last five revisions) and confirms each service runs one of them and is healthy, 
 With no known compatible version, a pause rule, or a rollback that cannot be confirmed, releases pause: the version that runs stays as it
 is, new saves wait, project health and an alert say why, and Resume releases (`release_resume`) lets the waiting deploys go.
 
+Where [New errors after a deploy](new-errors-after-a-deploy.md) is on for a project (hub 1.278.0), what the safeguards say of a revision also names
+how many new errors its log has. The safeguards decide nothing from them.
+
 Admin calls: `release_rules_get`, `release_rules_set`, `release_status`, `release_resume`, `release_send_anyway`.

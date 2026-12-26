@@ -197,7 +197,8 @@ async function gvBody(v,f){
   const away=f.notes.filter(n=>n.place.state==='gone'||!on.has(n.side+':'+(n.place.line+Math.max(0,n.place.lines-1)))&&!on.has(n.side+':'+n.place.line));
   for(const n of f.notes)if(!away.includes(n)){const last=n.side+':'+(n.place.line+Math.max(0,n.place.lines-1)),k=on.has(last)?last:n.side+':'+n.place.line;f.byLine.set(k,[...(f.byLine.get(k)||[]),n])}
   out.push(...away.map(n=>gvNoteCard(v,n,true)));
-  if(got.binary)out.push(el('p',e.status==='removed'?'The file is removed. It is not text, or too large to show here.':'Not text, or too large to show here.','muted small-note'));
+  const pair=!v.o.ops&&e.pic&&typeof rdPair==='function'&&rdPicture(e.path);if(pair)out.push(rdPair(e.path,...e.pic));   // 1.302.0: a picture as it was and as it is (static/js/picture-pair.js)
+  if(got.binary&&pair);else if(got.binary)out.push(el('p',e.status==='removed'?'The file is removed. It is not text, or too large to show here.':'Not text, or too large to show here.','muted small-note'));
   else if(!rows.length)out.push(el('p',e.status==='moved'?`Moved from ${e.was}. Nothing else changed.`:e.status==='added'?'A new file with nothing in it.':'No line changed: only how the file ends or is stored.','muted small-note'));
   else{
     if(v.o.notes!==false){f.hint=el('p',f.notes.length?'':'Press a line, or select a few, to write a note there.','muted small-note gv-hint');out.push(f.hint)}
@@ -241,21 +242,21 @@ function gvWire(v,f){
   const pre=f.pre,nodeOf=t=>{const n=t&&(t.nodeType===3?t.parentNode:t),x=n&&n.closest?n.closest('[data-line]'):null;return !x||f.lineNodes.includes(x)?x:f.lineNodes.find(y=>y.dataset.side===x.dataset.side&&y.dataset.line===x.dataset.line)||null};
   pre.addEventListener('click',e=>{
     if(e.target&&e.target.closest&&e.target.closest('.gv-note,.gv-edit'))return;
-    const n=nodeOf(e.target),s=typeof getSelection==='function'?getSelection():null;
+    const n=nodeOf(e.target),s=typeof getSelection==='function'?getSelection():null,reach=e.shiftKey||v.o.reach;   // reach: 1.293.0, the first press and then the last (static/js/file-notes.js)
     if(s&&!s.isCollapsed){   // some text is selected: a few lines make a note on them, a part of one line is being copied
       const a=nodeOf(s.anchorNode),b=nodeOf(s.focusNode);
       if(a&&b&&a!==b&&pre.contains(a)&&pre.contains(b)){gvAsk(v,f,a,b);if(s.removeAllRanges)s.removeAllRanges()}
       return;
     }
     if(!n)return;
-    const ed=v.kept.edit,from=e.shiftKey&&ed&&ed.path===f.e.path&&!ed.id?f.lineNodes.find(x=>x.dataset.side===ed.side&&+x.dataset.line===ed.line):null;
+    const ed=v.kept.edit,from=reach&&ed&&ed.path===f.e.path&&!ed.id?f.lineNodes.find(x=>x.dataset.side===ed.side&&+x.dataset.line===ed.line):null;
     gvAsk(v,f,from||n,n);
   });
   pre.addEventListener('keydown',e=>{
     const n=nodeOf(e.target),all=f.lineNodes,i=n&&e.target===n?all.indexOf(n):-1;if(i<0||e.ctrlKey||e.metaKey||e.altKey)return;
     let to=null;
     if(e.key==='ArrowDown')to=all[i+1];else if(e.key==='ArrowUp')to=all[i-1];else if(e.key==='Home')to=all[0];else if(e.key==='End')to=all[all.length-1];
-    else if(e.key==='Enter'||e.key===' '){e.preventDefault();gvAsk(v,f,n,n);return}else return;
+    else if(e.key==='Enter'||e.key===' '){e.preventDefault();gvAsk(v,f,f.from||n,n);return}else return;
     e.preventDefault();if(to){n.tabIndex=-1;to.tabIndex=0;to.focus()}
   });
 }
@@ -267,7 +268,7 @@ function gvAsk(v,f,a,b){
   const text=had&&had.text&&!had.id?had.text:'';   // moving to another line takes the words along
   if(had&&had.id&&had.text!==had.was&&!text){notice('Keep or cancel the note you are changing first.');return}
   v.kept.edit={path:f.e.path,side,line,lines:Math.min(GV_RANGE_MAX,last-line+1),text};
-  gvEdit(v,f,v.kept.edit,true);
+  gvEdit(v,f,v.kept.edit,!v.o.quiet);   // quiet: 1.293.0, by touch the keyboard stays down until the last line is pressed
 }
 function gvEditClose(v){if(v.edit){v.edit.remove();v.edit=null}for(const f of v.files.values())for(const n of f.lineNodes||[])if(n.classList.contains('gv-picked'))n.classList.remove('gv-picked')}
 /** The box a note is written in, under its last line. */
@@ -294,11 +295,11 @@ function gvEdit(v,f,ed,focus){
     if(e&&e.preventDefault)e.preventDefault();
     if(!t.value.trim()){notice('Write the note first.');t.focus();return}
     if(save.disabled)return;save.disabled=true;
-    try{await gvKeep(v,f,ed,t.value)}catch(x){notice(x.message,true)}finally{save.disabled=false}
+    try{await (v.o.keep||gvKeep)(v,f,ed,t.value)}catch(x){notice(x.message,true)}finally{save.disabled=false}
   };
   t.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation&&e.stopPropagation();if(!t.value.trim()){v.kept.edit=null;gvEditClose(v);const n=at(ed.line);if(n)n.focus()}}};
   const place=()=>{let ref=at(ed.line+ed.lines-1)||f.lineNodes[f.lineNodes.length-1];ref=ref&&ref._end||ref;   // beside each other: under the whole row
-    const next=ref?ref.nextSibling:null;if(next)f.pre.insertBefore(box,next);else f.pre.append(box)};
+    const next=ref?ref.nextSibling:null;if(next)next.parentNode.insertBefore(box,next);else (ref?ref.parentNode:f.pre).append(box)};
   v.edit=box;place();show();
   if(focus)t.focus();
 }
@@ -328,7 +329,7 @@ function gvNoteCard(v,n,away){
   const acts=el('div',undefined,'actions start');
   if(n.state==='draft'&&!gone&&here)acts.append(gvButton('Change','sm ghost',()=>{const f=v.files.get(n.path);if(!f)return;if(v.kept.edit&&v.kept.edit.text&&v.kept.edit.id!==n.id){notice('Keep or cancel the note you are writing first.');return}
     v.kept.edit={id:n.id,path:n.path,side:n.side,line:n.place.line,lines:n.place.lines,text:n.note,was:n.note};gvEdit(v,f,v.kept.edit,true)}));
-  if(n.state==='sent'&&n.board_task&&typeof boardOpen==='function'&&typeof view==='function')acts.append(gvButton('Open the task','sm ghost',async()=>{for(const d of document.querySelectorAll('dialog'))if(d.open&&d.contains(c)&&typeof shut==='function')shut(d);view('board');await boardOpen(n.board_task)}));
+  if(n.state==='sent'&&n.board_task&&typeof boardOpen==='function'&&typeof view==='function')acts.append(gvButton('Open the task','sm ghost',async()=>{for(const d of document.querySelectorAll('dialog'))if(d.open&&d.contains(c)&&typeof shut==='function')shut(d);await boardOpen(n.board_task)}));
   if(n.state!=='sending')acts.append(gvButton(n.state==='draft'?'Delete':'Clear','sm ghost',async()=>{
     await api('review_note_delete',{id:n.id});v.g.notes=v.g.notes.filter(x=>x!==n);const f=v.files.get(n.path);
     if(f){f.notes=f.notes.filter(x=>x!==n);gvNotesAgain(v,f)}else{c.remove();gvSendBar(v)}}));
@@ -359,7 +360,7 @@ async function gvSend(v,a,ns){
     if(!await askYesNo({title:`Send the first ${some.length} now?`,text:x.message,yes:`Send ${some.length}`}))return;
     got=await send(some);
   }
-  notice(a.how==='none'?'On the board as one item.':`Sent ${gvPlural(got.sent,'note')} to ${got.to.join(' and ')}.`+(a.how==='change'?' The change keeps waiting for a decision.':''));
+  notice(a.how==='none'?'On the board as one item.':`Sent ${gvPlural(got.sent,'note')} to ${got.to.join(' and ')}.`+(a.how==='change'?' The change keeps waiting for a decision.':'')+(got.offered&&typeof rvOffered==='function'?' '+rvOffered(got.offered):''));
   if(got.held&&await askYesNo({title:'Decline this version, so the agent goes on?',text:'This version still waits for a yes or no, and its agent starts on your notes only after that. Declining drops this version; nothing of it is saved. You can also decide later.',yes:'Decline and send back',no:'Later'})){
     await api('approval_decline',{id:got.held});notice('Declined. The agent goes on with your notes.');
     if(v.o.changed)return v.o.changed('declined');

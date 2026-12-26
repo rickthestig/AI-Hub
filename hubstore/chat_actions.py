@@ -399,6 +399,14 @@ def _item_line(i):
  if i.get('asked_by'): text+=f" (asked by {_cut(str(i['asked_by']),60)})"
  return text
 def _waiting(req,who,conf):
+ """What waits for a yes, and (1.262.0) how many tasks of their own are due: a number, since a channel may be reading."""
+ out=_waiting_yes(req,who,conf)
+ if _may(who,conf,'waiting'): return out
+ from hubstore.people_tasks import people_due_count
+ with connect() as c: n,late=people_due_count(c,time.time(),'' if who['owner'] else who['user'])
+ if n: out['text']+=f" {_plural(n,'task','tasks')} for you {'is' if n==1 else 'are'} due"+(f' ({late} late)' if late else '')+': open the hub to read '+('it.' if n==1 else 'them.')
+ return out
+def _waiting_yes(req,who,conf):
  why=_may(who,conf,'waiting')
  if why: return _reply(why)
  decide=_admin_scope(who,'approval_approve')
@@ -500,7 +508,7 @@ def _link(req,rest,address):
   return _reply(why+'.')
  _record('chat_link','ok',req,dict(key=key),address,_label(req),'',dict(app=req['app'],account='owner' if account=='owner' else 'person'),kind='sign-in')
  notify_event('keys',f"{CHAT_APPS[req['app']]} account linked",f"{req.get('chat_name') or 'A chat account'} now acts as {name} from {CHAT_APPS[req['app']]}. Unlink it in Settings, Integrations if that is not right.",
-              people=[account[5:]] if account.startswith('user:') else ())
+              people=[account[5:]] if account.startswith('user:') else (),open='#settings/integrations/chat')
  return _reply(f"Linked: you act as {name} here. Type {_prefix(req)}help to see what you may do, {_prefix(req)}unlink to undo.")
 def _unlink(req,who,address):
  with connect() as c: c.execute('DELETE FROM chat_links WHERE id=?',(who['link'],))
@@ -607,6 +615,8 @@ def chat_digest(now=None):
   decided=c.execute('SELECT count(*) FROM approval_decisions WHERE at>=?',(since,)).fetchone()[0]
  try: waiting=len([i for i in approvals_inbox()['waiting'] if i.get('kind')!='signin'])
  except Exception: waiting=0
+ from hubstore.people_tasks import people_due_count   # here, not at the top: people_tasks comes later (store.py MODULES)
+ with connect() as c: people,people_late=people_due_count(c,now)   # 1.262.0: a number, never whose or what
  stop=stopped_now()
  sent=sum(tasks.values()); answered=tasks.get('answered',0); failed=sum(tasks.get(k,0) for k in ('failed','declined','expired')); open_=sum(tasks.get(k,0) for k in ('pending','claimed'))
  parts=[_plural(saves,'save')+(f" in {_plural(len(projects),'project')}" if saves else '')]
@@ -615,8 +625,9 @@ def chat_digest(now=None):
  if refused: parts.append(_plural(refused,'refused sign-in'))
  if broken: parts.append(_plural(broken,'broken lock'))
  body='Last 24 hours: '+', '.join(parts)+'. '+(f"{_plural(waiting,'item waits','items wait')} for a yes." if waiting else 'Nothing waits for a yes.')
+ if people: body+=f" {_plural(people,'task for a person is','tasks for people are')} due"+(f', {people_late} late.' if people_late else '.')
  if stop: body+=' The stop switch is on: agents are '+('paused' if stop.get('mode')=='pause' else 'read-only')+'.'
- counts=dict(saves=saves,projects=len(projects),tasks=sent,answered=answered,failed=failed,open=open_,decided=decided,refused_signins=refused,locks_broken=broken,waiting=waiting,stopped=bool(stop))
+ counts=dict(saves=saves,projects=len(projects),tasks=sent,answered=answered,failed=failed,open=open_,decided=decided,refused_signins=refused,locks_broken=broken,waiting=waiting,people_due=people,people_late=people_late,stopped=bool(stop))
  return f'{hub_name()}: daily digest',body,counts
 def _digest_due(d,now,after=False):
  """Today's digest time (or, with after, the next one from now) as a Unix time, in the digest's own zone."""
@@ -640,12 +651,12 @@ def chat_digest_tick(now=None):
   if now<due or float(d.get('last') or 0)>=due: return False
   conf['digest']['last']=now; _chat_conf_set(c,conf)
  title,body,_counts=chat_digest(now)
- return notify_event('digest',title,body)
+ return notify_event('digest',title,body,open='#home')
 def chat_digest_send_now():
  """Admin (portal): send the daily digest now to the alert destinations that chose it, and show it. sent is false when no destination that is
  on chose the digest (Settings, Alerts) or alerts are off."""
  title,body,counts=chat_digest()
- return dict(title=title,body=body,counts=counts,sent=notify_event('digest',title,body))
+ return dict(title=title,body=body,counts=counts,sent=notify_event('digest',title,body,open='#home'))
 
 # ---- a line on approval alerts in Slack and Teams --------------------------------------------------------------------------------------
 def _chat_hint(kind,msg):

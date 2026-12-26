@@ -256,16 +256,20 @@ def _give_back(hub, task, source, name, before, path, entry):
 
 
 def command(w):
-    """The shell command the worker container runs ("$1" is the task prompt), and its extra argument."""
+    """The shell command the worker container runs ("$1" is the task prompt), and its extra argument. w.think (aihub-1.98.0, effort.py): what the agent is
+    told about how hard to think, words of a fixed table only."""
+    think = ''.join(' ' + x for x in getattr(w, 'think', None) or ())
     if w.plan.engine == 'codex':
         model = w.model.split('/', 1)[1]
         pick = '' if model == 'default' else ' --model "$2"'
         return ('cd /task/source && export CODEX_HOME=/task/plan-home; '
                 '[ -f /task/plan-home/.api-key ] && export CODEX_API_KEY="$(cat /task/plan-home/.api-key)"; '
-                'exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox' + pick + ' "$1"'), model
+                'exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox' + pick + think + ' "$1"'), model
     tier = w.model.split('/', 1)[1]
-    # aihub-1.97.0: when the run is counted (run_cost.py), its transcripts go to the sign-in folder, which this computer can read
-    keep = 'export CLAUDE_CONFIG_DIR=/task/plan-home/claude; ' if getattr(w, 'task', None) and w.task.get('count') is True else ''
+    # aihub-1.97.0: when the run is counted (run_cost.py), or looked after (circles.py, aihub-1.98.0), its transcripts go to the sign-in folder, which this
+    # computer can read
+    keep = 'export CLAUDE_CONFIG_DIR=/task/plan-home/claude; ' if getattr(w, 'task', None) and (w.task.get('count') is True or w.task.get('circles') in ('ask', 'tell')) else ''
     return ('cd /task/source && ' + keep + 'if [ -f /task/plan-home/.oauth-token ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat /task/plan-home/.oauth-token)"; '
             'else export ANTHROPIC_API_KEY="$(cat /task/plan-home/.api-key)"; fi; '
-            'exec claude -p "$1" --model "$2" --dangerously-skip-permissions --output-format text'), tier
+            'exec claude -p "$1" --model "$2"' + think + (' --setting-sources user' if getattr(w, 'contained', False) else '') +   # aihub-1.100.0: contained.py
+            ' --dangerously-skip-permissions --output-format text'), tier

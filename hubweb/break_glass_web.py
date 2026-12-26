@@ -27,7 +27,7 @@ def _form(parts,error=''):
        'records what is done.</p>'+(f'<p class="err" role="alert">{html.escape(error)}</p>' if error else '')+
        f'<form method="post" action="break-glass" autocomplete="off">{boxes}<button type="submit">Use the break-glass code</button></form>'
        '<p><small><a href="portal">Back to sign-in</a></small></p>')
- return oauth_page.shell('Break-glass sign-in',body)
+ return oauth_page.shell('Break-glass sign-in',oauth_page.with_notice(body))
 def _closed(text,status=403):
  return _page(oauth_page.note('Break-glass sign-in',text,o.ISSUER+'/oauth/portal','Back to sign-in',error=True),status)
 def _ready():

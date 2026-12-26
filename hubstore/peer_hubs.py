@@ -43,6 +43,7 @@ from hubstore.identity import ORIGIN, hub_name
 from hubstore.lookups import _manifest, _multi_user, project
 from hubstore.notify import NT_EVENTS
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision, place_project
 from hubstore.save_hooks import register_after
 from hubstore.sealed import SealError, seal, unseal
 from hubstore.settings import HASH_RE, MAX_FILE, MAX_FILES
@@ -210,7 +211,7 @@ def _share_view(c,r):
  k=c.execute('SELECT label,last_seen,read_only,expires FROM tokens WHERE id=?',(r['key'],)).fetchone()
  return dict(id=r['id'],project=r['project'],name=r['name'],can_send=bool(k and not k['read_only']),created=r['created'],by=r['by'],
   key=r['key'],key_label=k['label'] if k else '',last_used=k['last_seen'] if k else None,revoked=k is None,url=r['url'] or _hub_address())
-def peer_share_create(project_id: str,name: str,can_send: bool=True,url: str='',person: str=''):
+def peer_share_create(project_id: str,name: str,can_send: bool=True,url: str='',person: str='',_actor=None):
  """Admin (portal): share a project with another hub. Makes a key limited to this one project (read-only when can_send is false: the other
  hub then only receives), and answers a share code to paste into the other hub's project, Settings tab, Share with another hub. The code holds
  the key: it is shown once, here, and never again. url: the address the other hub reaches this hub at, when it is not this hub's public
@@ -228,7 +229,7 @@ def peer_share_create(project_id: str,name: str,can_send: bool=True,url: str='',
   tokens_revoke(key['id']); raise
  sid='ps_'+secrets.token_hex(6)
  with connect() as c:
-  c.execute('INSERT INTO peer_shares(id,project,key,name,can_send,url,created,by) VALUES(?,?,?,?,?,?,?,?)',(sid,project_id,key['id'],name,int(can_send),url and address,time.time(),''))
+  c.execute('INSERT INTO peer_shares(id,project,key,name,can_send,url,created,by) VALUES(?,?,?,?,?,?,?,?)',(sid,project_id,key['id'],name,int(can_send),url and address,time.time(),_admins.admin_name(_actor) if _actor else 'the hub account'))   # by: for Open to the outside (hubstore/open_doors.py)
  payload=json.dumps(dict(u=address,p=project_id,k=key['token'],n=_cut(hub_name(),60),pn=_cut(p['name'],100)),separators=(',',':')).encode()
  code=CODE_PREFIX+base64.urlsafe_b64encode(payload).decode('ascii').rstrip('=')
  return dict(id=sid,key=key['id'],name=name,project=project_id,can_send=can_send,url=address,code=code,
@@ -415,8 +416,8 @@ def _base_set(c,pid,path,h):
  else:
   c.execute('DELETE FROM peer_gone WHERE project=? AND path=?',(pid,path))
   c.execute('INSERT INTO peer_link_files(project,path,hash) VALUES(?,?,?) ON CONFLICT(project,path) DO UPDATE SET hash=excluded.hash',(pid,path,h))
-def _alert(title,body):
- try: notify_event('peers',_cut(title,120),_cut(body,600),also=('alerts',))
+def _alert(title,body,project='',open=''):
+ try: notify_event('peers',_cut(title,120),_cut(body,600),also=('alerts',),open=open or place_project(project,'settings','peer-hubs-panel'))
  except Exception: pass
 def _problem(row,op,why,outcome='failed',**detail):
  try:
@@ -473,7 +474,7 @@ def _pause_back(row,pid,kind,R,mark,files,first):
  _problem(row,'peer_link_paused',f'The other hub went back to an older version: {what}',outcome='refused',files=len(files))
  _alert(f"Shared project paused: {row['name']} went back to an older version",
   f"{row['name']} looks restored from a backup: {what}. Its older files were not taken in, and nothing crosses. Open the project's Settings tab, "
-  "Share with another hub, and send this hub's version or take theirs.")
+  "Share with another hub, and send this hub's version or take theirs.",pid)
  return 'rewound'
 def _push(peer,row,pid,remote,R,Rm,pushes,upto,them,me,again=''):
  """This hub's changes as one save on the other hub, by the share's key (that hub's rules apply)."""
@@ -570,7 +571,7 @@ def _sync(pid):
   _problem(row,'peer_link_paused',f'{len(clashes)} file(s) changed on both hubs: '+'; '.join(f'{p}: {w}' for p,w in clashes[:5]),outcome='refused',files=len(clashes))
   _alert(f"Shared project paused: {len(clashes)} file(s) changed on both hubs",
    f"This hub and {row['name']} both changed {', '.join(p for p,_ in clashes[:5])}{' and more' if len(clashes)>5 else ''}. Open the project's Settings tab, "
-   'Share with another hub, and keep one side.')
+   'Share with another hub, and keep one side.',pid)
   return 'conflict'
  # Review: the other hub's changes wait for a yes (incoming review), unless this very revision was approved.
  incoming=sorted(set(imports)|set(merged)); waiting=False
@@ -583,7 +584,7 @@ def _sync(pid):
     at=old.get('at') if old.get('rev')==R else time.time())
    with connect() as c: c.execute('UPDATE peer_links SET pending=? WHERE project=?',(json.dumps(pending),pid))
    if old.get('rev')!=R:
-    _alert(f"Changes from {row['name']} wait for your yes",f"{len(files)} file(s) changed on {row['name']} in the project linked to this hub. Settings, Approvals shows them.")
+    _alert(f"Changes from {row['name']} wait for your yes",f"{len(files)} file(s) changed on {row['name']} in the project linked to this hub. Settings, Approvals shows them.",open=place_decision(f'peer:{pid}:{R}'))
   imports={}; merged={}
  # 1. The other hub's side into this hub: one revision.
  new_local=None; too_big=set()
@@ -667,7 +668,7 @@ def _ok(pid,now):
   if not row: return
   s=_settings(c,row)
   c.execute("UPDATE peer_links SET fails=0,alerted=0,last_error='',last_ok=?,last_try=?,next_try=? WHERE project=?",(now,now,now+s['poll'],pid))
- if row['alerted']: _alert(f"Shared project working again: {row['name']}",'This hub reached the other hub again and the project is in step.')
+ if row['alerted']: _alert(f"Shared project working again: {row['name']}",'This hub reached the other hub again and the project is in step.',pid)
 def _failed(pid,e,now):
  kind=getattr(e,'kind','other')
  with connect() as c:
@@ -678,7 +679,7 @@ def _failed(pid,e,now):
   if kind=='limit': wait=max(wait,300)
   alert=not row['alerted'] and (kind=='auth' or fails>=ALERT_AFTER)
   c.execute('UPDATE peer_links SET fails=?,last_error=?,last_try=?,next_try=?,alerted=? WHERE project=?',(fails,_cut(str(e),400),now,now+wait,int(row['alerted'] or alert),pid))
- if alert: _alert(f"Shared project not working: {row['name']}",f"{_cut(str(e),300)} This hub keeps trying; the project's Settings tab, Share with another hub, shows it.")
+ if alert: _alert(f"Shared project not working: {row['name']}",f"{_cut(str(e),300)} This hub keeps trying; the project's Settings tab, Share with another hub, shows it.",pid)
  if fails==1 or alert: _problem(row,'peer_link_failed',str(e),kind=kind,fails=fails)
 def peer_links_tick(now=None,project_id=''):
  """The background thread's work (hubweb/maintenance._peers; tests call it): every link that is due looks at the other hub once. A link
@@ -722,7 +723,7 @@ def _gated(c,task_id,project_id,owner_hold,was_held,gate):
  cur=_IMPORTING.get()
  if not (cur and cur[0]==project_id and cur[1]): return
  if c.execute('INSERT OR IGNORE INTO peer_holds(task,project,name,since) VALUES(?,?,?,?)',(task_id,project_id,_cut(cur[2],60),time.time())).rowcount:
-  _alert(f'A deploy of changes from {cur[2]} waits for your yes','Settings, Approvals: a home computer gets them once you approve.')
+  _alert(f'A deploy of changes from {cur[2]} waits for your yes','Settings, Approvals: a home computer gets them once you approve.',open=place_decision('deploy:'+task_id))
 _tasks.GATES.append(_gate); _tasks.GATED.append(_gated)
 _tasks.GATE_HOLDS['peer']=lambda c,task_id:bool(c.execute('SELECT 1 FROM peer_holds WHERE task=?',(task_id,)).fetchone())
 def _hold_note(c,task):

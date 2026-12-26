@@ -4,7 +4,7 @@ options, so they are grouped here, never removed or renamed."""
 import argparse
 from pathlib import Path
 
-OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'answers')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
+OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'answers', 'undo', 'tools', 'find', 'unsaved', 'signed-updates', 'project-settings')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
 
 MODULE_VERBS = (('lock', 'claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),
                 ('unlock', 'release your locks (aihub.py unlock -h)'),
@@ -110,6 +110,12 @@ def _module_verbs(sub, status_hooks):
                        ('deploys', 'Docker deploys: let the hub\'s owner deploy projects into Docker stacks on this computer, or stop it (aihub.py deploys docker on|off|status); let previews here be opened on other devices (aihub.py deploys previews on|off|status)'),
                        ('answers', 'answer the agents on this computer from any browser you are signed in to: their questions, and the commands they want to run (aihub.py answers on|off|status)'),
                        ('wake', 'let the hub have this computer woken when work waits for it, and let it wake your other computers on this network (aihub.py wake on|off|status)'),
+                       ('undo', 'files back as they were before an agent worked in this folder: this computer keeps such moments for some days (aihub.py undo, undo show N, undo N, undo on|off|status)'),
+                       ('unsaved', 'what is not saved yet in the project folders here, as the hub hears it: counts and times (aihub.py unsaved, unsaved on, unsaved off)'),
+                       ('tools', 'the hub\'s list of tool servers and permissions, and the agents on this computer: what would change, and nothing without your yes here (aihub.py tools, tools apply, tools undo, tools report on|off, tools check, tools off)'),
+                       ('signed-updates', 'take a client from the hub only when a key of yours signed it: key and sign on one computer, trust on the others (aihub.py signed-updates -h)'),
+                       ('project-settings', 'the settings for coding agents that a project carries (hooks, tool servers, permissions): left out when an agent runs alone, until you allow them here (aihub.py project-settings -h)'),
+                       ('find', 'an old conversation with an agent on this computer, by its words (aihub.py find WORDS, find open MARK); let the portal search here too: find on|off|status'),
                        ('rehearse', 'look at this computer as a setup would need it, in a blank folder, changing nothing; offline lets no connection leave it (aihub.py rehearse [--online] [--json])'),
                        ('plan-login', "Docker workers: sign Codex in with a device code, a ChatGPT sign-in of the worker's own kept on the hub (aihub.py plan-login -h)"),
                        ('worker-timings', 'Docker workers: how long attempts here spent in each step, median and 95th percentile (aihub.py worker-timings -h)'),

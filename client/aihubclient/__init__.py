@@ -27,5 +27,11 @@ same version from the hub on first use, each checked against the hub's SHA-256.
   task_talk       a conversation with an agent here, one quick task per message, in the agent's same conversation (aihub-1.93.0, hub 1.241.0)
   task_files      the pictures and files that came with a task, in its folder (aihub-1.93.0, hub 1.241.0)
   cloud_agents    a board task handed to a provider's cloud with its own command and sign-in, and its result brought back (aihub-1.95.0, hub 1.247.0)
+  undo            files as they were before an agent worked in a project folder: what this computer keeps for some days (aihub-1.98.0, docs/undo-on-a-computer.md)
+  tool_list       aihub.py tools: the hub's list of tool servers and permissions, compared with this computer's agents and written after a yes here (aihub-1.99.0, hub 1.279.0)
+  tool_files      the settings files of Claude Code, Codex, Gemini CLI and OpenCode: read, and changed entry by entry (aihub-1.99.0)
+  tool_check      whether a tool server's tools changed since they were allowed: aihub.py tools check (aihub-1.99.0)
+  talk_find       aihub.py find: an old conversation by its words, here and, where that was switched on, for the portal (aihub-1.99.0, hub 1.280.0)
+  undo_back       aihub.py undo: bring them back; what the hub hears of it, and a person's requests in the portal (aihub-1.98.0, hub 1.266.0)
   task_tools      the tools a project's owner approved for board work, as Claude Code allow rules in a task's folder (aihub-1.36.0, hub 1.87.0)
 """

@@ -46,7 +46,8 @@ class RetentionSettingsTests(Base):
                    {'prompts':(None,30,30),'replies':(None,30,30),'activity':(None,7,7),'audit':(365,365,365)})
   self.assertEqual(s['retention'][1]['tasks'],14)   # deploy task output keeps its own 14 days until replies is set
   self.assertEqual((s['mode'],s['scopes'],s['people'],s['limits']),('single',['project'],[],[1,3650]))
-  self.assertIn(self.p,[p['id'] for p in s['projects']]); self.assertEqual([a['what'] for a in s['also']],['Token reports','Scratchpad entries','Project history','Earlier versions of memories'])
+  self.assertIn(self.p,[p['id'] for p in s['projects']]); self.assertEqual([a['what'] for a in s['also']],['Token reports','Scratchpad entries','Project history','Earlier versions of memories','Requests to bring files back on a computer','Requests to save a project folder on a computer','Errors in the log of an app deployed by a computer, after they were last seen',
+   'How the list of tools stands on each computer'])
  def test_times_are_checked_saved_and_put_back(self):
   s=store.data_retention_set(prompts=10,replies=90,activity=2,audit=120)
   self.assertEqual({k['kind']:k['keeps'] for k in s['retention']},{'prompts':10,'replies':90,'activity':2,'audit':120})

@@ -252,7 +252,7 @@ class PreviewOpenLimitsTests(_Preview,_Base):
   begin('/read'); begin('/not'); asks=[]
   while len(asks)<2: d=self.got(self.call(batch)); batch=d['batch']; asks+=d['requests']
   for a in asks: self.assertEqual(self.say(a,text,headers=html_),{'stop':False})
-  n,tail=end(ss[-2]); self.assertEqual(tail,b'0\r\n\r\n'); self.assertGreater(n,len(text)*8); self.assertEqual(page.kept,len(text)); self.rpc('preview_open_set',on=False); self.until(lambda: relay._KEPT[0]==before,15); self.assertNotEqual(end(ss[-1])[1],b'0\r\n\r\n')
+  n,tail=end(ss[-2]); self.assertEqual(tail,b'0\r\n\r\n'); self.assertGreater(n,len(text)*8); self.until(lambda: page.kept==len(text)); self.rpc('preview_open_set',on=False); self.until(lambda: relay._KEPT[0]==before,15); self.assertNotEqual(end(ss[-1])[1],b'0\r\n\r\n')
   self.assertEqual((len(held),any(held)),(5,False))   # let go of at once, not when Python tidies up
  def test_a_computer_that_is_off_keeps_nothing_of_what_was_asked(self):
   b=self.up(); line=relay._line(self.box)

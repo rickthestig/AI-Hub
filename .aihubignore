@@ -10,6 +10,7 @@ deploy/host/config.json
 .venv
 client/.client-base/*
 client/.client-versions/*
+client/.client-trial/*
 client/*.bak
 deploy/demo/data/*
 deploy/demo/web-token

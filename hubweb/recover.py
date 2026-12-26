@@ -2,9 +2,10 @@
 inside the hub's container (docker exec <container> python -m hubweb.recover ...; `docker ps` shows its name, which differs per install);
 without Docker, from the hub's folder with AI_DATA set to its data folder.
   python -m hubweb.recover --enable-portal   turn portal sign-in ON (refuses unless a factor is enrolled AND someone signed in at /oauth/portal in the last 15 minutes)
-  python -m hubweb.recover                   OFF: portal sign-in off, every browser signed out, lockouts cleared, registration window closed
+  python -m hubweb.recover                   OFF: portal sign-in off, every browser signed out, lockouts cleared, registration window closed,
+                                             and the passkeys-only rule off
   python -m hubweb.recover --reset-factors   as above, and delete every passkey, the password and the authenticator (enroll again afterwards)"""
-import sys, time
+import json, sys, time
 import store
 from hubweb import first_run, login_creds as lc, portal_login
 def enable():
@@ -19,10 +20,16 @@ def disable(reset_factors=False):
   c.execute("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window')")
   c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM sso_sessions'); c.execute('DELETE FROM sso_requests')
   c.execute('DELETE FROM break_glass_sessions'); c.execute('DELETE FROM oauth_requests')
+  rules=c.execute("SELECT value FROM meta WHERE key='signin_rules'").fetchone()   # 1.282.0: a lost passkey must not keep the password out
+  if rules:
+   try: kept={k:v for k,v in json.loads(rules[0]).items() if k!='passkeys_only'}
+   except (TypeError,ValueError,AttributeError): kept={}   # damaged: the rules start over
+   if kept: c.execute("UPDATE meta SET value=? WHERE key='signin_rules'",(json.dumps(kept,sort_keys=True),))
+   else: c.execute("DELETE FROM meta WHERE key='signin_rules'")
   if reset_factors:
    c.execute("DELETE FROM login_secrets WHERE kind IN ('password','totp','reg_challenge','setup_more')")
    c.execute('DELETE FROM login_passkeys'); c.execute('DELETE FROM sso_owner')
- lc.clear_failures()
+ store.signin_rules_forget(); lc.clear_failures()
  note=''
  if first_run.enabled(): note=' Create a new sign-in at /ai/oauth/setup with the setup code.' if reset_factors else ' This hub has no other login: sign in again at /ai/oauth/portal (it turns sign-in back on when the hub restarts).'
  return 'Portal sign-in is off, sessions cleared, lockouts cleared.'+(' All sign-in factors were removed.' if reset_factors else '')+note

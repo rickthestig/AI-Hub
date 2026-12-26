@@ -78,6 +78,12 @@ def run(hub, t, folder, ms, entries, reg, opts):
         if not Path(cwd).is_dir():
             raise task_talk.Gone('The folder of that session is no longer on the computer.')
         spec = reg[agent]
+        try:   # aihub-1.100.0: the project's own settings stay out of a run with nobody there (contained.py)
+            project = (hub.load(Path(root) / '.aihub' / 'state.json') or {}).get('project') or ''
+        except (OSError, ValueError, AttributeError):
+            project = ''
+        left = hub.client_part('contained').leave_out(hub, agent, spec, ms.agent_bin(spec), cwd, project)
+        entry = dict(entry, contained=left.args)
         first = argv(ms, spec, entry, words, session, new)   # what cannot run leaves the note, and the session, as they were
         mine = {'agent': agent, 'session': new or session, 'root': str(root), 'cwd': cwd, 'at': time.time()}
         if ask:
@@ -86,11 +92,13 @@ def run(hub, t, folder, ms, entries, reg, opts):
             with contextlib.suppress(OSError):
                 path.unlink()   # answered: not offered again
         label = ms.entry_label(entry, reg)
-        tasks._report(hub, t['id'], 'running', label + ' in ' + Path(root).name)
+        tasks._report(hub, t['id'], 'running', label + ' in ' + Path(root).name + (', without the settings for agents that the project carries' if left else ''))
         # AIHUB_UNATTENDED: this run asks nobody anything, and is not the conversation a later pickup carries on
-        env = dict(tasks._run_env(hub, agent, [], None) or os.environ, AIHUB_TASK_ID=t['id'], AIHUB_UNATTENDED='1')
+        env = dict(tasks._run_env(hub, agent, [], None) or os.environ, AIHUB_TASK_ID=t['id'], AIHUB_UNATTENDED='1', **left.env)
         tasks._check_lease(t)
         task_talk.tell(hub, t, agent=agent)
+        if hasattr(hub, 'undo_keep'):   # aihub-1.98.0: it works in the project's own folder (undo.py)
+            hub.undo_keep(root, agent, 'task', 15.0)
         minutes, live = float(opts.get('minutes', tasks.MINUTES)), task_live.current(t['id'])
         if live:
             code, out, err = task_live.run(lambda more, so_far: first if more is None else argv(ms, spec, entry, more, mine['session']), cwd, minutes, env, live)

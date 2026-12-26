@@ -28,6 +28,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut, clean_path
 from hubstore.lookups import _manifest, project
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project, place_task
 
 TRIGGERS=('minor','patch','major'); REWRITES=('agent','ask','never')
 DEFAULTS=dict(on=None,trigger='minor',version_file='',readmes=['README.md'],hold_push=True,rewrite='agent',guidance='',
@@ -419,7 +420,7 @@ def _step(project_id,now):
    tid=r['task'] if r['state']=='refreshing' else r['rewrite_task']; t=_board_task(c,tid)
    if t is None or t['status']=='cancelled':
     _end(c,r,'cancelled',now,'The board task was cancelled' if t else 'The board task was removed'); released=True
-    alerts.append(('README refresh cancelled: '+_cut(name,60),'Its board task was '+('cancelled' if t else 'removed')+'. The push to Git no longer waits for it.'))
+    alerts.append(('README refresh cancelled: '+_cut(name,60),'Its board task was '+('cancelled' if t else 'removed')+'. The push to Git no longer waits for it.',place_project(project_id,'settings','readme-refresh-panel')))
    elif t['status']=='done':
     kind,why=_verdict(t['result'])
     msg=_commit_message(t['result']) if s['commit_message'] else ''
@@ -429,7 +430,7 @@ def _step(project_id,now):
      if s['rewrite']=='ask':
       c.execute("UPDATE readme_runs SET state='asking',updated=? WHERE id=?",(now,r['id']))
       alerts.append((f'README of {_cut(name,60)} needs a full run?',f"The refresh for {r['to_version'] or 'this version'} says: {why or 'a full README run is needed'}. "
-       "Decide in the project's Settings tab, README refresh. The push to Git waits for your answer."))
+       "Decide in the project's Settings tab, README refresh. The push to Git waits for your answer.",place_project(project_id,'settings','readme-refresh-panel')))
      else: add.append(('rewrite',r['id'],t['result']))
     else:
      _end(c,r,'done',now,why if kind=='rewrite' else ''); released=True
@@ -437,7 +438,7 @@ def _step(project_id,now):
    elif t['status']=='todo' and not r['alerted'] and now-r['updated']>=WAIT_ALERT and s['hold_push']:
     c.execute('UPDATE readme_runs SET alerted=1 WHERE id=?',(r['id'],))
     alerts.append((f'README refresh of {_cut(name,60)} waits for an agent','No agent on the board has taken it yet, so the push to Git waits too. '
-     "Check the board's agents, or press Send without waiting in the project's Settings tab, README refresh."))
+     "Check the board's agents, or press Send without waiting in the project's Settings tab, README refresh.",place_task(tid)))
   if not [r for r in _runs(c,project_id) if r['state']!='waiting']:   # the next waiting run goes once nothing else is out
    nxt=_runs(c,project_id,('waiting',))
    if nxt:
@@ -470,7 +471,7 @@ def _step(project_id,now):
   with connect() as c:
    if what=='refresh': c.execute("UPDATE readme_runs SET state='refreshing',task=?,why='',updated=? WHERE id=?",(tid,now,rid))
    else: c.execute("UPDATE readme_runs SET state='rewriting',rewrite_task=?,updated=? WHERE id=?",(tid,now,rid))
- for title,body in alerts: notify_event('board',title,body)
+ for title,body,to in alerts: notify_event('board',title,body,open=to)
  if released: _wake(git=True)
 def readme_refresh_tick(now=None):
  """The background look (hubweb/maintenance._board, after the board's own; tests call it): every project where the README refresh is on."""

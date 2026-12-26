@@ -553,6 +553,8 @@ def deploy(hub, root, entry, project, revision):
             image, _, image_id = line.partition('\t')
             if image and image_id:
                 before.append((image.strip(), image_id.strip()))
+    if hasattr(hub, 'app_errors_tick') and not preview:
+        hub.client_part('app_errors').before_deploy(hub, project)   # aihub-1.99.0: the containers that go now take their log with them
     moving = elsewhere(project, stack)
     if moving:
         out.append('Moving this project out of ' + ', '.join(sorted({m['stack'] or '(no stack)' for m in moving}))

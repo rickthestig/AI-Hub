@@ -226,6 +226,14 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'network exists'): self.d.stage('candidate',temp)
         self.assertEqual(calls,[('docker','network','create','--internal',m.NETWORK)])
 
+    def test_the_image_can_come_from_another_file_of_the_revision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve(); (root/'deploy').mkdir(); (root/'deploy'/'Other').write_text('FROM x')
+            self.assertEqual(m.image_file(root,{}),[])
+            self.assertEqual(m.image_file(root,{'AI_HUB_IMAGE_FILE':'deploy/Other','AI_HUB_IMAGE_TARGET':'hub'}),['--file',str(root/'deploy'/'Other'),'--target','hub'])
+            for bad in ({'AI_HUB_IMAGE_TARGET':'hub'},{'AI_HUB_IMAGE_FILE':'deploy/None'},{'AI_HUB_IMAGE_FILE':'../Other'}):
+                with self.assertRaises((RuntimeError,ValueError)): m.image_file(root,bad)
+
     def test_recreate_never_rebuilds_or_pulls(self):
         calls=[]
         def command(*args,**kwargs): calls.append(args); return 'sha256:candidate'
@@ -264,6 +272,33 @@ class PortalCheckTests(unittest.TestCase):
         self.script(2,'no Chromium')
         self.run_check(AIHUB_PORTAL_CHECK_PYTHON=sys.executable)
         with self.assertRaisesRegex(RuntimeError,'cannot run on this computer'): self.run_check(AIHUB_PORTAL_CHECK_PYTHON=sys.executable,AIHUB_PORTAL_CHECK='required')
+
+    def in_image(self,code,**env):
+        """The check with an image named: the docker command is recorded, not run."""
+        self.script(0); calls=[]
+        def run(args,**kw): calls.append(args); return m.subprocess.CompletedProcess(args,code,stdout='checked in a container')
+        with patch.object(m.subprocess,'run',run): self.run_check(AIHUB_PORTAL_CHECK_IMAGE='ai-hub-portal-check',**env)
+        return calls
+
+    def test_an_image_wins_over_the_computers_own_python(self):
+        calls=self.in_image(0,AIHUB_PORTAL_CHECK_PYTHON=sys.executable)
+        self.assertEqual(len(calls),1); args=calls[0]; line=' '.join(args)
+        self.assertEqual(args[:2],['docker','run']); self.assertNotIn(sys.executable,args)
+        for part in ('--network none','--read-only','--cap-drop ALL',f'{self.snap}:/app:ro',f'{self.root}/ai-hub-layout/r7:/out',f'{m.GATE_LABEL}=1',
+                     'ai-hub-portal-check python portal_tests/layout_check.py --out /out'): self.assertIn(part,line)
+
+    def test_a_missing_image_is_a_skip_unless_required_and_problems_refuse(self):
+        self.in_image(125)
+        with self.assertRaisesRegex(RuntimeError,'cannot run on this computer'): self.in_image(125,AIHUB_PORTAL_CHECK='required')
+        with self.assertRaisesRegex(RuntimeError,'Portal layout check failed'): self.in_image(1)
+
+    def test_a_container_out_of_time_is_removed_by_its_name(self):
+        self.script(0); calls=[]
+        def run(args,**kw):
+            calls.append(args)
+            if args[1]=='run': raise m.subprocess.TimeoutExpired(args,900)
+        with patch.object(m.subprocess,'run',run), self.assertRaises(m.subprocess.TimeoutExpired): self.run_check(AIHUB_PORTAL_CHECK_IMAGE='x')
+        self.assertEqual(calls[1][:3],['docker','rm','--force']); self.assertEqual(calls[1][3],calls[0][calls[0].index('--name')+1])
 
 if __name__=='__main__': unittest.main()
 

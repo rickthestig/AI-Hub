@@ -13,7 +13,7 @@ function ruleTryPast(g,io){
   note.append('What was paused or turned off back then is not known, so it is not counted. Nothing was started or sent.');
   for(const x of g.rows){
     const p=eventRuleNode('p',undefined,'small-note event-rule-run');p.append(ruleTryPill(x.state),' ',io.time(x.at),' · '+x.what+(x.why?'. '+x.why:''));box.append(p);
-    if(x.title||x.text){const d=eventRuleNode('details');d.append(eventRuleNode('summary',g.then==='alert'?'The alert':'The item: '+x.title),eventRuleNode('pre',(g.then==='alert'?x.title+'\n\n':'')+x.text));box.append(d)}
+    if(x.title||x.text){const d=eventRuleNode('details');d.append(eventRuleNode('summary',g.then==='alert'?'The alert':(g.then==='person'?'The task: ':'The item: ')+x.title),eventRuleNode('pre',(g.then==='alert'?x.title+'\n\n':'')+x.text));box.append(d)}
   }
   if(g.more)box.append(eventRuleNode('p',`${g.more} more before that.`,'muted small-note'));
   return box;

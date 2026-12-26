@@ -39,6 +39,7 @@ from hubstore import hosted_limits
 from hubstore.teamwork import hub_mode
 from hubstore.guardrails import key_turned_away as _guardrail_away
 from hubstore.policy import Forbidden
+from hubstore.signin_rules import session_limits, sessions_trim, signin_rules
 from hubstore.users import ADMIN_ROLES, PERSON_ROLES, RANK, _audit, _end_work, _key_turned_away, _keys_of, _lower, _person, _person_projects_view, _row
 
 SSO_FRESH,SSO_IDLE,SSO_ABSOLUTE=300,2*3600,8*3600
@@ -134,6 +135,11 @@ def sso_providers():
    invites=[dict(user=r['user'],name=people.get(r['user'],'A removed person'),provider=r['provider'],email=r['email'],created=r['created'])
             for r in c.execute('SELECT * FROM sso_invites ORDER BY created DESC')],
    roles=list(PERSON_ROLES),auth_methods=list(SSO_AUTH_METHODS),owner=_owner_links(c))
+def _strength(name,value):
+ """acr or amr values as they are kept: ask_acr one line for the provider, the others a list to compare with."""
+ items=value.replace(',',' ').split() if isinstance(value,str) else value
+ if not isinstance(items,list) or len(items)>20 or not all(isinstance(x,str) and re.fullmatch(r'[\x21\x23-\x5b\x5d-\x7e]{1,200}',x) for x in items): raise ValueError(f'{name}: up to 20 values without spaces')
+ return ' '.join(items) if name=='ask_acr' else list(dict.fromkeys(items))
 def _sso_seal(secret,provider_id):
  """A provider's client secret as it is stored (1.99.0): sealed (hubstore/sealed.py), bound to the provider."""
  from hubstore.sealed import seal
@@ -146,7 +152,8 @@ def _sso_open(stored,provider_id):
  except SealError: return ''
 def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secret: str | None=None,auth: str='client_secret_basic',
                      scopes: str='openid email profile',groups_claim: str='groups',email_domains=None,default_role: str='',rules: list | None=None,
-                     sync: bool=True,create_people: bool=True,enabled: bool=True):
+                     sync: bool=True,create_people: bool=True,enabled: bool=True,ask_acr: str | None=None,
+                     require_acr: list | None=None,require_amr: list | None=None):
  """Admin (portal), fresh sign-in only: add a sign-in provider, or change one (by its id). On a one-person hub (hub 1.47.0) only the provider's
  own settings (name, issuer, client, auth, scopes, enabled) change: it signs in only the account you link (sso_owner_link_begin), rules,
  default_role and email_domains are refused, and a new provider creates nobody and lets nobody else in if the hub becomes multi-user. name: the button's words ("Sign in
@@ -159,7 +166,10 @@ def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secr
  away). rules: [{"group", "role", optional "project"}]: a group gives that hub-wide role, or that role in one project; [{"group", "admin"}]
  gives a hub admin role (owner, security, people or auditor; hub 1.45.0). sync: every sign-in
  sets the role and the rule-made memberships again from the groups. create_people: a first sign-in creates the person (off: only people you
- invited sign in). enabled: off hides the button and refuses sign-ins."""
+ invited sign in). enabled: off hides the button and refuses sign-ins. How strongly the provider checked the person (hub 1.282.0; null keeps what is
+ set, empty asks for nothing): require_acr and require_amr turn away a sign-in whose ID token does not carry one of these acr (or Entra acrs)
+ values, or one of these amr values, such as phr and phrh, or hwk, sc and fido; ask_acr: the acr_values the hub sends to ask for it (empty: the
+ require_acr values)."""
  if not isinstance(sync,bool) or not isinstance(create_people,bool) or not isinstance(enabled,bool): raise ValueError('sync, create_people and enabled are true or false')
  name=_text(name,'name',60); issuer=_url(issuer,'issuer'); client_id=_text(client_id,'client_id',200)
  if auth not in SSO_AUTH_METHODS: raise ValueError('auth must be client_secret_basic, client_secret_post or none')
@@ -167,6 +177,7 @@ def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secr
  if not isinstance(groups_claim,str) or len(groups_claim)>100 or (groups_claim and not re.fullmatch(r'[A-Za-z0-9_:./-]+',groups_claim)): raise ValueError('groups_claim: a claim name such as groups')
  if default_role not in ('',)+PERSON_ROLES: raise ValueError("default_role must be '', viewer, member or maintainer")
  if client_secret is not None and (not isinstance(client_secret,str) or len(client_secret)>500): raise ValueError('client_secret must be text')
+ strength={k:_strength(k,v) for k,v in (('ask_acr',ask_acr),('require_acr',require_acr),('require_amr',require_amr)) if v is not None}
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -177,7 +188,8 @@ def sso_provider_set(name: str,issuer: str,client_id: str,id: str='',client_secr
    if rules or default_role or _domains(email_domains): raise ValueError(SSO_TEAM_ONLY)
    was=json.loads(old['data']) if old else dict(email_domains=[],default_role='',rules=[],sync=True,create_people=False)
    team={k:was[k] for k in ('email_domains','default_role','rules','sync','create_people')}
-  data=dict(name=name,issuer=issuer,client_id=client_id,auth=auth,scopes=' '.join(scopes.split()),groups_claim=groups_claim,enabled=enabled,**team)
+  data=dict(name=name,issuer=issuer,client_id=client_id,auth=auth,scopes=' '.join(scopes.split()),groups_claim=groups_claim,enabled=enabled,**team,
+   **dict({k:v for k,v in (json.loads(old['data']) if old else {}).items() if k in ('ask_acr','require_acr','require_amr')},**strength))
   if old and (json.loads(old['data'])['issuer'],json.loads(old['data'])['client_id'])!=(issuer,client_id):
    _owner_drop(c,id,'its issuer or client changed')   # the linked account is someone at the old issuer and client
   secret=client_secret if client_secret is not None else (old['secret'] if old else None)
@@ -370,27 +382,28 @@ def _portal_key(c,user):
 def sso_session_create(user,provider_id,fresh_until=None):
  """A browser session for a person who just signed in: returns (cookie value, portal key). Fresh for SSO_FRESH seconds unless fresh_until is given."""
  token=secrets.token_urlsafe(32); now=time.time()
- fresh=now+SSO_FRESH if fresh_until is None else float(fresh_until)
+ fresh=now+SSO_FRESH if fresh_until is None else float(fresh_until); idle,whole=session_limits('team')   # 1.282.0: or shorter, by the owner's sign-in rules
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); c.execute('DELETE FROM sso_sessions WHERE created<? OR last_seen<?',(now-SSO_ABSOLUTE,now-SSO_IDLE))
+  c.execute('BEGIN IMMEDIATE'); c.execute('DELETE FROM sso_sessions WHERE created<? OR last_seen<?',(now-whole,now-idle))
   key=_portal_key(c,user); c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,key))
   c.execute('INSERT INTO sso_sessions VALUES(?,?,?,?,?,?,?)',(_h(token),user,provider_id,key,now,now,fresh))
+  sessions_trim(c,'sso_sessions',signin_rules()['team_sessions'],user)
  return token,key
-def sso_session(token):
+def sso_session(token,away=0):
  """The person a cookie signs in, as {user, name, key, provider, fresh}, or None: an unknown or expired session, a one-person hub, a disabled
  or removed person, or a portal key the owner revoked (which signs them out)."""
  if not token or not isinstance(token,str) or len(token)>200: return None
- now=time.time()
+ now=time.time(); idle,whole=session_limits('team')
  with connect() as c:
   r=c.execute('SELECT * FROM sso_sessions WHERE hash=?',(_h(token),)).fetchone()
   if not r: return None
   u=c.execute('SELECT name,disabled FROM users WHERE id=?',(r['user'],)).fetchone()
   live=c.execute('SELECT 1 FROM token_users WHERE token=? AND user=?',(r['key'],r['user'])).fetchone()
-  if r['created']<now-SSO_ABSOLUTE or r['last_seen']<now-SSO_IDLE or not u or u['disabled'] or not live:
+  if r['created']<now-whole or r['last_seen']<now-idle or not u or u['disabled'] or not live:
    c.execute('DELETE FROM sso_sessions WHERE hash=?',(r['hash'],)); return None
   if hub_mode(c)!='multi': return None   # kept, so switching back to multi-user restores it within its life
-  if now-r['last_seen']>60:
-   c.execute('UPDATE sso_sessions SET last_seen=? WHERE hash=?',(now,r['hash']))
+  if now-away-r['last_seen']>60:   # away: signin_rules.idle_from
+   c.execute('UPDATE sso_sessions SET last_seen=? WHERE hash=?',(now-away,r['hash']))
    c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,r['key']))   # in use, so the owner's idle-key pause never catches it
   away=_key_turned_away(c,r['key']) or _guardrail_away(c,r['key'])   # the stop switch, or the owner pausing this key (1.42.0)
   return dict(user=r['user'],name=u['name'],key=r['key'],provider=r['provider'],fresh=r['fresh_until']>now,refused=away or '')

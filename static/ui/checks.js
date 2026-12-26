@@ -4,7 +4,7 @@
 (() => {
 const {$, el, button, plural, ago, bytes, cachedRead, onApi, getProjects, activitySavesSince, perDay, barChart, growBars, isOnline, lastSeen} = window.AIHubUI;
 const DAYS = 14;
-let box, list, chartBox, status = null, usage = [], seq = 0;
+let box, list, fineBox, fineList, chartBox, status = null, usage = [], seq = 0;
 
 function older(mine, latest) {
   const n = v => (String(v).match(/\d+/g) || []).slice(0, 3).map(Number), a = n(mine), b = n(latest);
@@ -35,7 +35,7 @@ function checks(s, pcs, latest) {
   const bk = s.backup;
   if (bk) {
     const age = bk.last_ok ? now - bk.last_ok : Infinity, every = (bk.hours || 24) * 3600;
-    if (bk.last_error) out.push(['bad', 'The last backup failed', String(bk.last_error), ['Back up now', () => { const b = document.querySelector('#status-warnings .backup-line button'); if (b) b.click(); }]]);
+    if (bk.last_error) out.push(['bad', 'The last backup failed', String(bk.last_error), ['Back up now', () => { const b = document.querySelector('#status-view .section-title .backup-line button'); if (b) b.click(); }]]);
     else if (!bk.enabled) out.push(['warn', 'Scheduled backups are off', `${plural(bk.count || 0, 'backup')} kept`]);
     else if (age > 2 * every) out.push(['warn', bk.last_ok ? `Last backup ${ago(bk.last_ok)}` : 'No backup yet', `Scheduled every ${bk.hours} h`]);
     else out.push(['ok', `Backed up ${ago(bk.last_ok)}`, `${plural(bk.count || 0, 'backup')} kept · ${bytes(bk.bytes || 0)} · every ${bk.hours} h`]);
@@ -46,9 +46,10 @@ function checks(s, pcs, latest) {
   }
   const real = pcs.filter(p => p && p.id);
   if (real.length) {
-    const off = real.filter(p => now - lastSeen(p) > 86400), on = real.filter(isOnline);
+    const away = real.filter(p => p.uses === 'sleeps' && !isOnline(p));   // 1.262.0: a computer that comes and goes is no warning
+    const off = real.filter(p => p.uses !== 'sleeps' && now - lastSeen(p) > 86400), on = real.filter(isOnline), rest = away.map(p => `${p.name}: ${window.computerUse ? window.computerUse.word(p) : 'comes and goes'}`).join('. ');
     out.push([off.length ? 'warn' : 'ok', `${on.length} of ${plural(real.length, 'computer')} online now`,
-      off.length ? `Not seen for over a day: ${off.map(p => `${p.name} (${ago(lastSeen(p))})`).join(', ')}` : 'Every computer checked in within the last day.', ['Computers', goTo('connections-tab')]]);
+      [off.length ? `Not seen for over a day: ${off.map(p => `${p.name} (${ago(lastSeen(p))})`).join(', ')}` : away.length ? '' : 'Every computer checked in within the last day.', rest].filter(Boolean).join('. '), ['Computers', goTo('connections-tab')]]);
     if (latest) {
       const behind = [], pinned = [];
       for (const p of real) for (const c of p.clients || []) {
@@ -60,7 +61,7 @@ function checks(s, pcs, latest) {
       else out.push(['ok', pinned.length ? `Every client is on ${latest} or pinned` : `Every client is on ${latest}`, kept]);
     }
   }
-  if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} failed in the last 7 days`, 'The failed rows are marked in Recent device tasks.', ['Show', popTo('tasks', 'task-list')]]);
+  if (s.tasks_failed_7d) out.push(['bad', `${plural(s.tasks_failed_7d, 'device task')} still ${s.tasks_failed_7d === 1 ? 'fails' : 'fail'}`, 'What was put right since is not counted. The failed rows are marked in Recent device tasks.', ['Show', popTo('tasks', 'task-list')]]);
   if (s.tasks_pending) out.push(['warn', `${plural(s.tasks_pending, 'device task')} waiting for a computer`, '', ['Show', popTo('tasks', 'task-list')]]);
   if (s.handoffs_pending) out.push(['warn', `${plural(s.handoffs_pending, 'handoff')} not picked up yet`, 'The receiving computer picks it up when it next checks in.', ['Show', popTo('handoffs', 'status-handoffs')]]);
   for (const u of usage) {
@@ -95,7 +96,13 @@ async function load() {
   if (!status) return;
   const [pcs, latest] = await Promise.all([cachedRead('computers_list').catch(() => []), cachedRead('client_latest', {}, 300e3).catch(() => ({}))]);
   if (mine !== seq) return;
-  list.replaceChildren(...checks(status, Array.isArray(pcs) ? pcs : [], (latest && latest.client) || status.client || '').map(c => row(...c)));
+  // 1.287.0: what is fine is one line that opens, so the list says what is worth a look
+  const all = checks(status, Array.isArray(pcs) ? pcs : [], (latest && latest.client) || status.client || ''), fine = all.filter(c => c[0] === 'ok'), ask = all.filter(c => c[0] !== 'ok');
+  list.replaceChildren(...ask.map(c => row(...c)));
+  list.hidden = !ask.length;
+  fineList.replaceChildren(...fine.map(c => row(...c)));
+  fineBox.hidden = !fine.length;
+  fineBox.firstElementChild.textContent = ask.length ? `Fine (${fine.length})` : `Everything is fine (${fine.length})`;
   box.hidden = false;
   drawChart().catch(() => {});
 }
@@ -110,7 +117,10 @@ function startChecks() {
   const left = el('article', 'panel ui-panel');
   left.append(el('h3', '', 'Checks'));
   list = el('ul', 'checks');
-  left.append(list);
+  fineBox = el('details', 'checks-fine');
+  fineList = el('ul', 'checks');
+  fineBox.append(el('summary'), fineList);
+  left.append(list, fineBox);
   const right = el('article', 'panel ui-panel');
   right.append(el('h3', '', 'Saves per day'));
   chartBox = el('div', 'ui-chart');

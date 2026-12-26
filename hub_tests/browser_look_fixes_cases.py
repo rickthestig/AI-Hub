@@ -50,8 +50,8 @@ class BrowserLookFixesStyleTests(unittest.TestCase):
         css = self.read('style.css'); index = self.read('index.html')
         self.assertIn('.ghost{background:transparent;border-color:transparent;color:var(--text-2)}', css)   # not restyled: other buttons use it
         self.assertIn('<button id="home-task" type="button" hidden>New task</button>', index)
-        self.assertIn('<button class="sm" id="home-refresh" type="button">Refresh</button>', index)
-        self.assertIn("el('button','File explorer','sm')", self.read('js/file-explorer.js'))
+        self.assertIn('<button class="ghost sm" id="home-refresh" type="button">Refresh</button>', index)
+        self.assertIn("el('button','File explorer','chip')", self.read('js/file-explorer.js'))
         self.assertIn("prButton('project-edit','sm')", self.read('js/project-rename.js'))
         self.assertNotIn("'sm ghost'", self.read('js/project-templates.js'))
 

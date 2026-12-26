@@ -68,6 +68,7 @@ function projectCopyPlace(){
   const edit=$('project-edit'),meta=document.querySelector('.project-heading .ph-meta'),more=$('settings-project-edit');
   if(edit)edit.after(make('project-copy','sm'));else if(meta)meta.append(make('project-copy','sm'));
   if(more)more.after(make('settings-project-copy',''));
+  if(typeof projectMenu==='function')projectMenu();   // into the header's More
 }
 async function renderProjectCopy(){   // with the rest of a project's page (static/js/handoffs.js renderDetailExtras)
   if(!current||!$('project-description'))return;

@@ -74,7 +74,9 @@ def _receivers(c,now,o):
   if until>now: spent.setdefault(_spent_scope(r['device'],o,multi,people),set()).add(r['agent'])
  catalog=_catalog(c)   # 1.64.0: the agents and models each client reports (its enrollment list can be cut short)
  out=[]
- for r in c.execute('SELECT id,label,info,last_seen,enrolled,fingerprint,restricted,expires FROM tokens ORDER BY id'):
+ keys=c.execute('SELECT id,label,info,last_seen,enrolled,fingerprint,restricted,expires FROM tokens ORDER BY id').fetchall()
+ if hasattr(c,'know'): c.know([r['id'] for r in keys])   # 1.275.0: what is asked about each key is read at once (hubstore/read_sets.py)
+ for r in keys:
   k=_client(r); s=conf.get(r['id']); cat=catalog.get(r['id'],{})
   out.append(dict(id=r['id'],label=r['label'],hostname=k['hostname'],pc=_pc(r['fingerprint']) if r['fingerprint'] else '',app=_is_connector(r['id']),
    files=files_key(c,r['id']),   # 1.241.0: its client can take a task's files

@@ -1015,7 +1015,8 @@ def _act_on(pid,id,action,name):
   if action=='start':
    if b!='yes': raise ValueError('It does not wait for a yes')
    part=_open_part(c,it['task'])
-   for x in {t['id'],part['id']}: c.execute('UPDATE board_tasks SET needs_yes=0,updated=? WHERE id=?',(now,x))
+   from hubstore.board_plans import plan_said_yes
+   for x in {t['id'],part['id']}: c.execute('UPDATE board_tasks SET needs_yes=0,updated=? WHERE id=?',(now,x)); plan_said_yes(c,x)   # 1.264.0: its plan asks for no second one
    _put(c,it['id'],now,runs=0,**(dict(note='') if it['note']==GW_OFTEN else {}))
    _bd._event(c,t['id'],'Approved by '+name,now)
   else:

@@ -20,6 +20,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.holds import HELD_PROJECTS
 from hubstore.notify_send import notify_event
+from hubstore.places import place
 from hubstore import recipe_flows as _rf, recipes as _fs_recipes, routines as _fs_routines
 from hubstore.routines import _canon, _next, _parse, _tzdata, _when, _zone, TZ_RE
 
@@ -93,6 +94,7 @@ def _fs_busy(c,id):
  run=c.execute("SELECT * FROM recipe_flow_runs WHERE routine=? AND state='running' ORDER BY started DESC LIMIT 1",(id,)).fetchone()
  if run:
   gate=next((s for s in json.loads(run['steps']) if _rf._can_approve(c,run,s)),'')
+  if not gate and any(x.get('ask') and not x.get('over') for x in json.loads(run['steps']).values()): return 'Its last run still waits for a person'   # 1.276.0
   return f'Its last run still waits for your approval of {gate}' if gate else 'Its last run is still going'
  run=c.execute('SELECT steps FROM recipe_flow_runs WHERE routine=? ORDER BY started DESC LIMIT 1',(id,)).fetchone()
  ids=[x['task'] for x in json.loads(run['steps']).values() if x.get('task')] if run else []
@@ -164,7 +166,7 @@ def _fs_start(f,how,event,now,since=None,detail='',cap=FS_DAY[2]):
     c.execute('UPDATE flow_starts SET fails=fails+1 WHERE routine=?',(f['id'],)); r=_fs_row(c,f['id'])
     if r and r['enabled'] and r['fails']>=FS_FAILS_OFF: off=_fs_off(c,f['id'],f'It could not start {FS_FAILS_OFF} times in a row, the last time: {said}',now)
  _fs_trail(f,how,state,event,rid if state=='started' else '',said if state=='failed' else '')
- if off: notify_event('board','A flow no longer starts by itself',f"{f['name']}: {off}")
+ if off: notify_event('board','A flow no longer starts by itself',f"{f['name']}: {off}",open=place('connections','flow',f['id']))
  return dict(state=state,detail=said,run=rid if state=='started' else '')
 def _fs_off(c,id,why,now):
  why=_cut(why,300)
@@ -277,10 +279,10 @@ def _fs_tell(now):
   for l in c.execute("SELECT l.id,l.told,l.run,r.name FROM flow_start_log l JOIN recipe_flow_runs x ON x.id=l.run JOIN routines r ON r.id=l.routine WHERE x.state='running'").fetchall():
    run=c.execute('SELECT * FROM recipe_flow_runs WHERE id=?',(l['run'],)).fetchone(); told=json.loads(l['told'])
    fresh=[s for s in json.loads(run['steps']) if s not in told and _rf._can_approve(c,run,s)]
-   if fresh: plan={s['id']:s['title'] for s in _rf._run_plan(c,run)}; tell.append((l['id'],told+fresh,l['name'],[plan[s] for s in fresh if s in plan]))
+   if fresh: plan={s['id']:s['title'] for s in _rf._run_plan(c,run)}; tell.append((l['id'],told+fresh,l['name'],[plan[s] for s in fresh if s in plan],run['routine']))
   if tell: c.execute('BEGIN IMMEDIATE')
-  for n,told,_,_ in tell: c.execute('UPDATE flow_start_log SET told=? WHERE id=?',(json.dumps(told),n))
- for _,_,name,titles in tell: notify_event('board','A flow waits for your approval',_cut(f"{name}: {', '.join(titles)} (Connect devices, Routines, Flow)",240))
+  for n,told,*_ in tell: c.execute('UPDATE flow_start_log SET told=? WHERE id=?',(json.dumps(told),n))
+ for _,_,name,titles,routine in tell: notify_event('board','A flow waits for your approval',_cut(f"{name}: {', '.join(titles)} (Connect devices, Routines, Flow)",240),open=place('connections','flow',routine))
 def _fs_tidy(now):
  with connect() as c:
   c.execute("UPDATE flow_start_log SET state='unknown',detail='The hub stopped while it started this run: look at the board before you run it again' WHERE state='running' AND at<?",(now-FS_STUCK,))
@@ -415,8 +417,8 @@ def flow_starts_try(id: str,schedule: str='',tz: str='',utc_offset: int | None=N
   t=_next(p,zone,t)
   if t is None: break
   nxt.append(t)
- work=[s_ for s_ in f['steps'] if s_['kind']!='approval']; gates=[s_ for s_ in f['steps'] if s_['kind']=='approval']
- does=f"Each start would add {len(work)} task{'' if len(work)==1 else 's'} to the board"+(f" and wait for your approval {_fs_times(len(gates))}" if gates else '')+': '+', '.join(s_['title'] for s_ in f['steps'][:6])+(' and more' if len(f['steps'])>6 else '')
+ work=[s_ for s_ in f['steps'] if s_['kind']!='approval']; gates=[s_ for s_ in f['steps'] if s_['kind']=='approval' and not s_.get('ask')]; people=[s_ for s_ in f['steps'] if s_.get('ask')]
+ does=f"Each start would add {len(work)} task{'' if len(work)==1 else 's'} to the board"+(f" and wait for your approval {_fs_times(len(gates))}" if gates else '')+(f" and ask a person {_fs_times(len(people))}" if people else '')+': '+', '.join(s_['title'] for s_ in f['steps'][:6])+(' and more' if len(f['steps'])>6 else '')
  return dict(id=id,days=days,looked_from=looked,held_from=first,cut=cut,starts=len(began),left_out=len(rows)-len(began),rows=[{k:v for k,v in x.items() if k!='since'} for x in reversed(rows)][:FS_TRY_ROWS],more=max(0,len(rows)-FS_TRY_ROWS),next=nxt,does=does)
 
 # ---- with the routine it belongs to ------------------------------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """Text edits to one file: exact replacements and unified diffs. Pure functions, no database; patch_files (hubstore/patches.py) uses them.
 Lines keep their own endings: untouched lines are never rewritten, and added lines take the file's usual ending (CRLF or LF).
 merge3 merges two changes made to the same text line by line (patch_files and checkpoint with merge=true)."""
-import difflib, re
+import difflib, io, re
 from collections import Counter
 
 HUNK=re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
@@ -37,10 +37,14 @@ def replace(text,old,new,every=False,limit=None):
  size=len(text)+(n if every else 1)*(len(new)-len(old))
  if limit is not None and size>limit: raise PatchError(f'the result would be {size} characters, more than one save may add ({limit} for this file): replace fewer at a time')
  return (text.replace(old,new) if every else text.replace(old,new,1)),(n if every else 1)
+def text_lines(text):
+ """The lines of a text with their endings: only a line break ends one. str.splitlines also ends one at a form feed, U+2028 and the like, and a part that
+ "has no line break yet" would then get one that nobody wrote (hub 1.271.0)."""
+ return list(io.StringIO(text,newline=''))
 def _split(text):
  """[(content, ending)] for each line; the last line's ending is '' when the file does not end with a line break."""
  out=[]
- for line in text.splitlines(keepends=True):
+ for line in text_lines(text):
   body=line.rstrip('\r\n'); out.append((body,line[len(body):]))
  return out
 def _hunks(diff):
@@ -164,7 +168,7 @@ def merge3(base,ours,theirs):
  if ours==theirs: return ours,[]
  if base==ours: return theirs,[]
  if base==theirs: return ours,[]
- b=base.splitlines(keepends=True); o=ours.splitlines(keepends=True); t=theirs.splitlines(keepends=True)
+ b,o,t=text_lines(base),text_lines(ours),text_lines(theirs)
  nb,no,nt=newline(base),newline(ours),newline(theirs)
  ho,ht=_hunks3(b,o),_hunks3(b,t)
  if ho is None or ht is None: return None,[(1,len(b))]   # too repetitive to merge line by line in time: the whole file is one conflict
@@ -183,14 +187,14 @@ def merge3(base,ours,theirs):
  out+=_ending(b[pos:],no,nb)
  out=[l if l!=_line_key(l) or i==len(out)-1 else l+no for i,l in enumerate(out)]   # a line that is no longer last needs its line break
  return ''.join(out),[]
-def merge_regions(base,ours,theirs):
+def merge_regions(base,ours,theirs,nl=''):
  """merge3's work, kept in pieces for a person to settle (hub 1.96.0, the clash screen, hubstore/clashes.py): a list of segments in file order,
  each {'same': text} (taken as is: unchanged, or changed on one side only, or changed the same way on both) or {'clash': [first, last], 'base':
  text, 'ours': text, 'theirs': text} (both sides changed these base lines, first and last 1-based, last=first-1 for an insertion). join_regions
  puts the file back together from a text for each clash. Returns None when the text is too repetitive to compare in time. Line endings follow
- `ours`, as merge3's do."""
- b=base.splitlines(keepends=True); o=ours.splitlines(keepends=True); t=theirs.splitlines(keepends=True)
- nb,no,nt=newline(base),newline(ours),newline(theirs)
+ `ours`, as merge3's do; with nl (1.271.0) each line keeps its own, and nl is for one that has none."""
+ b,o,t=text_lines(base),text_lines(ours),text_lines(theirs)
+ nb,no,nt=(nl,)*3 if nl else (newline(base),newline(ours),newline(theirs))
  ho,ht=_hunks3(b,o),_hunks3(b,t)
  if ho is None or ht is None: return None
  hunks=[(s,e,l,'o') for s,e,l in ho]+[(s,e,l,'t') for s,e,l in ht]
@@ -212,6 +216,7 @@ def merge_regions(base,ours,theirs):
   else:
    for h in (mine or other): groups.append((h[0],h[1],0,[h],[]))
  groups.sort(key=lambda g:(g[0],g[1],g[2]))
+ def run(lines): return ''.join(l+no if i<len(lines)-1 and l==_line_key(l) else l for i,l in enumerate(lines))   # 1.271.0: what was the last line, without a break, may have lines after it now
  def side(s,e,hs,have):
   out=[]; pos=s
   for hs_,he,lines,_ in sorted(hs,key=lambda h:(h[0],h[1])):
@@ -223,11 +228,11 @@ def merge_regions(base,ours,theirs):
   same+=_ending(b[pos:s],no,nb)
   if not clash:
    h=mine[0]; same+=_ending(h[2],no,no if h[3]=='o' else nt); pos=max(pos,e); continue
-  if same: segs.append({'same':''.join(same)}); same=[]
-  segs.append({'clash':[s+1,e],'base':''.join(_ending(b[s:e],no,nb)),'ours':''.join(side(s,e,mine,no)),'theirs':''.join(side(s,e,other,nt))})
+  if same: segs.append({'same':run(same)}); same=[]
+  segs.append({'clash':[s+1,e],'base':run(_ending(b[s:e],no,nb)),'ours':run(side(s,e,mine,no)),'theirs':run(side(s,e,other,nt))})
   pos=max(pos,e)
  same+=_ending(b[pos:],no,nb)
- if same: segs.append({'same':''.join(same)})
+ if same: segs.append({'same':run(same)})
  return segs
 def join_regions(pieces,nl='\n'):
  """Put a file back together from merge_regions' pieces in order (a 'same' text, or the text picked for each clash). A piece that no longer ends

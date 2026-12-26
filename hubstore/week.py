@@ -1,13 +1,13 @@
 """The week ahead (hub 1.242.0; docs/week.md): what runs next, as days. hubstore/upcoming.py lists the next run of each thing over some hours; here every
 run of the next seven days is worked out from the same schedules and put on the day it falls on in your own time zone: routines, flows that start by
-themselves, scheduled tests, automation windows, the hub's own update window, what is sent later, and board tasks and items with a "not before".
+themselves, scheduled tests, automation windows, the hub's own update window, what is sent later, and board tasks and items with a "not before"; 1.262.0: the days tasks for people are due.
 Runs of one thing on one day are one row with their count and times. A read: it changes and sends nothing."""
 import datetime, json, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
 WK_RUNS=2000; WK_TIMES=8   # runs of one thing worked out at most; times shown in one row
-WK_KINDS=dict(routine='Routines',flow='Flows',test='Scheduled tests',window='Automation windows',update='Update window',later='Sent later',task='Board tasks')
+WK_KINDS=dict(routine='Routines',flow='Flows',test='Scheduled tests',window='Automation windows',update='Update window',later='Sent later',task='Board tasks',person='Tasks for people')
 def wk_once(c,now,end,actor=None):
  """What happens once between now and end: flows waiting for quiet, tasks kept for later, board work with "not before". For the 48 hours and the week.
  actor: who looks; only owners send quick tasks, so another admin sees no words of one."""
@@ -53,8 +53,11 @@ def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
  zone,zone_name,note=_zone(tz,utc_offset); now=time.time(); today=datetime.datetime.fromtimestamp(now,zone).date()
  last=today+datetime.timedelta(days=days); end=datetime.datetime(last.year,last.month,last.day,tzinfo=zone).timestamp()-1
  found=[]   # (item, its times)
+ from hubstore.plan_room import room_waiting
+ with connect() as c: room=room_waiting(c,not _actor or _actor.get('role')=='owner')   # 1.274.0: what waits for room in a plan has no time, so it stands apart
+ kept={x['id'] for x in room if x['kind']=='routine'}
  for r in routines_list().get('routines',[]):
-  if r['enabled'] and r['schedule'] and r.get('next_run'):
+  if r['enabled'] and r['schedule'] and r.get('next_run') and r['id'] not in kept:
    found.append((dict(kind='routine',id=r['id'],name=r['name'],project='',project_name='',zone=r['tz'],hosts=[r.get('to_label') or 'any computer or app'],when=r['when'],reason=''),_wk_times(_parse(r['schedule']),_zone(r['tz'],r['utc_offset'])[0],r['next_run'],now,end)))
  with connect() as c:
   names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects')}; archived={x[0] for x in c.execute('SELECT project FROM project_flags')}
@@ -85,9 +88,19 @@ def week_runs(tz: str='',utc_offset: int | None=None,days: int=7,_actor=None):
    o=(d+datetime.timedelta(days=k)).replace(hour=a); until=o.replace(hour=b)+datetime.timedelta(days=1 if b<=a else 0)
    if until.timestamp()>now and o.timestamp()<=end: found.append((dict(kind='update',id='',name='A hub update may install',project='',project_name='',zone='',hosts=['the hub'],when='Only an update that was approved',reason='',until=until.timestamp()),[max(o.timestamp(),now)]))
  board={(today+datetime.timedelta(days=k)).isoformat():[] for k in range(days)}
+ owner=not _actor or _actor.get('role')=='owner'
+ if owner or _actor.get('feed'):   # 1.262.0: the due days of tasks for people. Their words are for owners, as on the board (hubstore/people_tasks.py); the calendar feed says only that one is due
+  from hubstore.people_tasks import people_due
+  with connect() as c: due=people_due(c,now,end,(_actor or {}).get('user') or '')
+  for t in due:
+   day=today.isoformat() if t['late'] else t['day'] if not t['time'] else datetime.datetime.fromtimestamp(t['due'],zone).date().isoformat()
+   if day not in board or t['late'] and not owner: continue
+   d=datetime.date.fromisoformat(day); at=t['due'] if t['time'] and not t['late'] else datetime.datetime(d.year,d.month,d.day,tzinfo=zone).timestamp()
+   board[day].append(dict(kind='person',id=t['id'],name=_cut(t['words'],200) if owner else '',project=t['project'] if owner else '',project_name=t['project_name'] if owner else '',zone=t['zone'],hosts=[t['who_label']] if owner else [],when='',reason='',
+    at=at,last=at,count=1,times=[at],note='',all_day=not t['time'] or t['late'],late=t['late']))
  for it,times in found:
   by={}
   for t in times: by.setdefault(datetime.datetime.fromtimestamp(t,zone).date().isoformat(),[]).append(t)
   for day,ts in by.items():
    if day in board: board[day].append(dict(it,name=_cut(it['name'],200),at=ts[0],last=ts[-1],count=len(ts),times=ts[:WK_TIMES],note=_clock_change(it['zone'],now,ts[0])))
- return dict(now=now,zone=zone_name,note=note,today=today.isoformat(),kinds=WK_KINDS,days=[dict(date=d,items=sorted(x,key=lambda i:(i['at'],i['name']))) for d,x in board.items()],total=sum(len(x) for x in board.values()))
+ return dict(now=now,zone=zone_name,note=note,today=today.isoformat(),kinds=WK_KINDS,days=[dict(date=d,items=sorted(x,key=lambda i:(i['at'],i['name']))) for d,x in board.items()],total=sum(len(x) for x in board.values()),when_room=room)

@@ -246,7 +246,8 @@ def _send(r,how,now):
   got=fn(r,how,now)
   if got is not None: return got
  try:
-  h=prompt_handoff_create('web',r['prompt'],r['target'],r['agent'])
+  from hubstore.thinking import think_routine
+  h=think_routine(r['prompt'],r['target'],r['agent']) or prompt_handoff_create('web',r['prompt'],r['target'],r['agent'])   # 1.268.0: with the step the rule gives routines, if any
   outcome,handoff,detail='sent',h['id'],h.get('warning') or ''
  except (ValueError,PermissionError) as e:   # gone, or its inbox does not take work from the portal
   outcome,handoff,detail='failed','',str(e)

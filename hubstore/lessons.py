@@ -6,7 +6,8 @@ repeating the same mistakes.
   redacted (hubstore/redact.py) and cut before they are kept.
 - An offer is a suggested lesson: a name, a short text, and where it would go: a memory of the task's project (the default), a hub-wide
   memory, or a "Lessons from reviews" section added to a skill in the hub's skill store (the skill that fits the work best is suggested).
-  A fix that reads like an open offer in the same project (most of its words shared) joins that offer instead of making another, and the
+  A fix that reads like an open offer in the same project (most of its words shared) joins that offer instead of making another (a person's own
+  words, source person, only when they say the very same: "always" and "never" share all their other words), and the
   offer counts how often it was seen, with up to LS_EXAMPLES examples. A fix like one you declined stays declined; one like a lesson you kept
   is counted on that lesson ("seen again"), which says the lesson is not working yet.
 - A person decides: on the Board, Lessons (accept as it is, edit then accept, or decline) or in Approvals (kind lesson: approve keeps it as
@@ -17,6 +18,10 @@ repeating the same mistakes.
 - Closing the loop: with in_prompts on (the default), the lessons a person kept for a project (the memory's current text, so an edit or a
   delete there counts) are named in the board's work prompts and review prompts for that project, up to LS_PROMPT_MAX of them.
 - Alerts: the opt-in event lessons ("A lesson from a board review waits for you") when a new offer is ready; names and counts only.
+- Rules (hub 1.263.0): what a person writes in a review of a change (Request changes, notes on lines; hubstore/review_words.py says which sentences) is an
+  offer of source person, to keep as a rule for agents in that project (target rule: a decision, hubstore/decision_memory.py). Any lesson of a project can be kept as
+  one. A rule is never kept by itself. An offer from an agent's review waits for you once it was asked for twice (min_seen), unless the setting was saved
+  before; your own words count at once. The ones seen too few times are listed apart (`once`).
 - Offers not decided in LS_EXPIRE_DAYS expire; at most LS_OPEN_MAX wait at once (the oldest expires first). New table only; plain SQL."""
 import json, re, secrets, time
 from hubstore.approvals import _gone, approvals_decider, approvals_source
@@ -27,10 +32,13 @@ from hubstore import board_skills
 from hubstore.undo import undo_keep, undo_kind
 
 LS_META='board_lessons'
-LS_DEFAULTS=dict(on=True,auto='off',review=True,owner=True,failure=False,in_prompts=True,min_seen=1)
+LS_DEFAULTS=dict(on=True,auto='off',review=True,owner=True,person=True,failure=False,in_prompts=True,min_seen=2)   # min_seen: 1 before 1.263.0
 LS_AUTO=('off','project_memories','memories_and_skills')
-LS_SOURCES=('review','owner','failure')
+LS_SOURCES=('review','owner','person','failure')
+LS_OWN=('owner','person')   # a person's own words: ready at once, however often a review must ask
 LS_TARGETS=('memory','hub_memory','skill')
+LS_CHOICES=LS_TARGETS+('rule',)   # 1.263.0: a rule is a person's choice, so auto never takes it
+_LS_READY="(seen>=? OR source IN ('owner','person'))"
 LS_MIN_SEEN=(1,5)
 LS_OPEN_MAX=50; LS_EXPIRE_DAYS=30; LS_DECLINED_DAYS=90; LS_EXAMPLES=5
 LS_NOTES_MAX=2000; LS_TEXT_MAX=1200; LS_NAME_MAX=120; LS_SIMILAR=0.5
@@ -60,12 +68,14 @@ def _ls_settings(c):
  if out['auto'] not in LS_AUTO: out['auto']='off'
  lo,hi=LS_MIN_SEEN; out['min_seen']=min(hi,max(lo,out['min_seen']))
  return out
+def _ls_ready(r,s): return r['source'] in LS_OWN or r['seen']>=s['min_seen']
 
 # ---- making offers (inside the board's own transaction: never raises) ----
 def _words(text): return {w for w in _WORD.findall((text or '').lower()) if w not in board_skills._STOP}
 def _similar(a,b):
  if not a or not b: return 0.0
  return len(a&b)/len(a|b)
+def _same(text): return ' '.join((text or '').casefold().split()).strip(' .!')
 def _fix_text(notes):
  """The fix itself: the review's own lines before 'The whole review:' (an item review adds it), bullets dropped, a few lines at most."""
  notes=(notes or '').split('\n\nThe whole review:',1)[0]
@@ -74,7 +84,8 @@ def _fix_text(notes):
  return ' '.join(lines[:4])
 _MARKS=re.compile(r'(?<![\w/])\*\*(?=\w)|(?<=[\w.,:;!?)])\*\*(?![\w/*])|`')
 def _plain(text): return _MARKS.sub('',text or '')   # 1.258.1: a name is no Markdown, and cut in the middle of `code` it kept one mark of the two; src/**/*.py stays
-def _suggest(c,project,title,detail,notes):
+def _suggest(c,project,title,detail,notes,source=''):
+ if source=='person': return 'Rule: '+_cut(_plain(notes).rstrip('.'),LS_NAME_MAX-6),_cut(notes,1000),('rule' if project else 'hub_memory'),''   # 1.263.0: their own words, as they stand
  fix=_cut(_fix_text(notes),700) or 'the review asked for a fix'
  name='Lesson: '+_cut(_plain(fix).rstrip('.'),LS_NAME_MAX-8)
  text=_cut(f'Reviews asked for this fix on board work ("{_cut(title,100)}"): {fix.rstrip(".")}. Check for it before you call similar work done.',LS_TEXT_MAX)
@@ -108,7 +119,7 @@ def lesson_offer(c,task,notes,source,who='',now=None):
   best=None
   for r in c.execute("SELECT * FROM board_lessons WHERE project=? AND (state IN ('offered','accepted','saving') OR (state='declined' AND decided>?)) ORDER BY last DESC LIMIT 400",
                      (project,now-LS_DECLINED_DAYS*86400)).fetchall():
-   score=_similar(words,set(json.loads(r['words'] or '[]')))
+   score=_similar(words,set(json.loads(r['words'] or '[]'))) if source!='person' else float(_same(notes) in (_same(r['notes']),_same(_fix_text(r['notes'])),_same(r['text'])))
    if score>=LS_SIMILAR and (best is None or score>best[0]): best=(score,r)
   if best:
    r=best[1]; ex=json.loads(r['examples'] or '[]')
@@ -116,9 +127,12 @@ def lesson_offer(c,task,notes,source,who='',now=None):
    if r['state'] in ('accepted','saving'):
     c.execute('UPDATE board_lessons SET again=again+1,last=?,examples=? WHERE id=?',(now,json.dumps(ex),r['id']))
    else: c.execute('UPDATE board_lessons SET seen=seen+1,last=?,examples=? WHERE id=?',(now,json.dumps(ex),r['id']))
+   if source=='person' and r['state']=='offered' and r['source'] not in LS_OWN:   # 1.263.0: a person asks for what a review asked for: it is theirs now, in their words
+    name,text,target,skill=_suggest(c,project,title,'',notes,source)
+    c.execute('UPDATE board_lessons SET source=?,who=?,name=?,text=?,target=? WHERE id=?',(source,_cut(who,120),name,text,target,r['id']))
    _alert(c,r['id'],s)
    return r['id']
-  name,text,target,skill=_suggest(c,project,title,t.get('detail'),notes)
+  name,text,target,skill=_suggest(c,project,title,t.get('detail'),notes,source)
   id='ls_'+secrets.token_hex(8)
   c.execute('INSERT INTO board_lessons(id,project,task,source,who,title,notes,name,text,target,skill,words,seen,again,examples,state,at,last) '
    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,0,?,'offered',?,?)",
@@ -128,15 +142,27 @@ def lesson_offer(c,task,notes,source,who='',now=None):
   return id
  except Exception:
   return ''
+def lessons_from_person(c,project,title,texts,who='',now=None):
+ """Hub 1.263.0: a person's own words in a review of a change, inside the caller's transaction: the sentences that read like a rule are offered as rules of
+ that project (at most RW_MOST for all of them). Never raises, so a review is sent whatever becomes of this. Returns the offers' ids."""
+ try:
+  from hubstore.review_words import RW_MOST, review_rules_of
+  if not project: return []
+  rules=[]
+  for text in texts:
+   for r in review_rules_of(text):
+    if r not in rules: rules.append(r)
+  return [id for r in rules[:RW_MOST] for id in [lesson_offer(c,dict(id='',project=project,title=title,detail=''),r,'person',who,now)] if id]
+ except Exception: return []
 def _alert(c,id,s):
  """Once per offer, when it is ready (seen min_seen times): the opt-in lessons alert. Names and counts only."""
  r=c.execute('SELECT * FROM board_lessons WHERE id=?',(id,)).fetchone()
- if not r or r['state']!='offered' or r['alerted'] or r['seen']<s['min_seen']: return
+ if not r or r['state']!='offered' or r['alerted'] or not _ls_ready(r,s): return
  c.execute('UPDATE board_lessons SET alerted=1 WHERE id=?',(id,))
  try:
   from hubstore.notify_send import notify_event
-  n=c.execute("SELECT count(*) FROM board_lessons WHERE state='offered' AND seen>=?",(s['min_seen'],)).fetchone()[0]
-  notify_event('lessons','A lesson from a board review waits for you',f"{_pname(c,r['project'])}: {n} lesson{'s' if n!=1 else ''} to keep or drop (Board, Lessons)")
+  n=c.execute("SELECT count(*) FROM board_lessons WHERE state='offered' AND "+_LS_READY,(s['min_seen'],)).fetchone()[0]
+  notify_event('lessons','A lesson from a board review waits for you',f"{_pname(c,r['project'])}: {n} lesson{'s' if n!=1 else ''} to keep or drop (Board, Lessons)",open='#board/lessons/'+r['id'])
  except Exception: pass
 
 # ---- views ----
@@ -157,7 +183,8 @@ def _view(c,r,now=None):
 def board_lessons(state: str='offered',project_id: str='',limit: int=50):
  """Admin (portal): the lessons loop. state offered (waiting for you, the default), accepted, declined, expired or all; project_id keeps one
  project's. Returns the settings, the lessons (each its suggested name, text and target, the skill that fits, how often reviews asked for
- it, up to five examples, and for a kept one how often it was asked for again since), counts by state, and the skills you may pick."""
+ it, up to five examples, and for a kept one how often it was asked for again since), counts by state, and the skills you may pick. once (1.263.0, with
+ state offered): the ones a review asked for too few times to be offered yet."""
  if state not in ('offered','accepted','declined','expired','all'): raise ValueError('state is offered, accepted, declined, expired or all')
  if not isinstance(project_id,str) or isinstance(limit,bool) or not isinstance(limit,int): raise ValueError('Invalid arguments')
  limit=max(1,min(limit,200)); now=time.time()
@@ -169,25 +196,26 @@ def board_lessons(state: str='offered',project_id: str='',limit: int=50):
   if project_id: where.append('project=?'); args.append(project_id)
   sql='SELECT * FROM board_lessons'+(' WHERE '+' AND '.join(where) if where else '')+' ORDER BY '+('seen DESC,last DESC' if state=='offered' else 'coalesce(decided,last) DESC')+' LIMIT ?'
   rows=[_view(c,r,now) for r in c.execute(sql,(*args,limit)).fetchall()]
-  if state=='offered': rows=[x for x in rows if x['seen']>=s['min_seen']]
+  once=[x for x in rows if not _ls_ready(x,s)] if state=='offered' else []
+  if state=='offered': rows=[x for x in rows if _ls_ready(x,s)]
   counts={k:0 for k in ('offered','gathering','accepted','declined','expired')}
-  for r in c.execute('SELECT state,seen,decided FROM board_lessons').fetchall():
+  for r in c.execute('SELECT state,source,seen,decided FROM board_lessons').fetchall():
    st=_state(r,now)
-   if st=='offered' and r['seen']<s['min_seen']: st='gathering'
+   if st=='offered' and not _ls_ready(r,s): st='gathering'
    if st in counts: counts[st]+=1
   skills=[n for n,_ in board_skills._store(c)][:500]
- return dict(settings=dict(s,choices=dict(auto=LS_AUTO,targets=LS_TARGETS),ranges=dict(min_seen=LS_MIN_SEEN)),lessons=rows,counts=counts,skills=sorted(skills,key=str.casefold))
+ return dict(settings=dict(s,choices=dict(auto=LS_AUTO,targets=LS_CHOICES),ranges=dict(min_seen=LS_MIN_SEEN)),lessons=rows,once=once,counts=counts,skills=sorted(skills,key=str.casefold))
 
 def board_lessons_set(on: bool | None=None,auto: str | None=None,review: bool | None=None,owner: bool | None=None,failure: bool | None=None,
- in_prompts: bool | None=None,min_seen: int | None=None):
+ in_prompts: bool | None=None,min_seen: int | None=None,person: bool | None=None):
  """Admin (portal), fresh sign-in: the lessons loop's settings; leave out what stays. on (default true): offers are made. auto (default
  off): off (a person decides every offer), project_memories (an offer seen min_seen times becomes a memory of its project by itself) or
  memories_and_skills (also hub-wide memories and skill changes). review, owner, failure: which fixes make offers (a review's FIX, your own
- fix, a failed try's report; the last is off by default). in_prompts (default true): kept lessons are named in the project's board work and
- review prompts. min_seen (1 to 5, default 1): how often a fix must be asked for before it is offered."""
+ fix, a failed try's report; the last is off by default). person (1.263.0, default true): your own words in a review of a change are offered as rules. in_prompts (default true): kept lessons are named in the project's board work and
+ review prompts. min_seen (1 to 5, default 2): how often agents' reviews must ask for a fix before it is offered; your own words count at once."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); s=_ls_settings(c)
-  for k,v in (('on',on),('review',review),('owner',owner),('failure',failure),('in_prompts',in_prompts)):
+  for k,v in (('on',on),('review',review),('owner',owner),('person',person),('failure',failure),('in_prompts',in_prompts)):
    if v is None: continue
    if not isinstance(v,bool): raise ValueError(f'{k} is true or false')
    s[k]=v
@@ -208,8 +236,9 @@ def _clean_choice(r,name,text,target,skill):
  target=target or r['target']; skill=(skill if isinstance(skill,str) and skill.strip() else r['skill']).strip()
  if len(name)>160: raise ValueError('name: up to 160 characters')
  if len(text)>LS_TEXT_MAX*4: raise ValueError(f'text: up to {LS_TEXT_MAX*4} characters')
- if target not in LS_TARGETS: raise ValueError('target is memory (this project), hub_memory (every project) or skill')
- if target=='memory' and not r['project']: raise ValueError('This lesson came from work with no project: keep it as a hub-wide memory or in a skill')
+ if target not in LS_CHOICES: raise ValueError('target is rule or memory (this project), hub_memory (every project) or skill')
+ if target in ('memory','rule') and not r['project']: raise ValueError('This lesson came from work with no project: keep it as a hub-wide memory or in a skill')
+ if target=='rule' and len(text)>1000: raise ValueError('A rule for agents has up to 1000 characters: shorten it, or keep it as a memory')
  if target=='skill' and not skill: raise ValueError('Pick the skill to add it to')
  return name,text,target,skill
 def _add_to_skill(skill,text,title):
@@ -235,6 +264,10 @@ def lesson_line(skill_md,text,intro=LS_INTRO):
 def _keep(r,name,text,target,skill,by):
  """Save the lesson where it goes (outside any transaction: memory_save and skill_publish open their own). Returns what it became."""
  from hubstore.memory import memory_save
+ if target=='rule':   # 1.263.0
+  from hubstore.decision_memory import decision_add
+  got=decision_add(r['project'],text,[dict(kind='item',ref=r['task'])] if r['task'] else [dict(kind='note',ref=_cut(r['title'] or 'a review',200))],owner=r['who'] if r['source'] in LS_OWN and r['who'] not in ('','You') else '')
+  return f"rule for agents in {r['project']} ({got['id']})",got
  if target=='memory':
   got=memory_save(r['project'],name,text,False,'web'); where=f'memory "{name}" in {r["project"]}'
  elif target=='hub_memory':
@@ -275,7 +308,7 @@ def _accept(id,name='',text='',target='',skill='',by='You (portal)'):
  return dict(out,secrets=got.get('secrets') if isinstance(got,dict) else None)
 def board_lesson_accept(id: str,name: str='',text: str='',target: str='',skill: str=''):
  """Admin (portal): keep a lesson. Leave out what stays as suggested; name and text are yours to edit; target memory (its project's
- memories), hub_memory (every project's) or skill (a "Lessons from reviews" section added to that skill as a new version). It is saved as the
+ memories), hub_memory (every project's), rule (1.263.0: a rule for agents in its project) or skill (a "Lessons from reviews" section added to that skill as a new version). It is saved as the
  portal, so the hub's secret checks and the skill store's rules apply."""
  return _accept(id,name,text,target,skill)
 def board_lesson_decline(id: str,undo: bool=False):
@@ -283,13 +316,13 @@ def board_lesson_decline(id: str,undo: bool=False):
  Undo; hubstore/undo.py): answer with `undo`, the value undo_restore takes within an hour to put the lesson back among the offers."""
  if not isinstance(undo,bool): raise ValueError('undo must be true or false')
  return _decline(id,'You (portal)',undo)
-def _decline(id,by,undo=False):
+def _decline(id,by,undo=False,token=''):
  now=time.time()
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   r=c.execute('SELECT * FROM board_lessons WHERE id=?',(id,)).fetchone() if isinstance(id,str) else None
   if not r or _state(r,now)!='offered': raise _gone()
-  token=undo_keep(c,'lesson',r['name'],dict(id=id,state=r['state'],decided=r['decided'],decided_by=r['decided_by'],dropped=now),project=r['project'],who='web') if undo else ''
+  token=undo_keep(c,'lesson',r['name'],dict(id=id,state=r['state'],decided=r['decided'],decided_by=r['decided_by'],dropped=now),project=r['project'],who='web',token=token) if undo else ''
   c.execute("UPDATE board_lessons SET state='declined',decided=?,decided_by=? WHERE id=?",(now,_cut(by,120),id))
   out=_view(c,c.execute('SELECT * FROM board_lessons WHERE id=?',(id,)).fetchone(),now)
   return dict(out,undo=token) if token else out
@@ -344,8 +377,8 @@ def lesson_lines(c,project,review=False):
 
 # ---- the approvals inbox (kind lesson) ----
 def _approval(c,r):
- where={'memory':'a memory of '+_pname(c,r['project']),'hub_memory':'a hub-wide memory','skill':'the skill '+(r['skill'] or '?')}[r['target'] if r['target'] in LS_TARGETS else 'memory']
- return dict(id='lesson:'+r['id'],kind='lesson',project=r['project'],project_name=_pname(c,r['project']),what=_cut(f'keep a lesson from board reviews as {where}',300),
+ where={'memory':'a memory of '+_pname(c,r['project']),'hub_memory':'a hub-wide memory','rule':'a rule for agents in '+_pname(c,r['project']),'skill':'the skill '+(r['skill'] or '?')}[r['target'] if r['target'] in LS_CHOICES else 'memory']
+ return dict(id='lesson:'+r['id'],kind='lesson',project=r['project'],project_name=_pname(c,r['project']),what=_cut(f"keep {'what you asked for in a review' if r['source']=='person' else 'a lesson from board reviews'} as {where}",300),
   asked_by=_cut(f"{r['who'] or 'a review'} on “{r['title']}”",160),at=r['last'],lesson=r['id'],name=_plain(r['name']),text=r['text'],target=r['target'],skill=r['skill'],
   seen=r['seen'],decide=['approve','decline'])
 def _items():
@@ -354,17 +387,17 @@ def _items():
  with connect() as c:
   s=_ls_settings(c); more=sug_items(c)
   if not s['on']: return more
-  return more+[_approval(c,r) for r in c.execute("SELECT * FROM board_lessons WHERE state='offered' AND seen>=? ORDER BY last LIMIT ?",(s['min_seen'],LS_OPEN_MAX)).fetchall()
+  return more+[_approval(c,r) for r in c.execute("SELECT * FROM board_lessons WHERE state='offered' AND "+_LS_READY+" ORDER BY last LIMIT ?",(s['min_seen'],LS_OPEN_MAX)).fetchall()
           if _state(r,now)=='offered']
-def _decide(ref,decision,by,actor):
+def _decide(ref,decision,by,actor,token=''):
  if isinstance(ref,str) and ref.startswith('sg_'):
   from hubstore.session_lessons import sug_decide
-  return sug_decide(ref,decision)
+  return sug_decide(ref,decision,token)
  with connect() as c:
   r=c.execute('SELECT * FROM board_lessons WHERE id=?',(ref,)).fetchone()
   if not r or _state(r,time.time())!='offered': raise _gone()
   item=_approval(c,r)
  if decision=='approved': got=_accept(ref,by=by); done=dict(state='accepted',result=got['result'])
- else: _decline(ref,by); done=dict(state='declined')
+ else: _decline(ref,by,bool(token),token); done=dict(state='declined')
  return dict(item,done=done)
 approvals_source('lesson',_items); approvals_decider('lesson',_decide)

@@ -130,7 +130,8 @@ def handoff_claim(device_id,handoff_id):
   sender=c.execute('SELECT from_device FROM handoffs WHERE id=?',(handoff_id,)).fetchone()
   if sender and not _inbox_allows(c,device_id,sender[0]): raise ValueError('That handoff is no longer waiting for this computer')
   if c.execute("UPDATE handoffs SET status='claimed',claimed_by=?,claimed=? WHERE id=? AND status='pending' AND created>=? AND to_device IN ('',?,?) AND from_device!=?",(device_id,time.time(),handoff_id,time.time()-HANDOFF_DAYS*86400,device_id,_own_pc(c,device_id) or device_id,device_id)).rowcount!=1: raise ValueError('That handoff is no longer waiting for this computer')
-  return _handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(handoff_id,)).fetchone())
+  from hubstore.unsaved import uns_handoff
+  return uns_handoff(c,_handoff(c,c.execute('SELECT * FROM handoffs WHERE id=?',(handoff_id,)).fetchone()),device_id)   # 1.277.0: unsaved work on another computer, before the note
 def handoffs_list(project_id: str='',limit: int=30,auth: str=''):
  """Recent handoffs between computers, newest first, each with its status: pending, claimed, superseded, cancelled or expired (still
  waiting after the handoff days ran out)."""

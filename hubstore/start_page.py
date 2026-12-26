@@ -171,11 +171,14 @@ def start_page(project_id: str):
  """The project's start page as it stands now: `block` is the hub's part worked out fresh (latest saves and next steps, open board work, notes
  not merged yet, and the locks, intents and open questions of the moment); `page` is the state page file as saved (the hub's copy there is
  brought up to date after saves, see `mode`); `state` says whether the file's part is kept by the hub (kept), changed or taken out by hand
- (edited, removed: the hub stopped writing it), not added yet (new) or the project has no state page (none)."""
+ (edited, removed: the hub stopped writing it), not added yet (new) or the project has no state page (none). `rules` (hub 1.263.0): the project's rules
+ for agents, which are never written into the page: a project's files can be public."""
+ from hubstore.agent_rules import rules_text
+ rules=rules_text(project_id)
  with connect() as c:
   p=project(c,project_id); cfg=_settings(c,project_id); f=cfg['state_file']; m=_manifest(c,project_id,p['revision'])
   page=_text(c,m.get(f)) if f in m else None; mark=_mark(c,project_id)
-  out=dict(project_id=project_id,file=f,mode=cfg['start_page'],quiet_minutes=cfg['start_quiet'],state=_state(page,mark),written_for=mark['revision'] if mark and mark['hashes'] else None)
+  out=dict(project_id=project_id,file=f,mode=cfg['start_page'],quiet_minutes=cfg['start_quiet'],state=_state(page,mark),written_for=mark['revision'] if mark and mark['hashes'] else None,rules=rules)
   if cfg['start_page']=='off': return dict(out,block='',page=page)
   return dict(out,block=_block(c,p,cfg,live=True),page=page if page is not None else _skeleton(p,_block(c,p,cfg,live=True)),in_file=page is not None and OPEN in page)
 def start_page_after_save(project_id,revision,by=''):

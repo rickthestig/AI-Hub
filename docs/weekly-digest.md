@@ -13,7 +13,7 @@ The digest covers the seven days before its time. It reads, and never changes:
 | Agents | the finished reports agents sent when they stopped (Status, Agents now), per agent and computer |
 | Hand-offs | quick tasks and project hand-offs sent in the week, by state; approvals decided in the week |
 | Looks stuck | board tasks in Underway or Review that have not moved for 48 hours (paused tasks are left out), quick tasks and hand-offs still open after 24 hours, clashes waiting to be settled |
-| Needs you | board tasks in Needs you with the reason, approvals waiting for your yes, agents asking a question now |
+| Needs you | board tasks in Needs you with the reason, approvals waiting for your yes, agents asking a question now, and how many tasks for people are due within seven days or late (a number only, 1.262.0) |
 
 "Looks stuck" and "Needs you" are read at the moment the digest is made, not over the week. Text an agent wrote goes through the hub's secret filter and is cut short.
 

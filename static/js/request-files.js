@@ -60,7 +60,9 @@ function rfBox({put,drop,changed=()=>{},label='Add files'}){
   button.onclick=()=>input.click();
   input.onchange=()=>{const fs=[...input.files];input.value='';add(fs)};
   draw();
-  const self={node,button,add,on:(zone,box)=>rfZone(zone,box,()=>self),ids:()=>items.filter(i=>i.state==='ready').map(i=>i.id),busy:()=>items.some(i=>i.state==='sending'),count:()=>items.length,
+  const self={node,button,add,on:(zone,box)=>rfZone(zone,box,()=>self),ids:()=>items.filter(i=>i.state==='ready').map(i=>i.id),kept:()=>items.filter(i=>i.state==='ready').map(({id,name,size})=>({id,name,size})),
+    have(list){items.push(...list.map(f=>({key:++n,id:f.id,name:f.name,size:f.size,state:'ready',url:'',why:''})));draw();changed()},   // 1.292.0: files that are at the hub already (static/js/quick-notes.js)
+    busy:()=>items.some(i=>i.state==='sending'),count:()=>items.length,
     clear(){items=[];draw();changed()}};   // they went with the request: nothing to forget at the hub
   return self;
 }

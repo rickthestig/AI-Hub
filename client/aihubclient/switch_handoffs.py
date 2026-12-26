@@ -172,7 +172,8 @@ def cmd_handoff_model(ms, args):
 
 
 def headless_argv(ms, spec, entry, prompt):
-    """Command line that runs an agent once without a person: its "headless" template with the prompt, the model flag after a leading subcommand."""
+    """Command line that runs an agent once without a person: its "headless" template with the prompt, the model flag after a leading subcommand. entry's `think`
+    (aihub-1.98.0, effort.py): what the agent is told about how hard to think, behind the model."""
     template = spec.get('headless')
     if not template or not ms.agent_bin(spec):
         return None
@@ -180,7 +181,7 @@ def headless_argv(ms, spec, entry, prompt):
     model = [a.replace('{model}', entry['model']) for a in model_tpl] if entry.get('model') and model_tpl else []
     lead = 0 if template[0].startswith('-') else 1
     rest = [a.replace('{prompt}', prompt) for a in template]
-    return [ms.agent_bin(spec)] + rest[:lead] + model + rest[lead:]
+    return [ms.agent_bin(spec)] + rest[:lead] + model + list(entry.get('think') or []) + list(entry.get('contained') or []) + rest[lead:]   # contained: aihub-1.100.0 (contained.py)
 
 
 def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
@@ -199,18 +200,21 @@ def run_headless(ms, conf, reg, root, handoff_id, entries, prompt):
         project = ''
     for entry in entries:
         label = ms.entry_label(entry, reg)
-        argv = ms.headless_argv(reg[entry['agent']], entry, prompt)
+        left = ms.aihub.client_part('contained').leave_out(ms.aihub, entry['agent'], reg[entry['agent']], ms.agent_bin(reg[entry['agent']]), root, project)   # aihub-1.100.0
+        argv = ms.headless_argv(reg[entry['agent']], dict(entry, contained=left.args), prompt + (' ' + left.note if left.note else ''))
+        if hasattr(ms.aihub, 'undo_keep'):   # aihub-1.98.0: the project's own folder, and nobody there to look (undo.py)
+            ms.aihub.undo_keep(root, entry['agent'], 'handoff', 15.0)
         # aihub-1.39.0: the project's secrets for handoffs, from this computer's own store; their values never reach the log or the answer
         fill = getattr(ms.aihub, 'secret_env', None)
         env, values = fill(project, 'handoffs', entry['agent']) if fill and project else (None, [])
-        ms.aihub.handoff_report(handoff_id, 'running', label)
+        ms.aihub.handoff_report(handoff_id, 'running', label + (', without the settings for agents that the project carries' if left else ''))
         status = getattr(ms.aihub, 'report_status', None)  # the hub's "Agents now" panel; quiet and best effort
         if status:
             status(root, entry['agent'], 'working', 'handoff-' + str(handoff_id), 'Unattended handoff run (' + label + ')')
         try:
             # AIHUB_UNATTENDED: the agent's own hooks leave this run out of the conversations a later pickup carries on
             r = subprocess.run(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60, env={**(env or os.environ), 'AIHUB_UNATTENDED': '1'})
+                               text=True, encoding='utf-8', errors='replace', timeout=minutes * 60, env={**(env or os.environ), **left.env, 'AIHUB_UNATTENDED': '1'})
             output, code = r.stdout or '', r.returncode
         except subprocess.TimeoutExpired as e:
             output, code = (e.stdout.decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else e.stdout or ''), f'stopped after {minutes:g} minutes'

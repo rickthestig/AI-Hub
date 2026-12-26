@@ -287,6 +287,12 @@ STANDALONE = {
     'rehearse': lambda hub, args: sys.exit(hub.client_part('rehearsal').main(hub, args.rest)),   # aihub-1.83.0: aihub.py rehearse [--online] [--json]
     'answers': lambda hub, args: hub.client_part('answers').main(hub, args.rest or []),   # aihub-1.96.0: aihub.py answers on|off|status
     'wake': lambda hub, args: hub.client_part('wake').main(hub, args.rest or []),   # aihub-1.97.0: aihub.py wake on|off|status
+    'undo': lambda hub, args: hub.client_part('undo_back').main(hub, args.rest or []),   # aihub-1.98.0: aihub.py undo, undo show N, undo N, undo on|off|status|clear
+    'unsaved': lambda hub, args: hub.client_part('unsaved').main(hub, args.rest or []),   # aihub-1.99.0: aihub.py unsaved, unsaved on|off
+    'tools': lambda hub, args: hub.client_part('tool_list').main(hub, args.rest or []),   # aihub-1.99.0: aihub.py tools, tools apply, undo, off, report on|off, check
+    'signed-updates': lambda hub, args: hub.client_part('update_signing').main(hub, args.rest or []),   # aihub-1.100.0: aihub.py signed-updates, key, sign, trust, off
+    'project-settings': lambda hub, args: hub.client_part('contained').main(hub, args.rest or []),   # aihub-1.100.0: aihub.py project-settings, allow, forget, use, leave
+    'find': lambda hub, args: hub.client_part('talk_find').main(hub, args.rest or ['-h']),   # aihub-1.99.0: aihub.py find WORDS, find open MARK, find on|off|status
     'plan-login': lambda hub, args: sys.exit(hub.client_part('plan_login').main(hub, args.rest or [])),   # aihub-1.70.0
     'worker-timings': lambda hub, args: sys.exit(hub.client_part('worker_timings').main(hub, args.rest or [])),   # aihub-1.71.0
     **{verb: (lambda hub, args: hub.client_part('teamwork').main(hub, args.cmd, args.rest)) for verb in ('lock', 'unlock', 'locks', 'scratchpad')},   # aihub-1.30.0

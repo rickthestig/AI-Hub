@@ -124,7 +124,7 @@ class MaintTestTaskTests(unittest.TestCase):
     def test_the_receiver_sends_the_kind_here(self):
         src = (Path(aihub.__file__).resolve().parent / 'aihubclient' / 'receiver.py').read_text()
         self.assertIn("task['kind']=='maint_test'", src)
-        self.assertTrue(aihub.CLIENT >= 'aihub-1.84.0')
+        self.assertGreaterEqual([int(x) for x in aihub.CLIENT.split('-')[1].split('.')], [1, 84, 0])
 
 
 if __name__ == '__main__':

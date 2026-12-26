@@ -10,12 +10,12 @@
    rules the board keeps (where data may go, which computers, preferred routes per kind of work, daily and monthly caps) and a dry run. */
 const SETUP_DISCOVERY_STATES=[['installed','Installed'],['reachable','Reachable'],['authenticated','Signed in'],['permitted','Allowed'],['ready','Ready']];
 const SETUP_DISCOVERY_DEST={local:'Stays on that computer',network:'Goes to a server on your network',cloud:'Goes to a cloud service',none:'Stays in the hub'};
-let setupDiscoverySeq=0;
+let setupDiscoverySeq=0,setupDiscoveryRulesRead=null,setupDiscoveryRules=null;   // the rules part, kept while a choice in it is not saved yet
 function setupDiscoveryBuild(){
   if($('settings-setup-discovery')||!$('settings-pane-general'))return null;
   if(typeof portalMay==='function'&&!portalMay('setup_discovery'))return null;
   const p=settingsPanel('general','settings-setup-discovery','Setup and routing',
-    'What this hub can use for AI work, what is still missing, and where each kind of work would go now. Read-only: nothing is sent, tested or changed here.');
+    'What this hub can use for AI work, what is still missing, and where each kind of work would go now. Looking here sends and tests nothing. The rules for where work goes are set here too.');
   const bar=el('div',undefined,'row-actions');
   const pick=el('select',undefined,'sm');pick.id='setup-discovery-source';pick.setAttribute('aria-label','Show');
   const live=el('option','This hub');live.value='';pick.append(live);
@@ -84,9 +84,9 @@ function setupDiscoveryShow(v){
   }
   out.push(roles);
   if(!v.fixture&&setupDiscoveryMay('setup_route_rules')){   // 1.149.0
-    const rules=el('div');rules.id='setup-discovery-rules';
+    let rules=setupDiscoveryRules;
+    if(!rules?._unsaved?.()){rules=setupDiscoveryRules=el('div');rules.id='setup-discovery-rules';setupDiscoveryRulesRead=new Promise(r=>setTimeout(()=>r(setupDiscoveryRulesLoad(v)),0))}
     out.push(el('h4','Rules for where work goes'),rules);
-    setTimeout(()=>setupDiscoveryRulesLoad(v),0);
   }
   out.push(el('h4','Computers and agents'));
   if(!v.fixture)out.push(...setupDiscoveryLook(v));
@@ -118,7 +118,8 @@ async function setupDiscoveryLoad(){
   if(seq!==setupDiscoverySeq)return;
   if(v.error){body.replaceChildren(el('p','Could not read the setup: '+v.error,'muted small-note'));return}
   if(pick.options.length===1)for(const f of v.fixtures){const o=el('option','Sample: '+f.title);o.value=f.id;o.title=f.about;pick.append(o)}
-  body.replaceChildren(...setupDiscoveryShow(v));
+  setupDiscoveryRulesRead=null;body.replaceChildren(...setupDiscoveryShow(v));
+  await setupDiscoveryRulesRead;   // 1.269.0: whoever waits for this panel waits for its rules too (openHubSettings in settings-page.js)
 }
 // ---- 1.144.0: computers look for AI on themselves (hubstore/setup_found.py, client/aihubclient/local_ai.py) ----
 function setupDiscoveryMay(op){return typeof portalMay!=='function'||portalMay(op)}
@@ -301,6 +302,7 @@ async function setupDiscoveryRulesLoad(v){
   const scope=setupDiscoveryRulesScope;
   const r=await api('setup_route_rules',{project_id:scope}).catch(e=>({error:e.message}));
   if(!$('setup-discovery-rules')||scope!==setupDiscoveryRulesScope)return;
+  box._unsaved=null;
   if(r.error){box.replaceChildren(el('p','Could not read the rules: '+r.error,'muted small-note'));return}
   const out=[el('p',"The board keeps these when it hands out work, and the preview above skips any route they bar. A project can only tighten the hub's rules; preferences only order the routes the rules allow. Days use UTC. Months follow the Usage and alerts time offset.",'small-note muted')];
   const pick=el('select',undefined,'sm');pick.setAttribute('aria-label','Rules for');
@@ -328,11 +330,11 @@ async function setupDiscoveryRulesLoad(v){
     const detail=reserve?' $'+held.toFixed(4)+' held for '+active+' active.':'',apart=u.month_unpriced_apart?' Not in it: '+u.month_unpriced_apart+' tokens without a price of work that has a price limit. They stop no other work.':'';   // hub 1.257.0
     out.push(el('p',label+' ('+u.month+') $'+u.month_spend.toFixed(4)+' of $'+limit+' used.'+detail+' '+status+'.'+apart,reason?'small-note warn-text':'small-note'));
   }
-  if(setupDiscoveryMay('setup_route_rules_set'))out.push(...setupDiscoveryRulesForm(v,r,scope));
+  if(setupDiscoveryMay('setup_route_rules_set'))out.push(...setupDiscoveryRulesForm(v,r,scope,box));
   out.push(...setupDiscoveryDryRun(v,scope));
   box.replaceChildren(...out);
 }
-function setupDiscoveryRulesForm(v,r,scope){
+function setupDiscoveryRulesForm(v,r,scope,box){
   const mine=(scope?r.project_rules:r.hub)||{data:'',computers:[],roles:{},caps:{}};
   const open=el('button','Change the rules','sm');open.type='button';
   const form=el('div',undefined,'rows');form.hidden=true;
@@ -373,6 +375,8 @@ function setupDiscoveryRulesForm(v,r,scope){
     }else line.append(el('small'," · follows the board's leader order",'muted'));
     roleIn[role.id]={cap,pref};form.append(line);
   }
+  const now=()=>JSON.stringify([data.value,ticks.map(t=>t.checked),Object.values(caps).map(n=>n.value),Object.values(roleIn).map(x=>[x.cap.value,x.pref?[...x.pref.options].map(o=>o.selected):0])]),was=now();
+  box._unsaved=()=>now()!==was;
   const save=el('button','Save the rules','sm');save.type='button';
   save.onclick=busyHandler(save,async()=>{
     const roles={};
@@ -384,12 +388,12 @@ function setupDiscoveryRulesForm(v,r,scope){
     const cs={};for(const [k,n] of Object.entries(caps)){if(!n.checkValidity())throw Error('Check the limit for '+n.getAttribute('aria-label'));const f=Number(n.value||0);if(f)cs[k]=f}
     await api('setup_route_rules_set',{project_id:scope,data:data.value,computers:ticks.filter(t=>t.checked).map(t=>t.value),roles,caps:cs});
     notice('Saved. The board keeps the rules from its next look.');
-    await setupDiscoveryLoad();
+    box._unsaved=null;await setupDiscoveryLoad();
   });
   const reset=el('button',scope?"Remove this project's rules":"Remove the hub's rules",'sm');reset.type='button';
   reset.onclick=busyHandler(reset,async()=>{
     if(!await askYesNo(scope?{title:"Remove this project's rules?",text:"The hub's rules still hold.",yes:'Remove rules',danger:true}:{title:"Remove the hub's rules?",text:'Projects keep their own.',yes:'Remove rules',danger:true}))return;
-    await api('setup_route_rules_set',{project_id:scope,reset:true});await setupDiscoveryLoad();
+    await api('setup_route_rules_set',{project_id:scope,reset:true});box._unsaved=null;await setupDiscoveryLoad();
   });
   const acts=el('div',undefined,'row-actions');acts.append(save,' ',reset);form.append(acts);
   const bar=el('div',undefined,'row-actions');bar.append(open);

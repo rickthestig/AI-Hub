@@ -29,13 +29,41 @@ Picking one sets the boxes; changing a box by hand shows **Custom**. Admin alert
 
 A phone or computer can have **Quiet hours**: two times in that device's own clock (they may cross midnight, such as 22:00 to 07:00). Alerts in those hours still arrive, without a sound or a buzz. An admin alert still sounds.
 
-## What a tap does (1.109.0)
+## What a tap does
 
-Tapping an alert opens the hub where you act on it: a board alert opens the Board, something waiting for your yes opens Approvals, a failed deploy opens its project, a hub alert opens Status, and an update opens Settings, Updates. An alert with an **Allow** button opens that one ask. If the hub is already open, it moves there instead of opening a second window.
+Tapping an alert opens the one thing it is about (1.262.0): the board task that needs you, the change or deploy that waits for your yes, a conversation, a routine, a task for a person, a
+panel of a project's settings, or the line on Status. The same goes for an alert on a computer and in the desktop app. An alert in Slack, Teams or Discord has a link, **Open it**, when the
+hub has a public https address. An alert with an **Allow** button opens that one ask. If the hub is already open, it moves there instead of opening a second window.
+
+When the thing is gone or settled meanwhile, the list it stood in opens and says once "That is already settled." A person without the portal lands on the right panel of their own page.
 
 An alert that an agent waits for you opens its question, when that computer sends its agents' questions to the hub ([answer-an-agent.md](answer-an-agent.md), 1.251.0). On the phones, computers and desktop apps you added yourself such an alert says what is asked, for example "may I run npm install?", at most 300 characters and with what looks like a password blanked. Chat channels, other people and co-owners only get that an agent asks. So does a phone added before 1.251.0 on a hub with other people: press **Update this device** on it once. `aihub.py answers on --no-text` on that computer leaves the question out everywhere, until `--text`. No alert has a button that allows a command.
 
 The same alert twice (the same kind and title) replaces the first on the phone instead of piling up. Alerts that need you are sent as urgent, so a phone that is asleep shows them at once; the rest may wait for the phone's next wake.
+
+## One alert for one fault (1.262.0)
+
+When a deploy, a check before going live or the checks at the Git host fail the same way again, you hear it once, not each time:
+
+| What happens | What you get |
+|---|---|
+| It fails | "Deploy failed: Jobsite" |
+| It fails again with the same problem | Nothing, but for the 5th and the 25th time: "Still failing, 5 times: Jobsite" |
+| It fails with another problem, also in the same revision | An alert at once |
+| It works again, on that revision or a later one | "Works again: Jobsite", once |
+
+Two failures are the same when the line that says what went wrong is the same, apart from times and numbers ([problems-that-come-back.md](problems-that-come-back.md)). When a failure says
+nothing to go by ("exit status 1", "3 failed"), you are always told. A place that heard of the failure does not get the hub's own line about failed work, or **The same failure keeps coming back**, on top. A restart of
+the hub changes nothing. After 14 days without a word a failure counts as a new one.
+
+The hub's line about failed work counts only what still fails, and names it: "2 device tasks still fail: Deploy of Jobsite on server, Deploy of Blog on laptop". A deploy is over when that
+revision or a later one went live, a scheduled test when that check of its schedule passed, a client update when a later one worked or the computer has the hub's client. Home and Status show the same number.
+
+## A computer that is off (1.262.0)
+
+As installed every computer is **Always on**: the hub alerts when a project's home computer is silent for 15 minutes, also when its key has run out. A laptop that sleeps is no fault: say that it **Comes and goes**, in
+Computers, Details, or with the button on that line on Status. Then you hear of it only when work has waited an hour for it, and what waits
+([other-computers.md](other-computers.md#always-on-or-comes-and-goes)).
 
 ## When something is off
 

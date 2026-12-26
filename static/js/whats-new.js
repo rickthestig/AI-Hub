@@ -1,8 +1,9 @@
 /* What's new after an update (hub 1.224.0; feature idea 13 in docs/audits/qol-2026-12-21/usability.md). Loaded after view-link.js and before
    app.js. Every top-level name starts with whatsNew or WHATS_NEW.
-   - After the hub's version changed, the next time a person opens the portal a small card above the page's heading shows up to four lines
-     from the release notes of the versions since the one they last saw, with See all changes (the notes themselves, drawn by the portal's
-     Markdown renderer, static/js/markdown.js) and Dismiss. It is a card, never a pop-up, and it never takes focus.
+   - After the hub's version changed, the bell shows a dot, and the notification pane (static/js/recent-messages.js) starts with a small card that
+     names up to four things from the release notes of the versions since the one the person last saw, with See all changes (the notes themselves,
+     drawn by the portal's Markdown renderer, static/js/markdown.js) and Dismiss. It never takes room on a page or focus (1.285.0; it stood above
+     the page's heading before). Since hub 1.269.0 it holds only the names, in one run of text; what each does is in the notes.
    - The notes are the hub's own docs/releases/<version>.md, read with release_notes (hubstore/release_notes.py). A hub installed without
      that folder answers none, and then nothing shows.
    - "The version I last saw" is the choice aihub-seen-version, which static/js/prefs-sync.js copies to the account: the card shows once
@@ -11,7 +12,7 @@
    - Jump to has "What's new in this hub", which opens the notes again later. So do the Settings menu (What's new, just above Help) and
      the Help pop-up (hub 1.227.0), for everyone who may read the notes.
    The words follow Settings, Updates (static/js/updates.js): "this hub", "version 1.224.0". */
-const WHATS_NEW_KEY='aihub-seen-version',WHATS_NEW_SYNC_WAIT=8000;
+const WHATS_NEW_KEY='aihub-seen-version',WHATS_NEW_SYNC_WAIT=8000,WHATS_NEW_NAME=54,WHATS_NEW_WORDS=7;   // a name on the card: letters at most, and words where the notes give no name
 let whatsNewMem='',whatsNewShown=null,whatsNewLast=null,whatsNewFrom=null;
 function whatsNewParts(v){const m=/^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/.exec(String(v||''));return m?[+m[1],+m[2],+m[3]]:null}
 /* -1, 0 or 1 by the numbers (1.9.0 is before 1.10.0); a version that cannot be read counts as before everything. */
@@ -44,10 +45,19 @@ async function whatsNewSynced(){
     await new Promise(r=>setTimeout(r,250));
   }
 }
-function whatsNewInline(parent,text){
-  if(typeof mdInline==='function'&&typeof mdSpans==='function'){try{mdSpans(parent,mdInline(text),{path:'',has:()=>false,open:async()=>{}});return parent}catch(e){parent.replaceChildren()}}
-  parent.textContent=String(text).replace(/\*\*/g,'');
-  return parent;
+/* hub 1.269.0: a line of the notes as the name of the thing: its bold lead without the full stop, or its first few words. Plain words: the
+   marks of Markdown are out. A long one ends at a word with three dots, so that four of them always fit the card (style.css, .whats-new). */
+function whatsNewName(text){
+  const lead=/^\*\*(.+?)\*\*/.exec(String(text||'').trim());
+  const words=(lead?lead[1]:String(text||'')).replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\*\*|`/g,'').replace(/[\s.:;,…]+$/,'').trim().split(/\s+/);
+  let n=1;
+  while(n<words.length&&(lead||n<WHATS_NEW_WORDS)&&words.slice(0,n+1).join(' ').length<=WHATS_NEW_NAME)n++;
+  return n<words.length?words.slice(0,n).join(' ').replace(/[.:;,]+$/,'')+'…':words.join(' ');
+}
+/* What stands before the names when nothing in these versions is new: a name such as "Sub agents" is then something that changed. */
+function whatsNewKind(notes){
+  const has=w=>(notes||[]).some(n=>new RegExp('^## +(?:'+w+')\\s*$','im').test(n.text));
+  return has('New|Added')?'':has('Changed|Improved')?'Changed: ':has('Fixed')?'Fixed: ':'';
 }
 /* A note's Markdown under the pop-up's own headings: its "# title" line is dropped (the title is drawn as a heading here) and every other
    heading moves one level down (markdown.js already draws "##" as a third-level heading), outside code blocks. */
@@ -111,24 +121,23 @@ function whatsNewDismiss(){
   const card=document.getElementById('whats-new');
   if(card)card.remove();
   whatsNewShown=null;
+  if(typeof recentMark==='function')recentMark();
 }
 function whatsNewCard(r){
   let card=document.getElementById('whats-new');
   if(card)card.remove();
-  card=el('section',undefined,'panel whats-new');card.id='whats-new';card.setAttribute('aria-labelledby','whats-new-title');
-  const head=el('div',undefined,'panel-heading'),title=el('div'),h=el('h2','What\'s new');h.id='whats-new-title';
-  title.append(h,el('p','This hub now runs version '+r.version+'. You last saw version '+r.after+'.','muted'));
-  const x=el('button','Dismiss','ghost sm');x.type='button';x.id='whats-new-dismiss';x.onclick=()=>whatsNewDismiss();
-  head.append(title,x);
-  const list=el('ul',undefined,'whats-new-list');
-  for(const line of (r.highlights||[]).slice(0,4))list.append(whatsNewInline(el('li'),line.text));
+  card=el('section',undefined,'whats-new');card.id='whats-new';card.setAttribute('aria-labelledby','whats-new-title');
+  const box=el('div',undefined,'whats-new-text'),h=el('h3','What\'s new in version '+r.version);h.id='whats-new-title';h.title='You last saw version '+r.after+'.';
+  const names=(r.highlights||[]).slice(0,4).map(line=>whatsNewName(line.text)).filter(Boolean);
+  box.append(h);if(names.length)box.append(el('p',whatsNewKind(r.notes)+names.join(' · '),'whats-new-names'));
   const acts=el('div',undefined,'actions start'),all=el('button','See all changes','sm');all.type='button';all.id='whats-new-all';
-  all.onclick=()=>{if(whatsNewAll(r))whatsNewDismiss()};
-  acts.append(all);
-  card.append(head);if(list.children.length)card.append(list);card.append(acts);
-  const header=document.getElementById('page-header'),main=document.getElementById('main');
-  if(header&&header.parentNode)header.parentNode.insertBefore(card,header);else if(main)main.prepend(card);else return null;
-  whatsNewShown=r;
+  all.onclick=()=>{whatsNewFrom=document.getElementById('hub-tool-bell');if(typeof recentShow==='function')recentShow(false,false);if(whatsNewAll(r))whatsNewDismiss();whatsNewFrom=null};
+  const x=el('button','Dismiss','ghost sm');x.type='button';x.id='whats-new-dismiss';x.onclick=()=>whatsNewDismiss();
+  acts.append(all,x);card.append(box,acts);
+  if(typeof recentPanel==='function')recentPanel();
+  const at=document.getElementById('notes-new');if(!at)return null;
+  at.replaceChildren(card);whatsNewShown=r;
+  if(typeof recentMark==='function')recentMark();
   return card;
 }
 /* Decide once per page load. Returns what it did, for the node test: 'card', 'new', 'same', 'none', 'refused' or 'failed'. */
@@ -190,7 +199,7 @@ function whatsNewStart(){
   window.jumpToExtras=window.jumpToExtras||[];
   window.jumpToExtras.push(()=>portalMay('release_notes')?[{label:'What\'s new in this hub',hint:'Help',run:run(()=>whatsNewAgain())}]:[]);
   // Seen on another device meanwhile: the card goes here too.
-  window.addEventListener('aihub-prefs',()=>{if(whatsNewShown&&whatsNewCompare(whatsNewSeen(),whatsNewShown.version)>=0){const c=document.getElementById('whats-new');if(c)c.remove();whatsNewShown=null}});
+  window.addEventListener('aihub-prefs',()=>{if(whatsNewShown&&whatsNewCompare(whatsNewSeen(),whatsNewShown.version)>=0){const c=document.getElementById('whats-new');if(c)c.remove();whatsNewShown=null;if(typeof recentMark==='function')recentMark()}});
   const go=()=>{whatsNewCheck().catch(()=>{})};
   if(document.readyState==='complete')setTimeout(go,1500);else window.addEventListener('load',()=>setTimeout(go,1500));
   // The menu entry: once every script has set the page up (static/app.js builds the menu, Help adds its entry on DOMContentLoaded just before this).

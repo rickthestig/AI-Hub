@@ -35,7 +35,7 @@ def _conf(c):
  return out
 def _maint_ids(c):
  sql,args=_board._runs(True)
- return {r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE {sql}",args)}
+ return {r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE status IN ('todo','underway','review','needs_you') AND {sql}",args)}   # 1.275.0: open ones, since the queue is about nothing else
 def _kind(t,maint):
  return 'maintenance' if t['id'] in maint or REPAIR_TITLE.match(t['title'] or '') else 'interactive'
 def _running(c):
@@ -99,8 +99,11 @@ def queue_settings_set(on: bool | None=None,reserve_interactive: int | None=None
 def _resource(note,status,later=''):
  if later: return 'the time set for it ('+later[0].lower()+later[1:]+')'   # 1.242.0: hubstore/send_later.py
  n=(note or '').lower()
+ from hubstore.look_limit import look_held
+ if look_held(note)=='look': return 'what waits for you there (Waiting for you: at most N)'   # 1.273.0
+ if look_held(note)=='room': return 'room in a plan (When there is room)'   # 1.274.0
  if 'kept for work a person asked for' in n or 'maintenance already has' in n: return 'reserved room for work a person asked for'
- if 'tasks at once' in n: return 'the board\'s slots (Board settings, parallel)'
+ if 'tasks at once' in n: return 'the board\'s slots (Settings, Tasks and board)'
  if re.search(r'cpu|gpu|memory|disk|under load',n): return 'a computer\'s capacity'
  if 'cap' in n or 'spend' in n or 'requests' in n or 'cannot reserve' in n: return 'spending or request caps'
  if 'paused' in n or 'policy' in n or 'time window' in n: return 'a pause or the project\'s automation policy'
@@ -155,7 +158,7 @@ def queue_explain(task_id: str):
    more=round(math.ceil(max(0,pos-max(0,slots-busy)-1)/slots)*avg)
    what_if=f'One more eligible computer that is on and free could take it about {max(0,est-more)//60} minutes sooner'+(' (it could start at once)' if pos==1 else '')
   elif limiting.startswith('the board'):
-   what_if='Another computer does not help while the board\'s slots are full: raise parallel in Board settings, or wait for a running task to finish'
+   what_if='Another computer does not help while the board\'s slots are full: raise how many tasks it runs at once in Settings, Tasks and board, or wait for a running task to finish'
   elif limiting.startswith('reserved'):
    what_if='Another computer does not help: the board keeps slots for work a person asked for; lower the reserve to let maintenance use them'
   else:

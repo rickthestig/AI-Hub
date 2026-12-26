@@ -4,7 +4,7 @@ Prometheus handles as a counter reset). No path, key, person or address is kept,
 server.py wraps the whole app in Counted, outside the Guard, so refused requests count too."""
 import threading, time
 
-ROUTES=(('/mcp','mcp'),('/api/rpc','rpc'),('/oauth/preview/','preview'),('/api/preview-line/','preview'),('/api/blob/','files'),('/api/project/','files'),('/api/','api'),('/oauth/','sign_in'),('/.well-known/','sign_in'),
+ROUTES=(('/mcp','mcp'),('/api/rpc','rpc'),('/oauth/preview/','preview'),('/api/preview-line/','preview'),('/api/find-line/','preview'),('/api/blob/','files'),('/api/project/','files'),('/api/','api'),('/oauth/','sign_in'),('/.well-known/','sign_in'),
  ('/scim/','scim'),('/chat/','chat'),('/admin-api/','admin_api'),('/static/','static'),('/client/','static'),('/app-icon/','static'),('/healthz','health'))
 _COUNTS={}; _TIME={}; _LOCK=threading.Lock()
 

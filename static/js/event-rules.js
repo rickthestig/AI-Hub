@@ -18,28 +18,30 @@ function eventRulePlaces(list){return list.map(p=>'{'+p+'}').join(list.length>2?
 function eventRuleForm(r,got,io,done){
   const ch=got.choices,lim=ch.limits,form=eventRuleNode('form',undefined,'event-rule-form');
   const when=eventRuleSelect(ch.when.map(w=>[w.id,w.name]),r?r.when:ch.when[0].id);
-  const open=ch.then.filter(t=>!t.refused||t.id==='alert'||(r&&r.then===t.id)),then=eventRuleSelect(open.map(t=>[t.id,t.name]),r?r.then:open[0].id);
+  const open=ch.then.filter(t=>(!t.refused||t.id==='alert'||(r&&r.then===t.id))&&(t.id!=='person'||window.selfRuns)),then=eventRuleSelect(open.map(t=>[t.id,t.name]),r?r.then:open[0].id);
   const paths=eventRuleArea((r&&r.paths||[]).join('\n'),4000,2,'One per line, like src/* or *.md');paths.spellcheck=false;
   const routines=ch.routines.map(x=>[x.id,x.name+(x.on?'':' (off)')]);
   const watch=eventRuleSelect([['','Any routine with a recipe for this project']].concat(routines),r?r.watch:'');
   const days=eventRuleInput(r?r.days:lim.days[2],0,'number');days.min=lim.days[0];days.max=lim.days[1];
-  const title=eventRuleInput(r&&r.then==='board'?r.title:'',lim.title),text=eventRuleArea(r?r.text:'',lim.text,4),priority=eventRuleSelect(EVENT_RULE_PRIORITY,String(r?r.priority:2));
+  const title=eventRuleInput(r&&r.then==='board'?r.title:'',lim.title),what=eventRuleInput(r&&r.then==='person'?r.title:'',lim.title),text=eventRuleArea(r?r.text:'',lim.text,4),priority=eventRuleSelect(EVENT_RULE_PRIORITY,String(r?r.priority:2));
   const routine=eventRuleSelect(routines,r&&r.routine||(routines[0]||[''])[0]);
   const cool=eventRuleInput(r?r.cooldown:lim.cooldown[2],0,'number'),cap=eventRuleInput(r?r.max_day:lim.max_day[2],0,'number');
   cool.min=lim.cooldown[0];cool.max=lim.cooldown[1];cap.min=lim.max_day[0];cap.max=lim.max_day[1];
   const hint=eventRuleNode('p','','muted small-note'),warn=eventRuleNode('p','','muted small-note');
   const flows=(ch.flows||[]).map(x=>[x.id,x.name+(x.on?'':' (its routine is off)')]),flow=eventRuleSelect(flows,r&&r.flow||(flows[0]||[''])[0]);   // hub 1.242.0
+  const who=ch.then.some(t=>t.id==='person')&&window.selfRuns?window.selfRuns.person(r&&r.person||{},ch.people,got.mode==='multi'):null;   // hub 1.276.0: who gets the task (static/js/self-runs.js)
   const f={flow:eventRuleField('Which flow to start',flow),paths:eventRuleField('Files (one pattern per line)',paths),watch:eventRuleField('Which routine',watch),days:eventRuleField('Days without a save',days),
-    title:eventRuleField('Title of the item',title),text:eventRuleField('What to say',text),priority:eventRuleField('Priority',priority),routine:eventRuleField('Which routine to run',routine)};
+    title:eventRuleField('Title of the item',title),what:eventRuleField('What is there to do',what),text:eventRuleField('What to say',text),priority:eventRuleField('Priority',priority),routine:eventRuleField('Which routine to run',routine)};
   const sync=()=>{
     const w=ch.when.find(x=>x.id===when.value),t=ch.then.find(x=>x.id===then.value);
     f.paths.hidden=when.value!=='saved';f.watch.hidden=when.value!=='routine_failed';f.days.hidden=when.value!=='quiet';
-    f.title.hidden=f.priority.hidden=then.value!=='board';f.text.hidden=then.value==='routine'||then.value==='flow';f.routine.hidden=then.value!=='routine';f.flow.hidden=then.value!=='flow';
-    paths.required=!f.paths.hidden;text.required=!f.text.hidden;   // 1.258.1: the browser says it at the empty field and goes there
-    title.placeholder=w.title;text.maxLength=then.value==='alert'?lim.alert:lim.text;
-    text.placeholder=then.value==='alert'?'A short line for your phone or chat':'What should be done about it?';
+    f.priority.hidden=then.value!=='board';f.title.hidden=then.value!=='board';f.what.hidden=then.value!=='person';if(who)who.nodes[0].hidden=then.value!=='person';f.text.hidden=then.value==='routine'||then.value==='flow';f.routine.hidden=then.value!=='routine';f.flow.hidden=then.value!=='flow';
+    paths.required=!f.paths.hidden;text.required=!f.text.hidden&&then.value!=='person';   // 1.258.1: the browser says it at the empty field and goes there
+    title.placeholder=what.placeholder=w.title;text.maxLength=then.value==='alert'?lim.alert:lim.text;
+    text.placeholder=then.value==='alert'?'A short line for your phone or chat':then.value==='person'?'More for the person (optional)':'What should be done about it?';
     hint.textContent=then.value==='flow'?(flows.length?'It starts one run of the flow, with its own approvals and step limit. What a flow made never starts it. If its last run is still going, or it reached its limit in 24 hours, this time is left out.':'This project has no flow yet: Connect devices, Routines and saved prompts, a recipe\'s Flow.'):
       then.value==='routine'?(routines.length?'The routine runs as it is; nothing about the event is added to it. If it is still running, this time is left out.':'There is no routine to run yet: Connect devices, Routines and saved prompts.'):
+      then.value==='person'?'It is an ordinary task for a person: they are told, reminded, and tick it off. What happened is added under your text. No other rule starts on a task a rule gave.':
       then.value==='alert'?`You can write ${eventRulePlaces(w.alert_places)} in it.`:
       `You can write ${eventRulePlaces(w.places)} in the text`+(w.places.join()===w.title_places.join()?'.':`, and ${eventRulePlaces(w.title_places)} in the title.`)+' What happened is added under your text as a quote, marked as output, so no agent takes it for an instruction. The board starts the item like any other: that can use paid agents.';
     warn.textContent=t&&t.refused||'';warn.hidden=!warn.textContent;
@@ -50,7 +52,7 @@ function eventRuleForm(r,got,io,done){
   more.append(eventRuleNode('summary','Limits'),pair,eventRuleNode('p','Always on, with two more: once for each thing that happens, and never on something a rule made. A rule that fails three times in a row turns itself off.','muted small-note'));
   const past=eventRuleNode('div'),save=eventRuleNode('button',r?'Save rule':'Add rule','primary sm'),cancel=eventRuleNode('button','Cancel','sm'),acts=eventRuleNode('div',undefined,'actions start');
   save.type='submit';cancel.type='button';cancel.onclick=()=>done();acts.append(save,cancel);
-  form.append(eventRuleField('When',when),f.paths,f.watch,f.days,eventRuleField('Then',then),f.title,f.text,f.priority,f.routine,f.flow,hint,warn,more,acts,past);
+  form.append(eventRuleField('When',when),f.paths,f.watch,f.days,eventRuleField('Then',then),...(who?[...who.nodes,f.what]:[]),f.title,f.text,f.priority,f.routine,f.flow,hint,warn,more,acts,past);
   form.onsubmit=e=>{if(e&&e.preventDefault)e.preventDefault();return submit()};
   const settings=()=>{
     const a={when:when.value,then:then.value,cooldown:Number(cool.value),max_day:Number(cap.value),enabled:r?r.enabled:true};
@@ -59,6 +61,7 @@ function eventRuleForm(r,got,io,done){
     if(a.when==='routine_failed')a.watch=watch.value;
     if(a.when==='quiet')a.days=Number(days.value);
     if(a.then==='board'){a.title=title.value.trim();a.priority=Number(priority.value)}
+    if(a.then==='person'){a.title=what.value.trim();a.person=who.get()}
     if(a.then==='routine')a.routine=routine.value;else if(a.then==='flow')a.flow=flow.value;else a.text=text.value;
     return a;
   };
@@ -77,7 +80,7 @@ function eventRuleRun(x,io){
 /* What Try it answers: words first, then the exact item or alert. */
 function eventRuleTried(t){
   const box=eventRuleNode('div',undefined,'note event-rule-try');box.setAttribute('role','status');
-  const what=t.shows==='board'?'add this item to the board':t.shows==='alert'?'send this alert':t.shows==='flow'?`start the flow of "${t.title}"`:`run the routine "${t.title}"`;
+  const what=t.shows==='board'?'add this item to the board':t.shows==='alert'?'send this alert':t.shows==='person'?'give a person this task':t.shows==='flow'?`start the flow of "${t.title}"`:`run the routine "${t.title}"`;
   box.append(eventRuleNode('strong',t.would_run?`It would ${what}`:'It would not run now'),
     eventRuleNode('p',(t.example?'With a made-up example, since nothing like it has happened lately':'With the latest one: '+t.event)+'. '+(t.would_run?'':t.why+'. '+(t.shows==='routine'||t.shows==='flow'?'':`Otherwise it would ${what}. `))+'Nothing was started or sent.','muted small-note'));
   if(t.shows!=='routine'&&t.shows!=='flow')box.append(eventRuleNode('pre',t.title+'\n\n'+t.text));

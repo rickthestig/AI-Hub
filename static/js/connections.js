@@ -11,11 +11,17 @@ function connShow(key,from){
   if(!p.connWatch){p.dialog.addEventListener('close',()=>{connPopKey=''});p.connWatch=true}
   connPopKey=key;$('popup-computer-title').textContent=d.title;p.body.replaceChildren(d.node);
   popupOpen('computer',from);
+  const h=$('popup-computer-title');h.tabIndex=-1;h.focus({preventScroll:true});   // not on the first choice in it, which saves at once
+  if(window.localUndo)window.localUndo.load();if(window.unsavedWork)window.unsavedWork.load();
 }
 function connRedraw(){   // after connections() rebuilt the rows: the open pop-up shows the new ones, or closes when its key is gone
   if(!connPopKey)return;
   const d=connDetails.get(connPopKey),body=typeof popupBody==='function'&&popupBody('computer');
-  if(d&&body){$('popup-computer-title').textContent=d.title;body.replaceChildren(d.node)}else if(typeof popupClose==='function')popupClose('computer');
+  if(d&&body){
+    const h=$('popup-computer-title'),at=body.contains(document.activeElement)?document.activeElement:null,use=at&&at.closest('.computer-use');
+    h.textContent=d.title;body.replaceChildren(d.node);
+    if(at)(use&&body.querySelector('.computer-use select')||h).focus({preventScroll:true});   // "This computer is" was saved: the focus stays on it
+  }else if(typeof popupClose==='function')popupClose('computer');
 }
 function olderVersion(mine,latest){const n=v=>(String(v).match(/\d+/g)||[]).slice(0,3).map(Number);const a=n(mine),b=n(latest);for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)<(b[i]||0)}return false}
 $('update-all').onclick=busyHandler($('update-all'),async()=>{
@@ -44,14 +50,18 @@ function policyButton(t,withExpiry=true){   // withExpiry=false for approved app
   });
   return policy;
 }
-/* A computer's heading in the list: its name, its id with the portal's Copy button beside it (hub 1.227.0; static/js/copy.js, which loads
-   later and is reached when the list is drawn), and how many clients it has. The button is made with the heading, so every redraw of the
-   list has it at once; its name for a screen reader says whose id it copies. */
-function connComputerHead(pc,count){
-  const head=el('div',undefined,'computer-head'),id=el('span',undefined,'computer-id');
-  id.append(el('small',pc.id,'muted'));
+/* A computer's id with the portal's Copy button beside it (hub 1.227.0; static/js/copy.js, which loads later and is reached when the list is
+   drawn), in the Details of its clients since 1.291.0; its name for a screen reader says whose id it copies. */
+function connComputerId(pc){
+  const id=el('p','Computer id: ','computer-id small-note');id.append(el('small',pc.id,'muted'));
   if(typeof copyButton==='function')id.append(copyButton(()=>pc.id,'computer id of '+pc.name));
-  head.append(el('strong',pc.name),' ',id,' ',el('small',countNoun(count,'client'),'muted'));
+  return id;
+}
+/* A computer's heading in the list: its name and how many clients it has. */
+function connComputerHead(pc,count){
+  const head=el('div',undefined,'computer-head');head.dataset.pc=pc.id;
+  head.append(el('strong',pc.name),' ',el('small',countNoun(count,'client'),'muted'));
+  const off=window.computerUse?window.computerUse.word(pc):'';if(off)head.append(' ',el('small',off,'muted computer-off'));   // hub 1.262.0 (static/js/computer-use.js)
   if(window.wakeUp&&pc.id)head.append(window.wakeUp.slot(pc.id));   // hub 1.258.0: Wake it, on a computer that allows it (static/js/wake-up.js)
   return head;
 }
@@ -65,7 +75,7 @@ async function connectionsLoad(){
   // hub 1.212.0: on a multi-user hub, Mine or Everyone (static/js/hub-views.js); a one-person hub lists every key as before
   const all=typeof hvComputers==='function'?hvComputers(allKeys,typeof portalWho==='function'?await portalWho():null):allKeys;
   latestClient=latest.client||'';
-  $('tokens').replaceChildren();connDetails.clear();
+  $('tokens').replaceChildren();connDetails.clear();if(window.localUndo)window.localUndo.fresh();if(window.unsavedWork)window.unsavedWork.fresh();
   // Clients are listed under their computer: keys that presented the same signature belong to one computer.
   const byId=Object.fromEntries(all.filter(t=>!t.id.startsWith('oc_')).map(t=>[t.id,t])),list=[],shown=new Set(),placed=new Set();   // approved apps have their own panel; shown: computers with a head
   for(const pc of computers){
@@ -96,8 +106,8 @@ async function connectionsLoad(){
     else if(t.enrolled&&latestClient&&t.info.client&&olderVersion(t.info.client,latestClient)){const u=pill('update available','warn');u.title=t.info.client+' → '+latestClient;head.append(' ',u)}
     if(t.bound&&!t.enrolled)head.title='This client predates computer enrollment. Update its aihub.py and run: python aihub.py enroll';
     const agents=[...new Set([t.info.agent,t.info.agents].filter(Boolean).join(',').split(',').filter(Boolean))];
-    info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.last_seen?'seen '+ago(t.last_seen):'never seen'].filter(Boolean).join(' · '),'muted'));
-    // Revoke and Details stay on the row; the full line, the settings, the conversations and key care open in the Details pop-up.
+    info.append(head,el('small',[t.info.hostname||'not yet connected',agents.length?countNoun(agents.length,'agent'):'',t.last_seen?'seen '+ago(t.last_seen):'never seen'].filter(Boolean).join(' · '),'muted'));
+    // Details stays on the row; the full line, the computer's id, the settings, the conversations, key care and, last, Revoke open in its pop-up (1.291.0).
     const detail=el('div',undefined,'computer-detail');
     detail.append(el('p',[t.info.hostname||'not yet connected',agents.length?'agents: '+agents.join(', '):'',t.info.client||'',t.last_seen?'seen '+ago(t.last_seen):'never seen',t.bound?'fingerprint '+t.fingerprint:'not bound to a computer yet',t.homes.length?'home of '+t.homes.length+' project(s)':''].filter(Boolean).join(' · '),'muted small-note'));
     const actions=el('span',undefined,'row-actions'),more=el('div',undefined,'actions start computer-settings');
@@ -124,14 +134,20 @@ async function connectionsLoad(){
     const own=conversationsNext(convs.filter(r=>r.device===t.id&&!shown.has(r.computer)),t.label,'conv-'+t.id);   // a key on no computer of this list
     if(own){detail.append(own);fold(own.lastChild,{keep:12,noun:'conversations',key:own.dataset.key})}
     if(typeof keyHygieneRow==='function')keyHygieneRow(t,head,detail,more,connectionsAgain);   // last use, replace by, networks, Replace key (static/js/key-hygiene.js, 1.51.0)
-    detail.append(el('h3','Settings','computer-detail-head'),more);
+    const pc=computers.find(p=>p.clients.some(c=>c.id===t.id));
+    detail.append(el('h3','Settings','computer-detail-head'));if(pc&&window.computerUse)detail.append(window.computerUse.field({id:pc.id||t.id,name:pc.name||t.label,uses:pc.uses},connectionsAgain));   // hub 1.262.0
+    detail.append(more);
+    if(pc&&pc.id)detail.insertBefore(connComputerId(pc),detail.children[1]||null);
+    if(window.unsavedWork&&t.bound)window.unsavedWork.into(t.id,detail);   // hub 1.277.0: what is not saved in the project folders there (static/js/unsaved.js)
+    if(window.localUndo&&t.bound)window.localUndo.into(t.id,detail);   // hub 1.266.0: the moments it keeps of project folders (static/js/local-undo.js)
     connDetails.set(t.id,{title:t.label,node:detail});
     if(t.paused){head.append(' ',pill('paused: not used lately','warn'));const w=el('button','Wake','sm');w.type='button';w.title='Let this key work again';w.onclick=run(async()=>{await api('key_wake',{id:t.id});await connectionsAgain()});actions.append(w)}
-    actions.append(gear,b);
+    const end=el('div',undefined,'actions start computer-revoke');end.append(b,el('small','This key stops working at once. The computer keeps its files.','muted'));detail.append(end);
+    actions.append(gear);
     row.append(icon('device','row-ico'),info,actions);
     $('tokens').append(row);
   }
-  connRedraw();if(window.wakeUp)window.wakeUp.load();
+  connRedraw();if(window.wakeUp)window.wakeUp.load();if(connPopKey&&window.localUndo)window.localUndo.load();if(connPopKey&&window.unsavedWork)window.unsavedWork.load();
   if(!list.length)$('tokens').append(typeof hvComputersEmpty==='function'&&hvComputersEmpty()||emptyState('ill-inbox','No computers yet.','Add one with the steps on this page.',true));
   await Promise.all([connectors(),signinWaiting(),$('security-access')?null:accessSettings()]);   // with the Settings page, Security loads them
 }
@@ -181,12 +197,13 @@ async function connectors(){
     if(a.read_only)head.append(' ',pill('read-only','neutral'));
     if(a.restricted)head.append(' ',pill('limited projects','neutral'));
     info.append(head,el('small',[a.host?'via '+a.host:'','approved '+ago(a.approved),a.last_seen?'last used '+ago(a.last_seen):'never used','stays signed in until '+new Date(a.renews_until*1000).toLocaleDateString()+' if unused'].filter(Boolean).join(' · '),'muted'));
-    const actions=el('span',undefined,'row-actions'),revoke=el('button','Disconnect','danger-ghost sm');revoke.type='button';
+    const actions=el('span',undefined,'row-actions'),revoke=el('button','Disconnect','danger-ghost sm');revoke.type='button';revoke.dataset.danger='1';
     revoke.onclick=run(async()=>{if(!await askYesNo({title:'Disconnect '+a.name+'?',text:'It must be approved again to reconnect.',yes:'Disconnect app',danger:true}))return;await api('tokens_revoke',{id:a.id});await connectionsAgain()});
     const restrict=el('button',a.restricted?'Allow all projects':'Limit to granted projects','sm');restrict.type='button';
     restrict.onclick=run(async()=>{if(!await restrictAsk(a.name,a.restricted))return;await api('device_restrict',{id:a.id,restricted:!a.restricted});await connectionsAgain()});
-    if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,actions,connectionsAgain,true);   // last use, connect again by, Networks (1.51.0)
-    actions.append(policyButton(a,false),restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
+    const kept={list:[],append(...b){this.list.push(...b)}};   // hub 1.291.0: all of it under the row's More
+    if(typeof keyHygieneRow==='function')keyHygieneRow(a,head,info,kept,connectionsAgain,true);   // last use, connect again by, Networks (1.51.0)
+    rowMore(actions,'app-more-'+a.id,a.name,policyButton(a,false),...kept.list,restrict,revoke);row.append(icon('device','row-ico'),info,actions);box.append(row);
   }
   if(!apps.length)box.append(emptyState('ill-inbox','No apps connected yet.','Add the address above in your AI app, as a connector (MCP server), and approve it.',true));
   fold(box,{keep:2,noun:'apps'});

@@ -36,7 +36,7 @@ function page(over={}){
       if(op==='checkpoint'){if(env.saveFails)throw env.saveFails;return {revision:env.current.revision+1}}return {}},
     notice:(t,bad)=>said.push([t,!!bad]),openDialog:x=>{x.open=true},shut:x=>{x.open=false},
     openProject:async id=>{log.push('open:'+id);if(env.afterOpen)env.afterOpen()},renderDetail:()=>{log.push('detail')},
-    Promise,setTimeout,Date,Buffer,...over};
+    Promise,setTimeout,clearTimeout,Date,Buffer,...over};
   env.window=env;vm.createContext(env);vm.runInContext(src,env);
   return {env,nodes,text,calls,puts,said,log,pane,panel,run:code=>vm.runInContext(code,env)};
 }
@@ -260,10 +260,13 @@ const P=page(),{env,run}=P;
   run('duDragEnter(e)');const plan=await run('duDrop(e)');
   assert.equal(zone.hidden,true);assert.equal(plan.rows[0].path,'docs/dropped.txt');assert.equal(run('duBox').d.open,true);assert.equal(puts.length,0);
   run('duClose()');
-  // A drop that misses the panel does not make the browser leave the portal; one the panel took is left alone; on another view nothing is touched.
-  e=drag();e.defaultPrevented=false;env.e=e;run('duDocOver(e)');run('duDocDrop(e)');assert.equal(e.prevented,2);assert.match(said[said.length-1][0],/drop the files on the list of files/);
+  // 1.299.0: a drop anywhere never makes the browser leave the portal: on a project's page the list opens, elsewhere a line says where files go; what another place took is left alone.
+  e=drag();env.e=e;run('duDocOver(e)');assert.equal(e.dataTransfer.dropEffect,'copy');assert.match(run('duAny').textContent,/^Drop to upload into .*docs\//);assert.equal(run('duAny').hidden,false);
+  e=drag();e.dataTransfer.items=[{kind:'file',getAsFile:()=>file('missed.txt','m')}];env.e=e;const missed=await run('duDocDrop(e)');assert.equal(e.prevented,2);assert.equal(missed.rows[0].path,'docs/missed.txt');assert.equal(run('duAny').hidden,true);run('duClose()');
   e=drag();e.defaultPrevented=true;env.e=e;const n=said.length;run('duDocDrop(e)');assert.equal(e.prevented,0);assert.equal(said.length,n);
-  env.currentView='home';e=drag();env.e=e;run('duDocOver(e)');run('duDocDrop(e)');assert.equal(e.prevented,0);env.currentView='detail';
+  e=drag();e.target={matches:()=>true};env.e=e;run('duDocOver(e)');run('duDocDrop(e)');assert.equal(e.prevented,0,'a field for files takes its own');
+  e=drag(['text/plain']);env.e=e;run('duDocOver(e)');assert.equal(e.prevented,0);
+  env.currentView='home';e=drag();env.e=e;run('duDocOver(e)');assert.equal(e.dataTransfer.dropEffect,'none');run('duDocDrop(e)');assert.equal(e.prevented,2);assert.match(said[said.length-1][0],/open a project first/);assert.equal(run('duBox').d.open,false);env.currentView='detail';
   // An older revision: no upload, said plainly, from the zone and from a drop.
   env.current.selected_revision=3;
   env.e=drag();run('duDragEnter(e)');assert.equal(zone.children[0].textContent,'Uploading is off for an older revision');assert.ok(zone.classList.contains('du-no'));

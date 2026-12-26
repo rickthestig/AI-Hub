@@ -110,6 +110,7 @@ class AccessServerTests(unittest.TestCase):
   newer='aihub-%d.0'%(self.server._version(client.CLIENT)[0]+1)
   for op in ('device_register','device_enroll'):
    old=self.ok(self.rpc(h,op,info={'hostname':'upd','client':'aihub-1.2'})); self.assertEqual(old['latest_client'],client.CLIENT,op); self.assertIn('aihub.py update',old['update']); self.assertIn(client.CLIENT,old['update']); self.assertIn('aihub-1.2',old['update'])
+   self.assertEqual(old.get('hub'),self.server.VERSION if op=='device_register' else None)   # 1.265.0: the client tells a hub that changed anew what it can do
    self.assertIn('update',self.ok(self.rpc(h,op,info={'hostname':'upd'})),op)  # a client too old to say its version
    for same in (client.CLIENT,newer):
     r=self.ok(self.rpc(h,op,info={'hostname':'upd','client':same})); self.assertEqual(r['latest_client'],client.CLIENT,op); self.assertNotIn('update',r,(op,same))

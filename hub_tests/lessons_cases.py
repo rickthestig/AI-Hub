@@ -15,10 +15,12 @@ SECRET='ghp_aB3kL9mN2pQ7rS5tV8wX1yZ4cD6fG0hJ2kL4'  # aihub:allow-secret (made-up
 def _clear():
  with store.connect() as c:
   c.execute('DELETE FROM board_lessons'); c.execute('DELETE FROM meta WHERE key=?',(_ls.LS_META,))
+def _at_once():   # these tests are about offers that a review makes at once, as the setting was before 1.263.0 (agent_rules_cases.py has the rest)
+ with store.connect() as c: c.execute('INSERT INTO meta(key,value) VALUES(?,?)',(_ls.LS_META,json.dumps(dict(min_seen=1))))
 
 class LessonsLoopTests(_Base):
  def setUp(self):
-  super().setUp(); _clear(); self.addCleanup(_clear)
+  super().setUp(); _clear(); _at_once(); self.addCleanup(_clear)
   self.roster(); store.board_settings_set(max_fixes=3)
   self.p=store.create_project('Lessons '+self.t,'')['id']
  def fix_once(self,title,fix,first='Did it.',keep=False):

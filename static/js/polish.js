@@ -28,7 +28,8 @@ function polishTitleCount(n){polishCount=Math.max(0,Math.floor(+n)||0);return po
 
 /* ---- 2. Drafts stay with their project ---- */
 const POLISH_DRAFT_FIELDS=['summary','prompt','next-steps','handoff-note','handoff-agent'];
-const polishDrafts=new Map();   // project id -> {field id: text}; this visit only
+const polishDrafts=typeof wdStore==='function'?wdStore('project'):new Map();   // project id -> {field id: text}; 1.305.0: through a reload too (static/js/drafts.js)
+let polishDraftLine=null;
 function polishDraftSwitch(from,to){
   if(!to||from===to)return;
   const keep={};let any=false;
@@ -36,6 +37,25 @@ function polishDraftSwitch(from,to){
   if(from){if(any)polishDrafts.set(from,keep);else polishDrafts.delete(from)}
   const back=polishDrafts.get(to)||{};
   for(const id of POLISH_DRAFT_FIELDS){const f=document.getElementById(id);if(f)f.value=back[id]||''}
+  polishDraftSay(to,back);
+  if(typeof wdWho==='function'&&!wdWho())wdReady().then(()=>{   // opened before the hub said who you are
+    const late=polishDrafts.get(to),none=!POLISH_DRAFT_FIELDS.some(id=>document.getElementById(id)?.value);
+    if(late&&none&&typeof current==='object'&&current&&current.id===to){for(const id of POLISH_DRAFT_FIELDS){const f=document.getElementById(id);if(f)f.value=late[id]||''}polishDraftSay(to,late)}
+  });
+}
+/* 1.305.0: one line over the box that got its words back, and what is typed is kept at once. */
+function polishDraftSay(id,back){
+  if(polishDraftLine){polishDraftLine.remove();polishDraftLine=null}
+  if(typeof wdBack!=='function'||!Object.values(back).some(Boolean))return;
+  const own=['summary','prompt','next-steps'].some(k=>back[k]),at=document.getElementById(own?'checkpoint-form':'handoff-note'),to=own?at:at&&(at.closest('label')||at);if(!to)return;
+  polishDraftLine=wdBack(()=>{polishDraftLine=null;for(const k of POLISH_DRAFT_FIELDS){const f=document.getElementById(k);if(f)f.value=''}polishDrafts.delete(id);const f=document.getElementById(own?'summary':'handoff-note');if(f)f.focus()});
+  const fold=own&&document.getElementById('checkpoint-panel');if(fold&&fold.classList.contains('is-closed')&&typeof pfOpen==='function')pfOpen(fold,true);
+  if(own)to.prepend(polishDraftLine);else to.before(polishDraftLine);
+}
+function polishDraftKeep(){
+  const id=typeof current==='object'&&current&&current.id;if(!id)return;
+  const keep={};for(const k of POLISH_DRAFT_FIELDS){const f=document.getElementById(k);if(f&&f.value)keep[k]=f.value}
+  if(Object.keys(keep).length)polishDrafts.set(id,keep);else{polishDrafts.delete(id);if(polishDraftLine){polishDraftLine.remove();polishDraftLine=null}}
 }
 
 /* ---- 3. Names for fields that have none ---- */
@@ -115,6 +135,7 @@ function polishStart(){
     return p;
   });
   polishTitle();
+  if(document.addEventListener)document.addEventListener('input',e=>{if(e.target&&POLISH_DRAFT_FIELDS.includes(e.target.id))polishDraftKeep()});
   try{polishHomeWatch()}catch(e){}
   if(typeof MutationObserver!=='function'||!document.body)return;
   let timer=0;

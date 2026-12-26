@@ -1,6 +1,7 @@
 """Health, disk use and hub status figures for the portal and health checks."""
 import json, shutil, sqlite3, threading, time
 from hubstore.alerts import alerts
+from hubstore.alert_faults import failed_open
 from hubstore.backups import _backup_state
 from hubstore.offsite import offsite_summary
 from hubstore.blobs import _blob_sizes_ready, _drop_blobs, _ensure_blob_sizes, _has_device_id, _sizes
@@ -85,7 +86,7 @@ def hub_status(device_id=None,include_storage: bool=True):
    checkpoints=one('SELECT count(*) FROM checkpoints'),pruned=one('SELECT count(*) FROM pruned'),
    blobs=blob_count+one('SELECT count(*) FROM big_blobs WHERE complete IS NOT NULL'),  # files stored in parts count too (1.12.0)
    devices=one('SELECT count(*) FROM tokens'),devices_seen_24h=one('SELECT count(*) FROM tokens WHERE last_seen>?',now-86400),
-   tasks_pending=one("SELECT count(*) FROM tasks WHERE status IN ('pending','running')"),tasks_failed_7d=one("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",now-7*86400),
+   tasks_pending=one("SELECT count(*) FROM tasks WHERE status IN ('pending','running')"),tasks_failed_7d=len(failed_open(c,now)),
    handoffs_pending=one("SELECT count(*) FROM handoffs WHERE status='pending'"),skills=one('SELECT count(*) FROM skills'),memories=one('SELECT (SELECT count(*) FROM hub_memories)+(SELECT count(*) FROM memories)'))
   out['backup']=_backup_state(c); out['offsite']=offsite_summary(c)
   out['storage']=_ha.status(c if PG else None)   # 1.67.0: SQLite or PostgreSQL, and with a standby who is active and who waits

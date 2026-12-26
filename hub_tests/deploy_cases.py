@@ -1,6 +1,6 @@
 """Deploy status and full task logs (hub 1.21.0): hubstore/deploys.py, fed by tasks_report."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (the shared namespace test_hub.py used to have)
-from hubstore import deploys
+from hubstore import deploys, tasks
 import base64
 
 def run(device,status,output):
@@ -37,6 +37,19 @@ class DeployLogTests(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'not found'): store.deploy_log('nope')
   waiting=store.task_create(p,d,'run','deploy')['id']
   with self.assertRaisesRegex(ValueError,'pending'): store.deploy_log(waiting)
+ def test_the_next_revision_waits_for_the_one_before_it(self):
+  "Hub 1.306.0: saves made while a revision is being put live become one next task with the newest of them, not a line of them."
+  p,d=homed(); other,_=homed(); store.home_set(other,d)
+  first=[t for t in store.tasks_claim(d) if t['project']==p]; self.assertEqual(len(first),1)
+  for i in (2,3,4): save(p,{'a.txt':str(i)}); self.assertEqual([t for t in store.tasks_claim(d,running=[first[0]['id']]) if t['project']==p],[])
+  waits=[t for t in store.tasks_list(p,d) if t['status']=='pending']; self.assertEqual([t['revision'] for t in waits],[4])
+  run_one=store.task_create(p,d,'run','backup')['id']
+  with store.connect() as c: ask=tasks._queue(c,p,d,'check','lint',4,'')
+  self.assertEqual([t['id'] for t in store.tasks_claim(d)],[ask])   # a check works in a folder of its own; an action asked for after a save waits for that save
+  store.tasks_report(d,first[0]['id'],'failed','no'); got=store.tasks_claim(d); self.assertEqual([(t['id'],t['revision']) for t in got],[(waits[0]['id'],4),(run_one,4)])
+  store.tasks_report(d,run_one,'done','ok'); early=store.task_create(p,d,'run','backup')['id']; self.assertEqual([t['id'] for t in store.tasks_claim(d)],[early])   # nothing waits before it
+  with store.connect() as c: c.execute("UPDATE tasks SET claimed=0 WHERE id=?",(got[0]['id'],))   # a computer that went away while it worked
+  save(p,{'a.txt':'5'}); back=store.tasks_claim(d); self.assertEqual(len([t for t in back if t['project']==p and t['kind']=='sync']),1)
  def test_long_logs_keep_start_and_end(self):
   with unittest.mock.patch.object(deploys,'LOG_MAX',100), unittest.mock.patch.object(deploys,'LOG_HEAD',30):
    kept=deploys._keep('S'*30+'m'*500+'E'*70)

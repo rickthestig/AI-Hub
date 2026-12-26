@@ -28,7 +28,7 @@ from hubstore.holds import RT_GONE
 from hubstore.lookups import _key_person, _multi_user, _pc_clients, _pc_name
 from hubstore.settings import NAME_RE
 
-TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick'); TEXT_AGENTS=('claude','codex','opencode')
+TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick','write_up'); TEXT_AGENTS=('claude','codex','opencode')
 TEXT_PROMPT=18000; TEXT_ANSWER=8000; TEXT_DAY=60
 TEXT_LATE=600    # seconds after a computer took one: its own limit is six minutes, so it is not coming any more
 TEXT_WAIT=900    # seconds nobody took one
@@ -133,7 +133,7 @@ def text_run_start(c_owner,sender,kind,prompt,writer,projects,shape='',link=None
  from hubstore.guardrails import stopped_now
  from hubstore.prompt_handoffs import prompt_new
  sender=sender or 'web'
- if kind not in TEXT_KINDS: raise ValueError('kind is answer, session or pick')
+ if kind not in TEXT_KINDS: raise ValueError('kind is answer, session, pick or write_up')
  if shape not in ('','json'): raise ValueError('shape is empty or json')
  if not isinstance(c_owner,str) or not isinstance(prompt,str) or not prompt.strip(): raise ValueError('There is no text to send')
  prompt=text_clean(prompt)

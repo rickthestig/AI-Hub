@@ -44,6 +44,8 @@ computer, so the value is not read for it. Values shorter than 8 characters are 
 The agent (`aihub.py agent`) tells the hub about every ten minutes, and right after `secrets set` or `remove`, which of the listed names this
 computer has: name, project, yes or no, and the kind of store. Never a value or a fingerprint.
 
+A tool server of the owner's list ([tools-and-permissions.md](tools-and-permissions.md), hub 1.279.0) gets its keys from the same store, allowed for `tools:<its name>` in place of a project: `aihub.py secrets set GITHUB_TOKEN --project tools:github`.
+
 ## What the hub itself still keeps
 
 Some secrets are the hub's own, because the hub must use them: alert webhook addresses, the audit trail's forward header, a team sign-in

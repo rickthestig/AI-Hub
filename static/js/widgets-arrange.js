@@ -18,13 +18,10 @@ window.AIHubArrange=function(kit){
   const gapOf=()=>parseFloat(getComputedStyle(grid()).columnGap)||0;
 
   /* ---- in and out ---- */
-  /* A page nobody arranged yet starts as it looks now: Home's own panels first, then the rest, wide ones across and small ones in thirds. */
+  /* A page nobody arranged yet starts as it looks now: wide ones across and small ones in thirds. Home is always arranged. */
   function begin(page,lay){
-    const next=copy(lay),place={},home=kit.home(page).filter(p=>!next.removed.includes(p.id)),third=page==='me'?6:4;let x=0;
-    next.order=[...home.map(p=>p.id),...next.order.filter(id=>!home.some(p=>p.id===id))];
-    for(const p of home)place[p.id]={x:p.x,w:p.w,h:0};
+    const next=copy(lay),place={},third=page==='me'?6:4;let x=0;
     for(const id of next.order){
-      if(place[id])continue;
       if(kit.sizeOf(page,id,lay)==='wide'){place[id]={x:0,w:G.COLS,h:0};x=0}
       else{place[id]={x,w:third,h:0};x=(x+third)%G.COLS}
     }
@@ -57,7 +54,7 @@ window.AIHubArrange=function(kit){
     tip.append(h('span','Drag a widget by its bar, and its edges to resize it. '),h('span','With the keys: the arrows move it, Shift and the arrows resize it.','widgets-arrange-keys'));
     on.said=h('p','','sr-only');on.said.setAttribute('role','status');
     on.undo=stay(btn('Undo','ghost',()=>undo()));on.back=stay(btn('Put it all back','ghost',()=>back()));on.done=btn('Done','primary',()=>stop());
-    box.append(tip,on.said,on.undo,on.back,btn('Add or take off','ghost',()=>kit.customize(on.page)),on.done);
+    box.append(tip,on.said,on.undo,on.back,btn('Add widget','ghost',()=>kit.customize(on.page)),on.done);
     on.bar=box;grid().after(box);buttons();
   }
   /* 1.258.1: Undo and Put it all back rest again when nothing is left to undo; the keyboard then goes on to Done beside them, not to nowhere. */
@@ -179,7 +176,7 @@ window.AIHubArrange=function(kit){
     const off=btn(w?'Remove from this page':'Take it off','ghost',()=>{
       const lay=copy(kit.layout(page));lay.order=lay.order.filter(x=>x!==id);delete lay.place[id];if(!w)lay.removed=[...lay.removed,id];
       const seen=G.sorted(kit.itemsOf(page),kit.modeOf(page)).map(i=>i.id),at=seen.indexOf(id),next=seen[at+1]||seen[at-1];
-      d.close();commit(lay,title+' is off the page. Add or take off puts it back.');
+      d.close();commit(lay,title+' is off the page. Add widget puts it back.');
       (next?kit.slot(page,next).querySelector('.widget-grip'):on.undo)?.focus();   // the keyboard goes on from the next one
     });
     if(kit.locked(page,id)){off.disabled=true;off.title="Locked by the hub's owners"}

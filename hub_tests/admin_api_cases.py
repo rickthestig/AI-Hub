@@ -142,7 +142,7 @@ class AdminApiSingleTests(_ApiMixin,unittest.TestCase):
 
  def test_the_keys_alert_tells_a_one_person_hub(self):
   sent=[]
-  with unittest.mock.patch.object(aa,'notify_wanted',lambda kind: kind=='keys'),unittest.mock.patch.object(aa,'notify_event',lambda kind,title,body: sent.append((kind,title))),\
+  with unittest.mock.patch.object(aa,'notify_wanted',lambda kind: kind=='keys'),unittest.mock.patch.object(aa,'notify_event',lambda kind,title,body,**k: sent.append((kind,title))),\
        unittest.mock.patch.object(aa,'alert_admins',lambda *a: self.fail('a one-person hub has no admins alert')):
    k=self.made(label='Alerted '+self.t); store.admin_api_set(k['id'],per_minute=10); store.admin_api_revoke(k['id'])
   self.assertEqual(sent,[('keys','New admin API key: Alerted '+self.t),('keys','Admin API key changed: Alerted '+self.t),('keys','Admin API key revoked: Alerted '+self.t)])

@@ -37,6 +37,9 @@ USED = re.compile(r'^HUB_GATEWAY used (\d{1,12}) (\d{1,12}) (\d{1,12})$', re.M)
 PRICE_NOTE = ('\n\n(AI Hub stopped this run because of the price limit of its task, so the work may be unfinished. The text above is the last thing the agent said. '
               'Nothing it had not handed back was saved.)')
 
+CIRCLE_NOTE = ('\n\n(AI Hub stopped this run because it went in circles, so the work may be unfinished. The text above is the last thing the agent said. '   # aihub-1.98.0 (circles.py)
+               'Nothing it had not handed back was saved.)')
+
 
 def _plain(path, root=None):
     """A file of its own, not a link. root: a sign-in folder a container writes in; nothing in it may lead out of it."""

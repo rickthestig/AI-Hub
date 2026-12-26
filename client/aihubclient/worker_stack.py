@@ -245,6 +245,12 @@ def fetch(hub, stack):
             if local is None or _sha(local) != f['sha256']:
                 raise RuntimeError(name + ': the hub did not send it; nothing was changed')
             hub_files[name] = local
+    signed = hub.signed_updates() if hasattr(hub, 'signed_updates') else None   # aihub-1.100.0: compose.yaml says what a container may reach here, so it is signed like the client
+    found = {n: _sha(d) for n, d in hub_files.items()}
+    if signed and any(_read(stack / n) != d for n, d in staged.items()):
+        r['_signed'] = signed.check(hub, found, 'stack')
+    elif signed:
+        signed.seen(hub, found, 'stack')   # nothing to write: what is here stays, signed or not
     return staged, modes, hub_files, r
 
 
@@ -277,7 +283,12 @@ def _sync(hub, stack, before, build, auto, prefer, log, now, opts):
             note += ' A newer hub version arrived while it waited; only that one will be applied.'
         return done('busy', note, image=image, version=version, pending=True, waiting_since=int(since or now()), waiting_for=version)
 
-    staged, modes, hub_files, r = fetch(hub, stack)
+    try:
+        staged, modes, hub_files, r = fetch(hub, stack)
+    except RuntimeError as e:
+        if type(e).__name__ != 'Unsigned':
+            raise
+        return wait(str(e), before.get('version', ''))   # aihub-1.100.0: until a key this computer trusts signed them
     version = str(r.get('version') or '')
     if auto and r.get('auto') is False:
         return done('off', 'The hub owner turned Docker worker updates off (Settings, Infrastructure).', version=version)
@@ -306,6 +317,8 @@ def _sync(hub, stack, before, build, auto, prefer, log, now, opts):
                 for name, data in write.items():
                     _write(stack, name, data, modes.get(name, 0o644))
                 keep_changes.record(stack, hub_files)
+            if r.get('_signed'):
+                hub.signed_updates().took(hub, r['_signed'], 'stack')
         except FileExistsError:
             return wait('Another update of this stack folder is running.', version)
         log('Stack files written: ' + ', '.join(sorted(write)) + (' (earlier copies in ' + VERSIONS + '/' + saved + ')' if saved else ''))
@@ -512,7 +525,7 @@ def main(hub, argv):
             print(s['note'])
         if s.get('pending'):
             print('Waiting since ' + time.strftime('%Y-%m-%d %H:%M', time.localtime(s.get('waiting_since') or 0))
-                  + ' for the running worker tasks to finish.')
+                  + (' for a signature.' if 'signed-updates' in str(s.get('note')) else ' for the running worker tasks to finish.'))
         for ref, image_id in sorted((s.get('runtime') or {}).items()):
             print('  ' + ref + '  ' + str(image_id)[:19])
         print(worker_budget.describe(_options(hub)))   # aihub-1.76.0

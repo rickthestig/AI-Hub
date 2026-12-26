@@ -218,7 +218,7 @@ Native Windows receiver installation/popup verification remains necessary on the
 ## Merging, unattended handoffs, overflow and notices (client aihub-1.5)
 
 - **Two computers changed the project.** `python aihub.py push --summary "..."` now merges the hub's newer work into your folder first when the edits do not overlap, then saves. `python aihub.py sync` does only the merge. A file both sides changed on the same lines waits for you, and everything else is combined and saved (see [Files changed on both sides](#files-changed-on-both-sides)). `--no-merge` restores the old refusal.
-- **Unattended handoffs.** In a project folder on the receiving computer: `python aihub.py headless on` (undo with `off`). Handoffs for that project then run without a question: the agent does the task, the result is pushed, and the sender sees `running` / `done` / `failed` in `python modelswitch.py sent`. The receiver (`aihub.py agent`) must be running, and the agent's command-line program must be installed there. An unattended agent edits files without asking: mark only projects where that is acceptable.
+- **Unattended handoffs.** In a project folder on the receiving computer: `python aihub.py headless on` (undo with `off`). Handoffs for that project then run without a question: the agent does the task, the result is pushed, and the sender sees `running` / `done` / `failed` in `python modelswitch.py sent`. The receiver (`aihub.py agent`) must be running, and the agent's command-line program must be installed there. An unattended agent edits files without asking: mark only projects where that is acceptable. Since aihub-1.100.0 such a run leaves out the settings for agents that the project itself carries (hooks, tool servers, plugins); let them in with `aihub.py project-settings allow` in the project folder.
 - **Overflow (set on the server only).** `python modelswitch.py overflow --to OTHER-COMPUTER` sends a task on when every model on this computer is out of usage; `--off` removes it. On the computer that receives it: `python modelswitch.py handoff-model opencode "mistral large 4" "deepseek 4.1 flash"` chooses the OpenCode models to try, in order.
 - **Keeping the hub's backup copies (aihub-1.54.0, hub 1.104.0).** When the owner picks this computer for off-disk copies (Settings, Data, Off-disk copies), `python aihub.py backups auto --dest FOLDER` has the receiver fetch each new encrypted copy by itself about every 15 minutes, keep the newest 7 (`--keep N`) and re-hash them every 7 days (`--check-days N`, 0 never). `backups status` shows what is set and kept, `backups check` re-hashes now, `backups auto --off` stops (the copies stay), and `backups pull --dest FOLDER` still works by hand. The choice is kept in this computer's `agent.json` (`"backups"`); the hub cannot set it, and it is told only counts, the newest copy's name, damaged copies and free space. This computer cannot open the copies. See `docs/full-backups.md` in the hub's files.
 - **Looking for AI on this computer (aihub-1.72.0, hub 1.144.0).** Only when the hub's owner turns on Let computers look (Settings, General, Setup and routing), the receiver looks about every 30 minutes for GPUs (from `nvidia-smi` or `rocm-smi`, or Apple silicon), whether Docker can give a container a GPU, and Ollama, LM Studio, llama.cpp or vLLM answering on 127.0.0.1, and tells the hub the GPU names and memory and the model names it found. It scans no network, sends no key and installs or starts nothing. Refuse with `"look_for_ai": false` in `agent.json`. Since aihub-1.73.0 (hub 1.145.0) it also sends its CPU count, memory and free disk, and runs a Test an owner presses: one tiny fixed prompt to a model the service already lists, reporting only the time and token count; refuse tests with `"test_local_ai": false`. Since aihub-1.75.0 (hub 1.147.0) it also does the model jobs an owner presses and confirms for its own Ollama: Details reads a model's size and license from the Ollama library (nothing downloaded), Download asks the local Ollama to pull it in the background, Remove deletes only a model the hub downloaded; nothing starts while the owner paused it or in quiet hours. It never installs Ollama or a driver. Refuse model jobs with `"manage_local_models": false`.
@@ -290,6 +290,31 @@ and reports them. Only numbers and the model's name leave the computer. The hub 
 - With a limit, only Claude Code or Codex runs here, or OpenCode in a project's Docker environment. A run that can't be counted is ended, also when none of its reports reached the hub for 3 minutes.
 
 Nothing to set. Without a limit runs go as before. The guide is `docs/stop-at-a-price.md` on the hub.
+
+### Board work that goes in circles (client aihub-1.98.0, hub 1.267.0)
+
+While an agent works on a board task here, this computer looks every 5 seconds at what it did: from Claude Code's or Codex's own transcript, or from the lines OpenCode prints about its tools.
+When the agent repeats the same step without getting anywhere, the hub hears of it, pauses the run and asks its owner.
+
+- Only one line leaves the computer, at most 200 characters: which command, file or search it was, or the line of the error, with secrets taken out before it is cut. Never what a file says.
+- A paused run waits for up to 2 hours, and that time does not count against its time limit. With no answer it is stopped: the last thing the agent said goes back, and a `hub-changes.patch` it had left
+  stays in the task's folder. When the task is cancelled or started again meanwhile, the paused run is stopped here within half a minute.
+- Keys and buttons that an agent presses in a browser are no sign by themselves; the same page read again and again is.
+- Quick tasks, conversations, plans, reviews, cloud agents and sessions at the keyboard are not looked at. On Windows a pause stops the agent's own process; programs it started go on.
+
+Nothing to set here. The owner's choice is in the board's settings, and the guide is `docs/going-in-circles.md` on the hub.
+
+### How hard an agent thinks on board work (client aihub-1.98.0, hub 1.268.0)
+
+When an owner chose a step for a kind of work, a task or an agent (low, medium, high or highest), the hub sends it with the task and this computer tells the agent in its own words:
+
+- Claude Code gets `--effort low`, `medium`, `high` or `xhigh`; `CLAUDE_CODE_EFFORT_LEVEL` is left out of that run's environment, since it would win. An `env` of that name in Claude Code's own settings still does.
+- Codex gets `-c model_reasoning_effort=low`, `medium`, `high` or `xhigh`.
+- OpenCode gets `--variant` with a name that its own `opencode models --verbose` gives for the model. Without a model, or with a model that names none, nothing is added.
+
+About once an hour this computer looks what it has, and it asks each installed version of these agents once: its `--help`, and for OpenCode its list of models. A step a model does not have runs as the next lower one it has. An agent that refuses the option at once runs once more without it, and this version is not told again; what is known is in `thinking.json` beside `agent.json` and is looked at anew after a week. To keep an agent as you set it here whatever the hub says, put the option in its `headless` command in `switch.json` (`agents.codex.headless`, for one).
+
+Nothing to set. Until an owner chooses, runs go as before, and so do quick tasks, conversations and your own sessions. The guide is `docs/how-hard-agents-think.md` on the hub.
 
 ### Answer this computer's agents from a browser (client aihub-1.96.0, hub 1.251.0)
 
@@ -420,6 +445,91 @@ Then `push`. `status` lists the waiting files under `conflicts`. The hub shows t
 - **Files that cannot be read here** (no permission, or in a folder you cannot open): `push`, `pull`, `sync` and `status` go on without them and name them. The file stays as it is, is never taken for deleted, and is an ordinary file again once it can be read. Only an unreadable `.aihubignore` stops them, because then nobody knows what must not be sent.
 - `.aihub/kept/` is never cleaned up by itself: delete what you no longer need.
 
+## Files back as they were before an agent worked here (client aihub-1.98.0)
+
+Before an agent works in a hub folder, this computer keeps a copy of that moment. If work goes missing that was never saved to the hub, bring it back:
+
+```
+python aihub.py undo                 the moments of this folder, and what changed since each
+python aihub.py undo show 14         which files differ from moment 14
+python aihub.py undo 14              bring them back here (it asks first; --yes does not)
+python aihub.py undo 14 src notes.md only these files and folders
+python aihub.py undo 14 --beside     into a new folder beside this one; nothing here is touched
+```
+
+- An undo keeps the folder as it is first, so it can be undone too. Only files that differ are written. Files made since that moment stay; `--exact` removes them, and needs a moment that is complete.
+- The next save from this folder sends what you brought back to the hub, also over work that was fetched since then. The hub keeps its revisions.
+- A moment is kept when Claude Code or OpenCode gets a prompt, after each turn of Codex (before it with the Agent Kit), at most every two minutes during a long turn, and before a pull, a sync, an action, a handoff or a quick task writes in the folder. No agent has to be installed again. Nothing changed: no new moment.
+- Kept too: files `.gitignore` leaves out, and `.env`. Not kept: `.git`, `.aihub`, `.ssh`, `node_modules`, virtual environments, caches and what a build tool writes. A file over 20 MB is only named. A link is kept as a link and never followed.
+- The copies stay on this computer, in the folder `undo` beside its configuration, for this user alone. They are never sent to the hub and never part of a save. The hub hears projects, times, counts and sizes, and no file names.
+- Limits: 7 days and 2 GB for the whole computer, the oldest go first. With less than 5 GB or 5 percent of the disk free, nothing is kept (on a large disk 20 GB free is always enough). What is older goes also while undo is off, at the receiver's check-in. Other limits: `aihub.py undo on --days 3 --gb 1`, or in `agent.json`: `"undo": {"days": 3, "gb": 1}`.
+- It is on from the start. Off: `aihub.py undo off` (`"undo": false`). Delete what was kept: `aihub.py undo clear`. How it stands: `aihub.py undo status`.
+- In the portal, the owner or the person whose computer this is can bring a moment back too, when the receiver runs here (hub 1.266.0). `"undo_remote": false` in `agent.json` refuses that.
+- "Not complete" beside a moment: an agent was faster than the copy for some files. Those it changed can't be had back from that moment, so look at the one before. Those it deleted come back in the last version that was kept, and the answer says so.
+- It brings back files, not a database, a container or a push. More: [undo-on-a-computer.md](../docs/undo-on-a-computer.md).
+
+## What is not saved yet (client aihub-1.99.0, hub 1.277.0)
+
+The receiver tells the hub how many files in your project folders a save would still send, so you see it from another computer or a phone.
+
+```
+python aihub.py unsaved              what the hub hears of this computer
+python aihub.py unsaved off          nothing more ("report_unsaved": false in agent.json)
+```
+
+- It looks when an agent's turn ends, after a save or a pull, and every 30 minutes, for two seconds at most (a slow git gets five). Only files whose size or time changed are read. Ignored files do not count.
+- The hub hears counts, times, the project, the revision and the folder's own name. No file names.
+- In the portal, **Save it now** asks this computer to do the save it does at the end of a turn: newer work is merged in, the usual checks run, nothing is written over, and not in the middle of an agent's turn unless the person says so. Only the owner or the person whose computer this is can ask. `"remote_save": false` in `agent.json` refuses it.
+- More: [not-saved-yet.md](../docs/not-saved-yet.md).
+
+## New errors after a deploy (client aihub-1.99.0, hub 1.278.0)
+
+Only for projects this computer deploys into Docker for the hub (`aihub.py deploys docker on`), and only while an owner has switched **New errors** on for the project in the portal. Then this computer reads what the project's containers log, with `docker logs`: 1, 5, 15 and 60 minutes after a deploy, just before the next one, and once an hour.
+
+- It looks for errors that were not there in the last 14 days. The first hour only learns what is usual.
+- At most 20,000 lines and 4 MB of each container and 20 seconds in one look, in a process beside the receiver.
+- Before anything is sent, the values this computer keeps, keys, passwords, tokens, mail and network addresses, ids, times and numbers are taken out. The hub gets the message, up to five places of the stack (file and line, never the code), how often and when. At most 20 errors for a deploy; the rest is a number.
+- `"app_errors": false` in `agent.json`: this computer reads no app's log, whatever the portal says.
+
+## The same tools and permissions on every computer (client aihub-1.99.0)
+
+The hub's owner keeps one list on the hub (hub 1.279.0): which tool servers (MCP) the agents may use, and which commands and tools they may use without asking, after asking, or never. This computer writes it into the settings of Claude Code, Codex, Gemini CLI and OpenCode, and only after your yes here:
+
+```
+python aihub.py tools                what would change here, file by file, and what an agent cannot keep
+python aihub.py tools apply          the same, then a question, then it is written
+python aihub.py tools undo           the files as they were before the last apply
+python aihub.py tools report on      tell the hub the names of the servers and rules here, so it can compare your computers
+python aihub.py tools check          whether a server of the list changed its tools since you allowed them
+python aihub.py tools off            nothing of this here any more; what was written stays until tools undo
+```
+
+- Off until you type one of these. The hub cannot make a computer apply anything, and neither can an agent: it takes a person in a terminal. Every new version of the list waits for the next `tools apply`.
+- `aihub.py tools apply --tighten-only on` lets one thing come by itself: less. A server that leaves the list goes, and a rule gets stricter. New servers and looser rules still wait for you, and what you took out by hand stays out.
+- Your own entries stay. One with the same name as an entry of the list is shown and left alone. Comments, spacing and line ends in the files stay too. A file that cannot be read is left as it is, and the command says so.
+- `undo` puts each file back to the byte. Where a file changed since, only what came from the list goes out again. The last 10 applies are kept, in the folder `tools` beside this client's configuration, for this user alone.
+- Files it writes: `~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml`, `~/.codex/rules/ai-hub.rules`, `~/.gemini/settings.json`, `~/.gemini/policies/ai-hub.toml`, and OpenCode's `opencode.json` or `opencode.jsonc`. Never a file in a project, and never the hub's own entry `ai-workspace`.
+- Keys: the list has their names, this computer has their values. `tools apply` asks for a missing one, or: `aihub.py secrets set GITHUB_TOKEN --project tools:github`. A server with a key starts through `aihub.py tools run`, which gives the key to the command you said yes to and to nothing else. For a server with an https address the agent reads the key from the variable of that name.
+- "NOT KEPT" means that an agent here cannot keep a "never" of the list. Do not count on that rule for that agent.
+- What `report on` sends: names of servers and rules, and how each server starts. Values of keys, and words that look like a secret, are left out before anything leaves.
+- `tools check` starts each server of the list, asks for its tools and stops it. It remembers names and a hash of each description. `tools check --ok` says that the tools as they are now are fine; `tools check --weekly on` looks once a week by itself. It blocks nothing.
+- A rule for a command looks at how the command begins. An agent that writes the same thing another way is not stopped by it.
+
+## Find an old conversation (client aihub-1.99.0)
+
+```
+python aihub.py find nginx redirect    the conversations here that hold all of these words, best first
+python aihub.py find open 3f2a9c81d0e4 go on with one of them, in its folder, with its agent (the mark stands beside each)
+python aihub.py find on                let the portal search this computer too (hub 1.280.0)
+python aihub.py find off
+```
+
+- It reads what Claude Code, Codex and OpenCode keep on this computer, each time anew. Looked through is what you and the agent said, not what tools printed. Case and accents make no difference.
+- It stops after 8 seconds and says how far back it looked. Of a very long conversation it reads the end.
+- `find WORDS` works at once and sends nothing. The portal gets nothing before you type `find on` here, in a terminal. An agent cannot switch it on.
+- While it is on, only a signed-in owner can ask, and on a hub for several people only for their own computers. What goes to the hub, only when asked and for at most 20 conversations: agent, folder name, title, time, the number of your messages and one line around the words. Secrets are taken out of the whole message before it is cut to that line. The hub keeps it for ten minutes at most, in memory.
+- The receiver has to run here (`aihub.py install agent`). It keeps one waiting call open to the hub, so an answer takes seconds, and opens nothing on this computer.
+
 ## When the hub was put back from a backup
 
 A folder that is newer than the restored hub stops: `pull`, `sync`, `push` and the end-of-turn hook change nothing, here or there, and say so. This also works when the hub has been saved to again since and uses the same revision numbers. The hub is asked twice, two seconds apart, before a folder stops for this, so one outdated answer never holds up a deploy. Choose once per folder, starting with the computer that has the newest work:
@@ -478,6 +588,10 @@ person, on that person's computers only.
 Once the installed client supports update, copy client/aihub-update.sh to your home directory. Run bash ~/aihub-update.sh --check to check the installed files, or bash ~/aihub-update.sh to install. Set AIHUB_CLIENT_DIR if the service uses a different directory. For older clients copy both Python client files from this release once, then enroll. On Windows run python aihub.py update from the installation folder and restart the receiver. From aihub-1.10, update also pulls the Agent Kit (downloaded to ~/ai-hub-agent-kit the first time) and reruns its installer when the kit changed; add --no-kit to update the client only, or --kit-only for the kit alone. Restart the agent apps afterwards so they reload their instructions. From aihub-1.12, update also saves the files it replaces under `.client-versions/<version>/` next to `aihub.py` (the newest 3 versions): `aihub.py update --versions` lists them and `aihub.py update --rollback [VERSION]` puts one back (the replaced files are saved first, so a rollback can be undone). `--rollback` and `--pin VERSION` restart the receiver as an update does (on Windows restart it yourself, as above); one that keeps running on the newer code does its deploys and actions itself. Going back to a client before aihub-1.90.0 prints one line naming the project folders with files that wait for a choice or are ignored here but on the hub: that client overwrites or stops on them. Update can also install `aihubclient/*.py` modules once the client is split; older clients ignore those names. From aihub-1.21.0, update keeps changes you made to the client's files on this computer: `.client-base/` next to `aihub.py` remembers each file as the hub last sent it, so a file only you changed stays yours, a file you and the hub changed on different lines is merged (and must still compile), and where you both changed the same lines the update stops before writing anything and names the files. Then `aihub.py update --keep-mine` keeps your version of those files and `aihub.py update --take-hub` installs the hub's (yours stays in `.client-versions/`). Modules you added are never touched.
 
 In the project's handoff tab, grant writer keys before selecting Protect this project. Connections can limit a key to its granted projects. The sender can inspect receiver reports in Recent handoffs or with python modelswitch.py sent. Desktop agents are marked desktop and CLI agents terminal after enrollment. Unanswered prompts repeat after 10 minutes up to three times by default. Set remind_minutes and reminders under handoffs in agent.json to change that schedule.
+
+**By itself (hub 1.265.0, client aihub-1.98.0).** With **Computers, Update by themselves** switched on in the portal (off as installed), the hub asks one computer first and the others once it works there. Nothing to set here. An update that the hub asked for, or that `"auto_update"` took, is on trial for 10 minutes: when the new client does not stay after three starts, has three faults of its own or does not reach the hub although the hub answers, the version before comes back from `.client-versions/` by itself, and `"auto_update"` does not take that version again. Stopping the receiver, a second start beside it, a hub that is away and a pause of every agent do not count. Every update, also by hand, is there whole or not at all: on a full disk the files before it come back at once, after a power cut or a kill at the next start of `aihub.py`. With `"auto_update_kit": false` an update that the hub asked for by itself leaves the Agent Kit alone too. An update by hand is not on trial; `aihub.py update --rollback` goes back. To be left out: `aihub.py update --pin`, or `"remote_update": false` in `agent.json`. The trial is written in `.client-trial/` beside `aihub.py`. A receiver that no service starts again (Windows, or one started by hand) keeps a second small process: end that one to end both. The first update to aihub-1.98.0 is by hand.
+
+**Only with your signature (hub 1.283.0, client aihub-1.100.0).** `aihub.py signed-updates key` on one computer, `aihub.py signed-updates trust` on the others: from then on they take a new client, the Agent Kit's installer and the Docker workers' files only when you ran `aihub.py signed-updates sign` for them. Off until you do that. The guide: docs/signed-updates.md in the hub's own project.
 
 ## Docker development environments (client 1.43+)
 

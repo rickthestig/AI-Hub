@@ -24,7 +24,8 @@ function waitingTotal(){return (waitingState.approvals||0)+(waitingState.board||
 function waitingHeard(op,args,r){
   let key='',n=null;
   if(op==='approvals_inbox'&&r){key='approvals';n=Number.isFinite(r.count)?r.count:Array.isArray(r.waiting)?r.waiting.length:null}
-  else if(op==='board_list'&&r&&!(args&&args.project_id)){key='board';n=waitingBoard(r)}   // one project's board is not the whole count
+  else if(op==='board_list'&&r&&!(args&&args.project_id)){key='board';n=waitingBoard(r);if(n!==null&&(typeof portalMay!=='function'||portalMay('approvals_inbox')))n-=(r.items||[]).filter(t=>t&&t.plan).length}   // 1.264.0: a plan to look at counts once, in Approvals
+    // one project's board is not the whole count
   else if(op==='people_tasks_list'&&r&&typeof pplDue==='function'&&!(args&&args.project_id)){key='people';n=pplDue(r.tasks).length}
   if(!key||n===null)return false;
   waitingState[key]=Math.max(0,n);waitingState.at[key]=Date.now();

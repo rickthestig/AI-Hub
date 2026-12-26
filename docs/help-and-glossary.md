@@ -17,6 +17,8 @@ explains them where you meet them, lists them all in one place, and shows the hu
     links to other sites open in a new tab. A long guide has an **On this page** list of its headings.
   - **What's new**, at the foot of Help (1.227.0): the release notes of the version this hub runs. The Settings menu has the same entry
     just above Help, and Jump to has "What's new in this hub". They show for everyone who may read release notes.
+- **After an update** a small card above the page names up to four things that are new, once for each person. **See all changes** opens the
+  release notes, **Dismiss** puts it away; both settle it on your other devices too (short since 1.269.0).
 - **Addresses.** Help keeps its place in the address, so a word or a guide can be linked: `#help`, `#help/term/lease`, `#help/guides`,
   `#help/guide/docs/agent-board.md/5-add-work`. **Copy link** on a word, and the `#` beside a guide's heading, copy such an address.
 

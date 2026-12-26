@@ -88,6 +88,16 @@ def gate_seconds(env=os.environ):
     try: return max(120, min(7200, int(env.get('AIHUB_GATE_TEST_SECONDS') or 900)))
     except ValueError: return 900
 
+def image_file(snapshot, env=os.environ):
+    """Which Dockerfile and stage the hub's image comes from (hub 1.281.0, docs/fips.md): AI_HUB_IMAGE_FILE, a file in the revision such as
+    deploy/fips/Dockerfile, and AI_HUB_IMAGE_TARGET. Without them the revision's own Dockerfile, as always."""
+    name=env.get('AI_HUB_IMAGE_FILE','').strip(); target=env.get('AI_HUB_IMAGE_TARGET','').strip()
+    if not name:
+        require(not target, 'AI_HUB_IMAGE_TARGET is set without AI_HUB_IMAGE_FILE')
+        return []
+    path=safe_path(snapshot,name); require(path.is_file(), f'AI_HUB_IMAGE_FILE is not in this revision: {name}')
+    return ['--file',str(path),*(['--target',target] if target else [])]
+
 def broken_links(name, text, files):
     """The relative links in a Markdown page that lead to no file (or folder) in `files`, or out of the project."""
     base=PurePosixPath(name).parent; bad=[]
@@ -254,7 +264,7 @@ class Deployment:
         except Exception: step('portal','failed'); raise
         tag=f'ai-hub:candidate-r{revision}'
         try:
-            command('docker','build','--no-cache','--tag',tag,str(snapshot))
+            command('docker','build','--no-cache','--tag',tag,*image_file(snapshot),str(snapshot))
             image=command('docker','image','inspect','--format','{{.Id}}',tag,capture=True)
         except Exception: step('image','failed'); raise
         step('image','built')
@@ -290,20 +300,33 @@ class Deployment:
 
     def portal_check(self, snapshot, revision, env=os.environ):
         """Open every portal view of the candidate in headless Chromium (portal_tests/layout_check.py) and refuse a broken layout.
-        Runs with the Python named by AIHUB_PORTAL_CHECK_PYTHON (a venv with requirements.txt + playwright, and a Chromium). Without it the
-        check is skipped with a note; AIHUB_PORTAL_CHECK=required turns a skip into a refusal. Screenshots: <root>/ai-hub-layout/r<revision>."""
+        Runs in a container of the image named by AIHUB_PORTAL_CHECK_IMAGE (deploy/portal-check/Dockerfile, hub 1.282.0): no network, the
+        candidate read only, so its code never runs as a program of this computer. Without an image it runs with the Python named by
+        AIHUB_PORTAL_CHECK_PYTHON (a venv with requirements.txt + playwright, and a Chromium). With neither the check is skipped with a
+        note; AIHUB_PORTAL_CHECK=required turns a skip into a refusal. Screenshots: <root>/ai-hub-layout/r<revision>."""
         check=snapshot/'portal_tests/layout_check.py'
-        python=env.get('AIHUB_PORTAL_CHECK_PYTHON','').strip()
+        image=env.get('AIHUB_PORTAL_CHECK_IMAGE','').strip(); python=env.get('AIHUB_PORTAL_CHECK_PYTHON','').strip()
         required=env.get('AIHUB_PORTAL_CHECK','').strip().lower()=='required'
         if not check.exists(): return print('Portal layout check: not in this revision',flush=True)
-        if not python:
-            require(not required, 'Portal layout check required but AIHUB_PORTAL_CHECK_PYTHON is not set')
-            return print('Portal layout check skipped: set AIHUB_PORTAL_CHECK_PYTHON to a Python with playwright and Chromium',flush=True)
+        if not image and not python:
+            require(not required, 'Portal layout check required but AIHUB_PORTAL_CHECK_PYTHON is not set (nor AIHUB_PORTAL_CHECK_IMAGE)')
+            return print('Portal layout check skipped: set AIHUB_PORTAL_CHECK_IMAGE to an image built from deploy/portal-check/Dockerfile, '
+                         'or AIHUB_PORTAL_CHECK_PYTHON to a Python with playwright and Chromium',flush=True)
         out=self.root/'ai-hub-layout'/f'r{revision}'
         shutil.rmtree(out,ignore_errors=True); out.mkdir(parents=True)
-        result=subprocess.run([python,str(check),'--out',str(out)],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=900)
+        name=f'aihub-gate-portal-r{revision}-{secrets.token_hex(4)}'
+        args=['docker','run','--rm','--name',name,'--label',f'{GATE_LABEL}=1','--network','none','--read-only','--cap-drop','ALL',
+              '--security-opt','no-new-privileges:true','--memory','3g','--pids-limit','512','--shm-size','1g',
+              '--tmpfs','/tmp:size=1g,mode=1777','--env','HOME=/tmp','--user',f'{os.getuid()}:{os.getgid()}',
+              '-v',f'{snapshot}:/app:ro','-v',f'{out}:/out','--workdir','/app',image,
+              'python','portal_tests/layout_check.py','--out','/out'] if image else [python,str(check),'--out',str(out)]
+        try:
+            result=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=900)
+        except subprocess.TimeoutExpired:
+            if image: subprocess.run(['docker','rm','--force',name],timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            raise
         print(result.stdout.strip(),flush=True)
-        if result.returncode==2:
+        if result.returncode==2 or image and result.returncode in (125,126,127):   # Docker's own: no such image, no Docker, no Python in it
             require(not required, 'Portal layout check required but it cannot run on this computer')
             return
         require(result.returncode==0, 'Portal layout check failed (screenshots in '+str(out)+')')

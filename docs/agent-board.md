@@ -10,7 +10,8 @@ whatever tools a task needs themselves, so the board routes by agent, not by too
 (on the server, always on) hands the tasks out, checks in on them and sends finished work for review. You can send any result back with your
 own message, and see what each agent last did.
 
-Open it in the portal: **Board** (its own section, with tabs Tasks, Agents, Leader and settings, Agent results).
+Open it in the portal: **Board** (its own section, with tabs Tasks, Completed, Lessons, Sub agents, Agent results). Its
+leader and settings stand in **Settings, Tasks and board**.
 
 ## 1. Put agents on the roster
 
@@ -71,7 +72,7 @@ program that can run other code (`python3`, `node`, `npm`, `uv`, `docker`, `git`
 - The approved list belongs to the **project**. A tool the project already has never asks again, and neither does the hub's own MCP server.
 - Since hub 1.98.0 nothing waits for an OK on tools: the tools the leader names are added to the project's list at once and its tasks go
   out. The OK you give is on folders outside a task's own instead (below). Lists that waited under 1.87.0 were granted when 1.98.0 started.
-- **Use tools** (Board settings, on by default) gives board work the tools its leader names. Off, nothing is added to the project's list and
+- **Use tools** (Settings, Tasks and board; on by default) gives board work the tools its leader names. Off, nothing is added to the project's list and
   board work gets no tools beyond its folder and the hub's own MCP server (client aihub-1.38.0 or newer leaves the project's rules out). Each
   item or task can choose for itself: a **Use tools** box in **Add to the board**, and **Use tools** or **Don't use tools** on its pop-up
   (`board_task_set use_tools`). An agent's `board_add` takes `use_tools` too. The old setting `ask_tools` is still accepted and does nothing.
@@ -129,7 +130,7 @@ another person's keys.
 
 ## 4. The leader and the fallback
 
-**Leader and settings** picks the **leader**, the model that breaks every new item into tasks, and a **fallback leader** for when the leader
+**Leader and settings** (in Settings, Tasks and board) picks the **leader**, the model that breaks every new item into tasks, and a **fallback leader** for when the leader
 is not available or has just failed on an item (that item then goes to the fallback at once). With neither set up, the **supervisor** on
 the roster (else a worker) breaks items down as a quick task; with no agent on the roster either, the item waits. Each can be:
 
@@ -170,6 +171,8 @@ installs or downloads a model by itself.
 - **Add**: a title, as much detail as you like, the project the work is in, priority and any tasks it waits for. Anything from one fix
   to a whole product is an **item**. The leader breaks it into tasks (up to 30) with sizes, priorities and which waits for which, and only
   those tasks reach the board; the tasks keep the item's priority (if you changed it) and wait for what the item waits for.
+- **Look at the plan first** (hub 1.264.0): tick it, and the leader's tasks for this item wait for you before any of them reaches the board. See
+  [below](#look-at-the-plan-first-hub-12640).
 - **Templates** (hub 1.244.0, [prompt-blanks.md](prompt-blanks.md)): keep tasks you add often, with their detail, size, priority, what done means and
   who gets them first, and start from one in Add.
 - **A small item stays one task**: when the leader answers with a single task, the item itself becomes that task, worded as the leader
@@ -216,6 +219,37 @@ A task in **Needs you** that has an answer (its review could not go out, or came
 together (hub 1.82.1). A task the board hands to a computer may run to 120,000 characters (other quick tasks stay at 20,000): the computer
 writes it to TASK.md in the task's own folder and its agent reads it from there, so it never goes on a command line, and every AI Hub client
 already does this. Longer details and answers are cut to share the room, and every task of an item's review is still in it.
+
+### Look at the plan first (hub 1.264.0)
+
+As installed, the leader's tasks for an item go on the board at once. You can look at them first: tick **Look at the plan first** in Add for one item, or choose in the
+board's settings **Never**, **Big items** (more than a number of tasks you set, 4 to begin with) or **Always**. Needs you and Approvals then show "Plan ready: 5 tasks", and an alert says so.
+Nothing of the plan is on the board, and no agent can take any of it, before you press **Start**.
+
+On the plan's page (address `#decision/plan:<item>`) you see each task with its words, its size, what it waits for, who would probably do it, and about what such a task used in this project
+lately (only where at least three finished ones have a known price). You can:
+
+- change a task's title, words, size and what it waits for, move it up or down, add one, and join two into one;
+- **Drop** a task. **Undo** or **Put back** brings it back. What waited for it then waits for what it waited for;
+- write a note on a task or on the whole plan, for the leader.
+
+Every change is kept by itself. Two tasks that would wait for each other are refused, with their names. When the plan was changed or started on another screen, nothing is written over: the
+page says so, leaves what you typed in view and offers the newer plan.
+
+- **Start** puts the tasks on the board as you see them. The project's rules, limits, pauses and approvals hold for each, as always. Your order counts before the leader's priorities.
+- **Ask for a new plan** sends your changes and notes back to the leader. That is one more planning run, and the hub says which one before you press. The plan you had stays if no new one comes.
+- **Cancel the item** ends it. **Reply**, **Add as one task** and **Back to To do** on the item work as they do for any item in Needs you.
+
+Good to know:
+
+- One yes, not two: work that waited for a yes and got it (from outside, from Git, from a tracker, another person's) goes on without this look, even with **Always**. The tick in Add always counts.
+- An item that the leader leaves as one task waits only with **Always** or the tick. Repeating jobs, planning drafts and profile choices never wait.
+- A plan that waits two weeks gets one reminder. Nothing starts or ends by itself, and a restart of the hub changes nothing.
+- Only owners of the hub change or start a plan, in the portal. No key and no agent can. Auditors and security admins read it.
+- A hub put back to an older version shows an ordinary item in Needs you: **Back to To do** plans it again.
+
+Operations (portal): `board_plan_get(id)`, `board_plan_save(id, version, tasks, note, moved)`, `board_plan_start(id, version)`, `board_plan_again(id, version)`, `board_plan_settings()`,
+`board_plan_settings_set(mode, more_than)` (a fresh sign-in), and `plan_first` in `board_task_add`.
 
 ### Tasks that wait for each other, and one bad task (hub 1.228.0)
 
@@ -338,7 +372,7 @@ never who or what. The whole guide: [tasks-for-people.md](tasks-for-people.md).
   layout, dashboard, button), the reviewer also checks that the UI looks finished and fits the project, works at phone and desktop widths,
   has loading, empty and error states, and can be used by keyboard with visible focus, labels and readable contrast. Your skill store's UI
   skills are the bar (web-design-guidelines, frontend-ui-engineering and accessibility-engineering, those you have), and the core rules of
-  the first one are pasted into the review prompt, so an API leader with no hub tools has them too. Board settings: **The reviewer reads
+  the first one are pasted into the review prompt, so an API leader with no hub tools has them too. In Settings, Tasks and board: **The reviewer reads
   the code itself, and checks the UI ...** (`ui_review`, on by default).
 - **Skills in work prompts**: each work prompt names up to five skills from your store that may fit the task (the UI skills first for UI
   work) and says where to read them. Board setting `skill_hints`, on by default.
@@ -373,7 +407,7 @@ environment, or turn off a board setting that gets in the way.
 ### Failover to another agent (hub 1.117.0)
 
 When an agent fails or runs out of usage, the board hands the work to another one, and when those are all out or have failed it goes back
-to the other options rather than stopping. **Fail over** in Board, Leader and settings is on by default.
+to the other options rather than stopping. **Fail over** in Settings, Tasks and board is on by default.
 
 - **One agent fails or runs out**: the next agent of the same tier takes it, as before. Running out of usage is not a try.
 - **Every agent of the tier is out of usage, offline or has tried it**: the other tier takes it. A supervisor takes a worker's task, and a
@@ -403,7 +437,7 @@ When a task changes a user interface, its worker is asked for a picture of each 
 already there; never one installed for the task), left in `shots/` of its task folder. The client sends them to the hub with the answer and
 they show side by side in the task's pop-up under Screenshots. The review gets them: attached for an API leader, in `shots/` of its task
 folder for a computer reviewer, and through the `board_shot_get` tool for any agent. With none, the reviewer judges the UI from the code and
-says it could not see the page. Turn it off with Board settings, UI screenshots. The OpenCode image has Chromium and `aihub-shot` once it is
+says it could not see the page. Turn it off in Settings, Tasks and board (UI screenshots). The OpenCode image has Chromium and `aihub-shot` once it is
 rebuilt. See [the release notes](releases/1.121.0.md).
 
 ### Fuller worker image (hub 1.130.0, client aihub-1.63.0)
@@ -528,6 +562,20 @@ their stopped report; any agent can pass `result` to the MCP tool `agent_status`
 **Send to that agent** hands your message back to the same computer and agent as a quick task, with that result. Agents now shows the
 same result under each agent.
 
+### What the agent assumed (hub 1.264.0)
+
+Agents fill in what a task leaves open. The hub now asks each worker to end its answer with up to five lines about what it took for granted, and shows them on the finished task and on its page
+in the Work Log, under **What the agent assumed**:
+
+- **Right** is a mark for you. **Take back** undoes it.
+- **Wrong** asks what it should be, and sends the task back to its agent with that sentence, as **Reply to the agent** does.
+- **Keep as a rule** opens the box for a [rule for agents](project-decisions.md) with the words in it. Edit them first: a rule holds for the tasks that come after.
+
+Nothing waits for your answer, and an answer without such lines changes nothing. The reviewer gets the open ones too, as the agent's words to check. A new answer to the same task replaces the
+ones you did not answer. One that you called wrong is shown again when the agent makes it again, and the reviewer gets it with what it should be. Not asked for in repeating jobs and in work that a cloud agent does. An agent may leave one out: the hub shows what it said, not what is true.
+
+Operation (portal): `board_assumed_answer(id, answer, words)`, answer `right`, `wrong` (with words), `rule` or empty.
+
 ## 8. Watch and steer a running task
 
 Hub 1.122.0 with client aihub-1.60.0. Open a task while its work is out on a computer (Underway or Review): **Watch and steer** shows what
@@ -548,7 +596,15 @@ Anyone who may read the task can watch; only the hub owner (and co-owners) can s
 live view (it needs aihub-1.60.0: `aihub.py update`), and its runs go on as before. A Docker OpenCode worker can be watched, paused and
 taken over, but not sent a note yet. On Windows a pause stops the agent's own process; programs it started go on.
 
-To have a run stop by itself once it has used about so many dollars, see [Stop at a price](stop-at-a-price.md) (hub 1.257.0).
+To have a run stop by itself once it has used about so many dollars, see [Stop at a price](stop-at-a-price.md) (hub 1.257.0). One that repeats the same step without getting anywhere is paused by itself and you are asked: see
+[Stop a run that goes in circles](going-in-circles.md) (hub 1.267.0).
+How hard an agent thinks, by kind of work, for one agent on the list or for one task: [How hard agents think](how-hard-agents-think.md) (hub 1.268.0).
+To undo what one finished task changed and keep what came later: [Take one task's work back out](take-work-back-out.md) (hub 1.271.0).
+
+Where [New packages](new-packages.md) is switched on (hub 1.272.0), the board does not merge a change by itself while a package it adds is being looked at or waits for your yes. The
+task's page names each package and what was found.
+How many things of a project may wait for you before agents start nothing new there: [Waiting for you: at most N](waiting-for-you.md) (hub 1.273.0).
+Work that goes out only when a plan would otherwise lose what it has left: [When there is room](when-there-is-room.md) (hub 1.274.0).
 
 ## 9. Move to review and skip review
 
@@ -574,7 +630,7 @@ review. A Docker project's checks preset and the client's own gates still run, a
 
 - per task or item in the pop-up, under Skip review (follow its item and project, skip review, or always review it);
 - when adding, with the Add box's **Skip review** checkbox;
-- per project in Board settings, Projects that skip review (Review it again takes a project off).
+- per project in Settings, Tasks and board, under Projects that skip review (Review it again takes a project off).
 
 It is off unless set. A task's own choice wins over its item's, and an item's over its project's. A project whose checks preset starts with
 `review-` (required review) is never skipped: required review wins, and the pop-up and the settings say so. Only the portal sets skip review;

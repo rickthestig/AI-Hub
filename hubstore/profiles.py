@@ -38,8 +38,8 @@ PF_MAP_MAX = 200
 BOARD_KEYS = ('review', 'max_fixes', 'checkin_minutes', 'lease_minutes', 'worker_attempts', 'min_left', 'parallel', 'leader_order', 'pick_by',
               'usually_on', 'mostly_online', 'ask_first', 'any_agent', 'use_tools', 'merge_reviewed', 'opencode_stacks', 'ui_review',
               'skill_hints', 'failover', 'ui_shots', 'unclaimed_alert_minutes', 'stalled_alert_minutes', 'quiet_alert_minutes', 'retry_budget')
-BOARD_REFUSED = dict(controller="the leader's host, model and key belong to this hub (Board, Leader and settings)",
-                     fallback="the fallback leader's host, model and key belong to this hub (Board, Leader and settings)",
+BOARD_REFUSED = dict(controller="the leader's host, model and key belong to this hub (Settings, Tasks and board)",
+                     fallback="the fallback leader's host, model and key belong to this hub (Settings, Tasks and board)",
                      add_by="who may add work is a multi-user control this hub's owner sets", people_need_yes="whether people need a yes is a "
                      "multi-user control this hub's owner sets", running="whether the board runs is this hub's own switch", ask_tools='no longer used')
 LIMIT_KEYS = ('paused', 'quiet_start', 'quiet_end', 'keep_alive_minutes', 'max_download_gb')
@@ -247,7 +247,7 @@ def _plan_board(c, p, want):
    if not lo <= v <= hi: raise ValueError(f'board {k} is a whole number from {lo} to {hi}')
   if v == now[k]: continue
   if k == 'merge_reviewed' and v and not now[k]:
-   p.warn('board', 'Kept: board changes still stop in Approvals after review here (turn merge_reviewed on in Board settings if you want it)'); continue
+   p.warn('board', 'Kept: board changes still stop in Approvals after review here (turn merge_reviewed on in Settings, Tasks and board if you want it)'); continue
   change[k] = v
  for k, v in change.items(): p.add('board', f'Board: {k}', now[k], v, None)
  if change: p.steps[-1]['run'] = lambda change=change: board.board_settings_set(**change)

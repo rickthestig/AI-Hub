@@ -24,6 +24,7 @@ from hubstore.dep_remote import (ECO_WORDS, ECOSYSTEMS, OSV_NAMES, DepError, dep
 from hubstore.formats import _cut
 from hubstore.lookups import _manifest, _multi_user, project
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project
 
 DEP_CHECKS=('save','schedule','both','manual'); DEP_ALERTS=('security','all','off')
 DEP_DEFAULTS=dict(on=False,check='save',schedule='daily 06:00',tz='',utc_offset=None,quiet=5,alert='security',from_files=True)
@@ -438,11 +439,11 @@ def dep_check(project_id,why='web',now=None):
    for e,v in tell_vulns[:6]]
   more=len(tell_vulns)-len(lines)
   notify_event('dependencies',f'Security issue{"s" if len(tell_vulns)>1 else ""} in the dependencies of {_cut(name,60)}',
-   '; '.join(lines)+(f'; and {more} more' if more>0 else '')+". Open the project's Settings tab, Dependencies.",people=people)
+   '; '.join(lines)+(f'; and {more} more' if more>0 else '')+". Open the project's Settings tab, Dependencies.",people=people,open=place_project(project_id,'settings','deps-panel'))
  if tell_new:
   lines=[f"{e['name']} {e['version']} -> {v} ({k})" for e,v,k in tell_new[:6]]
   more=len(tell_new)-len(lines)
-  notify_event('dependencies',f'Newer versions for {_cut(name,60)}','; '.join(lines)+(f'; and {more} more' if more>0 else '')+".",people=people)
+  notify_event('dependencies',f'Newer versions for {_cut(name,60)}','; '.join(lines)+(f'; and {more} more' if more>0 else '')+".",people=people,open=place_project(project_id,'settings','deps-panel'))
  return dict(project=project_id,why=why,at=now,total=total,outdated=outdated,vulnerable=vulnerable,issues=issues,summary=summary,worst=worst)
 def _dp_people(c,project_id):
  """A multi-user hub: the project's maintainers, whose own destinations get the dependencies alert when they chose it."""

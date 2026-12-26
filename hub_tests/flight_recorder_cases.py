@@ -92,7 +92,8 @@ class FlightRecordTests(Base):
   rec('memory_save'); tick(); self.assertEqual(len(entries()),1)
  def test_the_first_look_reads_back_the_kept_days(self):
   rec('memory_save',target='back-'+self.t)
-  clean(); tick()
+  clean()
+  for _ in range(20): tick()   # one look reads fr.FR_BUDGET entries, oldest first, and the tests before this one may have left more (1.278.0)
   self.assertIn('back-'+self.t,[e['detail'].get('target') for e in entries(limit=500)])
  def test_settings_validate(self):
   for bad in (dict(keep_days=1),dict(keep_days=99999),dict(on='yes'),dict(reads=1)):

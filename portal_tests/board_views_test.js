@@ -16,9 +16,9 @@ const env={el:mk,$:id=>nodes[id],document:{querySelectorAll:sel=>panel.querySele
   boardDialog:()=>{let d=nodes['board-task-dialog'];if(d)return d;d=mk('dialog');d.id='board-task-dialog';
     const t=mk('h2');t.id='board-task-title';const m=mk('p');m.id='board-task-meta';const b=mk('div');b.id='board-task-body';const a=mk('div');a.id='board-task-actions';d.append(t,m,b,a);return d}};
 env.window=env;
-let failOpen=false;
+let failOpen='';
 env.boardOpen=async id=>{
-  if(failOpen)throw Error('board_task_get timed out');
+  if(failOpen)throw Error(failOpen);
   const d=env.boardDialog();d.open=true;nodes['board-task-title'].textContent=tasks.get(id).title;
   const body=nodes['board-task-body'];body.replaceChildren(mk('h3','Result'),mk('pre','Done'));
   const ev=mk('ol',undefined,'board-events');ev.append(mk('li','Added'),mk('li','Taken'));body.append(mk('h3','History'),ev);
@@ -36,7 +36,7 @@ vm.runInContext(read('board-views'),env);
   same(env.bvStatus(t1),{text:'Waiting for a worker · 8 min',kind:'warn'});
   assert.equal(env.bvStatus(t2).text,'Waiting for 1 prerequisite');
   same(env.bvStatus(t3),{text:'Ready for your review',kind:'warn'});
-  assert.equal(env.bvStatus(t4).text,'Paused · resume it to go on');
+  assert.equal(env.bvStatus(t4).text,'Paused · resume it to go on');assert.equal(env.bvStatus({...t4,flow_waits:'approval'}).text,'Waits for your approval in its flow');assert.equal(env.bvStatus({...t4,flow_waits:'person'}).text,'Waits for a person in its flow');
   assert.equal(env.bvStatus({status:'todo',kind:'product',parts:{done:1,todo:2}}).text,'1 of 3 tasks done');
   // The three-line card, with its tick box beside the card button, not inside it.
   env.bvPanel(panel);
@@ -68,11 +68,17 @@ vm.runInContext(read('board-views'),env);
   same(labels,['Check again','Pause','Mark done','Previous','Next','Close']);
   assert(acts.children[3].disabled&&!acts.children[4].disabled,'the first card has no Previous');
   // The full detail cannot be read: the pop-up opens anyway, with what the board holds and a Retry.
-  failOpen=true;
+  failOpen='board_task_get timed out';
   await env.boardOpen('t3');
   assert.equal(nodes['board-task-title'].textContent,'Answer ready');
-  assert(text(nodes['board-task-body']).includes('could not load: board_task_get timed out'));
+  assert(text(nodes['board-task-body']).includes('could not load: board_task_get timed out. What is shown is from the board.'));
   assert(text(nodes['board-task-body']).includes('Retry'));
   same(nodes['board-task-actions'].children.map(b=>b.textContent),['Close']);
+  // The hub says it is gone: who asked hears it (an alert's link then shows the board), unless the board still has something of it to show.
+  failOpen='No such board task';nodes['board-task-dialog'].open=false;
+  await assert.rejects(env.boardOpen('bt_000000000000'),/No such board task/);
+  assert.equal(nodes['board-task-dialog'].open,false,'no empty task');
+  await env.boardOpen('t3');assert(nodes['board-task-dialog'].open);
+  assert(text(nodes['board-task-body']).includes('No such board task. What is shown is from the board.'));
   console.log('Board views: status words, three-line card, bulk plan, pop-up summary, Previous/Next and a partial-failure Retry');
 })().catch(e=>{console.error(e);process.exitCode=1});

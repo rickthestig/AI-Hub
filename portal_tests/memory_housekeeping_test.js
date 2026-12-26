@@ -147,9 +147,9 @@ same(run("memoryKeepChanges(m,'build2','',m.body+'!')"),{rename:true,move:true,t
   run('memoryKeepOpen(openMemory)');
   assert.equal(ids['memory-body'].value,'A long rewrite');assert.equal(ids['memory-name'].value,'rule-2');assert.equal(ids['memory-keep-note'].hidden,false);
   assert.equal(ids['memory-dialog']._typed,true,'a stray click outside no longer closes it');
-  // the memory changed on the hub meanwhile: the hub's text wins and the old draft is dropped
+  // the memory changed on the hub meanwhile: the hub's text shows, and the old draft is offered (hub 1.305.0; dropped before)
   run('memoryKeepClosed()');m3.body='Changed by an agent';ids['memory-body'].value=m3.body;run('memoryKeepOpen(openMemory)');
-  assert.equal(ids['memory-body'].value,'Changed by an agent');assert.equal(ids['memory-keep-note'].hidden,true);
+  assert.equal(ids['memory-body'].value,'Changed by an agent');assert.equal(ids['memory-keep-note'].hidden,false,'1.305.0: and what was typed is a press away');
   // closing because it was saved or deleted keeps nothing
   env.shown.length=0;ids['memory-body'].value='typed, then deleted';run('memoryKeepForget(openMemory)');run('memoryKeepClosed()');
   assert.equal(env.shown.length,0);run('memoryKeepOpen(openMemory)');assert.equal(ids['memory-body'].value,'typed, then deleted','no draft is put back (the page fills the saved text itself)');

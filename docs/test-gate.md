@@ -23,6 +23,16 @@ hub_tests/parallel.py:
 In the cloud copy the suite went from 315 s in one process to 55 s on 4 workers (44 s on 6), with the same results. Five tests that relied
 on state other classes left behind (open hand-offs, lock settings) now set or ignore it themselves.
 
+## A clean database for every class (hub 1.290.0)
+
+About a third of the deploys that failed on their tests between December 22 and 24 failed on a test that was fine: it met people, keys, waiting tasks or
+settings that another class had left in the worker's database. Which classes meet changes with every run, so it passed on the computer that wrote it and
+failed on the gate, or the other way round. Now each worker keeps the database as the import left it and puts it back before every class
+(hub_tests/parallel.py, `_CleanStart`). A class that needs something makes it itself. On PostgreSQL the classes share one database as before.
+
+The hub's own connections in tests do not wait for the disk (`PRAGMA synchronous=OFF`, hub_tests/fixtures.py): six workers saving at once on a slow disk held one
+save for nine seconds, and ended in "database is locked" now and then. Hubs that tests start as programs of their own, and the real hub, write as always.
+
 ## What changed in the gate script (needs the pinned copy updated)
 
 - Each test container is named `aihub-gate-r<revision>-<run id>` and labelled `io.aihub.gate=1`, has its own budget (AIHUB_GATE_TEST_SECONDS,

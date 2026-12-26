@@ -18,7 +18,8 @@ from hubstore.identity import hub_name
 from hubstore.notify import NT_ALWAYS, NT_EVENTS, _nt_conf, _nt_forget, _nt_open, _nt_people_on, _nt_person_rows, _nt_vapid, _nt_vapid_secret, notify_wanted, notify_wanted_people, nt_private_to
 from hubstore.notify_retry import nr_failed, nr_held, nr_keep, nr_ok, nr_tested, notify_retry
 from hubstore.redact import redact
-from hubstore.webpush import vapid_auth, wp_encrypt
+from hubstore.fips import enforced
+from hubstore.webpush import WP_REFUSED, vapid_auth, wp_encrypt
 
 NT_QUEUE=queue.Queue(maxsize=200); NT_TIMEOUT=10; NT_TTL=24*3600; NT_FAIL_LIMIT=5; NT_RATE=30; NT_WINDOW=600; NT_TITLE_MAX=80; NT_BODY_MAX=300
 _NT_WORKER=[]; _LOCK=threading.Lock(); _NT_SENT={}; _NT_ORIGIN=['']; _NT_RETRY=[False]
@@ -26,8 +27,13 @@ NT_ALLOW_RE=re.compile(r'[A-Za-z0-9_-]{16,64}')   # an Allow link's token (hub 1
 # Hub 1.109.0: where a tapped push alert opens on the portal (static/js/route.js addresses). An alert may name its own (open=, such as a
 # project); otherwise its event's page here; otherwise the portal's home.
 NT_ROUTES={'board':'#board','board_done':'#board','person_tasks':'#board','approvals':'#approvals','removal_asked':'#approvals','alerts':'#status',
- 'usage':'#status','budgets':'#status','storage':'#status','memories':'#settings/skills','weekly':'#status','updates':'#settings/updates','keys':'#connections','networks':'#connections',
- 'lessons':'#board','impact':'#projects','detections':'#settings/security'}
+ 'usage':'#settings/usage','budgets':'#status/usage','storage':'#status/usage','memories':'#settings/skills','weekly':'#status/digest','updates':'#settings/updates','keys':'#connections','networks':'#connections',
+ 'lessons':'#board/lessons','impact':'#projects','detections':'#settings/security/detect',
+ 'deploys':'#projects','handoffs':'#connections/tasks','asking':'#connections','planted':'#settings/security/agents','secrets':'#settings/security','admins':'#settings/people/admins','people':'#settings/people',
+ 'mode':'#settings/teamwork','data':'#settings/data','git':'#projects','peers':'#projects','dependencies':'#projects','rules':'#projects','again':'#status/again','lock_refused':'#projects','lock_broken':'#projects'}   # 1.262.0: every event has a page
+# Hub 1.262.0: a person's own destination opens the panel of their own page (static/me.html) that their kind of alert is about.
+NT_PERSON_ROUTES={'person_tasks':'#me-people-panel','updates':'#me-client-updates','approvals':'#me-approvals-panel','removal_asked':'#me-approvals-panel','asking':'#me-asks-panel','usage':'#me-usage-panel','budgets':'#me-usage-panel',
+ 'memories':'#me-mc-panel','handoffs':'#me-talk-panel','rules':'#me-rules-panel','keys':'#me-account-panel','networks':'#me-account-panel'}
 NT_OPEN_RE=re.compile(r"#[A-Za-z0-9_./%-]{1,160}")   # also checked again in static/sw.js
 NT_URGENT=('asking','approvals','removal_asked','board','admins','networks','detections')   # hub 1.109.0: what needs you, sent as urgent (wakes a sleeping phone)
 def notify_origin(url):
@@ -40,7 +46,7 @@ def _nt_sender():
 def _nt_text(text,limit):
  text=redact(' '.join(str(text or '').split()))
  return text if len(text)<=limit else _cut(text,limit-1)   # the cut adds an ellipsis, so the line still fits
-def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None):
+def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None,unless=()):
  msg={'event':event,'title':_nt_text(title,NT_TITLE_MAX),'body':_nt_text(body,NT_BODY_MAX)}
  if isinstance(open,str) and NT_OPEN_RE.fullmatch(open) and '..' not in open: msg['open']=open   # 1.109.0: the page a tapped push alert opens
  if isinstance(allow,str) and NT_ALLOW_RE.fullmatch(allow): msg['allow']=allow   # 1.72.0: the alert's Allow button
@@ -48,9 +54,10 @@ def _nt_message(event,title,body='',also=(),people=(),only_people=False,allow=''
  if people: msg['people']=sorted({p for p in people if isinstance(p,str) and p})
  if only_people: msg['only_people']=True
  if only_for is not None: msg['only_for']=only_for   # 1.259.0
+ if unless: msg['unless']=[e for e in unless if e in NT_EVENTS]   # 1.262.0
  if private: msg['private']=dict({k:v for k,v in _nt_message(event,private['title'],private['body'],open=private.get('open','')).items() if k in ('title','body','open')},user=private.get('user',''))   # 1.251.0
  return msg
-def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None):
+def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='',open='',private=None,only_for=None,unless=()):
  """Queue one alert for the destinations that want this event. `also` names older events that mean the same (the approvals alert is also
  the removal_asked one): a destination that chose any of them gets the alert once. people (hub 1.49.0): the people (user ids) it is about,
  whose own destinations get it too when they chose the event. only_people (1.71.0: a person's own usage alert): their destinations alone,
@@ -58,13 +65,14 @@ def notify_event(event,title,body='',also=(),people=(),only_people=False,allow='
  portal page a tapped push alert opens (#project/<id> and the like); by default its event's (NT_ROUTES). private (1.251.0): {user, title, body, open}, other words for the phones, computers and desktop
  apps of one person alone (user '': the hub's own account), those known to be theirs (notify.nt_private_to); every other destination, a co-owner's
  phone and chat channels above all, gets title and body. only_for (1.259.0): the one person whose places among the hub's own destinations get it (a co-owner's id: what they
- added; '' the hub's own account: also places nobody knows whose they are; anybody else has none there). Never raises and never waits: an
+ added; '' the hub's own account: also places nobody knows whose they are; anybody else has none there). unless (1.262.0):
+ events whose destinations heard of this already in an alert of their own: they do not get it again. Never raises and never waits: an
  alert must not break what it reports."""
  try:
   if only_people and not people: return False
   wanted=notify_wanted_people if only_people else notify_wanted
   if event not in NT_EVENTS or not any(wanted(e) for e in (event,*also) if e in NT_EVENTS): return False
-  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open,private,only_for)); return True
+  _nt_start(); NT_QUEUE.put_nowait(_nt_message(event,title,body,also,people,only_people,allow,open,private,only_for,unless)); return True
  except Exception: return False   # a full queue drops the alert
 def nt_queue_retry():
  """Have the worker send what waits (hubstore/notify_retry.py), once however often this is asked: one thread sends, so no alert goes twice."""
@@ -107,12 +115,14 @@ def notify_deliver(msg,only=None,force=False,person=False):
    people=msg.get('people') or []
    theirs=_nt_person_rows(c,_nt_people_on(c,conf),f" AND t.user IN ({','.join('?'*len(people))})",people) if people and not force else []
   vapid=_nt_vapid(c) if any(r['kind']=='push' for r in (*rows,*theirs)) else None; held=set() if force else nr_held(c)
- out=[]; now=time.time(); msg=dict(msg); msg.pop('only_for',None); private=msg.pop('private',None)   # 1.251.0: not kept for later either: an alert sent late says that it asked
+ out=[]; now=time.time(); msg=dict(msg); msg.pop('only_for',None); private=msg.pop('private',None); unless=msg.pop('unless',())   # 1.251.0: not kept for later either: an alert sent late says that it asked
  for table,group in (('notify_targets',rows),('notify_person_targets',theirs)):
   for r in group:
    chosen=json.loads(r['events'])
    always=msg['event'] in NT_ALWAYS and table=='notify_targets'   # an admin change or the break-glass account (hub 1.45.0): every destination of the owner's, never rate-limited away
-   if not force and not always and (not any(e in chosen for e in (msg['event'],*msg.get('also',()))) or not _nt_room(r['id'])): continue
+   if not force and not always and (not any(e in chosen for e in (msg['event'],*msg.get('also',()))) or any(e in chosen for e in unless) or not _nt_room(r['id'])): continue
+   if r['kind']=='push' and enforced():   # 1.281.0: said, not counted as a failure, so nothing is paused when the hub leaves FIPS mode
+    out.append({'id':r['id'],'name':r['name'],'ok':False,'error':WP_REFUSED+' while the hub runs in FIPS mode'}); continue
    if r['id'] in held:   # 1.238.0: it cannot be reached just now: the alert joins those that wait, instead of one more try each
     with connect() as c: nr_keep(c,r['id'],msg,now)
     out.append({'id':r['id'],'name':r['name'],'ok':False,'error':'Waits: this place cannot be reached just now'}); continue
@@ -150,24 +160,30 @@ def _nt_allow_url(msg,table='notify_targets'):
  path,origin=_nt_allow_path(msg,table),_NT_ORIGIN[0]
  if not path or not origin.startswith('https://') or any(ch in origin for ch in '<>|()[] "\'\\`') or not origin.isprintable(): return ''
  return origin.rstrip('/')+'/'+path
+def _nt_open_url(msg,table='notify_targets'):
+ """The address of the page an alert is about, for a chat alert that names its own place (1.262.0): under the hub's public https address, '' without one."""
+ path,origin=_nt_open_path(msg,table) if msg.get('open') else '',_NT_ORIGIN[0]
+ if not path or not origin.startswith('https://') or any(ch in origin for ch in '<>|()[] "\'\\`') or not origin.isprintable(): return ''
+ return origin.rstrip('/')+'/'+('me' if table=='notify_person_targets' else '')+path
 def _nt_hook_body(kind,msg,table='notify_targets'):
  hint=_nt_hint(kind,msg) if kind in ('slack','teams') else ''
  text=msg['title']+('\n'+msg['body'] if msg['body'] else '')+('\n'+hint if hint else '')
  link=_nt_allow_url(msg,table)   # 1.72.0: the Allow button, as a link that opens the hub's page at the ask
- if kind=='discord': return {'content':_cut(text,1700 if link else 1900)+(f'\n[Allow](<{link}>)' if link else ''),'username':_nt_sender(),'allowed_mentions':{'parse':[]}}   # no @everyone, no pings
+ page=_nt_open_url(msg,table) if not link else ''   # 1.262.0: where it opens; an Allow link opens the ask itself
+ if kind=='discord': return {'content':_cut(text,1700 if link or page else 1900)+(f'\n[Allow](<{link}>)' if link else f'\n[Open it](<{page}>)' if page else ''),'username':_nt_sender(),'allowed_mentions':{'parse':[]}}   # no @everyone, no pings
  if kind=='teams':   # hub 1.49.0: an Adaptive Card, which a Teams Workflows webhook posts in its channel (as the workflow's sender, so the hub names itself)
   body=[{'type':'TextBlock','text':_nt_teams_text(msg['title']),'weight':'Bolder','wrap':True}]
   if msg['body']: body.append({'type':'TextBlock','text':_nt_teams_text(msg['body']),'wrap':True})
   if hint: body.append({'type':'TextBlock','text':_nt_teams_text(hint),'wrap':True})
   body.append({'type':'TextBlock','text':_nt_teams_text(_nt_sender()),'isSubtle':True,'size':'Small','wrap':True})
   card={'$schema':'http://adaptivecards.io/schemas/adaptive-card.json','type':'AdaptiveCard','version':'1.4','body':body}
-  if link: card['actions']=[{'type':'Action.OpenUrl','title':'Allow','url':link}]
+  if link or page: card['actions']=[{'type':'Action.OpenUrl','title':'Allow' if link else 'Open it','url':link or page}]
   return {'type':'message','attachments':[{'contentType':'application/vnd.microsoft.card.adaptive','contentUrl':None,'content':card}]}
- return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')+(f'\n<{link}|Allow>' if link else '')}   # Slack: no <!channel> or links from names; the Allow link is the hub's own
+ return {'text':text.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')+(f'\n<{link}|Allow>' if link else f'\n<{page}|Open it>' if page else '')}   # Slack: no <!channel> or links from names; the Allow link is the hub's own
 def _nt_open_path(msg,table='notify_targets'):
- """The portal page a tapped push alert opens (1.109.0): the alert's own, or its event's; '' for the home page, and always '' on a person's
- own destination (their own page has no such places)."""
- if table!='notify_targets': return ''
+ """The portal page a tapped push alert opens (1.109.0): the alert's own, or its event's; '' for the home page. On a person's own
+ destination the panel of their own page (1.262.0)."""
+ if table!='notify_targets': return NT_PERSON_ROUTES.get(msg.get('event'),'')
  path=msg.get('open') or NT_ROUTES.get(msg.get('event'),'')
  return path if isinstance(path,str) and NT_OPEN_RE.fullmatch(path) and '..' not in path else ''
 def _nt_tag(msg):

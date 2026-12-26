@@ -51,6 +51,7 @@ READ_OPS|={'me_flight'}   # 1.127.0: a person reads their own agents' flight rec
 READ_OPS|={'provenance','provenance_verify','provenance_export','me_provenance','signing_key_set'}   # 1.128.0: signed provenance (hubstore/provenance.py): reading and checking a project's records; a read-only computer still registers the key it signs its requests with
 READ_OPS|={'account_mine','me_account_get','me_account_set','me_prefs_get','me_prefs_set'}   # 1.107.0: a key reads its own account; a person reads their account and syncs their look and view choices (hubstore/accounts.py): view settings, never a change to work
 READ_OPS|={'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_widget_page_tabs'}   # 1.92.0: a person reads and arranges their own page's widgets (hubstore/widgets.py): a view setting, never a change to work
+READ_OPS|={'client_signatures'}   # 1.283.0: a read-only key's computer checks who signed the client it takes (hubstore/client_signatures.py)
 READ_OPS|={'key_rotate_own'}   # 1.51.0: a read-only key may still replace its own key (hubstore/key_hygiene.py)
 READ_OPS|={'offsite_pending','offsite_received','offsite_held'}   # a read-only key may still be the computer that receives off-disk backup copies (hubstore/offsite_pull.py)
 # Prompt handoffs: a read-only key takes and answers the ones addressed to it and reads its own; sending one needs a key that may write.
@@ -68,6 +69,8 @@ READ_OPS|={'impact_map','impact_check'}   # 1.124.0: the impact map (hubstore/im
 READ_OPS|={'graph_view','graph_trace','graph_compare','contracts_check','decisions_list','decision_packet'}   # 1.170.0: the project knowledge graph (hubstore/graph.py)
 READ_OPS|={'demo_info'}   # 1.125.0: whether this is the try-it demo hub (hubstore/demo.py)
 READ_OPS|={'file_history','file_versions','changes_since','teamwork_settings'}   # 1.29.0: per-file versions and partial sync, teamwork settings (docs/design-teamwork.md)
+READ_OPS|={'file_lines','line_history'}   # 1.293.0: which revision last wrote each line of a file the key may read (hubstore/file_lines.py)
+READ_OPS|={'file_mentions','zip_pick'}   # 1.299.0: which files name a file, and a choice of files to download, with the rights of read_file (hubweb/manage_ops.py)
 READ_OPS|={'blob_signature'}   # 1.39.0: block fingerprints of a stored file the key may read (changed parts only, hubstore/blob_delta.py)
 READ_OPS|={'secret_check_settings'}   # 1.41.0: any key may read the secret check settings its saves meet (hubstore/secret_checks.py)
 READ_OPS|={'locks_list'}   # 1.30.0: a read-only key may see the locks, but taking or releasing one is a write (lock_files and unlock_files are in WRITES)
@@ -103,12 +106,17 @@ READ_OPS|={'me_git_work','me_git_work_try','me_git_work_list'}   # 1.245.0: what
 READ_OPS|={'me_bring_in_files','me_bring_in_check'}   # 1.250.0: a person compares rules they have with the memories they may read (hubstore/bring_in.py); saving them is a write
 READ_OPS|={'me_suggestions','me_suggestion_ways'}   # 1.253.0: a person reads the suggestions from their finished sessions (hubstore/session_lessons.py)
 READ_OPS|={'project_ready'}   # 1.254.0: what is missing in a project for agents (hubstore/project_ready.py)
+READ_OPS|={'me_computer_uses'}   # 1.262.0: how their own computers are used (hubstore/computer_use.py)
+READ_OPS|={'me_client_updates'}   # 1.265.0: whether their own computers update by themselves (hubstore/client_rounds.py)
 READ_OPS|={'me_people_tasks'}   # 1.259.0: a person reads the tasks they were given (hubstore/people_tasks.py)
 READ_OPS|={'wake_report','wake_target','me_computer_wakes'}   # 1.258.0: what a computer says about being woken, and what a sender asks for, also with a read-only key (hubstore/wake_up.py)
+READ_OPS|={'project_rules'}   # 1.263.0: the rules for agents of a project it may read (hubstore/agent_rules.py)
 WRITES+=('board_add',)
 WRITES+=('propose_change','proposal_withdraw')   # 1.93.0: a change that waits for review (hubstore/proposals.py): proposing needs a key that may save
 WRITES+=('suggest_keep',)   # 1.253.0: a suggestion for the person to keep or drop (hubstore/session_lessons.py): offering one needs a key that may save
 READ_OPS|={'proposals_mine'}   # 1.93.0: a key's own proposed changes, and whether its saves in a project must be proposed
+READ_OPS|={'tool_list_get','tool_list_report'}   # 1.279.0: the list of tools and permissions, and how it stands on a computer, also with a read-only key (hubstore/tool_list.py)
+READ_OPS|={'thinking_report'}   # 1.268.0: what became of the thinking step of a run the computer took (hubstore/thinking.py)
 READ_OPS|={'clashes_mine'}   # 1.96.0: a key's own kept clashes (hubstore/clashes.py)
 READ_OPS|={'file_edit_access'}   # 1.133.0: whether the caller may save from the portal editor (hubstore/file_edit.py); a read-only key or a viewer is told no
 WRITES+=('clash_withdraw',)
@@ -176,6 +184,9 @@ def scoped(device_id,op,result):
    out.update(projects=len(mine),alerts=[],warnings=[])
    return out
  if _admin(device_id) or not isinstance(result,list): return result
+ if op=='list_projects' and not str(device_id).startswith('ps_'):   # 1.295.0: a key hears a project's group, not its colour and mark; a person's own page and portal have all three
+  from hubstore.project_groups import pl_for_key
+  pl_for_key(result)
  with connect() as c:
   mine=_readable(c,device_id)
   if mine is None: return result
@@ -223,3 +234,11 @@ def access_list(project_id: str=''):
   return dict(retention=bool(c.execute("SELECT 1 FROM retention WHERE project=?",(project_id,)).fetchone()),protected=[r[0] for r in c.execute('SELECT project FROM protected ORDER BY project')],
    restricted=[r[0] for r in c.execute('SELECT id FROM tokens WHERE restricted IS NOT NULL ORDER BY label')],
    grants=[dict(project=r['project'],device=r['device'],label=_label(c,r['device'])) for r in c.execute("SELECT project,device FROM grants WHERE ?='' OR project=? ORDER BY project,device",(project_id,project_id)).fetchall()])
+READ_OPS|={'undo_report','undo_request','me_local_undo'}   # 1.266.0: what a computer says of the moments it keeps, and what a request it took asks, also with a read-only key (hubstore/local_undo.py)
+READ_OPS|={'me_look_limit'}   # 1.273.0: a person reads how much may wait in the projects they keep (hubstore/look_limit.py)
+READ_OPS|={'unsaved_report','unsaved_request','me_unsaved'}   # 1.277.0: what a computer says of its project folders, and what a request it took asks, also with a read-only key: the save itself needs the right to save (hubstore/unsaved.py)
+READ_OPS|={'app_errors_want','app_errors_report'}   # 1.278.0: check-ins of a computer that deploys, also with a read-only key (hubstore/app_errors.py)
+READ_OPS|={'me_quick_notes_list','me_quick_note_file'}   # 1.292.0: a person reads their own quick notes (hubstore/quick_notes.py)
+READ_OPS|={'me_my_words_list'}   # 1.305.0: a person reads the texts they keep (hubstore/my_words.py)
+WRITES+=('project_look_set',)   # 1.295.0: as project_rename (hubstore/project_groups.py)
+READ_OPS|={'file_edit_regions'}   # 1.304.0: where an edit in the portal and somebody else's meet, for a file the caller may read (hubweb/edit_ops.py); nothing is changed

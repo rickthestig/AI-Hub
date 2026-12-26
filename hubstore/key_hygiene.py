@@ -256,6 +256,8 @@ def _retire_in(c,old,new):
  r=c.execute('SELECT label FROM tokens WHERE id=?',(old,)).fetchone()
  if not r: c.execute('DELETE FROM key_rotations WHERE old=?',(old,)); return None
  if new and c.execute('SELECT 1 FROM tokens WHERE id=?',(new,)).fetchone():
+  from hubstore.work_sum import ws_forget
+  ws_forget(c,'claimed_by=?',(old,))   # 1.275.0: what the Work Log keeps of finished work names the key too, and is made again (hubstore/work_sum.py)
   for table,col,where in MOVED:
    if col in _cols(c,table): c.execute(f'UPDATE "{table}" SET "{col}"=? WHERE "{col}"=? AND {where}',(new,old))
   from hubstore.agent_keys import _agent_keys_move

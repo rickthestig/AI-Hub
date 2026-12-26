@@ -13,7 +13,7 @@
 const MEMORY_KEEP_STEP=60,MEMORY_KEEP_SORT_KEY='aihub-memory-sort',MEMORY_KEEP_MAX=500;
 const MEMORY_KEEP_SORTS=[['newest','Newest first'],['oldest','Oldest first'],['name','Name'],['untouched','Not confirmed or used for longest']];
 let memoryKeepLimit=MEMORY_KEEP_STEP,memoryKeepShownList=[],memoryKeepPageList=[],memoryKeepSkip=false;
-const memoryKeepPicked=new Set(),memoryKeepDrafts=new Map();
+const memoryKeepPicked=new Set(),memoryKeepDrafts=typeof wdStore==='function'?wdStore('memory'):new Map();   // 1.305.0: through a reload too (static/js/drafts.js)
 
 /* ---- pure helpers (portal_tests/memory_housekeeping_test.js) ---- */
 function memoryKeepKey(m){return (m.hub_wide?'*':m.project_id)+'\n'+m.name}
@@ -165,7 +165,8 @@ function memoryKeepTools(){
   file.onchange=run(async()=>{const f=file.files&&file.files[0];if(f)await memoryKeepImport(await f.text(),f.name,imp)});
   const md=memoryKeepButton('Export as Markdown','',async()=>memoryKeepExport('md')),js=memoryKeepButton('Export as JSON','',async()=>memoryKeepExport('json'));
   md.id='memory-export-md';js.id='memory-export-json';md.title=js.title='Download the memories shown below (the filter and scope count, every page of them)';
-  const files=el('div',undefined,'memory-files');files.append(md,js,imp,file);
+  const files=el('div',undefined,'memory-files'),more=typeof moreMenu==='function'?moreMenu('memory-more-menu','More','More for the library'):null,into=more?more.menu:files;
+  into.append(md,js,imp);if(more)files.append(more.wrap);files.append(file);   // 1.291.0: under More
   if(typeof bringInButton==='function'){const b=bringInButton();b.id='memory-bring-in';imp.after(b)}   // 1.250.0 (static/js/bring-in.js)
   tools.append(sortLabel,files);
   const bar=el('div',undefined,'memory-pick-bar');bar.id='memory-pick-bar';bar.setAttribute('role','group');bar.setAttribute('aria-label','Selected memories');
@@ -312,6 +313,7 @@ function memoryKeepFields(){
   const note=el('p',undefined,'muted small-note');note.id='memory-keep-note';note.hidden=true;label.after(note);
   const d=$('memory-dialog');
   if(d)d.addEventListener('close',memoryKeepClosed);
+  if(d)for(const e of ['input','change'])d.addEventListener(e,memoryKeepTyped);
   return true;
 }
 /** memories.js showMemory, after it filled the text: the name and scope fields, and any unsaved changes from before. */
@@ -331,7 +333,18 @@ function memoryKeepOpen(m){
     const again=el('button','Start again from what is saved','link-button');again.type='button';
     again.onclick=()=>{memoryKeepDrafts.delete(memoryKeepKey(m));name.value=m.name;where.value=m.hub_wide?'':m.project_id;$('memory-body').value=m.body;note.hidden=true};
     note.replaceChildren('These are your changes from before, not saved yet. ',again);note.hidden=false;
-  }else memoryKeepDrafts.delete(memoryKeepKey(m));   // the memory changed on the hub since: its text there wins
+  }else if(draft&&typeof draft.body==='string'){   // the memory changed on the hub since: its text there shows, and yours is a press away (1.305.0: it was dropped before)
+    const mine=el('button','Put mine in the box','link-button'),drop=el('button','Forget mine','link-button');mine.type=drop.type='button';
+    mine.onclick=()=>{$('memory-body').value=draft.body;note.replaceChildren('This is what you typed. Saving puts it in place of the newer text.');memoryKeepTyped()};
+    drop.onclick=()=>{memoryKeepDrafts.delete(memoryKeepKey(m));note.hidden=true};
+    note.replaceChildren('This memory changed since you typed something here. ',mine,' ',drop);note.hidden=false;
+  }
+}
+/** 1.305.0: kept while it is typed, so a page that goes away loses nothing. */
+function memoryKeepTyped(){
+  const m=openMemory;if(!m||!$('memory-dialog').open)return;
+  const name=$('memory-name').value.trim()||m.name,where=$('memory-where').value,body=$('memory-body').value;
+  if(memoryKeepChanges(m,name,where,body).any)memoryKeepDrafts.set(memoryKeepKey(m),{name,where,body,saved:m.body});else memoryKeepDrafts.delete(memoryKeepKey(m));
 }
 /** The pop-up closed. With unsaved changes they are kept for that memory, and a message offers to go on editing. */
 function memoryKeepClosed(){

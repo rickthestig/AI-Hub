@@ -1,21 +1,20 @@
 # Widgets
 
 Hub 1.92.0; charts, column filters and Right now's tiles 1.97.0; Arrange 1.236.0; what a press opens, ready-made
-widgets, limits, copies, and cost and tokens 1.240.0; your own pages and widgets on a project 1.244.0. Code: hubstore/widgets.py (store), hubstore/widget_pages.py and static/js/widget-pages.js (your own pages), static/js/widgets.js (the page section, Customize and the builder), static/js/widgets-arrange.js and widget-grid.js (Arrange and its sums), static/js/widgets-open.js (what a press opens), the wiring in
+widgets, limits, copies, and cost and tokens 1.240.0; your own pages and widgets on a project 1.244.0; Home made of widgets only, and the picker, 1.285.0. Code: hubstore/widgets.py (store), hubstore/widget_pages.py and static/js/widget-pages.js (your own pages), static/js/widgets.js (the page section, Customize and the builder), static/js/widgets-arrange.js and widget-grid.js (Arrange and its sums), static/js/widgets-open.js (what a press opens), the wiring in
 hubweb/operations.py, hubweb/sso_ops.py, hubstore/admins.py and hubstore/access.py. Tests: hub_tests/widget_cases.py, widget_ready_cases.py and
 portal_tests/widgets_test.js, widgets_open_test.js, widgets_arrange_test.js, widget_grid_test.js, and the arrange pass of portal_tests/layout_check.py in a real browser.
 
 ## What people see
 
-Projects and Status in the portal, and a person's own page on a hub for more than one person, start with a section of panels. Under it,
-**Customize** arranges that page for the person who presses it:
+Home and Status in the portal, and a person's own page on a hub for more than one person, have a section of widgets. **Add widget** opens the
+picker, **Arrange** drags them on the page itself, and **Customize** arranges that page for the person who presses it:
 
 - reorder it (Up and Down), make a panel small (one column) or wide (the whole row);
-- take a built-in panel off, or put it back;
+- take a built-in panel off (Add widget puts it back);
 - take any of Right now's four tiles off (Saves, Computers, Waiting for you, Latest save) with the chips under it, or put one back. One
   always stays: to hide them all, take Right now off. A tile taken off makes no read, and the others share its row;
-- add a widget they built, or one an owner shared;
-- build a widget, or edit or delete one of theirs;
+- edit or delete a widget of theirs;
 - duplicate a widget (1.240.0): a copy of their own, or of a shared one they may read, beside the original and theirs to change;
 - reset the page to the layout they started with.
 
@@ -23,11 +22,11 @@ Every change is saved at once and only for that person. Nothing a layout does ch
 
 | Page | Built-in panels |
 | --- | --- |
-| Projects | Right now (the Animated look), Approvals, Agents now |
+| Home | Right now (the Animated look), Approvals, Agents now, and Home's own (below) |
 | Status | Checks (the Animated look) |
 | A person's own page | Your usage, Waiting for your yes |
 
-A built-in panel someone took off is hidden, and on Projects and Status it stops refreshing until it is put back. A built-in panel a later version adds joins the end of
+A built-in panel someone took off is hidden, and on Home and Status it stops refreshing until it is put back. A built-in panel a later version adds joins the end of
 every layout, so a panel someone took off never comes back by itself.
 
 ## Arrange: drag and resize (1.236.0)
@@ -48,10 +47,27 @@ every layout, so a panel someone took off never comes back by itself.
   as tall as what is in it) and the order. How far down a widget sits is worked out, never kept, so widgets never overlap and leave no holes.
 - In a small window or on a tablet the page shows halves: up to half a page wide is a half, wider is the whole row. A phone shows one column, in
   order. Moving a widget there changes the order and leaves its place on a wide screen alone, unless it goes to the other half.
-- On an arranged Home its own panels are widgets as well: Totals, Needs your attention, Running now, Work queue, Integration checks, Deploys, Recent
-  projects and Workers and orchestration on the Classic one; Continue, Needs attention, In progress, Recent changes and Computers on the Simpler one.
-  Each look shows its own; the other's keep their places. A panel with nothing to show takes no room.
-- A page nobody arranged is drawn as before, and opening Arrange without changing anything saves nothing. Reset in Customize goes back to it.
+- A page other than Home that nobody arranged is drawn as before, and opening Arrange without changing anything saves nothing. Reset in Customize goes back to it.
+
+## Home is made of widgets (1.285.0)
+
+There is one Home, and everything on it is a widget: it can be moved, resized and taken off like any other.
+
+| It starts with | In Add widget |
+| --- | --- |
+| Needs attention, Continue, In progress, Recent changes, Computers | Totals, Needs attention by kind, Running now, Work queue, Integration checks, Deploys, Recent projects, Workers and orchestration, Quick notes (1.292.0, [quick-notes.md](quick-notes.md)), Canvas ([canvas.md](canvas.md), 1.294.0), Right now, Approvals, Agents now, Day by day |
+
+- **Add widget** shows cards in groups: built in, yours, shared with you, and ready-made ones you change first. Each says what it shows; the search box
+  narrows them. A press puts one on the page under the shorter column, so nothing already there moves; another press takes it off. **Build your own**
+  starts an empty one.
+- Home reads only what the widgets on it need (`HOME_NEEDS` in static/js/home.js), and draws a widget again only when it changed. A widget with
+  nothing to show says "Nothing here right now." after a few seconds instead of leaving a hole.
+- **Somebody who had arranged Home before** gets the smaller one with the widgets they built still on it, and a line that offers theirs back:
+  **Bring mine back** or **Keep this one**. Until they choose, the old layout is kept. A Home the owners arranged for everyone, or a group, stays as it is.
+- A Home layout carries `v: 2`. The hub refuses one without it, so a page left open from before the update cannot write over the new one: it asks for
+  a refresh.
+- What used to stand above the widgets (Coming up, Since you last looked, What's new) is in the notification pane behind the bell
+  ([ui-redesign.md](ui-redesign.md)).
 
 ## Press a widget to get to what is behind it (1.240.0)
 
@@ -145,7 +161,7 @@ showing data. Each person keeps up to 100 widgets (40 before 1.244.0), and a pag
 
 Beside Home, Status and people's own page you can keep up to 12 more pages of widgets, each with a name and an icon.
 
-- **New page**, beside Customize on Home, starts one: **This week**, **Costs**, **One project at a glance** (it asks which) or **Agents and
+- **Page of widgets** in Home's New menu (New page beside Customize on a person's own page) starts one: **This week**, **Costs**, **One project at a glance** (it asks which) or **Agents and
   computers**, or an empty one. A ready-made page is ordinary widgets of yours, only those you may read, and you change them as any other.
 - Once there is a page, tabs over Home lead to each, and Jump to lists them. A page has an address of its own (`#page/<id>`), so Back, a reload and a
   copied link keep it.

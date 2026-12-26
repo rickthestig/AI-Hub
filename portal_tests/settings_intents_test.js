@@ -5,7 +5,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const {nodes,mk,walk,text,same}=require('./stand_in_dom.js')();
 const search=mk('input');search.id='settings-search';search.value='';let listener=null;search.addEventListener=(k,f)=>{listener=f};
 const results=mk('div');results.id='settings-results';results.hidden=true;
-const tabs={};for(const k of ['usage','infrastructure','tasks','security','approvals','updates','data']){const t=mk('button');t.id='settings-tabs-'+k;tabs[k]=t}
+const tabs={};for(const k of ['general','usage','infrastructure','tasks','security','approvals','updates','data']){const t=mk('button');t.id='settings-tabs-'+k;tabs[k]=t}
 let opened=null,viewed=null;
 const env={el:mk,$:id=>nodes[id],openHubSettings:(tab,panel)=>{opened=[tab,panel]},view:n=>{viewed=n},connections:()=>{viewed='connections'}};
 vm.createContext(env);
@@ -20,6 +20,13 @@ assert.equal(first('task stuck'),'Why is my task stuck?');
 assert.equal(first('rollback'),'Undo an update');
 assert.equal(first('migrate'),'Move my hub');
 same(env.siMatch('zebra'),[]);
+// Setup and routing is a panel of General, wherever it is named.
+const spend=env.siMatch('routing limit',env.siShown)[0];same([spend.say,spend.tab,spend.panel],['Limit what the board may spend','general','settings-setup-discovery']);
+for(const it of vm.runInContext('SI_INTENTS',env))assert(!/Infrastructure(?:,| ›) Setup and routing/.test(it.where+' '+it.why)&&(it.panel!=='settings-setup-discovery'||it.tab==='general'&&it.where==='General › Setup and routing'),it.say);
+assert(/settingsPanel\('general','settings-setup-discovery'/.test(fs.readFileSync(__dirname+'/../static/js/setup-discovery.js','utf8')));
+// Thinking has a panel of its own right after it (1.269.0).
+for(const q of ['thinking','how hard agents think','plan lasts longer']){const it=env.siMatch(q,env.siShown)[0];same([it.say,it.tab,it.panel,it.where],['Choose how hard agents think','general','settings-thinking','General › Thinking'],q)}
+assert(/settingsPanel\('general','settings-thinking','Thinking'/.test(fs.readFileSync(__dirname+'/../static/js/thinking.js','utf8')));
 // A tab this person cannot see: its entry stays out.
 tabs.usage.hidden=true;
 assert.notEqual(first('budget'),'Stop spending');

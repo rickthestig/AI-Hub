@@ -36,10 +36,20 @@ def _write_secret(path, text):
 
 HUB_PATH=re.compile(r'^(?:/[A-Za-z0-9_-]+)+$')   # /ai, /tools/hub: plain names only, because the path goes into nginx locations and a regex
 
-def gateway_conf(template,path='/ai',trusted=''):
+# HTTPS at the gateway itself, for the FIPS image (hub 1.281.0, deploy/fips/compose.yaml, docs/fips.md): TLS 1.2 and 1.3 with approved suites and curves.
+TLS_LINES='''listen 8443 ssl;
+    ssl_certificate /tls/fullchain.pem;
+    ssl_certificate_key /tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256;
+    ssl_ecdh_curve SecP256r1MLKEM768:prime256v1:secp384r1;
+    ssl_session_cache shared:hub:2m;'''
+
+def gateway_conf(template,path='/ai',trusted='',tls=False):
     """The gateway's nginx.conf (hub 1.85.0): the hub under `path` (AI_HUB_PATH, default /ai; the hub reads the same value as PUBLIC_PREFIX)
     and, when `trusted` names your own proxy (AI_TRUSTED_PROXY: addresses or networks, comma separated), the client address it forwards, so
-    sign-in lockouts count each person and not the proxy."""
+    sign-in lockouts count each person and not the proxy. tls: the gateway takes HTTPS on 8443 and says so to the hub."""
+    if tls: template=template.replace('listen 8080;',TLS_LINES).replace('proxy_set_header X-Real-IP $remote_addr;','proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto https;')
     path=(path or '/ai').rstrip('/') or '/ai'
     if not HUB_PATH.match(path): raise SystemExit('AI_HUB_PATH must look like /ai or /tools/hub (letters, digits, - and _)')
     lines=[]
@@ -57,6 +67,8 @@ def new_code(path):
 
 def main():
     os.umask(0o077)
+    if os.environ.get('AI_HUB_FIPS'):   # the web token and the setup code come from the FIPS module's generator, or nothing is made (docs/fips.md)
+        sys.path.insert(0,'/app'); from hubstore import fips; fips.start()
     ROOT.mkdir(exist_ok=True); ROOT.chmod(0o755)
     origin=os.environ.get('PUBLIC_ORIGIN','http://localhost:8080').rstrip('/')
     url=urlsplit(origin)
@@ -70,7 +82,7 @@ def main():
     code_file=ROOT/'setup-code'
     if not code_file.exists() or '--new-code' in sys.argv: new_code(code_file)
     path=(os.environ.get('AI_HUB_PATH') or '/ai').rstrip('/') or '/ai'
-    (ROOT/'nginx.conf').write_text(gateway_conf(Path('/app/deploy/nginx.conf.template').read_text(),path,os.environ.get('AI_TRUSTED_PROXY','')))
+    (ROOT/'nginx.conf').write_text(gateway_conf(Path('/app/deploy/nginx.conf.template').read_text(),path,os.environ.get('AI_TRUSTED_PROXY',''),os.environ.get('AI_HUB_TLS','')=='1'))
     (ROOT/'nginx.conf').chmod(0o644)
     data=Path('/data');data.mkdir(exist_ok=True);os.chown(data,1000,1000);data.chmod(0o700)
     def as_owner():

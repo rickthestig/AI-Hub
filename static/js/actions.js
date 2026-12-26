@@ -1,9 +1,18 @@
 /* Project detail: actions, storage and history pruning. */
 /* ---- Project detail: actions ---- */
+/* hub 1.286.0: what a project's header keeps in More: its name, a copy, Archive and Delete. The buttons stay the ones their own scripts make and hide;
+   they are only moved in here, in this order, whenever one has come. */
+function projectMenu(){
+  const acts=document.querySelector('.project-actions');if(!acts||typeof moreMenu!=='function')return;
+  if(!$('project-more-button'))acts.append(moreMenu('project-more-button','More','More for this project').wrap);
+  const menu=$('project-more-button-menu'),want=['project-edit','project-copy','archive-project','delete-project'].map(id=>$(id)).filter(Boolean);
+  if(want.some((n,i)=>menu.children[i]!==n))menu.replaceChildren(...want);
+}
 function renderProjectActions(){
   const historical=current.selected_revision!==current.revision;
   $('restore-revision').hidden=!historical;
   $('compare-latest').hidden=!historical;
+  projectMenu();
   $('archive-project').textContent=current.archived?'Unarchive':'Archive';
   const again=$('settings-archive');if(again)again.textContent=$('archive-project').textContent;   // the project's Settings tab
   $('archived-badge').hidden=!current.archived;
@@ -35,6 +44,7 @@ $('delete-project').onclick=busyHandler($('delete-project'),async()=>{
   await refresh();
   notice('Project deleted.');
 });
+projectMenu();
 /* ---- Project detail: storage and history ---- */
 let prunePreview=null;
 async function renderStats(){

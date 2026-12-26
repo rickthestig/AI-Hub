@@ -25,6 +25,7 @@ from hubstore.holds import HELD_PROJECTS
 from hubstore.lookups import _multi_user, project
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project, place_task
 from hubstore.outside_store import od_tidy
 from hubstore.people_tasks import _pt_reads, _pt_who, people_add_in, people_state
 from hubstore.policy import Forbidden
@@ -318,8 +319,8 @@ def _od_task(call,d,title,text,states,again,now):
   again(c); _od_set(c,call,states,state='started',started=now,made=tid,words=_od_done(c,call),why='',asked=d['ask'])
   if d['ask']: c.execute('UPDATE board_tasks SET needs_yes=1 WHERE id=?',(tid,)); _bd._event(c,tid,'Waits for a yes before it runs',at)
   _bf.skip_set(c,'task',tid,'review',by='the hub',now=at); c.execute('UPDATE outside_doors SET fails=0 WHERE id=?',(d['id'],))
- _bd.board_add(OD_MARK+d['id'],title,text,d['project'],'small' if how=='item' else how,2,None,'item' if how=='item' else 'task',use_tools=None if d['tools'] else False,_also=rest)
- if d['ask']: notify_event('approvals','Start work from outside?',f"{d['name']}: say yes on the board.",open='#board')
+ made=_bd.board_add(OD_MARK+d['id'],title,text,d['project'],'small' if how=='item' else how,2,None,'item' if how=='item' else 'task',use_tools=None if d['tools'] else False,_also=rest)['id']
+ if d['ask']: notify_event('approvals','Start work from outside?',f"{d['name']}: say yes on the board.",open=place_task(made))
 def _od_person(call,d,words,more,states,again,now):
  import datetime
  from hubstore.routines import _zone
@@ -329,7 +330,7 @@ def _od_person(call,d,words,more,states,again,now):
   c.execute('BEGIN IMMEDIATE'); again(c)
   id=people_add_in(c,OD_MARK+d['id'],words,more,w.get('who') or '',w.get('who_name') or '',due,w.get('tz') or '',d['project'],by_name=d['name'],utc_offset=w.get('utc_offset'),now=now)
   _od_set(c,call,states,state='started',started=now,made=id,words=_od_done(c,call),why=''); c.execute('UPDATE outside_doors SET fails=0 WHERE id=?',(d['id'],))
-def _od_place(pid): return '#project/'+pid if re.fullmatch(r'[A-Za-z0-9._-]+',pid) else ''
+def _od_place(pid): return place_project(pid,'settings','outside-panel')   # 1.262.0: the panel the message came in by
 def _od_trail(op,outcome,d,why=''):
  """An audit trail entry for what nobody pressed. Never a word that came."""
  try:

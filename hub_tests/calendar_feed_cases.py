@@ -63,7 +63,7 @@ class CalendarFeedTests(_Feed):
  def test_no_private_word_of_any_kind_is_in_it_with_either_tick(self):
   named,no=self.private(); week_text=json.dumps(store.week_runs(tz='UTC',days=14)); [self.assertIn(n,week_text) for n in named.values()]; self.assertIn('Quickwords'+self.t,week_text); self.assertIn('Boardtitle'+self.t,week_text)
   plain=unfold(self.read(self.make())); kinds={e['SUMMARY'].split(',')[0].split('\\')[0] for e in events(plain)}
-  self.assertLessEqual(set(cf.CF_TITLES.values())-{'The hub may update'},kinds); self.assertLessEqual(kinds,set(cf.CF_TITLES.values()))
+  self.assertLessEqual(set(cf.CF_TITLES.values())-{'The hub may update','A task is due'},kinds); self.assertLessEqual(kinds,set(cf.CF_TITLES.values()))
   for w in [*named.values(),self.t,*no]: self.assertNotIn(w,plain)
   cf.calendar_feed_off_of(''); full=unfold(self.read(self.make(names=True))); said=[e['SUMMARY'] for e in events(full)]
   for w in no: self.assertNotIn(w,full)

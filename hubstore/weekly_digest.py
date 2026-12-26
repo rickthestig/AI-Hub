@@ -241,6 +241,8 @@ def _wd_text(d,zone):
  body=f"{span}: "+'; '.join(parts)+'. '
  n,st=d['needs_you']['total'],d['stuck']['total']
  body+=(f"{n} {'thing needs' if n==1 else 'things need'} you" if n else 'Nothing needs you')+(f", {st} {'looks' if st==1 else 'look'} stuck." if st else '.')
+ if (p:=d.get('people') or {}).get('week'): body+=f" {_plural(p['week'],'task for a person is','tasks for people are')} due this week"+(f", {p['late']} late." if p['late'] else '.')   # 1.262.0
+ if d.get('room'): body+=f" {_plural(d['room'],'task')} ran on allowance that would have been lost."   # 1.274.0
  if (d.get('today') or {}).get('actions'): body+=' Today: '+d['today']['actions'][0]+'.'   # 1.155.0: the Work Log's daily list
  return title,_cut(body+' Status, Weekly digest has the rest.',300)
 def _wd_build(start,end,now=None,zone=None):
@@ -255,10 +257,14 @@ def _wd_build(start,end,now=None,zone=None):
    from hubstore.work_log import wl_daily   # 1.155.0: the Work Log's daily list, as the digest's "Today" part
    today=wl_daily(c,now-86400,now)
   except Exception: today=None
+  from hubstore.people_tasks import people_due_count
+  people=dict(zip(('week','late'),people_due_count(c,now,days=6)))   # 1.262.0: numbers only: a kept digest holds no personal words
+  from hubstore.plan_room import room_ran
+  room=room_ran(c,start,end)   # 1.274.0
  agents=_agents(start,end)
- d=dict(start=start,end=end,saves=saves,board=board,agents=agents,handoffs=hand,approvals_decided=decided,stuck=stuck,needs_you=needs,today=today)
+ d=dict(start=start,end=end,saves=saves,board=board,agents=agents,handoffs=hand,approvals_decided=decided,stuck=stuck,needs_you=needs,today=today,people=people,room=room)
  d['empty']=not (saves['total'] or board['added'] or board['done'] or board['cancelled'] or board['failed'] or agents['reports'] or
-  hand['quick']['sent'] or hand['projects']['sent'] or decided or stuck['total'] or needs['total'])
+  hand['quick']['sent'] or hand['projects']['sent'] or decided or stuck['total'] or needs['total'] or people['week'])
  d['title'],d['body']=_wd_text(d,zone)
  return d
 
@@ -272,7 +278,7 @@ def _wd_hook(c,now,d,manual):
 def _wd_run(start,end,now,manual=False,send_empty=False):
  d=_wd_build(start,end,now)
  send=manual or send_empty or not d['empty']
- sent=notify_event('weekly',d['title'],d['body'],open='#status') if send else False
+ sent=notify_event('weekly',d['title'],d['body'],open='#status/digest') if send else False
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   c.execute('INSERT INTO weekly_digest_log(at,period_start,period_end,title,body,data,sent,manual) VALUES(?,?,?,?,?,?,?,?)',

@@ -5,7 +5,7 @@ from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data fo
 import hashlib, json, re, unittest
 from pathlib import Path
 import store
-from hubstore import compliance as cr
+from hubstore import compliance as cr, fips
 from hub_tests.admins_cases import AdminBase
 from hub_tests.teamwork_users_cases import single
 __all__=['ComplianceStoreTests','ComplianceServerTests','ComplianceRoleTests']
@@ -37,7 +37,7 @@ class ComplianceStoreTests(unittest.TestCase):
   for claim in ('is compliant','meets soc 2','fedramp authorized','certified'): self.assertNotIn(claim,text)
  def test_fips_in_transit_is_a_gap_and_policies_stay_outside(self):
   by={e['id']:e for e in store.compliance_report()['controls']}
-  self.assertEqual(by['fips']['status'],'gap'); self.assertIn('SC-13',by['fips']['nist'])
+  self.assertEqual(by['fips']['status'],'partial' if fips.enforced() else 'gap'); self.assertIn('SC-13',by['fips']['nist'])
   for k in ('incident','contingency','governance','physical','vendors'): self.assertEqual(by[k]['status'],'org',k)
  def test_digest_matches_the_saved_copy_and_history_is_kept(self):
   first=store.compliance_report(verify_audit=False); self.assertEqual(first['digest'],digest(first))

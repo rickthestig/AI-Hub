@@ -4,6 +4,7 @@ projects or keys of its own is never replaced. The tests point the module at a t
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
 import secrets, shutil
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from hubstore.fips import box_open
 from hubstore import backup_full, offsite_crypt, sealed, start_from as sf
 from hubweb import first_run, login_creds as lc
 __all__=['StartFromBackup']
@@ -71,7 +72,7 @@ class StartFromBackup(unittest.TestCase):
    carried=json.loads(c.execute('SELECT value FROM meta WHERE key=?',(sealed.CARRIED_ROW,)).fetchone()[0])
    kid,wrapped=c.execute("SELECT kid,wrapped FROM atrest_keys WHERE slot='token'").fetchone()
   finally: c.close()
-  key=AESGCM(sf._token_kek()).decrypt(*(lambda raw:(raw[:12],raw[12:]))(base64.urlsafe_b64decode(wrapped)),b'aihub-atrest-slot:token')
+  key=box_open(sf._token_kek(),wrapped,b'aihub-atrest-slot:token')
   self.assertEqual(offsite_crypt.key_id(key).hex(),kid)   # the data key opens with this hub's web token
   self.assertEqual(sealed.carried_open(carried[0]),sealed._seal_key())   # here both hubs share the suite's token; on a real move they differ
   applied=sf.status()['applied']; self.assertTrue(applied['ok']); self.assertFalse(sf.status()['ready'])

@@ -16,6 +16,16 @@ if os.environ.get('AIHUB_TEST_POSTGRES'):   # run the whole suite on PostgreSQL 
  _url=_fresh_database(os.environ['AIHUB_TEST_POSTGRES'] if '://' in os.environ['AIHUB_TEST_POSTGRES'] else None)
  if not _url: raise SystemExit('AIHUB_TEST_POSTGRES is set but no PostgreSQL server could be started')
  os.environ['AI_DB_URL']=_url
+# The hub's own connections do not wait for the disk in tests (hub 1.290.0): six workers saving at once on a slow disk held a save for nine seconds and
+# ended in "database is locked" now and then. A test's database is thrown away, so nothing is lost with it.
+_connect=sqlite3.connect
+def _no_wait(*a,**k):
+ c=_connect(*a,**k)
+ if k.get('factory') is not None:
+  try: c.execute('PRAGMA synchronous=OFF')
+  except sqlite3.Error: pass   # no database yet, or none at all: what comes next says so
+ return c
+sqlite3.connect=_no_wait
 import store
 from hubstore import worker_providers as _wp_fixture; _wp_fixture.adopt_builtin()   # hub 1.216.0: the suite's hub is one that was in use before the provider list, so the four built-in providers are on (hub_tests/worker_providers_cases.py tries a new hub)
 spec=importlib.util.spec_from_file_location('client',ROOT/'client'/'aihub.py'); client=importlib.util.module_from_spec(spec); spec.loader.exec_module(client)

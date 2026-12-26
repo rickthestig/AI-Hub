@@ -29,8 +29,10 @@ OLD_HUB = 1500        # under the hub's 30 minutes (CLAIM_TTL)
 STARTS = 5            # tries to start a job's process
 UNKNOWN = 2           # the exit status of a program that does not know `task job` (argparse)
 MOST = 10             # jobs kept here at once: with more the loop leaves new ones on the hub
-COMMANDS = ('run', 'check', 'maint_test', 'fixture_cleanup', 'deploy_setup', 'deploy_teardown', 'deploy_rollback', 'rehearse', 'usage_backfill')
+COMMANDS = ('run', 'check', 'maint_test', 'fixture_cleanup', 'deploy_setup', 'deploy_teardown', 'deploy_rollback', 'rehearse', 'usage_backfill', 'undo', 'save_here')
 SAVE = '_save'        # a save that did not work, tried again (save_problems.py): this computer's own job, the hub knows nothing of it
+ERRORS = '_errors'    # a look at the log of an app deployed here (aihub-1.99.0, app_errors.py): this computer's own too
+OWN = (SAVE, ERRORS)
 SAFE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,80}')
 _STARTED = {}         # id -> (when, process) of those this receiver started
 _SILENT = {}          # id -> when its .run first looked stale
@@ -112,7 +114,7 @@ def add(hub, task, key, lane='', **more):
     for end in ('.done', '.starts'):   # the hub offers it again, or a folder's save is tried again: a new round
         with contextlib.suppress(OSError):
             _file(hub, task['id'], end).unlink()
-    lane = lane or ('watch' if task.get('kind') == 'deploy_observe' else 'work')
+    lane = lane or ('watch' if task.get('kind') in ('deploy_observe', 'undo', 'save_here') else 'work')   # undo: aihub-1.98.0, a person waits for it; the folder's own lock keeps it from a sync
     hub.save(_file(hub, task['id']), dict(id=task['id'], task=task, key=key, lane=lane, added=time.time(), **more))
 
 
@@ -165,7 +167,7 @@ def tick(hub):
         if _running(hub, id):
             live[id] = job
         elif _file(hub, id, '.run').exists():
-            hub.log(f"job {id} ({job['task'].get('kind')}) stopped before it was done" + ('' if job['task'].get('kind') == SAVE else '; the hub offers it again'))
+            hub.log(f"job {id} ({job['task'].get('kind')}) stopped before it was done" + ('' if job['task'].get('kind') in OWN else '; the hub offers it again'))
             forget(hub, id)
             continue
         here.append(job)
@@ -192,7 +194,7 @@ def tick(hub):
         starts = _starts(hub, job)
         if starts >= STARTS:   # its process never got going (a broken install): said, instead of tried for ever
             forget(hub, id)
-            if job['task'].get('kind') != SAVE:
+            if job['task'].get('kind') not in OWN:
                 from . import receiver_outbox as outbox
                 outbox.send(hub, outbox.keep(hub, 'task', id, 'This computer could not start the job; see receiver.log there', 'failed'), retries=False)
             continue
@@ -206,7 +208,7 @@ def tick(hub):
 
 def names(jobs):
     """The ids of the hub's jobs among these."""
-    return [j['id'] for j in jobs if j['task'].get('kind') != SAVE]
+    return [j['id'] for j in jobs if j['task'].get('kind') not in OWN]
 
 
 def room(hub, jobs):
@@ -234,7 +236,7 @@ def rest(hub, seconds):
 def _load_all(hub):
     """Everything a job may need, now: an update that replaces the client's files while it runs then changes nothing under it."""
     for name in ('projects', 'delta', 'transfer', 'docker_deploy', 'maint_tests', 'rehearsal', 'token_usage', 'token_backfill', 'secrets_local', 'signing',
-                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox', 'wake'):
+                 'teamwork', 'agents', 'save_problems', 'receiver', 'receiver_outbox', 'wake', 'undo', 'undo_back', 'tool_list', 'tool_files', 'tool_check', 'talk_find', 'preview_line', 'unsaved', 'app_errors'):
         with contextlib.suppress(Exception):
             hub.client_part(name)
 
@@ -272,6 +274,9 @@ def run(hub, id):
         _load_all(hub)
         if task.get('kind') == SAVE:
             hub.client_part('save_problems').again(hub, Path(task['folder']))
+            return True
+        if task.get('kind') == ERRORS:
+            hub.client_part('app_errors').run(hub, task)
             return True
         try:
             status, output = hub.handle_task(task, hub.agent_settings())

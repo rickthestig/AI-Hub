@@ -35,6 +35,8 @@ such as a save that changed other files or checks that passed. Runs are kept 30 
 | A check before going live failed | The checks of a revision ended with at least one failed. Pressing Run again and failing again counts again. |
 | A save changed files that match | You name the patterns: `src/*`, `*.md`. A pattern without a `/` matches a file name in any folder. The hub's own saves (the start page, merged notes) do not count. |
 | A routine failed | One routine you pick, or any whose recipe is for this project. It counts when it could not be sent, when its answer said it failed, and (1.238.0) when it was skipped twice in a row because its last run never ended. |
+| A task for a person was done | A [task for people](tasks-for-people.md) in this project, whoever gave it (1.276.0). |
+| A task for a person is late | Once, when its day is over, or its time has passed (1.276.0). |
 | Nothing was saved for some days | 1 to 365 days, once for each quiet time, however long it lasts. A save by a rule's own work does not start a new one. |
 
 A rule looks only at what happens after it was made, turned on, or given another *when*. The hub looks every 30 seconds; what happened while the hub was
@@ -49,6 +51,8 @@ down is seen when it is back.
   turned off. An owner's rule may run any routine of the hub; a maintainer's only those whose recipe is for the project.
 - **Start a flow** (1.242.0). One run of a [recipe's flow](recipes.md#let-a-flow-start-by-itself) of this project, with its own approvals and step limit. It is left out while the
   flow's last run is still going, over the flow's own limit in 24 hours, and for the same reasons as a routine. It never starts on something a flow made.
+- **Give a person a task** (1.276.0). You say what there is to do, who does it and how many days they have: "When a deploy fails, give Maya a task, with 3 days to do it". What happened is added below your words. Maya gets it as an ordinary
+  [task for people](tasks-for-people.md).
 - **Send an alert** to the destinations in **Settings, Alerts and notifications** that take alerts from rules, and to the project's maintainers who
   ticked them on their own page.
 
@@ -77,6 +81,7 @@ because they leave the hub.
   one day at most). An agent that saves with another key than the one that took the task, and does not name the task, is not recognised; the
   pause and the most in 24 hours still hold. If an agent saves without saying which task it is for, the hub counts every save from that computer's key as
   the rule's while that work is running; a save of yours from the same key at that moment is then left alone too.
+- **No loops through a person either** (1.276.0). A task that a rule gave, or that a flow started by a rule gave, starts no rule when it is done or late. A person's step of any flow starts no flow.
 - **Three failures in a row turn a rule off.** The rule says why, and an alert goes out. A run that works starts the count again.
 - Up to 20 rules a project.
 
@@ -85,6 +90,7 @@ because they leave the hub.
 - Owners make, change and delete rules. Auditors and security admins read them.
 - On a hub for more than one person, a project's maintainers do too. An owner can keep rules that start work (board and routines) to owners with
   **Whose rules may start work**; a maintainer's rule can then still send alerts. The board's own setting on who adds tasks counts as well.
+- Only owners make a rule that gives a person a task, or that starts on one: tasks for people are owners' too. Maintainers see that there is such a rule, not its words. What a person is asked or writes is never passed on by a rule.
 - A maintainer's rule turns itself off when they are no longer a maintainer. An owner who turns it on again makes it theirs.
 - Keys and agents can read a project's rules (`project_event_rules`), never make or change one.
 

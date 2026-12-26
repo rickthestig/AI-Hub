@@ -22,7 +22,7 @@ const view=(problems,o={})=>({checked:Date.now()/1000,count:30,red:problems.filt
     p.run('window').hubAsk=async(op,a)=>{busy++;try{return await ask(op,a)}finally{busy--}};p.run('api=(op,a)=>{calls.push([op,a]);return hubAsk(op,JSON.parse(JSON.stringify(a||{})))}');
     const tick=async()=>{for(let still=0;still<3;){await settle();await new Promise(r=>setTimeout(r,5));still=busy?0:still+1}},box=p.nodes['hub-health'];
     p.run('hubHealthRefresh(true)');await tick();const git='git-link:'+at.project,pc='client-old:'+at.computer;
-    let t=flat(p,box);assert.equal(box.hidden,false);assert.match(t,/What is wrong/);assert.match(t,/things need a look\. 30 things checked/);assert.match(flat(p,line(p,git)),/Worth a look: The Git link of .* fails Saves do not reach .* The repository was not found/);
+    let t=flat(p,box);assert.equal(box.hidden,false);assert.match(t,/What is wrong/);assert.match(t,/things need a look\. 34 things checked/);assert.match(flat(p,line(p,git)),/Worth a look: The Git link of .* fails Saves do not reach .* The repository was not found/);
     assert.match(flat(p,line(p,pc)),new RegExp(at.name+' has an older AI Hub client'));assert.match(t,/Checked, and fine \(\d+\)/);assert.match(t,/Webhooks/);
     assert.equal(by(p,'open:'+git).href,`#project/${at.project}/settings`);
     by(p,'fix:'+pc).onclick({});await tick();t=flat(p,line(p,pc));assert.match(t,new RegExp(`Asked ${at.name} to update\\. Waiting for it\\.`));assert(!by(p,'fix:'+pc),'no second press while it waits');assert.match(p.run('toasts').join(),/Waiting for it/);
@@ -33,7 +33,13 @@ const view=(problems,o={})=>({checked:Date.now()/1000,count:30,red:problems.filt
   { // answers held back
     const p=make(`var agains=[];async function statusAgain(k){agains.push(k)}`),box=p.nodes['hub-health'];
     p.run('hubHealthRefresh()');p.run('held.hub_health').shift().y(view([problem('a',{level:'error'}),problem('b',{detail:'<b>x</b>'})]));await settle();
-    assert.match(flat(p,box),/Can lose work: Title a/);assert(p.walk(box).some(n=>n.textContent==='<b>x</b>'));
+    assert.match(flat(p,box),/Can lose work: Title a/);assert.match(flat(p,line(p,'a')),/Means\. It began a time \./);assert(p.walk(box).some(n=>n.textContent==='<b>x</b>'));
+    { // 1.287.0: what to do stands on the line, the rest opens under Why and stays open; what can lose work says what it means at once
+      const q=make(),two=[problem('w',{steps:'Turn it on.',detail:'Last here Monday'}),problem('e',{level:'error',steps:'Free some room.'})];q.run('hubHealthRefresh()');q.run('held.hub_health').shift().y(view(two));await settle();
+      const why=()=>q.walk(line(q,'w')).find(n=>n.tag==='details');assert.match(flat(q,why()),/^Why Means\. It began a time \. Last here Monday$/);assert.match(flat(q,line(q,'w')),/Title w Turn it on\. Why/);
+      assert(!q.walk(line(q,'e')).some(n=>n.tag==='details'));assert.match(flat(q,line(q,'e')),/Means\. It began a time \. Free some room\./);
+      why().open=true;q.run('hubHealthRefresh()');q.run('held.hub_health').shift().y(view(two));await settle();assert.equal(why().open,true);
+    }
     const n=p.walk(p.nodes['status-tab']).find(x=>x.classList.contains('nav-count'));assert.equal(flat(p,n),'1 , 1 problem that can lose work');
     const fix=by(p,'fix:a');fix.focus();p.run('hubHealthRefresh()');const late=p.run('held.hub_health').shift();   // a look is on its way
     fix.onclick({});await settle();assert.equal(by(p,'fix:a').disabled,true);assert.match(flat(p,by(p,'fix:a')),/Working on it/);

@@ -46,11 +46,11 @@ const W=(id,title,source='saves',filters={},display='number')=>({id,spec:{title,
 (async()=>{
   // Nobody made a page: Home is as it was, with one small way in beside Customize; a project's Overview has one quiet line.
   let t=start();await t.go();
-  assert(t.$('widget-tabs').hidden&&t.$('widget-page').hidden);assert(!t.$('home-view').classList.contains('on-page'));assert(t.find(t.$('widgets-projects'),'New page'));assert.equal(t.env.location.hash,'');assert.equal(t.env.homes,1);assert(!t.calls.some(c=>/project_activity|deploy/.test(c[0])));
+  assert(t.$('widget-tabs').hidden&&t.$('widget-page').hidden);assert(!t.$('home-view').classList.contains('on-page'));assert(!t.find(t.$('widgets-projects'),'New page'),'Home has it in its New menu');assert(t.env.wpNew.can());assert.equal(t.env.location.hash,'');assert.equal(t.env.homes,1);assert(!t.calls.some(c=>/project_activity|deploy/.test(c[0])));
   // A ready-made page: named, opened, with an address; Home keeps still and its own parts step aside.
-  await t.press(t.$('widgets-projects'),'New page');await t.press(t.dialog(),'Costs What it cost');const name=()=>t.all(t.dialog()).find(x=>x.tag==='input');assert.equal(name().value,'Costs');t.all(t.dialog()).find(x=>x.tag==='form').reportValidity=()=>true;
+  t.run('wpNew()');await t.flush();await t.press(t.dialog(),'Costs What it cost');const name=()=>t.all(t.dialog()).find(x=>x.tag==='input');assert.equal(name().value,'Costs');t.all(t.dialog()).find(x=>x.tag==='form').reportValidity=()=>true;
   name().value='Money';await t.press(t.dialog(),'A star');await t.press(t.dialog(),'Make the page');same(t.calls.filter(c=>c[0]==='widget_page_save').pop()[1],{name:'Money',icon:'star',ready:'costs'});
-  same(t.tabs(),['Home','Money*','New page']);assert.equal(t.env.location.hash,'#page/d_1');assert.equal(t.$('title').textContent,'Money');assert(t.$('home-view').classList.contains('on-page'));assert(t.find(t.$('widgets-projects'),'New page').hidden);
+  same(t.tabs(),['Home','Money*','New page']);assert.equal(t.env.location.hash,'#page/d_1');assert.equal(t.$('title').textContent,'Money');assert(t.$('home-view').classList.contains('on-page'));
   assert.match(t.text(t.$('widgets-d_1')),/This page is empty/);const homes=t.env.homes;t.run('homeRefresh()');assert.equal(t.env.homes,homes,'Home is not read while another page is open');
   await t.press(t.$('widget-tabs'),'Home');assert.equal(t.env.location.hash,'');assert.equal(t.$('title').textContent,'Home');assert(!t.$('home-view').classList.contains('on-page'));assert(t.env.homes>homes);
   // An address opens its page, a page that is gone says so and shows Home, and another part of the portal comes back to Home itself.
@@ -73,14 +73,14 @@ const W=(id,title,source='saves',filters={},display='number')=>({id,spec:{title,
   await t.press(over(),'Add the usual ones');same(t.calls.filter(c=>c[0]==='deploy_status').map(c=>c[1]),[{project_id:'p1'}]);assert(!over().classList.contains('is-bare'));assert.match(t.text(over()),/live p1/);
   over().hidden=true;await t.run(`openProject('p2')`);await t.flush();assert.match(t.text(over()),/live p2/);assert.doesNotMatch(t.text(over()),/live p1/);assert(!over().hidden);
   // The builder starts from this project there; a widget about "this project" anywhere else says where it belongs.
-  await t.press(over(),'Customize');await t.press(t.dialog(),'Build a widget');const pick=()=>t.all(t.dialog()).find(x=>x.dataset&&x.dataset.filter==='project');assert.equal(pick().value,'@this');assert.match(t.text(pick()),/This project/);
+  await t.press(over(),'Customize');await t.press(t.dialog(),'Add widget');await t.press(t.dialog(),'Build your own');const pick=()=>t.all(t.dialog()).find(x=>x.dataset&&x.dataset.filter==='project');assert.equal(pick().value,'@this');assert.match(t.text(pick()),/This project/);
   t=start({boards:[{id:'d_a',name:'A',icon:'page',mine:true,off:false}],layouts:{d_a:{order:['w_1']}},widgets:[W('w_1','Live','deploy',{project:'@this'},'text')]});await t.go();await t.press(t.$('widget-tabs'),'A');assert.match(t.text(t.$('widgets-d_a')),/it shows on a project's Overview/);assert(!t.calls.some(c=>c[0]==='deploy_status'));
 
   // More than one person: an owner shares, someone else's page can only be taken off the tabs, and put back.
   t=start({multi:true,boards:[{id:'d_a',name:'Team',icon:'person',mine:true,off:false,shared:false,everyone:false,groups:[],only_you:2,by:''},{id:'d_b',name:'Theirs',icon:'page',mine:false,off:false,shared:true,everyone:true,groups:[],by:'Sam'}],layouts:{d_a:{order:[]},d_b:{order:[],came:'shared'}}});await t.go();
   await t.press(t.$('widget-tabs'),'Team');await t.press(t.$('widgets-d_a'),'Page options');assert.match(t.text(t.dialog()),/Share the 2 widgets on it that only you see, too/);t.all(t.dialog()).find(x=>x.value==='g1').checked=true;await t.press(t.dialog(),'Save sharing');same(t.calls.filter(c=>c[0]==='widget_page_share').pop()[1],{id:'d_a',everyone:false,groups:['g1'],widgets:true});
   await t.press(t.dialog(),'Remove page');assert.match(t.env.asked[0].text,/leaves everyone's tabs/);await t.press(t.$('widget-tabs'),'Theirs');assert.match(t.text(t.$('widgets-d_b')),/Nothing on this page is shared with you yet/);await t.press(t.$('widgets-d_b'),'Page options');assert(!t.find(t.dialog(),'Remove page'));assert(t.find(t.dialog(),'Stop sharing it'));
-  await t.press(t.dialog(),'Take it off my tabs');same(t.calls.filter(c=>c[0]==='widget_page_tabs').pop()[1],{off:['d_b']});assert(t.$('widget-tabs').hidden);await t.press(t.$('widgets-projects'),'New page');await t.press(t.dialog(),'Put back: Theirs');same(t.tabs(),['Home','Theirs*','New page']);
+  await t.press(t.dialog(),'Take it off my tabs');same(t.calls.filter(c=>c[0]==='widget_page_tabs').pop()[1],{off:['d_b']});assert(t.$('widget-tabs').hidden);t.run('wpNew()');await t.flush();await t.press(t.dialog(),'Put back: Theirs');same(t.tabs(),['Home','Theirs*','New page']);
 
   // A person's own page: the same tabs over its widgets, no address, no sharing.
   t=start({me:true,multi:true,boards:[{id:'d_a',name:'Mine',icon:'star',mine:true,off:false}],layouts:{d_a:{order:['w_1']}},widgets:[W('w_1','Saves here')]});await t.go();same(t.tabs(),['Your page*','Mine','New page']);

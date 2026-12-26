@@ -141,6 +141,17 @@ open=[];dlg.fire('close');assert.equal(box.parentNode,main);assert.equal(main.ch
 dlg2.modal=true;open=[dlg,dlg2];tdoc.activeElement=dlg;vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,dlg);
 tdoc.activeElement=null;vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,dlg2);
 dlg.modal=dlg2.modal=false;vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,main);
+// 1.306.2: a pop-up that clears itself when it closes (Add widgets) takes the box with it; it goes back to the page all the same, and is found again.
+dlg.addEventListener('close',()=>{dlg.children=[];box.parentNode=null});
+dlg.modal=true;open=[dlg];vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,dlg);open=[];dlg.fire('close');assert.equal(box.parentNode,main);assert.equal(main.children[0],box);
+open=[dlg];vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,dlg);
+t.$=()=>box;assert.equal(vm.runInContext('noticeBox()',t),box);
+dlg.children=[];box.parentNode=null;t.$=()=>null;assert.equal(vm.runInContext('noticeBox()',t),box,'the box that left the page is brought back');assert.equal(box.parentNode,dlg);
+open=[];dlg.modal=false;vm.runInContext('toastHost(box)',t);assert.equal(box.parentNode,main);
+// A fault in a script is said in plain words; what the hub answers is left as it is.
+{const from=base.indexOf('const SCRIPT_FAULT'),c={console:{error(){}}};vm.createContext(c);vm.runInContext(base.slice(from,base.indexOf('/* Scripts that want to hear',from)),c);
+ for(const bad of ["Cannot read properties of null (reading 'querySelector')",'x is not defined','a.b is not a function','undefined is not an object'])assert.match(c.plainError(bad),/^Something went wrong on this page/,bad);
+ for(const good of ['The board is not defined for this project','Name the files','Cannot read the file: it is binary','Sign in to continue, then retry.'])assert.equal(c.plainError(good),good)}
 // Reading time: a short message keeps the base time, a long one stays longer, never past 15 s.
 const toast=n=>({querySelector:()=>({textContent:'x'.repeat(n)})});
 t.toast=toast;

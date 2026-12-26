@@ -195,8 +195,8 @@ def _mc_run(now,manual=False,people=True):
    for person in _mc_people(c,conf):
     pq=_mc_queue(c,person,MC_NAMES)
     if pq['total']: theirs.append((person,pq)+_mc_text(pq,True))
- sent=notify_event('memories',title,body) if send else False
- for person,pq,pt,pb,pn in theirs: sends.append((person,pq,pt,pb,pn,notify_event('memories',pt,pb,people=(person['id'],),only_people=True)))
+ sent=notify_event('memories',title,body,open='#settings/skills') if send else False
+ for person,pq,pt,pb,pn in theirs: sends.append((person,pq,pt,pb,pn,notify_event('memories',pt,pb,people=(person['id'],),only_people=True,open='#settings/skills')))
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   _mc_log(c,run,'',now,q,title,body,names,sent,manual)

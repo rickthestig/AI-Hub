@@ -85,7 +85,7 @@ In Slack type `/aihub <command>`; in Teams, `@<webhook name> <command>` (the nam
 |---|---|
 | `help` | What you may do here, and as whom |
 | `link <code>` | Link this chat account to a hub account (see below) |
-| `waiting` | What waits for a yes (up to 10; Slack adds Approve and Decline buttons) |
+| `waiting` | What waits for a yes (up to 10; Slack adds Approve and Decline buttons), and how many of your own tasks are due (a number, never what they say; 1.262.0) |
 | `approve <id> [revision]` | Say yes. A deploy needs the revision you reviewed, as the waiting list shows it |
 | `decline <id>` | Say no |
 | `task <computer, auto or anyone> <what to do>` | Send a quick task |
@@ -169,7 +169,7 @@ location ^~ /ai/chat/ {
 ## Daily digest
 
 Settings, Integrations, Daily digest: turn it on and pick a time and zone. Once a day the hub sends a few lines (saves and projects, quick
-tasks and how they ended, decisions, refused sign-ins, broken locks, what waits, whether the stop switch is on) to every alert destination
+tasks and how they ended, decisions, refused sign-ins, broken locks, what waits, how many tasks for people are due, whether the stop switch is on) to every alert destination
 that ticked **Daily digest** in Settings, Alerts, such as a Slack or Teams channel webhook. **Send now** sends it at once. In chat, `digest`
 shows it to hub admins.
 

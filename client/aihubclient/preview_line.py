@@ -86,6 +86,8 @@ def _place(hub, conf, ask, again=False):
 class Hub:
     """Calls to the hub over connections that stay open, one per thread: a page has many small files, and a new secure connection for each is slow."""
 
+    AT = '/remote/preview-line/'   # aihub-1.99.0: talk_find.py waits at another one
+
     def __init__(self, hub):
         self.hub, self.local = hub, threading.local()
 
@@ -117,7 +119,7 @@ class Hub:
                 c.timeout = timeout
                 if c.sock:
                     c.sock.settimeout(timeout)
-                c.request('POST', urllib.parse.urlsplit(url).path + '/remote/preview-line/' + path, body=body, headers=headers)
+                c.request('POST', urllib.parse.urlsplit(url).path + self.AT + path, body=body, headers=headers)
                 r = c.getresponse()
                 data = r.read()
                 if r.will_close:

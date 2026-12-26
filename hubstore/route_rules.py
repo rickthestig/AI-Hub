@@ -372,7 +372,7 @@ def _clean(rules, project_level):
  for r, v in roles.items():
   v = v or {}
   prefer = v.get('prefer') or []
-  if prefer and r == 'delegation': raise ValueError("delegation follows the board's leader order (Board, Leader and settings), not a preferred list")
+  if prefer and r == 'delegation': raise ValueError("delegation follows the board's leader order (Settings, Tasks and board), not a preferred list")
   if not isinstance(prefer, list) or len(prefer) > MAX_PREFER or not all(isinstance(x, str) and ID_RE.match(x) for x in prefer):
    raise ValueError(f"a role's preferred routes are a list of up to {MAX_PREFER} route ids")
   rq = (v.get('caps') or {}).get('requests_day') or 0

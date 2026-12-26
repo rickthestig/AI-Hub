@@ -52,7 +52,7 @@ function plantedBuild(){
   });
 }
 let plantedMay=false;
-const PLANTED_OPEN={skill:i=>showSkill(i.ref),notes:i=>openProject(i.project),plugin:()=>openHubSettings('plugins'),
+const PLANTED_OPEN={skill:i=>showSkill(i.ref),notes:i=>typeof wdOverview==='function'?wdOverview(i.project):openProject(i.project),plugin:()=>openHubSettings('plugins'),
   memory:async i=>{const m=(await api('memory_catalog')).find(x=>x.name===i.ref&&(i.project?x.project_id===i.project:x.hub_wide));if(m)showMemory(m);else notice('That memory is gone.')}};
 function plantedItem(i,may){
   const row=el('div',undefined,'planted-item'),head=el('div',undefined,'planted-head'),title=el('span',undefined,'row-title');

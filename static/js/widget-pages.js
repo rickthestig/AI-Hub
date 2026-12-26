@@ -2,7 +2,7 @@
    AIHubWidgetPages(kit) once and draws, arranges and builds the widgets; this script has everything around them:
 
    - Tabs over Home (over the widgets of a person's own page): Home, then your pages. They show once there is a page; until then the only sign is
-     New page beside Customize. A page has an address of its own, #page/<id> (static/js/route.js), and Jump to lists it.
+     New page in Home's New menu (beside Customize on a person's own page). A page has an address of its own, #page/<id> (static/js/route.js), and Jump to lists it.
    - New page: a ready-made one (one about a project asks which) or an empty one, with a name and an icon.
    - Page options: rename, copy, order, on a hub for more than one person sharing (owners), and remove with Undo.
    - Only the page that is open is drawn and read. Home keeps still while another page is open (home.js asks wpShowing).
@@ -65,6 +65,7 @@ window.AIHubWidgetPages=function(kit){
     };
     window.wpShowing=()=>!!now;
     window.wpHash=()=>now&&currentView==='home'?'#page/'+encodeURIComponent(now):'';
+    window.wpNew=Object.assign(()=>{go('');return fresh()},{can});   // Home's New menu (static/js/home-calm.js)
     window.wpGo=async id=>{
       await kit.ready();
       if(!board(id)){view('home');say('That page is not there any more: it was removed, or is no longer shared with you.',true);return}
@@ -142,7 +143,7 @@ window.AIHubWidgetPages=function(kit){
   /* ---- what widgets.js asks for ---- */
   const NEW=[];
   function bar(page,a){   // the buttons this script adds beside Arrange and Customize
-    if(page===HOME&&!a.pagesNew){const b=a.pagesNew=h('button','New page','chip');b.type='button';b.title='A page of widgets of its own, beside '+FIRST;b.setAttribute('aria-haspopup','dialog');b.onclick=()=>fresh();a.bar.append(b);NEW.push(b)}
+    if(ME&&page===HOME&&!a.pagesNew){const b=a.pagesNew=h('button','New page','chip');b.type='button';b.title='A page of widgets of its own, beside '+FIRST;b.setAttribute('aria-haspopup','dialog');b.onclick=()=>fresh();a.bar.append(b);NEW.push(b)}
     if(made(page)&&!a.pagesMore){const b=a.pagesMore=h('button','Page options','chip');b.type='button';b.setAttribute('aria-haspopup','dialog');b.onclick=()=>options(page);a.bar.append(b)}
   }
   /* A page without widgets says what to do; the section on a project is one line until it has some. */

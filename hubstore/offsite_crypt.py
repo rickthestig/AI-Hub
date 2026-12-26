@@ -4,17 +4,20 @@ A copy is the verified backup file, encrypted with AES-256-GCM in 1 MiB chunks s
 is a random 8-byte prefix plus the chunk's number, and its authenticated data is the file header plus the chunk's number and a last-chunk flag:
 a chunk that is changed, moved, dropped or cut off makes the whole copy fail to open.
 
-File layout: b'AIHB', version 1, key id (8 bytes: the start of SHA-256 of the key, so a wrong recovery key is named as such), nonce prefix
+File layout: b'AIHB', version 1 (2 with AES-256-CCM, from a hub in FIPS mode), key id (8 bytes: the start of SHA-256 of the key, so a wrong recovery key is named as such), nonce prefix
 (8 bytes), chunk size (4 bytes, big-endian); then each chunk as last flag (1 byte), length (4 bytes), ciphertext with its 16-byte tag.
 
 The key is 32 random bytes kept in the hub's database. The owner keeps it as a recovery key: base32 in groups of four, which they need to open a
-copy when the hub's own disk is gone (deploy/restore_backup.py). Pure functions only: this module imports nothing from the hub, so the restore
+copy when the hub's own disk is gone (deploy/restore_backup.py). Pure functions only: this module imports nothing from the hub but hubstore/fips.py, which opens nothing, so the restore
 tool can use it on a computer without the hub.
 """
 import base64, hashlib, os, secrets, struct
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM, AESGCM
+from hubstore.fips import enforced
 
 MAGIC=b'AIHB'; VERSION=1; CHUNK=1<<20
+VERSION_CCM=2   # hub 1.281.0: the same layout with AES-256-CCM, which a hub in FIPS mode writes (hubstore/fips.py); every hub from then on opens both
+CCM_CHUNK_MAX=(1<<24)-1   # what AES-CCM takes at once with a 12-byte nonce
 HEADER=struct.Struct('>4sB8s8sI'); FRAME=struct.Struct('>BI'); TAG=16
 SUFFIX='.aihb'   # copies are named after the backup they hold: hub-YYYYmmdd-HHMMSS.sqlite3.aihb
 
@@ -43,7 +46,8 @@ def encrypt_file(src,dst,key):
 def encrypt_stream(f,out,key):
     """Encrypt what the readable binary f holds into the writable binary out (hub 1.102.0: a deploy backup is piped through the hub this way,
     deploy/home-deploy.py). Returns (sha256 of what was read, sha256 of what was written)."""
-    header=HEADER.pack(MAGIC,VERSION,key_id(key),secrets.token_bytes(8),CHUNK); box=AESGCM(key)
+    version,cipher=(VERSION_CCM,AESCCM) if enforced() else (VERSION,AESGCM)
+    header=HEADER.pack(MAGIC,version,key_id(key),secrets.token_bytes(8),CHUNK); box=cipher(key)
     plain=hashlib.sha256(); sealed=hashlib.sha256(header)
     out.write(header); block=_fill(f,CHUNK); index=0
     while True:
@@ -74,8 +78,8 @@ def read_header(f):
     if len(header)!=HEADER.size: raise ValueError('not an AI Hub backup copy (too short)')
     magic,version,kid,_,chunk=HEADER.unpack(header)
     if magic!=MAGIC: raise ValueError('not an AI Hub backup copy')
-    if version!=VERSION: raise ValueError(f'backup copy format {version} is newer than this tool understands')
-    if not 0<chunk<=64<<20: raise ValueError('damaged backup copy header')
+    if version not in (VERSION,VERSION_CCM): raise ValueError(f'backup copy format {version} is newer than this tool understands')
+    if not 0<chunk<=(CCM_CHUNK_MAX if version==VERSION_CCM else 64<<20): raise ValueError('damaged backup copy header')
     return header,kid,chunk
 def decrypt_file(src,dst,key):
     """Decrypt the copy at src into dst. Returns the sha256 of what it wrote. Raises ValueError for a wrong key or a damaged or cut-short copy."""
@@ -85,7 +89,7 @@ def decrypt_stream(f,out,key):
     plain=hashlib.sha256()
     header,kid,chunk=read_header(f)
     if kid!=key_id(key): raise ValueError('this recovery key does not match the copy (the copy was made with key '+kid.hex()[:8]+', this key is '+key_id(key).hex()[:8]+')')
-    box=AESGCM(key); index=0
+    box=(AESCCM if header[4]==VERSION_CCM else AESGCM)(key); index=0
     while True:
         last,size=FRAME.unpack(_read(f,FRAME.size,'a chunk header'))
         if last not in (0,1) or not TAG<=size<=chunk+TAG: raise ValueError('the copy is damaged (bad chunk header)')

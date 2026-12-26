@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 import sqlite3
 import store
+from hubstore import fips
 from hubweb import webauthn_cose
 ORIGIN=store.ORIGIN   # PUBLIC_ORIGIN, or the default address (hubstore/identity.py)
 RP_ID=urllib.parse.urlparse(ORIGIN).hostname
@@ -55,21 +56,45 @@ def clear_failures(ip=None):
  with store.connect() as c:
   if ip is None: c.execute('DELETE FROM login_failures'); c.execute('DELETE FROM login_ip_failures')
   else: c.execute('DELETE FROM login_ip_failures WHERE ip=?',(ip,))
-# ---- password (scrypt) and TOTP (RFC 6238) -----------------------------------------------------------------------------------------------
+# ---- password (scrypt, or PBKDF2 for FIPS mode) and TOTP (RFC 6238) -----------------------------------------------------------------------------------------------
 SCRYPT=dict(n=2**15,r=8,p=1,maxmem=96*1024*1024,dklen=32)
 # Each password check takes 32 MiB for scrypt, and the sign-in page is public: without a limit, many parallel attempts could exhaust the
 # container's memory, and could all pass the lockout check before any failure is counted. So at most two checks run at once.
 _CHECKS=threading.BoundedSemaphore(2)
 CHECK_WAIT=10   # seconds an attempt waits for a free slot before it is told to try again
 def _scrypt(password,salt): return hashlib.scrypt(password.encode(),salt=salt,**SCRYPT)
+# 1.281.0 (docs/fips.md): a FIPS module refuses scrypt, so a hub in FIPS mode, or one whose owner gets it ready for that, keeps the password with
+# PBKDF2-HMAC-SHA-256. The row says which (kdf); one without the word is scrypt, as every hub before this version wrote it.
+PBKDF2='pbkdf2-sha256'
+def _pbkdf2(password,salt,rounds): return hashlib.pbkdf2_hmac('sha256',password.encode(),salt,rounds)
+def _wants_pbkdf2():
+ if fips.enforced(): return True
+ with store.connect() as c: return fips.fips_preparing(c)
+def _password_row(password):
+ salt=secrets.token_bytes(16)
+ if _wants_pbkdf2(): return dict(kdf=PBKDF2,rounds=fips.PBKDF2_ROUNDS,salt=b64u(salt),hash=b64u(_pbkdf2(password,salt,fips.PBKDF2_ROUNDS)))
+ return dict(salt=b64u(salt),hash=b64u(_scrypt(password,salt)))
 def password_set(password: str):
  """Set the sign-in password (at least 12 characters). It is usable only together with a confirmed authenticator app."""
  if not isinstance(password,str) or len(password)<12 or len(password)>256: raise ValueError('Use a password of 12 to 256 characters')
- salt=secrets.token_bytes(16); _put('password',dict(salt=b64u(salt),hash=b64u(_scrypt(password,salt)))); return login_status()
+ store.password_check(password,(store.hub_name(),RP_ID))   # 1.282.0: not a well-known word or pattern and, when the owner wants it, not in a known leak (hubstore/signin_rules.py)
+ _put('password',_password_row(password)); return login_status()
 def _password_ok(password):
  row=_get('password'); salt=unb64u(row['salt']) if row else b'\0'*16
- digest=_scrypt(password if isinstance(password,str) and len(password)<=256 else '',salt)   # always computed, so timing does not reveal whether a password exists
+ typed=password if isinstance(password,str) and len(password)<=256 else ''
+ if (row.get('kdf')==PBKDF2 if row else _wants_pbkdf2()): digest=_pbkdf2(typed,salt,row['rounds'] if row else fips.PBKDF2_ROUNDS)
+ elif fips.enforced(): _pbkdf2(typed,salt,fips.PBKDF2_ROUNDS); return False   # kept with scrypt, which the module refuses: a passkey still signs in (docs/fips.md)
+ else: digest=_scrypt(typed,salt)   # always computed, so timing does not reveal whether a password exists
  return bool(row) and hmac.compare_digest(digest,unb64u(row['hash']))
+def _password_text():
+ with store.connect() as c: r=c.execute("SELECT data FROM login_secrets WHERE kind='password'").fetchone()
+ return r['data'] if r else ''
+def _password_move(password,was):
+ """After a right sign-in: keep the password again with PBKDF2 when the owner gets the hub ready for FIPS mode. was: the row as it stood before
+ the check. Only that very row is replaced, so a password changed or removed meanwhile stays changed or removed."""
+ if not was or json.loads(was).get('kdf')==PBKDF2 or not _wants_pbkdf2(): return
+ new=json.dumps(_password_row(password))
+ with store.connect() as c: c.execute("UPDATE login_secrets SET data=?,updated=? WHERE kind='password' AND data=?",(new,time.time(),was))
 def _totp_code(secret,step):
  mac=hmac.new(base64.b32decode(secret),struct.pack('>Q',step),'sha1').digest(); o=mac[-1]&15
  return '%06d'%((struct.unpack('>I',mac[o:o+4])[0]&0x7fffffff)%10**6)
@@ -109,8 +134,8 @@ def password_login(password,code,ip=''):
  try:
   wait=lockout_seconds(ip)
   if wait: raise Locked(wait)
-  pw_ok=_password_ok(password); ok=_totp_take(code,burn=pw_ok) and pw_ok   # both checks always run, but only a good password burns the TOTP step
-  if ok: clear_failures(ip)
+  was=_password_text(); pw_ok=_password_ok(password); ok=_totp_take(code,burn=pw_ok) and pw_ok   # both checks always run, but only a good password burns the TOTP step
+  if ok: clear_failures(ip); _password_move(password,was)
   else: note_failure(ip)
   return ok
  finally: _CHECKS.release()
@@ -152,6 +177,7 @@ def passkey_add(label: str,credential_id: str,client_data_json: str,public_key: 
   except sqlite3.IntegrityError: raise ValueError('That passkey is already registered')
  return login_status()
 def passkey_remove(id: str):
+ if passkey_only() and _passkeys_proven()==[id]: raise ValueError('This is the only passkey that has signed in here and the hub is set to passkeys only: sign in with another one first, or turn that off in Settings, Security, Sign-in rules')
  with store.connect() as c: c.execute('DELETE FROM login_passkeys WHERE id=?',(id,))
  return login_status()
 def passkey_allowed():
@@ -173,14 +199,20 @@ def passkey_verify(challenge,credential_id,client_data_json,authenticator_data,s
   return False   # no lockout and no failure count for passkeys: the challenge is single-use and a signature cannot be guessed, so strangers cannot lock the owner out this way
  return True
 # ---- status and admin operations ---------------------------------------------------------------------------------------------------------
+def _passkeys_proven():
+ with store.connect() as c: return [r[0] for r in c.execute('SELECT id FROM login_passkeys WHERE last_used IS NOT NULL')]
+def passkey_only():
+ """1.282.0: whether the owner's rule turns the password away (hubstore/signin_rules.py). Never while no passkey that has signed in here is
+ registered, so a reset, a restored backup or a new passkey that does not work after all leaves the password as the way in."""
+ return store.signin_rules()['passkeys_only'] and bool(_passkeys_proven())
 def methods():
- """Which sign-in methods currently work. Password needs both the password and a confirmed authenticator app."""
+ """Which sign-in methods currently work. Password needs both the password and a confirmed authenticator app, and no passkeys-only rule."""
  totp=_get('totp'); passkeys=len(passkey_allowed())
- return dict(password=bool(_get('password') and totp and totp['active']),passkey=passkeys>0)
+ return dict(password=bool(_get('password') and totp and totp['active'] and not passkey_only()),passkey=passkeys>0)
 def login_status():
  """Admin: what is enrolled (never a secret)."""
  totp=_get('totp')
  with store.connect() as c: keys=[dict(r) for r in c.execute('SELECT id,label,created,last_used FROM login_passkeys ORDER BY created')]
- return dict(methods=methods(),password_set=_get('password') is not None,totp='active' if totp and totp['active'] else 'pending' if totp else 'none',passkeys=keys,locked_seconds=lockout_seconds(),rp_id=RP_ID,origin=ORIGIN)
+ return dict(methods=methods(),password_set=_get('password') is not None,totp='active' if totp and totp['active'] else 'pending' if totp else 'none',passkeys=keys,locked_seconds=lockout_seconds(),passkeys_only=passkey_only(),rp_id=RP_ID,origin=ORIGIN)
 OPS={'login_status':login_status,'login_password_set':password_set,'login_totp_begin':totp_begin,'login_totp_confirm':totp_confirm,'login_totp_remove':totp_remove,
      'login_passkey_options':passkey_options,'login_passkey_add':passkey_add,'login_passkey_remove':passkey_remove}

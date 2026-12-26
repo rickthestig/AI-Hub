@@ -58,6 +58,8 @@ def agent_models_report(device_id,agents: dict):
    c.execute('INSERT INTO agent_models VALUES(?,?,?,?,?,?)',(device_id,k,name,json.dumps(models),int(unattended),now))
   from hubstore.text_runs import text_agents_saved
   text_agents_saved(c,device_id,agents,now)   # 1.252.0: which of them can write a text with their tools shut off
+  from hubstore.thinking import think_ready_saved
+  think_ready_saved(c,device_id,agents,now)   # 1.268.0: which of them can be told how hard to think
  return {'saved':len(got)}
 def _catalog(c):
  """{key id: {agent: dict(name, models, unattended)}} of what each key's client last reported."""

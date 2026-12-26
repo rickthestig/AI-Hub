@@ -21,7 +21,7 @@ When its time comes it is an ordinary quick task from the portal. The computer t
 
 ## See it, change it, stop it
 
-What waits is listed under the quick tasks form as **Sent later**, on Home in **What runs next**, and in [the week](week.md). Each has:
+What waits is listed under the quick tasks form as **Sent later**, behind the bell in **Coming up**, and in [the week](week.md). Each has:
 
 - **Change:** another time, or other words.
 - **Send now.**
@@ -50,6 +50,7 @@ After that it goes out when its turn comes, and everything else holds as always:
 
 - Only the hub's owners send later, as only they send quick tasks from the portal. No agent or key can.
 - Files cannot be sent later yet.
+- For board work and routines that should use up a plan before it resets, see [When there is room](when-there-is-room.md) (hub 1.274.0).
 - Up to 100 can wait at once. The words are kept on the hub like those of a routine, and an old line goes after 30 days, or sooner when
   you keep quick task prompts for a shorter time (Settings, Data, Retention).
 

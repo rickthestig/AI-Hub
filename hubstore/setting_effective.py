@@ -75,7 +75,7 @@ def setting_effective(project_id: str,setting: str):
  for s in now['spending']: sources.append(dict(name='Spending cap '+s['cap'],value=f"{s['spent']:.2f} of {s['limit']:.2f} USD",wins=s['over']))
  for s in now['stops_met']: sources.append(dict(name='Stop condition',value=str(s),wins=True))
  return dict(setting=setting,value=[dict(action=a['words'],allowed=a['allowed'],why=a['why']) for a in now['actions']],sources=sources,conflicts=[],
-             who_changes='Hub owners: the project\'s Tools, Automation (or the Work Log). The stop switch is in Settings, Security.',
+             who_changes='Hub owners: the project\'s Tools, Runs by itself (or the Work Log). The stop switch is in Settings, Security.',
              affected=[dict(id=t['id'],title=t['title'],how=t['would']) for t in now['ready_tasks']],
              reset=[dict(action=a['words'],allowed=a['allowed'],why=a['why']) for a in after['actions']],
              version=_version(ac,stop))

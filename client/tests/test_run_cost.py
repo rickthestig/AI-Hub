@@ -99,7 +99,8 @@ class MeterTests(BackfillBase):
         self.assertEqual({e['event']: [e[x] for x in ('input', 'output', 'cache_read', 'cache_write')] for e in self.sent_entries}, live)
 
     def test_codex_counts_as_a_later_backfill_does(self):
-        roll = self.codex_dir / 'sessions' / '2026' / '12' / '23' / f'rollout-2026-12-23T10-00-00-{SID}.jsonl'
+        # In today's folder: the backfill reads only the days it is asked for, so a fixed date passes for two days and then never again.
+        roll = self.codex_dir / 'sessions' / time.strftime('%Y/%m/%d') / f'rollout-2026-12-23T10-00-00-{SID}.jsonl'
         other = roll.with_name(f'rollout-2026-12-23T09-00-00-{SID[:-1]}6.jsonl')
         meta = lambda cwd: [{'type': 'session_meta', 'payload': {'id': SID, 'cwd': str(cwd)}}, {'type': 'turn_context', 'payload': {'model': 'gpt-5.5'}}]
         self.write(other, meta(self.base) + [codex_count(self.now, 9000, 0, 9)])

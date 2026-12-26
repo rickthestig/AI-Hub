@@ -9,7 +9,8 @@ The connection address is a URL (AI_DB_URL): postgres://user:password@host:5432/
 (a CA file, with sslmode=verify-ca or verify-full), host=/path (a unix socket folder), connect_timeout (seconds), application_name and
 password_file (the password is read from that file instead of the URL, for Docker secrets). Nothing here logs the URL or the password.
 """
-import base64, hashlib, hmac, os, socket, ssl, struct, urllib.parse
+import base64, hashlib, hmac, os, secrets, socket, ssl, struct, urllib.parse
+from hubstore.fips import enforced
 
 PROTOCOL = 196608
 SSL_REQUEST = 80877103
@@ -204,6 +205,7 @@ class Conn:
      self._close_quietly(); raise PgConnectionError('The database server asks for a plain password without TLS; use sslmode=require or SCRAM')
     self._msg(b'p', self._password() + b'\0')
    elif code == 5:
+    if enforced(): self._close_quietly(); raise PgConnectionError('The database server asks for md5 sign-in, which has no place in FIPS mode; set password_encryption = scram-sha-256 there and set the password again')
     salt = data[4:8]
     inner = hashlib.md5(self._password() + s['user'].encode()).hexdigest().encode()
     self._msg(b'p', b'md5' + hashlib.md5(inner + salt).hexdigest().encode() + b'\0')
@@ -389,7 +391,7 @@ class _Scram:
  """SCRAM-SHA-256 (RFC 5802/7677) without channel binding, as libpq does by default."""
  def __init__(self, password):
   self.password = password
-  self.nonce = base64.b64encode(os.urandom(18)).decode()
+  self.nonce = base64.b64encode(secrets.token_bytes(18)).decode()
   self.first_bare = f'n=,r={self.nonce}'
  def client_first(self): return ('n,,' + self.first_bare).encode()
  def client_final(self, server_first):

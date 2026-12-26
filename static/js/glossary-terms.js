@@ -44,7 +44,7 @@ const GLOSSARY=[
     also:['request','product','task (a piece of an item)'],match:['item','items'],doc:'docs/agent-board.md',anchor:'5-add-work',onlyIn:['board']},
   {id:'leader',term:'Leader',
     short:'The model that breaks each new board item into tasks, puts them in order and reviews them when they are finished.',
-    long:'You pick the leader under Board, Leader and settings. It can be an agent on one of your computers, a model on the server or a model API with your key. It plans and reviews; it does not do the tasks itself.',
+    long:'You pick the leader in Settings, Tasks and board. It can be an agent on one of your computers, a model on the server or a model API with your key. It plans and reviews; it does not do the tasks itself.',
     also:['controller','task controller'],match:['leader'],doc:'docs/agent-board.md',anchor:'4-the-leader-and-the-fallback'},
   {id:'fallback',term:'Fallback',
     short:'The stand-in that does the leader\'s job when the leader is not available or has just failed.',
@@ -177,6 +177,18 @@ const GLOSSARY=[
   {id:'progress-page',term:'Progress page',
     short:'A page that shows someone without an account how work stands, in words you wrote for them.',
     long:'An owner makes it in the project\'s Settings tab or Tools and chooses the steps. Whether a step is not started, in progress or done follows the board; nothing else from the hub gets on the page. Whoever has its address can read it until it ends or you turn it off.',
-    also:['show progress to someone'],match:['progress page','progress pages'],doc:'docs/progress-page.md',anchor:''}
+    also:['show progress to someone'],match:['progress page','progress pages'],doc:'docs/progress-page.md',anchor:''},
+  {id:'thinking',term:'Thinking',
+    short:'How hard an agent thinks before it answers: low, medium, high or highest.',
+    long:'More thinking helps with hard work and uses more of your plan. An owner chooses a step for each kind of work in Settings, General, Thinking, and can choose another for one agent or one task. Until then everything runs as it is set on its computer.',
+    also:['how hard an agent thinks'],match:['thinking step','thinking steps'],doc:'docs/how-hard-agents-think.md',anchor:''},
+  {id:'waiting-limit',term:'Waiting for you: at most',
+    short:'How many things of a project may wait for you before agents start nothing new there.',
+    long:'While that many wait, agents finish and repair what is open. Each thing you decide frees one place. An owner sets it for the hub in Settings, Tasks and board, and for one project in its Tools, Automation. Send it now lets one task go all the same.',
+    also:['waits for a place'],match:['at most so many waiting'],doc:'docs/waiting-for-you.md',anchor:''},
+  {id:'when-room',term:'When there is room',
+    short:'A task or routine that goes out only when a plan would otherwise lose what it has left.',
+    long:'A plan\'s allowance starts anew at its reset, and what was left is gone. Marked work goes out shortly before that, one at a time, while enough is left. An owner ticks the plans in Settings, Tasks and board. Send it now lets one go all the same.',
+    also:['waits for room'],match:['when there is room'],doc:'docs/when-there-is-room.md',anchor:''}
 ];
 if(typeof module!=='undefined'&&module.exports)module.exports={GLOSSARY};

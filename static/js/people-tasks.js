@@ -65,6 +65,7 @@ function pplRow(t,role='listitem'){
   if(t.project)bits.push(el('span',t.project_name));
   if(t.outside)bits.push(el('span',t.by_label));
   if(t.waits.length)bits.push(el('span',pplWaitWords(t)));
+  if(t.flow)bits.push(el('span','The flow '+t.flow+' waits for this'));   // hub 1.276.0
   bits.forEach((b,i)=>{if(i)meta.append(' · ');meta.append(b)});
   line.append(el('span',t.words,'ppl-words'),' ',meta);line.setAttribute('aria-keyshortcuts','Space Enter');
   line.onclick=run(()=>pplOpen(t.id),true);
@@ -113,7 +114,7 @@ function pplPut(v){
 }
 /* The line after this one, else the one before: where focus goes when it is ticked off. */
 function pplNext(row){
-  const all=[...(row.closest('.ppl-list,.home-decisions,.hc-part')||row.parentNode).querySelectorAll('.ppl-row')],i=all.indexOf(row),n=all[i+1]||all[i-1];
+  const all=[...(row.closest('.ppl-list,.home-widget')||row.parentNode).querySelectorAll('.ppl-row')],i=all.indexOf(row),n=all[i+1]||all[i-1];
   return {box:row.parentNode,id:n?n.dataset.ppl:'',home:!row.closest('#ppl-strip')};
 }
 function pplGone(id,near){
@@ -186,7 +187,7 @@ async function pplOpen(id){
   if(t.answer)out.push(el('h3','What came of it'),el('p',t.answer,'ppl-text'));
   if(t.waits.length){
     const ul=el('ul',undefined,'board-item-tasks');
-    for(const w of t.waits){const li=el('li'),go=el('button',w.title,'link-button');go.type='button';go.onclick=run(async()=>{shut(d);if(typeof currentView==='undefined'||currentView!=='board')view('board');await boardOpen(w.id)});li.append(go);ul.append(li)}
+    for(const w of t.waits){const li=el('li'),go=el('button',w.title,'link-button');go.type='button';go.onclick=run(async()=>{shut(d);await boardOpen(w.id)});li.append(go);ul.append(li)}
     out.push(el('h3','Work that waits for it'),ul);
   }
   if(t.who==='name'&&t.state==='open')out.push(el('p',"The hub can't write to them. It reminds "+(t.by_mine||t.outside?'you':'who gave it')+' to ask.','muted small-note'));
@@ -208,6 +209,7 @@ async function pplCancel(t,d){
     const n=t.waits.length,v=await askChoice({title:'Cancel this task?',text:`${pplPlural(n,'agent task')} ${n===1?'waits':'wait'} for it. Let ${n===1?'it':'them'} go on without it?`,options:[{value:'wait',label:'Cancel, and keep '+(n===1?'it':'them')+' waiting'},{value:'go',label:'Cancel, and let '+(n===1?'it':'them')+' go on'}],value:'wait',yes:'Cancel task',no:'Back'});
     if(!v)return;go=v==='go';
   }
+  if(t.flow&&!await askYesNo({title:'Cancel this task?',text:'The flow '+t.flow+' waits for it. It stops there, or goes on without them, as the flow says.',yes:'Cancel task',danger:true}))return;   // hub 1.276.0
   const r=await pplChange(t.id,()=>api('people_task_cancel',{id:t.id,let_go:go}));shut(d);pplPut(r);
   notice('Cancelled.',false,{ms:10000,action:{label:'Undo',run:()=>pplBack(t.id)}});await pplLoad(true);if(go&&typeof boardRefresh==='function')await boardRefresh();
 }
@@ -228,7 +230,7 @@ async function pplGive(given={}){
   const old=given.task||null,chosen=old?old.waits:given.waits||[],[data,work]=await Promise.all([pplLoad(),pplWork(chosen)]);
   if(!data)throw Error(pplState.failed||'Tasks for people cannot be read now. Try again.');
   const d=pplDialog('ppl-give-dialog','ppl-give-title'),form=el('form'),h=el('h2',old?(old.state==='back'?'Give it to someone else':'Change this task'):'Give someone a task');h.id='ppl-give-title';
-  const what=bInput(old?old.words:given.words||'','Call the printer about the paper',200),more=bArea(old?old.more:'','Anything they need to know (optional)',4000);what.required=true;more.rows=3;
+  const what=bInput(old?old.words:given.words||'','Call the printer about the paper',200),more=bArea(old?old.more:given.more||'','Anything they need to know (optional)',4000);what.required=true;more.rows=3;
   const options=[['me','You'],...(data.account?[['',data.account]]:[]),...data.people.map(p=>[p.id,p.name]),['name','Somebody without an account']];
   if(old&&!old.mine&&!options.some(o=>o[0]===old.who))options.splice(1,0,[old.who,old.who_label+" (can't sign in now)"]);
   const who=bSelect(options,old?(old.mine?'me':old.who):'me'),name=bInput(old&&old.who==='name'?old.who_name:'','Their name',80),nameL=bField('Their name',name);
@@ -256,6 +258,7 @@ async function pplGive(given={}){
     const r=await pplChange(old?old.id:'',()=>old?api('people_task_set',{id:old.id,seen:old.updated,...args}):api('people_task_add',args));
     shut(d);pplPut(r);
     notice(old?'Saved.':r.mine?'Written down.':r.who==='name'?`Written down. Ask ${r.who_label}: the hub can't write to them.`:r.who===''?'Given.':`Given to ${r.who_label}. It is on their own page, under Your tasks.`);
+    if(given.made)await given.made(r);   // 1.292.0: a quick note became this (static/js/quick-notes.js)
     await pplLoad(true);if(args.waits.length||chosen.length){if(typeof boardRefresh==='function')await boardRefresh();if(given.after)await given.after()}
   }));
   d.replaceChildren(form);openDialog(d);what.focus();

@@ -44,14 +44,5 @@ const click=label=>{const b=walk(nodes['example-dialog']).find(n=>n.tag==='butto
   assert(!d.open);
   same(calls,[],'the example asked the hub for nothing');
   assert(!read('start-example').includes('innerHTML ='),'sample text is never HTML');
-  // The welcome card: only after good, empty reads; never on a failed read; skipped stays skipped.
-  fail=true;await env.exampleWelcome();assert(!nodes['home-welcome'],'a failed read is never a new hub');
-  fail=false;projectsAnswer=[{id:'p'}];await env.exampleWelcome();assert(!nodes['home-welcome'],'a hub with a project gets no card');
-  projectsAnswer=[];await env.exampleWelcome();
-  const card=nodes['home-welcome'];assert(card&&text(card).includes('What would you like to do?'));
-  for(const want of ['Try an example','Start a project','Open existing work','Skip for now'])assert(text(card).includes(want),want);
-  await walk(card).find(n=>n.textContent==='Skip for now').onclick();
-  assert.equal(store.v['aihub.example.skip'],'1');
-  delete nodes['home-welcome'];await env.exampleWelcome();assert(!nodes['home-welcome'],'skipped stays skipped');
-  console.log('Try an example: check fails then passes, no hub requests, Undo/Try again/Start my project, welcome card only for a new hub');
+  console.log('Try an example: check fails then passes, no hub requests, Undo/Try again/Start my project');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -140,7 +140,7 @@ $('projects-tab').onclick=run(async()=>{view('projects');await refresh()});
 $('back').onclick=$('projects-tab').onclick;
 $('refresh').onclick=run(refresh);
 $('connections-tab').onclick=run(connections);
-$('checkpoint-form').onsubmit=run(()=>withBusy($('checkpoint-form').querySelector('button'),async()=>{const id=current.id,still=projectStill(),name=current.name,sent={summary:$('summary').value,prompt:$('prompt').value,'next-steps':$('next-steps').value};await api('checkpoint',{project_id:id,base_revision:current.selected_revision,summary:$('summary').value,prompt:$('prompt').value,next_steps:$('next-steps').value,device:'Web browser',model:'Manual'});if(still()){$('checkpoint-form').reset();await projectReload(id);notice('Checkpoint saved.')}else{projectDraftSent(id,sent);notice(`Checkpoint saved in "${name}".`)}}));   // 1.231.0: what was typed on another project meanwhile stays
+$('checkpoint-form').onsubmit=run(()=>withBusy($('checkpoint-form').querySelector('button'),async()=>{const id=current.id,still=projectStill(),name=current.name,sent={summary:$('summary').value,prompt:$('prompt').value,'next-steps':$('next-steps').value};await api('checkpoint',{project_id:id,base_revision:current.selected_revision,summary:$('summary').value,prompt:$('prompt').value,next_steps:$('next-steps').value,device:'Web browser',model:'Manual'});if(still()){$('checkpoint-form').reset();if(typeof polishDraftKeep==='function')polishDraftKeep();await projectReload(id);notice('Checkpoint saved.')}else{projectDraftSent(id,sent);notice(`Checkpoint saved in "${name}".`)}}));   // 1.231.0: what was typed on another project meanwhile stays
 async function sha256(buffer){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))].map(b=>b.toString(16).padStart(2,'0')).join('')}
 // 1.219.0: the picked files go to the preview first (static/js/drop-upload.js): what is new, what would be replaced, what is refused. Nothing is sent from here.
 $('upload').onchange=run(()=>{const picked=[...$('upload').files];$('upload').value='';return duPicked(picked,'button')});
@@ -161,15 +161,16 @@ function projectTools(count,all){
   let box=$('project-list-tools');   // 1.261.2: not project-tools, which is the Tools button of a project's page (project-tools.js): a project opened by its link had that one first
   if(!box){
     box=el('div',undefined,'list-tools');box.id='project-list-tools';box.setAttribute('role','search');box.setAttribute('aria-label','Projects on this page');
-    const f=el('input');f.type='search';f.id='project-filter';f.placeholder='Name or description';f.autocomplete='off';f.spellcheck=false;
+    const f=el('input');f.type='search';f.id='project-filter';f.placeholder='Filter by name or description';f.setAttribute('aria-label','Filter');f.autocomplete='off';f.spellcheck=false;
     f.oninput=()=>{projectFilter=f.value.trim();renderProjects(false)};
-    const fl=el('label','Filter ');fl.append(f);
+    const fl=el('label');fl.append(f);
     const n=el('span','','muted small-note');n.id='project-filter-count';n.setAttribute('role','status');
     const s=el('select');s.id='project-sort-plain';
     for(const [k,t] of PROJECT_SORTS){const o=el('option',t);o.value=k;s.append(o)}
     s.value=projectSort;s.onchange=()=>{projectSort=s.value;try{localStorage.setItem(PROJECT_SORT_KEY,JSON.stringify(projectSort))}catch(e){}renderProjects(false)};
     const sl=el('label','Sort ');sl.append(s);
-    box.append(fl,n,sl);$('project-list').before(box);
+    box.append(fl,n,sl);
+    const row=document.querySelector?.('#projects-view>.toggle-row');if(row)row.append(box);else $('project-list').before(box);   // hub 1.291.0: one row with List and Explorer
   }
   box.hidden=all<PROJECT_FILTER_FROM&&!projectFilter;
   $('project-sort-plain').parentNode.hidden=!!$('project-order');
@@ -193,7 +194,7 @@ function renderProjects(animate){
     const badges=el('span',undefined,'badges');
     if(p.archived)badges.append(pill('archived'));
     badges.append(el('span','Revision '+p.revision,'badge'));
-    top.append(icon('project','card-ico'),badges);
+    top.append(typeof pgMark==='function'&&(pgLook(p.id).mark||pgLook(p.id).colour)?pgMark(p.id,true):icon('project','card-ico'),badges);   // 1.295.0: its own mark (static/js/project-groups.js)
     card.append(top,el('h2',p.name),el('p',p.description||'Ready for files, prompts, and your next idea.'));
     const last=p.last||{};
     if(last.summary){
@@ -205,7 +206,8 @@ function renderProjects(animate){
     card.onclick=run(()=>openProject(p.id));
     cards.push(card);
   }
-  list.append(...cards);
+  const parts=typeof pgParts==='function'?pgParts(shown):null;   // 1.295.0: in groups, once there is one
+  list.append(...(parts?pgDraw(parts,new Map(shown.map((p,i)=>[p.id,cards[i]])),!!projectFilter):cards));if(typeof pgTools==='function')pgTools();
   if(animate)reveal(cards);
   if(typeof removalBulkMark==='function')removalBulkMark();
   const stored=projectFilter&&!showArchived?projects.filter(p=>p.archived&&projectMatch(p)).length:0;
@@ -228,10 +230,11 @@ async function runSearch(live){
   clearTimeout(searchTimer);
   const q=$('search').value.trim(),kind=$('search-kind').value,results=$('search-results'),mine=++searchSeq;
   if(!q)return clearSearch();
+  if(typeof fdSearching==='function')fdSearching(q,live);   // 1.300.0: its address, its filters, earlier searches (static/js/search-narrow.js)
   const older=kind==='search_everything'&&$('search-history').checked,key=kind+'\n'+older+'\n'+q;
   if(!results.children.length)results.append(...skelRows(2,'skel-row slim'));
   let rows;
-  try{rows=await api(kind,kind==='search_everything'?{query:q,top:40,history:older}:{query:q})}
+  try{rows=await (typeof fdAsk==='function'&&fdAsk(kind,q,older)||api(kind,kind==='search_everything'?{query:q,top:40,history:older}:{query:q}))}
   catch(e){
     if(mine!==searchSeq)return;
     results.replaceChildren();
@@ -240,7 +243,7 @@ async function runSearch(live){
   }
   if(mine!==searchSeq)return;   // a newer search (or a cleared box) came after this one
   const hits=[],words=searchWords(q);
-  if(kind==='search_everything'){   // static/js/search-all.js: one ranked list
+  if(kind==='search_everything'||rows.ranked){   // static/js/search-all.js: one ranked list
     const nodes=everythingResults(rows,words),fresh=!searchShown;
     searchShown=key;results.replaceChildren(...nodes);
     if(fresh)reveal(nodes.filter(n=>n.tagName==='BUTTON'));

@@ -148,7 +148,7 @@ class ClashTests(unittest.TestCase):
   self.assertIn('(maintainer)',store.clash_get(cid)['decided_by'])
  def test_the_pages(self):
   html=(ROOT/'static'/'clashes.html').read_text(encoding='utf-8'); js=(ROOT/'static'/'clashes.js').read_text(encoding='utf-8')
-  self.assertIn('<script src="clashes.js" defer></script>',html); self.assertEqual(html.count('<script'),4)   # theme-boot, signing in again in place (js/reauth.js, hub 1.231.0), the shared questions (js/ask.js, hub 1.211.0) and its own, no inline code
+  self.assertIn('<script src="clashes.js" defer></script>',html); self.assertEqual(html.count('<script'),5)   # theme-boot, how long nobody did anything (js/idle-use.js, hub 1.282.0), signing in again in place (js/reauth.js, hub 1.231.0), the shared questions (js/ask.js, hub 1.211.0) and its own, no inline code
   self.assertNotIn('innerHTML',js); self.assertNotIn('eval(',js)
   for op in ('clashes_list','clash_get','clash_pick','approval_approve','approval_decline','me_approvals','me_clash_get','me_clash_pick','me_approval_decide'): self.assertIn(f"'{op}'",js)
   page=(ROOT/'static'/'js'/'settings-page.js').read_text(encoding='utf-8')

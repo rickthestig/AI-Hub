@@ -17,9 +17,9 @@ memories. This module adds what makes it a full backup that someone can trust an
   Test now; the off-disk restore drill (hubstore/offsite.py) uses it too. A failed test is an alert.
 
 Settings: meta('backup_full') = {test_days, carry_secrets}. New table only (backup_info), so a rollback is safe."""
-import base64, hashlib, json, os, re, secrets, shutil, sqlite3, threading, time
+import hashlib, json, os, re, secrets, shutil, sqlite3, threading, time
 from pathlib import Path
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from hubstore.fips import box_open, box_seal
 from hubstore.atrest import AtRestLocked, recovery_key
 from hubstore.backups import BACKUP_RE, _meta, _meta_set, backups_list
 from hubstore.backup_check import CARRY_ROW, LABEL_FORMAT, LABEL_ROW, _backup_counts, deep_check
@@ -57,8 +57,7 @@ def stamp_backup(path,key,now):
  if carry:
   from hubstore.sealed import SealError, _seal_key
   try:
-   nonce=secrets.token_bytes(12)
-   wrapped=base64.urlsafe_b64encode(nonce+AESGCM(key).encrypt(nonce,_seal_key(),CARRY_AAD)).decode('ascii')
+   wrapped=box_seal(key,_seal_key(),CARRY_AAD)
   except SealError: carry=False   # the hub cannot read its web token: nothing to carry
  c=sqlite3.connect(path)
  try:
@@ -84,8 +83,7 @@ def open_carry(path,key):
  try: r=c.execute('SELECT value FROM meta WHERE key=?',(CARRY_ROW,)).fetchone()
  finally: c.close()
  if not r: return None
- raw=base64.urlsafe_b64decode(r[0].encode('ascii'))
- try: return AESGCM(key).decrypt(raw[:12],raw[12:],CARRY_AAD)
+ try: return box_open(key,r[0],CARRY_AAD)
  except Exception: raise ValueError('This recovery key does not open the secrets this backup carries') from None
 
 # ---- the full restore test --------------------------------------------------------------------------------------------------------------

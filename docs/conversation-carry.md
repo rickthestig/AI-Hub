@@ -90,7 +90,7 @@ The client uses Python's standard library only, so the sealing is written out in
 - the content is sealed with keys derived from the content key: **SHAKE256** as the key stream with a new random nonce, then
   **HMAC-SHA256** over everything (encrypt, then MAC); the tag is checked before anything is opened.
 
-This is not a FIPS-validated module. The hub only relays public keys, so a hub you do not control could hand out a key of its own; carry
+This is not a FIPS-validated module, so a hub in FIPS mode ([fips.md](fips.md)) refuses to carry conversations. The hub only relays public keys, so a hub you do not control could hand out a key of its own; carry
 conversations only through a hub you run. The private key is used in plain Python arithmetic, which is not constant-time; it opens only
 conversations sent to that computer.
 

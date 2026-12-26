@@ -54,13 +54,14 @@ def computers_list():
   for r in c.execute('SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens ORDER BY label'): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
   out=[]
   from hubstore.worker_status import FRESH_SECONDS
-  now=time.time()
+  from hubstore.computer_use import cu_sleepers
+  now=time.time(); sleeps=cu_sleepers(c)   # 1.262.0: uses, on or sleeps
   reports={key:json.loads(report) for key,report in c.execute(
    'SELECT w.device,w.report FROM worker_status w JOIN tokens t ON t.id=w.device WHERE w.observed BETWEEN ? AND ? AND (t.expires IS NULL OR t.expires=0 OR t.expires>?)',
    (now-FRESH_SECONDS,now,now))}
   for key,rows in groups.items():
    pc='' if key.startswith('key:') else _pc(key)
-   out.append(dict(id=pc,name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[dict(_client(r),docker_profiles=reports[r['id']]['profiles'],opencode_stack=reports[r['id']].get('opencode_stack',False)) if r['id'] in reports else _client(r) for r in rows]))
+   out.append(dict(id=pc,uses='sleeps' if (pc or rows[0]['id']) in sleeps else 'on',name=_pc_name(rows,pc or rows[0]['label']),last_seen=max((r['last_seen'] or 0 for r in rows)) or None,enrolled=all(r['enrolled'] for r in rows),clients=[dict(_client(r),docker_profiles=reports[r['id']]['profiles'],opencode_stack=reports[r['id']].get('opencode_stack',False)) if r['id'] in reports else _client(r) for r in rows]))
  return sorted(out,key=lambda g:(not g['id'],g['name'].casefold()))
 def devices_list():
  """Devices a task can target: id, name, host and last contact. No credentials or fingerprints."""
@@ -95,7 +96,9 @@ def update_request(include_kit: bool=False, created_by: str='web', device: str='
    if not rows: raise ValueError(f'That computer cannot be asked to update: it is not enrolled, has a restricted key, or was not seen in {UPDATE_SEEN_DAYS} days')
   pinned=[r for r in rows if _info(r['info']).get('client_pin')]
   queued=[r for r in rows if include_kit or r not in pinned]
-  for r in queued: _queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
+  for r in queued:
+   id=_queue(c,'',r['id'],'update','kit' if include_kit else '',None,str(created_by)[:64])
+   c.execute("UPDATE tasks SET created_by=? WHERE id=? AND created_by IN ('update-round','auto-worker-update')",(str(created_by)[:64],id))   # 1.265.0: it waited because the hub had asked by itself; a person's word is not taken back with that round
  return {'queued':len(queued),'pinned':len(pinned)}
 def usage_backfill_request(days: int=400, device_id: str='', created_by: str='web'):
  """Portal: ask enrolled computers to backfill past local token usage (up to `days`, clamped to keep_days).

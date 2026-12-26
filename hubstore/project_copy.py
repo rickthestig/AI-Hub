@@ -57,28 +57,31 @@ def _pc_quota(c,row,new,now):
  return dict(row,id='sq_'+secrets.token_hex(6),created=now,updated=now)
 def _pc_grant(c,row,new,now): return row if c.execute('SELECT 1 FROM protected WHERE project=?',(new,)).fetchone() else None   # the computers a protected project is open to; elsewhere a grant only gives
 PC_COPIED=dict(dev_projects=('project',_pc_same),dev_checks=('project',_pc_same),dev_egress=('project',_pc_same),live_checks=('project',_pc_same),project_state_settings=('project',_pc_same),
- start_page_marks=('project',_pc_page),dm_decisions=('project',_pc_decision),route_rules=('scope',_pc_same),ac_policies=('project',_pc_same),change_review=('project',_pc_same),removal_guard=('project',_pc_guard),
- secret_check_projects=('project',_pc_secret_mode),deploy_rules=('project',_pc_deploys),protected=('project',_pc_same),grants=('project',_pc_grant),usage_budgets=('target',_pc_budget),storage_quotas=('target',_pc_quota))
+ start_page_marks=('project',_pc_page),dm_decisions=('project',_pc_decision),route_rules=('scope',_pc_same),ac_policies=('project',_pc_same),look_limits=('project',_pc_same),change_review=('project',_pc_same),removal_guard=('project',_pc_guard),
+ secret_check_projects=('project',_pc_secret_mode),deploy_rules=('project',_pc_deploys),protected=('project',_pc_same),grants=('project',_pc_grant),usage_budgets=('target',_pc_budget),storage_quotas=('target',_pc_quota),project_looks=('project',_pc_same))   # project_looks: 1.295.0
 PC_MEMORIES=dict(memories=('project',_pc_same),memory_writers=('scope',_pc_same))   # only with "Its memories"
-PC_MADE=('checkpoints','file_versions','search_files','search_heads','provenance_records','live_check_runs','project_copies','create_receipts')   # what the copy's own first revision and this module write
+PC_MADE=('checkpoints','file_versions','search_files','search_heads','provenance_records','live_check_runs','project_copies','create_receipts','np_looks','np_base')   # what the copy's own first revision and this module write
 
 # ---- what stays: why -> the tables. A new table with a column for a project goes here or above, or the test of this file fails --------------------------
 PC_LEFT={why:tuple(tables.split()) for why,tables in {
  'history: a copy starts with one revision':'pruned revision_names memory_versions impact_marks impact_items project_template_applies sp_imports',
- 'what was done and seen there, not a setting':'''ac_events again audit audit_trail agent_results agent_save_problems agent_status board_settings_changes cn_rehearsals detection_cases detection_evidence event_rule_runs
+ 'what was done and seen there, not a setting':'''ac_events again alert_faults audit audit_trail agent_results agent_save_problems agent_status board_settings_changes cn_rehearsals detection_cases detection_evidence event_rule_runs
   flight_records flow_start_log handoffs hold_copies hub_answers lesson_more board_lessons memory_marks opencode_setup_runs plugin_runs recipe_flow_runs release_good release_runs removal_asks rule_misses
   route_counts session_looks storage_measure storage_alerts task_logs text_runs undo_bin usage_tokens webhook_events hh_asked hh_quiet hh_seen review_notes review_reads ready_marks agent_asks outside_calls
-  meaning_vectors planted_items sb_bundles''',   # the hub works out meaning_vectors and planted_items again by itself
+  meaning_vectors planted_items sb_bundles write_ups''',   # the hub works out meaning_vectors and planted_items again by itself
  'the board and what is under way: a copy has no work':'''ac_holds board_disk_holds board_folders board_groups board_intent board_previews board_replays board_tasks board_tools change_proposals clashes cl_attempts
   cloud_runs conv_carry conversations git_ci_holds in_incidents in_remedies in_signals live_check_holds locks mp_requests prompt_handoffs release_holds release_part_holds release_parts scratch tasks tk_sessions
-  tracker_items worker_receipts od_drafts od_plans di_pages impact_flags peer_holds task_templates people_tasks''',
+  look_told tracker_items worker_receipts od_drafts od_plans di_pages impact_flags peer_holds task_templates people_tasks people_from board_plans board_assumed take_outs np_fine''',
  'computers, deploys and tests that run by themselves start off':'''homes deploy_heads deploy_targets release_rules cn_objectives dr_baselines bs_runs mt_runs mt_schedules mf_repairs mf_settings mq_entries mq_settings mq_tests rl_runs rp_runs rs_runs
   fx_instances live_check_results dep_checks dep_entries dep_projects readme_refresh readme_runs retention''',
  'work that starts by itself starts off':'event_rules recipes routines later_sends outside_doors',
  'links to other places start off':'''git_ci git_conflicts git_link_files git_link_revs git_link_signing git_links git_proposals git_push_offers git_stages git_work git_work_items peer_conflicts peer_gone peer_link_files
   peer_links peer_marks peer_rewinds peer_shares pj_inbound pj_jobs share_links progress_pages progress_steps progress_notes impact_uses related_projects webhooks''',
  'given to that project by a person: the copy asks again':'project_limits project_tools approval_grants approval_decisions allow_links board_skip conv_carry_rules cloud_projects preview_open_projects preview_openings od_devices',
- 'people: a copy has no members, and what each of them set for themselves stays theirs':'project_members group_projects sso_members talks usage_alert_rules',
+ 'people: a copy has no members, and what each of them set for themselves stays theirs':'project_members group_projects sso_members talks usage_alert_rules quick_notes',
+ 'what a computer keeps for itself of that project\'s own folder':'local_undo_folders local_undo_asks',   # 1.266.0 (hubstore/local_undo.py)
+ 'what a computer says of its own folder of that project':'unsaved_folders unsaved_asks',   # 1.277.0 (hubstore/unsaved.py)
+ 'what the log of that project\'s own app said: a copy is not deployed, and asks again':'app_error_watch app_error_looks app_errors',   # 1.278.0 (hubstore/app_errors.py)
  'secrets stay where they are':'secret_names secret_presence',
  'the hold covers that project; the audit line names both':'legal_holds',
  'archived or not is that project\'s own':'project_flags',
@@ -134,6 +137,7 @@ def project_copy_plan(project_id: str,revision: int | None=None):
   p,rev,r=_pc_source(c,project_id,revision); n=lambda t,col='project': len(_pc_rows(c,t,col,project_id)); now=time.time(); along=[]; notes=[]
   along.append(_pc_n(len(json.loads(r['manifest'])),'file')+f' of revision {rev}')
   if p['description']: along.append('its description')
+  if n('project_looks'): along.append('its group, colour and mark')   # 1.295.0
   env=[w for t,w in (('dev_projects','the environment'),('dev_egress','the list of sites it may reach')) if n(t)]; along+=env
   row=c.execute('SELECT settings FROM live_checks WHERE project=?',(project_id,)).fetchone(); checks=len(json.loads(row[0]).get('checks') or []) if row else 0
   if checks: along.append(_pc_n(checks,'check')+' before going live')
@@ -148,6 +152,7 @@ def project_copy_plan(project_id: str,revision: int | None=None):
   budgets=[x for t in ('usage_budgets','storage_quotas') for x in _pc_rows(c,t,'target',project_id) if x['scope']=='project']; paused=c.execute('SELECT state FROM ac_policies WHERE project=?',(project_id,)).fetchone()
   if any(caps.values()) or budgets: along.append('its caps'); notes.append('Caps count for each project, so the copy gets its own, with the same amounts.')
   if paused: along.append('what may happen by itself')
+  if n('look_limits'): along.append('how much may wait for you')   # 1.273.0
   if paused and paused['state']=='paused': notes.append('Work is paused there, so it is paused in the copy as well.')
   along+=[w for t,w in (('change_review','changes wait for review'),('removal_guard','removals need your yes')) if n(t)]
   if n('protected') or _policy(c)['protect_new_projects']: along.append('which computers may change it')

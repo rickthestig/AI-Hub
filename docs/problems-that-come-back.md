@@ -6,9 +6,11 @@ address is `#status/again`.
 
 ## Read a line
 
-`uv: command not found`, 9 times in 6 tasks since Monday, in Jobsite. The small bars are the last 14 days, today at the right.
+*uv: command not found*, 9 times in 6 tasks, first 4 days ago, last today, in Jobsite. The small bars are the last 14 days, today at the right.
+The line says what failed in plain words (hub 1.287.0): "The tests failed, so the update did not go live" and not `RuntimeError: Tests failed (exit 1)`. The
+message itself is in the fold, whole. What nobody saw today or in the two days before is under **Quiet for three days or more**: it may be over.
 
-- **Runs and the message** opens the line: the message as it came last, every run with its time, computer, agent and a link, what usually helps for that
+- **Message and runs** opens the line: the message as it came last, every run with its time, computer, agent and a link, what usually helps for that
   kind of failure, and what was done about it before.
 - **Make a task** opens the board's own Add box, filled in: a title, the message as a quote, up to five runs, and "Find why this keeps happening and fix
   the cause, not one case". Change what you like. Nothing is made until you press **Add**.
@@ -21,10 +23,12 @@ address is `#status/again`.
 |---|---|
 | Task: ... Underway | a board task looks at it. When that task is cancelled or deleted, the line is open again |
 | Fixed? Watching | the task is done. A run from before the fix does not count: only one on the revision the task saved or a later one, or one that began after it ended |
-| Fixed | 14 days without it |
+| Fixed | 14 days without it after its task; with no task, 8 days without it, or five later deploys of the same computer that went through all their checks (1.290.0) |
 | Came back | it was seen again after that. The line is at the top, names the earlier task, and *Make a task* tells the next agent to read what was tried |
 
 A line nobody has seen for 30 days leaves the list.
+
+The alert **The same failure keeps coming back** does not go to a place that was told of the failure itself (1.262.0, [phone-alerts.md](phone-alerts.md#one-alert-for-one-fault-12620)).
 
 ## What counts as the same failure
 
@@ -39,6 +43,11 @@ five times is that task's own problem, and the board says so already. These numb
 Read every five minutes: tries of board tasks, quick tasks, scheduled tests on their schedule, deploys, routines that could not start, checks at the Git
 host, and saves that failed. Left out: an agent out of usage (Usage shows that), what somebody stopped, runs of repairs and bisects, answers that say
 nothing but "it failed", and what belongs to one person: conversations with an agent, and the texts a model writes for Ask the hub and for suggestions.
+
+When a deploy or a scheduled test ends with nothing but "Tests failed (exit 1)", the line is the test that failed, by its name (1.290.0), and a run with two
+failing tests counts for both. Before that, every failing test of a project was one line. An update of the hub reads the last 14 days anew for this, once and
+without an alert; lines with a task, and those you left or joined, stay as they are. HTTP 402, a provider that wants credit, is left out like any other
+agent out of usage.
 
 ## Who sees it, and agents
 

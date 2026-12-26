@@ -47,15 +47,15 @@ class WidgetReadyTests(unittest.TestCase):
   src={s['id']:s for s in store.widgets_get()['sources']}; self.assertEqual(src['cost']['measures'],['cost','tokens']); self.assertNotIn('measures',src['audit'])
  def test_a_copy_goes_beside_the_original(self):
   a=store.widget_save(DATA,page='projects')['id']; b=store.widget_save(NUM,page='projects')['id']
-  store.widget_layout_set('projects',dict(order=['right-now',a,b],size={a:'wide'}))
+  store.widget_layout_set('projects',dict(v=2,order=['right-now',a,b],size={a:'wide'}))
   got=store.widget_save(dict(DATA,title='My projects (copy)'),page='projects',beside=a); lay=got['layouts']['projects']
-  self.assertEqual(lay['order'],['right-now',a,got['id'],b,'approvals','agents-now']); self.assertEqual(lay['size'][got['id']],'wide'); self.assertEqual(lay['place'],{})
+  self.assertEqual(lay['order'],['right-now',a,got['id'],b]); self.assertEqual(lay['size'][got['id']],'wide'); self.assertEqual(lay['place'],{})
   # on an arranged page: at its right, at its left when there is no room, or under it
   for x,w,want in ((0,4,4),(8,4,4),(0,12,0),(3,6,3)):
-   store.widget_layout_set('projects',dict(order=['right-now',a,b],place={a:dict(x=x,w=w,h=6)}))
+   store.widget_layout_set('projects',dict(v=2,order=['right-now',a,b],place={a:dict(x=x,w=w,h=6)}))
    got=store.widget_save(DATA,page='projects',beside=a); lay=got['layouts']['projects']
    self.assertEqual(lay['place'][got['id']],dict(x=want,w=w,h=6)); self.assertEqual(lay['order'].index(got['id']),lay['order'].index(a)+1)
-  got=store.widget_save(DATA,page='projects',beside='w_gone'); self.assertEqual([i for i in got['layouts']['projects']['order'] if not i.startswith('home-') and not i.startswith('calm-')][0],got['id'])   # the original left meanwhile: on top
+  got=store.widget_save(DATA,page='projects',beside='w_gone'); self.assertEqual(got['layouts']['projects']['order'][0],got['id'])   # the original left meanwhile: on top
   for bad in (dict(beside=a),dict(beside=a,page='projects',id=a),dict(beside=['x'],page='projects')):
    with self.assertRaises(ValueError) as e: store.widget_save(DATA,**bad)
    self.assertIn('beside is for a new widget',str(e.exception))

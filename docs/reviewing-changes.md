@@ -72,6 +72,13 @@ In a project's History, press **Name** beside a revision and give it a short lab
 the title of a comparison, search finds it, and pruning never removes that revision, by hand or weekly. An empty name takes it away. Two revisions
 of a project cannot have the same name.
 
+## Take one revision back out
+
+**Changes** of a single revision has **Take this revision back out**: only what that save changed goes, as a change you say yes to, and later saves stay
+([Take one task's work back out](take-work-back-out.md), hub 1.271.0).
+
+A change that adds packages can have each one looked up first, with one line in plain words beside the change ([New packages](new-packages.md), hub 1.272.0; off until switched on).
+
 ## Look at more than text
 
 In a project's Files tab, the file explorer and search results:

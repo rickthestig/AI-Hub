@@ -1,9 +1,9 @@
 /* Skills: chips for the families in the library (the part of a skill's name before its first "-", such as remotion or penpot), above the
-   Library list. A chip fills the page's own filter box, so the count and the list follow it as when you type. */
+   Library list, under By name since hub 1.291.0. A chip fills the page's own filter box, so the count and the list follow it as when you type. */
 (() => {
 const U = window.AIHubUI, {$, el, watch, cachedRead} = U;
 const MIN = 3, MAX_CHIPS = 10;
-let row = null, groups = [];
+let row = null, fold = null, groups = [];
 
 function names() {
   if (typeof skillList !== 'undefined' && Array.isArray(skillList) && skillList.length) return Promise.resolve(skillList.map(s => String(s.name || '')));
@@ -34,15 +34,17 @@ function render(list) {
   groups = next;
   const box = $('skill-list');
   if (!box) return;
-  if (!groups.length) { if (row) row.hidden = true; return; }
+  if (!groups.length) { if (fold) fold.hidden = true; return; }
   if (!row) {
     row = el('div', 'skill-groups');
     row.id = 'skill-groups';
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', 'Skill families');
-    box.before(row);
+    fold = el('details', 'again-more skill-families');
+    fold.append(el('summary', '', 'By the first word of the name'), row);
+    box.before(fold);
   }
-  row.hidden = false;
+  fold.hidden = false;
   const all = el('button', 'chip', 'All ' + list.length);
   all.type = 'button';
   all.dataset.q = '';

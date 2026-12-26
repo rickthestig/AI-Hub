@@ -13,7 +13,8 @@ from hubstore.db import connect
 from hubstore.teamwork import hub_mode
 from hubstore.atrest import atrest_get, atrest_put, register
 from hubstore.notify_retry import nr_again, nr_forget, nr_off, nr_seen
-from hubstore.webpush import vapid_new, wp_unb64
+from hubstore.fips import refuse
+from hubstore.webpush import WP_REFUSED, vapid_new, wp_unb64
 
 NT_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed','asking':'An agent is waiting for your answer',
  'deploys':'A deploy failed on a home computer','alerts':'A hub alert appears or clears (low disk, a failed backup, a silent home computer)',
@@ -56,6 +57,7 @@ NT_PERSON_EVENTS={'handoffs':'A handoff or quick task you sent is done or failed
  'dependencies':'Dependency checks: a new known security issue (or a newer version) in a project you maintain',   # hub 1.90.0
  'impact':'Impact map: a change in a project you are in may affect another project you are in',   # hub 1.124.0
  'rules':'A rule in a project you maintain sent an alert, or turned itself off after failing',   # hub 1.233.0
+ 'updates':'Your computers update by themselves, and that stopped (your own page, Updates of your computers)',   # hub 1.265.0 (hubstore/client_rounds.py)
  'person_tasks':'You were given a task, or one of yours is due or late (your own page, Your tasks)'}   # hub 1.259.0
 NT_PEOPLE=('off','push','all')   # the owner's choice for people's own alerts: none, their phones and computers, or also their chat channels
 NT_OPT_IN=('lock_refused','lock_broken','secrets','digest','lessons','planted','again')   # teamwork locks (hubstore/locks.py), secret checks (secret_checks.py) and the daily digest (1.59.0): only for a destination that ticks them
@@ -116,6 +118,18 @@ with connect() as c:
    try: c.execute(f"ALTER TABLE {table} ADD COLUMN quiet TEXT NOT NULL DEFAULT ''")
    except Exception:   # another process added it first
     if 'quiet' not in [r[1] for r in c.execute(f'PRAGMA table_info({table})')]: raise
+def _nt_person_updates(c):
+ """Hub 1.265.0, once: a person's destinations keep the list of events they were made with. One that hears when their agents wait or a deploy fails hears when their computers stop
+ updating by themselves too: that is said once, and nothing on the page stands in for it."""
+ if c.execute("SELECT 1 FROM meta WHERE key='notify_person_updates'").fetchone(): return
+ c.execute('BEGIN IMMEDIATE')
+ if c.execute("SELECT 1 FROM meta WHERE key='notify_person_updates'").fetchone(): return
+ for r in c.execute('SELECT id,events FROM notify_person_targets').fetchall():
+  try: had=json.loads(r['events'])
+  except ValueError: continue
+  if 'updates' not in had and {'asking','deploys'}&set(had): c.execute('UPDATE notify_person_targets SET events=? WHERE id=?',(json.dumps(had+['updates']),r['id']))
+ c.execute("INSERT INTO meta(key,value) VALUES('notify_person_updates','1')")
+with connect() as c: _nt_person_updates(c)
 def _nt_added_by(c):
  """Hub 1.251.0, once: who added one of the hub's own destinations: '' the hub's account, a co-owner's id, '?' nobody knows. Those that are there already are the
  hub account's only when nobody else is on the hub at that moment. That is asked here alone: later the last other person may have been deleted."""
@@ -293,6 +307,7 @@ def _nt_add(kind,name,endpoint,keys,events,user='',by=''):
  return _nt_view(r)
 def _nt_push_endpoint(subscription):
  """A browser push subscription, checked: (endpoint, keys)."""
+ refuse(WP_REFUSED)   # 1.281.0: not in FIPS mode
  if not isinstance(subscription,dict): raise ValueError('subscription must be the browser push subscription')
  endpoint=_nt_url(subscription.get('endpoint'),NT_PUSH_HOSTS,'/','Push subscription',subdomains=True)
  keys=subscription.get('keys') if isinstance(subscription.get('keys'),dict) else {}

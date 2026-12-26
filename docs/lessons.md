@@ -1,7 +1,7 @@
 # Lessons from reviews (hub 1.119.0)
 
 When a review on the board asks for a fix, the same mistake often comes back on the next task. The lessons loop turns those fixes into
-offers: keep this as a memory of the project, as a hub-wide memory, or as a line in a skill from the skill store. A person keeps, edits or
+offers: keep this as a rule for agents, as a memory of the project, as a hub-wide memory, or as a line in a skill from the skill store. A person keeps, edits or
 drops each offer. Nothing becomes a memory or a skill change by itself unless you turn that on.
 
 ## Where offers come from
@@ -9,13 +9,30 @@ drops each offer. Nothing becomes a memory or a skill change by itself unless yo
 - **Reviews** (on by default): every FIX a review sends back, from a task's own review or the leader's review of a whole item (its code and
   UI review included), FIX lines by task number too.
 - **Your own fixes** (on by default): the message you send with Send back to fix in a task's pop-up.
+- **What you ask for in a review of a change** (on by default, hub 1.263.0): Request changes, and notes on lines. It is offered as a [rule for agents](project-decisions.md) in that project, in your own
+  words, at once. Which words, see below.
 - **Failed tries** (off by default): what an agent said when a try failed. These are often about the computer rather than the work, so
   they stay off until you want them.
 
 Each fix is cleaned (passwords, keys and tokens the hub's redaction finds are taken out, and long notes are cut) and compared with the
 project's other offers by their words. A fix much like an open offer joins it: the offer's count goes up and it keeps the newest five
 examples. A fix like one you already kept counts as "came back"; a fix like one you dropped in the last 90 days joins the dropped one and
-stays dropped.
+stays dropped. What you ask for in a review of a change joins one only when it is the same sentence: "Always use v3" and "Always use v2" share nearly all their words and are two rules. Two rules
+that say the opposite can then both be kept, so take the old one back in **Rules for agents**.
+
+An agent's review must ask for the same thing twice before it waits for you (hub 1.263.0). What it asked for once stays in the folded list **Seen once**, where you can still keep or drop it. Your own words
+count at once. A number you saved in the settings before stays.
+
+### Which of your words are offered as a rule
+
+The hub decides it by itself, sentence by sentence, with no model:
+
+1. It says what to do or leave from now on: always, never, every, use, keep, avoid, prefer, do not, must, should, instead of. "The total is wrong" describes a fault and is not offered.
+2. It is not about one place. With "here", "this line", "typo" or "line 12" it is not offered, unless it also says always, never or everywhere. "Add a test for that" is one thing to do.
+3. It has at least three words and is no question. "Could you use the shared helper?" counts as an ask.
+
+"Please" and a greeting are left out; file names stay. "You must not delete migrations" is offered as "Do not delete migrations". "You can keep the old name" is a leave and no rule. At most three offers come from one review. English only: a remark in another language is not offered, so add that rule yourself. Only the words of a
+person at a signed-in page count, never an agent's note, a comment from outside, a script or the chat. Your message goes to the author either way.
 
 ## Keeping or dropping one
 
@@ -23,7 +40,7 @@ Board, **Lessons** lists the offers waiting, most seen first. Each shows the fix
 suggested name and text. You can change:
 
 - **Name** and **Lesson** (the text that is saved).
-- **Keep it in**: this project's memories, a hub-wide memory (every project), or a skill.
+- **Keep it in**: a rule for agents in this project (hub 1.263.0), this project's memories, a hub-wide memory (every project), or a skill.
 - **Skill**: the skill to add it to. The hub suggests one from the skill store by the task's words; any skill in the store can be picked.
 
 **Keep** saves it. A memory is saved as yours (it does not wait in the memories review queue, as it would for an agent). A skill gets a new
@@ -34,7 +51,8 @@ join it quietly.
 What you type in one offer stays while you keep or drop another and when the page looks again; if an offer you are editing is settled elsewhere,
 your text stays there to copy (hub 1.231.0).
 
-Offers also show in **Approvals** as kind **Lesson**: Approve keeps it as suggested, Decline drops it, and Edit opens it in Board, Lessons.
+Offers also show in **Approvals** as kind **Lesson**: Approve keeps it as suggested, Decline drops it, and Edit opens it in Board, Lessons. Tick several to keep or drop them together
+([decision-inbox.md](decision-inbox.md)).
 
 Open offers nobody touches for 30 days are put away, and at most 50 stay open (the oldest go first). Dropped and put-away offers are deleted
 after 90 days.
@@ -54,10 +72,10 @@ Board, Lessons, Settings (owners; a fresh sign-in is asked for the change, like 
 | Setting | Default | What it does |
 |---|---|---|
 | Offer lessons from board work | on | Off stops new offers; kept ones still reach agents unless that is off too. |
-| From reviews, from fixes you send back yourself, from failed tries | on, on, off | Which fixes make offers. |
-| Offer a lesson once a fix was asked for this many times | 1 | How many times a fix must come up before it counts as ready (1 to 5): only ready offers alert and are kept by themselves. |
+| From reviews, from fixes you send back yourself, from what you ask for in a review of a change, from failed tries | on, on, on, off | Which fixes make offers. |
+| Offer what agents' reviews ask for once they asked this many times | 2 | How many times a fix must come up before it counts as ready (1 to 5): only ready offers alert and are kept by themselves. Your own words count at once. It was 1 before hub 1.263.0. |
 | Name kept lessons in the board's prompts for their project | on | Adds kept memory lessons to board prompts. |
-| Keep by themselves | off | Off: a person decides each. Project memories only: ready offers meant for this project's memories are kept with no one asking. Memories and skills: every ready offer is kept where it was suggested. The portal asks you to confirm before turning it on. |
+| Keep by themselves | off | Off: a person decides each. A rule is never kept by itself, whatever is picked here. Project memories only: ready offers meant for this project's memories are kept with no one asking. Memories and skills: every ready offer is kept where it was suggested. The portal asks you to confirm before turning it on. |
 
 Alerts: on an alert destination (Settings, Alerts), tick "A lesson from board reviews waits for you to keep or drop" to hear when an offer is ready. It is off on every destination until you
 tick it, says names and counts only, and comes once per offer.
@@ -65,7 +83,7 @@ tick it, says names and counts only, and comes once per offer.
 ## For agents and scripts
 
 Portal-only operations (owners): `board_lessons` (state offered, accepted, declined, expired or all; project_id; limit), `board_lessons_set`,
-`board_lesson_accept` (id, and optionally name, text, target memory, hub_memory or skill, skill), `board_lesson_decline`. Security admins and
+`board_lesson_accept` (id, and optionally name, text, target memory, hub_memory, rule or skill, skill), `board_lesson_decline`. Security admins and
 auditors can read the list. There is no MCP tool: agents do not keep their own lessons.
 
 ## Suggestions from finished sessions (hub 1.253.0)

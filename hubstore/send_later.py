@@ -176,7 +176,8 @@ def _ls_send(r,now,said):
  return out
 def _ls_tell(v):
  from hubstore.notify_send import notify_event
- notify_event('handoffs','A task kept for later was not sent',f"To {v['to_label']}. Open the hub to see why and send it (Connect devices, Sent later)")   # never the prompt, as every alert
+ from hubstore.places import place
+ notify_event('handoffs','A task kept for later was not sent',f"To {v['to_label']}. Open the hub to see why and send it (Connect devices, Sent later)",open=place('connections','later',v['id']))   # never the prompt, as every alert
 def _ls_span(s): return f'{max(1,int(s//60))} minutes' if s<7200 else f'{int(s//3600)} hours'
 def later_tick(now=None):
  """Background (every 30 seconds): send what is due. Returns what it did: [the row's view]."""
@@ -219,8 +220,8 @@ def _nb_words(at,tz):
  z,name,_=_zone(tz,None); return datetime.datetime.fromtimestamp(at,z).strftime('%a %Y-%m-%d %H:%M')+f' ({name})'
 def not_before_at(c,task,item,now):
  """(when, zone) this task may go out, its item's time included, or None when it may now."""
- rows=c.execute('SELECT at,tz FROM board_not_before WHERE task IN (?,?) AND at>?',(task,item or task,now)).fetchall()
- return max(((r['at'],r['tz']) for r in rows),default=None)
+ rows=[r for x in dict.fromkeys((task,item or task)) for r in c.execute('SELECT at,tz FROM board_not_before WHERE task=?',(x,))]   # 1.275.0: one id at a time, so a list reads it in one set
+ return max(((r['at'],r['tz']) for r in rows if r['at']>now),default=None)
 def not_before_wait(c,t,now,group=()):
  """For the board's hand-out: why this task (or item) waits, or ''. A task group goes together, so it waits for the last of them."""
  got=max((x for x in (not_before_at(c,m['id'],m['product'],now) for m in (t,*group)) if x),default=None)

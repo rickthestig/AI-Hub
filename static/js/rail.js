@@ -5,8 +5,7 @@
    - "Keep the menu open", a small button at the foot of the sidebar that pins the full sidebar at these widths, and "Show icons only"
      to go back. The choice is kept in this browser and follows the account (static/js/prefs-sync.js); static/js/theme-boot.js applies
      it before the page is drawn, so a reload does not flash the other layout;
-   - the shorter menu's More list (static/js/nav-simple.js) opens beside its button, not inside the rail.
-   Loaded after nav-simple.js. Every top-level name here starts with rail. Nothing here uses innerHTML. */
+   Every top-level name here starts with rail. Nothing here uses innerHTML. */
 const RAIL_KEY='aihub-sidebar',RAIL_Q='(min-width:761px) and (max-width:1100px)';
 let railTipFor=null;
 // Pure (exported for the node test): icons only at tablet widths, unless the person pinned the full sidebar.
@@ -46,7 +45,7 @@ function railShow(n){
 function railTarget(t){
   const side=$('sidebar');
   for(let n=t;n&&n!==side&&n.nodeType===1;n=n.parentNode){
-    if(n.id==='settings-menu'||n.id==='nv-more-menu')return null;
+    if(n.id==='settings-menu')return null;
     if(/^(button|a)$/i.test(n.tagName||''))return n;
   }
   return null;
@@ -56,7 +55,7 @@ function railApply(full=railPinned()){
   if(full)root.dataset.sidebar='full';else delete root.dataset.sidebar;
   const b=$('rail-pin');
   if(b&&b.firstChild)b.firstChild.textContent=full?'Show icons only':'Keep the menu open';
-  railHide();railPlaceMore();
+  railHide();
 }
 function railMoved(){if(typeof moveNavIndicator==='function'){try{moveNavIndicator()}catch(e){}}}   // the current page's mark follows the new layout
 function railSet(full){
@@ -71,15 +70,6 @@ function railPin(){
   b.onclick=()=>railSet(document.documentElement.dataset.sidebar!=='full');
   foot.append(b);
 }
-function railPlaceMore(){
-  const m=$('nv-more-menu'),b=$('more-tab');
-  if(!m||!b||!m.style)return;
-  if(!railOn()){m.style.top='';return}
-  try{
-    const r=b.getBoundingClientRect(),max=(typeof innerHeight==='number'?innerHeight:800)-(m.offsetHeight||0)-8;
-    m.style.top=Math.round(Math.max(8,Math.min(max,r.top)))+'px';
-  }catch(e){}
-}
 {
   if(typeof window!=='undefined'&&typeof document!=='undefined'&&document.addEventListener&&!window.railNoStart){
     const start=()=>{
@@ -93,9 +83,9 @@ function railPlaceMore(){
         side.addEventListener('scroll',railHide);
       }
       document.addEventListener('keydown',e=>{if(e.key==='Escape'&&railTipFor)railHide()});
-      document.addEventListener('click',()=>{railHide();railPlaceMore()});   // nav-simple.js has added or removed its More list by now
+      document.addEventListener('click',railHide);
       if(typeof matchMedia==='function'){
-        const q=matchMedia(RAIL_Q),turn=()=>{railHide();railPlaceMore()};
+        const q=matchMedia(RAIL_Q),turn=railHide;
         if(q.addEventListener)q.addEventListener('change',turn);else if(q.addListener)q.addListener(turn);
       }
       window.addEventListener('aihub-prefs',()=>{railApply();railMoved()});   // the choice arrived from another device

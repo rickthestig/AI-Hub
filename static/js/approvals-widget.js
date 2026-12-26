@@ -11,7 +11,7 @@ const APPROVALS_WIDGET_FRONT=4,APPROVALS_WIDGET_EVERY=30000;   // rows on the fr
 const APPROVALS_WIDGET_KINDS={deploy:['deploy','deploys'],removal:['removal','removals'],signin:['computer asking to sign in','computers asking to sign in'],
   update:['hub update','hub updates'],skill:['skill version','skill versions'],memory:['memory change','memory changes'],git:['pull request','pull requests'],
   push:['Git push','Git pushes'],tracker:['issue','issues'],change:['proposed change','proposed changes'],clash:['clash to settle','clashes to settle'],
-  lesson:['lesson','lessons'],folder:['folder to allow','folders to allow'],tools:['request for tools','requests for tools'],peer:['change from another hub','changes from other hubs']};
+  lesson:['lesson','lessons'],folder:['folder to allow','folders to allow'],tools:['request for tools','requests for tools'],plan:['plan to look at','plans to look at'],peer:['change from another hub','changes from other hubs']};
 let approvalsWidgetBox=null,approvalsWidgetBusy=false,approvalsWidgetAllowed=null,approvalsWidgetShown=false;
 function approvalsWidgetKind(item){const k=item.kind==='git'&&item.offer===true?'push':item.kind;return [k,APPROVALS_WIDGET_KINDS[k]||[String(k),String(k)]]}
 // What waits, by kind, oldest kind first: "1 deploy, 2 removals".
@@ -55,8 +55,9 @@ function approvalsWidgetPaint(inbox){
   $('approvals-widget-summary').textContent=n?`${n} waiting for your yes: ${approvalsWidgetSummary(waiting)}.`:'Nothing is waiting for your yes.';
   $('approvals-widget-title').textContent=n?`Approvals (${n})`:'Approvals';
   box.classList.toggle('is-clear',!n);box.classList.toggle('is-waiting',!!n);
-  const rows=waiting.slice(0,APPROVALS_WIDGET_FRONT).map(approvalsWidgetRow);
-  if(n>rows.length){const more=el('button',`+${n-rows.length} more`,'sm ghost approvals-widget-more');more.type='button';more.onclick=()=>approvalsWidgetGo('');rows.push(more)}
+  const shown=waiting.slice(0,APPROVALS_WIDGET_FRONT),rows=shown.map(approvalsWidgetRow);
+  if(typeof approvalsManyBar==='function'){const some=[...shown];some.partial=true;const bar=approvalsManyBar(rows,some,approvalsWidgetLoad);if(bar)rows.unshift(bar)}   // 1.263.0 (static/js/approvals-many.js)
+  if(n>shown.length){const more=el('button',`+${n-shown.length} more`,'sm ghost approvals-widget-more');more.type='button';more.onclick=()=>approvalsWidgetGo('');rows.push(more)}
   list.replaceChildren(...rows);list.hidden=!n;
   box.hidden=false;
   if(!approvalsWidgetShown){approvalsWidgetShown=true;if(currentView===($('home-view')?'home':'projects'))anim(box,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:260})}
@@ -85,4 +86,5 @@ function approvalsWidgetGo(id){
 setInterval(approvalsWidgetLoad,APPROVALS_WIDGET_EVERY);
 document.addEventListener('visibilitychange',approvalsWidgetLoad);
 new MutationObserver(()=>approvalsWidgetLoad()).observe(document.body,{attributes:true,attributeFilter:['data-view']});
+if(window.AIHubWidgets?.watch)AIHubWidgets.watch(()=>{if(!approvalsWidgetBox)approvalsWidgetLoad()});   // 1.285.0: put on Home just now: read at once
 addEventListener('load',()=>setTimeout(approvalsWidgetLoad,200));   // the portal opens on Projects without calling view()

@@ -39,6 +39,7 @@ from hubstore.guardrails import _stop, count_call, key_own_pause, key_turned_awa
 from hubstore.handoffs import handoff_create
 from hubstore.lookups import _label
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision
 from hubstore.policy import Forbidden
 from hubstore.prompt_handoffs import FINISHED, MODEL_RE, PROMPT_MAX, WAITING, prompt_handoff_create
 from hubstore.redact import redact
@@ -343,7 +344,7 @@ def _tk_link_error(row,e):
   first=c.execute("UPDATE tracker_links SET state='error',error=? WHERE id=? AND state<>'error'",(_cut(str(e),300),row['id'])).rowcount
   c.execute('UPDATE tracker_links SET error=? WHERE id=?',(_cut(str(e),300),row['id']))
  if first:
-  try: notify_event('alerts',f"{TK_KINDS[row['kind']]} link {row['name']} stopped",_cut(f"{e} (Settings, Integrations, Issue trackers)",600))
+  try: notify_event('alerts',f"{TK_KINDS[row['kind']]} link {row['name']} stopped",_cut(f"{e} (Settings, Integrations, Issue trackers)",600),open='#settings/integrations/trackers')
   except Exception: pass
 
 # ---- recording ------------------------------------------------------------------------------------------------------------------------
@@ -499,7 +500,7 @@ def _tk_fetched(id,row,i,now):
   wait=s['needs_yes'] and r['via']!='portal'
   c.execute('UPDATE tracker_items SET state=?,updated=? WHERE id=?',('waiting_yes' if wait else 'queued',now,id))
  if wait:
-  try: notify_event('approvals',f"Start work from {TK_KINDS[row['kind']]} {i['key']}?",_cut(f"{i['title']} (Settings, Approvals)",600))
+  try: notify_event('approvals',f"Start work from {TK_KINDS[row['kind']]} {i['key']}?",_cut(f"{i['title']} (Settings, Approvals)",600),open=place_decision('tracker:'+id))
   except Exception: pass
 def _tk_fetch(r,row,now):
  try: i=_tk_remote(row).issue(r['issue'] if row['kind']=='linear' else (r['issue_key'] or r['issue']))
@@ -562,7 +563,9 @@ def _tk_start(id,now):
    else:
     op='board_add'; args=dict(title=_cut(f"{r['issue_key']}: {r['title']}",200),detail=_cut(_tk_prompt(row,s,r,rule,pname),8000),project_id=rule['project'],size=rule['size'])
     if key!='web': authorize(key,op,args); count_call(key,op)
-    out=board_add(key,args['title'],args['detail'],rule['project'],rule['size'])
+    from hubstore.board_plans import plan_said_yes
+    said=s['needs_yes'] or r['via']=='portal'   # 1.264.0: somebody said yes to it, or picked it: its plan asks for no second one
+    out=board_add(key,args['title'],args['detail'],rule['project'],rule['size'],_also=(lambda c,id,at: plan_said_yes(c,id)) if said else None)
   except (ValueError,Forbidden) as e: why=str(e)
  with connect() as c:
   if why:
@@ -638,7 +641,7 @@ def _tk_post(r,row,now):
     c.execute('UPDATE tracker_items SET tries=?,next_try=?,error=?,updated=? WHERE id=?',(tries,now+TK_BACKOFF[min(tries-1,len(TK_BACKOFF)-1)],_cut(str(e),300),now,r['id'])); gave_up=False
   if gave_up:
    _tk_record('tracker_post','failed',row,r,r['key'] or 'web',dict(issue=r['issue_key'],why=_cut(str(e),200)))
-   try: notify_event('alerts',f"Could not post to {TK_KINDS[row['kind']]} {r['issue_key']}",_cut(f"{e} (Settings, Integrations, Issue trackers)",600))
+   try: notify_event('alerts',f"Could not post to {TK_KINDS[row['kind']]} {r['issue_key']}",_cut(f"{e} (Settings, Integrations, Issue trackers)",600),open='#settings/integrations/trackers')
    except Exception: pass
   return
  note=''

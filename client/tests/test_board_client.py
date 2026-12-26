@@ -235,6 +235,15 @@ class CatalogTests(unittest.TestCase):
             self.assertIsNone(aihub.report_agent_models(force=True))   # never raises; tries again at the next check-in
             self.assertEqual(json.loads((self.temp / 'agent-models.json').read_text())['looked'], 0)
 
+    def test_a_hub_that_changed_is_told_anew(self):
+        """Client aihub-1.98.0: a hub drops what it does not know yet (`thinks` before 1.268.0), so the newer one is told at once, not a day later."""
+        clock = [1000000.0]; api = lambda op, _retries=True, _timeout=60, **args: self.sent.append(op) or {'saved': 1}
+        with patch.object(aihub, 'agent_catalog', return_value={'claude': {'thinks': True}}), patch.object(aihub, 'api', side_effect=lambda *a, **k: api(*a, **k)), patch.object(aihub.time, 'time', side_effect=lambda: clock[0]):
+            for version, sent in (('1.265.0', 1), ('1.265.0', 1), ('1.268.0', 2), ('1.268.0', 2), ('', 2), ('1.268.0', 2), ('1.265.0', 3)):
+                clock[0] += 60; aihub.report_agent_models(version=version); self.assertEqual(len(self.sent), sent, version)
+            with patch.object(aihub, 'api', side_effect=RuntimeError('Hub unreachable')): clock[0] += 60; self.assertIsNone(aihub.report_agent_models(version='1.268.0'))
+            clock[0] += 60; self.assertIsNotNone(aihub.report_agent_models(version='1.268.0'))   # it is told when it is back
+
     def test_codex_models_come_from_its_own_settings(self):
         home = self.temp / 'codex'; home.mkdir()
         (home / 'config.toml').write_text('model = "gpt-5.5"\nmodel_provider = "openai"\n# model = "commented"\n[profiles.sol]\nmodel = "gpt-sol"\n'

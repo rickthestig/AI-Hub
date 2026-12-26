@@ -5,7 +5,7 @@
    by a check set to refuse; the portal's own saves never are. Who may change them: the hub's own account, its co-owners and security admins;
    an auditor reads them. Every top-level name here starts with liveChecks or LIVE_CHECKS. */
 const LIVE_CHECKS_KINDS={files_present:'Files must be there',files_absent:'Files must not be there',size_limit:'Size limits',text_absent:'Text must not appear',
-  text_present:'Text must appear',syntax:'Files parse',no_secrets:'No keys or passwords',deps_clean:'No known security issues in its dependencies',computer:'A command on a computer'};
+  text_present:'Text must appear',syntax:'Files parse',no_secrets:'No keys or passwords',deps_clean:'No known security issues in its dependencies',computer:'A command on a computer',new_packages:'New packages'};
 const LIVE_CHECKS_STATES={passed:'passed',failed:'failed',running:'running',waiting:'waiting',skipped:'replaced by a newer revision',replaced:'replaced by a newer revision',none:'no checks',queued:'waiting'};
 const LIVE_CHECKS_FORMATS={json:'JSON',python:'Python',toml:'TOML',yaml:'YAML'};
 function liveChecksPats(v){return String(v||'').split(/[\n,]/).map(x=>x.trim()).filter(Boolean)}
@@ -19,6 +19,7 @@ function liveChecksDescribe(ch,computers){
     case 'syntax':return (ch.formats||[]).map(f=>LIVE_CHECKS_FORMATS[f]||f).join(', ')+(pats?' in '+pats:'');
     case 'no_secrets':return pats?'In '+pats:'In every file';
     case 'deps_clean':return `Nothing ${ch.severity} or worse that is not muted`;
+    case 'new_packages':return `At least ${ch.days||3} days old, real, and from the public list`+(ch.on_fail==='say'?'; only said, nothing waits':'');   // hub 1.272.0
     case 'computer':{const c=(computers||[]).find(x=>x.id===ch.computer);return `"${ch.check}" on ${ch.computer==='home'||!ch.computer?'its home computer':c?c.label:'a removed computer'}, ${ch.timeout} minutes to answer`}
   }
   return '';
@@ -64,24 +65,27 @@ function liveChecksEditor(box,g,prefix,edit,onSave){
   const comp=liveChecksSelect(prefix+'-computer',[['home','Its home computer']].concat((ch.computers||[]).map(c=>[c.id,c.label])),'home','Which computer');
   const cname=liveChecksInput(prefix+'-check','','tests');cname.maxLength=64;
   const tmo=liveChecksInput(prefix+'-timeout',ch.timeout||30,'','number');tmo.min='1';tmo.max='240';
-  const fail=liveChecksSelect(prefix+'-on-fail',[['hold','Hold the deploy for a yes'],['refuse','Turn a key\'s save away at once']],'hold','When it fails');
+  const days=liveChecksInput(prefix+'-days',3,'','number');days.min='1';days.max='90';
+  const fail=liveChecksSelect(prefix+'-on-fail',[['hold','Hold the deploy for a yes'],['refuse','Turn a key\'s save away at once'],['say','Only say it']],'hold','When it fails');
   const help=el('p','','muted small-note');help.id=prefix+'-help';
   const parts={patterns:liveChecksField('Files',pats),text:liveChecksField('Text',text),case:csl,formats:fmts,
     size:(()=>{const d=el('div',undefined,'field-pair');d.append(liveChecksField('Largest file (KB)',kb),liveChecksField('All files (MB)',mb),liveChecksField('Most files',nf));return d})(),
     severity:liveChecksField('Fails on issues that are',sev),computer:(()=>{const d=el('div',undefined,'field-pair');d.append(liveChecksField('Computer',comp),liveChecksField('Check name',cname),liveChecksField('Minutes to answer',tmo));return d})(),
-    fail:liveChecksField('When it fails',fail)};
+    days:liveChecksField('A package must be this many days old',days),fail:liveChecksField('When it fails',fail)};
   const show={files_present:['patterns'],files_absent:['patterns'],size_limit:['size','patterns'],text_absent:['text','case','patterns'],text_present:['text','case','patterns'],
-    syntax:['formats','patterns'],no_secrets:['patterns'],deps_clean:['severity'],computer:['computer']};
+    syntax:['formats','patterns'],no_secrets:['patterns'],deps_clean:['severity'],computer:['computer'],new_packages:['days']};
   const helps={files_present:'Each pattern must match at least one file. A pattern without a / matches a file name anywhere; with a / it matches the whole path.',
     files_absent:'No file may match these, like *.log, dist/* or a file you never want saved here.',size_limit:'Set any of the three. Files narrows it to some files.',
     text_absent:'No file may hold this text, like a word you use to mark unfinished work. Files narrows it to some files.',text_present:'At least one file must hold this text, like a license line.',
     syntax:'Every file of these kinds must read without an error.',no_secrets:'No file may hold what looks like a key, a token or a password. It names the file, never what it found.',
     deps_clean:'Uses the Dependencies panel above: fails while one of its packages has a known issue this bad that you have not muted.',
-    computer:'Runs a command you set up on that computer, on a fresh copy of the revision. On that computer run: aihub.py checks add NAME "COMMAND", from the project\'s folder. It cannot turn a save away, because it runs after the save.'};
+    computer:'Runs a command you set up on that computer, on a fresh copy of the revision. On that computer run: aihub.py checks add NAME "COMMAND", from the project\'s folder. It cannot turn a save away, because it runs after the save.',
+    new_packages:'Looks at each package a save or a proposed change adds: is it on the public list, since when, is its name one letter from a well known one, does it run a script. The names of packages are asked from npm, PyPI and OSV. What is in the project when you save this counts as known. More of it is in Dependencies, New packages.'};
   const sync=()=>{
     const k=kind.value,want=show[k]||[];
     for(const [n,node] of Object.entries(parts))node.hidden=n==='fail'?k==='computer':!want.includes(n);
-    if(k==='computer')fail.value='hold';
+    for(const o of fail.options||[]){o.hidden=o.disabled=o.value==='say'?k!=='new_packages':o.value==='refuse'&&k==='new_packages'}   // hub 1.272.0
+    if(k==='computer'||(fail.value==='refuse'&&k==='new_packages')||(fail.value==='say'&&k!=='new_packages'))fail.value='hold';
     help.textContent=helps[k]||'';
   };
   kind.onchange=sync;
@@ -89,7 +93,7 @@ function liveChecksEditor(box,g,prefix,edit,onSave){
     kind.value=c?c.kind:'syntax';name.value=c?c.name:'';pats.value=c?(c.patterns||[]).join('\n'):'';text.value=c&&c.text||'';cs.checked=!!(c&&c.case);
     for(const [f,b] of Object.entries(fmtBoxes))if(!b.disabled)b.checked=!c||!c.formats||c.formats.includes(f);
     kb.value=c&&c.max_file_kb||'';mb.value=c&&c.max_total_mb||'';nf.value=c&&c.max_files||'';sev.value=c&&c.severity||'high';
-    comp.value=c&&c.computer||'home';if(c&&c.computer&&comp.value!==c.computer)comp.value='home';cname.value=c&&c.check||'';tmo.value=c&&c.timeout||ch.timeout||30;fail.value=c&&c.on_fail||'hold';
+    comp.value=c&&c.computer||'home';if(c&&c.computer&&comp.value!==c.computer)comp.value='home';cname.value=c&&c.check||'';tmo.value=c&&c.timeout||ch.timeout||30;days.value=c&&c.days||3;fail.value=c&&c.on_fail||'hold';
     add.textContent=c?'Update check':'Add check';cancel.hidden=!c;sync();
   };
   const add=el('button','Add check','sm');add.type='button';add.id=prefix+'-add';
@@ -104,6 +108,7 @@ function liveChecksEditor(box,g,prefix,edit,onSave){
     if(k==='syntax'){c.formats=Object.entries(fmtBoxes).filter(([,b])=>b.checked).map(([f])=>f);if(!c.formats.length)throw Error('Pick at least one kind of file.')}
     if(k==='size_limit'){for(const [key,i] of [['max_file_kb',kb],['max_total_mb',mb],['max_files',nf]])if(i.value)c[key]=parseInt(i.value,10);if(!c.max_file_kb&&!c.max_total_mb&&!c.max_files)throw Error('Set at least one limit.')}
     if(k==='deps_clean')c.severity=sev.value;
+    if(k==='new_packages')c.days=parseInt(days.value,10)||3;
     if(k==='computer'){if(!/^[A-Za-z0-9._-]{1,64}$/.test(cname.value.trim()))throw Error('The check name is letters, digits, dots, dashes and underscores, as you named it on that computer.');c.computer=comp.value;c.check=cname.value.trim();c.timeout=parseInt(tmo.value,10)||ch.timeout||30}
     if(editing>=0)checks[editing]=c;else{if(checks.length>=(ch.max||20))throw Error(`At most ${ch.max||20} checks.`);checks.push(c)}
     editing=-1;fill(null);draw();

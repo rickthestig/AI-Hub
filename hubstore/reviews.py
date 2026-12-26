@@ -23,6 +23,7 @@ from hubstore.lookups import _key_person
 from hubstore.memory import _memory_base, _memory_drop, _memory_row, _memory_write
 from hubstore.notify import notify_wanted, notify_wanted_people
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision
 from hubstore.planted_marks import planted_approved, planted_new, planted_plain, planted_ready, planted_skill
 from hubstore.policy import Forbidden
 from hubstore.review_rules import ITEM_KINDS, REVIEW_HOOKS
@@ -162,7 +163,7 @@ def alert_review_waiting(kind,rid,name,key,replaced=False):
   with connect() as c: who=_key_label(c,key); people=_review_deciders(c,key)
   if kind=='skill': title,body=f'Skill waits for your yes: {name}',f'{who} proposed a version of the skill {name}.'
   else: title,body=f'Memory change waits for your yes: {name}',f'{who} proposed a change to the hub-wide memory {name}.'
-  notify_event('approvals',title,body+' Open Settings, Approvals in the hub to see the changes and approve or decline it.',people=people)
+  notify_event('approvals',title,body+' Open Settings, Approvals in the hub to see the changes and approve or decline it.',people=people,open=place_decision(f'{kind}:{rid}'))
  except Exception: pass
 
 for _rk in ITEM_KINDS:

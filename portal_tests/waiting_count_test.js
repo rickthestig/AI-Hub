@@ -69,7 +69,7 @@ p.env.getComputedStyle=()=>({getPropertyValue:()=>'#c00'});p.document.createElem
 run('waitingIcon(1)');assert.equal(link.href,'oauth/assets/favicon-32.png','a browser that cannot draw keeps the plain icon');
 p.document.querySelectorAll=()=>[];assert.equal(run('waitingIcon(1)'),false);
 
-/* ---- Recent messages ---- */
+/* ---- The bell and its messages (the pane's other parts: catch_up_test.js) ---- */
 const q=page();
 q.env.shortcutsNoStart=true;q.load('js/shortcuts.js');
 q.run("function secretChecksNotice(r){notice('Something the check said about '+r.secrets.length+' place',true)}");
@@ -77,12 +77,12 @@ q.load('js/recent-messages.js');
 const r=q.run,bell=()=>q.document.getElementById('hub-tool-bell'),panel=()=>q.document.getElementById('recent-messages');
 const kept=()=>JSON.parse(q.session.getItem('aihub.recent-messages.%2F')||'[]');
 assert(bell(),'the bell is in the quick tools');assert.equal(bell().parentNode.id,'hub-tools');assert(!bell().classList.contains('hub-tool-phone'),'on every width');
-assert.equal(bell().getAttribute('aria-expanded'),'false');assert.equal(bell().getAttribute('aria-controls'),'recent-messages');assert.equal(bell().getAttribute('aria-label'),'Recent messages');
+assert.equal(bell().getAttribute('aria-expanded'),'false');assert.equal(bell().getAttribute('aria-controls'),'recent-messages');assert.equal(bell().getAttribute('aria-label'),'Notifications');
 assert.equal(panel().hidden,true);assert.equal(panel().getAttribute('role'),'dialog');
 // every message is kept with its time, newest first, errors marked; the dot and the name say what is new
 q.env.notice('Checkpoint saved.');q.setNow(q.now()+5000);q.env.notice('That name is taken.',true);
 assert.deepEqual(kept().map(m=>[m.text,m.error]),[['That name is taken.',true],['Checkpoint saved.',false]]);assert(kept()[0].t>kept()[1].t);
-assert(bell().classList.contains('has-dot'));assert.equal(bell().getAttribute('aria-label'),'Recent messages, 2 new');
+assert(bell().classList.contains('has-dot'));assert.equal(bell().getAttribute('aria-label'),'Notifications, 2 new messages');
 assert.equal(q.local.length,0,'nothing outlives the tab');
 // the same message again is one line, counted
 q.env.notice('That name is taken.',true);q.env.notice('That name is taken.',true);assert.equal(kept().length,2);assert.equal(kept()[0].n,3);
@@ -102,7 +102,7 @@ assert.equal(kept().length,20);assert.equal(kept()[0].text,'Message 24.');assert
 q.env.notice('Could not save.',true);
 bell().click();
 assert.equal(panel().hidden,false);assert.equal(bell().getAttribute('aria-expanded'),'true');assert.equal(panel().focused,true);
-assert(!bell().classList.contains('has-dot'));assert.equal(bell().getAttribute('aria-label'),'Recent messages');
+assert(!bell().classList.contains('has-dot'));assert.equal(bell().getAttribute('aria-label'),'Notifications');
 const rows=()=>panel().querySelector('.recent-list').children;
 assert.equal(rows().length,20);assert.equal(rows()[0].querySelector('.recent-text').textContent,'Could not save.');
 assert.equal(rows()[0].querySelector('.recent-kind').textContent,'Error');assert.equal(rows()[1].querySelector('.recent-kind'),null);

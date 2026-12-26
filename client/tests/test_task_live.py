@@ -108,6 +108,33 @@ class TaskLiveTests(unittest.TestCase):
         self.assertEqual(done[-1]['result'], 'taken_over')
         self.assertIn('aihub.py task takeover --id bt_5', done[-1]['detail'])
 
+    @unittest.skipIf(sys.platform == 'win32', 'process groups')
+    def test_a_paused_run_ends_once_the_hub_gave_the_work_up(self):
+        for why in ('That prompt handoff is not yours to report on', 'Task lease expired or revoked'):
+            for text in ('', 'circle'):
+                with self.subTest(why, text=text):
+                    hub, gone = Hub(), []
+                    def api(op, _hub=hub.api, **kw):
+                        if kw.get('state') == 'paused':
+                            gone.append(op)
+                            raise RuntimeError(why)
+                        return _hub(op, **kw)
+                    hub.api = api
+                    live = task_live.Live(hub, 'bt_7')
+                    _later(hub, live, {'id': 's1', 'kind': 'pause', 'text': text}, 0.3)
+                    pids = []
+                    def start(note, so_far): return [sys.executable, '-c', 'import os, time; print(os.getpid(), flush=True); time.sleep(60)']
+                    beat = threading.Thread(target=lambda: [time.sleep(0.2) or live.flush() for _ in range(20) if not gone], daemon=True); beat.start()
+                    began = time.monotonic()
+                    with self.assertRaises(_LeaseLost):
+                        task_live.run(start, self.folder, 1, None, live)
+                    self.assertLess(time.monotonic() - began, 30); beat.join(20)
+                    task_live.settle(live, False); self.assertEqual([d for d in live.done if not d['id']], [])
+
+    def test_a_running_one_goes_on_when_the_hub_refuses_a_call(self):
+        hub = Hub(); hub.api = lambda op, **kw: (_ for _ in ()).throw(RuntimeError('That prompt handoff is not yours to report on'))
+        live = task_live.Live(hub, 'bt_8'); live.flush(); self.assertEqual(live.steers, [])   # as before: its answer is refused, and stays here
+
     def test_a_docker_worker_refuses_a_nudge(self):
         hub = Hub()
         live = task_live.Live(hub, 'bt_6')

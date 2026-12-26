@@ -1,0 +1,22 @@
+# OpenSSL in the FIPS image (docs/fips.md): every program takes its algorithms from the FIPS provider alone. "base" only reads and writes key files.
+# There is no "default" provider on purpose: what the FIPS provider does not have fails instead of coming from another part of OpenSSL.
+# (Python has MD5 and BLAKE2 code of its own besides; the hub uses those for checksums only.)
+config_diagnostics = 1
+openssl_conf = openssl_init
+
+# Written when the container starts, after the module tested itself there (deploy/fips/entrypoint.sh): [fips_sect]
+.include /tmp/aihub-fips/fipsmodule.cnf
+
+[openssl_init]
+providers = provider_sect
+alg_section = algorithm_sect
+
+[provider_sect]
+fips = fips_sect
+base = base_sect
+
+[base_sect]
+activate = 1
+
+[algorithm_sect]
+default_properties = fips=yes

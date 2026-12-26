@@ -43,7 +43,9 @@ SELF_REVOCATION_OPS=frozenset({'me_key_revoke','me_keys_revoke_all','me_chat_lin
 # Not counted against a key's rates: the AI Hub client's own check-ins and reports, and file transfers (a first sync moves many files).
 UNCOUNTED=frozenset({'device_register','device_enroll','agent_status_report','agent_status','usage_report','tasks_claim','tasks_report','handoffs_pending',
  'alerts_pending','prompt_handoffs_poll','offsite_pending','offsite_received','skill_sync','client_files','client_latest','hub_status','blobs_missing',
- 'blob_parts','blob_signature','blob_finish','app_key_refreshed','guardrails_mine','usage_tokens_report','report_usage','usage_left_report','agent_models_report','usage_limit_hit','prompt_handoff_live','wake_report','wake_target','cloud_agents_report','cloud_report',
+ 'blob_parts','blob_signature','blob_finish','app_key_refreshed','guardrails_mine','usage_tokens_report','report_usage','usage_left_report','agent_models_report','usage_limit_hit','prompt_handoff_live','wake_report','wake_target','undo_report','undo_request','unsaved_report','unsaved_request','app_errors_want','app_errors_report','cloud_agents_report','cloud_report',
+ 'tool_list_get','tool_list_report',   # 1.279.0 (hubstore/tool_list.py)
+ 'thinking_report',   # 1.268.0: what became of a thinking step, once a run (hubstore/thinking.py)
  'agent_ask_open','agent_ask_look','agent_ask_close'})   # 1.251.0: a computer that waits for an answer looks every few seconds; what it may open is limited in agent_asks.py
 VERBS=dict(save='save changes',deploy='run deploys or other work on home computers',handoff='hand work to other computers or apps',
  publish='publish skills or hub-wide memories')

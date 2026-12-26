@@ -89,7 +89,7 @@ const label=(p,root,text)=>{const l=p.walk(root).find(x=>x.tag==='label'&&x.text
   same(p.run(`pplDue(${JSON.stringify([back,late,today,maya,sam,out])})`).map(t=>t.words),['Measure','Call the printer','Sign it']);
   p=make(L([late,today]),{pre:'window.waitingNoStart=true;polishTitleCount=n=>{shown=n};var shown=0;'});p.load('js/waiting-count.js');p.run(`waitingHeard('people_tasks_list',{done:0},list)`);assert.equal(p.run('shown'),2);
   // on Home a row that was ticked goes at once, and focus to the next
-  p=make(L([late,today]));const home=p.make('section');home.className='hc-part';p.main.append(home);p.run('pplLoad(true)');await settle();for(const t of [late,today])home.append(p.run(`pplRow(${JSON.stringify(t)},'group')`));p.nodes['ppl-strip']?.remove();
+  p=make(L([late,today]));const home=p.make('section');home.className='home-widget';p.main.append(home);p.run('pplLoad(true)');await settle();for(const t of [late,today])home.append(p.run(`pplRow(${JSON.stringify(t)},'group')`));p.nodes['ppl-strip']?.remove();
   p.line(0).focus();p.tick(0).onclick();await settle();p.next(L([today]));await p.let('people_task_done',{...late,state:'done',went_on:0});same(p.walk(home).filter(x=>x.classList.contains('ppl-words')).map(x=>x.textContent),['Sign it']);assert.equal(p.on(),p.walk(home).find(x=>x.classList.contains('ppl-line')));
   /* ---- 11. a person's own page ---- */
   const mine={id:'pt_m',words:'Draw it',more:'With a pencil',state:'open',day:'2027-01-05',time:'09:00',days:1,late:false,zone:'Asia/Tokyo',answer:'',made:1,updated:1,finished:null,outside:false,from_label:'Erin',project:'p1',project_name:'Thesis',waits:1};

@@ -54,7 +54,7 @@ def tokens_revoke(id):
 def tokens_revoke_in(c,id):
  """Delete a key and everything that points at it, inside the caller's transaction. Its locks and open intents end
  (hubstore/users.py), since nobody could release them any more."""
- _end_work(c,[id],'its key was revoked')
+ _end_work(c,[id],'its key was revoked'); was=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(id,)).fetchone()
  c.execute('DELETE FROM tokens WHERE id=?',(id,)); c.execute('DELETE FROM token_users WHERE token=?',(id,)); c.execute('DELETE FROM homes WHERE device=?',(id,)); c.execute('DELETE FROM grants WHERE device=?',(id,)); c.execute('DELETE FROM client_modes WHERE device=?',(id,)); c.execute('DELETE FROM staged_by WHERE device=?',(id,)); c.execute("DELETE FROM tasks WHERE target=? AND status IN ('pending','running','held')",(id,))
  c.execute('DELETE FROM key_rotations WHERE old=? OR new=?',(id,id))   # 1.51.0: key hygiene's rows for this key (hubstore/key_life.py)
  for table in ('key_net_limits','key_use','key_life'): c.execute(f'DELETE FROM {table} WHERE key=?',(id,))
@@ -62,6 +62,18 @@ def tokens_revoke_in(c,id):
  _agent_keys_drop(c,id)   # 1.115.0: its agents' own keys go with it
  from hubstore.wake_up import wu_forget_key
  wu_forget_key(c,id)   # 1.258.0: its card's hardware address (hubstore/wake_up.py)
+ from hubstore.computer_use import cu_forget_key
+ cu_forget_key(c,id,(was['fingerprint'] or '') if was else '')   # 1.262.0: how it was used, with the computer's last key
+ from hubstore.client_rounds import cr_forget_key
+ cr_forget_key(c,id,(was['fingerprint'] or '') if was else '')   # 1.265.0
+ from hubstore.local_undo import lu_forget_key
+ lu_forget_key(c,id)   # 1.266.0: what it said of the moments it keeps, and what was asked of it (hubstore/local_undo.py)
+ from hubstore.unsaved import uns_forget_key
+ uns_forget_key(c,id)   # 1.277.0: what it said was not saved (hubstore/unsaved.py)
+ from hubstore.app_errors import ae_forget_key
+ ae_forget_key(c,id)   # 1.278.0: what the log of the apps it deployed said (hubstore/app_errors.py)
+ from hubstore.tool_list import tl_forget_key
+ tl_forget_key(c,id)   # 1.279.0: how the list of tools stood there (hubstore/tool_list.py)
  return {'revoked':True}
 def token_auth(token,fingerprint=''):
  """(device_id, None, None) or (None, http_status, message): token_auth_full without the agent."""
@@ -105,7 +117,18 @@ def token_valid(token): return token_auth(token)[0] is not None
 def device_unbind(id):
  """Admin: forget a device's fingerprint so the key can be bound to a replacement computer."""
  from hubstore.wake_up import wu_forget_key
+ from hubstore.computer_use import cu_forget_key
+ from hubstore.local_undo import lu_forget_key
+ from hubstore.unsaved import uns_forget_key
  with connect() as c:
+  was=c.execute('SELECT fingerprint FROM tokens WHERE id=?',(id,)).fetchone()
   if c.execute('UPDATE tokens SET fingerprint=NULL,enrolled=NULL WHERE id=?',(id,)).rowcount!=1: raise ValueError('Device not found')  # the replacement computer enrolls again
   wu_forget_key(c,id)   # 1.258.0: the hardware address was the old computer's
+  cu_forget_key(c,id,was['fingerprint'] or '')   # 1.262.0
+  from hubstore.client_rounds import cr_forget_key
+  cr_forget_key(c,id,was['fingerprint'] or '')   # 1.265.0
+  lu_forget_key(c,id)   # 1.266.0: so were the moments
+  uns_forget_key(c,id)   # 1.277.0
+  from hubstore.tool_list import tl_forget_key
+  tl_forget_key(c,id)   # 1.279.0
  return {'unbound':True}

@@ -20,8 +20,8 @@ top picks **This hub** or one of five sample setups; **Look again** reads the hu
 - **Routes for each kind of work**: delegation, simple work, complex work, review, summaries and documentation. Each one shows the route that
   wins, the fallback order, the routes skipped and why, and where the data goes: it stays on that computer, goes to a server on your network,
   goes to the agent's cloud service, or (summaries) never leaves the hub. Each route has five states: installed, reachable, authenticated,
-  permitted and ready. Each is yes, no or "not known", with a reason. An API leader is "not tested" until someone presses Test in Board,
-  Leader and settings.
+  permitted and ready. Each is yes, no or "not known", with a reason. An API leader is "not tested" until someone presses Test in Settings,
+  Tasks and board.
 - **Board agreement**: on the live hub the board itself is also asked who it would pick now, using its own picking code. If the preview and the
   board differ, the screen says so and the board's pick is the one that counts. A disagreement is a bug in the preview.
 
@@ -151,6 +151,10 @@ Ops: `setup_route_rules` (read), `setup_route_rules_set` (audited) and `setup_ro
 Not built yet from section 3: a local classifier for kinds of work, guards against recursive delegation and duplicate work, caps by the
 week, role caps on tokens or spend, quiet hours on the board, and trying another computer for an any-computer entry when the one it was
 placed on is barred.
+
+## Thinking (hub 1.268.0, client aihub-1.98.0)
+
+How hard agents think, by kind of work, has a panel of its own right after this one since hub 1.269.0: Settings, General, **Thinking**. See [how-hard-agents-think.md](how-hard-agents-think.md).
 
 ## What comes next (plan sections 1 to 5)
 

@@ -359,7 +359,8 @@ class Row(tuple):
  _keys = (); _index = {}
  def __getitem__(self, k):
   if isinstance(k, str):
-   i = self._index.get(k.lower())
+   i = self._index.get(k)
+   if i is None: i = self._index.get(k.lower())
    if i is None: raise IndexError('No item with that key')
    return tuple.__getitem__(self, i)
   return tuple.__getitem__(self, k)

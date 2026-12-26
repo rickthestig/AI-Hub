@@ -53,13 +53,16 @@ def _maintenance_round():
   with store.loop_step('Sealing old secrets'): store.plain_secrets_seal()   # 1.99.0: seal the secrets an older hub kept plain, once this run has been up 15 minutes (hubstore/project_secrets.py)
   with store.loop_step('File locks'): store.locks_tick()   # expired locks end, ended ones are forgotten after 7 days (hubstore/locks.py)
   with store.loop_step('Scratchpad'): store.scratch_tick()   # expired intents close, scratchpad entries older than the kept days go (hubstore/scratch.py)
+  with store.loop_step('Client updates'): store.cr_tick(); store.cr_tidy_now()   # 1.265.0: computers that update by themselves, one after the other (hubstore/client_rounds.py); one read while no switch is on
   with store.loop_step('Key hygiene'): store.key_hygiene_tick()   # 1.51.0: replaced keys retire after their grace, and keys near their longest life are reminded (hubstore/key_hygiene.py)
+  with store.loop_step('Unused people'): store.signin_rules_tick()   # 1.282.0: hourly, people unused for as long as the owner's sign-in rules say are turned off (hubstore/signin_rules.py)
   with store.loop_step('Usage and cost'): store.usage_cost_tick()   # 1.54.0: old token reports go, and budget and storage quota alerts are sent (hubstore/usage_cost.py)
   with store.loop_step('Usage alerts'): store.usage_alerts_tick()   # 1.71.0: usage alert rules are checked and what crossed its line alerts once (hubstore/usage_alerts.py)
   with store.loop_step('Retention'): store.data_rules_tick()   # 1.55.0: hourly, the retention tidies run with the owner's times, skipping what a legal hold covers (hubstore/data_rules.py)
   with store.loop_step('Opened restore copies'): store.restore_tick()   # 1.56.0: off-disk copies opened for a restore go 30 minutes after their last use (hubstore/restores.py)
   with store.loop_step('Plugin updates'): store.plugins_update_tick()   # 1.100.0: newer releases of plugins with a GitHub source, as often as the owner set (hubstore/plugins.py)
   with store.loop_step('Marketplace updates'): store.market_tick()   # 1.138.0: newer versions of what was installed from other hubs' marketplaces, as often as the owner set (hubstore/marketplace.py)
+  with store.loop_step('Audit trail check'): store.audit_trail_check_tick()   # 1.284.0: once a day, every entry and its signature (hubstore/audit_sign.py)
   with store.loop_step('What is wrong'): store.health_tick()   # 1.248.0: since when, today's sizes and what is over, for Status (hubstore/hub_health.py)
 def _again(name,job):
  """What runs one job of the round again now, from Status, never beside the round itself."""
@@ -69,15 +72,16 @@ def _again(name,job):
  return run
 store.HH_JOBS.update({name:_again(name,job) for name,job in {'Backups':lambda:_backup(),'Off-disk copies':lambda:_offsite(),'Backup restore test':lambda:store.backup_test_tick(),
  'Pruning old revisions':lambda:store.retention_tick(),'Alerts':lambda:_alerts(),'File history backfill':lambda:store.file_versions_backfill(),'Sealing old secrets':lambda:store.plain_secrets_seal(),
- 'File locks':lambda:store.locks_tick(),'Scratchpad':lambda:store.scratch_tick(),'Key hygiene':lambda:store.key_hygiene_tick(),'Usage and cost':lambda:store.usage_cost_tick(),
+ 'File locks':lambda:store.locks_tick(),'Scratchpad':lambda:store.scratch_tick(),'Key hygiene':lambda:store.key_hygiene_tick(),'Unused people':lambda:store.signin_rules_tick(),'Client updates':lambda:store.cr_tick(),'Usage and cost':lambda:store.usage_cost_tick(),
  'Usage alerts':lambda:store.usage_alerts_tick(),'Retention':lambda:store.data_rules_tick(),'Opened restore copies':lambda:store.restore_tick(),'Plugin updates':lambda:store.plugins_update_tick(),
- 'Marketplace updates':lambda:store.market_tick(),'What is wrong':lambda:store.health_tick()}.items()})   # hub_health_cases.py: every job of the round is here
+ 'Marketplace updates':lambda:store.market_tick(),'Audit trail check':lambda:store.audit_trail_check_tick(),'What is wrong':lambda:store.health_tick()}.items()})   # hub_health_cases.py: every job of the round is here
 ROUTINE_TICK=30  # seconds between looks for routines that are due (hubstore/routines.py)
 def _routines(stop):
  """Background thread: send the owner's scheduled routines when they are due. A new hub has none, so this only looks."""
  while not stop.wait(ROUTINE_TICK):
   with store.loop_step('Routines'): store.routines_tick()   # a busy database: the routine is still due at the next look
   with store.loop_step('Sent later'): store.later_tick()   # 1.242.0: quick tasks and saved prompts kept for a time or a usage reset (hubstore/send_later.py)
+  with store.loop_step('Plans that wait'): store.plan_tick()   # 1.264.0: one reminder for a plan nobody looked at (hubstore/board_plans.py)
   with store.loop_step('Tasks for people'): store.people_tick()   # 1.259.0: reminders, and what became of a task (hubstore/people_tasks.py); one read on a hub without any
   with store.loop_step('Flows that start by themselves'): store.flow_starts_tick()   # 1.242.0: on a schedule or after a save, where a person turned it on (hubstore/flow_starts.py)
   with store.loop_step('Event rules'): store.event_rules_tick()   # 1.233.0: a project's "when this happens, do that" rules (hubstore/event_rules.py); none on a new hub
@@ -93,6 +97,7 @@ def _audit(stop):
  while not stop.wait(AUDIT_TICK):
   with store.loop_step('Refused calls left out of the audit trail'): audit_web.flush_left_out()
   with store.loop_step('Audit trail'): store.audit_trail_flush()   # 1.83.0: problems found inside other transactions (the board, prompt handoffs, approvals)
+  with store.loop_step('Audit trail mark'): store.audit_mark_tick()   # 1.284.0: how far the trail has come, beside the database (hubstore/audit_sign.py)
   with store.loop_step('Detections'): store.detections_tick()   # 1.126.0: detection rules read the new entries and open cases (hubstore/detections.py)
   with store.loop_step('Flight recorder'): store.flight_recorder_tick()   # 1.127.0: the agent flight recorder reads the new entries, board events and agent states (hubstore/flight_recorder.py)
   with store.loop_step('Audit trail forwarding'): store.audit_trail_forward_tick()   # an unreachable destination is recorded on its state; a busy database is tried again at the next tick
@@ -134,7 +139,7 @@ SWEEPS=(('pv_sweep','Docker previews'),('eval_sweep','Evaluations'),('rg_sweep',
  ('cl_sweep','Cost ledger'),('ac_sweep','Automation control'),('bs_sweep','Breaking revision searches'),('mq_sweep','Merge queue'),('rp_sweep','Replay previews'),('fx_sweep','Test fixtures'),
  ('rs_sweep','Release sets'),('mp_sweep','Model pool'),
  ('wake_up_sweep','Waking computers'),('sug_sweep','Finished sessions'),('again_sweep','Failures that keep coming back'),
- ('outside_sweep','Start from outside'))   # 1.249.0: again_sweep (hubstore/again.py); 1.261.0: outside_sweep, at once after a call (hubstore/outside.py)
+ ('outside_sweep','Start from outside'),('wl_sweep','Work Log'))   # 1.249.0: again_sweep (hubstore/again.py); 1.261.0: outside_sweep, at once after a call (hubstore/outside.py); 1.275.0: wl_sweep (hubstore/work_sum.py)
 def _board(stop):
  """Background thread (1.61.0): the agent board (hubstore/board.py) collects answers, checks in on work out and hands ready tasks to agents.
  Its own thread, because asking an API task controller to break a product into tasks can take a minute."""
@@ -171,6 +176,13 @@ def _deps(stop):
   store.DEPS_WAKE.wait(DEPS_TICK); store.DEPS_WAKE.clear()
   if stop.is_set(): break
   with store.loop_step('Dependency checks'): store.deps_tick()   # a check's fault is recorded on the check; a busy database is tried again at the next tick
+NEW_PACKAGES_TICK=60   # seconds between looks at what waits; a change, a save and a yes wake it at once
+def _new_packages(stop):
+ """Background thread (1.272.0): asks the public lists about the packages a change or a save adds (hubstore/new_packages.py). Its own thread, so a slow list holds nothing up."""
+ while not stop.is_set():
+  store.NP_WAKE.wait(NEW_PACKAGES_TICK); store.NP_WAKE.clear()
+  if stop.is_set(): break
+  with store.loop_step('New packages'): store.new_packages_tick()   # a busy database or a fault: the look is still there at the next tick
 PEER_TICK=5           # seconds between looks for links to another hub that are due (each link polls at its own interval; a save wakes it at once)
 def _peers(stop):
  """Background thread (1.101.0): projects shared between two hubs (hubstore/peer_hubs.py). Its own thread, because the other hub can be slow to

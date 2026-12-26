@@ -53,6 +53,9 @@ services:
       UPSTREAM_MODEL: "${AIHUB_WORKER_UPSTREAM:-}"
       MODEL_CONTEXT: "${AIHUB_WORKER_CONTEXT:-}"
       MODEL_OUTPUT: "${AIHUB_WORKER_OUTPUT:-}"
+      # Hub 1.283.0: 'leave' keeps the OpenCode settings that the project carries (tool servers, plugins) out of the run (client
+      # aihub-1.100.0, docs/project-agent-settings.md). An older receiver sets nothing, and all is as it was.
+      PROJECT_SETTINGS: "${PROJECT_SETTINGS:-}"
       # Hub 1.110.0: the gateway's allow-list proxy, only when the project allows sites (WORKER_PROXY is empty otherwise).
       HTTPS_PROXY: "${WORKER_PROXY:-}"
       https_proxy: "${WORKER_PROXY:-}"

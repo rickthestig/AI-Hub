@@ -363,7 +363,7 @@ class ChatTeamsTests(ChatBase):
 class ChatDigestTests(ChatBase):
  def test_the_digest_goes_once_a_day_at_its_time(self):
   title,body,counts=store.chat_digest()
-  self.assertTrue(title.endswith(': daily digest')); self.assertTrue(body.startswith('Last 24 hours: ')); self.assertEqual(set(counts),{'saves','projects','tasks','answered','failed','open','decided','refused_signins','locks_broken','waiting','stopped'})
+  self.assertTrue(title.endswith(': daily digest')); self.assertTrue(body.startswith('Last 24 hours: ')); self.assertEqual(set(counts),{'saves','projects','tasks','answered','failed','open','decided','refused_signins','locks_broken','waiting','people_due','people_late','stopped'})
   now=time.time(); self.assertFalse(store.chat_digest_tick(now))   # off
   store.chat_settings_set(digest_on=True,digest_hour=0,digest_minute=0,digest_tz='UTC')
   self.assertFalse(store.chat_digest_tick(now))   # set after today's time: tomorrow's is the first

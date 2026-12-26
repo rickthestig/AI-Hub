@@ -145,7 +145,10 @@ class PortalLoginCacheTests(unittest.TestCase):
         self.setUp()
 
     def test_required_and_session_use_cache_and_invalidate_immediately(self):
-        lc.password_set('correct-horse-battery-staple')
+        from hubstore import signin_rules
+        for where, name in ((portal, '_CACHE_TTL'), (signin_rules, '_SR_TTL')):   # five seconds may pass between two lines on a busy computer
+            p = patch.object(where, name, 600.0); p.start(); self.addCleanup(p.stop)
+        lc.password_set('copper-lantern-meadow-staple')
         secret = lc.totp_begin()['secret']
         lc.totp_confirm(lc._totp_code(secret, int(time.time() // 30)))
         tok = portal.create_session()

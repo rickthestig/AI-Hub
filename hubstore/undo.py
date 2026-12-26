@@ -83,20 +83,21 @@ def _undo_restore(token,ctx_of):
   c.execute('BEGIN IMMEDIATE'); undo_purge(c,now); ctx=ctx_of(c)
   rows=c.execute('SELECT * FROM undo_bin WHERE token=? ORDER BY n',(token,)).fetchall()
   if not rows: raise ValueError('It is too late to undo that: a deleted item can be brought back for an hour, and only once')
-  kind=rows[0]['kind']; k=UNDO_KINDS.get(kind)
-  if not k: raise ValueError('This hub version cannot bring that back')
+  kinds=list(dict.fromkeys(r['kind'] for r in rows)); kind=kinds[0]   # 1.263.0: lessons and suggestions dropped together share one Undo
+  if any(x not in UNDO_KINDS for x in kinds): raise ValueError('This hub version cannot bring that back')
   for r in rows:
+   k=UNDO_KINDS[r['kind']]
    if k['owner'] and not ctx['owner']: raise Forbidden('Only an owner brings this back: ask an owner (Settings, People, Admins)')
    if not k['owner'] and r['person']!=ctx['person']: raise Forbidden('Only the person who deleted it brings it back')
   for r in rows:
    try: payload=json.loads(r['payload'])
    except ValueError: left.append(dict(name=r['label'],why='What the hub kept of it cannot be read')); continue
-   try: k['restore'](c,payload,ctx,r)   # a restorer checks first and writes last, so a refusal leaves nothing half done
+   try: UNDO_KINDS[r['kind']]['restore'](c,payload,ctx,r)   # a restorer checks first and writes last, so a refusal leaves nothing half done
    except Forbidden: raise
    except ValueError as e: left.append(dict(name=r['label'],why=str(e))); continue
    c.execute('DELETE FROM undo_bin WHERE n=?',(r['n'],)); back.append(r['label'])
  if not back: raise ValueError('Could not bring it back: '+'; '.join(f"{x['name']}: {x['why']}" for x in left[:3]))
- return dict(id=token,kind=kind,names=back,count=len(back),left=left,restored=_undo_words(kind,back)[:80])
+ return dict(id=token,kind=kind,names=back,count=len(back),left=left,restored=(_undo_words(kind,back) if len(kinds)==1 or len(back)==1 else f'{len(back)} items')[:80])
 def _undo_portal(c,actor):
  """The portal's caller: the hub's own account (an owner, person '') or a hub admin signed in with team sign-in (server.py passes _actor)."""
  if not actor: return dict(person='',owner=True,name='You (portal)')

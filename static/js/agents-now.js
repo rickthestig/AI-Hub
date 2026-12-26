@@ -133,4 +133,5 @@ async function agentsNow(){
 setInterval(agentsNow,20000);
 document.addEventListener('visibilitychange',agentsNow);
 new MutationObserver(()=>agentsNow()).observe(document.body,{attributes:true,attributeFilter:['data-view']});
+if(window.AIHubWidgets?.watch)AIHubWidgets.watch(()=>{if(!$('now-front'))agentsNow()});   // 1.285.0: put on Home just now: read at once
 addEventListener('load',()=>setTimeout(agentsNow,300));   // the portal opens on Projects without calling view()

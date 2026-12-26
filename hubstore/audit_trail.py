@@ -9,7 +9,8 @@ seconds) are left out unless refused. Nothing secret is stored: no keys, passwor
 Entries are chained: each one carries the SHA-256 of the one before it together with its own fields, so changing, removing or reordering an
 entry breaks the chain from there on and audit_trail_verify says where. Entries older than the kept days (or past the kept count) are removed
 oldest first; the last removed entry's hash stays as the anchor the remaining chain starts from. Someone who can rewrite the database file
-could rebuild the whole chain, so copies sent elsewhere (a syslog server or a webhook, below) are the record they cannot reach.
+could rebuild the whole chain, so since hub 1.284.0 each entry is signed as well, with a key the database cannot give away
+(hubstore/audit_sign.py). Copies sent elsewhere (a syslog server or a webhook, below) are the record nobody on this hub's computer can reach.
 
 Settings live in meta 'audit_trail' and only the owner (the portal) reads or changes them:
   reads       'auto' (off on a hub for one person, on with more than one person), 'on' or 'off': whether reads by keys are recorded too
@@ -29,6 +30,8 @@ board task that needs the owner, a Git link that cannot sync or whose checks fai
 audit_trail_problem, under the key, computer and agent behind it. audit_trail_problems counts them by reason, operation, agent, computer and
 person for the portal's Problems view."""
 import csv, hashlib, http.client, io, ipaddress, json, re, socket, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+from hubstore.audit_sign import (AS_OP, Again, Look, as_anchor, as_anchor_of, as_anchored, as_begin, as_entry, as_fits, as_foreign, as_forget_check, as_keep, as_limits, as_limits_known,
+ as_limits_set, as_limits_took, as_prune_keys, as_public, as_said, as_settle, as_again, as_stored, as_view, as_wrong, as_wrote)
 from hubstore.db import connect
 from hubstore.formats import _cut, _info, _pc
 from hubstore.holders import _key_label, _person_of
@@ -37,6 +40,7 @@ from hubstore.lookups import _multi_user
 from hubstore.redact import redact
 
 AT_DEFAULTS=dict(reads='auto',keep_days=365,max_rows=500000)
+AT_LIMITS=dict(keep_days=(1,3650),max_rows=(10000,5000000))
 AT_READS=('auto','on','off')
 AT_OUTCOMES=('ok','refused','failed')
 AT_PROBLEMS='problems'     # the outcome filter for refused or failed
@@ -59,14 +63,16 @@ with connect() as c:
   target TEXT NOT NULL DEFAULT '',project TEXT NOT NULL DEFAULT '',key TEXT NOT NULL DEFAULT '',key_label TEXT NOT NULL DEFAULT '',person TEXT NOT NULL DEFAULT '',
   user TEXT NOT NULL DEFAULT '',session TEXT NOT NULL DEFAULT '',agent TEXT NOT NULL DEFAULT '',computer TEXT NOT NULL DEFAULT '',address TEXT NOT NULL DEFAULT '',
   via TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',prev TEXT NOT NULL,hash TEXT NOT NULL)''')
+ if 'sig' not in [r[1] for r in c.execute('PRAGMA table_info(audit_trail)')]: c.execute("ALTER TABLE audit_trail ADD COLUMN sig TEXT NOT NULL DEFAULT ''")   # 1.284.0; an older hub leaves it empty
  c.execute('CREATE INDEX IF NOT EXISTS audit_trail_at ON audit_trail(at)')
  c.execute('CREATE INDEX IF NOT EXISTS audit_trail_key ON audit_trail(key,id)')
+ c.execute('CREATE INDEX IF NOT EXISTS audit_trail_op ON audit_trail(op,at)')   # 1.284.0
  c.execute('CREATE INDEX IF NOT EXISTS audit_trail_project ON audit_trail(project,id)')
 
 def _at_meta(c,name,default=None):
- r=c.execute('SELECT value FROM meta WHERE key=?',(name,)).fetchone()
- try: v=json.loads(r[0]) if r else default
- except ValueError: v=default
+ try:
+  r=c.execute('SELECT value FROM meta WHERE key=?',(name,)).fetchone(); v=json.loads(r[0]) if r else default
+ except Exception: v=default
  return v if isinstance(v,dict) else default
 def _at_meta_set(c,name,value): c.execute('INSERT OR REPLACE INTO meta VALUES(?,?)',(name,json.dumps(value,sort_keys=True)))
 def _at_text(v,limit=AT_TEXT):
@@ -82,8 +88,8 @@ def _at_head(c):
  """(id, hash) of the newest entry, or the anchor left by the last prune, or (0, '') for an empty trail."""
  r=c.execute('SELECT id,hash FROM audit_trail ORDER BY id DESC LIMIT 1').fetchone()
  if r: return r[0],r[1]
- a=_at_meta(c,'audit_trail_anchor',{})
- return int(a.get('id',0)),str(a.get('hash',''))
+ a=as_anchor_of(c)
+ return a.get('id',0),a.get('hash','')
 def _at_who(c,key):
  """key_label, person, user id, computer and agent of a key, as they are now (an entry keeps them as they were)."""
  if key=='web': return dict(key_label='Portal',person='Owner',user='',computer='',agent='')
@@ -93,12 +99,32 @@ def _at_who(c,key):
  user,name=_person_of(c,key); info=_info(r['info'])
  computer=info.get('hostname') or _pc(r['fingerprint'] or '')
  return dict(key_label=_key_label(c,key),person=name or 'Owner',user=user or '',computer=str(computer)[:120],agent=str(info.get('agent',''))[:60])
-def _at_insert(c,fields):
- """Add one entry inside the caller's transaction (BEGIN IMMEDIATE, so two writers never chain onto the same entry)."""
- last_id,last_hash=_at_head(c)
+def _at_notice(c,why):
+ """The entry that says the trail was changed by something other than this hub (hubstore/audit_sign.py)."""
+ return _at_insert(c,_at_notice_fields(why),look=False)
+def _at_notice_fields(why):
+ return dict(at=round(time.time(),3),kind='change',outcome='failed',op=AS_OP,target='audit trail',project='',key='',key_label='',person='',user='',session='',agent='',
+  computer='',address='',via='hub',detail=json.dumps(dict(reason='error',why=why),sort_keys=True,ensure_ascii=False))
+def at_notice():
+ """Look whether the trail is as this hub left it, and record what is not. Run before the hub's own check. Returns what was wrong, or ''."""
+ with _AT_LOCK:
+  with connect() as c:
+   c.execute('BEGIN IMMEDIATE'); why=as_wrong(c)
+   if why: row=_at_notice(c,why); as_settle(c); row['told']=why; row['lost']='' if as_stored(c,row) else why
+  if why: as_wrote(row)
+ return why
+def _at_insert(c,fields,look=True):
+ """Add one entry inside the caller's transaction (BEGIN IMMEDIATE, so two writers never chain onto the same entry). The caller says as_wrote after the
+ commit. When the trail lost its newest entries since the last one, that is said first (hubstore/audit_sign.py; look=False: it was looked at already)."""
+ why=as_wrong(c) if look else ''; lost=''
+ if why:
+  said=_at_notice(c,why); as_settle(c)
+  if not as_stored(c,said): lost=why
+ last_id,last_hash=_at_head(c); as_begin(c,(last_id,last_hash))
  row=dict(fields,id=last_id+1)
- row['hash']=_at_hash(last_hash,row); row['prev']=last_hash
- c.execute('INSERT INTO audit_trail(id,at,kind,outcome,op,target,project,key,key_label,person,user,session,agent,computer,address,via,detail,prev,hash) VALUES(:id,:at,:kind,:outcome,:op,:target,:project,:key,:key_label,:person,:user,:session,:agent,:computer,:address,:via,:detail,:prev,:hash)',row)
+ row['hash']=_at_hash(last_hash,row); row['prev']=last_hash; row['sig']=as_entry(c,row['id'],row['hash'])
+ c.execute('INSERT INTO audit_trail(id,at,kind,outcome,op,target,project,key,key_label,person,user,session,agent,computer,address,via,detail,prev,hash,sig) VALUES(:id,:at,:kind,:outcome,:op,:target,:project,:key,:key_label,:person,:user,:session,:agent,:computer,:address,:via,:detail,:prev,:hash,:sig)',row)
+ row['told']=why; row['lost']=lost or ('' if as_stored(c,row) else 'The database did not keep an entry of the audit trail that the hub wrote.')
  return row
 def audit_trail_record(op,outcome='ok',kind='change',key='',target='',project='',session='',agent='',address='',via='',detail=None,key_label='',at=None,
  computer='',person=''):
@@ -108,20 +134,23 @@ def audit_trail_record(op,outcome='ok',kind='change',key='',target='',project=''
  if outcome not in AT_OUTCOMES: raise ValueError('outcome must be ok, refused or failed')
  if kind not in AT_KINDS: raise ValueError('kind must be change, read or sign-in')
  text=json.dumps(detail,sort_keys=True,ensure_ascii=False,default=str) if detail else ''
+ if text: text=json.dumps(json.loads(text),sort_keys=True,ensure_ascii=False)   # 1.284.0: names that were numbers sort as words, as they do in a copy
  raw=text; limit=AT_DETAIL-40
  while len(text)>AT_DETAIL:   # quotes inside the cut text are escaped again, so shrink it until the whole fits
   keep={k:detail[k] for k in AT_KEEP if isinstance(detail,dict) and k in detail}   # 1.83.0: why it was refused stays whole
   text=json.dumps(dict(keep,cut=_cut(raw,max(limit-len(json.dumps(keep)),40))),sort_keys=True,ensure_ascii=False); limit=limit*3//4
- with _AT_LOCK, connect() as c:
-  c.execute('BEGIN IMMEDIATE')
-  who=_at_who(c,key)
-  if key_label: who['key_label']=key_label
-  if computer: who['computer']=computer
-  if person: who['person']=person
-  fields=dict(at=round(time.time() if at is None else float(at),3),kind=kind,outcome=outcome,op=_at_text(op,80),target=_at_text(target),project=_at_text(project,80),
-   key=_at_text(key,80),session=_at_text(session,120),address=_at_text(address,80),via=_at_text(via,20),detail=text,
-   **{k:_at_text(v,120) for k,v in who.items() if k!='agent'},agent=_at_text(agent or who['agent'],60))
-  return _at_insert(c,fields)['id']
+ with _AT_LOCK:
+  with connect() as c:
+   c.execute('BEGIN IMMEDIATE')
+   who=_at_who(c,key)
+   if key_label: who['key_label']=key_label
+   if computer: who['computer']=computer
+   if person: who['person']=person
+   fields=dict(at=round(time.time() if at is None else float(at),3),kind=kind,outcome=outcome,op=_at_text(op,80),target=_at_text(target),project=_at_text(project,80),
+    key=_at_text(key,80),session=_at_text(session,120),address=_at_text(address,80),via=_at_text(via,20),detail=text,
+    **{k:_at_text(v,120) for k,v in who.items() if k!='agent'},agent=_at_text(agent or who['agent'],60))
+   row=_at_insert(c,fields)
+  as_wrote(row); return row['id']   # after the commit, before anybody else writes
 # ---- refusals and failures (1.83.0) ------------------------------------------------------------------------------------------------------
 def audit_trail_why(text,limit=AT_WHY):
  """The hub's message for a refusal or failure as an entry keeps it: one line, anything that looks like a secret removed, at most limit."""
@@ -173,18 +202,19 @@ def audit_trail_flush():
  return len(pending)
 def _at_import_legacy():
  """Copy the older portal audit log into the trail once, oldest first, so the trail starts with everything the hub already knew."""
- with _AT_LOCK, connect() as c:
-  c.execute('BEGIN IMMEDIATE')
-  if c.execute("SELECT 1 FROM meta WHERE key='audit_trail_imported'").fetchone(): return 0
-  rows=c.execute('SELECT at,actor,operation,target FROM audit ORDER BY id').fetchall()
-  for r in rows:
-   actor=r['actor'] or 'web'
-   _at_insert(c,dict(at=round(float(r['at'] or 0),3),kind='change',outcome='ok',op=_at_text(r['operation'],80),target=_at_text(r['target']),project='',
-    key='web' if actor=='web' else '',key_label='Portal' if actor=='web' else _at_text(actor,120),person='Owner' if actor=='web' else '',user='',session='',agent='',
-    computer='',address='',via='earlier log',detail=''))
-  _at_meta_set(c,'audit_trail_imported',{'at':time.time(),'rows':len(rows)})
-  return len(rows)
-_at_import_legacy()
+ with _AT_LOCK:
+  with connect() as c:
+   c.execute('BEGIN IMMEDIATE'); row=None; told=lost=''
+   if c.execute("SELECT 1 FROM meta WHERE key='audit_trail_imported'").fetchone(): return 0
+   rows=c.execute('SELECT at,actor,operation,target FROM audit ORDER BY id').fetchall()
+   for r in rows:
+    actor=r['actor'] or 'web'
+    row=_at_insert(c,dict(at=round(float(r['at'] or 0),3),kind='change',outcome='ok',op=_at_text(r['operation'],80),target=_at_text(r['target']),project='',
+     key='web' if actor=='web' else '',key_label='Portal' if actor=='web' else _at_text(actor,120),person='Owner' if actor=='web' else '',user='',session='',agent='',
+     computer='',address='',via='earlier log',detail=''),look=row is None); told=told or row['told']; lost=lost or row['lost']
+   _at_meta_set(c,'audit_trail_imported',{'at':time.time(),'rows':len(rows)})
+  if row: as_wrote(dict(row,told=told,lost=lost))
+ return len(rows)
 
 # ---- settings -----------------------------------------------------------------------------------------------------------------------------
 HOST_RE=re.compile(r'[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\]|[0-9A-Fa-f:.]{2,45}')
@@ -192,7 +222,10 @@ HEADER_NAME_RE=re.compile(r'[A-Za-z0-9-]{1,64}')
 AT_HEADER_PURPOSE='audit-webhook-header'
 def _at_settings(c):
  s=dict(AT_DEFAULTS); s.update({k:v for k,v in _at_meta(c,'audit_trail',{}).items() if k in ('reads','keep_days','max_rows','syslog','webhook')})
+ for k,(least,most) in AT_LIMITS.items():   # 1.284.0: a value the portal would refuse, put in by other ways, is taken as the nearest it allows
+  v=s[k]; s[k]=min(max(v,least),most) if isinstance(v,int) and not isinstance(v,bool) else AT_DEFAULTS[k]
  w=s.get('webhook')
+ if isinstance(w,dict) and not isinstance(w.get('header') or '',str): w=s['webhook']=dict(w,header='',header_lost=True)
  if isinstance(w,dict) and w.get('header'):   # 1.99.0: the header (often a SIEM's token) is sealed in the database; an older hub's plain one reads as is
   from hubstore.sealed import SEAL_PREFIX, SealError, unseal
   if w['header'].startswith(SEAL_PREFIX):
@@ -235,9 +268,9 @@ def audit_trail_settings():
   n,oldest=c.execute('SELECT COUNT(*),MIN(at) FROM audit_trail').fetchone()
   head_id,head_hash=_at_head(c)
   fw=_at_meta(c,'audit_trail_forward',{})
-  recent=c.execute('SELECT key_label,op FROM audit_trail ORDER BY id DESC LIMIT 20000').fetchall()
+  recent=c.execute('SELECT key_label,op FROM audit_trail ORDER BY id DESC LIMIT 20000').fetchall(); signing=as_view(c)
  return dict(settings=_at_public(s),reads_now=s['reads']=='on' or (s['reads']=='auto' and multi),multi=multi,entries=n,oldest=oldest,
-  head=dict(id=head_id,hash=head_hash),forward={k:{f:v for f,v in (fw.get(k) or {}).items() if f in ('cursor','last_ok','last_error','failures','sent')} for k in ('syslog','webhook') if s.get(k)},
+  signing=signing,head=dict(id=head_id,hash=head_hash),forward={k:{f:v for f,v in (fw.get(k) or {}).items() if f in ('cursor','last_ok','last_error','failures','sent')} for k in ('syslog','webhook') if s.get(k)},
   who=sorted({r[0] for r in recent if r[0]})[:200],ops=sorted({r[1] for r in recent if r[1]})[:300])
 _AT_SHARED=ipaddress.ip_network('100.64.0.0/10')
 def _at_ip_blocked(ip,allow_private=False,allow_loopback=False):
@@ -307,6 +340,7 @@ def audit_trail_settings_set(reads=None,keep_days=None,max_rows=None,syslog=None
  with _AT_LOCK, connect() as c:
   c.execute('BEGIN IMMEDIATE')
   s=_at_settings(c); fw=_at_meta(c,'audit_trail_forward',{}); head_id=_at_head(c)[0]
+  if keep_days is not None or max_rows is not None: s.update(as_limits_known(c))   # what the caller does not name stays as the owner last set it
   if reads is not None:
    if reads not in AT_READS: raise ValueError('reads must be auto, on or off')
    s['reads']=reads
@@ -323,7 +357,9 @@ def audit_trail_settings_set(reads=None,keep_days=None,max_rows=None,syslog=None
    if new!=s.get(name): fw[name]=dict(cursor=head_id,failures=0,sent=0)
    s[name]=new
   _at_meta_set(c,'audit_trail',_at_stored(s))
+  as_begin(c,_at_head(c)); limits=as_limits_set(c,s['keep_days'],s['max_rows']) if keep_days is not None or max_rows is not None else None
   _at_meta_set(c,'audit_trail_forward',fw)
+ as_limits_took(limits)
  return audit_trail_settings()
 
 # ---- reading, export and the chain check --------------------------------------------------------------------------------------------------
@@ -362,7 +398,7 @@ def _at_row(r,full=False):
  out={k:r[k] for k in AT_FIELDS}
  try: out['detail']=json.loads(r['detail']) if r['detail'] else {}
  except ValueError: out['detail']={'text':r['detail']}
- if full: out['prev']=r['prev']; out['hash']=r['hash']
+ if full: out['prev']=r['prev']; out['hash']=r['hash']; out['sig']=r['sig']
  else: out['hash']=r['hash'][:12]
  return out
 def audit_trail_list(q='',outcome='',kind='',who='',project='',op='',since=None,until=None,before_id=None,after_id=None,limit=100,reason=''):
@@ -393,23 +429,23 @@ def audit_trail_export(format='csv',q='',outcome='',kind='',who='',project='',op
  audit_trail_flush()
  with connect() as c:
   rows=c.execute(f'SELECT * FROM (SELECT * FROM audit_trail{where} ORDER BY id DESC LIMIT ?) ORDER BY id',(*args,limit+1)).fetchall()
-  head_id,head_hash=_at_head(c)
+  head_id,head_hash=_at_head(c); public=as_public(c)
  truncated=len(rows)>limit; rows=rows[-limit:] if truncated else rows
  entries=[_at_row(r,full=True) for r in rows]
  stamp=time.strftime('%Y%m%d-%H%M%S',time.gmtime())
  if format=='json':
-  content=json.dumps(dict(exported=_at_iso(time.time()),head=dict(id=head_id,hash=head_hash),truncated=truncated,
+  content=json.dumps(dict(exported=_at_iso(time.time()),head=dict(id=head_id,hash=head_hash),**public,truncated=truncated,
    filters={k:v for k,v in dict(q=q,outcome=outcome,kind=kind,who=who,project=project,op=op,since=since,until=until,reason=reason).items() if v not in ('',None)},
    entries=[dict(e,time=_at_iso(e['at'])) for e in entries]),ensure_ascii=False,indent=1)
  else:
   buf=io.StringIO(); w=csv.writer(buf)
-  cols=['id','time','outcome','kind','op','target','project','person','key_label','key','session','agent','computer','address','via','reason','why','detail','prev','hash']
+  cols=['id','time','outcome','kind','op','target','project','person','key_label','key','session','agent','computer','address','via','reason','why','detail','prev','hash','sig']
   w.writerow(cols)
   for e in entries:
    d=e['detail'] if isinstance(e['detail'],dict) else {}
    w.writerow([_at_csv_cell(x) for x in (e['id'],_at_iso(e['at']),e['outcome'],e['kind'],e['op'],e['target'],e['project'],e['person'],e['key_label'],e['key'],
     e['session'],e['agent'],e['computer'],e['address'],e['via'],d.get('reason',''),d.get('why',''),
-    json.dumps(e['detail'],ensure_ascii=False,sort_keys=True) if e['detail'] else '',e['prev'],e['hash'])])
+    json.dumps(e['detail'],ensure_ascii=False,sort_keys=True) if e['detail'] else '',e['prev'],e['hash'],e['sig'])])
   content=buf.getvalue()
  return dict(filename=f'audit-trail-{stamp}.{format}',mime='text/csv' if format=='csv' else 'application/json',content=content,count=len(entries),truncated=truncated)
 AT_PROBLEM_ROWS=20000   # most refused or failed entries one summary reads
@@ -436,42 +472,107 @@ def audit_trail_problems(days=7,project=''):
   by_reason=top(counts['reason']),by_op=top(counts['op']),by_agent=top(counts['agent']),by_computer=top(counts['computer']),by_person=top(counts['person']),
   newest=[_at_row(r) for r in rows[:10]],unrecorded=AT_PROBLEM_FAILED[0])
 def audit_trail_verify():
- """Admin (portal): check the whole chain. ok, how many entries were checked, the newest entry's id and hash (copy it somewhere else: a later
- check that does not reach it again shows the trail was rewritten), and the first entry where the chain breaks, if any."""
+ """Admin (portal): check the whole chain and every signature. ok, how many entries were checked, the newest entry's id and hash (copy it somewhere
+ else: a later check that does not reach it again shows the trail was rewritten), the first entry where the chain breaks, if any, and signing (state
+ signed, partly, broken or none, and in words what has no good signature; hubstore/audit_sign.py)."""
+ v=at_check(0)
+ try: as_keep(v)
+ except Exception: pass   # a full or busy database: the answer counts all the same
+ v.pop('cut',None); return v
+def at_check(pause):
+ """audit_trail_verify, resting pause seconds after each page (the hub's own daily check)."""
+ for _ in range(4):
+  with connect() as c: before=_at_meta(c,'audit_trail_anchor',{})
+  try: v=_at_verify(pause)
+  except Again: as_forget_check(); continue   # what this process checked before was changed: everything again
+  except Exception as e:
+   if not isinstance(e,(ValueError,TypeError,LookupError)) and 'decode' not in str(e): raise   # a busy database: at the next look
+   return dict(ok=False,checked=0,problem=dict(id=0,why=f'the check could not go through the trail ({type(e).__name__})'),anchor=None,head=None,signing=dict(state='broken',since=None,start=None,signed=0,without=None,strange=None,words=''))
+  with connect() as c: same=before==_at_meta(c,'audit_trail_anchor',{})
+  if v['ok'] or same: break   # old entries went meanwhile: look again
+ return v
+def _at_verify(pause):
  with connect() as c:
-  anchor=_at_meta(c,'audit_trail_anchor',{})
-  prev=str(anchor.get('hash','')); expect=int(anchor.get('id',0))+1
-  checked=0; last=None; after=0
+  anchor=as_anchor_of(c); look=Look(c,anchor)
+  prev=anchor.get('hash',''); expect=anchor.get('id',0)+1
+  checked=0; last=None; after=0; shown={k:v for k,v in anchor.items() if k!='sig'} or None
+  bad=lambda id,why,**more: dict(ok=False,checked=checked,problem=dict(id=id,why=why),anchor=shown,head=_at_head_view(last),signing=look.result(False),**more)
   while True:
-   rows=c.execute('SELECT * FROM audit_trail WHERE id>? ORDER BY id LIMIT 5000',(after,)).fetchall()
+   rows,unread=_at_page(c,after,5000)
+   if unread: return bad(unread,'it cannot be read')
    if not rows: break
    for r in rows:
-    if expect is not None and r['id']!=expect: return dict(ok=False,checked=checked,problem=dict(id=r['id'],why=f'entry {expect} is missing'),anchor=anchor or None,head=_at_head_view(last))
-    if r['prev']!=prev: return dict(ok=False,checked=checked,problem=dict(id=r['id'],why='it does not follow the entry before it (an entry was removed or changed)'),anchor=anchor or None,head=_at_head_view(last))
-    if _at_hash(prev,r)!=r['hash']: return dict(ok=False,checked=checked,problem=dict(id=r['id'],why='its fields do not match its hash (it was changed)'),anchor=anchor or None,head=_at_head_view(last))
+    if r['id']!=expect: return bad(r['id'],f'entry {expect} is missing')
+    why=_at_wrong_row(prev,r) or look.entry(r)
+    if why: return bad(r['id'],why)
     prev=r['hash']; expect=r['id']+1; checked+=1; last=r
    after=rows[-1]['id']
- return dict(ok=True,checked=checked,anchor=anchor or None,head=_at_head_view(last) or (dict(id=int(anchor.get('id',0)),hash=prev,at=None) if anchor else None))
+   if pause: time.sleep(pause)
+  cut=as_wrong(c)
+ if cut: return bad(expect-1,cut,cut=True)
+ return dict(ok=True,checked=checked,anchor=shown,head=_at_head_view(last) or (dict(id=anchor['id'],hash=prev,at=None) if anchor else None),signing=look.result(True))
+def _at_page(c,after,most):
+ """(the entries after an id, None), or ([], id) with the first one the database cannot hand out."""
+ try: return c.execute('SELECT * FROM audit_trail WHERE id>? ORDER BY id LIMIT ?',(after,most)).fetchall(),None
+ except Exception:
+  for (id,) in c.execute('SELECT id FROM audit_trail WHERE id>? ORDER BY id LIMIT ?',(after,most)).fetchall():
+   try: c.execute('SELECT * FROM audit_trail WHERE id=?',(id,)).fetchone()
+   except Exception: return [],id
+  raise
+def _at_wrong_row(prev,r):
+ if r['prev']!=prev: return 'it does not follow the entry before it (an entry was removed or changed)'
+ try: return '' if _at_hash(prev,r)==r['hash'] else 'its fields do not match its hash (it was changed)'
+ except Exception: return 'its fields cannot be read (it was changed)'
 def _at_head_view(r): return dict(id=r['id'],hash=r['hash'],at=r['at']) if r else None
+AT_PRUNE=250               # entries checked and removed in one transaction, so that new ones wait only a moment
 def audit_trail_prune(now=None):
  """Remove entries older than the kept days, and the oldest past the kept count. The newest removed entry becomes the anchor the chain check
- starts from. Run by the background audit thread; returns how many went."""
- now=time.time() if now is None else now
- with _AT_LOCK, connect() as c:
-  c.execute('BEGIN IMMEDIATE')
-  s=_at_settings(c)
-  cut=c.execute('SELECT MAX(id) FROM audit_trail WHERE at<?',(now-s['keep_days']*86400,)).fetchone()[0] or 0
-  over=c.execute('SELECT id FROM audit_trail ORDER BY id DESC LIMIT 1 OFFSET ?',(s['max_rows'],)).fetchone()
-  if over: cut=max(cut,over[0])
-  # 1.55.0: a legal hold keeps its project's and its person's entries, and the chain is one line, so nothing from the oldest of them on goes
-  if cut and c.execute('SELECT 1 FROM legal_holds WHERE ended IS NULL LIMIT 1').fetchone():
-   held=c.execute(f'SELECT MIN(id) FROM audit_trail WHERE id<=? AND (project IN {HELD_PROJECTS} OR user IN {HELD_USERS})',(cut,)).fetchone()[0]
-   if held: cut=held-1
-  if not cut: return 0
-  last=c.execute('SELECT id,hash,at FROM audit_trail WHERE id<=? ORDER BY id DESC LIMIT 1',(cut,)).fetchone()
-  gone=c.execute('DELETE FROM audit_trail WHERE id<=?',(cut,)).rowcount
-  if last: _at_meta_set(c,'audit_trail_anchor',dict(id=last['id'],hash=last['hash'],at=last['at'],pruned=int(_at_meta(c,'audit_trail_anchor',{}).get('pruned',0))+gone))
-  return gone
+ starts from. Run by the background audit thread; returns how many went. Since 1.284.0 only entries that check out go: when one was changed, nothing
+ is removed any more, and an entry says so (the hub's signature under the anchor must not cover up a change)."""
+ now=time.time() if now is None else now; total=0
+ while True:
+  gone,why=_at_prune_some(now); total+=gone
+  if why:
+   with _AT_LOCK:
+    with connect() as c:
+     c.execute('BEGIN IMMEDIATE'); row=None if as_said(c,why) else _at_insert(c,_at_notice_fields(why))
+    if row: as_wrote(row)
+  if gone<AT_PRUNE: return total
+  time.sleep(0.02)
+def _at_prune_some(now):
+ with _AT_LOCK:
+  with connect() as c: gone,why,new=_at_prune_rows(c,now)
+  if new: as_anchored(new)   # after the commit
+ return gone,why
+def _at_prune_rows(c,now):
+ c.execute('BEGIN IMMEDIATE')
+ if as_wrong(c): return 0,'',None   # the next entry says so first
+ limits=as_limits(c)
+ if not limits: return 0,'',None   # said already (as_wrong)
+ days,most=limits
+ cut=c.execute('SELECT MAX(id) FROM audit_trail WHERE at<?',(now-days*86400,)).fetchone()[0] or 0
+ over=c.execute('SELECT id FROM audit_trail ORDER BY id DESC LIMIT 1 OFFSET ?',(most,)).fetchone()
+ if over: cut=max(cut,over[0])
+ # 1.55.0: a legal hold keeps its project's and its person's entries, and the chain is one line, so nothing from the oldest of them on goes
+ if cut and c.execute('SELECT 1 FROM legal_holds WHERE ended IS NULL LIMIT 1').fetchone():
+  held=c.execute(f'SELECT MIN(id) FROM audit_trail WHERE id<=? AND (project IN {HELD_PROJECTS} OR user IN {HELD_USERS})',(cut,)).fetchone()[0]
+  if held: cut=held-1
+ if not cut: return 0,'',None
+ # what goes must check out, and the entry after it too: its signature stands for all before it
+ rows,unread=_at_page(c,0,AT_PRUNE+1); a=as_anchor_of(c)
+ if unread: return 0,f'Old entries are not removed any more, because entry {unread} cannot be read.',None
+ prev,expect=a.get('hash',''),a.get('id',0)+1; keys=as_prune_keys(c)
+ for r in rows:
+  if r['id']>cut+1: break
+  why=f'entry {expect} is missing' if r['id']!=expect else _at_wrong_row(prev,r) or ('' if as_fits(c,r,keys) else 'its signature does not fit')
+  if why: return 0,f'Old entries are not removed any more, because entry {r["id"]} does not check out: {why}.',None
+  prev,expect=r['hash'],r['id']+1
+ gone=[r for r in rows[:AT_PRUNE] if r['id']<=cut]
+ if not gone: return 0,'',None
+ as_begin(c,_at_head(c)); last=gone[-1]; foreign,fresh=as_foreign(c,a,days); c.execute('DELETE FROM audit_trail WHERE id<=?',(last['id'],)); before=a.get('pruned')
+ new=as_anchor(c,dict(id=last['id'],hash=last['hash'],at=last['at'],pruned=(before if isinstance(before,int) else 0)+len(gone),**({'foreign':foreign} if foreign else {})))
+ _at_meta_set(c,'audit_trail_anchor',new); why=f'The entries up to {foreign[0]} were removed by something other than this hub, or by an older version of it, or before it got a new web token.' if fresh else ''
+ return len(gone),why,dict(new,again=as_again(c,new))
 
 # ---- forwarding to a syslog server or a webhook ---------------------------------------------------------------------------------------------
 AT_TIMEOUT=10
@@ -566,3 +667,4 @@ def audit_trail_key_of(token):
  with connect() as c:
   r=c.execute('SELECT id FROM tokens WHERE hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
  return r[0] if r else ''
+_at_import_legacy()   # last: an entry needs everything above

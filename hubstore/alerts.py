@@ -6,8 +6,12 @@ from hubstore.faults import alert_cleared_words, disk_full_lately, loop_alert_id
 from hubstore.lookups import _restricted
 from hubstore.notify_retry import NR_FAILING, NR_PAUSED, nr_alerts, nr_cleared, nr_quiet
 from hubstore.atrest import atrest_alerts
+from hubstore.audit_sign import audit_sign_alerts
 from hubstore.offsite import offsite_alerts
 from hubstore.backup_full import backup_full_alerts
+from hubstore.places import alert_line, place_project, place_wrong
+from hubstore.alert_faults import failed_open, failed_told, failed_words, faults_tidy
+from hubstore.computer_use import cu_back_words, cu_off_alerts
 from hubstore.settings import BACKUP_HOURS, DATA, LOW_DISK, SILENT_MINUTES, STARTED
 
 def alerts():
@@ -20,16 +24,22 @@ def alerts():
  for p in loop_problems():   # 1.228.0: a background job that keeps failing (hubstore/faults.py)
   if p['alert']: add(loop_alert_id(p['name']),'error',loop_words(p))
  with connect() as c:
+  try:
+   from hubstore.client_rounds import cr_alerts   # 1.265.0, here because client_rounds comes later (store.py MODULES)
+   for a in cr_alerts(c): add(*a)
+  except Exception: pass
+  began={r[0][6:]:float(r[1]) for r in c.execute("SELECT key,value FROM meta WHERE key LIKE 'alert:%'")}
   b=_backup_state(c)
   if b['enabled']:
    if b['last_error'] and b['last_attempt']>=b['last_ok']: add('backup-failed','error','The last database backup failed: '+b['last_error'])
    elif now-max(b['last_ok'],STARTED)>2*BACKUP_HOURS*3600: add('backup-stale','warn','No database backup has succeeded for '+str(round((now-max(b['last_ok'],STARTED))/3600))+' hours')
   for a in backup_full_alerts(c,now): add(*a)   # 1.104.0: the last full restore test of a backup failed
   for a in offsite_alerts(c,now): add(*a)   # off-disk copies: failed, overdue, drill failed, not fetched, recovery key not written down
+  for a in audit_sign_alerts(c,now): add(*a)   # 1.284.0: the audit trail was changed or cut, or has entries without a good signature
   for a in atrest_alerts(c,now): add(*a)   # 1.102.0: encrypted values do not open, recovery key not written down, keys over plain HTTP
   for a in nr_alerts(c,now): add(*a)   # 1.238.0: an alert destination that fails, or that the hub paused (hubstore/notify_retry.py)
-  failed=c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND kind<>'wake' AND finished>?",(now-7*86400,)).fetchone()[0]
-  if failed: add('tasks-failed','warn',f'{failed} device task(s) failed in the last 7 days')
+  failed=failed_open(c,now)   # 1.262.0: what still fails, by name; what was put right is over (hubstore/alert_faults.py)
+  if failed: add('tasks-failed','warn',failed_words(failed)); out[-1]['told']=failed_told(c,failed)
   held=c.execute("SELECT count(*) FROM tasks WHERE status='held'").fetchone()[0]
   try:
    from hubstore.deps import deps_alerts   # here, not at the top: deps comes later (store.py MODULES)
@@ -56,23 +66,24 @@ def alerts():
   if stop: add('agents-stopped','warn',('Every agent is stopped: all keys are paused' if stop['mode']=='pause' else 'Every agent is stopped: the hub is read-only for agents')
                +' (Settings, Security, Agent guardrails)')
   if SILENT_MINUTES>0 and not (stop and stop['mode']=='pause'):   # a paused home device cannot check in: that is the switch, not a fault
-   for r in c.execute('SELECT DISTINCT t.id,t.label,t.last_seen FROM tokens t JOIN homes h ON h.device=t.id').fetchall():
-    if now-(r['last_seen'] or 0)>SILENT_MINUTES*60 and now-STARTED>SILENT_MINUTES*60:  # after a restart, give it time to check in first
-     add('home-silent:'+r['id'],'error',f"Home device {r['label']} has not contacted the hub for "+(f"{round((now-r['last_seen'])/60)} minutes" if r['last_seen'] else 'a long time'))
-  began={r[0][6:]:float(r[1]) for r in c.execute("SELECT key,value FROM meta WHERE key LIKE 'alert:%'")}
+   for a in cu_off_alerts(c,now,began): add(*a)   # 1.262.0: after a start, time to check in first; a computer that comes and goes only when work waits (hubstore/computer_use.py)
  for a in out: a['since']=began.get(a['id'],now)
  return out
 def alerts_tick():
  """Background: remember when each alert began. Returns the lines to send out: one per alert that appeared, one per alert that cleared."""
- current={a['id']:a for a in alerts()}
+ current={a['id']:a for a in alerts()}; now=time.time()
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE')
+  c.execute('BEGIN IMMEDIATE'); faults_tidy(c,now)
   known={r[0][6:] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'alert:%'")}
   for id in current.keys()-known: _meta_set(c,'alert:'+id,time.time())
   known={id for id in known if id in current or not loop_unsure(id)}   # 1.228.0: a failing job is not "working again" just because the hub restarted
   for id in known-current.keys(): c.execute('DELETE FROM meta WHERE key=?',('alert:'+id,))
- over=['' if id.startswith('routine-skipped:') else nr_cleared(id) if id.startswith((NR_FAILING,NR_PAUSED)) else alert_cleared_words(id) for id in sorted(known-current.keys())]
- return [current[id]['text'] for id in sorted(current.keys()-known) if not nr_quiet(id)]+[line for line in over if line]
+  back={id:cu_back_words(c,id,now) for id in known-current.keys() if id.startswith(('home-silent:','home-waits:'))}
+ over=['' if id=='client-update' or id.startswith('routine-skipped:') else nr_cleared(id) if id.startswith((NR_FAILING,NR_PAUSED)) else back[id] if id in back else alert_cleared_words(id) for id in sorted(known-current.keys())]
+ return [_alert_words(current[id]) for id in sorted(current.keys()-known) if not nr_quiet(id)]+[line for line in over if line]
+def _alert_words(a):
+ """One line, with the place it opens: that problem on Status (1.262.0). told: a deploy's own alert said it already (hubweb/maintenance.py, alert_hub)."""
+ line=alert_line(a['text'],place_wrong(a['id'])); line.told=bool(a.get('told')); return line
 def alerts_pending(device_id):
  """Device: the hub's current alerts, for this computer's receiver to show as a desktop notification. A restricted key gets none."""
  with connect() as c:

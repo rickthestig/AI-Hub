@@ -231,6 +231,9 @@ def person_set(id: str,name: str | None=None,role: str | None=None,disabled: boo
    if not isinstance(note,str): raise ValueError('note must be text')
    r['note']=' '.join(note.split())[:NOTE_MAX]
   c.execute('UPDATE users SET name=?,role=?,disabled=?,note=? WHERE id=?',(r['name'],r['role'],r['disabled'],r['note'],id))
+  if before['disabled'] and not r['disabled']:
+   from hubstore.signin_rules import person_kept
+   person_kept(c,id)   # 1.282.0: turned on again, so the unused people rule counts from now
   if r['disabled'] and not before['disabled']:
    from hubstore.calendar_feed import cf_forget_person   # here: it comes later (store.py MODULES)
    cf_forget_person(c,id)   # 1.255.0: their calendar address opens without a sign-in, so it stops for good and does not come back with them

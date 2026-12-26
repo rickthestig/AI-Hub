@@ -30,6 +30,7 @@ from hubstore.holders import _key_label, holder as _holder
 from hubstore.lookups import _manifest, project
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision
 from hubstore.policy import Forbidden
 from hubstore.reviews import DIFF_SOURCES, _udiff
 from hubstore.revisions import _check_manifest, _commit, _stored_text
@@ -109,7 +110,7 @@ def _announce(ref):
    r=_row(c,ref); p=project(c,r['project']); deciders=_deciders(c,r['project'],r['key'])
   n=r['files']
   notify_event('approvals',f"Clash to settle in {_cut(p['name'],60)}",f"{r['who']} and another save changed the same lines ({n} file{'' if n==1 else 's'}). "
-               'Open Settings, Approvals in the hub and pick what to keep on the clash screen.',people=deciders)
+               'Open Settings, Approvals in the hub and pick what to keep on the clash screen.',people=deciders,open=place_decision('clash:'+ref))
  except Exception: pass
 def _deciders(c,project_id,key):
  try:
@@ -350,13 +351,15 @@ def _land(ref,by):
    return dict(item,key=r['key'],done=dict(revision=None,unchanged=True))
   _check_manifest(manifest)
   metadata=dict(summary=r['summary'] or 'Settled clash',prompt=(r['prompt']+'\n\n' if r['prompt'].strip() else '')+f'Kept after a clash (clash:{ref}) and settled by {by} on the clash screen.',
-                next_steps='',model='',device='',event_id='',merged_base=r['base_rev'],clash='clash:'+ref,settled_by=_cut(by,120))
+                next_steps='',model='',device='',event_id='change-'+r['ref'] if r['source']=='change' and r['ref'] else '',merged_base=r['base_rev'],clash='clash:'+ref,settled_by=_cut(by,120))
   token=APPROVED.set(r['project'])
   try: rev=p['revision']+1; warnings=_commit(c,r['project'],rev,metadata,manifest,r['key'],holder=_holder(r['key'],r['session'],c=c))
   finally: APPROVED.reset(token)
   c.execute("UPDATE clashes SET state='landed',decided_by=?,revision=?,error='',updated=? WHERE id=?",(_cut(by,120),rev,time.time(),ref)); _drop_files(c,ref)
   if r['source']=='change' and r['ref']:
    c.execute("UPDATE change_proposals SET state='approved',edits='[]',revision=?,decided_by=?,error='',updated=? WHERE id=? AND state='clash'",(rev,_cut(by,120),time.time(),r['ref']))
+   from hubstore.proposals import LANDED
+   for fn in LANDED: fn(c,r['ref'],rev)   # 1.271.0
   _tidy(c)
  return dict(item,key=r['key'],done=dict(revision=rev,**({'warnings':[str(w) for w in warnings]} if warnings else {})))
 def _decide(ref,decision,by,actor):

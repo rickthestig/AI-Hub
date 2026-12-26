@@ -135,7 +135,7 @@ class UndoStoreTests(unittest.TestCase):
   _widgets_clean(); self.addCleanup(_widgets_clean)
   note=store.widget_save(dict(kind='note',title='Reminders',text='Water the plants',size='wide'),page='projects')
   links=store.widget_save(dict(kind='links',title='Docs',links=[{'label':'Docs','url':'https://example.com/docs'}]),page='projects')
-  store.widget_layout_set('projects',dict(order=['right-now',note['id'],'approvals',links['id'],'agents-now'],size={note['id']:'wide'}))
+  store.widget_layout_set('projects',dict(v=2,order=['right-now',note['id'],'approvals',links['id'],'agents-now'],size={note['id']:'wide'}))
   store.widget_layout_set('status',dict(order=['checks',note['id']]))
   before=store.widgets_get()
   with store.connect() as c: stored=[dict(r) for r in c.execute('SELECT * FROM widget_layouts ORDER BY page')]
@@ -147,7 +147,7 @@ class UndoStoreTests(unittest.TestCase):
   with store.connect() as c: self.assertEqual([dict(r) for r in c.execute('SELECT * FROM widget_layouts ORDER BY page')],stored)
   # the page was arranged again meanwhile (which drops the deleted widget from the stored layout): it goes back at its place in the order
   got=store.widget_delete(note['id'],undo=True)
-  store.widget_layout_set('projects',dict(order=['approvals','right-now',links['id'],'agents-now']))
+  store.widget_layout_set('projects',dict(v=2,order=['approvals','right-now',links['id'],'agents-now']))
   store.undo_restore(got['undo'])
   lay=store.widgets_get()['layouts']
   self.assertEqual(lay['projects']['order'],['approvals',note['id'],'right-now',links['id'],'agents-now']); self.assertEqual(lay['projects']['size'],{note['id']:'wide'})
@@ -186,7 +186,7 @@ class UndoStoreTests(unittest.TestCase):
   self.assertIn('undo_restore',adm.ADMIN_ACTOR_OPS)
   self.assertIn('hubstore.undo',[m.__name__ for m in store.MODULES])
   self.assertLess([m.__name__ for m in store.MODULES].index('hubstore.undo'),[m.__name__ for m in store.MODULES].index('hubstore.memory'))
-  self.assertEqual(set(un.UNDO_KINDS),{'memory','routine','widget','widget_page','lesson','event_rule','task_template','again','bring_in','suggestion','plan','ready_mark','project_copy','person_task'})
+  self.assertEqual(set(un.UNDO_KINDS),{'memory','routine','widget','widget_page','lesson','event_rule','task_template','again','bring_in','suggestion','plan','ready_mark','project_copy','person_task','quick_note','my_words'})
   target,project,_,_,detail=audit_web.summary('undo_restore',{'id':'memory-ab'},dict(id='memory-ab',kind='memory',names=['x'],count=1,left=[],restored='memory "x"'))
   self.assertEqual((target,detail['restored']),('memory-ab','memory "x"'))   # the trail names what came back
   _,project,_,_,detail=audit_web.summary('memory_delete',{'project_id':'p1','name':'x','undo':True},{'deleted':True,'undo':'memory-ab'})

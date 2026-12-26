@@ -83,8 +83,9 @@ function shortcutsGroups(){
   const layer=document.documentElement.classList.contains('ui-layer'),single=shortcutsSingleOn();
   const groups=[
     ['Everywhere',[
-      ...(single?[['?','Show this list']]:[]),
+      ...(single?[['?','Show this list']]:[]),...(single&&typeof qnOpen==='function'?[['q','Write a quick note']]:[]),   // 1.292.0: quick-notes.js
       ['Mod+K','Open Jump to: go to a page, a setting, a project or a skill, or search your hub'],       // static/ui/command-palette.js
+      ...(typeof wdHear==='function'?[['/','In a box where you write to an agent: put in words you keep (My words)']]:[]),   // 1.305.0: my-words.js
       ['Mod+Enter','Send the form you are typing in: save a checkpoint, add to the board, save a memory, send a handoff'],   // this file
       ['Esc','Close a pop-up or a menu. In a search box that has text, clear the text first'],          // base.js, access-keys.js
     ]],
@@ -97,11 +98,13 @@ function shortcutsGroups(){
       ['Left / Right','Move to the tab before or after (Up and Down in the Settings side menu)'],       // detail.js, settings-page.js
       ['Home / End','Move to the first or the last tab'],
     ]],
-    ['Menus: New, More, a project\'s Tools',[['Up / Down','Move through the menu'],['Esc','Close the menu']]],   // home-calm.js, nav-simple.js, project-tools.js
+    ['Menus: New, More, a project\'s Tools',[['Up / Down','Move through the menu'],['Home / End','Move to the first or the last tool (Tools)'],['Esc','Close the menu']]],   // home-calm.js, nav-simple.js, project-tools.js
     ['A project\'s files',[
       ['Up / Down','Move through the rows of the file explorer'],                                       // file-explorer.js
       ['Backspace','Go up one folder'],
+      ['Up / Down, Enter','In Who wrote this: move through the lines, open the card of one (Shift picks several in Ask for a change)'],   // who-wrote.js, file-notes.js
     ]],
+    ...(single&&typeof nxNext==='function'?[['Going through what needs you',[['n','Go to the next one. In a change: the next file you have not read, and then the next one']]]]:[]),   // 1.301.0: go-through.js
     ['Reading a change',[                                                                               // guided-review.js
       ...(single?[['n / p','Go to the next or the previous file you have not read'],['r','Mark the open file as read and go on']]:[]),
       ['Up / Down','Move through the lines of a file'],['Enter','Write a note on the line'],
@@ -109,6 +112,8 @@ function shortcutsGroups(){
     ['The file editor',[
       ['Mod+S','Review your changes before saving'],                                                    // file-editor.js
       ['Tab / Shift+Tab','Indent or outdent the selected lines'],
+      ['Mod+F','Find and replace'],['Mod+G','Go to a line'],                                            // editor-tools.js
+      ['Mod+B / Mod+I / Mod+K','In Markdown: bold, italic, a link'],
       ['Esc Tab','Leave the editor with the keyboard: Esc, then Tab moves on'],
     ]],
     ['Jump to',[['Up / Down','Move through the list'],['Enter','Open the highlighted line'],['Esc','Close']]],
@@ -148,7 +153,7 @@ function shortcutsFill(d){
   });
   const label=el('label',undefined,'inline shortcuts-single'),box=el('input');
   box.type='checkbox';box.id='shortcuts-single';box.checked=shortcutsSingleOn();
-  label.append(box,'Use single-key shortcuts (?, / and g then a key)');
+  label.append(box,'Use single-key shortcuts (?, q, / and g then a key)');
   box.onchange=()=>{shortcutsSingleSet(box.checked);shortcutsFill(d);const again=document.getElementById('shortcuts-single');if(again)again.focus()};
   const why=el('p','Single keys never work while you type in a field or while a pop-up is open. Turn them off if they get in the way, for example with speech input. Kept in this browser.','muted small-note');
   body.replaceChildren(...groups,label,why);
@@ -225,6 +230,7 @@ function shortcutsKey(e,now=Date.now()){
     if(row&&shortcutsGo(row[1])){e.preventDefault();return 'go'}
     return '';
   }
+  if(e.key==='q'&&!e.shiftKey&&!e.repeat&&typeof qnOpen==='function'&&qnMay()){shortcutsG=0;e.preventDefault();qnOpen();return 'note'}   // 1.292.0
   if(e.key==='g'&&!e.shiftKey&&!e.repeat){shortcutsG=now;return 'wait'}
   shortcutsG=0;return '';
 }

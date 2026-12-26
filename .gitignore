@@ -9,3 +9,6 @@ __pycache__/
 deploy/demo/data/
 .env
 update.json
+client/.client-base/
+client/.client-versions/
+client/.client-trial/

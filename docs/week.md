@@ -1,6 +1,6 @@
 # The next seven days
 
-Hub 1.242.0. One page that shows what your hub will do this week, day by day. Open it from Home, **What runs next**, **See the next seven days**, or with Jump to
+Hub 1.242.0. One page that shows what your hub will do this week, day by day. Open it from the bell, **Coming up**, **See the next seven days**, or with Jump to
 (Ctrl K). On a phone it is a list, on a wide screen seven columns.
 
 ## What is on it
@@ -14,6 +14,7 @@ Hub 1.242.0. One page that shows what your hub will do this week, day by day. Op
 | Update window | when an approved hub update may install (hubs for more than one person, where a window is set) |
 | Sent later | [quick tasks and saved prompts](send-later.md) that wait for their time |
 | Board tasks | tasks and items with **Not before** |
+| Tasks for people | the day each is due; a late one stands on today (1.262.0). Only owners see them |
 
 - Press a line to open what it is.
 - Something that runs many times a day is one line: "12 times, 00:00 to 22:00".
@@ -23,7 +24,7 @@ Hub 1.242.0. One page that shows what your hub will do this week, day by day. Op
 
 ## See it in your calendar
 
-Hub 1.255.0. Your calendar app can show the same: Home, **What runs next**, **See it in your calendar** (also in the seven days, and with Jump to). It is off until you make it, and each
+Hub 1.255.0. Your calendar app can show the same: the bell, **Coming up**, **See it in your calendar** (also in the seven days, and with Jump to). It is off until you make it, and each
 owner has one of their own.
 
 1. Press **Make the address**. The hub asks you to sign in again.
@@ -38,7 +39,8 @@ owner has one of their own.
 | Routine, flow, scheduled test, saved prompt | "Routine", "Flow", "Scheduled test", "Sent later" | with its name, and the project's |
 | Automation window, update window, board task with "not before" | "Work may start by itself", "The hub may update", "Board task" | with the project's name |
 | Quick task sent later | "Sent later" | the same |
-| Never, either way | the words of a quick task, titles of board tasks, names of computers, reasons, notes, links, the hub's own address | the same |
+| Task for a person (1.262.0) | "A task is due", at nine when it has no time | the same |
+| Never, either way | the words of a quick task or of a task for a person, titles of board tasks, names of computers, reasons, notes, links, the hub's own address | the same |
 
 A name that looks like it holds a secret is blanked, and one that reads like an instruction to an AI agent is left out.
 
@@ -55,7 +57,7 @@ Code: `hubstore/calendar_feed.py`, `hubweb/calendar_web.py`, `static/js/calendar
 
 ## Good to know
 
-Work that waits for something other than a time, such as a rule, a save or another task, is not on it. Looking at the week sends nothing and changes nothing.
+Work that waits for something other than a time, such as a rule, a save or another task, is not on it. Work marked [When there is room](when-there-is-room.md) is listed above the days (hub 1.274.0). Looking at the week sends nothing and changes nothing.
 
 Owners, security admins and auditors see it. Only owners see the words of a quick task that is sent later; for the others its line says "A quick task". For scripts: `week_runs` (portal), next to `upcoming_runs` for the next hours. Code: `hubstore/week.py`,
 `static/js/week.js`; tests: `hub_tests/flows_cases.py`.

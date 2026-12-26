@@ -155,7 +155,7 @@ class P1LoginCredsHardeningTests(unittest.TestCase):
         self.assertTrue(assert_with('c5', 11))
 
     def test_wrong_password_does_not_burn_totp_step(self):
-        lc.password_set('correct-horse-battery-staple')
+        lc.password_set('copper-lantern-meadow-staple')
         secret = lc.totp_begin()['secret']
         now_step = int(time.time() // 30)
         lc.totp_confirm(lc._totp_code(secret, now_step - 1))
@@ -163,14 +163,14 @@ class P1LoginCredsHardeningTests(unittest.TestCase):
         cur_code = lc._totp_code(secret, now_step)
         self.assertFalse(lc.password_login('wrong-password-1234', cur_code, ip='203.0.113.10'))
         # Same valid TOTP code still works immediately with the right password
-        self.assertTrue(lc.password_login('correct-horse-battery-staple', cur_code, ip='203.0.113.10'))
+        self.assertTrue(lc.password_login('copper-lantern-meadow-staple', cur_code, ip='203.0.113.10'))
         # Replay after successful login is still blocked
-        self.assertFalse(lc.password_login('correct-horse-battery-staple', cur_code, ip='203.0.113.10'))
+        self.assertFalse(lc.password_login('copper-lantern-meadow-staple', cur_code, ip='203.0.113.10'))
 
         # Future step (now+1) also is not burned on wrong password
         next_code = lc._totp_code(secret, now_step + 1)
         self.assertFalse(lc.password_login('wrong-password-1234', next_code, ip='203.0.113.11'))
-        self.assertTrue(lc.password_login('correct-horse-battery-staple', next_code, ip='203.0.113.11'))
+        self.assertTrue(lc.password_login('copper-lantern-meadow-staple', next_code, ip='203.0.113.11'))
 
 
 class P1OAuthRegisterAndProxyTests(unittest.TestCase):
@@ -231,7 +231,7 @@ class P1SessionRevocationTests(unittest.TestCase):
 
     def setUp(self):
         self.t = tag()
-        lc.password_set('correct-horse-battery-staple')
+        lc.password_set('copper-lantern-meadow-staple')
         secret = lc.totp_begin()['secret']
         lc.totp_confirm(lc._totp_code(secret, int(time.time() // 30)))
         lc._put('portal_login', {'on': True})

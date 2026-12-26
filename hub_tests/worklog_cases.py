@@ -259,7 +259,7 @@ class ReleasePartsTests(unittest.TestCase):
   waiting,going=self.inbox(); self.assertEqual((len(waiting),going),(1,[])); self.assertIn('is not whole',waiting[0]['parts']['words'])
  def test_a_deploy_that_needs_a_yes_asks_once_when_the_save_is_whole(self):
   store.approval_rule_set('deploys','approve',project_id=self.p); asked=[]; key=store.tokens_create('agent-'+self.t)['id']; save_=lambda f,s: save(self.p,f,s,auth=key)
-  with unittest.mock.patch('hubstore.notify_events.alert_deploy_held',side_effect=lambda c,p,t,k,n,r,w: asked.append((p,r))):
+  with unittest.mock.patch('hubstore.notify_events.alert_deploy_held',side_effect=lambda c,p,t,k,n,r,w,task='': asked.append((p,r))):
    save_({'app.py':'v2\n'},'part 1 of 2'); self.assertEqual(asked,[]); waiting,going=self.inbox(); self.assertEqual((waiting,len(going)),([],1)); self.assertIn('asks for a yes',going[0]['parts']['words'])
    save_({'b.py':'x\n'},'part 2 of 2'); self.assertEqual(asked,[(self.p,rev(self.p))]); waiting,going=self.inbox(); self.assertEqual((len(waiting),going),(1,[])); self.assertEqual(held(self.p,self.d)['status'],'held')
    save_({'c.py':'x\n'},'one more'); self.assertEqual(len(asked),1)

@@ -14,6 +14,9 @@ stack folder, and `provision.py --build`. Now:
   three-way merge as client updates), and rebuilds the worker image with the checked build (worker_images.rebuild: the old image stays in
   use if the new one fails), only when no worker container runs. It reports how that went (`stack` in its worker report).
 
+Since hub 1.265.0 a computer whose owner switched on Update by themselves takes part in that round instead (hubstore/client_rounds.py): one
+computer first, then the others.
+
 Owners turn it off in Settings, Infrastructure, Docker worker updates (worker_updates_set). Off, computers still get the files when someone
 runs `aihub.py worker-stack update` there, and nothing is queued by itself."""
 import hashlib, json, time
@@ -105,7 +108,7 @@ def _stack_busy(c, device_id, now):
         keys = [x[0] for x in c.execute('SELECT id FROM tokens WHERE fingerprint=?', (r['fingerprint'],))]
     marks = ','.join('?' * len(keys))
     return bool(c.execute(f"""SELECT 1 FROM prompt_handoffs WHERE status='claimed' AND claimed_by IN ({marks}) AND created>=?
-                               AND (lease_until=0 OR lease_until>?) LIMIT 1""", (*keys, now - HANDOFF_DAYS * 86400, now)).fetchone())
+                               AND (lease_until=0 OR lease_until>?) LIMIT 1""", (*keys, now - HANDOFF_DAYS * 86400, int(now))).fetchone())   # lease_until is a whole number: PostgreSQL takes nothing else
 
 
 def worker_after_checkin(device_id, info):
@@ -121,11 +124,18 @@ def _worker_after_checkin(device_id, info):
     from hubweb.clients import _version, client_version   # hubweb imports store; here, not at the top
     if not device_id or device_id == 'web' or not isinstance(info, dict):
         return 'no device'
+    from hubstore.client_rounds import _cr_said, cr_after_checkin
     latest, mine = client_version(), str(info.get('client', ''))
     if not latest or not mine or _version(mine) >= _version(latest):
+        cr_after_checkin(device_id)   # 1.265.0: it may be the others' turn now
         return 'current'
+    if cr_after_checkin(device_id):   # 1.265.0: with Update by themselves on, this computer is in the round like the others
+        return 'in the round'
     if info.get('client_pin'):
         return 'pinned'
+    went = _cr_said(info)
+    if went and went['state'] == 'back' and went['version'] == latest:
+        return 'went back'   # 1.265.0: that version did not work there: a press in the portal tries it again, the hub by itself does not
     now = time.time()
     with connect() as c:
         if not _stack_on(c):

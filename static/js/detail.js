@@ -22,11 +22,11 @@ function showPane(name,focus){
 {
   const tabs=[...$('detail-tabs').querySelectorAll('[role=tab]')];
   for(const b of tabs){
-    b.onclick=()=>showPane(b.dataset.pane);
+    b.onclick=()=>{showPane(b.dataset.pane);if(typeof wdPaneUsed==='function')wdPaneUsed(b.dataset.pane)};   // 1.305.0: the tab you come back to (static/js/use-again.js)
     b.onkeydown=e=>{
       const i=tabs.indexOf(b);let j=null;
       if(e.key==='ArrowRight')j=(i+1)%tabs.length;else if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;
-      if(j!==null){e.preventDefault();showPane(tabs[j].dataset.pane,true)}
+      if(j!==null){e.preventDefault();showPane(tabs[j].dataset.pane,true);if(typeof wdPaneUsed==='function')wdPaneUsed(tabs[j].dataset.pane)}
     };
   }
 }
@@ -39,7 +39,7 @@ const PROJECT_PANELS=[['project-access-panel','project-access'],['removal-guard-
   ['peer-hubs-panel','peer-hubs'],['share-links-panel','share-links'],['progress-pages-panel','progress-pages'],['readme-refresh-panel','readme-refresh'],['deps-panel','deps'],['live-checks-panel','live-checks'],['event-rules-panel','event-rules'],['outside-panel','outside'],
   ['project-templates-panel','project-templates'],['project-secrets-panel','project-secrets'],['secret-checks-panel','secret-checks-project'],['impact-panel','impact'],
   ['project-members-panel','project-members-list'],['project-locks-panel','project-locks-list'],['project-scratch-panel','project-scratch-list'],
-  ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview'],['project-ready'],['project-copied-from'],['project-copy'],['settings-project-copy']];   // project-copied-from: 1.255.0 (static/js/project-copy.js); project-ready: 1.254.0 (static/js/project-ready.js); widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
+  ['project-state-settings'],['project-state-panel'],['board-work-panel'],['widgets-project'],['again-overview'],['unsaved-overview'],['app-errors-overview'],['project-ready'],['project-copied-from'],['project-copy'],['settings-project-copy']];   // project-copied-from: 1.255.0 (static/js/project-copy.js); project-ready: 1.254.0 (static/js/project-ready.js); widgets-project: 1.244.0 (static/js/widget-pages.js); again-overview: 1.249.0 (static/js/again.js)
 function projectPanelsBlank(){
   for(const id of ['overview-tools','project-environment','project-egress','history-older'])$(id)?.remove();
   for(const [id,body] of PROJECT_PANELS){const p=$(id);if(p)p.hidden=true;if(body)$(body)?.replaceChildren()}
@@ -61,7 +61,7 @@ let openSeq=0;
 async function openProject(id,revision){
   const seq=++openSeq,prevView=currentView,same=current&&current.id===id&&currentView==='detail';
   if(!same){
-    if(!current||current.id!==id)showPane('overview');
+    if(!current||current.id!==id)showPane(typeof wdPane==='function'?wdPane(id,revision):'overview');   // 1.305.0: a press opens the tab used last, an address its own
     if(!current||current.id!==id)projectPanelsBlank();
     view('detail');detailSkeleton();
   }
@@ -280,6 +280,7 @@ function projectShortcuts(project){
     const section=$(id);
     if(!section||section.hidden){notice('No details available for this project yet.');return}
     showPane(pane);
+    if(typeof revealIn==='function')revealIn(section);
     if(section.tagName==='DETAILS')section.open=true;
     const target=section.querySelector('summary')||section;
     if(target===section)target.tabIndex=-1;
@@ -296,13 +297,21 @@ function projectShortcuts(project){
   if(latest&&$('project-environment'))action('Environment',()=>jump('settings','project-environment'));
   if(bar.childElementCount)$('historical-banner').before(bar);
 }
+/* 1.285.0: a long description shows three lines, and the rest on request, so the project's tabs stay in view. */
+function projectAbout(text){
+  const p=$('project-description');p.textContent=text;$('project-description-more')?.remove();
+  p.classList.add('is-short');if(!(p.scrollHeight>p.clientHeight+2)){p.classList.remove('is-short');return}
+  const b=el('button','Show all','link-button project-more');b.type='button';b.id='project-description-more';b.setAttribute('aria-expanded','false');b.setAttribute('aria-controls','project-description');
+  b.onclick=()=>{const short=p.classList.toggle('is-short');b.textContent=short?'Show all':'Show less';b.setAttribute('aria-expanded',String(!short))};
+  p.after(b);
+}
 function renderDetail(){
   const id=current.id;
   projectOverviewTools(id,current.selected_revision);
   projectEnvironment(current);
   projectEgress(current);
   projectShortcuts(current);
-  $('project-name').textContent=current.name;$('project-description').textContent=current.description;$('project-id').textContent=current.id;
+  $('project-name').textContent=current.name;projectAbout(current.description);$('project-id').textContent=current.id;
   $('revision').textContent='Revision '+current.selected_revision+(current.selected_revision!==current.revision?' · historical':' · latest');
   $('revision').classList.remove('is-empty');$('revision').classList.toggle('badge-warn',current.selected_revision!==current.revision);
   const c=current.checkpoint||{},who=[c.model&&'Agent '+c.model,c.device&&'Device '+c.device,c.auth&&'Key '+c.auth].filter(Boolean).join(' · ');
@@ -320,7 +329,7 @@ function renderDetail(){
     const size=el('span','','file-size');size.dataset.path=name;
     b.append(icon('file','file-ico'),label,size);b.dataset.path=name;
     b.onclick=run(()=>selectFile(name,b),true);
-    $('files').append(b);
+    $('files').append(typeof fmListRow==='function'?fmListRow(b,name):b);   // 1.299.0: its More (static/js/file-manage.js)
   }
   if(!names.length)$('files').append(emptyState('ill-projects','No files yet.','Upload here or sync from an enrolled device.',true));
   $('files-note').textContent=names.length?`${countNoun(names.length,'file')} in revision ${current.selected_revision}`:'';

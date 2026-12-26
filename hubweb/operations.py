@@ -24,6 +24,7 @@ OPS={f.__name__:f for f in (store.list_projects,store.create_project,store.get_p
  store.project_members,store.project_member_set,store.lock_break)}   # project members and breaking a lock: the portal, and maintainers' keys on a multi-user hub (hubstore/users.py)
 OPS['client_files']=client_files; OPS['client_latest']=client_latest
 if hasattr(store,'project_activity_summary'): OPS['project_activity_summary']=store.project_activity_summary
+OPS['file_lines']=store.file_lines; OPS['line_history']=store.line_history   # hub 1.293.0: who wrote each line of a file, with the rights of read_file (hubstore/file_lines.py)
 OPS['project_rename']=store.project_rename   # hub 1.218.0: a project's name and description; the portal's owners, and on a multi-user hub the project's maintainers (hubstore/projects.py). Not an MCP tool
 # Operations that act as the calling device. The hub fills in device_id from the authenticated key; anything the caller sends for it is ignored.
 DEVICE={f.__name__:f for f in (store.blob_finish,store.usage_report,store.agent_status_report,store.device_register,store.device_enroll,store.tasks_claim,store.tasks_report,store.handoff_create,store.handoffs_pending,store.handoff_claim,store.handoff_report,store.handoffs_sent,store.alerts_pending,
@@ -103,6 +104,9 @@ UNAUDITED+=('backup_full_get',)
 # and reads the recovery key (fresh sign-in for both changes and the key).
 ADMIN.update({f.__name__:f for f in (store.atrest_status,store.atrest_set,store.atrest_recovery_key)})
 UNAUDITED+=('atrest_status',)
+# 1.281.0: FIPS mode (hubstore/fips.py, docs/fips.md): what module does the cryptography, and getting the password ready for one (fresh sign-in).
+from hubstore.fips import fips_prepare, fips_status  # noqa: E402
+ADMIN.update(fips_status=fips_status,fips_prepare=fips_prepare); UNAUDITED+=('fips_status',)
 def prompt_handoffs_list(limit: int=30,waiting_first: bool=False,_actor=None):
  """Admin: recent prompt handoffs, newest first, with the start of each prompt and reply; one a routine sent names it (routine)."""
  rows=store.prompt_handoffs_list(limit,waiting_first); names=store.routine_names([r['id'] for r in rows])
@@ -196,6 +200,9 @@ UNAUDITED+=('updates_status',)
 ADMIN.update({f.__name__:f for f in (store.key_hygiene_settings,store.key_hygiene_set,store.key_rotate,store.key_nets_set,store.keys_revoke_all)})
 UNAUDITED+=('key_hygiene_settings',)
 DEVICE['key_rotate_own']=store.key_rotate_own
+# 1.282.0: sign-in rules (hubstore/signin_rules.py): the use notice, session times and number, passkeys only, checks on a new password and unused people.
+ADMIN.update({f.__name__:f for f in (store.signin_rules_get,store.signin_rules_set)})
+UNAUDITED+=('signin_rules_get',)
 # 1.52.0: skill and memory review before sync (hubstore/review_rules.py, reviews.py). Waiting skill versions and hub-wide memory changes are items
 # in the approvals inbox above (approval_approve and approval_decline decide them, the rules are approval_rule_set's kinds skills, memories and
 # review_trust); review_diff shows what a yes would change. Reading it is not written to the older portal log.
@@ -770,3 +777,92 @@ ADMIN.update(_progress_ops.ADMIN); UNAUDITED+=_progress_ops.UNAUDITED
 # close them, auditors see that they exist. An address itself is called at POST /remote/in (hubweb/outside_web.py), never here. No key and no MCP tool.
 from hubweb import outside_ops as _outside_ops   # noqa: E402
 ADMIN.update(_outside_ops.ADMIN); UNAUDITED+=_outside_ops.UNAUDITED
+# 1.262.0: whether a computer is always on or comes and goes (hubweb/true_ops.py, hubstore/computer_use.py): owners in the portal, people their own computers.
+from hubweb import true_ops as _true_ops   # noqa: E402
+ADMIN.update(_true_ops.ADMIN); UNAUDITED+=_true_ops.UNAUDITED
+# 1.263.0: Rules for agents, read by keys at the start of their work, and several lessons, suggestions and memory changes decided at once (hubweb/rules_ops.py)
+from hubweb import rules_ops as _rules_ops   # noqa: E402
+OPS.update(_rules_ops.OPS); ADMIN.update(_rules_ops.ADMIN)
+# 1.264.0: Look at the plan first, and what an agent assumed (hubweb/plan_ops.py, hubstore/board_plans.py, hubstore/board_assumed.py, docs/agent-board.md)
+from hubweb import plan_ops as _plan_ops   # noqa: E402
+ADMIN.update(_plan_ops.ADMIN); UNAUDITED+=_plan_ops.UNAUDITED
+# 1.265.0: computers that update their client by themselves (hubweb/update_ops.py, hubstore/client_rounds.py).
+from hubweb import update_ops as _update_ops   # noqa: E402
+ADMIN.update(_update_ops.ADMIN); UNAUDITED+=_update_ops.UNAUDITED
+# 1.283.0: signatures on the client that this hub hands out (hubstore/client_signatures.py, docs/signed-updates.md): a computer's own key brings and reads them.
+DEVICE.update(client_signature_put=store.client_signature_put,client_signatures=store.client_signatures)
+# 1.266.0: Undo on a computer (hubweb/local_undo_ops.py, hubstore/local_undo.py, docs/undo-on-a-computer.md): owners ask any computer, people their own on
+# their page. No MCP tool: an agent cannot have files written over. A computer's report and its reading of a request are check-ins; what a person asks is audited.
+from hubweb import local_undo_ops as _local_undo_ops   # noqa: E402
+ADMIN.update(_local_undo_ops.ADMIN); DEVICE.update(_local_undo_ops.DEVICE); UNAUDITED+=_local_undo_ops.UNAUDITED
+# 1.267.0: a run that goes in circles (hubweb/circle_ops.py, hubstore/circles.py, docs/going-in-circles.md): how a paused one goes on is an owner's, as every steer
+# is. No key: an agent never answers for itself. What a computer saw comes with prompt_handoff_live.
+from hubweb import circle_ops as _circle_ops   # noqa: E402
+ADMIN.update(_circle_ops.ADMIN)
+# 1.268.0: how hard agents think, by kind of work (hubweb/thinking_ops.py, hubstore/thinking.py, docs/how-hard-agents-think.md): owners set it, a computer only
+# says what became of it. Reading is not audited.
+from hubweb import thinking_ops as _thinking_ops   # noqa: E402
+ADMIN.update(_thinking_ops.ADMIN); DEVICE.update(_thinking_ops.DEVICE); UNAUDITED+=_thinking_ops.UNAUDITED
+# 1.270.0: what is open to the outside, on one page (hubweb/open_ops.py, hubstore/open_doors.py, docs/open-to-the-outside.md): owners, security admins and auditors
+# read it. No key and no MCP tool. Closing a door is that door's own operation.
+from hubweb import open_ops as _open_ops   # noqa: E402
+ADMIN.update(_open_ops.ADMIN); UNAUDITED+=_open_ops.UNAUDITED
+# 1.271.0: take one task's, item's or revision's work back out (hubweb/take_out_ops.py, hubstore/take_out.py): owners, and the result is a proposed change.
+from hubweb import take_out_ops as _take_out_ops   # noqa: E402
+ADMIN.update(_take_out_ops.ADMIN); UNAUDITED+=_take_out_ops.UNAUDITED
+# 1.272.0: a new package is looked at before it comes in (hubweb/new_packages_ops.py, hubstore/new_packages.py): switched and said yes to by people, never by a key.
+from hubweb import new_packages_ops as _new_packages_ops   # noqa: E402
+ADMIN.update(_new_packages_ops.ADMIN); UNAUDITED+=_new_packages_ops.UNAUDITED
+# 1.273.0: Waiting for you: at most N, and Send it now for a task that waits for a place (hubweb/look_ops.py, hubstore/look_limit.py, docs/waiting-for-you.md)
+from hubweb import look_ops as _look_ops   # noqa: E402
+ADMIN.update(_look_ops.ADMIN); UNAUDITED+=_look_ops.UNAUDITED
+# 1.274.0: work that goes out when a plan would otherwise lose its allowance (hubweb/room_ops.py, hubstore/plan_room.py, docs/when-there-is-room.md)
+from hubweb import room_ops as _room_ops   # noqa: E402
+ADMIN.update(_room_ops.ADMIN); UNAUDITED+=_room_ops.UNAUDITED
+# 1.276.0: everything that runs by itself, on one page (hubweb/self_ops.py, hubstore/self_runs.py, docs/runs-by-itself.md): owners, security admins and auditors read
+# it, each the parts their role reads elsewhere. No key and no MCP tool. What it switches or runs goes through each part's own operation.
+from hubweb import self_ops as _self_ops   # noqa: E402
+ADMIN.update(_self_ops.ADMIN); UNAUDITED+=_self_ops.UNAUDITED
+# 1.277.0: Not saved yet (hubweb/unsaved_ops.py, hubstore/unsaved.py, docs/not-saved-yet.md): owners ask any computer to save, people their own on their page.
+# No MCP tool. A computer's report and its reading of a request are check-ins; what a person asks is audited.
+from hubweb import unsaved_ops as _unsaved_ops   # noqa: E402
+ADMIN.update(_unsaved_ops.ADMIN); DEVICE.update(_unsaved_ops.DEVICE); UNAUDITED+=_unsaved_ops.UNAUDITED
+# 1.278.0: New errors after a deploy (hubweb/app_error_ops.py, hubstore/app_errors.py, docs/new-errors-after-a-deploy.md): owners only, no MCP tool. What a
+# computer asks and tells are check-ins; switching it on, ignoring and handing over are audited.
+from hubweb import app_error_ops as _app_error_ops   # noqa: E402
+ADMIN.update(_app_error_ops.ADMIN); DEVICE.update(_app_error_ops.DEVICE); UNAUDITED+=_app_error_ops.UNAUDITED
+# 1.279.0: Tools and permissions (hubweb/tool_ops.py, hubstore/tool_list.py, docs/tools-and-permissions.md): owners write one list of tool servers and rules, and a
+# computer applies it only after a yes typed there. No MCP tool. A computer's reading and report are check-ins; saving is audited.
+from hubweb import tool_ops as _tool_ops   # noqa: E402
+ADMIN.update(_tool_ops.ADMIN); DEVICE.update(_tool_ops.DEVICE); UNAUDITED+=_tool_ops.UNAUDITED
+# 1.280.0: Find a conversation (hubweb/find_ops.py, hubweb/find_line.py, docs/find-a-conversation.md): owners search their own computers. A computer's two calls
+# are routes of their own (/api/find-line/). No key and no MCP tool; the audit trail has that somebody searched, never the words.
+from hubweb import find_ops as _find_ops   # noqa: E402
+ADMIN.update(_find_ops.ADMIN); UNAUDITED+=_find_ops.UNAUDITED
+# 1.292.0: Quick notes (hubweb/note_ops.py, hubstore/quick_notes.py, docs/quick-notes.md): each account its own, whatever its admin role, and a person on their own page.
+# No key and no MCP tool. Reading is not audited; the rest is, without a word of a note.
+from hubweb import note_ops as _note_ops   # noqa: E402
+ADMIN.update(_note_ops.ADMIN); UNAUDITED+=_note_ops.UNAUDITED
+# 1.295.0: Projects in groups (hubweb/project_group_ops.py, hubstore/project_groups.py, docs/projects-in-groups.md): who may rename a project sets its group, colour and mark;
+# several at once, and the suggestions, are the owners'. No MCP tool.
+from hubweb import project_group_ops as _project_group_ops   # noqa: E402
+OPS.update(_project_group_ops.OPS); ADMIN.update(_project_group_ops.ADMIN); UNAUDITED+=_project_group_ops.UNAUDITED
+# 1.296.0: Day by day (hubweb/day_ops.py, hubstore/day_by_day.py, docs/day-by-day.md): owners, security admins and auditors read it, each the projects they may read. No key.
+from hubweb import day_ops as _day_ops   # noqa: E402
+ADMIN.update(_day_ops.ADMIN); UNAUDITED+=_day_ops.UNAUDITED
+# 1.297.0: Write it up (hubweb/write_ops.py, hubstore/write_ups.py, docs/write-it-up.md): owners only, each with drafts of their own; no key may call it.
+from hubweb import write_ops as _write_ops   # noqa: E402
+ADMIN.update(_write_ops.ADMIN); UNAUDITED+=_write_ops.UNAUDITED
+# 1.299.0: Rename, move, copy and remove files (hubweb/manage_ops.py, hubstore/file_moves.py, docs/file-editor.md): two reads with the rights of read_file; the changes are saves.
+from hubweb import manage_ops as _manage_ops   # noqa: E402
+OPS.update(_manage_ops.OPS)
+# 1.300.0: Find anything, replace everywhere (hubweb/find_file_ops.py, hubstore/find_files.py, docs/find-and-replace.md): reads for the portal, each account the projects it may read. No key.
+from hubweb import find_file_ops as _find_file_ops   # noqa: E402
+ADMIN.update(_find_file_ops.ADMIN); UNAUDITED+=_find_file_ops.UNAUDITED
+# 1.304.0: A better editor (hubweb/edit_ops.py, static/js/editor-tools.js, docs/file-editor.md): the places where a person's edit and somebody else's meet, with the rights of read_file.
+from hubweb import edit_ops as _edit_ops   # noqa: E402
+OPS.update(_edit_ops.OPS)
+# 1.305.0: My words (hubweb/words_ops.py, hubstore/my_words.py, docs/my-words.md): each account its own, and a person on their own page; Use again asks for copies of a
+# request's files. No key and no MCP tool; the trail has that a text was kept or deleted, never a word of it.
+from hubweb import words_ops as _words_ops   # noqa: E402
+ADMIN.update(_words_ops.ADMIN); UNAUDITED+=_words_ops.UNAUDITED

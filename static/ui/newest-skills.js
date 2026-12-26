@@ -1,8 +1,8 @@
-/* Skills: "Newest skills", the six most recently added or updated skills as a row of cards above the library, with how many
+/* Skills: "Newest skills", the three most recently added or updated skills as a row of cards above the library, with how many
    changed this week. It uses the catalog the Skills page has just read (skill_catalog), so it makes no read of its own. */
 (() => {
 const {$, el, button, plural, ago, onApi, play} = window.AIHubUI;
-const SHOW = 6;
+const SHOW = 3;   // 1.291.0: the sort menu lists every one by Newest
 let box, row, note;
 
 function draw(list) {

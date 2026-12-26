@@ -16,8 +16,8 @@ let done=false;process.on('exit',()=>{if(!done)process.exitCode=1});
 (async()=>{
   const failed={id:'tasks-failed',text:'48 device task(s) failed in the last 7 days'},backup={id:'backup-failed',text:'The last database backup failed: no room'},disk={id:'disk-low',text:'Low disk space: 5 MiB free'};
   const status=(alerts,more)=>({alerts,warnings:alerts.map(a=>a.text),...more});
-  assert.deepEqual(await waiting(status([failed],{tasks_failed_7d:48})),['48 device tasks failed this week']);
-  assert.deepEqual(await waiting(status([backup,failed,disk],{tasks_failed_7d:1,backup:{enabled:true,last_error:'no room'}})),['1 device task failed this week','The last backup failed',disk.text]);
+  assert.deepEqual(await waiting(status([failed],{tasks_failed_7d:48})),['48 device tasks still fail']);
+  assert.deepEqual(await waiting(status([backup,failed,disk],{tasks_failed_7d:1,backup:{enabled:true,last_error:'no room'}})),['1 device task still fails','The last backup failed',disk.text]);
   assert.deepEqual(await waiting({warnings:['Something else']}),['Something else'],'an older hub sends no ids');
   done=true;console.log('look live: ok');
 })();

@@ -43,11 +43,14 @@ def status_hook(hub,client,root,payload,session):
   if kind in hub.ASKING: hub.report_status(root,hub.agent_of(payload,'claude'),'asking',session)
   if kind=='idle_prompt': answers_part(hub,'idle',root,hub.agent_of(payload,'claude'),session)   # aihub-1.96.0: a turn that ended with a question (aihubclient/answers.py)
  elif client=='claude-tool':
+  hub.undo_keep(root,hub.agent_of(payload,'claude'),'tool')   # aihub-1.98.0: at most once in two minutes
   hub.report_status(root,hub.agent_of(payload,'claude'),'working',session,changed_only=True)   # back to work after an approval
   tool_input=payload.get('tool_input') if isinstance(payload.get('tool_input'),dict) else {}
   answers_part(hub,'went_on',root,session,str(payload.get('tool_name') or ''),tool_input,str(payload.get('tool_use_id') or ''))   # aihub-1.96.0: answered here
   if payload.get('tool_name')=='Skill' and isinstance(tool_input.get('skill'),str) and hub.skills_module(): hub.skills_module().used(hub,tool_input['skill'])   # only skills the hub sync installed
- elif payload.get('state') in ('working','asking','stopped'): hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
+ elif payload.get('state') in ('working','asking','stopped'):
+  if payload['state']=='working' and payload.get('prompt'): hub.undo_keep(root,'opencode')   # aihub-1.98.0
+  hub.report_status(root,'opencode',payload['state'],session,payload.get('prompt',''),changed_only=not payload.get('prompt'))
 def answers_part(hub,name,root,*args):
  """aihub-1.96.0: a function of aihubclient/answers.py, for a computer that sends its agents' questions to the hub. Nothing at all where it never was
  switched on (no .aihub/asks and no "answers" in agent.json), and never in a hook's way."""
@@ -90,6 +93,7 @@ def hook(hub,client,payload):
   hub.remember_conversation(root,hub.agent_of(payload,client.split('-')[0]),session,payload.get('cwd') or payload.get('directory') or '',payload.get('transcript_path') or '',first)
  if client in hub.STATUS_HOOKS: hub.status_hook(client,root,payload,session); return
  if client=='claude-prompt':
+  hub.undo_keep(root,hub.agent_of(payload,'claude'))   # aihub-1.98.0: before anything else, the agent has not begun
   prompt=payload.get('prompt','')
   hub.save(root/'.aihub'/'prompt.json',{'prompt':prompt})
   answers_part(hub,'went_on',root,session)   # aihub-1.96.0
@@ -112,7 +116,9 @@ def hook(hub,client,payload):
  # push_merging (client aihub-1.25.0): when someone else saved during the turn, their work is merged into this folder and the turn still saves.
  # aihub-1.90.0: a save that fails is said on Agents now, kept in .aihub/save-problem.json and tried again by the receiver (save_problems.py).
  agent=hub.agent_of(payload,client)
- hub.client_part('save_problems').save_turn(hub,root,client,agent,session,(summary[:200000],prompt[:200000],next_steps,payload.get('model') or agent,str(payload.get('turn-id') or payload.get('event_id') or '')))
+ try: hub.client_part('save_problems').save_turn(hub,root,client,agent,session,(summary[:200000],prompt[:200000],next_steps,payload.get('model') or agent,str(payload.get('turn-id') or payload.get('event_id') or '')))
+ finally:
+  if client=='codex': hub.undo_keep(root,agent,'turn')   # aihub-1.98.0: Codex without the kit has no hook before a turn: the end of one is the start of the next
 def bridge_task_id(hub,env=None,cwd=None):
  """The board or quick task this bridge serves, or ''. The client sets AIHUB_TASK_ID on every task run (aihub-1.53.1); an agent that hands
  MCP servers only some of its environment (Codex) still starts them in the task's folder, <config>/tasks/<id>."""

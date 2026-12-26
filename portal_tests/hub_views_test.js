@@ -35,7 +35,7 @@ function makeEnv({mode='single',hash='',store={},who,panes=true}={}){
   if(panes){
     const tabs=mk('div');body.append(tabs);
     const layout={data:['settings-data-retention','settings-data-holds','settings-data-export'],
-      security:['settings-agents-stop','security-access','settings-key-hygiene','settings-admin-api','settings-share-links','settings-agent-keys','settings-detections','settings-flight','settings-provenance','settings-policy-code','settings-compliance','settings-audit'],
+      security:['settings-agents-stop','security-access','settings-key-hygiene','settings-admin-api','settings-share-links','settings-agent-keys','settings-detections','settings-flight','settings-provenance','settings-policy-code','settings-compliance','settings-audit','settings-open-doors'],
       plugins:['plugins-hub','market-hub','market-publish','market-sources']};
     for(const [tab,ids] of Object.entries(layout)){
       const b=mk('button',tab);b.id='settings-tabs-'+tab;tabs.append(b);
@@ -115,7 +115,7 @@ const ids=pane=>pane.children.map(n=>n.id);
     assert.equal(btn.attrs['aria-expanded'],'false');assert.equal(btn.attrs['aria-controls'],'hv-fold-security-body');assert.equal(nodes['hv-fold-security-body'].hidden,true);
     assert(text(h).includes('For teams and audits')&&text(h).includes('Inside: Admin API and metrics, Detections, Flight recorder, Signed provenance, Policy as code and Compliance evidence.')&&text(h).includes('still works on a one-person hub'));
     const bar=env.settingsSubBars.security;
-    assert.deepEqual(bar.buttons.filter(b=>!b.hidden).map(b=>b.dataset.tab),['main','access','agents'],'the audit parts leave the Security menu while the group is closed');
+    assert.deepEqual(bar.buttons.filter(b=>!b.hidden).map(b=>b.dataset.tab),['open','main','access','agents'],'the audit parts leave the Security menu while the group is closed');
     assert(env.SI_INTENTS.some(x=>x.hv&&x.panel==='hv-fold-security'),'Find a setting offers the group');
     assert.equal(store['hub.settings.open.for-teams'],undefined);
     // What needs a look shows on the closed group, each a way straight to it.
@@ -145,7 +145,7 @@ const ids=pane=>pane.children.map(n=>n.id);
     bar.current='detect';
     btn.onclick();
     assert.equal(store['hub.settings.open.for-teams'],'false');assert(nodes['settings-flight'].classList.contains('hv-off'));
-    assert.equal(bar.current,'main','a part that left the menu is not left showing');
+    assert.equal(bar.current,'open','a part that left the menu is not left showing');
     btn.onclick();
     assert.equal(store['hub.settings.open.for-teams'],'true');assert(!nodes['settings-flight'].classList.contains('hv-off'));
     btn.onclick();assert.equal(store['hub.settings.open.for-teams'],'false');
@@ -249,26 +249,27 @@ const ids=pane=>pane.children.map(n=>n.id);
     const env={el:mk,$:id=>{const n=nodes[id];if(!n)return null;for(let c=n;c;c=c.parentNode)if(c===body)return n;return null},
       localStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=String(v)}},location:{hash:''},currentView:'home',Date,Promise,
       portalWho:()=>Promise.resolve({mode:'single',hub_account:true}),portalMay:()=>true,api:async()=>({}),
-      anim(){},matchMedia:()=>({matches:false,addEventListener(){}}),requestAnimationFrame:fn=>fn(),
+      anim(){},settingsToTop(){},matchMedia:()=>({matches:false,addEventListener(){}}),requestAnimationFrame:fn=>fn(),
       MutationObserver:class{observe(){}},addEventListener(){},document:{querySelector:()=>null},
-      SETTINGS_TABS:[['general','General'],['security','Security']],openHubSettings:(tab,panel)=>opened.push([tab,panel]),revealIn(){}};
+      SETTINGS_TABS:[['general','General'],['security','Security']],openHubSettings:(tab,panel)=>opened.push([tab,panel]),revealIn(){},settingsTabs:{wrap:mk('div'),current:'security'}};
     env.window=env;
     const pane=mk('div','','pane');pane.id='settings-pane-security';body.append(pane);
     const tab=mk('button');tab.id='settings-tabs-security';body.append(tab);
-    for(const id of ['settings-agents-stop','security-access','settings-admin-api','settings-agent-keys','settings-detections','settings-flight','settings-provenance','settings-policy-code','settings-compliance','settings-audit']){
+    for(const id of ['settings-open-doors','settings-agents-stop','security-access','settings-admin-api','settings-agent-keys','settings-detections','settings-flight','settings-provenance','settings-policy-code','settings-compliance','settings-audit']){
       const p=mk('article','','panel');p.id=id;Object.defineProperty(p,'childElementCount',{get:()=>p.children.length});pane.append(p)}
     const cut=(from,to)=>{const a=page.indexOf(from),b=page.indexOf(to,a);assert(a>=0&&b>a,from);return page.slice(a,b)};
     vm.createContext(env);
-    vm.runInContext(cut('const tabBars=[];',"addEventListener('resize'")+cut('const SETTINGS_SUBS={','const settingsWide='),env);
+    vm.runInContext(cut('const tabBars=[];',"addEventListener('resize'")+cut('const SETTINGS_SUBS={','const TEAMWORK_MERGE='),env);
     vm.runInContext("settingsSubs('security')",env);
     const bar=vm.runInContext('settingsSubBars.security',env);
+    assert(bar.wrap.parentNode===env.settingsTabs.wrap&&!bar.wrap.hidden,'the parts stand in the one Settings menu (1.286.0)');
     assert.equal(bar.current,'flight','the part you last had, before the hub says what kind it is');
     const shown=()=>[...bar.buttons].filter(b=>!b.hidden).map(b=>b.dataset.tab);   // a plain array of this context, for deepEqual
-    assert.equal(shown().length,SUBS.security.filter(([k])=>['main','access','agents','detect','flight','provenance','policy','comply'].includes(k)).length);
+    assert.equal(shown().length,SUBS.security.filter(([k])=>['open','main','access','agents','detect','flight','provenance','policy','comply'].includes(k)).length);
     vm.runInContext(src,env);await tick();
-    assert.equal(bar.current,'main','a part that is folded away is not left showing');
-    assert.equal(store['hub.settings.sub.security'],'main');
-    assert.deepEqual(shown(),['main','access','agents'],'the real menu drops the parts that hold only folded panels');
+    assert.equal(bar.current,'open','a part that is folded away is not left showing');
+    assert.equal(store['hub.settings.sub.security'],'open');
+    assert.deepEqual(shown(),['open','main','access','agents'],'the real menu drops the parts that hold only folded panels');
     const h=nodes['hv-fold-security'];
     assert.equal(h.dataset.settingsSub,'*','the group shows on every part');assert(!h.classList.contains('settings-sub-off'));
     assert(nodes['settings-admin-api'].classList.contains('hv-off')&&nodes['settings-admin-api'].dataset.settingsSub==='access','the admin API stays a panel of Access and API, folded');
@@ -279,8 +280,8 @@ const ids=pane=>pane.children.map(n=>n.id);
     assert(!nodes['settings-detections'].classList.contains('settings-sub-off')&&!nodes['settings-detections'].classList.contains('hv-off'));
     assert(nodes['settings-flight'].classList.contains('settings-sub-off'));
     nodes['hv-fold-security-toggle'].onclick();
-    assert.equal(bar.current,'main');assert.deepEqual(shown(),['main','access','agents']);
-    assert.equal(nodes['settings-pane-security'].children.filter(n=>n.classList.contains('panel')).length,11,'every panel is still on the page');
+    assert.equal(bar.current,'open');assert.deepEqual(shown(),['open','main','access','agents']);
+    assert.equal(nodes['settings-pane-security'].children.filter(n=>n.classList.contains('panel')).length,12,'every panel is still on the page');
     console.log('The real menu of parts: folded parts leave it and come back, the group shows on every part, the open part is never left empty');
   }
 

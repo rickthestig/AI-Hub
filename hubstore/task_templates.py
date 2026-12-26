@@ -17,7 +17,7 @@ from hubstore.undo import _undo_portal, undo_keep, undo_kind, undo_put
 from hubstore import board as _bd
 
 TT_MAX=200; TT_NAME_MAX=80
-TT_ADD=('project_id','priority','depends','ask','use_tools','deploy_after','skip_review','deploy_target','files','not_before','not_before_tz','stop_at')
+TT_ADD=('project_id','priority','depends','ask','use_tools','deploy_after','skip_review','deploy_target','files','not_before','not_before_tz','stop_at','plan_first','thinking','room')   # thinking: 1.268.0; room: 1.274.0
 TT_FILL=('text','path','contains','check')   # what of a criterion may hold blanks
 with connect() as c:
  c.executescript('''
@@ -96,7 +96,7 @@ def task_template_last(id: str,_actor=None):
 def task_template_use(id: str,values: dict | None=None,title: str | None=None,detail: str | None=None,add: dict | None=None,_actor=None):
  """Admin: put a task on the board from a template. values: the answers for its blanks. title and detail: the finished text as you changed it in
  the Add box (left out: the template's, filled in). add: what board_task_add also takes (project_id, priority, depends, ask, use_tools,
- deploy_after, deploy_target, skip_review, files, not_before, not_before_tz); left out, the project and priority are the template's. Its criteria
+ deploy_after, deploy_target, skip_review, files, not_before, not_before_tz, plan_first); left out, the project and priority are the template's. Its criteria
  and first choice go with it."""
  add=add or {}
  if not isinstance(add,dict) or any(k not in TT_ADD for k in add): raise ValueError('add takes '+', '.join(TT_ADD))
@@ -111,9 +111,12 @@ def task_template_use(id: str,values: dict | None=None,title: str | None=None,de
     if x.get(k): x[k]=fill(x[k])
    x['text']=_cut(x['text'],300)   # only words for people: the others say what is checked, so one that is too long is refused below
   first=r['agent'] if _tt_agent(c,r['agent']) else ''; label=_tt_agent(c,first)
- marks=_criteria(marks); extra={k:v for k,v in add.items() if k not in ('project_id','priority','files')}
+ marks=_criteria(marks); extra={k:v for k,v in add.items() if k not in ('project_id','priority','files','plan_first')}; look=add.get('plan_first') or False   # 1.264.0: look at the plan first
+ if type(look) is not bool or look and r['how']=='task': raise ValueError('Only an item that the leader breaks into tasks has a plan to look at')
  def rest(c,id_,now):
   _bd._event(c,id_,f"From the template \"{r['name']}\"",now)
+  if look:
+   from hubstore.board_plans import plan_look; plan_look(c,id_,now)
   if marks: c.execute('INSERT INTO board_acceptance(task,criteria,updated,by) VALUES(?,?,?,?) ON CONFLICT(task) DO UPDATE SET criteria=excluded.criteria,updated=excluded.updated,by=excluded.by',(id_,json.dumps(marks,ensure_ascii=False),now,'template'))
   if first:
    c.execute('DELETE FROM board_first_choice WHERE task NOT IN (SELECT id FROM board_tasks)')

@@ -390,11 +390,31 @@ function duPaste(e){
   for(const f of [...e.clipboardData.files]){const name=duPasteName(f,now,taken);taken.add(name);items.push({rel:name,size:f.size,file:f})}
   return duOpen(items,'paste');
 }
-// A drop that misses the panel while the Files tab is shown: without this the browser leaves the portal to open the file.
-function duDocOver(e){if(duTabShown()&&duHasFiles(e))e.preventDefault()}
+/* A drop anywhere else (1.299.0): the browser would leave the portal to open the file, with whatever was typed. On a project's page, whatever tab shows, the
+   upload list opens; elsewhere nothing is taken and a line says where files go. Places that take files themselves (Talk, a new task, a pop-up) come first. */
+let duAny=null,duAnyTimer=0;
+function duNoPlace(){
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return 'Close this first, then drop the files again.';
+  return typeof currentView!=='undefined'&&currentView==='detail'&&typeof current!=='undefined'&&current?'':'To upload, open a project first, then drop the files on it.';
+}
+const duOwnField=e=>!!(e.target&&typeof e.target.matches==='function'&&e.target.matches('input[type=file]'));
+function duAnyShow(text){
+  clearTimeout(duAnyTimer);
+  if(!text){if(duAny)duAny.hidden=true;return}
+  if(!duAny){duAny=el('div','','du-any');duAny.setAttribute('aria-hidden','true');document.body.append(duAny)}
+  if(duAny.textContent!==text)duAny.textContent=text;
+  duAny.hidden=false;duAnyTimer=setTimeout(()=>{duAny.hidden=true},700);   // a drag that left the window says nothing
+}
+function duDocOver(e){
+  if(e.defaultPrevented||!duHasFiles(e)||duOwnField(e))return;
+  e.preventDefault();const no=duNoPlace(),can=!no&&duCanUpload();try{e.dataTransfer.dropEffect=can?'copy':'none'}catch(x){}
+  duAnyShow(no||(can?`Drop to upload into ${current.name}, ${duFolderOpen()||'the top folder'}. You see a list first.`:'Uploading is off for an older revision.'));
+}
 function duDocDrop(e){
-  if(e.defaultPrevented||!duTabShown()||!duHasFiles(e))return;
-  e.preventDefault();notice('To upload, drop the files on the list of files.');
+  if(e.defaultPrevented||!duHasFiles(e)||duOwnField(e))return null;
+  e.preventDefault();duAnyShow('');const no=duNoPlace();
+  if(no){notice(no);return null}
+  return duDrop(e).catch(x=>notice(x.message,true));
 }
 function duHint(){
   const hint=$('du-hint');if(hint)hint.hidden=!duCanUpload();

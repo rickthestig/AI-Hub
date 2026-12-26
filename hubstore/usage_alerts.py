@@ -338,8 +338,8 @@ def _deliver(alerts,now):
    for t,project,d in events: c.execute('INSERT INTO webhook_events(at,type,project,data) VALUES(?,?,?,?)',(now,t,project,json.dumps(d,sort_keys=True,ensure_ascii=False,default=str)))
    c.execute('COMMIT')
  for r,_s,person,title,body,_d in alerts:
-  if r['owner']: notify_event('usage',title,body,people=(r['owner'],),only_people=True)
-  else: notify_event('usage',title,body,people=(person,) if person and own else ())
+  if r['owner']: notify_event('usage',title,body,people=(r['owner'],),only_people=True,open='#settings/usage')
+  else: notify_event('usage',title,body,people=(person,) if person and own else (),open='#settings/usage')
 def _tidy(now):
  with connect() as c:
   c.execute('DELETE FROM usage_alert_log WHERE at<?',(now-UA_LOG_DAYS*UA_DAY,))

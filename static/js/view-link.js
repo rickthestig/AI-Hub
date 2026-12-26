@@ -13,11 +13,13 @@ function viewLinkPlace(){
   let place='';
   try{place=typeof polishPlace==='function'?polishPlace():''}catch(e){}
   if(typeof routeHash==='function'&&/^#board\/task\//.test(routeHash()||''))return 'the open task on the Board';
+  const file=typeof fileLinkOpen==='function'?fileLinkOpen():null;   // 1.298.0
+  if(file)return file.path;
   return place?place:'Home';
 }
 function viewLinkLocal(){return /^(localhost|127\.|\[?::1\]?$)/i.test(location.hostname||'')}
 function viewLinkOpen(){
-  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]'))return false;   // never over another pop-up
+  if(typeof document.querySelector==='function'&&document.querySelector('dialog[open]')&&!(typeof fileLinkOpen==='function'&&fileLinkOpen()&&!fileLinkCovers($(fileLinkOpen().canvas?'cv-dialog':'file-dialog'))))return false;   // never over another pop-up, but for a file with an address (1.298.0)
   let d=document.getElementById('view-link-dialog');
   if(d&&d.open)return false;
   if(!d){

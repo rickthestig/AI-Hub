@@ -20,11 +20,13 @@ function inboxPanel(){
   if(box)return box;
   box=el('article',undefined,'panel');box.id='task-inbox';box.hidden=true;   // shown once the hub answers (an older hub has no task routing)
   box.append(el('h2','Task inbox and routing'),
-    el('p','Send a task to "Auto" and the hub picks who takes it: a computer whose AI Hub client is listening, with the tags and agent the task needs, usage left and room for another task. Your rules come first. A task nobody can take waits here; one that is declined or runs out of usage goes to the next.','muted small-note'));
+    el('p','Send a task to "Auto" and the hub picks who takes it. A task nobody can take waits here.','muted small-note'));
+  const how=document.createElement('details');how.className='panel-how';   // hub 1.291.0
+  how.append(el('summary','How the hub picks'),el('p','It picks a computer whose AI Hub client is listening, with the tags and agent the task needs, usage left and room for another task. Your rules come first. A task that is declined or runs out of usage goes to the next.','muted small-note'));
   const list=el('div',undefined,'rows');list.id='inbox-list';
   const parts=[['inbox-receivers','Computers and apps'],['inbox-options','Options'],['inbox-rules','Rules']].map(([id,title])=>{
     const d=document.createElement('details');d.id=id;d.append(el('summary',title),el('div'));return d});
-  box.append(list);
+  box.append(list,how);
   // 1.74.0: how the hub routes (computers and apps, options, rules) is on Settings, Tasks and board; the waiting tasks stay here. An older page
   // keeps the three in this panel.
   const slot=typeof settingsSlot==='function'&&settingsSlot('task-routing');
@@ -34,7 +36,7 @@ function inboxPanel(){
     slot.append(r);
     const note=el('p',undefined,'muted small-note moved-note');note.id='inbox-moved';
     const go=el('button','Settings, Tasks and board','link-button');go.type='button';go.dataset.settingsLink='tasks';
-    note.append('How tasks are routed: ',go,'.');box.append(note);
+    note.append('To change it: ',go,'.');how.append(note);
   }else box.append(...parts);
   const after=typeof promptPanel==='function'?promptPanel():$('prompt-handoffs');   // right under the quick tasks panel, made first if need be
   if(after)after.after(box);else $('connections-view').append(box);
@@ -149,7 +151,7 @@ async function inboxRefresh(full){
     }
     const list=$('inbox-list');list.replaceChildren(...rows.map(inboxRow));
     panelNote(box,null);panelNote($('task-routing'),null);
-    if(!rows.length)list.append(emptyState('ill-inbox','No routed tasks waiting.','Send a task to Auto above: it waits here until a computer takes it.',true));
+    if(!rows.length)list.append(el('p','No routed tasks waiting.','muted'));
     fold(list,{keep:4,noun:'tasks',key:'inbox-list'});
     box.hidden=false;
   }catch(e){panelNote(currentView==='settings'?$('task-routing'):inboxPanel(),e,currentView==='settings'?'the task routing':'the task inbox',()=>inboxRefresh(true))}   // quiet on an older hub (static/js/helpers.js)

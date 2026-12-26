@@ -46,3 +46,8 @@ carries `before`: what the conversation had used until then, which belongs to th
 
 Other board work is not reported, so it is unknown in the ledger and missing from Usage and cost. Agents and harnesses that know their hand-off can report with
 `report_usage` and `handoff`.
+
+## By thinking (hub 1.268.0)
+
+Each attempt says at which step it ran (`thinking`: `set` is as set on its computer, `unknown` when its computer has not said). `by_thinking` adds up the month: runs, how many
+tasks passed at the first look, and the cost of the runs for which it is known. The page shows it once a step was used ([how-hard-agents-think.md](how-hard-agents-think.md)).

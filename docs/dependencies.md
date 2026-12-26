@@ -69,6 +69,10 @@ versions, or nothing. Each issue is told once per dependency; a new version is t
 on their own destinations when they chose it. While a project has open (not muted) issues and its alerts are on, the hub's alerts list names
 it (*Known security issues in the dependencies of ...*), which also reaches the destinations that chose hub alerts.
 
+## New packages
+
+Hub 1.272.0: a package that a change adds can be looked up before it comes in, and wait for your yes. In the same panel, off until switched on: [new-packages.md](new-packages.md).
+
 ## For agents
 
 `project_deps_get(project_id)` (MCP tool and RPC op, any key that may read the project) returns the list: each dependency's version, latest

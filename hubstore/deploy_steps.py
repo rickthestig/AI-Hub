@@ -7,7 +7,8 @@ this module says which of the four steps each home is at for a revision, and whi
   staging, live). An older gate prints none, so its own lines are read instead: "Ran N tests ... OK", "FAILED (", a test run's
   TimeoutExpired, "Staging passed", "Deployed revision".
 - saved: the revision exists. pulled: the home pulled it (deploy_heads.pulled, or "Pulled revision"). tested: the tests passed, failed (with
-  why), were skipped for a documentation-only save, or are running. live: deploy_status's own state.
+  why), were skipped for a documentation-only save, or are running. live: deploy_status's own state. While a home applies it (deploying),
+  the first step that is not over is the one running, and those after it wait.
 - failed_step names the first step that failed, with its detail ("tests: out of time after 600 s"), so Home can say it in one line.
 
 deploy_pipelines (Home, Deploys) gives the latest revision of each project with a home computer, for admins. Reads only; no new tables."""
@@ -80,13 +81,14 @@ def pipeline(revision, home, log='', log_revision=None):
     elif state == 'failed':
         live = dict(state='failed', detail='')
         if not failed: failed = 'tests: ' + tested['detail'] if tested['state'] == 'failed' else 'deploy: see the log'
-    elif state == 'deploying':
-        live = dict(state='running', detail='')
+    elif state == 'deploying':   # one step at a time: pulled, then tested, then live
+        pulled = pulled or tested['state'] != 'waiting'
         if pulled and tested['state'] == 'waiting': tested = dict(state='running', detail='')
+        live = dict(state='running' if tested['state'] in ('passed', 'skipped') else 'waiting', detail='')
     else:
         live = dict(state=state or 'unknown', detail='')
     rows = [dict(step='saved', state='done', detail=f'revision {revision}'),
-            dict(step='pulled', state='done' if pulled else 'waiting', detail=''),
+            dict(step='pulled', state='done' if pulled else 'running' if state == 'deploying' else 'waiting', detail=''),
             dict(step='tested', **tested), dict(step='live', **live)]
     return dict(steps=rows, failed_step=failed if state == 'failed' else '')
 

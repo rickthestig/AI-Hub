@@ -14,6 +14,7 @@ function statePanel(){
   const pre=el('div',undefined,'resume md-panel');pre.id='state-text';
   page.append(el('summary','Read the state page'),pre);
   const notes=el('p');notes.id='state-notes';
+  const names=el('details',undefined,'again-more');names.id='state-notes-names';names.hidden=true;names.append(el('summary','Show their names'),el('ul',undefined,'again-runs'));
   const mems=el('p');mems.id='state-memories';
   const settings=el('details'),form=el('form');form.id='state-form';
   const field=(label,id,type)=>{const l=el('label',label),i=document.createElement('input');i.id=id;i.type=type||'text';if(type==='number')i.min='0';l.append(i);return l};
@@ -35,8 +36,8 @@ function statePanel(){
     home.replaceChildren(intro,form);
     const moved=el('p','State page, archive, notes folder and merging are in this project\'s ','muted small-note moved-note'),go=el('button','Settings','link-button');
     go.type='button';go.dataset.paneLink='settings';moved.append(go,' tab.');
-    p.append(head,page,notes,mems,moved);
-  }else{settings.append(el('summary','Settings for this project'),intro,form);p.append(head,page,notes,mems,settings)}
+    p.append(head,page,notes,names,mems,moved);
+  }else{settings.append(el('summary','Settings for this project'),intro,form);p.append(head,page,notes,names,mems,settings)}
   merge.onclick=busyHandler(merge,async()=>{
     const id=current.id,r=await api('project_notes_merge',{project_id:id});
     notice(r.merged.length?`Merged ${r.merged.length} note(s) into ${r.archive} as revision ${r.revision}.`:(r.skipped?'Not merged: '+r.skipped+'.':'No notes to merge.'));
@@ -65,7 +66,10 @@ async function renderProjectState(){
   $('state-page').hidden=!st.exists;
   mdInto($('state-text'),st.text+(st.truncated?'\n…':''));
   const notes=s.notes;
-  $('state-notes').textContent=notes.length?`${notes.length} note${notes.length===1?'':'s'} in ${cfg.notes_dir} not merged into ${cfg.archive_file} yet: ${notes.map(n=>n.title).join(', ')}.`:`No notes waiting in ${cfg.notes_dir}.`;
+  const names=$('state-notes-names'),many=notes.length>5;
+  names.hidden=!many;if(names.dataset.project!==id){names.dataset.project=id;names.open=false}
+  names.querySelector('ul').replaceChildren(...(many?notes.map(n=>el('li',n.title)):[]));
+  $('state-notes').textContent=many?`${notes.length} notes in ${cfg.notes_dir} are not merged into ${cfg.archive_file} yet.`:notes.length?`${notes.length} note${notes.length===1?'':'s'} in ${cfg.notes_dir} not merged into ${cfg.archive_file} yet: ${notes.map(n=>n.title).join(', ')}.`:`No notes waiting in ${cfg.notes_dir}.`;
   $('state-merge').disabled=!notes.length;
   const stale=s.memories.stale;
   $('state-memories').textContent=!s.memories.stale_days?'Memories are not flagged when nobody touches them.':stale.length?`${stale.length} memor${stale.length===1?'y':'ies'} not touched in ${s.memories.stale_days} days: ${stale.slice(0,5).map(m=>m.name).join(', ')}${stale.length>5?', …':''}. Check them under Memories.`:`Every memory here was touched in the last ${s.memories.stale_days} days.`;

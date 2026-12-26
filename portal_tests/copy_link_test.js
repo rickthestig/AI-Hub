@@ -123,8 +123,8 @@ g('dlg.close()');g("location.hash='#board/task/gone'");await g("routeRun('#board
 assert.deepEqual([...g('notices')],['No such task']);assert.equal(g('currentView'),'board');assert.equal(g('location.hash'),'#board/completed');
 // someone who may not open the Board does not get there through an address
 g("els['board-tab'].hidden=true;calls.length=0");assert.equal(await g("routeGo('#board/task/t7')"),false);assert.deepEqual([...g('calls')],[]);
-// opened from another page without the Board showing, the address is left alone
-g("els['board-tab'].hidden=false;view('home')");await g("boardOpen('t9')");await settle();assert.equal(g('location.hash'),'');g('dlg.close()');
+// 1.301.0: opened over another page it has its address too, and closing it gives that page's back
+g("els['board-tab'].hidden=false;view('home')");await g("boardOpen('t9')");await settle();assert.equal(g('location.hash'),'#board/task/t9');assert.equal(g('currentView'),'home');g('dlg.close()');await settle();assert.equal(g('location.hash'),'');
 
 /* ---- view-link.js ---- */
 const q=page();

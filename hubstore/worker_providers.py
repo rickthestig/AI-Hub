@@ -518,7 +518,7 @@ def worker_provider_remove(id: str, replace_with: str = '', _actor=None):
         workers = [u for u in uses if u.startswith('the board worker')]
         if uses and (workers or not replace_with):
             raise ValueError(f'{row["name"]} is in use: it is ' + _wp_and(uses) + '. '
-                             + ('Change that board worker first (Board, Agents).' if workers else
+                             + ('Change that board worker first (Board, Sub agents).' if workers else
                                 'Pick another model there first, or say which model to use instead.'))
         if uses:
             _wp_replace(c, set(models), replace_with)

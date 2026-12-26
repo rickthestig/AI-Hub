@@ -1,0 +1,21 @@
+# The hub and its gateway in FIPS mode with HTTPS (docs/fips.md). Used on top of the ordinary file, from the hub's folder:
+#   AI_HUB_TLS_DIR=/path/to/certificate docker compose -f compose.yaml -f deploy/fips/compose.yaml up -d --build
+# The certificate folder holds fullchain.pem and privkey.pem (an RSA key of 2048 bits or more, or P-256 or P-384).
+services:
+  init:
+    image: ai-hub-fips:local
+    build: &hub {context: ., dockerfile: deploy/fips/Dockerfile, target: hub}
+    environment:
+      AI_HUB_TLS: "1"
+  hub:
+    image: ai-hub-fips:local
+    build: *hub
+  gateway:
+    image: ai-hub-fips-proxy:local
+    build: {context: ., dockerfile: deploy/fips/Dockerfile, target: proxy}
+    ports: !override
+      - "${AI_HUB_BIND:-127.0.0.1}:${AI_HUB_PORT:-8443}:8443"
+    volumes:
+      - ${AI_HUB_TLS_DIR:?the folder with fullchain.pem and privkey.pem}:/tls:ro
+    healthcheck:
+      test: [CMD, curl, -fsSk, -o, /dev/null, "https://127.0.0.1:8443/healthz"]

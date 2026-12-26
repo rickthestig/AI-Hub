@@ -140,7 +140,7 @@ class WeeklyDigestRunTests(AlertBase):
   self.on(['weekly']); r=store.weekly_digest_now(); self.assertTrue(r['sent']); self.assertEqual(len(self.texts()),1)
   self.assertTrue(store.weekly_digest_log()[0]['manual'])
  def test_a_tapped_alert_opens_the_status_page(self):
-  self.assertEqual(_ns.NT_ROUTES['weekly'],'#status')
+  self.assertEqual(_ns.NT_ROUTES['weekly'],'#status/digest')
   self.assertEqual(_ns._nt_message('weekly','t','b',(),(),False,'','#status')['open'],'#status')
  def test_the_webhook_gets_counts_only(self):
   store.webhook_add(HOOK,events=['weekly'])

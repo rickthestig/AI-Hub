@@ -7,6 +7,9 @@ Code: [`hubstore/atrest.py`](../hubstore/atrest.py), [`hubstore/sealed.py`](../h
 Computers, connected apps (Claude, Codex, OpenCode and others over MCP) and the Agent Kit keep working as before: nothing here changes how
 they sign in or talk to the hub. A computer on client aihub-1.36.0 or later needs no update for it.
 
+For cryptography in a FIPS 140-validated module, see [fips.md](fips.md) (hub 1.281.0, off unless you switch images). There, AES-256-CCM
+takes the place of AES-256-GCM on this page.
+
 ## The keys
 
 | Key | Where it lives | What it opens |

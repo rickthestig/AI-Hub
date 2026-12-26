@@ -52,14 +52,21 @@ function ssoForm(s,pane){
   const cancel=el('button','Cancel','ghost');cancel.type='button';cancel.hidden=true;cancel.id='sso-cancel';
   cancel.onclick=()=>{ssoEditing='';f.reset();scopes.value='openid email profile';groups.value='groups';save.textContent='Add provider';cancel.hidden=true;secret.placeholder=''};
   const pair=(a,b)=>{const d=el('div',undefined,'field-pair');d.append(a,b);return d};
+  // hub 1.282.0: how strongly the provider checked the person (hubweb/oidc.py strong_enough)
+  const acr=ssoInput('sso-acr','phr phrh (empty: any)'),amr=ssoInput('sso-amr','hwk sc fido (empty: any)'),ask=ssoInput('sso-ask-acr','the same as asked for, when empty');
+  const strong=document.createElement('details');strong.id='sso-strong';
+  strong.append(el('summary','Ask for a passkey, security key or smart card at the provider'),
+    el('p','A sign-in is turned away unless the provider\'s ID token carries one of these values. Okta sends the acr values phr and phrh; Microsoft Entra sends amr values such as fido and mfa once the amr claim is added to the app\'s ID token; ask others which values they send. Try it with your own account from a private window before you rely on it. PIV and CAC cards work through a provider that takes them.','muted small-note'),
+    pair(peopleField('One of these acr values',acr),peopleField('One of these amr values',amr)),peopleField('Send as acr_values',ask));
   f.append(peopleField('Provider',preset),hint,pair(peopleField('Button name ("Sign in with …")',name),peopleField('Issuer',issuer)),
     pair(peopleField('Client id',client),peopleField('Client secret',secret)),pair(peopleField('How the hub proves it is that app',auth),peopleField('Scopes',scopes)),
     pair(peopleField('Groups claim (empty: none)',groups),peopleField('Only these email domains',domains)),
-    peopleField('Someone no rule matches',role),peopleField('Groups to roles, one rule a line',rules),create,sync,on);
+    peopleField('Someone no rule matches',role),peopleField('Groups to roles, one rule a line',rules),strong,create,sync,on);
   const row=el('div',undefined,'actions start');row.append(save,cancel);f.append(row);
   f.onsubmit=busyHandler(save,async()=>{
     const args={name:name.value.trim(),issuer:issuer.value.trim(),client_id:client.value.trim(),auth:auth.value,scopes:scopes.value.trim(),groups_claim:groups.value.trim(),
-      email_domains:domains.value.trim(),default_role:role.value,rules:ssoRules(rules.value),create_people:$('sso-create').checked,sync:$('sso-sync').checked,enabled:$('sso-enabled').checked};
+      email_domains:domains.value.trim(),default_role:role.value,rules:ssoRules(rules.value),create_people:$('sso-create').checked,sync:$('sso-sync').checked,enabled:$('sso-enabled').checked,
+      require_acr:ssoWords(acr.value),require_amr:ssoWords(amr.value),ask_acr:ask.value.trim()};
     if(ssoEditing)args.id=ssoEditing;
     if(secret.value||!ssoEditing)args.client_secret=auth.value==='none'?'':secret.value;
     const r=await api('sso_provider_set',args);
@@ -68,11 +75,13 @@ function ssoForm(s,pane){
   });
   return f;
 }
+function ssoWords(text){return text.split(/[\s,]+/).filter(Boolean)}
 function ssoFill(p){
   ssoEditing=p.id;
   const set=(id,v)=>{$(id).value=v};
   set('sso-name',p.name);set('sso-issuer',p.issuer);set('sso-client-id',p.client_id);set('sso-auth',p.auth);set('sso-scopes',p.scopes);set('sso-groups-claim',p.groups_claim);
   set('sso-domains',(p.email_domains||[]).join(' '));set('sso-default-role',p.default_role||'');set('sso-rules',ssoRulesText(p.rules));
+  set('sso-acr',(p.require_acr||[]).join(' '));set('sso-amr',(p.require_amr||[]).join(' '));set('sso-ask-acr',p.ask_acr||'');$('sso-strong').open=!![...(p.require_acr||[]),...(p.require_amr||[])].length;
   $('sso-secret').value='';$('sso-secret').placeholder=p.has_secret?'Saved: leave empty to keep it':'';
   $('sso-create').checked=p.create_people;$('sso-sync').checked=p.sync;$('sso-enabled').checked=p.enabled;
   $('sso-save').textContent='Save '+p.name;$('sso-cancel').hidden=false;$('sso-form').scrollIntoView({block:'center'});
@@ -80,7 +89,7 @@ function ssoFill(p){
 function ssoProviderRow(p,pane){
   const row=el('div',undefined,'token-row'),info=el('span',undefined,'row-info'),head=el('span',undefined,'row-title'),actions=el('span',undefined,'row-actions');
   head.append(el('strong',p.name),' ',pill(p.enabled?'on':'off',p.enabled?'success':'neutral'));
-  info.append(head,el('small',p.issuer+' · '+p.client_id+(p.rules.length?' · '+p.rules.length+' rule'+(p.rules.length===1?'':'s'):'')+(p.default_role?' · others: '+p.default_role:''),'muted'));
+  info.append(head,el('small',p.issuer+' · '+p.client_id+(p.rules.length?' · '+p.rules.length+' rule'+(p.rules.length===1?'':'s'):'')+(p.default_role?' · others: '+p.default_role:'')+((p.require_acr||[]).length||(p.require_amr||[]).length?' · asks for a strong sign-in':''),'muted'));
   const check=el('button','Check','sm');check.type='button';
   check.onclick=busyHandler(check,async()=>{
     const r=await api('sso_provider_check',{id:p.id});

@@ -31,7 +31,7 @@ records show, in sentences), what to do where something is off, and where in the
 Pick **SOC 2**, **FedRAMP High** or both. A SOC 2 report leaves out entries with no SOC 2 criterion (the use notice, FIPS) and the NIST
 columns; a FedRAMP report the other way round.
 
-**Check the audit chain** walks the whole audit trail's hash chain first, so the report says whether it is unbroken. On a long trail this
+**Check the audit chain** walks the whole audit trail's hash chain first, and since hub 1.284.0 every signature, so the report says whether it is unbroken. On a long trail this
 takes longer; leave it off for a quick report.
 
 ## The entries
@@ -57,6 +57,8 @@ takes longer; leave it off for a quick report.
 | Logging and monitoring | Audit record retention | CC7.2 | AU-4, AU-11 |
 | Logging and monitoring | Audit copies off the hub | CC7.2 | AU-4(1), AU-9(2), AU-6(4) |
 | Logging and monitoring | Log review and time source | CC7.2, CC7.3 | AU-6, AU-8, SI-4 |
+| Logging and monitoring | Agent flight recorder | CC7.2, CC4.1 | AU-3(1), AU-9(3), AU-10, AU-11(1) |
+| Logging and monitoring | Detection rules and cases | CC7.2, CC7.3 | SI-4, SI-4(4), IR-4, IR-5 |
 | Logging and monitoring | Security alerts | CC7.3 | SI-4(5), AU-5, IR-5 |
 | Incident response | Incident response | CC7.4, CC7.5 | IR-4, IR-6, IR-8 |
 | Data | Data retention and legal holds | C1.1, C1.2 | SI-12, AU-11 |
@@ -78,9 +80,11 @@ takes longer; leave it off for a quick report.
 | Organisation | Physical and media protection | CC6.4, CC6.5 | PE-3, MP-6, MA-2 |
 | Organisation | Independent assessment and monitoring | CC4.1 | CA-2, CA-5, CA-7 |
 
-Two entries are known gaps: **Use notice at sign-in** (AC-8; show a banner at the reverse proxy until the hub has one) and **FIPS-validated
-cryptography** (SC-13, IA-7). FIPS-validated cryptography in transit is planned and on hold; the report says so. The hub uses Python's and the
-system's standard cryptography, not a FIPS 140-validated module.
+Session limits, the use notice, phishing-resistant sign-in and unused people follow what an owner sets in [Sign-in rules](signin-rules.md)
+(hub 1.282.0); all of those are off as installed. One entry is a known gap on the ordinary image: **FIPS-validated
+cryptography** (SC-13, IA-7). The ordinary image uses Python's and the system's standard cryptography, not a FIPS 140-validated module. On the FIPS
+image (hub 1.281.0, [fips.md](fips.md)) the entry names the module the hub runs on and says **partly covered**, never more: the proxy, the server,
+its disk and each computer are outside what the hub can see.
 
 ## What it never holds
 

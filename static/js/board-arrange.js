@@ -57,6 +57,7 @@ function baFind(id){   // where a waiting task stands: its list, its unit, and t
 /* ---- another column: the move the hub has for it, or why there is none ---- */
 function baTo(t,col){
   if(col===t.status)return {same:true};
+  if(t.circle?.waits)return {why:'It is paused because it goes in circles. Open it and say how it goes on.'};   // hub 1.267.0
   if(col==='underway')return {why:t.status==='todo'?'The hub hands it to an agent by itself. Put it first in To do to have it go next.':'An agent takes it from To do. To send it back to work with your words, open it and reply.'};
   if(col==='needs_you')return {why:'Tasks come to Needs you by themselves, when they wait for you.'};
   if(t.kind!=='task')return {why:'An item moves with its tasks.'};

@@ -29,6 +29,7 @@ from hubstore.lookups import _label, _manifest, project
 from hubstore.notify import _nt_forget, notify_wanted
 from hubstore.notify_events import _nt_people_in
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project
 from hubstore.policy import Forbidden
 from hubstore.redact import redact
 from hubstore.rule_tries import rule_missed, rule_misses_note, rule_misses_tidy
@@ -38,14 +39,16 @@ from hubstore.users import _effective, _person
 from hubstore import board as _er_board, recipes as _er_recipes, routines as _er_routines
 
 ER_WHEN=dict(deploy_failed='A deploy of this project failed',needs_you='A board task or item went to Needs you',done='An item, or a task on its own, finished on the board',
- check_failed='A check before going live failed',saved='A save changed files that match',routine_failed='A routine (scheduled task) failed',quiet='Nothing was saved for some days')
-ER_THEN=dict(board='Add an item to the board',routine='Run a routine now',flow='Start a flow',alert='Send an alert')
+ check_failed='A check before going live failed',saved='A save changed files that match',routine_failed='A routine (scheduled task) failed',quiet='Nothing was saved for some days',
+ person_done='A task for a person was done',person_late='A task for a person is late')   # 1.276.0
+ER_THEN=dict(board='Add an item to the board',routine='Run a routine now',flow='Start a flow',person='Give a person a task',alert='Send an alert')
 ER_WORK=('board','routine','flow')   # what may start paid work
 # The placeholders each kind of event can fill. {task}: the board task, the checks that failed, or the routine.
 ER_PLACES=dict(deploy_failed=('project','revision','error'),needs_you=('project','task','error'),done=('project','task'),check_failed=('project','revision','task','error'),
- saved=('project','revision'),routine_failed=('project','task','error'),quiet=('project','revision'))
+ saved=('project','revision'),routine_failed=('project','task','error'),quiet=('project','revision'),person_done=('project',),person_late=('project',))   # a person's words are for people: a rule passes none on
 ER_TITLES=dict(deploy_failed='Fix the failed deploy of revision {revision}',needs_you='Look at the board task that needs a person',done='Follow up on finished board work',
- check_failed='Fix the failed check on revision {revision}',saved='Look at what changed in revision {revision}',routine_failed='Look at the routine that failed',quiet='Nothing was saved in {project} lately')
+ check_failed='Fix the failed check on revision {revision}',saved='Look at what changed in revision {revision}',routine_failed='Look at the routine that failed',quiet='Nothing was saved in {project} lately',person_done='Go on after a person\'s task in {project}',person_late='Look at a late task for a person in {project}')
+ER_PEOPLE=('person_done','person_late')   # 1.276.0: like giving a person a task, owners' alone
 ER_MAX=20; ER_TITLE=160; ER_TEXT=4000; ER_ALERT=280   # rules a project may have; characters a person writes
 ER_COOLDOWN=(1,10080,30); ER_DAY=(1,100,10); ER_DAYS=(1,365,14)   # lowest, highest, default: minutes, runs over 24 hours, days without a save
 ER_SHOWN=10; ER_KEEP=200; ER_KEEP_DAYS=30; ER_PASSED=86400   # ER_PASSED: how long a project handed on counts as being worked on, when nobody says it is done
@@ -89,6 +92,7 @@ def _maintainer(c,user,project_id):
  return '' if _effective(c,dict(u),project_id)=='maintainer' else f"{u['name']}, who made it, is no longer a maintainer of this project"
 def _work_refused(c,user,action,project_id):
  """Why a rule of this person may not start work, or ''."""
+ if user and (action=='person' or action in ER_PEOPLE): return "only this hub's owners give people tasks and see how they stand"   # 1.276.0: as in Tasks for people
  if not user or action not in ER_WORK: return ''
  if _hub(c)['work']=='owners': return "on this hub only the owners' rules start work (Settings, Projects, When this happens, do that)"
  if action in ('board','flow') and _er_board._settings(c)['add_by']=='owner': return 'on this hub only the owner adds tasks to the board (Settings, Tasks and board)'
@@ -148,6 +152,7 @@ def _when_words(c,trigger,p):
  if trigger=='check_failed': return 'a check before going live fails'
  if trigger=='saved': return 'a save changes files matching '+', '.join((p.get('paths') or [])[:5])+(' and more' if len(p.get('paths') or [])>5 else '')
  if trigger=='routine_failed': return f"the routine {_routine_name(c,p['watch'])} fails" if p.get('watch') else "one of this project's routines fails"
+ if trigger in ER_PEOPLE: return 'a task for a person '+('is done' if trigger=='person_done' else 'is late')
  n=p.get('days') or ER_DAYS[2]; return f"nothing was saved for {n} day{'' if n==1 else 's'}"
 def _routine_name(c,id):
  r=c.execute('SELECT name FROM routines WHERE id=?',(id or '',)).fetchone()
@@ -156,6 +161,9 @@ def _then_words(c,action,p):
  if action=='board': return 'add an item to the board: '+_q(p.get('title') or '')
  if action=='routine': return f"run the routine {_routine_name(c,p.get('routine'))}"
  if action=='flow': return f"start the flow of {_routine_name(c,p.get('flow'))}"
+ if action=='person':   # without its words: any key that reads the project may read this sentence
+  from hubstore.person_steps import ps_who
+  a=p.get('person') or dict(who='',who_name='',days=0); n=a['days']; return f"give {'the hub account' if a['who']=='' else ps_who(c,a)} a task"+(f", with {n} day{'' if n==1 else 's'} to do it" if n else '')
  return 'send an alert: '+_q(p.get('text') or '',120)
 def _sentence(c,r): p=_params(r); return f"When {_when_words(c,r['trigger'],p)}, {_then_words(c,r['action'],p)}"
 
@@ -274,6 +282,14 @@ def _events(c,r,lo,since,now,made,trying=False,miss=None):
    own=x['how']==HOW or (x['how']=='trigger' and c.execute('SELECT 1 FROM routine_runs WHERE routine=? AND how=? AND id<? AND at>=?',(x['routine'],HOW,x['id'],x['at']-3*3600)).fetchone())
    if skipped: own=(c.execute("SELECT how FROM routine_runs WHERE routine=? AND outcome='sent' AND id<? ORDER BY id DESC LIMIT 1",(x['routine'],x['id'])).fetchone() or [''])[0]==HOW   # the run it waits for is a rule's
    add(f"routine:{x['id']}",at,f"The routine {_q(_clean(x['name'],100),100)} {'was skipped again and again' if skipped else 'failed'}",own,task=x['name'],error=x['reply'] if x['outcome']=='sent' else x['detail'])
+ elif t in ER_PEOPLE:   # 1.276.0: never their words
+  from hubstore.people_tasks import _pt_day
+  import datetime
+  for x in c.execute("SELECT p.*,f.mark,f.work FROM people_tasks p LEFT JOIN people_from f ON f.task=p.id WHERE p.project=? AND p.state IN ('open','done') AND (p.finished IS NULL OR p.finished>=?)"+(' AND p.state=? ORDER BY p.finished' if t=='person_done' else ' AND p.state<>? AND p.due IS NOT NULL ORDER BY p.due')+newest,(pid,lo,'done' if t=='person_done' else '')).fetchall():
+   own=(x['mark'] or '').startswith(MARK) or bool(x['work']) and x['work'] in made['tasks']   # a rule gave it, or a flow's step that a rule started; for one that starts a flow, any flow's
+   if t=='person_done': add(f"person:{x['id']}:{int(x['finished'])}",x['finished'],'A task for a person was done',own); continue
+   day,zone=_pt_day(x); at=x['due'] if x['due_time'] else datetime.datetime.combine(day+datetime.timedelta(days=1),datetime.time(0),zone).timestamp()
+   if lo<=at<=(x['finished'] or now): add(f"late:{x['id']}:{int(at)}",at,'A task for a person is late',own)
  elif t=='quiet':
   days=p.get('days') or ER_DAYS[2]
   if days>25: made=_made_for(c,now,r['action'],days+35)
@@ -318,6 +334,9 @@ def _claim(rule_id,ev,now):
  return n if state=='running' else None
 class _Off(Exception): """The rule may not run any more: it turns itself off."""
 def _board_item(p,ev): return _cut(_fill(p.get('title') or '',ev,False),_er_board.TITLE_MAX),_cut(_fill(p.get('text') or '',ev,False)+'\n\n'+_quoted(ev),_er_board.DETAIL_MAX)
+def _person_item(p,ev):
+ from hubstore.people_tasks import PT_MORE, PT_WORDS
+ text=_fill(p.get('text') or '',ev,True).strip(); return _cut(_fill(p.get('title') or '',ev,True),PT_WORDS),_cut((text+'\n\n' if text else '')+'What happened: '+_clean(ev['what'],300)+('\n'+_clean(ev['error'],1500,True) if ev.get('error') else ''),PT_MORE)
 def _alert_text(r,p,ev): return _cut(f"{_clean(ev['project'],50)}: {ER_WHEN[r['trigger']][0].lower()+ER_WHEN[r['trigger']][1:]}",80),_fill(p.get('text') or '',ev,True)
 def _act(r,ev,now):
  """Do the rule's then. Returns (state, detail, made). Raises _Off when its maker may not any more, ValueError and the like when it failed."""
@@ -337,6 +356,12 @@ def _act(r,ev,now):
   title,detail=_board_item(p,ev)
   t=_er_board.board_add(MARK+r['id'],title,detail,pid,priority=p.get('priority') or 2)
   return 'done','Added to the board: '+_cut(title,120),t['id']
+ if r['action']=='person':
+  from hubstore.people_tasks import _pt_soon
+  from hubstore.person_steps import ps_give
+  words,more=_person_item(p,ev)
+  with connect() as c: c.execute('BEGIN IMMEDIATE'); id=ps_give(c,MARK+r['id'],ev['key'],pid,'',MARK+r['id'],words,more,p.get('person') or {},now)
+  _pt_soon(); return ('done','A person has the task',id) if id else ('skipped','The person has it already','')
  if r['action']=='flow':
   from hubstore.flow_starts import flow_start_rule
   with connect() as c: mine={i['id'] for i in _flows(c,pid)}
@@ -348,9 +373,10 @@ def _act(r,ev,now):
   got=_er_routines.routine_run_rule(p['routine'],now)
   if got.get('outcome')=='failed': raise ValueError(got.get('detail') or 'The routine could not be sent')
   if got.get('outcome')=='skipped': return 'skipped','The routine did not run: '+(got.get('detail') or 'it was skipped'),''
+  if got.get('outcome')=='waits': return 'done','The routine waits for room in its plan',p['routine']   # 1.274.0 (hubstore/plan_room.py)
   return 'done','The routine ran' if got.get('outcome')=='done' else 'The routine was sent',p['routine']
  title,body=_alert_text(r,p,ev)
- if not notify_event('rules',title,body,people=people,open='#project/'+pid if re.fullmatch(r'[A-Za-z0-9._-]+',pid) else ''): raise ValueError('No alert destination takes alerts from rules (Settings, Alerts and notifications: turn alerts on and tick them there)')
+ if not notify_event('rules',title,body,people=people,open=place_project(pid)): raise ValueError('No alert destination takes alerts from rules (Settings, Alerts and notifications: turn alerts on and tick them there)')
  return 'done','Alert sent',''
 def _held(c,pid,x,now):
  """Why a rule may not run this routine now, though the rule is fine: the stop switch, the project's automation policy, a routine that is off."""
@@ -378,7 +404,7 @@ def _finish(r,run,ev,state,detail,made,now,off=''):
  _trail('event_rule_fired',r,'failed' if state=='failed' else 'ok',event=ev['key'],result=state,made=made,**(dict(why=detail,reason='error') if state=='failed' else {}))
  if off:
   _trail('event_rule_turned_off',r,'ok',why=off)
-  notify_event('rules',_cut(f'A rule turned itself off: {_clean(name,40)}',80),f'{_cut(sentence,140)}. {off}',people=people)
+  notify_event('rules',_cut(f'A rule turned itself off: {_clean(name,40)}',80),f'{_cut(sentence,140)}. {off}',people=people,open=place_project(r['project'],'settings','event-rules-panel'))
 def _trail(op,r,outcome,**detail):
  """An audit trail entry for what a rule did by itself (what people do to rules is recorded by the operation). Never the rule's or the event's text."""
  try:
@@ -431,7 +457,7 @@ def _view(c,r,now=None):
  held=c.execute("SELECT state,count(*) AS n FROM event_rule_runs WHERE rule=? AND at>? AND state IN ('skipped','ignored') GROUP BY state",(r['id'],now-86400)).fetchall()
  last=c.execute("SELECT * FROM event_rule_runs WHERE rule=? AND state='skipped' ORDER BY id DESC LIMIT 1",(r['id'],)).fetchone()
  return dict(id=r['id'],project=r['project'],when=r['trigger'],then=r['action'],sentence=_sentence(c,r),enabled=bool(r['enabled']),off_why=r['off_why'],cooldown=r['cooldown'],max_day=r['max_day'],
-  paths=p.get('paths') or [],watch=p.get('watch') or '',days=p.get('days') or ER_DAYS[2],title=p.get('title') or '',text=p.get('text') or '',routine=p.get('routine') or '',flow=p.get('flow') or '',priority=p.get('priority') or 2,
+  paths=p.get('paths') or [],watch=p.get('watch') or '',days=p.get('days') or ER_DAYS[2],title=p.get('title') or '',text=p.get('text') or '',routine=p.get('routine') or '',flow=p.get('flow') or '',priority=p.get('priority') or 2,person=p.get('person'),
   by=r['by_name'],created=r['created'],updated=r['updated'],runs=[_run_view(x) for x in runs],
   ran_today=c.execute(f'SELECT count(*) FROM event_rule_runs WHERE rule=? AND at>? AND state IN ({marks})',(r['id'],now-86400,*FIRED)).fetchone()[0],
   held_today={x['state']:x['n'] for x in held},last_held=_run_view(last) if last else None)
@@ -439,9 +465,12 @@ def _alerts_go(c):
  """Whether an owner's alert destination takes rules' alerts, or will once the first alert rule is saved (_alerts_once)."""
  return notify_wanted('rules') or (notify_wanted('alerts') and not c.execute("SELECT 1 FROM meta WHERE key='notify_rules'").fetchone())
 def _choices(c,project_id,user):
- rs=_routines(c,project_id,not user)
- return dict(when=[dict(id=k,name=v,places=list(ER_PLACES[k]),alert_places=list(_alert_places(k)),title_places=list(_title_places(k)),title=ER_TITLES[k]) for k,v in ER_WHEN.items()],
-  then=[dict(id=k,name=v,refused=_work_refused(c,user,k,project_id) or ('No alert destination takes them yet: Settings, Alerts and notifications' if k=='alert' and not user and not _alerts_go(c) else '')) for k,v in ER_THEN.items()],
+ rs=_routines(c,project_id,not user); people=[]
+ if not user:   # 1.276.0
+  from hubstore.person_steps import ps_people
+  people=ps_people(c,project_id)
+ return dict(when=[dict(id=k,name=v,places=list(ER_PLACES[k]),alert_places=list(_alert_places(k)),title_places=list(_title_places(k)),title=ER_TITLES[k]) for k,v in ER_WHEN.items() if not user or k not in ER_PEOPLE],
+  then=[dict(id=k,name=v,refused=_work_refused(c,user,k,project_id) or ('No alert destination takes them yet: Settings, Alerts and notifications' if k=='alert' and not user and not _alerts_go(c) else '')) for k,v in ER_THEN.items() if not user or k!='person'],people=people,
   routines=rs,flows=_flows(c,project_id),limits=dict(rules=ER_MAX,title=ER_TITLE,text=ER_TEXT,alert=ER_ALERT,cooldown=list(ER_COOLDOWN),max_day=list(ER_DAY),days=list(ER_DAYS)))
 def _get(c,project_id,id):
  r=c.execute('SELECT * FROM event_rules WHERE id=? AND project=?',(id,project_id)).fetchone() if isinstance(id,str) and id else None
@@ -449,18 +478,19 @@ def _get(c,project_id,id):
  return r
 def _list(c,project_id,user):
  project(c,project_id); hub=_hub(c)
- return dict(project=project_id,on=hub['on'],mode=hub_mode(c),rules=[_view(c,r) for r in c.execute('SELECT * FROM event_rules WHERE project=? ORDER BY created,id',(project_id,)).fetchall()],choices=_choices(c,project_id,user))
+ def seen(v): return dict(v,title='',text='',person=None) if user and v['then']=='person' else v   # what an owner asks a person is not a maintainer's to read
+ return dict(project=project_id,on=hub['on'],mode=hub_mode(c),rules=[seen(_view(c,r)) for r in c.execute('SELECT * FROM event_rules WHERE project=? ORDER BY created,id',(project_id,)).fetchall()],choices=_choices(c,project_id,user))
 
 # ---- making and changing them (shared by the portal and a maintainer's own page: user '' is an owner) -------------------------------------------
 def _whole(v,what,lo,hi,default):
  if v is None or v=='': return default
  if isinstance(v,bool) or not isinstance(v,int) or not lo<=v<=hi: raise ValueError(f'{what} is a whole number from {lo} to {hi}')
  return v
-def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow='',need=True):
+def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow='',need=True,person=None):
  """A rule's settings as stored, checked. need=False (1.258.1): it is only tried over the past, so its text may still be empty."""
  if when not in ER_WHEN: raise ValueError('when is one of '+', '.join(ER_WHEN))
  if then not in ER_THEN: raise ValueError('then is one of '+', '.join(ER_THEN))
- why=_work_refused(c,user,then,project_id)
+ why=_work_refused(c,user,then,project_id) or _work_refused(c,user,when,project_id)
  if why: raise Forbidden(why[0].upper()+why[1:])
  p={}; mine={r['id'] for r in _routines(c,project_id,not user)}
  if when=='saved':
@@ -480,6 +510,12 @@ def _cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,pri
  elif then=='board':
   p['title']=_check_text('title',title or ER_TITLES[when],ER_TITLE,_title_places(when)); p['title']=' '.join(p['title'].split())
   p['text']=_check_text('text',text,ER_TEXT,ER_PLACES[when],need); p['priority']=_whole(priority,'priority',1,3,2)
+ elif then=='person':
+  from hubstore.people_tasks import _pt_who
+  from hubstore.person_steps import ps_ask
+  if person is not None and not isinstance(person,dict): raise ValueError('person is an object with who, who_name and days')
+  p['title']=' '.join(_check_text('title',title or ER_TITLES[when],ER_TITLE,_title_places(when)).split()); p['text']=_check_text('text',text,ER_TEXT-600,ER_PLACES[when],False)
+  p['person']=ps_ask(person or {}); _pt_who(c,p['person']['who'],p['person']['who_name'],project_id)
  else: p['text']=' '.join(_check_text('text',text,ER_ALERT,_alert_places(when),need).split())
  return p
 def _alerts_once(c):
@@ -490,7 +526,7 @@ def _alerts_once(c):
   except (TypeError,ValueError): continue
   if isinstance(had,list) and 'alerts' in had and 'rules' not in had: c.execute('UPDATE notify_targets SET events=? WHERE id=?',(json.dumps(had+['rules']),r['id']))
  c.execute("INSERT INTO meta(key,value) VALUES('notify_rules','1')")
-def _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow=''):
+def _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow='',person=None):
  if not isinstance(enabled,bool): raise ValueError('enabled is true or false')
  from hubstore.secret_checks import secret_gate, with_secrets
  found=secret_gate('handoffs','web',dict(title=title if isinstance(title,str) else '',text=text if isinstance(text,str) else '')) if then not in ('routine','flow') else {}   # a person's own words: warned only
@@ -498,7 +534,7 @@ def _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); project(c,project_id)
   old=_get(c,project_id,id) if id else None
-  p=_cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow)
+  p=_cleaned(c,project_id,user,when,then,paths,watch,days,title,text,routine,priority,flow,person=person)
   cool,cap=_whole(cooldown,'cooldown (minutes)',*ER_COOLDOWN),_whole(max_day,'max_day',*ER_DAY)
   if then=='alert': _alerts_once(c)
   if old:
@@ -520,7 +556,7 @@ def _switch(project_id,user,name,id,on):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_get(c,project_id,id)
   if on and not r['enabled']:   # whoever turns it on answers for it from now on, and it looks only at what happens from now on
-   p=_params(r); why=_work_refused(c,user,r['action'],project_id)
+   p=_params(r); why=_work_refused(c,user,r['action'],project_id) or _work_refused(c,user,r['trigger'],project_id)
    if why: raise Forbidden(why[0].upper()+why[1:])
    if user and any(p.get(k) and p[k] not in {x['id'] for x in _routines(c,project_id,False)} for k in ('routine','watch')): raise Forbidden("It names a routine that is not this project's: only an owner turns it on")
    c.execute("UPDATE event_rules SET enabled=1,since=?,looked=?,updated=?,fails=0,off_why='',by_user=?,by_name=? WHERE id=?",(now,now,now,user,_cut(name,120),id))
@@ -561,6 +597,7 @@ def _try(project_id,id):
   out=dict(id=id,sentence=_sentence(c,r),example=not seen,event=_clean(ev['what'],300),at=seen['at'] if seen else None,would_run=not why,why=why)
   if r['action']=='board': t,d=_board_item(p,ev); out.update(shows='board',title=t,text=d)
   elif r['action']=='alert': t,b=_alert_text(r,p,ev); out.update(shows='alert',title=t,text=b)
+  elif r['action']=='person': t,b=_person_item(p,ev); out.update(shows='person',title=t,text=b)
   elif r['action']=='flow':
    from hubstore.flow_starts import flow_start_would
    name,no=flow_start_would(c,project_id,p.get('flow') or '',now); out.update(shows='flow',title=name,text='')
@@ -581,13 +618,15 @@ def event_rules_get(project_id: str):
  whether rules are on for this hub, and the choices for a new one."""
  with connect() as c: return _list(c,project_id,'')
 def event_rule_save(project_id: str,when: str,then: str,id: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',text: str='',routine: str='',
- priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True,flow: str='',_actor=None):
+ priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,enabled: bool=True,flow: str='',person: dict | None=None,_actor=None):
  """Admin (portal): add an event rule to a project (no id) or change one. when: deploy_failed, needs_you, done, check_failed, saved (paths: the
- files, such as src/* or *.md), routine_failed (watch: which routine, or empty for any of the project's) or quiet (days without a save). then:
- board (title and text of the item, priority 1 to 3), routine (routine: its id), flow (flow: its routine's id) or alert (text). Text may hold {project}, {revision}, {task} and
+ files, such as src/* or *.md), routine_failed (watch: which routine, or empty for any of the project's) or quiet (days without a save), person_done or
+ person_late (1.276.0: a task for a person in this project). then:
+ board (title and text of the item, priority 1 to 3), routine (routine: its id), flow (flow: its routine's id), person
+ (person: {who, who_name, days} as in a flow's step for a person; title: what to do, text: more) or alert (text). Text may hold {project}, {revision}, {task} and
  {error} where the event has them; what agents or programs wrote goes in a quoted block, not in the text. cooldown: minutes between two runs
  (30). max_day: the most runs in 24 hours (10). A rule looks only at what happens after it was made, changed or turned on."""
- return _save(project_id,'',_by(_actor),id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow)
+ return _save(project_id,'',_by(_actor),id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow,person)
 def event_rule_switch(project_id: str,id: str,on: bool,_actor=None):
  """Admin (portal): turn an event rule on or off. On again, it looks only at what happens from now on."""
  return _switch(project_id,'',_by(_actor),id,on)
@@ -656,4 +695,4 @@ def me_event_rule_save_of(key,project_id,when,then,id='',paths=None,watch='',day
  return _save(project_id,user,name,id,when,then,paths,watch,days,title,text,routine,priority,cooldown,max_day,enabled,flow)
 def me_event_rule_switch_of(key,project_id,id,on): user,name=_me_named(key,project_id); return _switch(project_id,user,name,id,on)
 def me_event_rule_delete_of(key,project_id,id,undo=False): user,name=_me_named(key,project_id); return _delete(project_id,user,name,id,undo)
-def me_event_rule_try_of(key,project_id,id): _me_named(key,project_id); return _try(project_id,id)
+def me_event_rule_try_of(key,project_id,id): _me_named(key,project_id); d=_try(project_id,id); return dict(d,title='',text='') if d.get('shows')=='person' else d

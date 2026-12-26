@@ -68,6 +68,7 @@
     ui.more=press('Show more','sm ghost',async()=>{S.limit=Math.min(200,S.limit+50);await list()});
     ui.put=press('Archived','sm ghost',async()=>{S.archived=!S.archived;S.limit=50;await list()});ui.put.setAttribute('aria-pressed','false');
     const foot=node('div',undefined,'actions start talk-side-foot');foot.append(ui.more,ui.put);
+    if(!ME&&window.talkFind&&window.talkFind.may()){const b=press('Find a conversation','sm ghost',()=>window.talkFind.open(ui.find.value));b.title='Also those with agents on your computers that did not begin here';foot.append(b)}   // hub 1.280.0 (static/js/talk-find.js)
     side.append(top,find,ui.said,ui.list,foot);
     const head=ui.head=node('div',undefined,'talk-head');
     ui.back=press('Conversations','sm ghost talk-back',()=>{go('');ui.fresh.focus()});
@@ -143,8 +144,8 @@
     const r=await call('talks_list',{q,archived,limit:S.limit});
     if(mine!==listSeq)return;
     S.rows=r.rows;S.more=r.more;S.listAt=Date.now();S.ready=true;
-    if(!q&&!archived)S.none=!r.rows.length;
-    paintList();
+    const none=S.none;if(!q&&!archived)S.none=!r.rows.length;
+    paintList();if(!!none!==!!S.none&&!ui.start.hidden)paint();
   }
   function paintList(){
     const had=document.activeElement&&ui.list.contains(document.activeElement)?document.activeElement.dataset.id:'';
@@ -202,7 +203,9 @@
     if(t.how==='go_on')box.append(node('p','Your answer to a session that ended with a question. It goes on in a copy of that session.','talk-mark muted small-note'));   // 1.251.0
     mine.append(node('span','You wrote: ','sr-only'),node('div',t.removed?"This message was removed after the hub's retention time.":t.said,'talk-plain'+(t.removed?' muted':'')));
     const files=rfShown(t.files,id=>call('talk_file_read',{id}));if(files)mine.append(files);
-    const when=node('small',undefined,'muted');when.append(time(t.at));mine.append(when);box.append(mine);
+    const when=node('small',undefined,'muted');when.append(time(t.at));mine.append(when);
+    if(!t.removed&&!t.gone&&!['pending','claimed'].includes(t.status)){const b=press('Edit and send again','link-button talk-change',async()=>change(t));when.append(' ',b)}   // 1.305.0
+   box.append(mine);
     const it=node('div',undefined,'talk-it talk-'+t.status),who=agentName(r.agent);
     if(t.status==='pending'||t.status==='claimed'){
       const line=node('p',undefined,'talk-now');
@@ -234,11 +237,17 @@
     if(d.text.trim()&&d.text.trim()!==t.said.trim()){d.said='Your box holds another message. Send that, or clear it first.';paintBox();ui.text.focus();return}
     d.text=t.said;d.again=withFiles(t);ui.text.value=t.said;grow();await send();
   }
+  function change(t){   // 1.305.0: the same words in the box, to send with something different
+    const d=now();
+    if(d.text.trim()&&d.text.trim()!==t.said.trim()){d.said='Your box holds another message. Send that, or clear it first.';paintBox();ui.text.focus();return}
+    d.text=t.said;d.said='';d.again=withFiles(t);ui.text.value=t.said;keep(S.open||'new',d.text);grow();paintBox();ui.text.focus();ui.text.setSelectionRange(t.said.length,t.said.length);
+  }
   function paint(was){
     const id=S.open,on=id&&id!=='new',r=on?S.talks.get(id):null,stay=was?atEnd():true,first=!was;
     ui.root.dataset.open=id;ui.start.hidden=!!on;ui.log.hidden=ui.head.hidden=!on;
     if(!on){
       ui.start.replaceChildren(node(ME?'h3':'h2','Write to an agent'),node('p','Choose a computer and an agent, and say what you want to know or have done. The answer comes back here, and you can write back.','muted'));
+      if(S.none&&!ME&&window.talkFind&&window.talkFind.may()){const f=node('p',undefined,'talk-start-find');f.append(press('Find a conversation','sm',()=>window.talkFind.open('')));ui.start.append(f)}   // hub 1.280.1: on a narrow window the list with this button is not there while it is empty
       if(id==='new'&&!S.none)ui.start.prepend(press('Conversations','sm ghost talk-back',()=>go('')));
     }else if(!r){
       ui.title.textContent=S.err?'Not found':'Opening…';ui.sub.textContent=S.err||'';ui.log.replaceChildren();ui.acts.hidden=true;

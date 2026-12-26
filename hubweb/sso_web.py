@@ -16,6 +16,7 @@ is on (portal_login.required): with only the proxy's login in front of the porta
 A one-person hub (hub 1.47.0) has no team: there a provider signs in only the account its owner linked (hubstore/sso.py, sso_owner_*), and that
 sign-in is the owner's own portal session (portal_login.create_session), the owner's step-up, or the owner approving an app. &link=1 links the
 account, only from a fresh portal session. &next= (a path under the hub) is where the owner lands, as on the portal's own sign-in page."""
+import urllib.parse
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 from starlette.routing import Route
@@ -32,7 +33,7 @@ def person_auth(headers):
  """For the Guard: {user, name, key, provider, fresh, refused} for a person's browser session (hubstore/sso.sso_session), or None. None while
  portal sign-in is off: then only the proxy's login stands in front of the portal and it lets in the owner alone."""
  token=portal_login.cookie_value(headers)
- return store.admin_person(token) if token and portal_login.required() else None   # admin_person: sso_session plus the person's admin role (1.45.0)
+ return store.admin_person(token,store.idle_from(headers.get(b'x-ai-idle'))) if token and portal_login.required() else None   # admin_person: sso_session plus the person's admin role (1.45.0)
 def _note(title,text,status=400,link='',link_text=''):
  return _page(oauth_page.note(title,text,link or o.ISSUER+'/oauth/portal',link_text or 'Back to sign-in',error=True),status)
 
@@ -69,6 +70,8 @@ async def sso_start(request):
   return _note('Cannot sign in yet',('Signing in with your own provider needs the portal\'s own sign-in turned on (Sign-in and passkeys, Portal sign-in).' if one else
                                      'Team sign-in needs the hub\'s own portal sign-in turned on. Ask the hub\'s owner.'),403)
  ref=''
+ if not rid and not stepup and not link and not store.notice_seen(q.get('notice','')) and await run_in_threadpool(store.signin_notice):   # 1.282.0: the use notice comes before any sign-in, also for a saved link to this address
+  return Response(status_code=302,headers={**NOSTORE,'Location':o.ISSUER+'/oauth/portal'+('?next='+urllib.parse.quote(_next(q.get('next','')),safe='/') if _next(q.get('next','')) else '')})
  if one:
   purpose,ref,refused=await _owner_start(request,pid,rid,stepup,link)
   if refused: return refused

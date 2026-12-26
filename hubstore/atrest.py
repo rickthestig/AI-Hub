@@ -1,7 +1,7 @@
 """Encryption at rest (hub 1.102.0, docs/encryption.md): the secrets the hub keeps for other services, its own backups and its deploy backups.
 
 The data key. One random 256-bit key (the data key) encrypts what the hub keeps encrypted. It is never stored as it is: the table atrest_keys
-keeps it twice, wrapped (AES-256-GCM) under two other keys:
+keeps it twice, wrapped (AES-256-GCM, or AES-256-CCM in FIPS mode: hubstore/fips.py) under two other keys:
 - slot "token": a key derived (HKDF-SHA256) from the hub's web token, which lives on the secrets volume, never in the database or a backup.
   The running hub opens the data key with it, so nothing has to be typed after a restart.
 - slot "recovery": the recovery key the owner writes down (the same one that opens off-disk copies, hubstore/offsite_crypt.py). With it the
@@ -29,12 +29,10 @@ Command line, in the hub's container (`docker compose exec hub python -m hubstor
   unlock                       the web token was replaced: type the recovery key, and the data key is wrapped again under the new token
   off                          decrypt every value back to plain text (before going back to a hub version older than 1.102.0)
   seal-stream / check-stream   used by deploy/home-deploy.py: encrypt stdin to stdout with the recovery key, or check such a stream"""
-import base64, json, os, secrets, sys, threading, time
+import json, os, sys, threading, time
 from pathlib import Path
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from hubstore.db import PG, connect
+from hubstore.fips import box_open, box_seal, hkdf
 from hubstore.offsite_crypt import key_id, new_key, parse_recovery
 from hubstore.settings import DATA
 
@@ -76,13 +74,9 @@ def _token_kek(path=None):
  try: token=(path or _token_path()).read_text().strip().encode()
  except OSError: token=b''
  if not token: raise AtRestLocked('The hub cannot read its web token file, so it cannot open or make encrypted values')
- return HKDF(algorithm=hashes.SHA256(),length=32,salt=b'aihub-atrest-v1',info=b'data key').derive(token)
-def _wrap(kek,key,slot):
- nonce=secrets.token_bytes(12)
- return base64.urlsafe_b64encode(nonce+AESGCM(kek).encrypt(nonce,key,b'aihub-atrest-slot:'+slot.encode())).decode('ascii')
-def _unwrap(kek,text,slot):
- raw=base64.urlsafe_b64decode(text.encode('ascii'))
- return AESGCM(kek).decrypt(raw[:12],raw[12:],b'aihub-atrest-slot:'+slot.encode())
+ return hkdf(token,b'aihub-atrest-v1',b'data key')
+def _wrap(kek,key,slot): return box_seal(kek,key,b'aihub-atrest-slot:'+slot.encode())
+def _unwrap(kek,text,slot): return box_open(kek,text,b'aihub-atrest-slot:'+slot.encode())
 def _slot(c,slot): return c.execute('SELECT kid,wrapped FROM atrest_keys WHERE slot=?',(slot,)).fetchone()
 def _forget(): _KEY[0]=None; _KEY[1]=None
 def _data_key(c):
@@ -115,13 +109,9 @@ def _ensure_key(c):
  return key
 
 # ---- values ------------------------------------------------------------------------------------------------------------------------------
-def _enc(key,text,purpose):
- nonce=secrets.token_bytes(12)
- return ENC_PREFIX+base64.urlsafe_b64encode(nonce+AESGCM(key).encrypt(nonce,text.encode('utf-8'),purpose.encode('utf-8'))).decode('ascii')
+def _enc(key,text,purpose): return ENC_PREFIX+box_seal(key,text.encode('utf-8'),purpose.encode('utf-8'))
 def _dec(key,stored,purpose):
- try:
-  raw=base64.urlsafe_b64decode(stored[len(ENC_PREFIX):].encode('ascii'))
-  return AESGCM(key).decrypt(raw[:12],raw[12:],purpose.encode('utf-8')).decode('utf-8')
+ try: return box_open(key,stored[len(ENC_PREFIX):],purpose.encode('utf-8')).decode('utf-8')
  except Exception: raise AtRestLocked('An encrypted value does not open: it was made by another hub or for something else') from None
 def atrest_on(c=None):
  """Whether new values are stored encrypted."""

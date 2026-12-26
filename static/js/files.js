@@ -21,7 +21,7 @@ function markWords(root,words){
   if(!words.length)return null;
   const re=new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),nodes=[];let first=null,n;
-  while((n=walker.nextNode()))nodes.push(n);
+  while((n=walker.nextNode()))if(!n.parentNode?.closest?.('svg'))nodes.push(n);   // 1.303.0: a drawing takes no <mark>
   for(const node of nodes){
     const text=node.nodeValue;re.lastIndex=0;if(!re.test(text))continue;re.lastIndex=0;
     const frag=document.createDocumentFragment();let end=0;
@@ -39,11 +39,12 @@ function previewInfo(box,file,why){
 async function renderPreview(box,file,words=[]){
   // file: {project_id, revision, path, hash, size, parts}
   const seq=(box._seq=(box._seq||0)+1);
-  box.replaceChildren(...skelRows(3));
+  box.replaceChildren(...skelRows(3));if(typeof wwText==='function')wwText(box,null);if(typeof rdHas==='function')rdHas(box,null);
   const type=IMAGE_TYPES[fileExt(file.path)];
   if(file.parts)return previewInfo(box,file,'Stored in parts: too large to preview.');
   const most=type?PREVIEW_IMAGE_MAX:typeof fvMax==='function'&&fvMax(file.path)||PREVIEW_TEXT_MAX;   // 1.243.0: tables and notebooks have room of their own (static/js/file-views.js)
   if(typeof fvKind==='function'&&fvKind(file.path)==='pdf')return fvPdf(box,file);
+  if(file.size>PREVIEW_TEXT_MAX&&typeof rdLong==='function'&&await rdLong(box,file,words)||box._seq!==seq)return;   // 1.302.0: long text opens in parts (static/js/long-text.js)
   if(file.size!=null&&file.size>most)return previewInfo(box,file,`Too large to preview here: this kind of file shows up to ${fmtBytes(most)}.`);
   if(file.size!=null&&file.size>PREVIEW_TEXT_MAX&&typeof fvKind==='function'&&fvKind(file.path)==='table')return fvShow(box,file,null,words);   // a large table: its first rows only
   const r=await api('read_file',{project_id:file.project_id,path:file.path,revision:file.revision,...(type?{include_text:false}:{include_base64:false})});
@@ -52,9 +53,11 @@ async function renderPreview(box,file,words=[]){
     const img=el('img',undefined,'preview-img');img.alt=file.path;img.decoding='async';
     img.onerror=()=>{if(box._seq===seq)previewInfo(box,file,'This image could not be shown.')};
     img.src=`data:${type};base64,${r.content_base64}`;
-    box.replaceChildren(img);return;
+    box.replaceChildren(img);if(typeof fmPicture==='function')fmPicture(img);return;   // 1.299.0: its real size on a press (static/js/file-manage.js)
   }
   if(r.text==null)return previewInfo(box,{...file,size:r.size},'Binary file: no preview.');
+  if(typeof wwText==='function')wwText(box,file,r.text,words);   // 1.293.0: who wrote each line, and notes on lines (static/js/who-wrote.js)
+  if(typeof rdHas==='function')rdHas(box,file);   // 1.302.0: Print, under More (static/js/print-one.js)
   if(typeof fvShow==='function'&&await fvShow(box,file,r.text,words))return;
   if(typeof mdIs==='function'&&mdIs(file.path))return mdPreview(box,file,r.text,words);   // Rendered or Source (static/js/markdown.js)
   const pre=el('pre',undefined,'preview-text');codeInto(pre,file.path,r.text);box.replaceChildren(pre);
@@ -83,12 +86,18 @@ function resetFilePane(hasFiles){
   $('file-pane-body').replaceChildren(el('p','Select a file to preview it here.','muted preview-hint'));
 }
 function projectFile(path){return{project_id:current.id,revision:current.selected_revision,path,hash:current.manifest[path],size:fileInfo.sizes[path],parts:fileInfo.parts.has(path)}}
-const narrowFiles=()=>matchMedia('(max-width:900px)').matches;
+/* No room for a preview beside the files: they open in the dialog. Goes by the width the files have, not the window's (a phone in desktop mode with the
+   whole menu open is 980 px wide with 690 px for the files); the same 820 px as "@container files" in style.css. */
+const FILES_SPLIT=820;
+function narrowFiles(){
+  const at=[...document.querySelectorAll('.files-split')].find(n=>n.offsetWidth>0);
+  return at?at.offsetWidth<FILES_SPLIT:matchMedia('(max-width:900px)').matches;
+}
 async function selectFile(path,button){
   const file=projectFile(path);
   for(const x of $('files').querySelectorAll('.file'))x.classList.toggle('selected',x===button);
   if(narrowFiles())return openFileDialog(file);
-  paneFile=file;
+  paneFile=file;if(typeof fmFileOpened==='function')fmFileOpened(path);   // 1.299.0: open again when you come back (static/js/file-manage.js)
   $('file-pane-name').textContent=path;$('file-pane-meta').textContent=fileMeta(file);
   const d=$('file-pane-download');d.href='api/blob/'+file.hash;d.download=path.split('/').pop();d.hidden=false;$('file-pane-expand').hidden=false;if($('file-pane-history'))$('file-pane-history').hidden=false;
   await renderPreview($('file-pane-body'),file);
@@ -97,7 +106,8 @@ async function openFileDialog(file,words=[],fromSearch=false){
   dialogFile=file;$('file-title').textContent=file.path;$('file-meta').textContent=fileMeta(file);
   const d=$('download-file');d.href='api/blob/'+file.hash;d.download=file.path.split('/').pop();
   const open=$('file-open-project');open.hidden=!fromSearch;open.onclick=run(async()=>{shut($('file-dialog'));await openProject(file.project_id,file.revision);showPane('files')});
-  openDialog($('file-dialog'));
+  openDialog($('file-dialog'));if(typeof fileLinkShown==='function')fileLinkShown(file);   // 1.298.0: its address, and Copy link (static/js/file-link.js)
+  if(typeof fmWalkShown==='function')fmWalkShown(file);   // 1.299.0: Previous and Next (static/js/file-manage.js)
   await renderPreview($('file-dialog-body'),file,words);
 }
 $('file-pane-expand').onclick=run(()=>paneFile&&openFileDialog(paneFile));
@@ -125,7 +135,7 @@ async function showFileHistory(box,file,n=50){
   if(box._seq!==seq)return;
   const head=el('div',undefined,'actions start'),back=el('button','Back to the file','sm'),list=el('button','Back to history','sm');
   back.type=list.type='button';list.hidden=true;head.append(back,list);
-  back.onclick=run(()=>renderPreview(box,file));
+  back.onclick=run(()=>renderPreview(box,file.now||file));if(file.now)head.append(el('strong',file.path,'fm-old'));   // now: the file whose older path this is (1.299.0)
   if(!h){box.replaceChildren(head,el('p','This hub keeps no file history.','muted small-note'));return}
   const rows=el('div',undefined,'rows file-history'),version=el('div',undefined,'preview-box');version.hidden=true;
   list.onclick=()=>{version.hidden=true;version._seq=(version._seq||0)+1;rows.hidden=false;list.hidden=true};
@@ -133,7 +143,7 @@ async function showFileHistory(box,file,n=50){
     const row=el('div',undefined,'token-row');const text=el('div');
     const line=el('p',fileHistoryLine(v));
     if(v.provenance&&typeof provenancePill==='function'){const mark=provenancePill(v.provenance);if(mark)line.append(' ',mark)}   // hub 1.128.0: whether this save is signed (static/js/provenance.js)
-    text.append(line);if(v.summary)text.append(el('p',v.summary,'muted small-note'));
+    text.append(line);if(v.summary)text.append(el('p',v.summary,'muted small-note'));if(typeof fmMovedHere==='function')text.append(...fmMovedHere(v,box,file));   // 1.299.0
     row.append(text);
     if(v.op!=='delete'&&!v.pruned){
       const view=el('button','View','sm');view.type='button';

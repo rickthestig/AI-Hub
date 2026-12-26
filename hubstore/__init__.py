@@ -55,6 +55,7 @@ Module map, in import order (each imports only modules above it, so there are no
   backup_full  full backups (hub 1.104.0): each backup's label, the scheduled full restore test, carried secrets; the test itself is
                backup_check.py, which opens no database so deploy/verify_backup.py --full can use it
   offsite_targets  where off-disk copies go: a folder on another disk, a storage bucket (offsite_bucket.py, S3 signing) or a computer
+  fips       FIPS mode (hub 1.281.0, docs/fips.md): which module does the cryptography, sealing values, what stands before a switch
   offsite    off-disk backup copies: owner settings, encrypted copies (offsite_crypt.py, also used by deploy/restore_backup.py), restore drill
   offsite_pull  the computer side of off-disk copies: the one computer the owner picked fetches each copy and reports its checksum
   alerts     what needs the owner's attention
@@ -299,12 +300,66 @@ Module map, in import order (each imports only modules above it, so there are no
                    docs/does-my-plan-pay-off.md); no figure where too little is known
   cost_stops       a price limit on a board task or item (hub 1.257.0, docs/stop-at-a-price.md): what its runs use is counted while they work, and at the
                    limit the agent is stopped and the task needs a person; nothing unfinished goes in by itself
+  circles          a run that repeats itself without getting anywhere (hub 1.267.0, docs/going-in-circles.md): first told, then paused, and its owner says how it
+                   goes on
   wake_up          a sleeping computer woken when work waits for it (hub 1.258.0, docs/other-computers.md): by another of its person's computers on the
                    same network, only where both were switched on at the computer itself (hubweb/wake_ops.py, client/aihubclient/wake.py)
   people_tasks     tasks for people (hub 1.259.0, docs/tasks-for-people.md): yours, somebody's on this hub or somebody's without an account, with reminders, and
                    agent work that waits for them; no key and no model reads them (hubweb/people_ops.py)
   outside          Start from outside (hub 1.261.0, docs/start-from-outside.md): an address a script or another service calls to start work an owner wrote;
                    each start waits for a yes, and the words that come are quoted data (hubweb/outside_web.py, hubweb/outside_ops.py)
+  agent_rules      Rules for agents (hub 1.263.0, docs/project-decisions.md): the packet of decision_memory.py wherever an agent begins: brief_me, project_state,
+                   start_page, project_rules, and the prompt of a quick task, conversation or routine of a project
+  review_words     which sentences of a person's review read like a rule (hub 1.263.0, docs/lessons.md), decided without a model
+  board_plans      Look at the plan first (hub 1.264.0, docs/agent-board.md): the leader's tasks for an item wait for a person, who corrects them, before any reaches
+                   the board (hubweb/plan_ops.py)
+  board_assumed    what a worker took for granted (hub 1.264.0, docs/agent-board.md), with Right, Wrong and Keep as a rule
+  approvals_many   several lessons, suggestions and memory changes decided at once (hub 1.263.0), each by the function that decides one
+  local_undo       Undo on a computer (hub 1.266.0, docs/undo-on-a-computer.md): which moments of project folders a computer keeps for itself, as times and
+                   counts without a name, and a person's requests to bring one back (hubweb/local_undo_ops.py, client/aihubclient/undo.py)
+  thinking         how hard agents think, by kind of work (hub 1.268.0, docs/how-hard-agents-think.md): a step from low to highest per kind, roster entry or
+                   task, given to the computer with the hand-off, what it really ran at, and what each step cost (hubweb/thinking_ops.py)
+  open_doors       what is open to the outside (hub 1.270.0, docs/open-to-the-outside.md): every share link, page, address, key and service that lets somebody in, read
+                   from where each is kept, with its last use, its end and how it is closed (hubweb/open_ops.py); it keeps nothing itself
+  take_out         Take this work back out (hub 1.271.0, docs/take-work-back-out.md): what one task, item or revision changed goes and what came later stays, as a
+                   proposed change (hubweb/take_out_ops.py)
+  new_packages, package_lists, known_packages
+                   New packages (hub 1.272.0, docs/new-packages.md): a package that a change adds is looked at before it comes in, a check before going live;
+                   package_lists reads what a project's files name, known_packages finds a name that looks like a well known one, dep_remote.dep_facts asks the
+                   public lists (hubweb/new_packages_ops.py)
+  look_limit       Waiting for you: at most N (hub 1.273.0, docs/waiting-for-you.md): while that many things of a project wait for a person, agents start nothing
+                   new there; and Send it now for one task (hubweb/look_ops.py)
+  plan_room        When there is room (hub 1.274.0, docs/when-there-is-room.md): marked tasks and routines go out only when a plan would otherwise lose its
+                   allowance: enough is left and it resets soon (hubweb/room_ops.py)
+  read_sets        reading in sets (hub 1.275.0): stands in for the connection while a page of the board or the Work Log is read, so small questions about each
+                   task are asked once for all of them
+  work_sum         what the Work Log keeps of each finished task (hub 1.275.0, docs/work-log.md), when a kept row counts, and how the rows are made
+  person_steps     people as a step (hub 1.276.0, docs/recipes.md): a flow's step that a person does, and a rule that gives a person a task; each a task of people_tasks
+  self_runs        everything that runs by itself (hub 1.276.0, docs/runs-by-itself.md): flows, routines, rules, addresses, tests, checks and repeating work, each with its last
+                   run and its next, read from where each is kept (hubweb/self_ops.py); it keeps nothing itself
+  unsaved          Not saved yet (hub 1.277.0, docs/not-saved-yet.md): how many files of a project's folder on a computer are not on the hub, as counts and
+                   times without a name, and Save it now (hubweb/unsaved_ops.py, client/aihubclient/unsaved.py)
+  app_errors       New errors after a deploy (hub 1.278.0, docs/new-errors-after-a-deploy.md): what the log of an app that a computer deploys says since a
+                   revision and did not before, its states, one alert and a draft for the board (hubweb/app_error_ops.py, client/aihubclient/app_errors.py)
+  talk_find        Find a conversation (hub 1.280.0, docs/find-a-conversation.md): which computers one may search; the search itself is in memory alone (hubweb/find_line.py)
+  quick_notes      Quick notes (hub 1.292.0, docs/quick-notes.md): a thought, a link or a picture a person keeps before they know where it belongs, theirs alone, and what
+                   each became (hubweb/note_ops.py); its files are rows of ask_files
+  tool_list        Tools and permissions (hub 1.279.0, docs/tools-and-permissions.md): one list of tool servers and rules for the agents on the owner's computers,
+                   its versions, and how it stands on each computer; applied only after a yes there (hubweb/tool_ops.py, client/aihubclient/tool_list.py)
+  file_lines       Why is this line here (hub 1.293.0, docs/who-wrote-this.md): for each line of a text file the revision that last wrote it, who saved that and
+                   what was asked, worked out from the file's versions when somebody asks; it keeps nothing itself
+  project_groups   Projects in groups (hub 1.295.0, docs/projects-in-groups.md): a project's group, colour and mark, several at once, and suggestions by rules
+                   (hubweb/project_group_ops.py)
+  day_by_day       Day by day (hub 1.296.0, docs/day-by-day.md): what happened across the projects on a day or in a week, and how much on each day of a year (hubweb/day_ops.py);
+                   it keeps nothing itself
+  write_ups        Write it up (hub 1.297.0, docs/write-it-up.md): facts of a project's history that a person ticks, and a text for a CV, a portfolio, a status update,
+                   a handover or a talk that a chosen writer makes from exactly those (hubweb/write_ops.py); write_ups_store keeps the last drafts
+  file_moves       Moved files (hub 1.299.0, docs/file-editor.md): where a file came from, worked out from the files a revision added and took away, and which files
+                   name a file; it keeps nothing itself (hubweb/manage_ops.py, static/js/file-manage.js)
+  find_files       Find anything, replace everywhere (hub 1.300.0, docs/find-and-replace.md): files by name in every project, exact text in one project and the edits that
+                   replace it, the hub's search with filters, which remembered places are still there (hubweb/find_file_ops.py); reads only, it keeps nothing
+  my_words         My words (hub 1.305.0, docs/my-words.md): short texts a person keeps under a name and puts into a box by typing /, theirs alone, and copies of a
+                   request's files for Use again (hubweb/words_ops.py)
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

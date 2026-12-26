@@ -22,6 +22,7 @@ async function renderDeps(){
   const open=box.querySelector('details#deps-settings')?.open;
   box.replaceChildren(...depsView(g,project,edit));
   if(open){const d=$('deps-settings');if(d)d.open=true}
+  if(typeof newPackagesPanel==='function')newPackagesPanel(box,project);   // hub 1.272.0 (static/js/new-packages.js)
   const list=$('deps-list');if(list&&typeof fold==='function')fold(list,{keep:12,noun:'dependencies',key:'deps-list'});
   const checks=$('deps-checks');if(checks&&typeof fold==='function')fold(checks,{keep:2,noun:'checks',key:'deps-checks'});
   depsPoll(g,project);

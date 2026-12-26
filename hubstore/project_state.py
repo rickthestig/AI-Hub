@@ -207,7 +207,8 @@ def project_state(project_id: str):
  """The project's living state in one call, for an agent starting work or a "brief me" summary: `state` is the short state page (what is true
  now; `too_long` when it outgrew state_limit), `notes` the pending notes not merged into the history archive yet, `latest` the newest save's
  summary and next steps, `recent` the five saves before it, `memories` the project's and hub-wide memories nobody saved, found or reviewed for
- stale_days, and `settings` where the page, archive and notes live and when notes merge. Read the archive with read_file when history matters."""
+ stale_days, and `settings` where the page, archive and notes live and when notes merge. `rules`: the project's rules for agents (hub 1.263.0; project_rules
+ fits them to a task). Read the archive with read_file when history matters."""
  with connect() as c:
   p=project(c,project_id); cfg=_settings(c,project_id); m=_manifest(c,project_id,p['revision'])
   page=_text(c,m.get(cfg['state_file'])) if cfg['state_file'] in m else None
@@ -227,6 +228,8 @@ def project_state(project_id: str):
   from hubstore.start_page import start_page
   sp=start_page(project_id); out['start_page']={k:sp.get(k) for k in ('mode','quiet_minutes','state','written_for','in_file','block')}   # 1.123.0
  except Exception: out['start_page']=None
+ from hubstore.agent_rules import rules_text
+ out['rules']=rules_text(project_id)   # 1.263.0: the project's rules for agents, beside the page and never in it
  return out
 # brief_me's "living" source: what brief_me's own state source (latest save, AI_CONTEXT.md) does not already give. Pending notes (news not merged
 # into the archive yet) rank above other matches; archive entries count only when they match the task; stale memories are general context.

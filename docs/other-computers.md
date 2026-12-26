@@ -61,6 +61,28 @@ hub's computer and restart the hub:
 A name without a port counts on every port. Wildcards are not taken. This adds names and nothing else: every request still needs a key, and who can
 reach the hub is up to where it listens and your network. It is empty by default.
 
+## Always on, or comes and goes
+
+Hub 1.262.0. Say for each computer how it is used: **Computers**, **Details**, **This computer is**. On a hub for more than one person, people do it for their own computers on their own page; one
+that holds a key of somebody else too is for an owner to say.
+
+| | Always on (as installed) | Comes and goes |
+| --- | --- | --- |
+| Meant for | a server, or a desktop that stays on | a laptop, or a computer that is switched off at night |
+| It is silent | an alert after 15 minutes, when it is a project's home computer | nothing |
+| Work waits for it | as above | an alert once a deploy, a quick task or another task has waited an hour, with what waits |
+| On Status | red | "off for 2 hours, comes and goes" |
+
+When a computer that is always on goes silent, its line on Status has the button **This computer comes and goes**. After the hub was restarted, or its own computer slept, every computer gets
+15 minutes to check in before anything is said. A new key changes nothing, and what you said goes when the computer's last key is revoked. Board work is not counted here: the board says itself
+when nobody takes a task.
+
+For scripts: `computer_uses`, `computer_use_set` (portal, owners) and the same with `me_`. Code: `hubstore/computer_use.py`; tests: `hub_tests/true_alerts_cases.py`.
+
+## Update by themselves
+
+Hub 1.265.0. After a hub release with a newer client your computers can follow by themselves, one first and then the others: [Computers that update by themselves](updates-by-themselves.md).
+
 ## Wake a computer when work waits
 
 Hub 1.258.0, client aihub-1.97.0. A computer that sleeps can be woken when work waits for it: another of your computers on the same network sends it a wake signal. Off everywhere until you
@@ -104,6 +126,14 @@ the job ends, whatever way it ends: `systemd-inhibit` on Linux, `caffeinate` on 
 
 For scripts: `computer_wakes`, `computer_wake`, `computer_wake_set` (portal, owners) and the same with `me_` for a person's own computers. Code: `hubstore/wake_up.py`,
 `client/aihubclient/wake.py`; tests: `hub_tests/wake_up_cases.py`, `client/tests/test_wake.py`.
+
+## Files back as they were before an agent worked there
+
+Each computer keeps copies of its project folders for some days, for itself alone, so that work an agent wiped can be had back: [Undo on a computer](undo-on-a-computer.md).
+
+## What is not saved yet
+
+Each computer says how many files in its project folders are not on the hub yet, and you can have it save them from here: [Not saved yet](not-saved-yet.md).
 
 ## Checking a computer's connection
 

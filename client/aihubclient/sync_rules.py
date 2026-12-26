@@ -52,6 +52,12 @@ def path_problem(hub,name):
   m=SHORT_NAME.fullmatch(part)
   if m and m.group(1).lower().startswith(SHORT_STEMS): return where,'Windows reads this name as a private file or folder'
  return None
+def own_store(hub,root):
+ """aihub-1.98.0: 'x/undo/' when the copies this computer keeps for Undo lie in the project, as in an enrolled home folder: they never leave this computer."""
+ try:
+  store=hub.CONFIG.with_name('undo')
+  return Path(os.path.realpath(store)).relative_to(os.path.realpath(root)).as_posix()+'/' if (store/'undo.sqlite3').exists() else ''
+ except (AttributeError,OSError,ValueError): return ''
 def left_text(left,limit=8):
  """One line on what is left out ({part: why}), or ''."""
  if not left: return ''
@@ -288,6 +294,7 @@ def apply(hub,root,take,drop,expect,known,what,hashes=None,since=None,merged=())
   hub.local_path(root,name); real=disk.own(name)
   got=mode(real) if real and (root/real).is_file() else by_case.get(name.casefold()) or by_hash.get((hashes or {}).get(name))
   if got is not None: modes[name]=got
+ if (take or drop) and hasattr(hub,'undo_keep'): hub.undo_keep(root,'',what,15.0,[*(n for n in take if expect.get(n)),*drop])   # aihub-1.98.0: what is about to be written over, first (undo.py)
  if since is not None and (take or drop): _will_write(hub,root,since,{**{n:hashes[n] for n in take if n not in merged},**dict.fromkeys(drop)})
  for name,real in gone.items():
   if real is None: continue

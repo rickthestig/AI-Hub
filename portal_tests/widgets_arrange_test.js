@@ -30,11 +30,11 @@ const ctx=vm.createContext({console,Promise,JSON,Map,Set,WeakSet,Array,String,Ob
   addEventListener:(t,f)=>{(listeners[t]=listeners[t]||[]).push(f)},removeEventListener:(t,f)=>{listeners[t]=(listeners[t]||[]).filter(x=>x!==f)},
   notice:t=>calls.push(['said',t]),api:async(op,a)=>{calls.push([op,JSON.parse(JSON.stringify(a||{}))]);return answer(op,a)}});
 vm.runInContext('var window=globalThis;',ctx);
-const HOME=[['home-totals','Totals','classic',0,12],['home-queue','Work queue','classic',0,7],['home-recent','Recent projects','classic',7,5],['calm-continue','Continue','simple',0,12]].map(([id,title,look,x,w])=>({id,title,look,x,w}));
+const HOME=[['home-totals','Totals',0,12],['home-queue','Work queue',0,7],['home-recent','Recent projects',7,5],['calm-continue','Continue',0,12]].map(([id,title,x,w])=>({id,title,x,w}));
 const W={id:'w_1',spec:{kind:'note',title:'Note',size:'small',text:'hi'},mine:true,shared:false,by:'x',usable:true,why:'',updated:1,locked:false};
 let stored=null,gone=false;
-const layout=()=>stored?{order:[...(Object.keys(stored.place||{}).length?HOME.map(p=>p.id).filter(i=>!stored.order.includes(i)&&!stored.removed.includes(i)):[]),...stored.order],size:stored.size||{},removed:stored.removed||[],hidden:{},place:stored.place||{},came:'yours'}
-  :{order:['right-now','approvals','agents-now','w_1'],size:{approvals:'small'},removed:[],hidden:{},place:{},came:'built-in'};
+const layout=()=>JSON.parse(JSON.stringify(stored?{order:stored.order.slice(),size:stored.size||{},removed:stored.removed||[],hidden:{},place:stored.place||{},v:2,came:'yours'}
+  :{order:['home-totals','home-queue','home-recent','right-now','approvals','agents-now','w_1'],size:{},removed:[],hidden:{},place:{approvals:{x:0,w:4,h:0},w_1:{x:0,w:4,h:0}},v:2,came:'built-in'}));
 answer=(op,a)=>{
   if(op==='widget_layout_set'){if(gone&&a.layout.order.includes('w_1'))throw Error('There is no widget w_1');stored=JSON.parse(JSON.stringify(a.layout))}if(op==='widget_layout_reset')stored=null;
   const now=layout();if(gone)now.order=now.order.filter(i=>i!=='w_1');
@@ -53,18 +53,17 @@ const press=async(id,key,more)=>{grip(id).onkeydown(Object.assign({key,preventDe
 (async()=>{
   for(const id of ['right-now','approvals','agents-now'])A.place(id,node('article'));
   await A.ready;await flush();
-  assert.equal(A.arranged('projects'),false);assert.ok(!/is-free/.test(grid().className),'a page nobody arranged is as it was');
-  assert.equal(A.panels('projects',{'home-queue':node('article')}),false,'and Home keeps its own panels');
-  // Home draws its panels as widgets as soon as the page is arranged (home.js does this through watch)
-  A.watch(()=>{if(A.arranged('projects'))A.panels('projects',Object.fromEntries(['home-totals','home-queue','home-recent'].map(i=>[i,slotOf(i)&&slotOf(i).children.find(n=>n.tag==='article')||node('article')])))});
+  assert.equal(A.arranged('projects'),true,'Home always is');
+  // Home draws its panels into their widgets (home.js does this through watch)
+  const drawHome=(()=>{if(A.arranged('projects'))A.panels('projects',Object.fromEntries(['home-totals','home-queue','home-recent'].map(i=>[i,slotOf(i)&&slotOf(i).children.find(n=>n.tag==='article')||node('article')])))});A.watch(drawHome);drawHome();
   const open=button('Arrange');open.onclick();await flush();
   assert.ok(/is-arranging/.test(grid().className));assert.equal(saves(),0,'opening Arrange saves nothing');
   assert.deepEqual([at('home-totals'),at('home-queue'),at('home-recent'),at('right-now'),at('approvals'),at('agents-now')],[[0,0,12],[0,104,7],[7,104,5],[0,528,12],[0,752,4],[0,896,12]],'it starts as it looked');
-  assert.equal(slotOf('calm-continue'),undefined,"the other Home's panels stay out");
+  assert.equal(slotOf('calm-continue'),undefined,'one that is not on the page stays out');
   assert.ok(slotOf('approvals').children.every(n=>n.className==='widget-frame'||n.inert),'what is in a widget rests');
   assert.equal(active,grip('home-totals'),'the keyboard starts on the first widget');
   button('Done').onclick({preventDefault(){}});await flush();
-  assert.equal(saves(),0);assert.equal(A.arranged('projects'),false,'looking only: as it was');assert.equal(active,open);
+  assert.equal(saves(),0,'looking only');assert.equal(active,open);
   open.onclick();await flush();
   // A mouse, from anywhere on the widget: Agents now to the right of Approvals needs it narrower first, by its right edge.
   let [x,y]=hold('agents-now',frame('agents-now').children.find(n=>n.dataset.dir==='e'));to(x-400,y);assert.equal(at('agents-now')[2],8,'it follows the edge');drop(x-400,y);await flush();
@@ -101,10 +100,10 @@ const press=async(id,key,more)=>{grip(id).onkeydown(Object.assign({key,preventDe
   assert.ok(button('Undo').disabled);await press('home-totals','ArrowDown');const all=button('Put it all back');active=all;await all.onclick({preventDefault(){}});await flush();assert.ok(all.disabled);assert.ok(active===button('Done'),'Put it all back leaves the keyboard on Done');
   await press('home-totals','ArrowDown');await press('home-queue','ArrowDown');const un=button('Undo');active=un;await un.onclick({preventDefault(){}});await flush();assert.ok(active===un,'one step is left: it stays on Undo');await un.onclick({preventDefault(){}});await flush();assert.ok(active===button('Done'));assert.equal(stored,null);
   BAR=40;await press('home-recent','ArrowDown',{shiftKey:true});assert.equal(stored.place['home-recent'].h,6,'240 px with the bar is 200 without: one step more is 6');await button('Undo').onclick({preventDefault(){}});await flush();assert.equal(stored,null);BAR=0;
-  button('Done').onclick({preventDefault(){}});await flush();assert.equal(A.arranged('projects'),false);assert.ok(!frame('approvals'),'the bars are gone');assert.ok(slotOf('approvals').children.every(n=>!n.inert));
+  button('Done').onclick({preventDefault(){}});await flush();assert.ok(!frame('approvals'),'the bars are gone');assert.ok(slotOf('approvals').children.every(n=>!n.inert));
   // A phone: one column, dragging changes the order, and the arranged page keeps its columns for wider screens.
   WIDTH=358;GAP=16;open.onclick();await flush();assert.ok(/is-one/.test(grid().className));
-  [x,y]=hold('agents-now',grip('agents-now'),'touch');to(x,60);drop(x,60);await flush();assert.equal(stored.order[0],'agents-now');assert.deepEqual(stored.place['home-queue'],{x:0,w:7,h:0});assert.equal(slotOf('agents-now').offsetTop,0);
+  [x,y]=hold('agents-now',grip('agents-now'),'touch');to(x,60);drop(x,60);await flush();assert.equal(stored.order[0],'agents-now');assert.equal(stored.place['home-queue'],undefined,'its columns on a wide screen stay its own');assert.equal(slotOf('agents-now').offsetTop,0);
   // The hub says no: the person is told, and the page is what the hub has.
   const real=answer;answer=(op,a)=>{if(op==='widget_layout_set')throw Error('Not now');return real(op,a)};
   await press('agents-now','ArrowDown');await flush();assert.ok(calls.some(c=>c[0]==='said'&&/Your layout was not saved: Not now/.test(c[1])));assert.equal(slotOf('agents-now').offsetTop,0);
@@ -123,19 +122,16 @@ const press=async(id,key,more)=>{grip(id).onkeydown(Object.assign({key,preventDe
   // A small window of halves: moving up or down, or a corner pulled straight down, leaves the columns for wide screens alone.
   WIDTH=700;A.redraw();let p=JSON.parse(JSON.stringify(stored.place.w_1));[x,y]=hold('w_1');to(x,y-90);drop(x,y-90);await flush();assert.deepEqual(stored.place.w_1,p);
   [x,y]=hold('w_1',frame('w_1').children.find(n=>n.dataset.dir==='se'));to(x,y+120);drop(x,y+120);await flush();assert.equal(stored.place.w_1.w,p.w);assert.notEqual(stored.place.w_1.h,p.h);WIDTH=1176;A.redraw();
-  // A panel taken off stays off when Home draws again, the other Home's panels have their own widths, and a scrolled list stays where it was.
+  // A panel taken off stays off when Home draws again and a scrolled list stays where it was.
   grip('home-totals').onclick();const dl=body.children.find(n=>n.tag==='dialog');await walk(dl).find(n=>n.textContent==='Take it off').onclick({preventDefault(){}});await flush();
   assert.match(active.className,/widget-grip/,'the keyboard goes on from the next one');
   A.panels('projects',{'home-totals':node('article'),'home-queue':node('article'),'home-recent':node('article')});assert.equal(slotOf('home-totals').dataset.widgetOff,'');assert.ok(!slotOf('home-totals').children.some(n=>n.tag==='article'));
   const list=slotOf('home-queue').children.find(n=>n.tag==='article');list.scrollTop=130;A.panels('projects',{'home-queue':node('article')});assert.equal(slotOf('home-queue').children.find(n=>n.tag==='article').scrollTop,130);
-  ctx.hcMode=()=>'simple';A.redraw();A.panels('projects',{'calm-continue':node('article')});assert.match(slotOf('calm-continue').style.gridColumn,/^1 \/ span 12$/);
-  ctx.hcMode=()=>'classic';A.redraw();
   // A widget deleted meanwhile leaves the steps to go back to, so Undo still works.
   await press('home-queue','ArrowDown');gone=true;await A.load();await flush();await button('Undo').onclick({preventDefault(){}});await flush();
   assert.ok(!stored.order.includes('w_1'));assert.ok(!calls.slice(-3).some(c=>c[0]==='said'));
-  // 1.240.0: reset on a phone, the page has nothing left of an arranged one.
   await button('Done').onclick({preventDefault(){}});WIDTH=358;A.redraw();assert.match(grid().className,/is-one/);
-  stored=null;await A.load();await flush();assert.ok(!/is-one|is-free/.test(grid().className),grid().className);WIDTH=1176;
+  WIDTH=1176;A.redraw();assert.ok(!/is-one/.test(grid().className));
   for(const n of ['widget-grid','widgets-arrange'])assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(read(n)));
   console.log('arrange ok');
 })().catch(e=>{console.error(e);process.exit(1)});

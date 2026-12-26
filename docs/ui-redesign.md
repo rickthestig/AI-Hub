@@ -63,46 +63,57 @@ static/js/route.js, reauth.js, base.js and helpers.js. Tests: portal_tests/route
 
 Untried: a real browser, phone and the desktop app; swiping back on an iPhone.
 
-## A calmer Home (UI-01, UI-07, UX-HOME), hub 1.196.0
+## Home (UI-01, UI-07, UX-HOME), hub 1.196.0, one Home since 1.285.0
 
-static/js/home-calm.js, a pilot you turn on and off with the chip on Home (Try the simpler Home, Classic Home), kept in this browser
-(`aihub.home.layout`). While it is on, static/js/home.js hands its refresh to it; Classic Home is unchanged. Test: portal_tests/home_calm_test.js.
+static/js/home.js reads and draws, static/js/home-calm.js has the five widgets Home starts with and the New menu. How the widgets are kept and
+arranged: [widgets.md](widgets.md). Tests: portal_tests/home_calm_test.js, home_board_test.js.
 
-- **Five parts in reading order.** Continue (the newest task that needs you, is in review or is running, else your latest project, with
-  Resume), Needs attention (decisions from the decision inbox or approvals, tasks that need you, work no worker took or whose agent went quiet,
-  failed deploys, checks to run again: three rows and View all), In progress (five running or in review, with the board's status words),
-  Recent changes (finished tasks, deploys that went live and saves, newest three) and one line about the computers (how many report, whether
-  the board hands out work, failing deploys) with their rows folded under it. Widgets stay below Home as before.
+- **Five widgets to start.** Needs attention (decisions from the decision inbox or approvals, tasks that need you, work no worker took or whose
+  agent went quiet, failed deploys, checks to run again, work not saved yet: three rows and View all), Continue (the newest task that needs you, is
+  in review or is running, else your latest project, with Resume), In progress (five running or in review, with the board's status words), Recent
+  changes (finished tasks, deploys that went live and saves, newest five) and Computers (how many report, whether the board hands out work, failing
+  deploys). The other panels wait in Add widget. Until 1.284.0 these were two Homes, Classic and simpler, with a switch.
 - **Each source on its own.** Tasks, decisions, computers, projects and deployments are read separately; one that fails says "We couldn't load
-  deployments. Your other work is available." in its own part with a Retry that reads only that source. "You're caught up." shows only after
-  the decisions, tasks and deployments were read; an unknown stays unknown ("Computers: not known").
-- **Calm updates.** While you read lower down (scrolled more than 120 px), new urgent rows wait behind "N new updates"; while a Home control
-  has focus Home does not redraw; the system line keeps its open or closed state.
-- **Narrow Home.** One column below 900 px of Home; below 700 px Needs attention moves above Continue.
-- **First use.** With no projects and no tasks: "Start with an example or bring in your work." with New project (and Try an example from
-  1.197.0).
-- **One New menu (UI-07).** On Home the header's New task and New project become one New menu (New task when you may add tasks, New
-  project, Try an example), with arrow keys and Escape. Board keeps its Add.
-- **Empty states.** "No computer can take a task yet." with Show what's missing when no computer reports and nothing runs; "Nothing
-  running right now." otherwise.
+  deployments." in the widgets that need it, with a Retry that reads only that source. "You're caught up." shows only after the decisions, tasks and
+  deployments were read; an unknown stays unknown.
+- **Calm updates.** A widget is drawn again only when what it shows changed, and never while a control in it has focus.
+- **First use.** With no projects and no tasks, Continue says "Start with an example or bring in your work."
+- **One New menu (UI-07).** New task, New project, Try an example and Page of widgets, with arrow keys and Escape. Board keeps its Add.
 
-Untried: a real phone and desktop, a person reading Home while it updates.
+## Projects in groups, hub 1.295.0
+
+static/js/project-groups.js; [the guide](projects-in-groups.md). Test: portal_tests/project_groups_test.js. A group is a heading button that folds its cards, with its own small More; with no group made
+the page is drawn as before. `pgMark` is the one way to show a project's colour and mark: small, before the name, hidden from a screen reader, drawn from an attribute so that the name's text stays the name.
+
+## Day by day, hub 1.296.0
+
+static/js/day-by-day.js; [the guide](day-by-day.md). Test: portal_tests/day_by_day_test.js. One view in three places: **Days** as the third choice beside List and Explorer, **Calendar** in a project's
+History, and a widget that waits in the picker. The squares are one tab stop, and what a day had is always in words under them, so the colour never stands alone. As many weeks show as fit: nothing scrolls
+sideways.
+
+## The notification pane, hub 1.285.0
+
+The bell opens one pane, static/js/recent-messages.js, with three parts; static/js/catch-up.js fills the first two. Tests:
+portal_tests/catch_up_test.js, catch_up_stay_test.js, waiting_count_test.js, whats_new_test.js.
+
+- **Since you last looked**, **Coming up** and **Messages** are tabs, each with its count. After an update of the hub, What's new stands on top of them.
+- The bell's dot says that something came since the pane was last open. Opening the pane takes it off; it does not mark anything as read.
+- Someone whose role does not read the first two sees Messages alone, without tabs.
 
 ## Try an example (first vertical slice, UX-ONBOARD, START-01 to START-06 in part), hub 1.197.0
 
 static/js/start-example.js and the create form in static/js/projects.js. Test: portal_tests/start_example_test.js.
 
-- **The practice project.** Try an example (Home's welcome card, Simpler Home's first-use part, the New menu) opens a pop-up labelled Practice
+- **The practice project.** Try an example (Home's first-use part and the New menu) opens a pop-up labelled Practice
   project. It shows the task "The Getting started link points to a page that doesn't exist.", the three sample files and the broken line;
   See proposed fix shows the one-line diff and explains a revision; Check the change runs a check over the sample files only (every Markdown
   link must point at a file in the sample) and says so; Accept in example changes the sample in this page, with Undo; the finish says "You
   reviewed a change and checked the result. Nothing was published." and that accepting and deploying are separate. Start my project opens the
   ordinary New project form with an empty name; Finish and Close throw the sample away; Try again starts over; a reload starts over.
 - **No requests.** The example calls nothing on the hub: no project, task, agent, provider, connector or deploy; the test fails on any
-  request. Only the choice to skip the welcome card is kept (`aihub.example.skip`).
-- **The welcome card (START-01, START-03).** On Classic Home, "What would you like to do?" with Try an example, Start a project, Open existing
-  work (Connect devices, where it is shown) and Skip for now. It shows only after the hub answered that this account has no projects and no
-  board work; a failed read never counts as a new hub. Skipped stays skipped; real work replaces it. Simpler Home shows its own first-use part.
+  request.
+- **The welcome card (START-01, START-03)** of the Classic Home went with it in 1.285.0: Continue holds the first-use part. It shows only after the hub
+  answered that this account has no projects and no board work; a failed read never counts as a new hub.
 - **Starter files and Project configuration (START-05).** The New project form's Template is now Starter files ("Creates README.md and
   AI_CONTEXT.md as the first saved version"); the project Settings panel Template is now Project configuration ("A configuration template,
   not starter files").
@@ -120,8 +131,11 @@ Not built: the moderated sessions and measurements of START-08; a server receipt
 
 static/js/project-tools.js adds Tools to the project page's shortcuts. Test: portal_tests/project_tools_test.js.
 
-- **Two actions.** Tools, then Tests, Changes (the merge queue), Graph, Automation, Find the breaking revision, Release safeguards,
-  Decisions or Fixtures. Each runs the same code as in the Work Log, with this project already chosen.
+- **Two actions.** Tools, then the tool. Each runs the same code as in the Work Log, with this project already chosen.
+- **Four groups (1.269.0).** "Test and check": Tests, Changes (the merge queue), Find the breaking revision, Fixtures. "Rules": Rules for agents,
+  Automation, Why a setting wins. "Look and share": Graph, Show progress to someone. "Release and undo": Release safeguards, Undo on a computer.
+  A group with nothing you may use has no heading. Two columns from 861 px, one below that; the menu is never higher than the window has room for
+  and scrolls inside itself. The arrow keys go through the tools group by group, Home and End to the first and the last.
 - **Context kept.** The tool opens in its own pop-up headed with the project and its revision ("Jobsite · revision 7 (latest)"). Back to
   project closes it; the project tab, filters and scroll are as they were. Viewing an older revision, the pop-up first says the tool reads
   the project as it is now.
@@ -258,16 +272,16 @@ portal_tests/pending_outcomes_test.js, portal_tests/prefs_test.js.
 static/js/catch-up.js, static/js/blockers.js, hubstore/upcoming.py (upcoming_runs, an owner's read). Tests:
 portal_tests/catch_up_test.js, hub_tests/upcoming_cases.py.
 
-- **Since you last looked (UX-17).** A folded section at the top of Home in both layouts, from board_completed, board_list, approvals_inbox,
+- **Since you last looked (UX-17).** In the notification pane since 1.285.0 (before, a folded section on top of Home), from board_completed, board_list, approvals_inbox,
   incidents_list and cost_ledger: tasks finished, new blockers (each with uxBlocker's why and next step), decisions made, incidents opened
   (one line per incident, however many failures it groups) and spending (reported apart from estimated). The point starts a day before your
-  first visit and moves only on Mark reviewed (kept per account with prefs.js); Undo restores the previous one. Opening Home, a second tab or
-  a part that failed to load never moves it, and Mark reviewed stays off until every part has loaded. Both sections are read at most once a
-  minute, only while Home is on screen, and stay open through it; "50 or more" means the hub's answer was full (hub 1.231.0).
-- **What runs next (UX-18).** upcoming_runs(hours) lists routines (next_run), scheduled tests (maint_tests_get's next run, computers, zone,
+  first visit and moves only on Mark as read (kept per account with prefs.js); Undo restores the previous one. Opening the pane, a second tab or
+  a part that failed to load never moves it, and Mark as read stays off until every part has loaded. Both parts are read every five minutes
+  and when the pane opens, at most once a minute; "50 or more" means the hub's answer was full (hub 1.231.0).
+- **Coming up (UX-18).** upcoming_runs(hours) lists routines (next_run), scheduled tests (maint_tests_get's next run, computers, zone,
   last run's length as an estimate) and automation windows (window_next) in time order. A clock change in the schedule's zone before a run is
-  said; two runs on one computer whose times overlap (the estimate, or 15 minutes) are named on both and in conflicts. Home shows the next
-  ten in your time, with the schedule's zone when it differs. It writes nothing.
+  said; two runs on one computer whose times overlap (the estimate, or 15 minutes) are named on both and in conflicts. The pane shows the next
+  two days in your time, by day, with the schedule's zone when it differs. It writes nothing.
 - **Why a task is stuck (UX-19).** uxBlocker(task) gives one explanation for the Board pop-up's new Next step section and Home's catch-up:
   why, the age of that evidence, who can resolve it, one safe next step, and whether it can go on if this device goes offline. A healthy
   running task, a computer that stopped answering, a usage hold, a waiting approval and a missing folder each get a different next step; a
@@ -327,21 +341,86 @@ portal_tests/graph_focus_test.js, portal_tests/offline_reconcile_test.js, hub_te
 
 Not built yet: the desktop shell's own status line outside the Work Log (the desktop app shows the portal, which now has it).
 
-## A shorter menu and Settings by area, as pilots (UI-03, UI-04), hub 1.210.0
+## One main menu and one Settings menu (UI-03, UI-04), hub 1.286.0
 
-static/js/nav-simple.js and static/js/settings-groups.js. Test: portal_tests/nav_settings_pilots_test.js.
+The two pilots of hub 1.210.0 are settled (the owner, Dec 25, 2026). Tests: portal_tests/navigation_preferences_test.js, portal_tests/nav_settings_pilots_test.js.
 
-As the roadmap asks (UX-20 and UX-21 first, then navigation; keep old routes until each role has a verified replacement), both are opt-in
-and remove nothing.
+- **Main menu** (setupHubNavigation in static/js/views.js). Home, Projects, Board, Review (Approvals) and Talk; More opens the rest in place, with the Work
+  Log and Edit this menu, where a person picks the pages that stay in sight. Kept in the browser (aihub.navigation.v2; picks made in v1 are taken over, the old
+  full preset is not). The page you are on always shows. On phones the menu row hides while a field has the keyboard (static/js/nav-simple.js).
+- **Settings** (static/js/settings-page.js, static/js/settings-groups.js). The pages and, right under the open page, its parts: one column, laid out by `order`
+  while the two tab lists stay separate for a screen reader. Under 1180 px it folds into a button that says the page and part. Settings by area is gone.
+- **More** (moreMenu in static/js/views.js) holds what is needed now and then in the project header (projectMenu in static/js/actions.js) and on the board.
 
-- **Shorter menu (UI-03).** Try the shorter menu shows Home, Projects, Board, a new Review (opens Approvals, where the decisions wait) and a
-  new More, and folds Connect devices, Skills, Memories and Status into More (with the Work Log). More lists only pages shown to you, in
-  their usual order, opens with the keyboard (arrows, Escape returns focus to More) and offers Back to the full menu. On phones the menu row
-  hides while a field has the keyboard. The choice is kept per account (aihub.nav.layout via prefs.js).
-- **Settings by area (UI-04).** Show settings by area hides the tab row and lists seven areas with the pages each holds (every tab belongs
-  to exactly one; pages you may not open are left out). A page opens the same tab through openHubSettings, under Settings › area › page,
-  with Back to areas, which restores the search you had typed. Tabs, routes and links are unchanged (aihub.settings.layout).
+Not built from UI-03 and UI-04: the reduced project tabs (Overview, Files, Activity, Settings), a searchable project picker, grouping Jump's results under
+Open, Find and Actions, and the scope selector with inherited values in each settings editor.
 
-Not built yet from UI-03 and UI-04: the reduced project tabs (Overview, Files, Activity, Settings), a searchable project picker, grouping
-Jump's results under Open, Find and Actions, the scope selector with inherited values in each settings editor, and the START-08 study
-comparing the layouts with people. These need the pilots tried first.
+## How a page is laid out, hub 1.287.0
+
+The rules every page of the portal follows (the owner, Dec 25, 2026: "do a declutter on the whole hub"). Status is the first page built by them; the others
+follow in small releases.
+
+1. **First glance.** A page opens with what asks for you, then what the page is for. Not more than about six figures; a figure that asks for a look always shows.
+2. **One line each.** A row says what it is and what to do. Why, since when, ids, paths and raw output open on the row.
+3. **One main button.** A page or panel has one filled button. What is needed now and then is under **More** (moreMenu in static/js/views.js).
+4. **Risky steps.** Archive, delete, revoke and the like stand last under More or at the end of the opened part, in red, and ask first.
+5. **What folds.** Reports, history, settings of a panel and what is fine fold into one line that says what is inside, with a count or a short sum.
+   What is old is set apart from what is happening now.
+6. **Said once.** A figure or a warning stands in one place on a page; the other place links to it.
+7. **Help.** One short sentence under a heading at most. The rest is in the guide or behind the row that needs it.
+8. **Nothing is lost.** What leaves the first view stays one press away under a name that says what it is, every address still leads to it, and a link to
+   something folded opens it.
+9. **Plain words.** No class names, hashes or commands as a title; the text as it came is in the opened part.
+10. **Any width.** Parts go by their own width. Checked at 390, 768, 980 and 1400 px.
+
+Status (static/js/status.js, hub-health.js, again.js, weekly-digest.js, static/ui/checks.js): What is wrong with Why on each line; Keeps coming back in plain
+words, with what went quiet in a fold; five figures and the month's cost, and Show all figures; Checks with what is fine folded; then Weekly digest, Connection
+diagnostics and Agent performance as lines that open. Back up now stands beside Refresh.
+
+Settings and projects, hub 1.289.0 (static/js/part-folds.js; portal_tests/part_folds_test.js). On every Settings page except Updates and Your account, on a
+project's Settings tab and on its Overview a panel is one line: its name and the first sentence of its own first grey line. The script adds a class and a button
+and moves nothing, so a script that fills a panel needs no change; give a new panel an id, a heading and a first sentence that says what it is for. A panel that
+stands alone is open. On Overview one that has something to say is open ("Nothing ..." closes it). What a person opens is kept in the browser. To bring
+somebody to something inside a panel, call revealIn(node) first.
+
+Lists, hub 1.291.0. A row shows its one everyday button; the others go under its own More with rowMore(acts,id,name,...buttons) in static/js/views.js (data-danger marks
+the one that removes something). An empty list says so in one line, without a picture, when something else on the page already says what to do.
+
+Quick notes, hub 1.292.0 (static/js/quick-notes.js). A pop-up at #notes with no entry in the main menu: Home's New menu, the key q, Jump to and a widget in the picker lead to it. **Keep** is its one
+filled button. Each note has **Sort**, a menu that fills in the box of what it becomes, and **More**. The pop-up goes by its own width (container query `qn`).
+
+Lines of a file, hub 1.293.0 (static/js/who-wrote.js). One quiet button, Who wrote this, stands beside History; everything else is behind it. The card opens under the line
+that was pressed, on every width, so nothing floats over the file. "3 notes" shows only while notes wait. A part that works on lines uses wwLines and guided review's note box.
+
+Canvas, hub 1.294.0 (static/js/canvas-view.js, canvas-edit.js; [canvas.md](canvas.md)). The one view that takes the whole window: a head with Save as its filled button, a small toolbar
+over the canvas and a second strip only while something is chosen. For somebody who never uses it there is one line in a project's Tools and one in the widget picker.
+
+Write it up, hub 1.297.0 (static/js/write-up.js). One line in a project's Tools. In the pop-up: the choices in one row, the facts in groups that fold when long, one filled button (Write, or Copy
+for any chat when nobody can write), then the drafts. A draft replaces the facts in the same place, with a way back.
+
+A link to one file, hub 1.298.0 (static/js/file-link.js). The one new thing on the screen is Copy link: at the left of the file pop-up's button row, in a canvas's head while you look at it and under its
+More while you change it. The address follows the pop-up as it does for a board task.
+
+Files, hub 1.299.0 (static/js/file-manage.js; [file-editor.md](file-editor.md)). Each row of files ends in one quiet More without a frame, made when it is pressed; it shows only where a person may save. Select
+in the bar is the one new button: it puts a tick in the place of More and one bar over the list. Every action has the same small question with one filled button. In a list that scrolls, a row's menu opens
+upwards near the end (fmRoom).
+
+Find anything, hub 1.300.0 (static/js/find-names.js, search-narrow.js, find-replace.js; [the guide](find-and-replace.md)). Nothing new shows until something is typed or was opened: Recently opened in an
+empty Jump to, one chip (More filters) under the search on Projects once it holds two letters, one line (In the files) under the filter of a project's Files. The results take the place of the names, with a
+way back; ticks and the filled button come only with Replace.
+
+One after another, hub 1.301.0 (static/js/go-through.js; [one-after-another.md](one-after-another.md)). One button in the head of Needs attention, from two things on. At the foot of what is open, one
+bar with one button: quiet while it is a skip, filled and with the focus once the thing is settled. On a phone it takes the whole width at the bottom. A task opens over the page you are on.
+
+Easier to read, hub 1.302.0 ([easier-to-read.md](easier-to-read.md)). No new place: a file's preview shows more by itself. Contents is a fold above the text, or beside it from 760 px of its own room (container
+query `rdmd`). Views of one file use the chips tables have (fvBar). The file's More holds Print or save as PDF; something new for one file goes there, not into the row of buttons.
+
+Diagrams in Markdown, hub 1.303.0 (static/js/diagram-draw.js; [diagrams.md](diagrams.md)). A drawing stands where the code stood, no wider than the text; a wide one scrolls inside its own frame. Under it three quiet
+buttons: Show the text, Large, More. Large borrows the canvas's window, hands and zoom bar. Nothing is added for somebody whose texts hold no diagram.
+
+A better editor, hub 1.304.0 (static/js/editor-tools.js). One row of small buttons over the text: Write and Preview for Markdown at the left; Find, Wrap and, for Markdown, Format at the right. The
+find bar opens under it and has its second row (Replace) only when asked. The preview stands beside the text by the width of that part, not of the window. The filled button stays Review changes.
+
+Type it once, hub 1.305.0 (static/js/my-words.js, drafts.js, use-again.js; [my-words.md](my-words.md)). No page and no button of its own: the list opens on a typed / under the box, in
+the top layer, and My words is a panel in Settings, General. A box that loses its words on a reload uses wdDraft or wdStore and the one line wdBack; a new box where one writes to an agent
+or a person goes into WD_BOXES. What a task will be made in stands beside Add in words.

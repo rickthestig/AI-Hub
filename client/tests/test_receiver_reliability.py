@@ -73,6 +73,15 @@ class Base(unittest.TestCase):
                 receiver.agent_loop(aihub.HERE, interval=30)
 
 
+class CheckInTests(Base):
+    def test_a_check_in_passes_on_the_hubs_version(self):
+        for answer, want in (({'hub': '1.268.0'}, {'version': '1.268.0'}), ({}, {})):   # an older hub does not say it
+            told = []
+            with mock.patch.object(receiver, 'contextlib', contextlib), mock.patch.object(aihub, 'report_undo', lambda: told.append(aihub.report_agent_models.call_args.kwargs)):
+                self.loop(lambda op, *a, **k: dict(answer) if op == 'device_register' else [])
+            self.assertEqual(told, [want])
+
+
 class OutboxTests(Base):
     def test_an_answer_survives_an_outage_and_is_readable_only_here(self):
         with mock.patch.object(aihub, 'api', side_effect=away()):

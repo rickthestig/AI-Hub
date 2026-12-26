@@ -40,13 +40,13 @@ function attach() {
     const list = $('project-list');
     if (!list)
         return;
-    const cards = [...list.querySelectorAll(':scope > .card')];
-    const projects = shown(), byName = new Map(projects.map(p => [String(p.name), p]));
+    const cards = [...list.querySelectorAll('.card')];   // hub 1.295.0: also those in a group
+    const projects = shown(), byId = new Map(projects.map(p => [p.id, p])), byName = new Map(projects.map(p => [String(p.name), p]));
     cards.forEach((card, i) => {
         if (card.querySelector('.spark'))
             return;
         const name = card.querySelector('h2')?.textContent ?? '';
-        const p = projects[i] && String(projects[i].name) === name ? projects[i] : byName.get(name);
+        const p = byId.get(card.dataset.pid) || (projects[i] && String(projects[i].name) === name ? projects[i] : byName.get(name));
         if (!p)
             return;
         const box = el('span', 'spark');

@@ -1,5 +1,5 @@
 /* See it in your calendar (hub 1.255.0; hubstore/calendar_feed.py, hubweb/calendar_ops.py, docs/week.md): what runs next as an address your calendar app
-   reads. Opened from Home's What runs next, from the next seven days and from Jump to. Off until you make one; the address is shown once, since the hub
+   reads. Opened from the notification pane's Coming up, from the next seven days and from Jump to. Off until you make one; the address is shown once, since the hub
    keeps only its hash; a new one stops the old one. Owners only, each their own. Every top-level name starts with calendarFeed. */
 let calendarFeedSeq=0,calendarFeedAddress='';   // the address just made, while its pop-up is open
 const CALENDAR_FEED_WAYS=[['Google Calendar, on a computer','Other calendars, the plus sign, From URL.'],['Apple Calendar','File, New Calendar Subscription. On an iPhone: Calendars, Add Calendar, Add Subscription Calendar.'],['Outlook','Add calendar, Subscribe from web.']];

@@ -2,7 +2,7 @@
 (hubstore/rule_tries.py, docs/event-rules.md), quick tasks and board work sent later (hubstore/send_later.py, docs/send-later.md) and the week
 (hubstore/week.py, docs/week.md)."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import datetime, shutil, subprocess, time, unittest
+import datetime, json, shutil, subprocess, time, unittest
 import store
 from hubstore import access, board, event_rules as er, flow_starts as fs, send_later as sl
 from hubweb import operations, sso_ops
@@ -124,6 +124,22 @@ class FlowStartTests(_Flows):
   store.recipe_flow_set(self.rid,FLOW,max_agents=1)
   for n in range(3): self.due(); got=fs.flow_starts_tick()[0]; self.assertEqual(got['state'],'failed'); self.assertIn('Saved limit is 1',got['detail'])
   g=store.flow_starts_get(self.rid); self.assertFalse(g['on']); self.assertIn('could not start 3 times in a row',g['off_why']); self.assertIn('no longer starts by itself',self.sent[-1][1])
+ def test_resume_on_the_board_does_not_pass_an_approval(self):   # 1.280.2
+  store.recipe_flow_set(self.rid,FLOW); store.recipe_flow_run(self.rid); run=self.runs()[0]; st={s['id']:s['task'] for s in run['steps']}; ok=st['ok']; held=lambda: _sql('SELECT by FROM board_paused WHERE task=?',ok)
+  def refused(id=ok):
+   with self.assertRaisesRegex(ValueError,'waits for your approval, so no agent gets it. Press Approve'): store.board_task_set(id,paused=False)
+  self.assertEqual((_t(ok)['flow_waits'],_t(st['build'])['flow_waits']),('approval','')); refused()
+  store.board_task_set(st['build'],status='done'); store.recipe_flow_runs(self.rid); refused(); store.board_task_set(ok,paused=True); refused()   # a pause of your own on top opens nothing
+  with self.assertRaises(ValueError): store.board_task_set(ok,paused=False,status='todo')
+  store.board_tick(); self.assertEqual(held(),[dict(by='recipe flow')]); self.assertEqual((_t(ok)['status'],_t(ok)['note'],_t(st['ship'])['status']),('todo',board.WAITS_FLOW,'todo'))
+  store.board_task_set(st['ship'],paused=True); store.board_task_set(st['ship'],paused=False)   # a step an agent does is paused and resumed as before
+  kept=_sql('SELECT steps FROM recipe_flow_runs WHERE id=?',run['id'])[0]['steps']; old={k:{a:b for a,b in x.items() if a!='plan'} for k,x in json.loads(kept).items()}
+  with store.connect() as c: c.execute('UPDATE recipe_flow_runs SET steps=? WHERE id=?',(json.dumps(old),run['id']))
+  refused()   # a run of an older hub
+  with store.connect() as c: c.execute('UPDATE recipe_flow_runs SET steps=? WHERE id=?',('{}',run['id']))
+  refused()   # its run is no longer kept
+  with store.connect() as c: c.execute('UPDATE recipe_flow_runs SET steps=? WHERE id=?',(kept,run['id']))
+  store.recipe_flow_approve(run['id'],'ok'); self.assertEqual((_t(ok)['status'],_t(ok)['flow_waits'],_t(ok)['note'],held()),('done','','',[])); store.board_tick(); self.assertNotEqual(_t(st['ship'])['status'],'cancelled'); self.finish()
  def test_only_when_something_new_was_saved(self):
   self.on(schedule='every 6h',only_new=True); self.due(); self.assertEqual(fs.flow_starts_tick()[0]['state'],'started')
   run=self.runs()[0]; self.works(run['steps'][0]['task'],{'src/a.py':'7\n'}); self.finish(run)

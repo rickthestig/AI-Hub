@@ -28,7 +28,7 @@ class GitBase(unittest.TestCase):
   for target,new in ((git_remote,'_git_http'),):
    patcher=unittest.mock.patch.object(target,new,self.forge.http); patcher.start(); self.addCleanup(patcher.stop)
   self.alerts=[]
-  patcher=unittest.mock.patch.object(git_link,'notify_event',lambda event,title,body='',also=(),people=(): self.alerts.append(dict(event=event,title=title,body=body,people=set(people))))
+  patcher=unittest.mock.patch.object(git_link,'notify_event',lambda event,title,body='',also=(),people=(),open='': self.alerts.append(dict(event=event,title=title,body=body,people=set(people))))
   patcher.start(); self.addCleanup(patcher.stop)
   patcher=unittest.mock.patch.object(git_link,'CI_EVERY',-1); patcher.start(); self.addCleanup(patcher.stop)   # every tick reads the checks again
   self.p=store.create_project('Git '+self.t)['id']

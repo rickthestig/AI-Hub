@@ -69,6 +69,11 @@ def _cr_setup_file():
  try: return os.path.getsize(os.environ.get('AI_SETUP_CODE_FILE','/run/secrets/setup_code'))>=16
  except OSError: return False
 
+def _cr_rules(c):
+ """The sign-in rules as they are kept (hubstore/signin_rules.py; Settings, Security, Sign-in rules), read in this report's own connection."""
+ from hubstore.signin_rules import _sr_read
+ return _sr_read(c)
+
 class _Ctx:
  def __init__(self,c,now,verify):
   from hubstore.lookups import _multi_user
@@ -78,6 +83,8 @@ def _r(status,evidence,note=''):
  return dict(status=status,evidence=[e for e in evidence if e],note=note)
 
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------
+_CR_NOT_IN_FORCE='Portal sign-in is not required on this hub, so the login in front of it lets people in and these rules are not in force for them.'
+def _cr_in_force(c): return bool((_cr_login(c,'portal_login') or {}).get('on'))
 def _ck_portal_signin(x):
  c=x.c; portal=_cr_login(c,'portal_login'); pw=_cr_login(c,'password'); totp=_cr_login(c,'totp')
  passkeys=_cr_n(c,'SELECT COUNT(*) FROM login_passkeys')
@@ -85,6 +92,7 @@ def _ck_portal_signin(x):
  on=bool((portal or {}).get('on')); pwd=bool(pw and pw.get('set') and totp and totp.get('active'))
  ev=[f'Portal sign-in required: {"yes" if on else "no"}'+('' if on else ' (the portal relies on the login in front of the hub)'),
   f'Passkeys on the hub account: {passkeys or 0}',f'Password with an authenticator app: {"yes" if pwd else "no"}',
+  'New passwords: at least 12 characters and not a well-known word or pattern; checked against known leaks: '+('yes' if _cr_rules(c)['breach_check']=='online' else 'no')+' (IA-5(1))',
   'Wrong passwords: 5 from one address or 30 from anywhere lock password sign-in for 10 minutes (fixed).',
   'This hub signs people in itself (setup-code file present).' if _cr_setup_file() else 'This hub sits behind a proxy login (no setup-code file).']
  if on and (passkeys or pwd): return _r('on',ev)
@@ -92,47 +100,67 @@ def _ck_portal_signin(x):
 
 def _ck_phishing_resistant(x):
  c=x.c; passkeys=_cr_n(c,'SELECT COUNT(*) FROM login_passkeys') or 0; pw=_cr_login(c,'password') or {}
- ev=[f'Passkeys on the hub account: {passkeys} (each needs user verification on the device)',
-  'A password with an authenticator app is still accepted.' if pw.get('set') else 'No password is set: the hub account signs in with passkeys only.' if passkeys else 'The hub account has no passkey or password yet.',
-  'There is no switch that allows passkeys only, and no PIV or CAC smart card sign-in.']
- if passkeys and not pw.get('set'): return _r('partial',ev,'Passkeys only in practice, but nothing stops a password being added.')
- return _r('partial' if passkeys else 'off',ev)
+ only=_cr_rules(c)['passkeys_only']; force=_cr_in_force(c); weak=0
+ if not x.multi:   # the owner's own provider signs in the hub account too
+  try:
+   for r in c.execute('SELECT p.data FROM sso_owner o JOIN sso_providers p ON p.id=o.provider'):
+    d=json.loads(r[0]); weak+=bool(d.get('enabled') and not (d.get('require_acr') or d.get('require_amr')))
+  except Exception: pass
+ ev=[f'Passkeys on the hub account: {passkeys} (each needs user verification on the device)',f'Passkeys only: {"yes" if only else "no"}',
+  ('A password is kept, but it does not sign in while passkeys only is on.' if only and passkeys else 'A password with an authenticator app is still accepted.') if pw.get('set') else 'No password is set: the hub account signs in with passkeys only.' if passkeys else 'The hub account has no passkey or password yet.',
+  'The hub reads no PIV or CAC smart card itself: they work through an identity provider (Team sign-in), and what kind of authenticator a passkey is made on is not checked (no attestation).']
+ if weak: ev.append('The owner\'s own provider signs in the hub account too, and no acr or amr value is asked of it.')
+ if not force: ev.append(_CR_NOT_IN_FORCE)
+ if passkeys and only: return _r('on' if force and not weak else 'partial',ev,'PIV or CAC cards (IA-2(12)) need an identity provider that takes them.')
+ if passkeys and not pw.get('set'): return _r('partial',ev,'Passkeys only in practice, but nothing stops a password being added: turn on Passkeys only in Settings, Security, Sign-in rules.')
+ return _r('partial' if passkeys else 'off',ev,'Turn on Passkeys only in Settings, Security, Sign-in rules.' if passkeys else '')
 
 def _ck_sessions(x):
- n=_cr_n(x.c,'SELECT COUNT(*) FROM portal_sessions WHERE last_seen>?',(x.now-2*3600,))
- return _r('partial',['Portal sessions end after 2 hours idle or 12 hours in all; changing a setting that matters asks for a sign-in within the last 5 minutes (fixed, not configurable).',
-  'Team sign-in sessions end after 2 hours idle or 8 hours in all.',
+ c=x.c; s=_cr_rules(c); most=lambda n:f'at most {_cr_plural(n,"browser")} at once, looked at when somebody signs in' if n else 'no limit on browsers at once'
+ n=_cr_n(c,'SELECT COUNT(*) FROM portal_sessions WHERE last_seen>?',(x.now-s['owner_idle']*60,))
+ ev=[f'The hub account\'s portal sessions end after {s["owner_idle"]} minutes idle or {s["owner_total"]} in all; {most(s["owner_sessions"])}',
+  f'Team sign-in sessions end after {s["team_idle"]} minutes idle or {s["team_total"]} in all; {most(s["team_sessions"])}' if x.multi else '',
+  'Idle counts what the person does in the page: '+('yes' if s['idle_by_use'] else 'no, a page left open keeps its session alive'),
+  'Changing a setting that matters asks for a sign-in within the last 5 minutes (fixed).',
   'Sessions are ended when the hub account\'s password or authenticator app is changed or removed, or a passkey is removed.',
-  f'Portal sessions open now: {n}' if n is not None else '',
-  'Not built: a limit on sessions at the same time (AC-10) and times the owner can set.'])
+  f'Portal sessions open now: {n}' if n is not None else '']
+ if not _cr_in_force(c): ev.append(_CR_NOT_IN_FORCE)
+ done=_cr_in_force(c) and s['owner_sessions'] and s['idle_by_use'] and (s['team_sessions'] or not x.multi)
+ return _r('on' if done else 'partial',ev,'' if done else 'Set a limit on browsers at once (AC-10), and let only use count (AC-12), in Settings, Security, Sign-in rules. The times are the organisation\'s to define.')
 
 def _ck_banner(x):
- return _r('gap',['The sign-in page shows no use notice or consent banner.'],'Show the banner at the proxy in front of the hub until the hub has one.')
+ s=_cr_rules(x.c)
+ if not s['notice_on']: return _r('off',['No use notice is shown before signing in.'],'Write your organisation\'s notice and turn it on in Settings, Security, Sign-in rules.')
+ return _r('on' if _cr_in_force(x.c) else 'partial',['A use notice is shown before signing in to the portal, connecting an app and using the break-glass code.',
+  '' if _cr_in_force(x.c) else _CR_NOT_IN_FORCE,f'Accepted with a button first: {"yes" if s["notice_accept"] else "no"}',f'Notice: {len(s["notice_text"])} characters (the words are the organisation\'s own to check).'],
+  '' if s['notice_accept'] else 'AC-8 also asks that the notice stays until the person accepts it: turn that on beside the notice.')
 
 def _ck_team_signin(x):
  c=x.c
  if not x.multi: return _r('na',['Hub for one person: team sign-in and provisioning are for a multi-user hub.'])
- on=0; total=0
+ on=0; total=0; strong=0
  try:
   for r in c.execute('SELECT data FROM sso_providers'):
    total+=1
-   try: on+=bool(json.loads(r[0]).get('enabled'))
-   except (TypeError,ValueError): pass
+   try: d=json.loads(r[0])
+   except (TypeError,ValueError): continue
+   on+=bool(d.get('enabled')); strong+=bool(d.get('enabled') and (d.get('require_acr') or d.get('require_amr')))
  except Exception: pass
  scim=_cr_n(c,'SELECT COUNT(*) FROM scim_tokens'); people=_cr_n(c,'SELECT COUNT(*) FROM scim_users')
  ev=[f'Team sign-in providers: {total} ({on} on)',f'Provisioning (SCIM) tokens: {scim or 0}'+(f', people the provider manages: {people}' if people else ''),
-  'Each provider\'s multi-factor rule is enforced by the provider; the hub does not read acr or amr from the sign-in.','Provisioning tokens have no end date.']
- return _r('on' if on and scim else 'partial' if on else 'off',ev)
+  f'Providers whose sign-ins must show how strong they were (acr or amr in the ID token): {strong} of {on}; for the others the provider\'s own multi-factor rule is all there is.' if on else '',
+  'Provisioning tokens have no end date.']
+ return _r('on' if on and scim and strong==on else 'partial' if on else 'off',ev,'' if not on or strong==on else 'Name the acr or amr values a sign-in must carry in Settings, People, Team sign-in and groups, once you have seen what your provider sends.')
 
 def _ck_people(x):
  c=x.c
  if not x.multi: return _r('na',['Hub for one person: the hub account is the only person.'])
  active=_cr_n(c,'SELECT COUNT(*) FROM users WHERE disabled IS NULL'); off=_cr_n(c,'SELECT COUNT(*) FROM users WHERE disabled IS NOT NULL')
  offb=_cr_n(c,'SELECT COUNT(*) FROM person_offboards WHERE at>?',(x.now-90*86400,))
- idle=(_policy(c).get('idle_key_days') or 0)
- return _r('partial',[f'People: {active} active, {off} turned off',f'Offboardings in the last 90 days: {offb}',
+ idle=(_policy(c).get('idle_key_days') or 0); unused=_cr_rules(c)['person_idle_days']
+ return _r('on' if unused and idle else 'partial',[f'People: {active} active, {off} turned off',f'Offboardings in the last 90 days: {offb}',
   f'Keys unused for {idle} days are paused' if idle else 'Unused keys are not paused (Settings, Security, Access).',
-  'Not built: turning off a person after a time without use (AC-2(3)); the identity provider\'s own rule can do it through provisioning.'])
+  f'People unused for {unused} days are turned off (AC-2(3)); never the last owner who can sign in' if unused else 'People are not turned off for want of use (AC-2(3)): Settings, Security, Sign-in rules, or the identity provider\'s own rule through provisioning.'])
 
 def _policy(c):
  from hubstore.policy import _policy as p
@@ -171,8 +199,10 @@ def _ck_keys(x):
 
 def _ck_devices(x):
  p=_policy(x.c)
- return _r('partial',[f'Computers must sign with their own key: {"yes" if p.get("require_fingerprint") else "no"}',
-  'A computer\'s identity is its own key pair and the name it reports; there is no hardware-backed attestation.'])
+ from hubstore.provenance import _pv_settings
+ return _r('partial',[f'A key works only from the computer it was first used on (its reported signature): {"yes" if p.get("require_fingerprint") else "no"}',
+  f'A computer that registered a signing key may save only with a good Ed25519 signature: {"yes" if _pv_settings(x.c)["require_signed"] else "no"} (docs/provenance.md)',
+  'Signatures cover saves, not every call, and the key is a file on the computer: nothing here is hardware-backed.'])
 
 def _ck_project_access(x):
  c=x.c; p=_policy(c)
@@ -242,11 +272,12 @@ def _ck_audit(x):
 
 def _ck_audit_integrity(x):
  v=x.verify
- if v is None: return _r('partial',['Chain check left out of this report.','Entries are chained with SHA-256; entries are not signed, so someone able to rewrite the database could rebuild the chain (copies sent off the hub cover this).'])
+ if v is None: return _r('partial',['Chain check left out of this report.','Entries are chained with SHA-256 and signed by the hub, with a key that is not readable from the database (docs/signed-audit-trail.md). The hub signs what it recorded, not the person.','Every saved revision of a project does have a signed record (docs/provenance.md).'])
  if not v.get('ok'): return _r('partial',[f'Chain check: BROKEN at entry {v.get("problem",{}).get("id")}: {v.get("problem",{}).get("why","")}',f'Entries checked before the break: {v.get("checked")}'])
- head=v.get('head') or {}
- return _r('partial',[f'Chain check: unbroken over {v.get("checked")} entries',f'Newest entry {head.get("id")}, hash {str(head.get("hash") or "")[:16]}… (keep it: a later check that no longer reaches it shows a rewrite)' if head else '',
-  'Entries are not signed (AU-10): copies sent off the hub are the record a database rewrite cannot reach.'])
+ head=v.get('head') or {}; s=v.get('signing') or {}
+ return _r('on' if s.get('state')=='signed' else 'partial',[f'Chain check: unbroken over {v.get("checked")} entries',f'Newest entry {head.get("id")}, hash {str(head.get("hash") or "")[:16]}… (keep it: a later check that no longer reaches it shows a rewrite)' if head else '',
+  {'signed':f'Signed by the hub since entry {int(s.get("start") or 0)+1} ({_cr_when(s.get("since"))}): {s.get("signed")} signatures checked, all good','none':'Entries are not signed yet'}.get(s.get('state'),
+   'Signatures: '+str(s.get('words') or 'not checked')),'The hub signs what it recorded, not the person (AU-10). Somebody with the hub\'s own web token could sign too: copies sent off the hub are the record they cannot reach. Every saved revision of a project has a signed record as well (docs/provenance.md).'])
 
 def _ck_audit_retention(x):
  c=x.c; from hubstore.audit_trail import AT_DEFAULTS
@@ -383,25 +414,37 @@ def _ck_transit(x):
  return _r('partial',ev,'Refuse plain HTTP and turn on HSTS in Settings, Security, Encryption.')
 
 def _ck_fips(x):
- return _r('gap',['The hub uses Python\'s and the system\'s standard cryptography, not a FIPS 140-validated module, at rest or in transit.',
-  'FIPS-validated cryptography in transit is planned and on hold; the TLS at the proxy can use a validated module on the host.'])
+ from hubstore.fips import enforced, module_state
+ s=module_state(); outside=['Not seen by the hub: TLS at the proxy in front of it, the host\'s kernel, disk and entropy source, the database server, and what each computer and agent app uses.']
+ if not (s['active'] and enforced()): return _r('gap',['The hub uses approved algorithms from Python\'s and the system\'s standard cryptography, and does not run in FIPS mode, at rest or in transit.',*outside],
+  'Run the FIPS image (docs/fips.md).')
+ named=f'{s["provider"]} {s["version"]}'
+ return _r('partial',[f'The hub runs in FIPS mode: what it encrypts, signs, derives and generates is done in the FIPS provider {named}. Python\'s own code still makes some checksums that protect nothing (docs/fips.md).',
+  f'That name and version is on NIST CMVP certificate #{s["certificate"]} (FIPS 140-3, active until {s["until"]} as read on 2026-12-24).' if s['certificate'] else 'That name and version is not one of the validated modules this hub version knows: check it on NIST\'s CMVP pages.',
+  'The hub reads the module\'s own name; that it was built and installed as its security policy says is for the organisation to show.',*outside])
 
 def _ck_key_mgmt(x):
  c=x.c; from hubstore import atrest
  made=bool(atrest._slot(c,'token')); saved=_cr_has(c,'offsite_key_saved')
  return _r('partial',[f'Data key wrapped with the web token: {"yes" if made else "no"}; recovery key written down: {"yes" if saved else "no"}',
-  'No outside key service (KMS or HSM) and no scheduled key rotation.'])
+  'No outside key service (KMS or HSM), and keys are not rotated on a schedule.'])
 
 def _ck_boundary(x):
  return _r('partial',['The hub expects a reverse proxy in front of it; requests from other sites are refused (same-origin checks).',
-  'Not built: a content security policy on the main portal pages, and a separate host name for project previews.',
+  'Every portal page is sent with a content security policy that allows only the hub\'s own scripts and no framing by other sites.',
+  'Previews of what agents build are off unless an owner turns them on; they open sandboxed with no origin of their own, or from a host name of their own when one is set (docs/open-previews.md).',
   'Network boundary, firewall and denial-of-service protection are the host\'s.'])
 
 def _ck_releases(x):
  from hubstore.backup_full import _bf_version
+ from hubstore.client_signatures import cs_counts
+ asks,live=cs_counts(x.c,x.now)
  return _r('partial',[f'This hub reports version {_bf_version() or "unknown"}.',
   'Hub images published by the release workflow are signed (cosign, keyless) and come with SBOMs (SPDX and CycloneDX).',
-  'The hub cannot check from inside which image it runs; client updates are not signed; Actions in the workflow are pinned by tag, not by hash.'])
+  'The release workflows name every outside Action by its commit hash; a scan workflow looks through the code, the packages and the image on each push to main and every Monday (it lists what it finds, it does not stop a release).',
+  f'Computers seen in the last 30 days that take a new client only when a key of their owner signed it: {asks} of {live} (docs/signed-updates.md, by their own word). On the others client updates are checked by hash and not signed (CM-14, SI-7(15)).',
+  'An agent that runs with nobody there leaves out the agent settings a project carries (hooks, tool servers, plugins) with client aihub-1.100.0, for Claude Code, Codex and OpenCode (CM-7, docs/project-agent-settings.md); not for other agents.',
+  'The hub cannot check from inside which image it runs.'])
 
 def _ck_updates(x):
  c=x.c; from hubstore.updates import _up_settings, _up_meta
@@ -429,7 +472,9 @@ def _ck_config(x):
 def _ck_vendors(x):
  c=x.c
  hooks=_cr_n(c,'SELECT COUNT(*) FROM webhooks'); git=_cr_n(c,'SELECT COUNT(*) FROM git_links')
+ leaks=_cr_rules(c)['breach_check']=='online'; sso=_cr_n(c,'SELECT COUNT(*) FROM sso_providers'); deps=_cr_n(c,'SELECT COUNT(*) FROM dep_projects')
  return _r('org',[f'Outside services this hub sends to: event webhooks {hooks}, Git links {git}, plus the alert destinations and off-site places above and the AI services each computer\'s agents use.',
+  f'Also: identity providers {sso or 0}, projects that look packages up in public registries and OSV {deps or 0}, leaked-password service {"on" if leaks else "off"}, GitHub for updates and plugins. Issue trackers, chat links and peer hubs are listed in Settings where they are set up.',
   'Reviewing those providers (their reports, data location, contracts) is the organisation\'s.'])
 
 def _ck_governance(x):
@@ -444,9 +489,9 @@ def _ck_assessment(x):
 # id, area, title, SOC 2 criteria, NIST SP 800-53 Rev. 5 controls, check, where to change it
 CONTROLS=(
  ('portal-signin','Identity and access','Sign-in to the portal',('CC6.1','CC6.2'),('IA-2','IA-2(1)','IA-2(2)','AC-7'),_ck_portal_signin,'Settings, Your account, Sign-in and passkeys'),
- ('phishing-resistant','Identity and access','Phishing-resistant sign-in',('CC6.1',),('IA-2(6)','IA-2(8)','IA-2(12)'),_ck_phishing_resistant,'Settings, Your account, Sign-in and passkeys'),
- ('sessions','Identity and access','Session limits',('CC6.1',),('AC-10','AC-11','AC-12','IA-11'),_ck_sessions,''),
- ('banner','Identity and access','Use notice at sign-in',(),('AC-8',),_ck_banner,''),
+ ('phishing-resistant','Identity and access','Phishing-resistant sign-in',('CC6.1',),('IA-2(6)','IA-2(8)','IA-2(12)'),_ck_phishing_resistant,'Settings, Your account, Sign-in and passkeys; Settings, Security, Sign-in rules'),
+ ('sessions','Identity and access','Session limits',('CC6.1',),('AC-10','AC-11','AC-12','IA-11'),_ck_sessions,'Settings, Security, Sign-in rules'),
+ ('banner','Identity and access','Use notice at sign-in',(),('AC-8',),_ck_banner,'Settings, Security, Sign-in rules'),
  ('team-signin','Identity and access','Team sign-in and provisioning',('CC6.2',),('IA-2','IA-8','AC-2','AC-2(1)'),_ck_team_signin,'Settings, People, Team sign-in and groups'),
  ('people','Identity and access','People and offboarding',('CC6.2','CC6.3'),('AC-2','AC-2(3)','PS-4','PS-5'),_ck_people,'Settings, People'),
  ('admins','Identity and access','Admin roles and emergency access',('CC6.3',),('AC-5','AC-6(1)','AC-6(2)','AC-2(2)','AC-2(4)'),_ck_admins,'Settings, People, Hub admins'),

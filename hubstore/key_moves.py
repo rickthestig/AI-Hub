@@ -18,7 +18,7 @@ and COPIED and MOVED in key_hygiene): a new table says here what happens to it. 
 import json, time
 from hubstore.db import connect
 
-KM_SHARED=(('skill_subscriptions','subscriber'),('conversations','device'),('conv_carry_keys','device'),('agent_models','device'),('text_agents','device'),('cloud_ready','device'),('usage_levels','target'),
+KM_SHARED=(('skill_subscriptions','subscriber'),('conversations','device'),('conv_carry_keys','device'),('agent_models','device'),('text_agents','device'),('thinking_ready','device'),('cloud_ready','device'),('usage_levels','target'),
  ('setup_limits','computer'),('mp_hosts','computer'),('detection_mutes','subject'))
 KM_EARLY=(('board_agents','target'),('deploy_targets','device'))
 KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_status','device'),('board_disk_holds','target'),('board_live','device'),
@@ -31,7 +31,13 @@ KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_sta
  ('setup_tests','device'),('skill_installs','caller'),('skill_subscriptions','by'),('skill_usage','caller'),('skill_use_log','caller'),('staged_by','device'),('usage_alert_rules','target'),
  ('usage_alert_state','who'),('usage_budget_alerts','who'),('usage_budgets','target'),('usage_reports','device'),('usage_tokens','key'),
  ('worker_autodeploy','device'),('worker_status','device'),('wake_cards','device'),('wake_tries','via'),('session_looks','device'),('lesson_more','device'),
- ('agent_asks','device'))   # agent_asks: 1.251.0, so a computer whose key is replaced while it waits still hears the answer
+ ('agent_asks','device'),
+ ('computer_use','pc'),('alert_faults','place'),
+ ('client_round_keys','device'),('local_undo','device'),('local_undo_folders','device'),('local_undo_asks','device'),   # local_undo: 1.266.0 (hubstore/local_undo.py); 1.265.0 (hubstore/client_rounds.py). alert_faults: 1.262.0, what fails on it (hubstore/alert_faults.py). computer_use: 1.262.0, a key on no computer; the rest has the computer's own id. agent_asks: agent_asks: 1.251.0, so a computer whose key is replaced while it waits still hears the answer
+ ('unsaved_computers','device'),('unsaved_folders','device'),('unsaved_asks','device'),   # 1.277.0 (hubstore/unsaved.py)
+ ('client_signatures','device'),   # 1.283.0 (hubstore/client_signatures.py)
+ ('app_error_looks','device'),('app_errors','device'),   # 1.278.0 (hubstore/app_errors.py)
+ ('tool_reports','device'))   # 1.279.0 (hubstore/tool_list.py)
 KM_LISTS=(('secret_names','computers'),('inbox_rules','allowed'),('plans','keys'))   # plans: 1.256.0 (hubstore/plans.py)
 KM_TEXT_EARLY=(('live_checks','settings'),('mt_schedules','hosts'),('release_rules','rules'))
 KM_TEXT=(('board_tasks','avoid'),('conv_carry','recipients'),('conv_carry','wrapped'),('eval_runs','variants'),('event_rules','params'),('git_links','settings'),
@@ -39,7 +45,7 @@ KM_TEXT=(('board_tasks','avoid'),('conv_carry','recipients'),('conv_carry','wrap
 # Rows of KM_ROWS and KM_EARLY of which a key may have only one with the same values here: a unique index says so, or (the board's roster, usage
 # alert rules) two would do the same thing twice. links_cases.py fails for a unique index over a moved column that is not listed.
 KM_ONE={('usage_tokens','key'):('event',),('usage_budgets','target'):('scope',),('board_agents','target'):('agent','model'),
- ('usage_alert_rules','target'):('owner','kind','scope','settings')}
+ ('usage_alert_rules','target'):('owner','kind','scope','settings'),('app_errors','device'):('project','key')}
 KM_WITH={'board_agents':(('board_ranks','entry'),),'usage_budgets':(('usage_budget_alerts','budget'),),'usage_alert_rules':(('usage_alert_state','rule'),)}   # what goes with a row that goes
 _RECORD='a record of what happened, with the key as it was then'
 _ENDS='it ends with the key'
@@ -48,7 +54,8 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'detection_cases.computer','detection_evidence.target','detection_hits.subject','file_versions.key','flight_records.key','flight_records.computer','flight_seen.device',
   'hold_keys.key','key_rotations.old','key_rotations.new','provenance_records.device','pruned.device','task_logs.target','transport_seen.who','account_prefs.device',
   'od_drafts.target','board_failure_causes.who','board_failures.who','board_lessons.who','memory_versions.who','release_parts.who','undo_bin.who','change_proposals.who',
-  'clashes.who','git_proposals.who','removal_asks.who','tracker_items.who','board_early.by_who','cloud_projects.by_who','board_skip.by_who','board_steers.by_who','board_takeovers.gone','board_takeovers.took','recipe_flow_runs.steps')},
+  'clashes.who','git_proposals.who','removal_asks.who','tracker_items.who','board_early.by_who','cloud_projects.by_who','board_skip.by_who','board_steers.by_who','board_takeovers.gone','board_takeovers.took','recipe_flow_runs.steps',
+  'board_plans.who')},
  **{x:_ENDS for x in ('key_life.key','key_use.key','key_moved.old','key_moved.new','big_uploads.device_id','big_uploads.device','big_blobs.device','big_finishing.device_id','big_upload_parts.device_id')},
  **{x:_OTHER for x in ('account_prefs.value','board_lessons.target','board_live.in_key','change_review.settings','cl_reports.key','cl_state.value','cn_rehearsals.steps','content_reviews.key',
   'conv_carry_rules.allowed','cloud_projects.allowed','dep_cache.key','dep_projects.settings','dev_egress.hosts','dev_fallback_steps.steps','di_events.key','di_items.key','di_pages.key',
@@ -59,8 +66,14 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'peer_links.settings','git_work.settings','plugins.settings','planted_texts.rules','project_state_settings.settings','readme_refresh.settings','recipe_runs.proposal_key','recipe_runs.run_key','release_part_holds.owner','relset_plans.steps',
   'relset_runs.steps','rl_runs.steps','skill_tags.rules','sso_sessions.key','approval_rules.subject','storage_alerts.target','storage_measure.target','storage_quotas.target',
   'tk_sessions.holder','tracker_items.issue_key','tracker_items.key','usage_alert_log.owner','usage_alert_rules.owner','usage_alert_rules.settings','webhooks.host',
-  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
-  'people_tasks.who','outside_doors.owner')}}
+  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','write_ups.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
+  'people_tasks.who','client_follow.who','client_rounds.who','client_round_keys.who','outside_doors.owner')}}
+KM_STAYS['client_signatures.key']=KM_STAYS['client_signatures.who']=_OTHER   # 1.283.0: an SSH key's public half, and a person
+KM_STAYS['quick_notes.owner']=_OTHER   # 1.292.0: a person (hubstore/quick_notes.py)
+KM_STAYS['my_words.owner']=_OTHER   # 1.305.0: a person (hubstore/my_words.py)
+KM_STAYS['circle_runs.steps']=_OTHER   # 1.267.0: how many steps repeat (hubstore/circles.py)
+KM_STAYS['wl_sums.hosts']=_OTHER   # 1.275.0: made from the hand-offs, and made again when their key moves (hubstore/work_sum.py ws_forget)
+KM_STAYS['app_errors.key']=_OTHER   # 1.278.0: what tells one error from another (hubstore/app_errors.py)
 
 with connect() as c: c.execute('CREATE TABLE IF NOT EXISTS key_moved(old TEXT NOT NULL,new TEXT NOT NULL,what TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(old,new,what))')
 def _km_is(c,old,new,what): return c.execute('SELECT 1 FROM key_moved WHERE old=? AND new=? AND what=?',(old,new,what)).fetchone() is not None

@@ -70,6 +70,22 @@ It needs a discovery document at `<issuer>/.well-known/openid-configuration` nam
 authorization code flow, and ID tokens signed with RSA, RSA-PSS or EC keys it publishes (the hub never accepts unsigned tokens or shared
 secret signatures). Press **Check** in the hub to see what it found.
 
+## Ask for a stronger sign-in
+
+*(hub 1.282.0)* The provider decides how a person proves who they are. The hub can ask it for more, and turn a sign-in away whose ID token does
+not show it: Settings, People, Team sign-in and groups, **Ask for a passkey, security key or smart card at the provider**. Leave it empty and nothing changes.
+
+- **acr** is the level the provider says the sign-in reached. The hub sends the values as `acr_values`, or others you name, and accepts a sign-in
+  that carries one of them (Entra's authentication contexts, `acrs`, count too). **amr** lists how the person proved it. With both set, both must fit.
+- **Okta**: acr `phr` (phishing resistant) or `phrh` (and held in hardware).
+- **Microsoft Entra ID**: amr such as `fido` or `mfa`, once the optional claim `amr` is on the ID token; or ask for an authentication context in
+  `acrs`. A Conditional Access policy with a phishing-resistant strength is the stronger place to ask for it.
+- **Login.gov**: acr `http://idmanagement.gov/ns/assurance/aal/2?phishing_resistant=true`, or `...aal/2?hspd12=true` for PIV and CAC cards.
+- **Keycloak**: the names of your levels under Authentication, Step-up, sent as acr.
+
+Smart cards work this way only: the hub reads none itself. Sign in once with the fields empty and look at what your provider sends before you ask
+for a value, because a value it never sends turns everyone away. The hub account's own passkey or password does not go through the provider.
+
 ## In the hub
 
 Settings, People, Team sign-in, Add a provider: pick the kind under "Start from…" (it fills in the usual issuer and claim), then the

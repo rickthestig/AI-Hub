@@ -65,7 +65,7 @@ class ProjectStateTests(unittest.TestCase):
   with self.assertRaises(ValueError): store.project_notes_merge(p,include_open='yes')
  def test_brief_me_reads_living_state(self):
   from hubstore import briefing
-  self.assertEqual([x['name'] for x in briefing.SOURCES][:5],['state','start','impact','living','memories'])   # start: the start page (1.123.0); impact: the impact map (1.124.0)
+  self.assertEqual([x['name'] for x in briefing.SOURCES][:7],['rules','unsaved','state','start','impact','living','memories'])   # unsaved: what is not saved yet (1.277.0)   # rules: Rules for agents (1.263.0)   # start: the start page (1.123.0); impact: the impact map (1.124.0)
   p=self.project(); save(p,{'docs/pending/a.md':'# Billing export\n\n- the export now writes CSV\n'},'note A')
   store.project_notes_merge(p); save(p,{'docs/pending/b.md':'# Login fix\n\n- sessions last a week\n'},'note B')
   b=store.brief_me(p,'csv export billing',sources=['living'])

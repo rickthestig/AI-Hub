@@ -41,6 +41,13 @@ function focusPage(){   // a page whose buttons lose the focus while they are of
     bad=true;await press(one,tryIt);p.env.notice('Offline',true);p.env.noticeSettled();assert.equal(err().length,1);assert.match(err()[0],/Offline/);
     const view=read('js/views.js');assert.match(between(view,'function view(name)','for(const v'),/\(prev!==name\|\|name==='detail'\)&&typeof noticeSettled==='function'\)noticeSettled\(\)/);
   }
+  { // 1.306.3: on a phone the menu row steps aside while you type and is back after the press that leaves the field, never in the middle of it
+    const p=page(),doc=p.document,body=p.body,q=p.make('input'),b=p.make('button'),box=p.make('input');q.type='search';box.type='checkbox';p.main.append(q,b,box);p.load('js/nav-simple.js');
+    const at=n=>{doc.activeElement=n},on=()=>body.classList.contains('nv-typing'),type=()=>{at(q);p.fire(doc,'focusin',{target:q})},leave=to=>{at(to);p.fire(doc,'focusout',{target:q});if(to!==body)p.fire(doc,'focusin',{target:to})};
+    type();assert.ok(on());p.fire(doc,'pointerdown');p.fire(doc,'pointerup');leave(b);assert.ok(on(),'a tap: the button is still where it was when the click comes');await p.advance(400);assert.ok(!on());
+    type();p.fire(doc,'pointerdown');leave(b);await p.advance(5000);assert.ok(on(),'a held button does not move');p.fire(doc,'pointerup');assert.ok(on());await p.advance(400);assert.ok(!on());
+    type();leave(q);await p.advance(400);assert.ok(on(),'on to another field: the row stays away');leave(body);await p.advance(400);assert.ok(!on());at(box);p.fire(doc,'focusin',{target:box});assert.ok(!on(),'a tick box has no keyboard');
+  }
   { // Agents now knows what sessions report, not that nobody works
     const p=page();p.env.MutationObserver=class{observe(){}};p.run(`var currentView='home',rows=[{client:'k',client_label:'x',agent:'claude',session:'s',state:'working',task:'T',updated:Date.now()/1000-3600,stale:true}];function pill(t){return el('span',t)}function timeEl(){return el('time')}
      function motionOK(){return false}function anim(){return null}function api(){return Promise.resolve(rows)}`);

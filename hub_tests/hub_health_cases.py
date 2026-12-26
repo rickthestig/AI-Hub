@@ -54,9 +54,10 @@ class HealthWordsTests(unittest.TestCase):
  def test_every_alert_in_the_code_has_words(self):
   """A new alert without words fails here: add it to HEALTH_WORDS in hubstore/hub_health.py."""
   ids=set()
-  for name in ('alerts','atrest','offsite','backup_full','routines','notify_retry'):
+  for name in ('alerts','atrest','offsite','backup_full','routines','notify_retry','computer_use','client_rounds','audit_sign'):
    text=(ROOT/'hubstore'/(name+'.py')).read_text('utf-8')
    if name=='alerts': ids|=set(re.findall(r"add\('([a-z:-]+)'",text))
+   elif name=='computer_use': ids|=set(re.findall(r"id='(home-[a-z]+:)'",text))   # 1.262.0
    else: ids|=set(re.findall(r"(?:out\.append\(|return \[)\(\(?'([a-z]+(?:-[a-z]+)*:?)'",text))
   from hubstore.notify_retry import NR_FAILING, NR_PAUSED
   from hubstore.routines import ROUTINE_STUCK
@@ -64,7 +65,7 @@ class HealthWordsTests(unittest.TestCase):
   self.assertGreater(len(ids),20); self.assertLessEqual({'disk-low','atrest-locked','offsite-drill:','backup-test','home-silent:'},ids)
   self.assertEqual(ids-set(hh.HEALTH_WORDS),set(),'say in hubstore/hub_health.py HEALTH_WORDS what these mean'); self.assertEqual(set(hh.HEALTH_WORDS)-ids,set())
   calls=len(re.findall(r'\*?add\(',(ROOT/'hubstore'/'alerts.py').read_text('utf-8')))-len(re.findall(r'add\(\*a\)',(ROOT/'hubstore'/'alerts.py').read_text('utf-8')))
-  self.assertEqual(calls,12,'alerts() adds another kind: give it words too, then change this number')
+  self.assertEqual(calls,11,'alerts() adds another kind: give it words too, then change this number')
  def test_the_words_are_plain_and_lead_somewhere(self):
   for k,w in hh.HEALTH_WORDS.items():
    self.assertTrue(w['title'] and w['means'] and w['check'],k); self.assertTrue(w.get('fix') or w.get('steps') or w.get('open'),k)
@@ -156,7 +157,7 @@ class HealthCheckTests(_Base):
  def test_a_disk_that_fills_up(self):
   free=shutil.disk_usage(hh.DATA).free; day=lambda n: time.strftime('%Y-%m-%d',time.gmtime(self.now-n*DAY))
   with store.connect() as c: c.executemany('INSERT INTO hh_sizes VALUES(?,?,?,?)',[(day(n),1,1,free*(1+n/10)) for n in range(1,8)])
-  p=one('disk-filling'); self.assertEqual(p['level'],'warn'); self.assertRegex(p['title'],'full in (8|9|10) days'); self.assertIn('GiB a day',p['detail'])
+  p=one('disk-filling'); self.assertEqual(p['level'],'warn'); self.assertRegex(p['title'],'full in (8|9|1[0-2]) days'); self.assertIn('GiB a day',p['detail'])   # 10 days at midnight, 11 or 12 in the evening (UTC): the rows are of whole days
   with store.connect() as c: c.execute('DELETE FROM hh_sizes WHERE day<?',(day(2),))
   self.assertIsNone(one('disk-filling'))   # two days say nothing about a pace
  def test_a_hub_update_that_failed(self):
@@ -280,16 +281,16 @@ class HealthLeaveTests(_Base):
 
 class HealthLeftTests(_Base):
  """A line that stands for several things, and a fix that a restart cut off."""
- def task(self,status,at=None): id=f't{secrets_hex()}{self.t}'; self.row('tasks',id=id,project=self.p,target='d',kind='sync',name='',status=status,created=self.now,created_by='web',finished=at or self.now); return id
+ def task(self,status,at=None,on='d'): id=f't{secrets_hex()}{self.t}'; self.row('tasks',id=id,project=self.p,target=on,kind='sync',name='',status=status,created=self.now,created_by='web',finished=at or self.now); return id
  def many(self,id): return sql('SELECT many FROM hh_quiet WHERE id=?',id)
  def test_more_of_it_brings_a_left_line_back(self):
   for id,st in (('tasks-failed','failed'),('deploys-held','held')):
-   first=self.task(st); look(); self.assertIsNone(one(id,store.health_leave(id,30))); self.assertIsNone(one(id)); self.task(st); v=look(); self.assertTrue(one(id,v),id); self.assertNotIn(id,[l['id'] for l in v['left']]); self.assertEqual(self.many(id),[])
+   first=self.task(st); look(); self.assertIsNone(one(id,store.health_leave(id,30))); self.assertIsNone(one(id)); self.task(st,on='e'); v=look(); self.assertTrue(one(id,v),id); self.assertNotIn(id,[l['id'] for l in v['left']]); self.assertEqual(self.many(id),[])
    store.health_leave(id,7); n=self.many(id)[0][0]; self.assertIsNone(one(id))   # left again, with both
    with store.connect() as c: c.execute("UPDATE tasks SET status='done' WHERE id=?",(first,))
    store.health_tick(); self.assertEqual(self.many(id),[(n-1,)]); self.assertIsNone(one(id)); self.task(st); self.assertTrue(one(id),'one settled and one new is not the same as before')
  def test_all_settled_and_then_a_new_one(self):
-  id=self.task('failed'); before=len(sql("SELECT 1 FROM tasks WHERE status='failed'")); look(); store.health_leave('tasks-failed',30)
+  id=self.task('failed'); look(); store.health_leave('tasks-failed',30); [(before,)]=self.many('tasks-failed')
   with store.connect() as c: c.execute('DELETE FROM tasks WHERE id=?',(id,))
   store.health_tick(); self.assertEqual(self.many('tasks-failed'),[(before-1,)]); self.task('failed'); store.health_tick(); self.assertEqual(self.many('tasks-failed'),[]); self.assertTrue(one('tasks-failed'))
  def test_work_that_waits_and_every_alert_for_several_things(self):

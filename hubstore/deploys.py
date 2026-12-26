@@ -5,7 +5,7 @@ New tables only (1.21.0), so an older hub ignores them after a rollback."""
 import re, time
 from hubstore.db import connect
 from hubstore.lookups import _label, project
-from hubstore.notify_events import alert_deploy_failed
+from hubstore.notify_events import alert_deploy_failed, alert_deploy_works
 from hubstore.redact import redact
 
 LOG_MAX=2_000_000; LOG_HEAD=200_000   # characters kept per task: the start and the end of a longer log
@@ -37,11 +37,15 @@ def _record(c,task_id,status,text):
  if deploy: applied=int(m.group(2)) if m else (t['revision'] if status=='failed' else None)   # "Already at revision N" deployed nothing
  else: applied=pulled
  c.execute('INSERT INTO deploy_heads(project,target,pulled) VALUES(?,?,?) ON CONFLICT(project,target) DO UPDATE SET pulled=excluded.pulled',(t['project'],t['target'],pulled))
+ if applied is None and status=='done' and deploy and t['revision']:   # 1.262.0: nothing to do there, said by a client that knows: what failed is over
+  from hubstore.alert_faults import _fl_said_right
+  if _fl_said_right(c,t['target']): alert_deploy_works(c,t['project'],t['target'],t['revision'])
  if applied is None or status not in ('done','failed'): return
- if status=='done': c.execute('UPDATE deploy_heads SET live=max(coalesce(live,0),?),live_at=?,live_task=? WHERE project=? AND target=?',(applied,now,task_id,t['project'],t['target']))
+ if status=='done':
+  c.execute('UPDATE deploy_heads SET live=max(coalesce(live,0),?),live_at=?,live_task=? WHERE project=? AND target=?',(applied,now,task_id,t['project'],t['target'])); alert_deploy_works(c,t['project'],t['target'],applied)
  else:
   c.execute('UPDATE deploy_heads SET failed=?,failed_at=?,failed_task=? WHERE project=? AND target=?',(applied,now,task_id,t['project'],t['target']))
-  alert_deploy_failed(c,t['project'],t['target'],applied)   # the owner's phone or chat, when alerts are on (hubstore/notify.py)
+  if (head and head['live'] or 0)<=applied: alert_deploy_failed(c,t['project'],t['target'],applied,log)   # 1.262.0: not for a word that comes late, when a later one is live already; the owner's phone or chat, when alerts are on (hubstore/notify.py)
 def _forget(c):
  """Logs go with their task (tasks_claim removes finished tasks after 14 days); heads go with their project."""
  c.execute('DELETE FROM task_logs WHERE task NOT IN (SELECT id FROM tasks)')

@@ -18,6 +18,8 @@ Open it from the board: **Work Log** next to Add, or **Whole history in the Work
   the close, in order, each with its kind (the pop-up can hide kinds). Each save names its exact revision.
 - **Outcome**, kept apart from **deployment**: waiting, partial, failed, closed by hand, unverified or verified; and none, waiting, live,
   failed or rolled back. A task can pass review and later roll back: both stay, with any findings still unresolved.
+- **What the agent assumed** (hub 1.264.0): what it said it took for granted, with your answers ([agent-board.md](agent-board.md#what-the-agent-assumed-hub-12640)). The exports hold them too: a list
+  in JSON, the last column in CSV, a part of its own in Markdown.
 - For an item, its tasks with their outcomes.
 
 ## Search, saved filters and exports
@@ -39,6 +41,9 @@ first action as a "Today" line. In the portal the list links to **Keeps coming b
 success, fix rounds, times it needed you, retries, fallbacks, deployments, median wait and run time, and tokens and cost where a tool
 reported them (`cost_kind` reported; the Usage page estimates the rest). Groups with fewer than five tasks are marked `low_sample`.
 The model is the one asked for or, when any model would do, the one the computer reported using most for that work.
+It reads at most 3,000 tasks of the period, the newest ones since hub 1.275.0 (the oldest before that, so on a busy hub the last weeks were missing).
+Since hub 1.268.0 `by` also takes `thinking`: the step the first piece of work of each task ran at, with the number of runs (`attempts`) and about what it cost for
+`cost_tasks` of the tasks, from the cost ledger ([how-hard-agents-think.md](how-hard-agents-think.md)). What is not known is left empty, never 0.
 
 Display latency (the board's "shown" timing) now counts only when the browser says which cards it drew (`board_shown`, called after each
 board refresh), not when the board is merely asked for.
@@ -119,6 +124,30 @@ with the same sign-in, approvals and audit. A key gets the preview only. No mode
 
 For any other question, **Ask a real question instead** opens [Ask the hub](ask-the-hub.md) (hub 1.252.0): it finds what the hub holds about it, and
 an agent or a model of your own can write the answer. It shows this assistant's answer above when it knows the question.
+
+## Fast with a long history (hub 1.275.0)
+
+Search and Performance read one small kept row for each finished task (`wl_sums`), not its whole history. Nothing changes in what they answer, and there is nothing to set.
+
+- **What a row holds:** the outcome, the models, agents and computers, and the numbers that Performance adds up. No words of a task: titles, answers and failures are read from the task itself.
+- **When it counts:** only when it was made since the hub started, and while nothing was written about the task since. Otherwise that task is worked out on the spot. So an answer is right at
+  once, also right after an update or after a time on an older version.
+- **When rows are made:** in small pieces with each look at the board, newest first. After a start of the hub with 6,000 finished tasks this takes a few minutes. Until then a search with a filter is as
+  slow as it was. Each row is made again after a day and after each start of the hub.
+- **When rows go:** with their task or project. When old quick tasks are deleted after the time you set, the rows made from them are made again.
+
+The board, Completed and the look at the board ask their small questions for all tasks of a page at once. Measured on SQLite with made-up tasks, 6,000 of them finished and 40 open:
+
+| | Before | Now |
+| --- | --- | --- |
+| The board | 1,261 queries, 21 ms | 56 queries, 9 ms |
+| A look at the board | 368 queries, 13 ms | 94 queries, 12 ms |
+| Work Log search, one page | 40,543 queries, 517 ms | 15 queries, 16 ms |
+| Work Log search, by outcome | 40,543 queries, 512 ms | 38 queries, 32 ms |
+| Performance, 90 days | 21,743 queries, 1,141 ms | 30 queries, 70 ms |
+
+With PostgreSQL each query is a trip to the server, so there it matters more. To measure it yourself: `python3 hub_tests/measure_history.py 6000 0 40` (its own hub in a temporary folder).
+Code: `hubstore/work_sum.py`, `hubstore/read_sets.py`; tests: `hub_tests/work_log_fast_cases.py` compares every answer with the old way.
 
 ## Not checked yet
 

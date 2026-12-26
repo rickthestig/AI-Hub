@@ -127,8 +127,7 @@ def _bf_ids(t): return [x for x in (_bf_g(t,'id'),_bf_g(t,'product')) if x]
 def _bf_rows(c,t,states):
  ids=_bf_ids(t)
  if not ids: return []
- return c.execute(f"SELECT * FROM board_folders WHERE task IN ({','.join('?'*len(ids))}) AND state IN ({','.join('?'*len(states))}) ORDER BY at",
-  (*ids,*states)).fetchall()
+ return sorted((r for x in dict.fromkeys(ids) for r in c.execute('SELECT * FROM board_folders WHERE task=? ORDER BY at',(x,)) if r['state'] in states),key=lambda r:r['at'])   # 1.275.0: one id at a time, so a list reads it in one set
 def folders_record(c,t,folders,asked_by,now,notify=True):
  """Record folders a task asks for (already checked), inside the board's transaction. A folder it already has, or that waits already, is
  skipped; one declined before for it is dropped. Returns (new, dropped): the new requests (each waits for a person) and why others were not."""
@@ -151,12 +150,13 @@ def folders_record(c,t,folders,asked_by,now,notify=True):
   if notify:
    try:
     from hubstore.notify_send import notify_event
+    from hubstore.places import place_task
     try:
      from hubstore.notify_events import _nt_deciders
      people=_nt_deciders(c,'approvals',_bf_g(t,'project'),(_bf_g(t,'created_by'),)) if _bf_g(t,'project') else set()
     except Exception: people=set()
     notify_event('approvals',f"Board work asks to use a folder: {_bf_pname(c,_bf_g(t,'project'))}",
-     f"{_bf_g(t,'title')}: {_cut(names,200)}. Open Settings, Approvals in the hub to allow or decline it.",people=people)
+     f"{_bf_g(t,'title')}: {_cut(names,200)}. Open Settings, Approvals in the hub to allow or decline it.",people=people,open=place_task(t['id']))
    except Exception: pass
  return new,dropped
 def folders_from_reply(text):

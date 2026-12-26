@@ -120,13 +120,13 @@ class KeyLifeTests(Base):
  def test_the_reminder_and_revoke_alerts(self):
   made=self.key('Lab box'); app,_=self.app('Claude'); self.on(['keys'])
   store.alert_key_due(made['id'],1,2.5*DAY); store.alert_key_due(made['id'],3,0); store.alert_key_due(app,2,0.4*DAY)
-  t=self.t
-  self.assertEqual(self.texts(),[
+  t=self.t; got=self.texts(); self.assertTrue(got[0].endswith('|Open it>'),got); self.assertIn('#connections/computers/'+made['id'],got[0])   # 1.262.0: a link to that computer
+  self.assertEqual([x.split('\n<')[0] for x in got],[
    f'Key due for replacement: Lab box {t}\nLab box {t} stops working in 2 days: it nears the longest life a key may have (Settings, Security, Key hygiene). Replace its key in Settings, Connections (Replace key), or run "aihub.py rotate-key" on that computer.',
    f'Key stopped: Lab box {t}\nLab box {t} stopped working: it reached the longest life a key may have (Settings, Security, Key hygiene). Replace its key in Settings, Connections (Replace key), or run "aihub.py rotate-key" on that computer.',
    f'App due for replacement: Claude {t}\nThe app Claude {t} stops working within a day: it nears the longest life a key may have (Settings, Security, Key hygiene). Connect the app again to keep using it.'])
   self.sent.clear(); store.alert_keys_revoked('Pat',2,'Ann (security admin)','')
-  self.assertEqual(self.texts(),['All keys revoked: Pat\nAnn (security admin) revoked every key and app of Pat at once (2 in all). Computers sign in again with a code; apps connect again.'])
+  self.assertEqual([x.split('\n<')[0] for x in self.texts()],['All keys revoked: Pat\nAnn (security admin) revoked every key and app of Pat at once (2 in all). Computers sign in again with a code; apps connect again.'])
  def test_the_settings_list_computers_whose_client_cannot_replace_its_own_key(self):
   old,new,silent=self.key('Old client'),self.key('New client'),self.key('Never used')
   store.device_register(old['id'],{'hostname':'a','client':'aihub-1.21.0'}); store.device_register(new['id'],{'hostname':'b','client':'aihub-1.22.0'})

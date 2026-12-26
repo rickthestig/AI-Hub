@@ -13,6 +13,10 @@ it again), and the steers a person sends from the task's pop-up come back:
 - the same with the text price (aihub-1.97.0, hub 1.257.0: stop at a price; run_cost.py): the run stops, what the agent said last goes back, and
   nothing unfinished is saved by itself. A run that had ended by itself says so instead. A limit set while the run is out: the hub's answer says count,
   and the run's meter wakes up (`count` in what the client says it can, while that is possible).
+- a run that goes in circles (aihub-1.98.0, hub 1.267.0; circles.py): what is seen goes to the hub with the live call (circle), and the hub answers with a
+  pause with the text circle. That pause ends by stopping the run when nobody answers in time, never by running on. A wrap with the text circle, for a run that
+  cannot be paused or that its owner stops, does what the price stop does.
+- a paused run whose work the hub took back meanwhile (cancelled, started again, its lease over) is stopped, and no reply goes back (aihub-1.98.0).
 
 An older hub (no prompt_handoff_live) turns all of this off for the run: the agent runs as before."""
 import contextlib
@@ -29,6 +33,9 @@ from .task_lease import _LeaseLost
 
 FAST, SLOW, PIECE, HOLD = 2, 20, 64 * 1024, 4096
 PRICE = 'price'   # aihub-1.97.0: the text of the wrap steer that stops a run at its task's price limit
+CIRCLE = 'circle'   # aihub-1.98.0: the text of the pause and of the wrap for a run that goes in circles (circles.py)
+STOPS = (PRICE, CIRCLE)   # a wrap with one of these is no Move to review: nothing unfinished goes in by itself
+LOST = ('not yours to report on', 'lease expired or revoked')   # aihub-1.98.0: in the hub's words, that this work is no longer this computer's
 _current = {}
 _lock = threading.Lock()
 
@@ -49,6 +56,7 @@ class Live:
         self.pause_hours = 2.0
         self.wrapped, self.can = False, ['wrap', 'price']   # aihub-1.65.0: Move to review; aihub-1.97.0: stop at a price
         self.priced, self.meter = False, None   # aihub-1.97.0: stopped at the task's price limit; what counts this run (run_cost.py)
+        self.circled, self.circles, self.circle = False, None, None   # aihub-1.98.0: stopped because it went in circles (priced is true then too); what looks for that (circles.py); what the hub has not heard yet
         self.review_priced = False   # aihub-1.97.0: the price limit stopped that review
         self.review_stopped = False   # aihub-1.70.2: Move to review stopped the advisory review (ReviewLive below)
         self.wake, self.stop = threading.Event(), threading.Event()
@@ -62,6 +70,12 @@ class Live:
     def result(self, steer_id, result, detail=''):
         with self.lock:
             self.done.append({'id': steer_id, 'result': result, 'detail': str(detail)[:1000]})
+        self.wake.set()
+
+    def say_circle(self, what):
+        """aihub-1.98.0: what circles.py saw goes with the next call, now."""
+        with self.lock:
+            self.circle = what
         self.wake.set()
 
     def halt(self, why):
@@ -98,16 +112,32 @@ class Live:
             from .task_save import _scrub
             piece = _scrub(self.hub, piece, self.values)
         extra = {'can': self.can + (['count'] if self.meter and self.meter.ready else [])} if self.can else {}
+        with self.lock:
+            circle, self.circle = None if final else self.circle, None   # a run that is over is not paused any more
+        if circle:   # aihub-1.98.0
+            extra['circle'] = circle
         try:
             r = self.hub.api('prompt_handoff_live', _retries=False, _timeout=10, handoff_id=self.id, chunk=piece,
                              state='ended' if final else self.state, done=done, **extra)
         except Exception as e:
+            if circle and 'circle' in str(e):   # aihub-1.98.0: a hub that was put back while this ran, or that does not take it: this run is not looked after any more
+                self.circles, self.can = None, [x for x in self.can if x != 'circles']
+                with self.lock:
+                    self.done = done + self.done
+                    self.text = piece + self.text
+                return
+            if circle:
+                with self.lock:
+                    self.circle = self.circle or circle
             if extra and ('unexpected keyword' in str(e) or "'can'" in str(e)):   # a hub older than 1.134.0: no Move to review
                 self.can = []
                 with self.lock:
                     self.done = done + self.done
                     self.text = piece + self.text
                 return
+            if not final and self.state == 'paused' and any(x in str(e) for x in LOST):   # aihub-1.98.0: nobody can let it go on any more, so it does not wait out the pause
+                with self.lock:
+                    self.steers.append({'id': '', 'kind': 'lost', 'text': 'the hub took this work back while it was paused'})
             if 'Unknown op' in str(e) or 'Unknown operation' in str(e):
                 self.off = True
             elif not final:
@@ -150,6 +180,10 @@ def watch(hub, task):
     if task.get('from_device') == 'web' and not task.get('talk') and not task.get('text_run'):   # aihub-1.97.0 (hub 1.257.0): counts only when the hub asks, now or while it runs
         from . import run_cost
         live.meter = run_cost.Meter(hub, task, live)
+        if task.get('circles') in ('ask', 'tell'):   # aihub-1.98.0 (hub 1.267.0): it is looked after only when the hub says so
+            from . import circles
+            live.circles = circles.Watch(hub, task, live)
+            live.can = live.can + ['circles']
     worker = threading.Thread(target=live.loop, name='task-live', daemon=True)
     worker.start()
     finished = False
@@ -183,14 +217,17 @@ def settle(live, finished):
     after a finished run is done (the work goes back as it is and the hub sends it to review); anything else could not be done."""
     for s in live.take():
         kind, sid = s.get('kind'), s.get('id')
-        if kind == 'halt':
+        if kind in ('halt', 'lost'):
             continue
-        if kind == 'wrap' and s.get('text') == PRICE:   # aihub-1.97.0: nothing was stopped, so this is finished work
-            live.result(sid, 'failed', 'The agent had already finished its run')
+        if kind == 'wrap' and s.get('text') in STOPS:   # aihub-1.97.0: nothing was stopped, so this is finished work
+            live.result(sid, 'failed', FINISHED)
         elif kind == 'wrap' and finished:
             live.result(sid, 'done', 'The agent had already finished, so its work goes to review as it is')
         else:
-            live.result(sid, 'failed', 'The agent had already finished its run' if finished else 'The run ended before this could be done')
+            live.result(sid, 'failed', FINISHED if finished else 'The run ended before this could be done')
+
+
+FINISHED = 'The agent had already finished its run'   # the hub knows these words (hubstore/circles.py)
 
 
 class ReviewLive:
@@ -198,11 +235,12 @@ class ReviewLive:
     Move to review, pause and resume reach it, so a person who presses Move to review while the review runs stops the review and the
     finished work is staged without it. A note or a take over waits (the agent's own run is over) and is answered at the end (settle).
     What the reviewer prints is not shown: the live view stays the agent's own output. A required review never gets one."""
-    KINDS = ('wrap', 'pause', 'resume')
+    KINDS = ('wrap', 'pause', 'resume', 'lost')
 
     def __init__(self, live):
         self.live, self.id, self.values = live, live.id, ()
         self.meter, self._price = None, set()   # aihub-1.97.0
+        self.circles, self.circled = None, False   # aihub-1.98.0: a review is not looked after
 
     def write(self, text):
         pass
@@ -214,7 +252,11 @@ class ReviewLive:
 
     def take(self):
         got = self.live.take_kinds(self.KINDS)
-        self._price.update(s.get('id') for s in got if s.get('kind') == 'wrap' and s.get('text') == PRICE)
+        self._price.update(s.get('id') for s in got if s.get('kind') == 'wrap' and s.get('text') in STOPS)
+        self.circled = any(s.get('kind') == 'wrap' and s.get('text') == CIRCLE for s in got) or self.circled
+        for s in [s for s in got if s.get('kind') == 'pause' and s.get('text') == CIRCLE]:   # aihub-1.98.0: the run it was for is over
+            got.remove(s)
+            self.live.result(s.get('id'), 'failed', FINISHED)
         return got
 
     @property
@@ -245,7 +287,7 @@ class ReviewLive:
     def wrapped(self, value):
         self.live.review_stopped = bool(value)
         if value:
-            self.live.write('\n[AI Hub: ' + ('the price limit of this task is reached' if self.priced else 'a person moved this task to review') + '; the independent review stopped and the work goes as it is]\n')
+            self.live.write('\n[AI Hub: ' + (('it went in circles' if self.circled else 'the price limit of this task is reached') if self.priced else 'a person moved this task to review') + '; the independent review stopped and the work goes as it is]\n')
 
 
 def review_live(task_id):
@@ -321,10 +363,12 @@ def _start(argv, cwd, env):
                             encoding='utf-8', errors='replace', **extra)
 
 
-def _reader(stream, into, live):
+def _reader(stream, into, live, tools=False):
     for line in iter(stream.readline, ''):
         into.append(line)
         live.write(line)
+        if tools and live.circles:   # aihub-1.98.0: where OpenCode says which tool it used
+            live.circles.line(line)
     stream.close()
 
 
@@ -356,6 +400,8 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
     """Run the agent like task_agents.run_agent ((exit code or reason, stdout, stderr)), sending what it prints to the live view and acting on
     the steers that come back. argv_for(note, out): the command for the first leg (note None) and for each nudge. Raises TakenOver."""
     controls = controls or Controls()
+    if live.circles:   # aihub-1.98.0: whether a note can reach it, for the question its owner gets
+        live.circles.notes = controls.nudge
     note, outs, errs = None, [], []
     budget = minutes * 60
     while True:
@@ -365,7 +411,7 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
         except OSError as e:
             return 'could not start', ''.join(outs), ''.join(errs) + str(e)
         claim_child(proc.pid)   # aihub-1.92.0
-        readers = [threading.Thread(target=_reader, args=(s, b, live), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
+        readers = [threading.Thread(target=_reader, args=(s, b, live, b is err), daemon=True) for s, b in ((proc.stdout, out), (proc.stderr, err))]
         for r in readers:
             r.start()
         live.state = 'running'
@@ -375,16 +421,18 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
         outs, errs = (outs + ['\n'] if outs else []) + out, errs + err
         if outcome[0] == 'nudge':
             budget, note = outcome[2], outcome[1]
+            if live.circles:   # aihub-1.98.0
+                live.circles.start_over()
             live.write(f'\n[AI Hub: a person sent a note; the agent carries on with it]\n')
             continue
         if outcome[0] == 'wrap':   # aihub-1.65.0: Move to review: what it has so far goes back as a finished run
-            live.priced = outcome[2] == PRICE
+            live.priced, live.circled = outcome[2] in STOPS, outcome[2] == CIRCLE
             live.wrapped = True
             if live.priced:   # aihub-1.97.0: what it had said so far is in its transcript (claude -p prints nothing before it is done)
-                from .run_cost import PRICE_NOTE
-                live.write('\n[AI Hub: the price limit of this task is reached; the agent stopped]\n')
+                from .run_cost import CIRCLE_NOTE, PRICE_NOTE
+                live.write('\n[AI Hub: ' + ('it went in circles' if live.circled else 'the price limit of this task is reached') + '; the agent stopped]\n')
                 said = live.meter.last_text() if live.meter else ''
-                return 0, (said or ''.join(out).strip()) + PRICE_NOTE, ''.join(errs)
+                return 0, (said or ''.join(out).strip()) + (CIRCLE_NOTE if live.circled else PRICE_NOTE), ''.join(errs)
             live.write('\n[AI Hub: a person moved this task to review; the agent stopped and hands back what it has so far]\n')
             note = ('\n\n(A person stopped this run early to move it to review, so the work may be unfinished. The output above is what the '
                     'agent had printed when it was stopped.)')
@@ -395,14 +443,17 @@ def run(argv_for, cwd, minutes, env, live, controls=None):
             live.state = 'ended'
             live.flush()
             raise TakenOver('taken over by a person')
+        if outcome[0] == 'lost':   # aihub-1.98.0
+            live.state = 'ended'
+            raise _LeaseLost(outcome[1])
         code = outcome[1]
         return code, ''.join(out), ''.join(errs)
 
 
 def _watch(proc, controls, live, budget):
-    """Wait for the run, acting on steers: ('exit', code or reason), ('nudge', note, budget left), ('takeover', steer id) or
-    ('wrap', steer id, its text)."""
-    started, paused_at, paused_for = time.monotonic(), None, 0.0
+    """Wait for the run, acting on steers: ('exit', code or reason), ('nudge', note, budget left), ('takeover', steer id),
+    ('wrap', steer id, its text) or ('lost', why)."""
+    started, paused_at, paused_for, circling = time.monotonic(), None, 0.0, False
     while True:
         try:
             code = proc.wait(0.25)
@@ -410,6 +461,10 @@ def _watch(proc, controls, live, budget):
         except subprocess.TimeoutExpired:
             pass
         now = time.monotonic()
+        if circling and paused_at is not None and now - paused_at > live.pause_hours * 3600:   # aihub-1.98.0: it was going in circles and nobody answered
+            live.write(f'\n[AI Hub: nobody answered for {live.pause_hours:g} hours, so it does not go on]\n')
+            controls.stop(proc)
+            return ('wrap', '', CIRCLE)
         if paused_at is not None and now - paused_at > live.pause_hours * 3600:
             with contextlib.suppress(OSError):
                 controls.resume(proc)
@@ -425,10 +480,16 @@ def _watch(proc, controls, live, budget):
                 if kind == 'pause' and paused_at is None:
                     controls.pause(proc)
                     paused_at, live.state = now, 'paused'
+                    circling = s.get('text') == CIRCLE
+                elif kind == 'pause':   # aihub-1.98.0: paused already, by a person a moment before: the question holds all the same
+                    circling = circling or s.get('text') == CIRCLE
                 elif kind == 'resume' and paused_at is not None:
                     controls.resume(proc)
                     paused_for += now - paused_at
                     paused_at, live.state = None, 'running'
+                    if circling and live.circles:   # aihub-1.98.0: never asked again about this step
+                        live.circles.go_on()
+                    circling = False
                 elif kind == 'nudge':
                     if not controls.nudge:
                         raise OSError('A note cannot reach this kind of worker (a Docker OpenCode worker) yet: use take over instead')
@@ -448,6 +509,9 @@ def _watch(proc, controls, live, budget):
                 elif kind == 'halt':   # aihub-1.97.0: this client ends it itself (run_cost.py)
                     controls.stop(proc)
                     return ('exit', str(s.get('text') or 'stopped'))
+                elif kind == 'lost':   # aihub-1.98.0
+                    controls.stop(proc)
+                    return ('lost', str(s.get('text') or 'lease expired or revoked'))
                 elif kind not in ('pause', 'resume'):
                     raise OSError('Unknown steer ' + str(kind))
                 live.result(sid, 'done')

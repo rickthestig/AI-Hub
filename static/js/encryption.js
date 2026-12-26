@@ -16,8 +16,30 @@ async function encryptionLoad(){
   const seq=++encryptionSeq,p=$('settings-encryption');
   if(!encryptionMay('atrest_status')){p.hidden=true;return}
   const s=await api('atrest_status').catch(()=>null);
+  const f=s&&encryptionMay('fips_status')?await api('fips_status').catch(()=>null):null;
   if(seq!==encryptionSeq)return;
-  p.hidden=!s;if(s)encryptionRender(s);
+  p.hidden=!s;if(s){encryptionRender(s);if(f)encryptionFips(f)}
+}
+/* FIPS mode (hub 1.281.0; hubstore/fips.py, docs/fips.md): which module does the hub's cryptography, what to do before a switch to the FIPS
+   image and what stops there, and Get ready. It says what the hub sees and never that the hub is compliant. */
+function encryptionFips(f){
+  const m=f.module||{},on=f.mode==='on'&&m.active,kids=[el('h4','FIPS mode')];
+  kids.push(encryptionLine('FIPS mode',on?'on':'off',on?'success':'neutral'));
+  if(on)kids.push(el('p',`This hub encrypts, signs and makes its keys in ${m.provider} ${m.version}. `+(m.certificate?`NIST lists that version on certificate ${m.certificate}, active until ${m.until}.`:'That version is not one of the validated ones this hub knows: check it on NIST\'s pages.')+' HTTPS in front of the hub, the disk, the database server and each computer are outside it.','small-note'));
+  else kids.push(el('p','This hub uses approved algorithms, but not in a validated module. The FIPS image does: docs/fips.md has the steps. Nothing changes until you switch images.','muted small-note'));
+  if(f.before.length)kids.push(el('p','Before you switch: '+f.before.join(' '),'small-note'));
+  if(f.stops.length)kids.push(el('p',(on?'Does not work in FIPS mode: ':'Stops in FIPS mode: ')+f.stops.join(' '),'small-note'));
+  if(!on&&encryptionMay('fips_prepare')&&(f.password==='scrypt'||f.preparing)){
+    const go=el('button',f.preparing?'Stop getting ready':'Get ready','sm');go.type='button';
+    go.onclick=busyHandler(go,async()=>{
+      await api('fips_prepare',{on:!f.preparing});
+      notice(f.preparing?'A new password is kept the usual way again.':'Sign in once with your password, and it is kept in a way FIPS mode accepts.');
+      await encryptionLoad();
+    });
+    kids.push(go);
+    if(f.preparing&&f.password==='scrypt')kids.push(el('p','Waiting for your next sign-in with the password.','muted small-note'));
+  }
+  $('encryption-body').append(...kids);
 }
 function encryptionLine(label,value,tone){
   const row=el('p','','small-note');row.append(el('span',label+': ','muted'));

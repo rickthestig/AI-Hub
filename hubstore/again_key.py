@@ -7,7 +7,7 @@ guesses at likeness, so a person can always see why. What tells two problems apa
 HTTP status and codes with letters (TS2304, ENOENT)."""
 import re, unicodedata
 
-AK_LINE=160; AK_TEXT=20000; AK_ROWS=400; AK_QUOTE=60   # characters of a key; of a text looked at (its end); lines of it; of a quoted value kept as it is
+AK_LINE=160; AK_TEXT=20000; AK_ROWS=400; AK_QUOTE=60; AK_TESTS=6; AK_SAID=6   # characters of a key; of a text looked at (its end); lines of it; of a quoted value kept as it is; failing tests of one run; lines of what one said
 _AK_ANSI=re.compile(r'\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]{0,300}(?:\x07|\x1b\\)|[@-Z\\-_])')
 _AK_ODD=re.compile(r'[^\x20-\x7e\n]')
 _AK_TELLS=re.compile(r"error|exception|\bfail(?:s|ed|ure|ures|ing)?\b|not found|no such|cannot|can't|can not|could not|couldn't|unable to|denied|refused|forbidden|unauthori[sz]ed|\binvalid\b|"
@@ -20,6 +20,8 @@ _AK_WEAK=re.compile(r"^\W*(?:(?:the |it |this |task |command |process |script |j
  r"(?:(?:test suites?|tests?|suites?|files?|ran)\s*:?\s*)?\d+ (?:tests? )?(?:failed|failures?|errors?|passed|skipped)\b.*|failed \(.*\)|ran \d+ tests?.*|"
  r"(?:make(?:\[\d+\])?: \*\*\* .* )?error \d+|traceback \(most recent call last\):?|short test summary info|errors?:?|failed|failures?:?|npm (?:err!|error)\s*(?:code \S+|errno \S+|a complete log.*)?|"
  r"(?:it |the \w+ |this |that )?(?:has )?failed|error: process completed with exit code \d+)\W*$",re.I)
+_AK_RUNNER=re.compile(r"\btests? failed \(exit -?\d+\)|^(?:[\w.]+: )?command .{1,3000} returned non-zero exit status \d+",re.I)   # what started the tests says so, not which
+_AK_TEST=re.compile(r"(?:FAIL|ERROR): (\w+)\)? \((.+)\)")   # unittest's heading of one failing test
 _AK_NOTHING=re.compile(r"^(?:an? |the )?(?:it |task |run |job |command )?(?:unknown|failed|failure|error|errors|unknown error|unknown failure|unknown reason|no reason given|none|null|undefined|n/?a|error occurred|something went wrong|failed for an unknown reason)$")
 _AK_SENTENCE=re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'`\[])")
 _AK_STAMP=re.compile(r"^\s*(?:[\[(]?\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?[\])]?|[\[(]?\d\d:\d\d:\d\d(?:[.,]\d+)?[\])]?)\s*[-|:]?\s*")
@@ -61,6 +63,19 @@ def again_line(text):
   if not _AK_WEAK.match(p[:400]): return p
   weak=weak or p
  return weak or (parts[-1] if parts else '')
+def again_tests(text):
+ """The failing tests a test runner names in an output whose telling line only says that a command or the tests failed ("Tests failed (exit 1) after 287 s",
+ "Command '(...)' returned non-zero exit status 1"): [(the test, the end of what it said)], in order of name. [] for any other output, and for one that
+ names none. Hub 1.290.0: 53 deploys with some twenty different failing tests had been one line. A test that fails one time and breaks the next (FAIL,
+ ERROR) is the same one."""
+ if not _AK_RUNNER.search(again_line(text)[:4000]): return []
+ out={}; now=None
+ for l in _ak_plain(str(text or '')[-AK_TEXT:]).split('\n'):
+  l=l.rstrip(); m=_AK_TEST.match(' '.join(l.split())[:400])
+  if m: name,where=m.groups(); where=where.strip('() '); now=out.setdefault(f"{name} ({where[:-len(name)-1] if where.endswith('.'+name) else where})",[])
+  elif re.match(r'={20,}|Ran \d+ tests?\b|\[tests\] ',l): now=None
+  elif now is not None and re.search(r'\w',l): now.append(l.strip())
+ return [(k,out[k][-AK_SAID:]) for k in sorted(out)][:AK_TESTS]
 def again_vague(line):
  """Whether the line only says that something failed ("exit code 1", "3 failed"), so that it does not tell one failure from another."""
  return bool(_AK_WEAK.match(' '.join(str(line or '').split())[:400]))

@@ -224,7 +224,7 @@
     });
     slot(box,'fixed',JSON.stringify(t.fixed),n=>{
       if(!t.fixed)return;n.append(node('p',t.fixed.answer));
-      const ul=node('ul');for(const e of t.fixed.evidence||[])if(e.kind==='task'&&!ME&&typeof boardOpen==='function'){const li=node('li'),b=press(e.label,'link-button',()=>{view('board');return boardOpen(e.ref)});li.append(b);ul.append(li)}else ul.append(node('li',e.label));
+      const ul=node('ul');for(const e of t.fixed.evidence||[])if(e.kind==='task'&&!ME&&typeof boardOpen==='function'){const li=node('li'),b=press(e.label,'link-button',()=>boardOpen(e.ref));li.append(b);ul.append(li)}else ul.append(node('li',e.label));
       if(ul.children.length)n.append(ul);n.append(node('p','From the hub\'s own records, with no model.','muted small-note'));
     });
     slot(box,'answer',JSON.stringify([t.state,t.why,t.parts,t.writer,t.left,last,t.state==='answered'&&t.sources.map(s=>s.title)]),n=>answer(n,box,t,last));

@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 
 import store
-from hubweb import audit_web
+from hubweb import audit_web, manage_ops
 
 
 class ZipSink:
@@ -49,7 +49,11 @@ async def project_zip(request):
   project=await run_in_threadpool(store.get_project,project_id,revision,False)
  except store.Forbidden as exc: return JSONResponse({'error':str(exc)},status_code=403)
  except ValueError as exc: return JSONResponse({'error':str(exc)},status_code=404)
+ manifest,pick=project['manifest'],request.query_params.get('pick')
+ if pick:   # 1.299.0: only the files that were chosen (hubweb/manage_ops.py zip_pick)
+  try: manifest=manage_ops.zip_picked(pick,project_id,revision,manifest)
+  except ValueError as exc: return JSONResponse({'error':str(exc)},status_code=404)
  audit_web.note(request,'project_download',project_id,kind='read',revision=revision)   # a whole project leaving the hub: always recorded
- filename=urllib.parse.quote(f'{project_id}-r{revision}.zip',safe='')
- return StreamingResponse(revision_archive(project['manifest']),media_type='application/zip',
+ filename=urllib.parse.quote(f'{project_id}-r{revision}'+(f'-{len(manifest)}-files' if pick else '')+'.zip',safe='')
+ return StreamingResponse(revision_archive(manifest),media_type='application/zip',
   headers={'Content-Disposition':"attachment; filename*=UTF-8''"+filename})

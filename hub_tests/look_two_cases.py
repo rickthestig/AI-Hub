@@ -2,7 +2,7 @@
 stores it, in Setup and routing; the newest client and the last contact of a computer; the model a computer reported in the Work Log; a rule tried
 over the past without its text; names of lessons; the style rules. portal_tests/look_two_test.js does the pages."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import json, os, re, shutil as _shutil, subprocess, time, unittest
+import json, os, re, shutil as _shutil, subprocess, time, unittest, unittest.mock
 from pathlib import Path
 import store
 from hubstore import board, lessons, setup_discovery as sd
@@ -15,7 +15,11 @@ def _sql(q,*a):
  with store.connect() as c: c.execute(q,a)
 
 class LookTwoSetupTests(_Base):
- def setUp(self): single(); super().setUp()
+ def setUp(self):
+  single(); super().setUp()
+  # The page lists the 200 computers that were here last and counts the rest (machines_hidden; setup_discovery_cases.py tests that). In one process with
+  # other classes, theirs were here later than ours, whose last contact these tests set to days ago.
+  p=unittest.mock.patch.object(sd,'MAX_MACHINES',10**6); p.start(); self.addCleanup(p.stop)
  def machine(self,v,key): return next(m for m in v['machines'] if key in m['keys'])
  def test_an_agent_on_any_computer_is_ready_as_the_board_says(self):
   _agents(self.w1,opencode=[]); _agents(self.w2,codex=[]); _agents(self.s,claude=[]); e=store.board_agent_set(board.ANY,'worker','codex')['id']
@@ -59,6 +63,7 @@ class LookTwoRuleTests(unittest.TestCase):
 class LookTwoLessonTests(_Base):
  def test_a_name_has_no_marks_of_markdown(self):
   self.assertEqual(lessons._plain('**Bold** and `code` in src/**/*.py, `docs/x.md line 3'),'Bold and code in src/**/*.py, docs/x.md line 3')
+  _sql('DELETE FROM meta WHERE key=?',lessons.LS_META); _sql('INSERT INTO meta(key,value) VALUES(?,?)',lessons.LS_META,json.dumps(dict(min_seen=1))); self.addCleanup(_sql,'DELETE FROM meta WHERE key=?',lessons.LS_META)   # offered at once, as before 1.263.0
   self.roster(); p=store.create_project('Lesson names '+self.t,'')['id']; store.board_task_add('Write the page','x',project_id=p,kind='task')
   store.board_tick(); _answer(self.w1,'Did it.'); store.board_tick(); _answer(self.w2,'FIX: **Say** what `docs/releases/1.0.0.md` is for'); store.board_tick()
   def mine(): return [o for o in store.board_lessons()['lessons'] if o['project']==p]

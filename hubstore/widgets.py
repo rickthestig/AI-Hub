@@ -17,7 +17,11 @@ which each person arranges for themselves, and widgets they build.
   {id: {x: the first column 0 to 11, w: columns 3 to 12, h: height in steps of 40 px, 0 for as tall as what is in it}}; how far down a widget
   sits follows from the order and what is above it, so nothing overlaps on any screen (static/js/widget-grid.js). A layout without place is
   the older flow (order, small or wide), which stays as it was until someone arranges the page; size is kept beside place for an older hub.
-  On an arranged Home its own panels (WG_HOME: the work queue, decisions, recent projects and so on) are widgets too, first unless moved.
+- One Home (1.285.0): Home is always arranged and everything on it is a widget: its own panels (WG_HOME) and the built-in ones above. It starts
+  with the few WG_HOME marks as start; every other one waits in the picker. A Home layout (v 2) holds exactly what is on the page, and removed
+  names every built-in one that is not, so nothing joins a Home by itself but a widget the owners locked. A layout of one's own from before
+  starts small too: the widgets someone built or was given stay, and the page as it was is kept (earlier) and offered back until they take it,
+  turn it down (forget_earlier) or reset the page. A start layout the owners arranged stays as they arranged it.
 - One-person hub: the hub's own account arranges its pages and builds widgets. Nothing else shows.
 - Multi-user hub: everyone arranges their own pages and, unless the owners turn it off (members_build), builds their own widgets: people on
   their own page from the sources the owners allow (member_sources), hub admins in the portal from the sources their role reads. Owners (the
@@ -48,7 +52,7 @@ from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.undo import undo_keep, undo_kind
 
 WG_PAGES=dict(projects='portal',status='portal',project='portal',me='me')
-WG_PAGE_NAMES=dict(projects='Projects',status='Status',project="A project's Overview",me='Your page')
+WG_PAGE_NAMES=dict(projects='Home',status='Status',project="A project's Overview",me='Your page')
 WG_DEFAULTS=dict(
  projects=(('right-now','Right now','Saves today and this week, computers online, what waits for you and the latest save (the Animated look)'),
            ('approvals','Approvals','What waits for your yes, with the same buttons as Settings, Approvals'),
@@ -58,15 +62,29 @@ WG_DEFAULTS=dict(
  me=(('me-usage','Your usage','The tokens and cost your agents reported, when the owner shows people their usage'),
      ('me-approvals','Waiting for your yes','Deploys and removals waiting for you in the projects you maintain')))
 WG_DEFAULT_IDS=frozenset(i for page in WG_DEFAULTS.values() for i,_,_ in page)
-# 1.236.0: Home's own panels, widgets on an arranged Home (static/js/home.js, home-calm.js): id, title and the Home they are on (classic or
-# simple). They join in this order, above the rest, with the place they have before anyone moves them.
+# 1.236.0: Home's own panels (static/js/home.js): id, title, what it shows, whether Home starts with it, and the place it gets when it is put on.
+# 1.285.0: one list for the one Home, where there were two.
 WG_HOME=dict(projects=(
- ('home-totals','Totals','classic',(0,12)),('home-attention','Needs your attention','classic',(0,12)),('home-running','Running now','classic',(0,7)),
- ('home-queue','Work queue','classic',(0,7)),('home-checks','Integration checks','classic',(7,5)),('home-deploys','Deploys','classic',(7,5)),
- ('home-recent','Recent projects','classic',(7,5)),('home-systems','Workers and orchestration','classic',(7,5)),
- ('calm-continue','Continue','simple',(0,12)),('calm-attention','Needs attention','simple',(0,12)),('calm-progress','In progress','simple',(0,7)),
- ('calm-recent','Recent changes','simple',(7,5)),('calm-system','Computers','simple',(0,12))))
+ ('calm-attention','Needs attention','What waits for you: answers, approvals, failed deploys and tasks nobody took',True,(0,6)),
+ ('calm-continue','Continue','The last task or project you can pick up',True,(6,6)),
+ ('calm-progress','In progress','Up to five tasks agents work on or have in review',True,(0,6)),
+ ('calm-recent','Recent changes','The latest finished tasks, deploys and saves',True,(6,6)),
+ ('calm-system','Computers','How many computers report, and whether the board hands out work',True,(6,6)),
+ ('home-totals','Totals','Four counts across the page: needs you, in progress, queued and approvals',False,(0,12)),
+ ('home-attention','Needs attention, by kind','Everything that waits for you, in a group for each kind',False,(0,12)),
+ ('home-running','Running now','Each run with its model, its requests and its clock',False,(0,6)),
+ ('home-queue','Work queue','The board\'s open tasks, with who has each',False,(0,6)),
+ ('home-checks','Integration checks','Changes that wait for your yes with their check, and the ones to run again',False,(6,6)),
+ ('home-deploys','Deploys','Where the newest revision of each project is on its way to being live',False,(6,6)),
+ ('home-recent','Recent projects','The projects saved last, with New task for each',False,(6,6)),
+ ('home-systems','Workers and orchestration','The board\'s controller, its fallback and the workers',False,(6,6)),
+ ('home-notes','Quick notes','Your newest quick notes, to open and sort',False,(6,6)),   # 1.292.0
+ ('home-canvas','Canvas','One canvas of a project, drawn small: press it to open it',False,(0,6)),   # 1.294.0: static/js/canvas-view.js
+ ('home-days','Day by day','A small square for each day of the last weeks, darker for more; press one to see what happened',False,(0,12))))   # 1.296.0: static/js/day-by-day.js
+WG_HOME_PLACES={'right-now':(0,12),'approvals':(0,6),'agents-now':(0,12)}   # the page's other built-in ones, when they are put on Home
+WG_HOME_CLASSIC=('home-totals','home-attention','home-running','home-queue','home-checks','home-deploys','home-recent','home-systems')   # what a Home from before 1.285.0 showed
 def _wg_home(page): return [i for i,*_ in WG_HOME.get(page,())]
+WG_HOME_V=2; WG_HOME_IDS=frozenset(i for page in WG_HOME.values() for i,*_ in page)
 def _wg_builtin(page): return [i for i,_,_ in WG_DEFAULTS.get(page,())]+_wg_home(page)
 def _wg_made(page): return isinstance(page,str) and page.startswith('d_')   # 1.244.0: a page someone made (hubstore/widget_pages.py)
 def _wg_page_name(page): return WG_PAGE_NAMES.get(page,'that page')
@@ -394,7 +412,7 @@ def _wg_room(page,order,more=0):
 def _wg_layout_check(c,ctx,page,layout,known,locked=()):
  """A layout someone sends ({order, size, removed, hidden, place}), kept to the ids they may place on this page."""
  if not isinstance(layout,dict): raise ValueError('layout must be an object')
- bad=sorted(set(layout)-{'order','size','removed','hidden','place'})
+ bad=sorted(set(layout)-{'order','size','removed','hidden','place','v','forget_earlier'})
  if bad: raise ValueError(f'Unknown layout setting {bad[0]}')
  order=layout.get('order') or []; removed=layout.get('removed') or []; size=layout.get('size') or {}
  for name,v in (('order',order),('removed',removed)):
@@ -404,13 +422,16 @@ def _wg_layout_check(c,ctx,page,layout,known,locked=()):
  for i in order+removed+list(size):
   if i not in known: raise ValueError(f'There is no widget {i[:40]} you may place on {_wg_page_name(page)}')
  order=list(dict.fromkeys(order)); removed=[i for i in dict.fromkeys(removed) if i in defaults and i not in order]; _wg_room(page,order)
+ if _wg_home(page):   # 1.285.0
+  if layout.get('v')!=WG_HOME_V: raise ValueError('Home works differently since the hub was updated: refresh this page, then arrange it')
+  removed=[i for i in _wg_builtin(page) if i not in order]
  for i,s in size.items():
   if s not in WG_SIZES: raise ValueError('A widget is small or wide')
  for i in locked:
   if i in known and i not in order: raise ValueError(f"{_wg_title(c,i)} is locked by the hub's owners: it stays on the page")
  place=_wg_places_check(layout.get('place'),known,order)
  size={**{i:s for i,s in size.items() if i in order},**{i:'wide' if p['w']>WG_COLUMNS//2 else 'small' for i,p in place.items()}}
- return dict(order=order,size=size,removed=removed,hidden=_wg_hidden(page,layout.get('hidden')),place=place)
+ return dict(order=order,size=size,removed=removed,hidden=_wg_hidden(page,layout.get('hidden')),place=place,**({'v':WG_HOME_V} if _wg_home(page) else {}))
 def _wg_title(c,wid):
  for page in WG_DEFAULTS.values():
   for i,t,_ in page:
@@ -432,6 +453,34 @@ def _wg_saved(c,person,page):
  try: v=json.loads(r[0]) if r else None
  except (TypeError,ValueError): v=None
  return v if isinstance(v,dict) else None
+def _wg_home_kept(page,lay,known):
+ """A Home layout as it may be shown: the ids that are there still, and every built-in one that is not on it in removed."""
+ order=[i for i in dict.fromkeys(x for x in (lay.get('order') or []) if isinstance(x,str)) if i in known]
+ size=lay.get('size') if isinstance(lay.get('size'),dict) else {}
+ return dict(order=order,size={i:v for i,v in size.items() if i in order and v in WG_SIZES},removed=[i for i in _wg_builtin(page) if i not in order],
+  hidden=_wg_hidden(page,lay.get('hidden'),strict=False),place=_wg_places_check(lay.get('place'),known,order,strict=False))
+def _wg_home_start(page): return dict(order=[i for i,_,_,start,_ in WG_HOME[page] if start])
+def _wg_home_before(page,lay,known):
+ """A Home layout from before 1.285.0 as it looked: its panels first, then the rest, each with the place it had. Which of the two Homes it was
+ shows in the places it keeps; one nobody arranged was the Home with every panel."""
+ old=[i for i in dict.fromkeys(x for x in (lay.get('order') or []) if isinstance(x,str)) if i in known]
+ gone={x for x in (lay.get('removed') or []) if isinstance(x,str)}; home=_wg_home(page)
+ place=_wg_places_check(lay.get('place'),known,old,strict=False); had=[i for i in home if i in place] or [i for i in WG_HOME_CLASSIC if i not in gone]
+ order=[i for i in had if i not in old]+[i for i in old if i not in home or i in had]
+ if not place: order=had+[i for i in order if i not in had]
+ order+=[i for i,_,_ in WG_DEFAULTS.get(page,()) if i not in order and i not in gone]
+ return _wg_home_kept(page,dict(lay,order=order,place=place),known)
+def _wg_home_resolve(page,lay,came,known):
+ """(the layout to show, the one from before to offer back or None)"""
+ if lay is None: return _wg_home_kept(page,_wg_home_start(page),known),None
+ if lay.get('v')==WG_HOME_V:
+  old=lay.get('earlier')
+  return _wg_home_kept(page,lay,known),_wg_home_kept(page,old,known) if isinstance(old,dict) else None
+ before=_wg_home_before(page,lay,known)
+ if came!='yours' and before['place']: return before,None   # the owners arranged it
+ builtin=set(_wg_builtin(page)); start=_wg_home_start(page)['order']; own=[i for i in before['order'] if i not in builtin]
+ now=_wg_home_kept(page,dict(order=start+own,size=before['size'],place={i:p for i,p in before['place'].items() if i in own},hidden=before['hidden']),known)
+ return now,before if came=='yours' and set(before['order'])!=set(now['order']) else None
 def _wg_resolve(c,ctx,page,s):
  """The layout this viewer sees on a page, and where it came from (yours, a group's, everyone's or the built-in one)."""
  lay,came=_wg_saved(c,ctx['person'],page),'yours'
@@ -443,14 +492,16 @@ def _wg_resolve(c,ctx,page,s):
    v=(s['group_layouts'].get(g) or {}).get(page)
    if isinstance(v,dict): lay,came=v,'group'; break
   if lay is None and isinstance(s['default_layouts'].get(page),dict): lay,came=s['default_layouts'][page],'everyone'
- defaults=[i for i,_,_ in WG_DEFAULTS.get(page,())]
+ defaults=[i for i,_,_ in WG_DEFAULTS.get(page,())]; known=set(_wg_known(c,ctx,page))
+ if _wg_home(page):   # 1.285.0
+  out,before=_wg_home_resolve(page,lay,came if lay is not None else 'built-in',known)
+  for i in _wg_locked(c,ctx,s,page):
+   if i in known and i not in out['order']: out['order'].append(i); out['removed']=[x for x in out['removed'] if x!=i]
+  return dict(out,v=WG_HOME_V,came=came if lay is not None else 'built-in',**({'earlier':before} if before else {}))
  if lay is None: lay,came=dict(order=list(defaults)),'built-in'
- known=set(_wg_known(c,ctx,page))
  order=[i for i in dict.fromkeys(x for x in (lay.get('order') or []) if isinstance(x,str)) if i in known]
- home=_wg_home(page); place=_wg_places_check(lay.get('place'),known,order,strict=False)
- removed=[i for i in dict.fromkeys(x for x in (lay.get('removed') or []) if isinstance(x,str)) if (i in defaults or i in home) and i not in order]
- if place: order=[i for i in home if i not in order and i not in removed]+order   # Home's own panels: widgets once the page is arranged, above the rest at first
- else: order=[i for i in order if i not in home]
+ place=_wg_places_check(lay.get('place'),known,order,strict=False)
+ removed=[i for i in dict.fromkeys(x for x in (lay.get('removed') or []) if isinstance(x,str)) if i in defaults and i not in order]
  for i in _wg_locked(c,ctx,s,page):
   if i in known and i not in order: order.append(i)
   if i in removed: removed.remove(i)
@@ -473,9 +524,9 @@ def _wg_answer(c,ctx):
   may=dict(build=_wg_may_build(ctx,s),hub=hub,share=hub),count=dict(mine=mine,max=WG_PER_PERSON),
   sources=_wg_sources(ctx,s),ready=_wg_ready(ctx,s),displays=list(WG_DISPLAYS),charts=list(WG_CHARTS),hows=list(WG_HOWS),
   parts={i:[dict(id=k,title=t) for k,t in v] for i,v in WG_PARTS.items()},
-  defaults={p:[dict(id=i,title=t,text=x,locked=i in locked,locked_for_others=i in everyone_locked,parts=[dict(id=k,title=n) for k,n in WG_PARTS.get(i,())])
-   for i,t,x in WG_DEFAULTS[p]] for p in pages},
-  home={p:[dict(id=i,title=t,look=k,x=x,w=w) for i,t,k,(x,w) in WG_HOME[p]] for p in pages if p in WG_HOME},
+  defaults={p:[dict(id=i,title=t,text=x,locked=i in locked,locked_for_others=i in everyone_locked,parts=[dict(id=k,title=n) for k,n in WG_PARTS.get(i,())],
+    **(dict(zip('xw',WG_HOME_PLACES.get(i,(0,6)))) if p in WG_HOME else {})) for i,t,x in WG_DEFAULTS[p]] for p in pages},
+  home={p:[dict(id=i,title=t,text=text,start=start,x=x,w=w,locked=i in locked,locked_for_others=i in everyone_locked) for i,t,text,start,(x,w) in WG_HOME[p]] for p in pages if p in WG_HOME},
   layouts={p:_wg_resolve(c,ctx,p,s) for p in pages},
   widgets=[dict(_wg_view(c,ctx,w,s,names),locked=w['id'] in locked,locked_for_others=w['id'] in everyone_locked) for w in _wg_visible(c,ctx)])
  from hubstore.widget_pages import wp_answer
@@ -488,9 +539,11 @@ def _wg_hub_view(c,s,names):
  shared=[dict(id=w['id'],title=w['spec'].get('title',''),by=names.get(w['owner'],'A removed person') if w['owner'] else 'the hub account') for w in
   (_wg_load(r) for r in c.execute('SELECT * FROM widget_defs WHERE shared=1 ORDER BY created'))]
  shared+=[dict(id=w['id'],title=w['spec'].get('title',''),by='the '+w['plugin_name']+' plugin',plugin=w['plugin']) for w in _wg_plugins(c)]   # 1.100.0
+ known=set(WG_HOME_IDS|WG_DEFAULT_IDS|{w['id'] for w in shared})   # 1.285.0: a start layout of Home from before, as people see it now
+ now=lambda lays:{p:_wg_home_resolve(p,l,'everyone',known)[0] if _wg_home(p) and isinstance(l,dict) and l.get('v')!=WG_HOME_V else l for p,l in lays.items()}
  return dict(locked=list(s['locked']),members_build=s['members_build'],member_sources=_wg_member_sources(s),
   member_sources_all=s['member_sources'] is None,offerable=[dict(id=k,label=v['label']) for k,v in WG_SOURCES.items() if v['me_op']],
-  default_layouts=s['default_layouts'],group_layouts=s['group_layouts'],groups=groups,shared=shared,pages=[dict(id=p,name=n) for p,n in WG_PAGE_NAMES.items()])
+  default_layouts=now(s['default_layouts']),group_layouts={g:now(v) for g,v in s['group_layouts'].items() if isinstance(v,dict)},groups=groups,shared=shared,pages=[dict(id=p,name=n) for p,n in WG_PAGE_NAMES.items()])
 
 def _wg_get(ctx_of):
  with connect() as c: return _wg_answer(c,ctx_of(c))
@@ -531,7 +584,8 @@ def _wg_save(ctx_of,spec,id='',page='',beside=''):
  return with_secrets(out,gate)
 def _wg_layout_store(c,person,page,lay):
  c.execute('INSERT INTO widget_layouts(person,page,layout,updated) VALUES(?,?,?,?) ON CONFLICT(person,page) DO UPDATE SET layout=excluded.layout,updated=excluded.updated',
-  (person,page,json.dumps(dict(order=lay['order'],size=lay['size'],removed=lay['removed'],hidden=lay.get('hidden') or {},place=lay.get('place') or {})),time.time()))
+  (person,page,json.dumps(dict(order=lay['order'],size=lay['size'],removed=lay['removed'],hidden=lay.get('hidden') or {},place=lay.get('place') or {},
+   **{k:lay[k] for k in ('v','earlier') if lay.get(k)})),time.time()))
 def _wg_forget(c,wid):
  """A deleted widget leaves the hub-wide layouts and locks (people's own layouts drop it when they are read)."""
  s=_wg_settings(c); changed=False
@@ -608,6 +662,9 @@ def _wg_layout_set(ctx_of,page,layout):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); ctx=ctx_of(c); _wg_page(c,ctx,page); s=_wg_settings(c)
   known=_wg_known(c,ctx,page); lay=_wg_layout_check(c,ctx,page,layout,known,_wg_locked(c,ctx,s,page))
+  if _wg_home(page):   # 1.285.0: the page as it was before stays on offer until they take it or say no
+   before=_wg_resolve(c,ctx,page,s).get('earlier')
+   if before and not layout.get('forget_earlier'): lay['earlier']=before
   if 'place' not in layout:   # a tab opened before the hub was updated: it knows no places, so the arranged page keeps the ones it has
    r=c.execute('SELECT layout FROM widget_layouts WHERE person=? AND page=?',(ctx['person'],page)).fetchone()
    try: old=json.loads(r[0]) if r else {}
@@ -642,7 +699,8 @@ def widget_delete(id: str,undo: bool=False,_actor=None):
  return _wg_delete(lambda c:_wg_portal(c,_actor),id,undo)
 def widget_layout_set(page: str,layout: dict,_actor=None):
  """Admin (portal): arrange your own page (projects or status): layout {order: the widgets shown, top first; size: {id: small or wide};
- removed: the built-in widgets you took off; hidden (1.97.0): {panel: [parts]}, the tiles of Right now you took off, one at least kept; place
+ removed: the built-in widgets you took off (Home, projects: v 2, exactly what order names is on it; forget_earlier true once its arrangement
+ from before 1.285.0 needs no offering back); hidden (1.97.0): {panel: [parts]}, the tiles of Right now you took off, one at least kept; place
  (1.236.0): {id: {x, w, h}} for a page of twelve columns you arranged by dragging, h in steps of 40 px or 0 for as tall as what is in it}. A
  widget the hub's owners locked stays on (owners themselves may take it off)."""
  return _wg_layout_set(lambda c:_wg_portal(c,_actor),page,layout)
@@ -676,7 +734,7 @@ def widgets_hub_set(locked: list | None=None,members_build: bool | None=None,mem
   if locked is not None:
    if not isinstance(locked,list) or len(locked)>WG_LAYOUT_MAX or not all(isinstance(i,str) for i in locked): raise ValueError(f'locked is a list of up to {WG_LAYOUT_MAX} widget ids')
    for i in locked:
-    if i not in WG_DEFAULT_IDS and i not in shared_ids: raise ValueError(f'Lock built-in, shared or plugin widgets: {i[:40]} is none of them')
+    if i not in WG_DEFAULT_IDS and i not in WG_HOME_IDS and i not in shared_ids: raise ValueError(f'Lock built-in, shared or plugin widgets: {i[:40]} is none of them')
    s['locked']=list(dict.fromkeys(locked))
   if members_build is not None:
    if not isinstance(members_build,bool): raise ValueError('members_build must be true or false')
@@ -700,6 +758,7 @@ def widgets_hub_set(locked: list | None=None,members_build: bool | None=None,mem
     if not isinstance(layout,dict): raise ValueError('Send the layout to start people with, or clear true')
     known=_wg_known(c,ctx,page,shared_only=True)
     given=dict(layout); order=given.get('order') or []
+    if _wg_home(page): given['v']=WG_HOME_V   # exactly what they put on it
     if isinstance(order,list):
      left_out=[i for i in order if isinstance(i,str) and i not in known]
      given['order']=[i for i in order if i not in left_out]

@@ -7,6 +7,7 @@ Home's **Needs your attention** shows one entry per incident instead of one per 
 - a repair's proposed changes (`repair:<id>`);
 - a project's held deployments (`deploy:<project>`);
 - the same ask repeated (same kind, project and wording, numbers aside);
+- a plan that waits for your look (`plan:<item>`, hub 1.264.0): it opens the plan's own page ([agent-board.md](agent-board.md#look-at-the-plan-first-hub-12640));
 - every other change, clash or Git item on its own.
 
 An entry says how many times it came ("came 3 times") and whether something changed since you last looked.
@@ -33,7 +34,19 @@ When a newer revision arrives after you looked at or deferred an incident, its p
 counts. For a repair, the yes is refused until it is verified again on the latest revision (the repair's own guard,
 [repair proposals](repair-proposals.md)), so an old approval cannot land a stale fix.
 
+## Several small things together (hub 1.263.0)
+
+In Settings, Approvals and in the Approvals panel on Home, lessons, suggestions and changes to hub-wide memories have a tick in front. Tick some, or **All shown**, and press **Keep** or **Drop** once.
+Deploys, changes, removals, computers and people have none: they are decided one by one.
+
+- Each is decided the way a single one is, by the same rights, and shows on its own under Recently decided.
+- Left out, with the reason: one that was decided already or changed since the list was loaded, one that looks like [planted instructions](planted-instructions.md), and a memory change that deletes a
+  memory or that is older than the memory now. Look at those by themselves.
+- One **Undo** brings back every lesson and suggestion you dropped together, for as long as for a single one. A dropped memory change can't come back, so the hub asks first. Keep has no Undo.
+- Keep asks for a sign-in from the last minutes, as Approve does.
+
 ## Operations
 
 Admin: `decision_inbox()`, `decision_page(key)` (a key or any Approvals item id), `decision_defer(key, hours)`, `decision_reopen(key)`,
-`decision_looked(key)`, `decision_note(key, what)`. Deferring and notes are audited.
+`decision_looked(key)`, `decision_note(key, what)`. Deferring and notes are audited. `approvals_keep_many(items)` (a fresh sign-in) and `approvals_drop_many(items)`: 1 to 100 lessons, suggestions and
+memory changes, each `{id, at}` as `approvals_inbox` gave it; the answer names the ones left out and why.

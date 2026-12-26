@@ -35,6 +35,8 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS cl_attempts_month ON cl_attempts(month,state);
  CREATE INDEX IF NOT EXISTS cl_attempts_handoff ON cl_attempts(handoff);
  CREATE INDEX IF NOT EXISTS cl_attempts_state ON cl_attempts(state,ended);
+ CREATE INDEX IF NOT EXISTS cl_attempts_updated ON cl_attempts(updated);
+ CREATE INDEX IF NOT EXISTS cl_attempts_task ON cl_attempts(task);
  CREATE TABLE IF NOT EXISTS cl_reports(attempt INTEGER NOT NULL,key TEXT NOT NULL,event TEXT NOT NULL,seq INTEGER NOT NULL DEFAULT 0,
   model TEXT NOT NULL DEFAULT '',input INTEGER NOT NULL DEFAULT 0,output INTEGER NOT NULL DEFAULT 0,cache_read INTEGER NOT NULL DEFAULT 0,
   cache_write INTEGER NOT NULL DEFAULT 0,cost REAL,final INTEGER NOT NULL DEFAULT 0,at REAL NOT NULL,updated REAL NOT NULL,
@@ -179,7 +181,8 @@ def cost_ledger(month: str='',project: str='',limit: int=200):
  """Admin: the cost ledger of a month (YYYY-MM in the Usage and cost months; '' this month), for the hub or one project. totals keeps
  estimated (every attempt's estimate), held (estimates of work still out, whatever its month), settled (reported or priced cost) and unknown
  (work that ended with nothing reported, and its estimate) apart; carried lists unknown attempts of earlier months. attempts: newest first,
- with the task's title ('' once the task is gone) and label, the agent it went to."""
+ with the task's title ('' once the task is gone) and label, the agent it went to. thinking (1.268.0): the step each ran at (set: as set on its
+ computer; unknown: its computer has not said), and by_thinking the month's attempts by it, with the cost of those where it is known."""
  from hubstore.usage_cost import _month
  if not isinstance(limit,int) or isinstance(limit,bool) or not 1<=limit<=1000: raise ValueError('limit is 1 to 1000')
  cl_sweep()
@@ -193,7 +196,9 @@ def cost_ledger(month: str='',project: str='',limit: int=200):
   carried=[dict(r) for r in c.execute(f"SELECT * FROM cl_attempts WHERE state='unknown' AND month<? {pw} ORDER BY id",[label]+pa)]
   shown=rows[:limit]; asked=list({x['task'] for x in shown+carried[:50]}); titles={}   # 1.258.1: a task by its name
   for k in range(0,len(asked),400): part=asked[k:k+400]; titles.update((x['id'],x['title']) for x in c.execute(f"SELECT id,title FROM board_tasks WHERE id IN ({','.join('?'*len(part))})",part))
- named=lambda x:dict(_row(x),title=titles.get(x['task'],''))
+  from hubstore.thinking import think_ledger, think_of
+  steps=think_of(c,[x['handoff'] for x in shown+carried[:50]]); by_thinking=think_ledger(c,rows)   # 1.268.0 (hubstore/thinking.py)
+ named=lambda x:dict(_row(x),title=titles.get(x['task'],''),thinking='' if x['handoff'] in ('','api') else steps.get(x['handoff'],'set'))
  est=lambda xs:round(sum(x['estimate'] or 0 for x in xs),6)
  settled=[x for x in rows if x['state']=='settled']; unknown=[x for x in rows if x['state']=='unknown']
  totals=dict(attempts=len(rows),estimated=est(rows),no_estimate=sum(1 for x in rows if x['estimate'] is None),
@@ -202,7 +207,7 @@ def cost_ledger(month: str='',project: str='',limit: int=200):
              unknown_attempts=len(unknown),unknown_estimate=est(unknown))
  return dict(month=label,project=project,totals=totals,
              carried=dict(attempts=len(carried),estimate=est(carried),oldest=carried[0]['month'] if carried else '',items=[named(x) for x in carried[:50]]),
-             attempts=[named(x) for x in shown],more=max(0,len(rows)-limit),
+             attempts=[named(x) for x in shown],more=max(0,len(rows)-limit),by_thinking=by_thinking,   # 1.268.0
              how='A report names its hand-off (usage reports with handoff, seq and final). Duplicates and late reports change nothing; a higher seq corrects.')
 def cost_ledger_attempt(id: str):
  """Admin: one attempt of the cost ledger, with every kept report."""

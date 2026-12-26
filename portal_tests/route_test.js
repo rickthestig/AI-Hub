@@ -85,6 +85,14 @@ function edDirty(){return edText}var edText=false,edAsked=0;function edLeave(){e
   const run=k=>vm.runInContext(k,c),wait=ms=>new Promise(r=>setTimeout(r,ms||30));
   return {run,wait,at:()=>run('location.hash'),stack:()=>run('stack.map(e=>e.hash)'),back:async()=>{run('history.back()');await wait()},forward:async()=>{run('history.forward()');await wait()}};
 }
+async function quickNotes(){   // hub 1.292.0: the pop-up of static/js/quick-notes.js at #notes, over whatever page you are on
+  const code=fs.readFileSync(require('path').join(__dirname,'..','static','js','quick-notes.js'),'utf8'),i=code.indexOf('function qnRoutes('),routes=code.slice(i,code.indexOf('/* The installed app',i));
+  const open=async at=>{const b=browser(at);b.run(`currentView='home';var from=[];function qnShown(){return !!els['qn-dialog'].open}async function qnOpen(o){from.push(o.from);els['qn-dialog'].show();routeWrite()}dialog('qn-dialog').addEventListener('close',()=>routeWrite());`+routes+';qnRoutes()');await b.run('routeStart()');await b.wait();return b};
+  let b=await open('');b.run("view('board')");b.run("qnOpen({from:''})");await b.wait();same(b.stack(),['','#board','#notes'],'an entry of its own');
+  b.run("els['qn-dialog'].close()");await b.wait();same([b.at(),b.run('currentView')],['#board','board'],'closed: back on the page under it');await b.forward();await b.wait();same([b.at(),b.run('qnShown()')],['#notes',true],'Forward opens it again');
+  await b.back();await b.wait();same([b.at(),b.run('qnShown()')],['#board',false],'Back closes it');b.run("qnOpen({from:''})");await b.wait();b.run("location.hash='#board/task/t1'");await b.wait(60);same([b.at(),b.run('qnShown()')],['#board/task/t1',false],'a link from a note leaves it');
+  b=await open('#notes/shared');same([b.run('from.join()'),b.at(),b.run('currentView')],['shared','#notes','home'],'what was shared opens over Home');b.run("els['qn-dialog'].close()");await b.wait();same(b.at(),'','and closes to Home');
+}
 async function backAndForward(){
   let b=browser();await b.run('routeStart()');
   same(b.stack(),[''],'the first page adds no entry');same(b.run('history.scrollRestoration'),'manual','the portal puts the scroll back itself');
@@ -189,6 +197,7 @@ async function main(){
   g("current=null");await g("routeRun('#project/gone')");same(g('notices'),['No such project'],'a gone project says so');
   same(g('location.hash'),'#projects','and the address is Projects again');
   await backAndForward();
+  await quickNotes();
   if(failed){console.log(failed+' failed');process.exit(1)}
   console.log('route.js: ok');
 }

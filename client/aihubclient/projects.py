@@ -61,7 +61,7 @@ def scan(hub,root,unlimited=False,left=None,ours=None):
   repo=rules.git_top(root)
   if repo is None: raise FileNotFoundError()
   if repo!=root: raise RuntimeError('Enroll the Git repository root, not a subdirectory')
-  raw=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z'],cwd=root)
+  raw=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z'],cwd=root,timeout=getattr(hub,'GIT_WAIT',None))   # GIT_WAIT: only a look beside the receiver's work has none to spare (unsaved.py)
   names=set(rules.git_text(raw).split('\0'))-{''}; git_project=True
  except (subprocess.CalledProcessError,FileNotFoundError):
   names=set(); fits=rules.no_git_ignore(root,patterns) or (lambda name,folder=False: False); ours=rules.shared(hub,root)[0] if ours is None else set(ours)
@@ -69,8 +69,10 @@ def scan(hub,root,unlimited=False,left=None,ours=None):
   def unreadable(e):
    name=Path(os.path.relpath(e.filename or root,root)).as_posix()
    if not strict and not rules.ignored_by(patterns,name+'/x'): skip(name+'/','this folder cannot be read')
+  own=rules.own_store(hub,root)
   for folder,dirs,files in os.walk(root,followlinks=False,onerror=unreadable):
    here=Path(folder).relative_to(root).as_posix(); here='' if here=='.' else here+'/'
+   if own: dirs[:]=[d for d in dirs if here+d+'/'!=own]
    dirs[:]=[d for d in dirs if here+d in above or not fits(here+d,True)]
    for d in dirs:
     if d.lower() in hub.SKIP and d.lower() not in rules.QUIET_FOLDERS and not rules.ignored_by(patterns,here+d+'/x'): left[here+d+'/']=rules.path_problem(hub,d+'/x')[1]
@@ -84,8 +86,17 @@ def scan(hub,root,unlimited=False,left=None,ours=None):
   prefix='' if d=='.' else d+'/'
   generated.extend([prefix+'bin/',prefix+'obj/'])
  if dotnet_dirs: generated.append('artifacts/')
- result={}; total=0
+ result={}; total=0; own=rules.own_store(hub,root); links={}   # links: aihub-1.99.0, each folder is asked once and not for each of its files
+ def linked(name):
+  at=name.find('/')
+  while at>=0:
+   up=name[:at]
+   if up not in links: links[up]=os.path.islink(root/up)
+   if links[up]: return True
+   at=name.find('/',at+1)
+  return os.path.islink(root/name)
  for name in sorted(names):
+  if own and name.startswith(own): continue
   if any(name.casefold().startswith(prefix.casefold()) for prefix in generated): continue
   if rules.ignored_by(patterns,name): continue
   if name!=name.encode('utf-8','replace').decode(): skip(name,'its name is not UTF-8'); continue
@@ -95,7 +106,7 @@ def scan(hub,root,unlimited=False,left=None,ours=None):
    continue
   cand=root/name
   try:
-   if any(c.is_symlink() for c in (cand,*cand.parents) if c!=root and root in c.parents): continue
+   if linked(name): continue
    p=hub.local_path(root,name)
    try: size=os.stat(p).st_size
    except (FileNotFoundError,NotADirectoryError): continue
@@ -232,7 +243,7 @@ def preview(hub,root,only=None):
 
 def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_empty=False,only=None,offline=False,remove_ignored=None):
  """Save this folder's changes on the hub. remove_ignored: also delete these ignored files from the hub ([] for every one), which ignoring a
- file does not do by itself. Raises SyncConflict after the save while files wait for a choice (sync --mine, --theirs, --resolved)."""
+ file does not do by itself. Returns the revision it saved, None when there was nothing to save. Raises SyncConflict after the save while files wait for a choice (sync --mine, --theirs, --resolved)."""
  with hub.Lock(root):
   pending=root/'.aihub'/'pending.json'
   if offline and pending.exists(): raise RuntimeError('A checkpoint is already pending. Run retry first.')
@@ -302,6 +313,7 @@ def push(hub,root,summary,prompt='',next_steps='',model='',event_id='',allow_emp
    return
   hub.save(pending,record)
   hub.finish_pending(root,state); say(); waiting(state['revision'])
+  return state['revision']
 def settle_pending(hub,root,state):
  """A checkpoint left by an earlier push that did not finish (.aihub/pending.json). If the hub took it after all, this folder moves to that
  revision; otherwise the record goes: it only lists what to send, the files are still here, and the next push rebuilds it from them (large
@@ -485,7 +497,7 @@ def sync(hub,root,choose=None,names=None):
   rules.say_ignored(own,stopped,gone); rules.say_unread(unread); conflicts.stop(state)
 def push_merging(hub,root,*a,**kw):
  """push, and when the hub has moved on meanwhile: combine its newer work with this folder (sync) and push the result. Files that cannot be
- combined wait (sync_conflicts.py): the push saves everything else and then says so."""
+ combined wait (sync_conflicts.py): the push saves everything else and then says so. Returns what push does."""
  for again in (True,True,False):   # someone may save once more meanwhile, or an .aihubignore just fetched stops ignoring a file
   try: return hub.push(root,*a,**kw)
   except SyncConflict: raise

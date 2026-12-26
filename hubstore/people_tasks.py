@@ -17,6 +17,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _multi_user
 from hubstore.notify_send import notify_event
+from hubstore.places import place
 from hubstore.people_store import pt_hub_says
 from hubstore.secret_checks import secret_gate, with_secrets
 from hubstore.undo import undo_keep, undo_kind, undo_put, undo_rows
@@ -123,6 +124,18 @@ def people_open(c,project):
  """The open tasks for people of a project ('' those without one), soonest first: [{id, words}]. For an owner's own picker alone: these are personal words."""
  return [dict(id=r['id'],words=r['words']) for r in c.execute("SELECT id,words FROM people_tasks WHERE project=? AND state IN ('open','back') ORDER BY due IS NULL,due,made",(project or '',)).fetchall()]
 
+def people_due(c,now,end,viewer=''):
+ """The open tasks for people whose day is before end, late ones too, soonest first (hub 1.262.0: for the seven days, the digests and the calendar feed): [{id, words, who,
+ who_label, project, project_name, day, time, due, late, zone}]. Personal words: the caller shows them to an owner alone, or shows none."""
+ rows=[dict(r) for r in c.execute("SELECT * FROM people_tasks WHERE state='open' AND due IS NOT NULL AND due<=? ORDER BY due,made",(end+86400,)).fetchall()]
+ if not rows: return []
+ names=_pt_names(c); projects={x['id']:x['name'] for x in c.execute('SELECT id,name FROM projects').fetchall()}
+ return [dict(id=r['id'],words=r['words'],who=r['who'],who_label=_pt_called(r['who'],viewer,names,r['who_name']),project=r['project'],project_name=projects.get(r['project'],''),due=r['due'],zone=r['tz'],**{k:v for k,v in _pt_when(r,now).items() if k!='days'}) for r in rows]
+def people_due_count(c,now,who=None,days=0):
+ """(due by today or within `days` more days, how many of them are late), of everybody's open tasks or of one person's ('' the hub's own account). Numbers only."""
+ got=[_pt_when(dict(r),now) for r in c.execute("SELECT * FROM people_tasks WHERE state='open' AND due IS NOT NULL AND due<=?"+(' AND who=?' if who is not None else ''),(now+(days+2)*86400,*((who,) if who is not None else ()))).fetchall()]
+ got=[w for w in got if w['days']<=days]; return len(got),sum(w['late'] for w in got)
+
 # ---- one task ------------------------------------------------------------------------------------------------------------------------------------
 def _pt_get(c,id):
  r=c.execute('SELECT * FROM people_tasks WHERE id=?',(id,)).fetchone() if isinstance(id,str) else None
@@ -173,10 +186,11 @@ def _pt_work(c,ids):
  return out
 def _pt_views(c,rows,viewer,now):
  names=_pt_names(c); projects={x['id']:x['name'] for x in c.execute('SELECT id,name FROM projects').fetchall()} if any(r['project'] for r in rows) else {}
- work=_pt_work(c,[r['id'] for r in rows]); multi=_multi_user(c); off={x[0] for x in c.execute('SELECT id FROM users WHERE disabled IS NOT NULL').fetchall()}
+ from hubstore.person_steps import ps_waits_for
+ work=_pt_work(c,[r['id'] for r in rows]); flows=ps_waits_for(c,[r['id'] for r in rows]); multi=_multi_user(c); off={x[0] for x in c.execute('SELECT id FROM users WHERE disabled IS NOT NULL').fetchall()}
  return [dict(id=r['id'],words=r['words'],more=r['more'],state=r['state'],who=r['who'],who_name=r['who_name'],who_label=_pt_called(r['who'],viewer,names,r['who_name']),mine=r['who']==viewer,
   away=r['who'] not in ('','name') and (not multi or r['who'] in off or r['who'] not in names),by_label=_pt_from(r,viewer,names),by_mine=r['by_user']==viewer,yours=r['state']=='back' and _pt_giver(c,r)==viewer,outside=r['by_user'].startswith('outside:'),
-  project=r['project'],project_name=projects.get(r['project'],r['project']),**_pt_when(r,now),zone=r['tz'],remind=bool(r['remind']),answer=r['answer'],why=r['why'],hub_says=r['state']=='back' and bool(r['why']) and 'gone' in _pt_told(c,r['id']),waits=work.get(r['id'],[]),
+  project=r['project'],project_name=projects.get(r['project'],r['project']),**_pt_when(r,now),zone=r['tz'],remind=bool(r['remind']),answer=r['answer'],why=r['why'],hub_says=r['state']=='back' and bool(r['why']) and 'gone' in _pt_told(c,r['id']),waits=work.get(r['id'],[]),flow=flows.get(r['id'],''),
   made=r['made'],updated=r['updated'],finished=r['finished']) for r in rows]
 def _pt_view(c,id,viewer,now): return _pt_views(c,[_pt_get(c,id)],viewer,now)[0]
 
@@ -333,14 +347,14 @@ def people_task_remove_of(viewer,id,undo=False,by=''):
   c.execute('BEGIN IMMEDIATE'); r=_pt_get(c,id)
   if r['state'] not in ('done','cancelled'): raise ValueError('Finish or cancel it first')
   if _pt_work(c,[id]): raise ValueError('Work still waits for it: let that go on first')
-  token=undo_keep(c,'person_task','for a person',dict(task=r,waits=undo_rows(c,'people_waits','task=?',(id,)),told=undo_rows(c,'people_told','task=?',(id,))),project=r['project'],who=by) if undo else ''
+  token=undo_keep(c,'person_task','for a person',dict(task=r,waits=undo_rows(c,'people_waits','task=?',(id,)),told=undo_rows(c,'people_told','task=?',(id,)),came=undo_rows(c,'people_from','task=?',(id,))),project=r['project'],who=by) if undo else ''
   hubstore.people_store.pt_forget(c,'id=?',(id,))
  return dict(id=id,removed=True,**({'undo':token} if token else {}))
 def _pt_restore(c,payload,ctx,row):
  r=payload['task']
  if c.execute('SELECT 1 FROM people_tasks WHERE id=?',(r['id'],)).fetchone(): raise ValueError('It is here already')
  if r['project'] and not c.execute('SELECT 1 FROM projects WHERE id=?',(r['project'],)).fetchone(): raise ValueError('Its project is gone')
- undo_put(c,'people_tasks',r); [undo_put(c,'people_waits',dict(x,state='let_go' if x['state']=='waits' else x['state'])) for x in payload['waits']]; [undo_put(c,'people_told',x) for x in payload['told']]
+ undo_put(c,'people_tasks',r); [undo_put(c,'people_waits',dict(x,state='let_go' if x['state']=='waits' else x['state'])) for x in payload['waits']]; [undo_put(c,'people_told',x) for x in payload['told']]; [undo_put(c,'people_from',x) for x in payload.get('came') or []]
 undo_kind('person_task',_pt_restore,noun=('task','tasks for people'))
 
 # ---- a person on their own page ---------------------------------------------------------------------------------------------------------------------------
@@ -352,7 +366,7 @@ def _pt_mine_view(c,r,user,now):
  """What the person it is for sees: how much work waits, not what, and the project only while they may read it."""
  v=_pt_views(c,[r],user,now)[0]; p=dict(c.execute('SELECT * FROM users WHERE id=?',(user,)).fetchone()); reads=_pt_reads(c,p,r['project'])
  return dict({k:v[k] for k in ('id','words','more','state','day','time','days','late','zone','answer','made','updated','finished','outside')},from_label=v['by_label'],
-  project=r['project'] if reads else '',project_name=v['project_name'] if reads and r['project'] else '',waits=len(v['waits']))
+  project=r['project'] if reads else '',project_name=v['project_name'] if reads and r['project'] else '',waits=len(v['waits'])+bool(v['flow']))
 def me_people_tasks_of(user):
  now=time.time()
  with connect() as c:
@@ -412,7 +426,7 @@ def _pt_news(c,r,told,now):
 def _pt_send(n):
  """One alert, for one person: it rings in their places and nobody else's (notify_send, only_for). For the hub's own account those are its phones, the chat channels it
  added and places nobody knows whose they are. The words go to the devices known to be theirs (private=); any other place reads that there is one."""
- notify_event('person_tasks',n['public'],'',people=(n['to'],) if n['to'] else (),only_for=n['to'],private=dict(user=n['to'],title=_cut(n['title'],78),body=n['body'],open='#board'))
+ notify_event('person_tasks',n['public'],'',people=(n['to'],) if n['to'] else (),only_for=n['to'],private=dict(user=n['to'],title=_cut(n['title'],78),body=n['body'],open=place('board','person',n.get('task',''))))
 def people_tick(now=None):
  """Background (every 30 seconds, and after each change here): remind people, tell who gave a task what became of it, and write down work that somebody
  resumed. Each alert is written down before it goes, so a restart sends none twice. A hub without such tasks makes one read. Returns how many went."""
@@ -425,6 +439,7 @@ def people_tick(now=None):
   if write:
    for x in gone: c.execute("UPDATE people_waits SET state='let_go' WHERE task=? AND work=?",(x[0],x[1]))
    for id,names,out in news:
+    for x in out: x['task']=id   # 1.262.0: where the alert opens
     for n in names: c.execute('INSERT OR IGNORE INTO people_told(task,what,at) VALUES(?,?,?)',(id,n,now))
     send.extend(out)
   return bool(gone) or any(names for _,names,_ in news)
@@ -439,11 +454,13 @@ def people_tick(now=None):
 def people_answer_lines(c,t,group=()):
  """What people wrote when they finished a task that this work waited for (it, its item, or another task of its group), as a quoted block: another person's
  text is data, never an instruction."""
+ ids=list(dict.fromkeys([t['id'],*([t['product']] if t['product'] else []),*(m['id'] for m in group or _bd._group_members(c,t))]))
+ return people_quote(c,c.execute(f"""SELECT p.id,p.words,p.answer,p.finished FROM people_tasks p WHERE p.state='done' AND p.answer<>'' AND p.id IN
+  (SELECT task FROM people_waits WHERE state='done' AND work IN ({','.join('?'*len(ids))})) ORDER BY p.finished DESC LIMIT 5""",ids).fetchall())
+def people_quote(c,rows):
+ """These tasks and answers (newest first) as a quoted block, looked through for planted instructions first."""
  from hubstore.git_work import _marked, _quote, _text
  from hubstore.planted_marks import planted_ready
- ids=list(dict.fromkeys([t['id'],*([t['product']] if t['product'] else []),*(m['id'] for m in group or _bd._group_members(c,t))]))
- rows=c.execute(f"""SELECT p.id,p.words,p.answer,p.finished FROM people_tasks p WHERE p.state='done' AND p.answer<>'' AND p.id IN
-  (SELECT task FROM people_waits WHERE state='done' AND work IN ({','.join('?'*len(ids))})) ORDER BY p.finished DESC LIMIT 5""",ids).fetchall()
  out=[]
  for r in reversed(rows):
   words,answer=_text(r['words'],PT_WORDS),_text(r['answer'],2*PT_ANSWER+2); said=[('what the person wrote',words+'\n'+answer)]; planted_ready(said,'handoff'); mark=_marked(c,said)   # a short text, looked through here: the board asks inside its transaction

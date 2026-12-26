@@ -22,7 +22,7 @@ def requests():
 class _UpdatesBase(_PolicyCase):
  def setUp(self):
   self.sent=[]
-  p=unittest.mock.patch.object(notify_send,'notify_event',lambda event,title,body='',also=(): self.sent.append((event,title,body,also)) or True)
+  p=unittest.mock.patch.object(notify_send,'notify_event',lambda event,title,body='',also=(),open='': self.sent.append((event,title,body,also)) or True)
   p.start(); self.addCleanup(p.stop)
  def tearDown(self):
   super().tearDown(); single()

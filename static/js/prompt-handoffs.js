@@ -24,11 +24,12 @@ function promptPanel(){
   const l3=el('label','Task');l3.append(text);
   const send=el('button','Send task','primary');
   // hub 1.241.0: pictures and files go along (static/js/request-files.js), and a conversation is a press away (static/js/talk.js)
-  const files=typeof rfBox==='function'&&(typeof portalMay!=='function'||portalMay('talk_file_put'))?rfBox({put:(name,data)=>api('talk_file_put',{name,data}),drop:id=>api('talk_file_drop',{id})}):null;
+  const files=typeof rfBox==='function'&&(typeof portalMay!=='function'||portalMay('talk_file_put'))?rfBox({put:(name,data)=>api('talk_file_put',{name,data}),drop:id=>api('talk_file_drop',{id}),changed:()=>{if(typeof wdPrompt!=='undefined'&&wdPrompt?.keep)wdPrompt.keep.typed()}}):null;
   const line=el('div',undefined,'actions start');line.append(send);if(files){line.prepend(files.button);files.on(form,text)}
   form.append(pair,l3,...(files?[files.node]:[]),line);
   if(typeof talkNew==='function'){const p=el('p','To go back and forth with an agent, ','muted small-note'),b=el('button','start a conversation','link-button');b.type='button';b.onclick=()=>talkNew();p.append(b,'.');form.append(p)}
-  if(typeof laterAttach==='function')laterAttach(form,()=>({prompt:text.value,to:to.value==='auto'&&needs.value.trim()?'auto:'+needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):to.value,agent:agent.value.trim()}),()=>{text.value=''});   // hub 1.242.0 (static/js/send-later.js)
+  if(typeof laterAttach==='function')laterAttach(form,()=>({prompt:text.value,to:to.value==='auto'&&needs.value.trim()?'auto:'+needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):to.value,agent:agent.value.trim()}),()=>{text.value='';keep?.sent()});   // hub 1.242.0 (static/js/send-later.js)
+  const keep=typeof wdDraft==='function'?wdDraft({key:'quick',fields:{text,to,agent,needs},into:form,files}):null;if(typeof wdPrompt!=='undefined')wdPrompt={keep,form,text,files};   // 1.305.0: static/js/drafts.js, use-again.js
   const list=el('div',undefined,'rows');list.id='prompt-list';
   box.append(form,list);
   form.onsubmit=busyHandler(send,async()=>{
@@ -36,7 +37,7 @@ function promptPanel(){
     if(files&&files.busy())throw Error('A file is still being added. Send again in a moment.');
     const ids=files?files.ids():[];
     const made=await api('prompt_handoff_send',{prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),...(ids.length?{files:ids}:{})});
-    text.value='';if(files)files.clear();
+    text.value='';if(files)files.clear();keep?.sent();
     // A warning (an old client, a receiver that is not running) stays until closed: the task waits until that is fixed (hub 1.53.0).
     if(made.warning)notice('Task sent to '+made.to_label+', but it cannot be taken yet. '+made.warning,true);
     else notice(made.note||'Task sent to '+made.to_label+'.');
@@ -69,7 +70,8 @@ function promptTargets(computers){
     for(const name of [...apps].sort())group.append(new Option(name.replace(/^Connector: /,''),name));
     sel.append(group);
   }
-  if([...sel.options].some(o=>o.value===keep))sel.value=keep;
+  if([...sel.options].some(o=>o.value===keep))sel.value=keep;else if(typeof wdPut==='function')wdPut(sel,keep);   // 1.305.0: never another computer than the one that was chosen
+  if(typeof wdWant==='function')wdWant(sel);   // 1.305.0: the choice of before, now that it is in the list
   $('prompt-needs').parentElement.hidden=sel.value!=='auto';
 }
 function promptAnswer(h){
@@ -105,6 +107,10 @@ function promptRow(h){
     const c=el('button','Withdraw','sm');c.type='button';
     c.onclick=busyHandler(c,async()=>{if(!await askYesNo({title:'Withdraw this task?',yes:'Withdraw task'}))return;await api('prompt_handoff_cancel',{handoff_id:h.id});await promptRefresh()});
     const a=el('span',undefined,'row-actions');a.append(c);row.append(a);
+  }else if(typeof wdPrompt!=='undefined'&&wdPrompt&&wdPrompt.keep&&!h.talk&&(typeof portalMay!=='function'||portalMay('prompt_handoff_send'))){   // 1.305.0: static/js/use-again.js
+    let a=row.querySelector('.row-actions');if(!a){a=el('span',undefined,'row-actions');row.append(a)}
+    const b=(label,fn)=>{const x=el('button',label,'sm');x.type='button';x.onclick=busyHandler(x,()=>fn(h));return x};
+    rowMore(a,'prompt-more-'+h.id,'this task',b('Use again',wdQuickAgain),...(portalMay('routine_save')?[b('Keep as a saved prompt',wdPromptKeep)]:[]));
   }
   return row;
 }
@@ -117,6 +123,7 @@ function promptContinue(h){
 let promptBusy=false;
 async function promptRefresh(full){
   if(promptBusy||document.hidden||currentView!=='connections')return;
+  if(!full&&$('prompt-list')?.querySelector('.hc-menu:not([hidden])'))return;   // 1.305.0: a row's menu is open
   promptBusy=true;
   try{
     const box=promptPanel();

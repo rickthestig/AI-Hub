@@ -18,9 +18,12 @@ button{width:100%;margin-top:16px;padding:11px;font:inherit;font-weight:600;bord
 button.alt{background:transparent;color:var(--text);border-color:var(--line-2)}button.alt:hover:not(:disabled){background:transparent;border-color:var(--accent)}button:disabled{opacity:.6;cursor:wait}hr{border:0;border-top:1px solid var(--line-2);margin:20px 0 4px}
 .err{color:var(--danger)}#msg{min-height:1.4em;margin-top:12px}small{color:var(--muted)}
 .hub-logo{display:block;height:40px;width:auto;max-width:100%;margin:0 0 16px;object-fit:contain}
+.notice{margin:0 0 18px;padding:12px 14px;border:1px solid var(--line-2);border-radius:8px}.notice p{margin:0 0 8px;color:var(--text);white-space:pre-line}.notice p:last-child{margin:0}
 a.sso{display:block;margin-top:12px;padding:11px;text-align:center;font-weight:600;text-decoration:none;border-radius:8px;border:1px solid var(--line-2);color:var(--text)}a.sso:hover{border-color:var(--accent)}'''
 JS='''(()=>{
-const $=id=>document.getElementById(id),req=document.body.dataset.req,msg=$('msg');
+const $=id=>document.getElementById(id),yes=$('notice-yes');
+if(yes)yes.onclick=()=>{$('after-notice').hidden=false;yes.hidden=true;const next=$('after-notice').querySelector('button,input,a');if(next)next.focus()};
+const req=document.body.dataset.req,msg=$('msg');
 const say=(t,bad)=>{msg.textContent=t;msg.className=bad?'err':''};
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));
@@ -79,9 +82,17 @@ def sso_links(buttons,req='',lead='Or, if the owner added you',more=''):
  hub the buttons are the owner's own provider (owner: true, hub 1.47.0); more: the rest of their query (&stepup=1, &next=)."""
  if not buttons: return ''
  if any(b.get('owner') for b in buttons): lead='Or use your own sign-in provider'
- extra=(('&req='+urllib.parse.quote(req,safe='')) if req else '')+more
+ extra=('&notice='+store.notice_mark() if store.signin_notice() else '')+(('&req='+urllib.parse.quote(req,safe='')) if req else '')+more
  links=''.join(f'<a class="sso" href="sso-start?p={urllib.parse.quote(b["id"],safe="")}{html.escape(extra)}">Sign in with {html.escape(b["name"])}</a>' for b in buttons)
  return f'<hr><p>{html.escape(lead)}</p>{links}'
+def with_notice(body):
+ """1.282.0: the owner's use notice (Settings, Security, Sign-in rules) above a page's ways to sign in; when it must be accepted, they show after
+ the button. Plain text only. Without the rule the page is what it was."""
+ n=store.signin_notice()
+ if not n: return body
+ box=f'<section class="notice" aria-label="{html.escape(n["title"])}"><p><b>{html.escape(n["title"])}</b></p><p>{html.escape(n["text"])}</p></section>'
+ if not n['accept']: return box+body
+ return box+f'<button id="notice-yes" type="button">I accept</button><noscript><p class="err">Signing in needs JavaScript.</p></noscript><div id="after-notice" hidden>{body}</div>'
 def note(title,text,link='',link_text='',refresh='',error=False):
  """A short page for team sign-in: what happened and where to go next. refresh: go there at once (a page, not a redirect, so the browser
  sends the strict session cookie it was just given)."""
@@ -93,18 +104,18 @@ def consent(req,client_name,redirect_host,methods,buttons=()):
  buttons: team sign-in providers, so a person on a multi-user hub approves the app for themselves (it becomes their key)."""
  head=f'<h1>Connect to {html.escape(store.hub_name())}</h1><p><b>{html.escape(client_name)}</b> wants to use this hub: read and write projects, memories and skills as a new key you can revoke in the portal.</p><p><small>The app registered itself under that name; you will be sent back to <b>{html.escape(redirect_host)}</b>. Only continue if you started this connection.</small></p>'
  team=sso_links(buttons,req,'Or connect it as yours, if the owner added you')
- if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(team or NONE_SET_UP),req)
- return shell('Sign in',head+_factors(methods)+team,req)
+ if not (methods['password'] or methods['passkey']): return shell('Sign in',with_notice(head+(team or NONE_SET_UP)),req)
+ return shell('Sign in',with_notice(head+_factors(methods)+team),req)
 SETUP_FIRST='<p>This hub has no sign-in yet. <a href="setup">Create it now</a> with the setup code your install printed.</p>'
 BREAK_GLASS='<p><small>Locked out, and no owner can sign in? <a href="break-glass">Use the break-glass code</a>.</small></p>'
-def portal(req,methods,stepup=False,setup=False,buttons=(),break_glass=False,next_path=''):
+def portal(req,methods,stepup=False,setup=False,buttons=(),break_glass=False,next_path='',known=True):
  """The portal's own sign-in page (also used to re-verify before adding a client). buttons: team sign-in providers (never on the step-up page,
  which is the owner's), or on a one-person hub the owner's own provider (owner: true, hub 1.47.0), which the step-up page offers too and which
- comes back to next_path. break_glass: link the break-glass page (hub 1.45.0: a sealed code on a multi-user hub; never on the step-up page)."""
- head=f'<h1>Sign in to {html.escape(store.hub_name())}</h1><p>'+('Confirm it is you again to continue: this action admits a new client or changes how you sign in.' if stepup else 'Use your passkey, or your password and authenticator code.')+'</p>'
+ comes back to next_path. known: this browser is signed in, so its step-up page needs no notice again (1.282.0). break_glass: link the break-glass page (hub 1.45.0: a sealed code on a multi-user hub; never on the step-up page)."""
+ head=f'<h1>Sign in to {html.escape(store.hub_name())}</h1><p>'+('Confirm it is you again to continue: this action admits a new client or changes how you sign in.' if stepup else ('Use your passkey, or your password and authenticator code.' if methods['password'] or not methods['passkey'] else 'Use your passkey.'))+'</p>'
  own=[b for b in buttons if b.get('owner')]
  nxt='&next='+urllib.parse.quote(next_path,safe='/') if isinstance(next_path,str) and next_path else ''
  if stepup: team=sso_links(own,more='&stepup=1'+nxt)
  else: team=sso_links(buttons,more=nxt)+(BREAK_GLASS if break_glass else '')
- if not (methods['password'] or methods['passkey']): return shell('Sign in',head+(SETUP_FIRST if setup else (team or NONE_SET_UP)),req)
- return shell('Sign in',head+_factors(methods,cancel=False)+team,req)
+ if not (methods['password'] or methods['passkey']): return shell('Sign in',with_notice(head+(SETUP_FIRST if setup else (team or NONE_SET_UP))),req)
+ return shell('Sign in',(str if stepup and known else with_notice)(head+_factors(methods,cancel=False)+team),req)   # confirming it is you: the notice was there when you signed in

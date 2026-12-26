@@ -39,7 +39,7 @@ def _goes_with(c,rows):
  """{task: the task whose run does it too} for the waiting tasks that go out with their group's first one (_group_follows). One sent back on its
  own runs on its own. Where the group's first task is out already, the rest stand together at the oldest of them."""
  todo={t['id'] for t in rows if t['status']=='todo'}; groups={}; out={}
- for r in c.execute("SELECT g.scope,g.name,t.id,t.stage FROM board_groups g JOIN board_tasks t ON t.id=g.task WHERE t.kind='task' AND t.status<>'cancelled' ORDER BY t.created,t.id"):
+ for r in c.execute("SELECT g.scope,g.name,t.id,t.stage FROM board_groups g JOIN board_tasks t ON t.id=g.task WHERE t.id IN (SELECT task FROM board_groups) AND t.kind='task' AND t.status<>'cancelled' ORDER BY t.created,t.id"):
   groups.setdefault((r['scope'],r['name']),[]).append(r)
  for ms in groups.values():
   rest=[m['id'] for m in ms[1:] if m['id'] in todo and not m['stage']]
@@ -55,7 +55,8 @@ def _together(ids,mates):
 def _places_next(c,rows,now):
  """The first task a person asked for that can go as soon as an agent is free, and how many runs of repeating jobs that can go are ahead of it.
  The checks are those of the board's own plan (board._plan)."""
- sql,args=_board._runs(True); runs={r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE {sql}",args)}; ahead=0
+ from hubstore.look_limit import look_held
+ sql,args=_board._runs(True); runs={r[0] for r in c.execute(f"SELECT id FROM board_tasks WHERE status='todo' AND {sql}",args)}; ahead=0
  for t in rows:
   if t['status']!='todo' or _board._paused(c,t) or _board.folders_wait(c,t): continue
   group=_board._group_members(c,t); lead=len(group)<2 or group[0]['id']==t['id']
@@ -63,6 +64,7 @@ def _places_next(c,rows,now):
   rest=[m for m in group[1:] if m['status']=='todo' and not m['stage'] and not m['handoff']] if lead else []
   if any(_board._paused(c,m) or m['needs_yes'] or _board.folders_wait(c,m) for m in rest): continue
   if _board.send_later.not_before_wait(c,t,now,rest): continue   # 1.242.0
+  if look_held(t['note']): continue   # 1.273.0, 1.274.0: it waits for a place or for room, by the board's last look
   if not (_board._group_ready(c,[t]+rest) if rest else _board._ready(c,t)): continue
   if t['id'] in runs: ahead+=1; continue
   return t['id'],ahead

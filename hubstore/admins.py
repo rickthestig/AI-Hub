@@ -42,10 +42,10 @@ _EVERY=frozenset({'portal_whoami','admins_list','break_glass_status','hub_identi
 _READS=_EVERY|frozenset({'audit_list','audit_trail_list','audit_trail_export','audit_trail_verify','audit_trail_settings','audit_trail_problems','access_list','access_settings',
  'approvals_inbox','approvals_settings','deploys_held','guardrails_settings','people_list','tokens_list','sso_settings','notify_settings','login_status',
  'usage_list','usage_days','agent_status_list','backups_list','removal_guard_get','removal_guard_list','secret_check_project_get','planted_list','device_codes_waiting','inbox_list','routing_get','connectors_list',
- 'groups_list','updates_status','key_hygiene_settings','review_diff',
- 'plan_worth','cost_view','usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
+ 'groups_list','updates_status','key_hygiene_settings','signin_rules_get','review_diff',
+ 'plan_worth','cost_view','thinking_get','usage_cost','usage_cost_export','usage_cost_settings','data_settings','webhooks_list','chat_settings','chat_links_list','git_links_list','git_link_get',
  'deploy_pipelines','board_needs_preview','board_acceptance_get','board_preview_get','board_previews','board_eval_set_get','board_eval_sets','board_eval_compare','release_rules_get','release_status','install_check_plan','install_rehearsal_get','install_rehearsals','maint_tests_inventory','maint_tests_preview','maint_tests_get','maint_tests_runs','upcoming_runs','week_runs','setting_effective','maint_fix_get','maint_fix_view','run_live_get','run_live_list','cost_ledger','cost_ledger_attempt','task_templates_list','board_figures','decision_inbox','decision_page','control_get','control_dry_run','bisect_estimate','bisect_get','bisect_list','contracts_check','offline_devices','ext_check','ext_runs_list','ext_update_review','ext_settings','peer_jobs_list','peer_jobs_inbound','model_pool_view','model_pool_settings','continuity_status','drift_get','incident_get','incidents_list','release_set_get','release_sets','fixtures_list','fixture_instances','takeover_get','repro_plan','repro_get','repro_list','merge_queue_view','merge_queue_test','support_bundles','route_shadow_get','route_shadow_list','setup_package_imports','queue_view','queue_explain','queue_settings','decisions_list','decision_packet','graph_view','graph_trace','graph_compare','board_settings','board_list','board_stamp','board_pickup_timings','release_parts_list','work_log_task','work_log_search','work_log_export','work_log_filters','work_log_daily','work_log_performance','project_context_tidy','board_lesson_groups','board_preflight','project_health','board_capacity_view','board_replay_plan','board_replays','recipe_flow_get','recipe_flow_preview','recipe_flow_runs','impact_items','impact_trace','impact_portfolio','hub_assistant_ask','project_templates','project_template_export','project_template_preview','project_template_history','board_completed','board_task_get','board_agents','agent_results_list','admin_api_list','tracker_links_list','conversations_list','usage_alerts',
- 'approval_link','agent_keys_list','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get','project_secrets_get','hub_secrets_get','plugins_list','atrest_status','share_links_get','share_link_visits','progress_pages_get',
+ 'approval_link','agent_keys_list','readme_refresh_get','project_tools_get','deps_get','project_deps_get','change_review_get','live_checks_get','live_checks_hub_get','clashes_list','clash_get','project_secrets_get','hub_secrets_get','plugins_list','atrest_status','fips_status','share_links_get','share_link_visits','progress_pages_get',
  'compliance_report','compliance_reports_list','compliance_report_get','board_lessons','board_shot_read','board_live_get','board_skip_projects','impact_map','impact_check','impact_settings',
  'detection_settings','detection_cases','detection_case_get',
  'flight_settings','flight_list','flight_verify','flight_export','flight_case',
@@ -55,7 +55,7 @@ ROLE_OPS=dict(
  auditor=_READS,
  people=_EVERY|frozenset({'people_list','tokens_list','sso_settings','person_add','person_set','project_member_set','sso_invite','sso_identity_remove','tokens_revoke','tokens_create',
   'groups_list','group_add','group_set','group_remove','group_member_set','group_project_set','person_offboard','key_rotate','keys_revoke_all'}),
- security=_READS|frozenset({'access_grant','access_settings_set','agents_stop','agents_resume','approval_approve','approval_decline','decision_request_changes','approval_rule_set',
+ security=_READS|frozenset({'access_grant','access_settings_set','agents_stop','agents_resume','approval_approve','approval_decline','approvals_keep_many','approvals_drop_many','decision_request_changes','approval_rule_set',
   'audit_trail_forward_test','deploy_approve','deploy_reject','deploy_rule_set','device_restrict','device_code_deny','guardrail_key_set','guardrail_person_set',
   'guardrails_default_set','key_policy','key_wake','tokens_revoke','project_protect','removal_guard_set','removal_guard_set_many','removal_allow','secret_check_settings_set',
   'secret_check_project_set','sso_provider_check','key_hygiene_set','key_rotate','key_nets_set','keys_revoke_all',
@@ -64,7 +64,7 @@ ROLE_OPS=dict(
 OWNERS_ONLY=frozenset({'admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','scim_settings','scim_settings_set','scim_token_create','scim_token_revoke',
  'data_retention_set','legal_hold_end','legal_hold_copies_clear','project_data_delete','person_data_delete',
  'restore_sources','restore_open','project_restore','person_restore','usage_backfill_request','admin_api_create','admin_api_set','flight_settings_set','provenance_settings_set','provenance_key_rotate','planted_fine','planted_settings_set'})   # also listed nowhere above, so deny by default would do; said here for the reader
-ADMIN_ACTOR_OPS=frozenset({'decision_request_changes','offline_device_add','offline_device_set','offline_sync','offline_resolve','offline_plan_start','ext_lab_run','ext_settings_set','peer_job_create','peer_job_revoke','peer_job_review','model_pool_host_set','continuity_set','continuity_clear','continuity_rehearse','drift_baseline_set','drift_exception_add','drift_exception_remove','drift_plan','drift_plan_decide','incident_remediation_approve','incident_close','takeover_begin','takeover_claim','takeover_return','takeover_cancel','setup_package_import','setup_package_undo','profile_apply','profile_rollback','project_template_save','project_template_remove','project_template_apply','project_template_rollback','board_steer','portal_whoami','chat_link_code','admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','approval_approve','approval_decline','person_offboard','scim_token_create','key_rotate','key_nets_set','keys_revoke_all',
+ADMIN_ACTOR_OPS=frozenset({'signin_rules_set','decision_request_changes','offline_device_add','offline_device_set','offline_sync','offline_resolve','offline_plan_start','ext_lab_run','ext_settings_set','peer_job_create','peer_job_revoke','peer_job_review','model_pool_host_set','continuity_set','continuity_clear','continuity_rehearse','drift_baseline_set','drift_exception_add','drift_exception_remove','drift_plan','drift_plan_decide','incident_remediation_approve','incident_close','takeover_begin','takeover_claim','takeover_return','takeover_cancel','setup_package_import','setup_package_undo','profile_apply','profile_rollback','project_template_save','project_template_remove','project_template_apply','project_template_rollback','board_steer','portal_whoami','chat_link_code','admin_role_set','break_glass_seal','break_glass_unseal','break_glass_ack','approval_approve','approval_decline','person_offboard','scim_token_create','key_rotate','key_nets_set','keys_revoke_all',
  'data_retention_set','legal_hold_place','legal_hold_end','legal_hold_copies_clear','project_export','person_export','project_data_delete','person_data_delete',
  'project_restore','person_restore','admin_api_create','admin_api_set','admin_api_revoke','approval_link_allow','approval_link_dismiss',
  'widgets_get','widget_save','widget_delete','widget_layout_set','widget_layout_reset','widget_share','widgets_hub_set','undo_restore',
@@ -95,6 +95,7 @@ ADMIN_ACTOR_OPS|={'bring_in_save'}   # 1.250.0: whose Undo it is (hubstore/bring
 ADMIN_ACTOR_OPS|={'agent_asks_list','agent_ask_get','agent_ask_answer','agent_ask_allow'}   # 1.251.0: whose agents ask, and who answered (hubstore/agent_asks.py)
 ADMIN_ACTOR_OPS|={'suggestions','suggestion_ways','suggestion_look','suggestion_stop','suggestion_keep','suggestion_drop','suggestions_set'}   # 1.253.0: whose finished sessions, and whose suggestions (hubstore/session_lessons.py)
 ADMIN_ACTOR_OPS|={'calendar_feed_get','calendar_feed_make','calendar_feed_renew','calendar_feed_names','calendar_feed_off'}   # 1.255.0: whose calendar address (hubweb/calendar_ops.py)
+ADMIN_ACTOR_OPS|={'computer_uses','computer_use_set'}   # 1.262.0: owners say how a computer is used (hubweb/true_ops.py)
 ADMIN_ACTOR_OPS|={'computer_wakes','computer_wake','computer_wake_set'}   # 1.258.0: whose computers (hubweb/wake_ops.py)
 ADMIN_ACTOR_OPS|={'people_tasks_list','people_task_get','people_task_add','people_task_set','people_task_done','people_task_back','people_task_cancel','people_task_let_go','people_task_remove'}   # 1.259.0: who gives it, and who "You" is (hubweb/people_ops.py)
 ADMIN_ACTOR_OPS|={'outside_get','outside_make','outside_set','outside_loosen','outside_renew','outside_on','outside_off','outside_remove','outside_look','outside_call_act'}   # 1.261.0: on whose word an address stands, and who may see what came (hubweb/outside_ops.py)
@@ -102,9 +103,25 @@ ADMIN_ACTOR_OPS|={'notify_push_add','notify_desktop_add'}   # 1.251.0: whose pho
 ADMIN_ACTOR_OPS|={'project_rename'}   # 1.218.0: the audit log names the co-owner who renamed a project (hubstore/projects.py)
 ADMIN_ACTOR_OPS|={'project_ready_task','project_ready_set'}   # 1.254.0: whose files go with the task, and who took a line away (hubstore/project_ready.py)
 ADMIN_ACTOR_OPS|={'project_ready'}   # 1.254.0: which projects a narrower admin may read (admin_reads)
+ROLE_OPS.update({r: ROLE_OPS[r]|{'board_plan_get','board_plan_settings'} for r in ('auditor','security')})   # 1.264.0: they read a plan that waits (hubstore/board_plans.py)
+ADMIN_ACTOR_OPS|={'approvals_keep_many','approvals_drop_many'}   # 1.263.0: who decided (hubstore/approvals_many.py)
+ADMIN_ACTOR_OPS|={'write_up_look','write_up_text','write_up_write','write_up_get','write_up_edit','write_up_stop','write_up_forget'}   # 1.297.0: whose drafts (hubweb/write_ops.py)
 ADMIN_ACTOR_OPS|={'project_copy'}   # 1.255.0: who made the copy (hubstore/project_copy.py)
 ADMIN_ACTOR_OPS|={'project_copy_of'}   # 1.255.0: the same
 ADMIN_ACTOR_OPS|={'progress_pages_get','progress_preview','progress_make','progress_set','progress_note','progress_renew','progress_copy','progress_off','progress_remove'}   # 1.260.0: who made a page for people outside, and who may see its words (hubweb/progress_ops.py)
+ADMIN_ACTOR_OPS|={'local_undo','local_undo_ask','local_undo_cancel'}   # 1.266.0: owners only, and who asked (hubweb/local_undo_ops.py)
+ADMIN_ACTOR_OPS|={'find_computers','find_start','find_look','find_stop'}   # 1.280.0: whose computers (hubweb/find_ops.py)
+ADMIN_ACTOR_OPS|={'tool_list','tool_list_set','tool_list_back'}   # 1.279.0: owners only, and who saved it (hubweb/tool_ops.py)
+ADMIN_ACTOR_OPS|={'circle_answer'}   # 1.267.0: who let a run go on, or stopped it (hubstore/circles.py)
+ADMIN_ACTOR_OPS|={'take_out_look','take_out_make'}   # 1.271.0: who took work back out (hubstore/take_out.py)
+ADMIN_ACTOR_OPS|={'new_packages_yes'}   # 1.272.0: who said yes to a new package (hubstore/new_packages.py)
+ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'new_packages_get'},security=ROLE_OPS['security']|{'new_packages_get','new_packages_set','new_packages_yes','new_packages_forget'})   # 1.272.0: as for the other checks before going live
+ADMIN_ACTOR_OPS|={'unsaved_list','unsaved_save','unsaved_cancel','unsaved_switch','unsaved_hours_set'}   # 1.277.0: owners only, and who asked (hubweb/unsaved_ops.py)
+ADMIN_ACTOR_OPS|={'app_errors_list','app_errors_get','app_errors_set','app_errors_task','app_errors_watch'}   # 1.278.0: owners only, and who switched it on (hubweb/app_error_ops.py)
+_QN_OPS=frozenset({'quick_notes_list','quick_note_add','quick_note_set','quick_note_sorted','quick_note_back','quick_note_remove','quick_note_file_put','quick_note_file_drop','quick_note_file','quick_note_files_out'})
+ROLE_OPS.update({r:ROLE_OPS[r]|_QN_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_QN_OPS   # 1.292.0: everybody's own quick notes and nobody else's (hubweb/note_ops.py)
+_MW_OPS=frozenset({'my_words_list','my_words_save','my_words_used','my_words_remove'})
+ROLE_OPS.update({r:ROLE_OPS[r]|_MW_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_MW_OPS|{'request_files_again'}   # 1.305.0: everybody's own words; the files of an earlier request are an owner's (hubweb/words_ops.py)
 # A narrower admin never acts on an admin or on the hub account: the argument naming the key, or the person, each of these touches.
 _KEY_ARGS=dict(tokens_revoke='id',key_policy='id',key_wake='id',device_restrict='id',guardrail_key_set='id',access_grant='device_id',key_rotate='id',key_nets_set='id',approval_rule_set='key')
 _PERSON_ARGS=dict(person_set='id',guardrail_person_set='user',sso_identity_remove='user',sso_invite='user',project_member_set='user',tokens_create='user',
@@ -131,10 +148,10 @@ def _role(c,user):
 def admin_role_of(user):
  """A person's admin role ('' for none, a disabled person, or any person on a one-person hub)."""
  with connect() as c: return _role(c,user)
-def admin_person(token):
+def admin_person(token,away=0):
  """For the Guard (hubweb/sso_web.person_auth): sso_session plus admin, the person's admin role or ''. An admin's session is never refused for
  the stop switch (only for a pause of their own portal key, or being disabled), so they can always reach the switch."""
- p=sso_session(token)
+ p=sso_session(token,away)
  if not p: return None
  with connect() as c:
   p['admin']=_role(c,p['user'])
@@ -152,6 +169,14 @@ ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'conversation_carry_get'},security=
 ROLE_OPS.update({r:ROLE_OPS[r]|{'project_ready'} for r in ('auditor','security')})   # 1.254.0: what is missing in a project for agents (hubstore/project_ready.py); tasks and marks are owners'
 ROLE_OPS.update({r:ROLE_OPS[r]|{'project_copy_of'} for r in ('auditor','security')})   # 1.255.0: where a project was copied from (hubstore/project_copy.py); copying is owners'
 ROLE_OPS.update(auditor=ROLE_OPS['auditor']|{'outside_get'},security=ROLE_OPS['security']|{'outside_get','outside_off','outside_remove'})   # 1.261.0: seeing and closing an address for work from outside (hubstore/outside.py); opening one is owners'
+ROLE_OPS.update({r:ROLE_OPS[r]|{'open_doors'} for r in ('auditor','security')}); ADMIN_ACTOR_OPS|={'open_doors','peer_share_create'}   # 1.270.0: every way in from outside (hubstore/open_doors.py), and who shared a project with another hub
+ROLE_OPS.update({r:ROLE_OPS[r]|{'look_limit_get','look_waiting'} for r in ('auditor','security')})   # 1.273.0: how much waits for a person (hubstore/look_limit.py); setting it and Send it now are owners'
+ROLE_OPS.update({r:ROLE_OPS[r]|{'plan_room_get'} for r in ('auditor','security')})   # 1.274.0: When there is room (hubstore/plan_room.py)
+ROLE_OPS.update({r:ROLE_OPS[r]|{'self_runs'} for r in ('auditor','security')}); ADMIN_ACTOR_OPS|={'self_runs','self_flow_switch','recipe_flow_get','recipe_flow_runs','recipe_flow_preview'}   # 1.276.0: what runs by itself (hubstore/self_runs.py shows each role the parts it reads elsewhere); what a flow asks a person is the owners' to read (hubstore/person_steps.py)
+ADMIN_ACTOR_OPS|={'project_look_set','project_sort_set'}   # 1.295.0: who sorted the projects (hubstore/project_groups.py)
+ROLE_OPS.update({r:ROLE_OPS[r]|{'days_counts','days_look'} for r in ('auditor','security')}); ADMIN_ACTOR_OPS|={'days_counts','days_look'}   # 1.296.0: which projects they may read (hubstore/day_by_day.py)
+_FF_OPS=frozenset({'file_names','text_find','text_replace_plan','recent_check'})
+ROLE_OPS.update({r:ROLE_OPS[r]|_FF_OPS for r in ('auditor','people','security')}); ADMIN_ACTOR_OPS|=_FF_OPS   # 1.300.0: files by name and text, in the projects they may read (hubstore/find_files.py)
 def admin_name(actor):
  """How the audit trail, the older log and alerts name a hub admin: 'Ann (security admin)'."""
  return _who(actor)
@@ -311,9 +336,13 @@ def _no_owner(c,user):
  cf_forget_person(c,user)
  from hubstore.outside_store import od_person_gone
  od_person_gone(c,user,time.time())   # 1.261.0: the addresses for work from outside that stood on their word
-def approval_approve_as(id: str,revision: int=0,_actor=None):
- """Admin (portal), fresh sign-in only: say yes to one waiting item (hubstore/approvals.approval_approve), as the one who decided."""
+def approval_approve_as(id: str,revision: int=0,seen: str='',_actor=None):
+ """Admin (portal), fresh sign-in only: say yes to one waiting item (hubstore/approvals.approval_approve), as the one who decided. seen (1.301.0): the
+ change as review_guide gave it to you: another one now is refused."""
  from hubstore.approvals import _approve
+ if seen:
+  from hubstore.review_guide import rvg_same
+  with connect() as c: rvg_same(c,seen,item=id,actor=_actor)
  return _approve(id,revision,'You (portal)' if not _actor else f"{_actor['name']} ({ROLE_LABELS.get(_actor['role'],'admin').lower()})",_actor)
 def approval_decline_as(id: str,_actor=None):
  """Admin (portal): say no to one waiting item (hubstore/approvals.approval_decline), as the one who decided."""

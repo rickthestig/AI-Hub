@@ -10,6 +10,7 @@ hub does those steps by itself, and never stops a task that is running.
    with an older client than the hub carries, the hub queues the same update the portal's Update all computers button sends, for that
    computer alone. It waits while board work runs on any client of that computer, and it skips a client pinned to its version, a
    restricted key, and a receiver whose agent.json says `"remote_update": false`. It tries at most once an hour and 24 times per version.
+   With [Update by themselves](updates-by-themselves.md) switched on (hub 1.265.0) the computer takes part in that round instead: one first, then the others.
 2. **The stack folder syncs.** About every 15 minutes the receiver asks the hub for the stack files (`worker_stack_files`, with the
    SHA-256 of what it already has, so only changed files come down). Each file's hash is checked before it is written. Files you changed
    in the stack folder are kept: the same three-way merge as client updates. Where a file changed both there and on the hub, nothing is

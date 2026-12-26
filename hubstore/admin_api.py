@@ -97,7 +97,7 @@ def _ak_alert(multi,title,body):
  """Multi-user: every destination (the admins alert). One-person hub: the keys alert, for a destination that wants it."""
  try:
   if multi: alert_admins(title,body)
-  elif notify_wanted('keys'): notify_event('keys',title,body)
+  elif notify_wanted('keys'): notify_event('keys',title,body,open='#settings/security/access')
  except Exception: pass
 
 # ---- the portal ---------------------------------------------------------------------------------------------------------------------------
@@ -278,7 +278,7 @@ def admin_api_metrics_db():
  g('aihub_keys','Keys of computers, apps and people',s.get('devices',0))
  g('aihub_keys_seen_24h','Keys used in the last 24 hours',s.get('devices_seen_24h',0))
  g('aihub_tasks_waiting','Quick tasks and deploys waiting or running on computers',s.get('tasks_pending',0))
- g('aihub_tasks_failed_7d','Quick tasks and deploys that failed in the last 7 days',s.get('tasks_failed_7d',0))
+ g('aihub_tasks_failed_7d','Device tasks of the last 7 days that failed and have not worked since',s.get('tasks_failed_7d',0))
  g('aihub_handoffs_waiting','Handoffs not picked up yet',s.get('handoffs_pending',0))
  g('aihub_skills','Skills in the skill store',s.get('skills',0))
  g('aihub_memories','Project and hub-wide memories',s.get('memories',0))

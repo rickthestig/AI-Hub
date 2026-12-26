@@ -218,7 +218,7 @@ async function workerProviderRemove(p,opener){
   const worker=p.uses.some(u=>u.startsWith('the board worker')),others=workerProviderOthers(p);
   const cancel=el('button','Cancel');cancel.type='button';cancel.onclick=workerProviderClose;
   const buttons=el('div',undefined,'actions start');
-  if(worker)form.append(el('p','Change that board worker first (Board, Agents): it names one of this provider\'s models.','muted small-note'));
+  if(worker)form.append(el('p','Change that board worker first (Board, Sub agents): it names one of this provider\'s models.','muted small-note'));
   else if(!others.length)form.append(el('p','There is no other provider to use instead. Add one first, or pick other models in the Docker worker settings above.','muted small-note'));
   else{
     const pick=el('select');pick.id='worker-provider-instead';for(const [id,label] of others)pick.append(new Option(label,id));

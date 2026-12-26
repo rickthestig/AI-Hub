@@ -2,10 +2,10 @@
    here as a lesson to keep (as it is, or edited) as a memory of its project, a hub-wide memory or a "Lessons from reviews" section of a
    skill, or to drop. Nothing is kept by itself unless the setting "Keep by themselves" says so (off by default). Owners decide and change
    the settings (a fresh sign-in); auditors and security admins read. Every top-level name starts with lessons or LESSONS. */
-const LESSONS_TARGETS=[['memory',"This project's memories"],['hub_memory','Every project (a hub-wide memory)'],['skill','A skill in the skill store']];
+const LESSONS_TARGETS=[['rule','A rule for agents in this project'],['memory',"This project's memories"],['hub_memory','Every project (a hub-wide memory)'],['skill','A skill in the skill store']];
 const LESSONS_AUTO={off:'Off: a person keeps or drops each one',project_memories:"Project memories only: a lesson for a project's memories is kept by itself",
   memories_and_skills:'Memories and skills: every lesson is kept by itself where it was suggested'};
-const LESSONS_SOURCE={review:'a review',owner:'your own fix',failure:'a failed try'};
+const LESSONS_SOURCE={review:'a review',owner:'your own fix',person:'your words in a review',failure:'a failed try'};
 let lessonsBusy=false,lessonsFocusId='';
 function lessonsButton(text,cls,fn){const b=el('button',text,(cls||'')+' sm');b.type='button';b.onclick=busyHandler(b,fn);return b}
 function lessonsPanel(){
@@ -14,15 +14,16 @@ function lessonsPanel(){
   const view=$('board-view');if(!view)return null;
   box=el('article',undefined,'panel');box.id='board-lessons';box.hidden=true;
   const head=el('div',undefined,'panel-heading'),t=el('div');
-  t.append(el('h2','Lessons and suggestions'),el('p','When reviews keep asking agents to fix the same thing, it waits here as a lesson. Keep it as a memory or in a skill so agents stop repeating the mistake, edit it first, or drop it. Kept lessons are also named in the board\'s prompts for that project. Nothing is kept by itself unless you turn that on below.','muted small-note'));
+  t.append(el('h2','Lessons and suggestions'),el('p','When reviews keep asking agents to fix the same thing, it waits here as a lesson. What you ask for yourself in a review waits here at once. Keep it as a rule for agents, as a memory or in a skill so agents stop repeating the mistake, edit it first, or drop it. Kept lessons are also named in the board\'s prompts for that project. Nothing is kept by itself unless you turn that on below.','muted small-note'));
   const acts=el('div',undefined,'actions');acts.append(lessonsButton('Look now','',()=>lessonsRefresh(true)));
   head.append(t,acts);
   const sum=el('p','','muted small-note');sum.id='lessons-summary';
   const list=el('div',undefined,'rows');list.id='lessons-list';list.setAttribute('role','list');
   const settings=document.createElement('details');settings.id='lessons-settings';settings.append(el('summary','Settings'),el('div'));
   const sug=el('section');sug.id='suggestions';sug.setAttribute('aria-label','Suggestions from finished sessions');   // hub 1.253.0 (static/js/suggestions.js)
+  const once=document.createElement('details');once.id='lessons-once';once.hidden=true;once.append(el('summary','Seen once'),el('div',undefined,'rows'));   // 1.263.0: what a review asked for too few times to be offered yet
   const recent=document.createElement('details');recent.id='lessons-recent';recent.append(el('summary','Kept and dropped'),el('div'));
-  box.append(head,sum,list,recent,settings,sug);view.append(box);
+  box.append(head,sum,list,once,recent,settings,sug);view.append(box);
   let wasOff=true;
   new MutationObserver(()=>{const off=box.classList.contains('tab-off');if(wasOff&&!off)setTimeout(()=>lessonsRefresh(),0);wasOff=off}).observe(box,{attributes:true,attributeFilter:['class']});
   return box;
@@ -40,7 +41,7 @@ function lessonsExamples(o){
 function lessonsRow(o,s,skills,edit){
   const row=el('div',undefined,'board-result lesson-row');row.dataset.lesson=o.id;row.setAttribute('role','listitem');row._server=JSON.stringify([o,skills,!!edit]);row._said=JSON.stringify([o.name,o.text,o.target,o.skill]);
   const name=bInput(o.name,'Name',160),text=bArea(o.text,'The lesson',4800);text.rows=3;
-  const target=bSelect(LESSONS_TARGETS.filter(([k])=>k!=='memory'||o.project),o.target);
+  const target=bSelect(LESSONS_TARGETS.filter(([k])=>!['memory','rule'].includes(k)||o.project),o.target);
   const skill=bSelect([['','Pick a skill'],...skills.map(n=>[n,n])],o.skill);
   const skillField=bField('Skill',skill);skillField.hidden=target.value!=='skill';
   target.onchange=()=>{skillField.hidden=target.value!=='skill'};
@@ -92,18 +93,27 @@ function lessonsSettings(s,edit){
   const [onL,onC]=bCheck('Offer lessons from board work',s.on);
   const [rL,rC]=bCheck('From reviews that ask for a fix',s.review);
   const [oL,oC]=bCheck('From fixes you send back yourself',s.owner);
+  const [wL,wC]=bCheck('From what you ask for in a review of a change (Request changes, notes on lines)',s.person!==false);
   const [fL,fC]=bCheck('From failed tries (their reports can be noisy)',s.failure);
   const [pL,pC]=bCheck("Name kept lessons in the board's prompts for their project",s.in_prompts);
   const auto=bSelect(s.choices.auto.map(k=>[k,LESSONS_AUTO[k]||k]),s.auto),seen=bNum(s.min_seen,...s.ranges.min_seen);
-  const parts=[onL,rL,oL,fL,pL,bField('Keep by themselves',auto),bField('Offer a lesson once a fix was asked for this many times',seen)];
+  const parts=[onL,rL,oL,wL,fL,pL,bField('Keep by themselves (never rules)',auto),bField("Offer what agents' reviews ask for once they asked this many times (your own words count at once)",seen)];
   if(edit)parts.push(lessonsButton('Save settings','primary',async()=>{
     if(auto.value!=='off'&&!await askYesNo({title:'Keep lessons with no one checking?',text:'Lessons will become memories'+(auto.value==='memories_and_skills'?' and skill changes':'')+' with no one checking them first. Turn that on?',yes:'Turn it on'}))return;
-    await api('board_lessons_set',{on:onC.checked,review:rC.checked,owner:oC.checked,failure:fC.checked,in_prompts:pC.checked,auto:auto.value,min_seen:+seen.value});box._now=null;
+    await api('board_lessons_set',{on:onC.checked,review:rC.checked,owner:oC.checked,...(s.person===undefined?{}:{person:wC.checked}),failure:fC.checked,in_prompts:pC.checked,auto:auto.value,min_seen:+seen.value});box._now=null;
     notice('Lesson settings saved.');await lessonsRefresh(true);
   }));
   else for(const n of parts)for(const i of n.querySelectorAll?.('input,select')||[])i.disabled=true;
   box.replaceChildren(...parts);
-  box._now=()=>JSON.stringify([onC.checked,rC.checked,oC.checked,fC.checked,pC.checked,auto.value,seen.value]);box._drawn=box._now();
+  box._now=()=>JSON.stringify([onC.checked,rC.checked,oC.checked,wC.checked,fC.checked,pC.checked,auto.value,seen.value]);box._drawn=box._now();
+}
+/* 1.263.0: lessons a review asked for fewer times than the setting says. They wait for nobody; one can still be kept or dropped here. */
+function lessonsOnce(got,edit){
+  const box=$('lessons-once');if(!box)return;
+  const once=got.once||[],most=got.settings.min_seen;box.hidden=!once.length;if(!once.length){box.lastElementChild.replaceChildren();return}
+  box.firstElementChild.textContent=(most===2?'Seen once':`Seen fewer than ${most} times`)+` (${once.length})`;
+  const list=box.lastElementChild,rows=lessonsRows(list,{...got,lessons:once},edit);
+  if(rows.length!==list.children.length||rows.some((r,i)=>r!==list.children[i]))list.replaceChildren(...rows);
 }
 async function lessonsRecent(){
   const box=$('lessons-recent')?.lastElementChild;if(!box)return;
@@ -128,9 +138,10 @@ async function lessonsRefresh(force){
     if(!got)return;
     box.hidden=false;
     const edit=typeof portalMay!=='function'||portalMay('board_lesson_accept',w),c=got.counts;
-    $('lessons-summary').textContent=[c.offered?`${c.offered} waiting for you`:'Nothing waiting',c.gathering?`${c.gathering} not asked for often enough yet`:'',c.accepted?`${c.accepted} kept`:'',got.settings.on?'':'Offers are off'].filter(Boolean).join(' · ');
+    $('lessons-summary').textContent=[c.offered?`${c.offered} waiting for you`:'Nothing waiting',c.gathering?`${c.gathering} seen too few times yet`:'',c.accepted?`${c.accepted} kept`:'',got.settings.on?'':'Offers are off'].filter(Boolean).join(' · ');
     const rows=lessonsRows(list,got,edit),same=rows.length&&rows.length===list.children.length&&rows.every((r,i)=>r===list.children[i]);
     if(!same)list.replaceChildren(...(rows.length?rows:[el('p','No lessons waiting. They show up here when reviews ask agents to fix something.','muted small-note')]));
+    lessonsOnce(got,edit);
     lessonsSettings(got.settings,edit&&(typeof portalMay!=='function'||portalMay('board_lessons_set',w)));
     await lessonsRecent();
     if(lessonsFocusId){const r=list.querySelector(`[data-lesson="${CSS.escape(lessonsFocusId)}"]`);lessonsFocusId='';if(r){r.scrollIntoView({block:'center'});r.querySelector('textarea')?.focus()}}

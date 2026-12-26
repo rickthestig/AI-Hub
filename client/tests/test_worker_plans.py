@@ -56,7 +56,7 @@ class ModelTests(unittest.TestCase):
         w = MagicMock(model='codex/gpt-5.5', plan=MagicMock(engine='codex'))
         self.assertIn('--model "$2"', wp.command(w)[0])
         self.assertEqual(wp.command(w)[1], 'gpt-5.5')
-        w = MagicMock(model='claude/opus', plan=MagicMock(engine='claude'))
+        w = MagicMock(model='claude/opus', plan=MagicMock(engine='claude'), contained=False)
         cmd, pick = wp.command(w)
         self.assertIn('claude -p "$1" --model "$2" --dangerously-skip-permissions', cmd)
         self.assertEqual(pick, 'opus')

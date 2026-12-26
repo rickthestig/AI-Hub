@@ -63,7 +63,7 @@ class PluginSingleTests(unittest.TestCase):
   ws=[w for w in store.widgets_get()['widgets'] if w.get('plugin')]
   self.assertEqual([w['id'] for w in ws],['p_release-helper_board-now','p_release-helper_release-links'])
   self.assertTrue(all(not w['mine'] and w['by']=='the Release helper plugin' for w in ws))
-  lay=store.widget_layout_set('projects',dict(order=['p_release-helper_board-now','right-now']))
+  lay=store.widget_layout_set('projects',dict(v=2,order=['p_release-helper_board-now','right-now']))
   self.assertEqual(lay['layouts']['projects']['order'][0],'p_release-helper_board-now')
   for op in (lambda: store.widget_delete('p_release-helper_board-now'),lambda: store.widget_save(dict(kind='note',title='x',text='y'),id='p_release-helper_board-now')):
    with self.assertRaises((ValueError,Forbidden)): op()
@@ -81,7 +81,7 @@ class PluginSingleTests(unittest.TestCase):
  def test_a_zip_installs_and_removing_takes_its_widgets_off_every_layout(self):
   store.plugin_install(zip_b64=zipped(sample(id='zip-helper')))
   store.plugin_turn_on('zip-helper',approve=ALL)
-  store.widget_layout_set('projects',dict(order=['p_zip-helper_release-links']))
+  store.widget_layout_set('projects',dict(v=2,order=['p_zip-helper_release-links']))
   store.plugin_remove('zip-helper')
   self.assertNotIn('p_zip-helper_release-links',store.widgets_get()['layouts']['projects']['order'])
   with self.assertRaises(ValueError): store.plugin_remove('agent-kit')   # bundled ones are turned off instead

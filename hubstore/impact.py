@@ -35,6 +35,7 @@ from hubstore.deps import DEP_SKIP_DIRS, _dp_blob, _dp_entry, _dp_toml, dep_file
 from hubstore.formats import _cut
 from hubstore.lookups import _granted, _manifest, project
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project
 from hubstore.revisions import HOUSEKEEPING
 
 IM_META='impact'
@@ -279,7 +280,7 @@ def _alert(fids):
     if r: out.append((r,_people(c,r['target'],r['source'])))
   for r,people in out:
    v=_view(r,names)
-   notify_event('impact',_cut(f"Check {v['target_name']}: {v['source_name']} changed",80),v['text'],people=people,open='#project/'+r['target'])
+   notify_event('impact',_cut(f"Check {v['target_name']}: {v['source_name']} changed",80),v['text'],people=people,open=place_project(r['target'],'overview','impact-panel'))
  except Exception: pass
 def _tidy(c,now):
  c.execute("DELETE FROM impact_flags WHERE state<>'open' AND closed_at<?",(now-IM_CLOSED_DAYS*86400,))

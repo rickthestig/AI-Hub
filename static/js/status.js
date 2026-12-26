@@ -4,7 +4,8 @@ function statusTools(may){
   if($('status-tools'))return;
   const tools=el('div');
   tools.id='status-tools';
-  $('status-grid').after(tools);
+  const more=$('status-view').querySelector('.status-more');   // 1.287.0: the parts that fold stand last, after the widgets; the weekly digest is the first of them
+  if(more)more.prepend(tools);else $('status-grid').after(tools);
   function section(title,load){
     const panel=el('details'),body=el('div'),refresh=el('button','Refresh','sm');
     refresh.type='button';
@@ -88,7 +89,7 @@ async function statusLoad(){
   $('usage-list').replaceChildren(...(usage.length?usage.map(r=>el('p',r.label+' · '+r.agent+' · limit reported '+new Date(r.observed*1000).toLocaleString()+(r.resets?' · expected reset '+new Date(r.resets*1000).toLocaleString():'')+(r.counts?' · '+r.counts:''))):[el('p','No limits reported yet.')]));
   fold($('usage-list'),{keep:8,noun:'limits'});
   if(!$('status-grid').children.length){
-    $('status-grid').replaceChildren(...skelStats(12));
+    $('status-grid').replaceChildren(...skelStats(6));
     $('status-handoffs').replaceChildren(...skelRows(2));$('task-list').replaceChildren(...skelRows(3));
   }
   const [s,tasks,devices,handoffs]=await Promise.all([
@@ -109,7 +110,7 @@ async function statusLoad(){
     stat('stored files',s.blobs),
     stat('devices seen in 24 h',`${s.devices_seen_24h} of ${s.devices}`),
     statusPop(stat('pending tasks',s.tasks_pending,s.tasks_pending?'warn':''),'tasks'),
-    statusPop(stat('failed tasks (7 d)',s.tasks_failed_7d,s.tasks_failed_7d?'bad':''),'tasks'),
+    statusPop(stat('tasks that still fail',s.tasks_failed_7d,s.tasks_failed_7d?'bad':''),'tasks'),
     statusPop(stat('pending handoffs',s.handoffs_pending,s.handoffs_pending?'info':''),'handoffs'),
     stat('skills',s.skills),
     stat('memories',s.memories??0),
@@ -136,16 +137,40 @@ async function statusLoad(){
     // Backups: a verified copy of the database, made on a schedule; this makes one now.
     const line=el('div',undefined,'backup-line');
     if(may('backup_now')){
-      const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored';
+      const now=el('button','Back up now','sm');now.type='button';now.title='Copy the database now and check that the copy can be restored. Backups stay on the server and are never downloadable here.';
       now.onclick=run(async()=>{await api('backup_now');notice('Backup made.');await statusAgain()});
       line.append(now);
     }
-    line.append(el('small',bk.last_error?'Last attempt failed: '+bk.last_error:'Backups stay on the server and are never downloadable here.','muted'));warn.append(line);
+    // 1.287.0: the button stands beside Refresh; a line under the heading only when the last one failed
+    const head=$('status-refresh').parentNode,old=head.querySelector('.backup-line');if(old)old.remove();
+    if(line.children.length)$('status-refresh').before(line);
+    if(bk.last_error)warn.append(el('p','The last backup failed: '+bk.last_error,'warn-text'));
   }
-  warn.hidden=!(bk||(!wrong&&s.warnings&&s.warnings.length));
+  warn.hidden=!warn.children.length;
   statusTasksDraw(tasks,devices);
   statusHandoffsDraw(handoffs);
-  await usageDone;statusUsageTiles(seq);
+  statusFigures();
+  await usageDone;statusUsageTiles(seq);statusFigures();
+  if(typeof openDoorTile==='function')await openDoorTile($('status-grid'),seq,at=>at===statusSeq);   // 1.270.0: static/js/open-doors.js
+  statusFigures();
+}
+/* 1.287.0: six figures at first, with every figure that asks for a look; the rest one press away. The choice stays while the page is open. */
+const STATUS_FIRST=['pending tasks','tasks that still fail','last backup','free disk','devices seen in 24 h'];
+let statusAllFigures=false;
+function statusFigures(){
+  const grid=$('status-grid');if(!grid)return;
+  let extra=0;
+  for(const t of grid.children){
+    const name=t.querySelector('small'),said=name?name.textContent:'',first=STATUS_FIRST.includes(said)||said.startsWith('reported cost')||t.classList.contains('warn')||t.classList.contains('bad');
+    t.classList.toggle('stat-extra',!first);if(!first)extra++;
+  }
+  grid.classList.toggle('is-all',statusAllFigures);
+  let b=$('status-all');
+  if(!b){
+    b=el('button',undefined,'sm ghost');b.id='status-all';b.type='button';b.setAttribute('aria-controls','status-grid');grid.after(b);
+    b.onclick=()=>{statusAllFigures=!statusAllFigures;statusFigures()};
+  }
+  b.hidden=!extra;b.textContent=statusAllFigures?'Show fewer figures':`Show all ${grid.children.length} figures`;b.setAttribute('aria-expanded',String(statusAllFigures));
 }
 // 1.74.0: a figure that opens its breakdown (popupTile in static/js/settings-page.js); a plain figure on a page without pop-ups.
 let statusSeq=0;
@@ -227,7 +252,7 @@ function renderTasks(tasks,devices){
     }else if(t.waits)cell.append(el('span',t.waits,'muted'));   // 1.241.1: why a held one is held
     const st=el('td');st.append(pill(t.status));
     const when=el('td');when.append(timeEl(at));
-    tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':t.kind==='wake'?'None (a wake signal)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name&&t.kind!=='wake'?' · '+t.name:''}`),st,when,cell);
+    tr.append(el('td',t.kind==='update'?'All (client update)':t.kind==='usage_backfill'?'All (token backfill)':t.kind==='wake'?'None (a wake signal)':t.kind==='undo'?'None (undo on that computer)':t.kind==='save_here'?'None (Save it now)':(names[t.project]||t.project)),el('td',labels[t.target]||t.target),el('td',`${t.kind}${t.name&&!['wake','undo','save_here'].includes(t.kind)?' · '+t.name:''}`),st,when,cell);
     body.append(tr);
   }
   table.append(thead,body);

@@ -36,7 +36,7 @@ function boardLivePart(t){
     pause.hidden=v.state==='paused';resume.hidden=v.state!=='paused';
     history.replaceChildren();
     for(const s of v.steers||[]){
-      const li=el('li');li.append(timeEl(s.at),' '+(s.by||'Someone')+': '+(s.kind==='wrap'&&s.text==='price'?'Stop at its price':(BOARD_STEER_WORDS[s.kind]||s.kind)+(s.text?' "'+s.text+'"':''))+' ('+(s.state==='waiting'?'waiting for the computer':s.state==='sent'?'with the computer':s.state)+(s.result?': '+s.result:'')+')');
+      const li=el('li');li.append(timeEl(s.at),' '+(s.by||'Someone')+': '+(s.kind==='wrap'&&s.text==='price'?'Stop at its price':s.text==='circle'&&['pause','wrap'].includes(s.kind)?(s.kind==='pause'?'Pause':'Stop')+', because it goes in circles':(BOARD_STEER_WORDS[s.kind]||s.kind)+(s.text?' "'+s.text+'"':''))+' ('+(s.state==='waiting'?'waiting for the computer':s.state==='sent'?'with the computer':s.state)+(s.result?': '+s.result:'')+')');
       history.append(li);
     }
     history.previousSibling.hidden=!(v.steers||[]).length;

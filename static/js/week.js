@@ -1,4 +1,4 @@
-/* The week (hub 1.242.0; hubstore/week.py, docs/week.md): what runs next as seven days, opened from Home's What runs next and from Jump to.
+/* The week (hub 1.242.0; hubstore/week.py, docs/week.md): what runs next as seven days, opened from the notification pane's Coming up and from Jump to.
    Routines, flows, scheduled tests, automation and update windows, what is sent later and board work with "not before", each on the day it falls on
    in your time zone, a list on a phone and columns on a wide screen. Runs of one thing on one day are one line with their count. Pressing a
    line opens what it is. Reading it sends nothing. Every top-level name starts with week. Nothing here uses innerHTML. */
@@ -10,6 +10,7 @@ function weekDayName(date,today){
   return n===0?'Today, '+name:n===1?'Tomorrow, '+name:name;
 }
 function weekTimes(i){
+  if(i.all_day)return i.late?'Late':'Due that day';   // hub 1.262.0: a task for a person
   if(i.count===1)return weekClock(i.at)+(i.until?' to '+weekClock(i.until):'');
   return i.count<=3?i.times.map(weekClock).join(', '):`${i.count} times, ${weekClock(i.at)} to ${weekClock(i.last)}`;
 }
@@ -22,6 +23,7 @@ function weekGo(i){
   if(i.kind==='window')return may('control_get')?project('automation'):null;
   if(i.kind==='later')return may('later_list')&&typeof laterOpen==='function'?()=>laterOpen(i.id,()=>weekOpen()):null;
   if(i.kind==='task')return typeof boardOpen==='function'?()=>boardOpen(i.id):null;
+  if(i.kind==='person')return may('people_task_get')&&typeof pplOpen==='function'?()=>pplOpen(i.id):null;
   if(i.kind==='update')return typeof openHubSettings==='function'?()=>openHubSettings('updates'):null;
   return null;
 }
@@ -39,15 +41,15 @@ function weekItem(i,kinds,close){
   const go=weekGo(i),n=el(go?'button':'div',undefined,'week-item week-'+i.kind);
   if(go){n.type='button';n.onclick=run(async()=>{close();await go()})}
   const top=el('span',undefined,'week-when');top.append(el('b',weekTimes(i)));
-  n.append(top,el('span',i.name,'week-name'),el('small',[({routine:'Routine',flow:'Flow',test:'Scheduled test',window:'Automation window',update:'Update window',later:'Sent later',task:'Board, not before'})[i.kind]||kinds[i.kind]||i.kind,i.project_name].filter(Boolean).join(' · '),'muted'));
-  if(i.hosts&&i.hosts.length)n.append(el('small','→ '+i.hosts.join(', '),'muted'));
+  n.append(top,el('span',i.name,'week-name'),el('small',[({routine:'Routine',flow:'Flow',test:'Scheduled test',window:'Automation window',update:'Update window',later:'Sent later',task:'Board, not before',person:'Task for a person'})[i.kind]||kinds[i.kind]||i.kind,i.project_name].filter(Boolean).join(' · '),'muted'));
+  if(i.hosts&&i.hosts.length)n.append(el('small',(i.kind==='person'?(i.hosts[0]==='You'?'Yours':'For '+i.hosts[0]):'→ '+i.hosts.join(', ')),'muted'));
   if(i.reason)n.append(el('small','Would not run now: '+i.reason,'warn-text'));
   if(i.note)n.append(el('small',i.note,'muted'));
   return n;
 }
 function weekDraw(body,g,close){
   const top=el('p',undefined,'muted small-note'),grid=el('div',undefined,'week-grid'),kinds=[...new Set(g.days.flatMap(d=>d.items.map(i=>i.kind)))];
-  top.textContent=(g.total?'':'Nothing is planned for the next seven days. Give a routine or a flow a schedule, send a quick task later, or give a board task a "not before", and it shows here. ')+`Times are in ${g.zone}. Reading this sends nothing.`;
+  top.textContent=(g.total?'':'Nothing is planned for the next seven days. Give a routine or a flow a schedule, send a quick task later, give a board task a "not before", or give a person a task with a date, and it shows here. ')+`Times are in ${g.zone}. Reading this sends nothing.`;
   const chips=el('div',undefined,'week-kinds');chips.setAttribute('role','group');chips.setAttribute('aria-label','Show');
   if(kinds.length>1)for(const k of kinds){
     const b=el('button',g.kinds[k]||k,'chip');b.type='button';b.setAttribute('aria-pressed',String(!weekHidden.has(k)));
@@ -59,7 +61,8 @@ function weekDraw(body,g,close){
     if(!items.length)s.append(el('p',d.items.length?'Hidden by your choice above':'Nothing planned','muted small-note'));
     return s;
   }));
-  fill();body.replaceChildren(top,...(chips.children.length?[chips]:[]),grid);
+  const room=typeof roomWeek==='function'?roomWeek(g,x=>{const go=weekGo(x);return go&&(async()=>{close();await go()})}):null;   // hub 1.274.0: what waits for room in a plan has no time
+  fill();body.replaceChildren(top,...(room?[room]:[]),...(chips.children.length?[chips]:[]),grid);
 }
 async function weekOpen(){
   let d=$('week-dialog');

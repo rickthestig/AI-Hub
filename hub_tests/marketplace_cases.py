@@ -206,7 +206,7 @@ class MarketReviewTests(MarketBase):
   super().setUp()
   publish('mkt-rev',{'SKILL.md':skill_md('mkt-rev')}); store.market_list_add('skill','mkt-rev')
   store.market_hub_set(publish=True); self.tok=store.market_key_new('Friend')['made']['key']
-  self.me=store.market_get()['key']['fingerprint']
+  store.market_feed_read(self.tok); self.me=store.market_get()['key']['fingerprint']   # the first reading makes this hub's signing key
  def review(self,rating=4,text='Works well',signer=None,at=None,publisher=None,**kw):
   s=signer or self.other.signer
   st=mk.mk_review_statement(publisher or self.me,kw.get('kind','skill'),kw.get('name','mkt-rev'),'1',rating,text,'Other hub',s.fingerprint,at)

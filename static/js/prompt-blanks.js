@@ -58,7 +58,7 @@ function pbForm(fields,answers,changed){
 function pbShow(node,text,words){node.replaceChildren(...pbParts(text).map(p=>typeof p==='string'?document.createTextNode(p):words.has(pbKey(p.name))?document.createTextNode(words.get(pbKey(p.name))):el('mark',p.raw,'pb-open')))}
 let pbDialogs=0;
 /* Ask for the blanks and show the finished text. answers: a function that reads what you answered last time. texts: [[heading, text], ...] */
-function pbAsk({title,fields,answers,texts,yes}){
+function pbAsk({title,fields,answers,texts,yes,words}){   // words (1.305.0): answers {values, words} instead of the values alone
   return new Promise(resolve=>{
     const d=el('dialog',undefined,'pb-dialog'),form=el('form'),head=el('div',undefined,'dialog-head'),h=el('h2',title),body=el('div',undefined,'dialog-body'),acts=el('div',undefined,'actions');
     h.id='pb-title-'+(++pbDialogs);d.setAttribute('aria-labelledby',h.id);head.append(h,el('p','What you fill in is remembered for next time, except what looks like a password or key.','muted small-note'));
@@ -67,7 +67,7 @@ function pbAsk({title,fields,answers,texts,yes}){
     body.append(f.box,err,...views.flatMap(v=>[el('h3',v.label),v.node]));
     let got=null;const no=el('button','Cancel');no.type='button';no.onclick=()=>shut(d);const go=el('button',yes,'primary');go.type='submit';acts.append(no,go);
     form.append(head,body,acts);d.append(form);
-    form.onsubmit=e=>{e.preventDefault();const open=f.missing();if(open.length){err.textContent='Fill in '+open.join(', ')+' first.';err.hidden=false;f.focus(open[0]);return}got=f.values();shut(d)};
+    form.onsubmit=e=>{e.preventDefault();const open=f.missing();if(open.length){err.textContent='Fill in '+open.join(', ')+' first.';err.hidden=false;f.focus(open[0]);return}got=words?{values:f.values(),words:f.words()}:f.values();shut(d)};
     d.addEventListener('cancel',e=>{e.preventDefault();shut(d)});d.addEventListener('close',()=>{d.remove();resolve(got)});
     document.body.append(d);draw();openDialog(d);f.focus();
     if(answers)Promise.all([answers(),f.ready()]).then(([a])=>{f.set(a.answers||{});draw()}).catch(()=>{});   // without them each starts as its default

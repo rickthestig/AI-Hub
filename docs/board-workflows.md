@@ -17,4 +17,4 @@ Use **Send now** to verify a first result. Check **Runs** for history. A schedul
 
 ## Interrupted workers
 
-For repeatable tasks, enable worker leases in Board settings and verify another eligible receiver is online. An expired attempt can be reassigned from the latest saved project state. Unsaved edits and running processes stay on the original machine. A patch already saved without a successful reply goes to **Needs you**. Check external effects before retrying.
+For repeatable tasks, enable worker leases in Settings, Tasks and board and verify another eligible receiver is online. An expired attempt can be reassigned from the latest saved project state. Unsaved edits and running processes stay on the original machine. A patch already saved without a successful reply goes to **Needs you**. Check external effects before retrying.

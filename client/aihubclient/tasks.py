@@ -50,6 +50,7 @@ from .task_agents import candidates, _limit_hit, run_agent, _files_note, _change
 from . import task_live  # aihub-1.60.0: watch and steer (hub 1.122.0)
 from . import task_files, task_talk  # aihub-1.93.0: files that came with a task, and conversations (hub 1.241.0)
 from . import run_cost  # aihub-1.97.0: what a run uses, while it runs (hub 1.257.0)
+from . import effort  # aihub-1.98.0: how hard the agent thinks, when the hub says so (hub 1.268.0)
 from . import receiver_outbox as outbox, receiver_tidy  # aihub-1.90.0: answers kept until the hub has them; how a run ended
 
 try:
@@ -423,15 +424,26 @@ def _execute_entries(hub, t, ms, entries, reg, folder, allow, minutes, runtime, 
         env['AIHUB_TASK_ID'] = t['id']   # aihub-1.53.1: the MCP bridge tags the worker's own saves so the hub can fence them by the lease
         _check_lease(t)
         task_talk.tell(hub, t, agent=entry['agent'])
+        entry = effort.give(hub, ms, reg[entry['agent']], entry, t)   # aihub-1.98.0: as it was, unless the claim names a step
         live = task_live.current(t['id'])
-        if live:   # aihub-1.60.0: what it prints goes to the task's pop-up, and a person may nudge, pause or take over the run
-            live.values = values
-            spec = reg[entry['agent']]
-            with live.meter.during(run_cost.on_computer(entry['agent'], folder, env)) if live.meter else contextlib.nullcontext():   # aihub-1.97.0
-                code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
-                                               else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, env, live)
-        else:
-            code, out, err = run_agent(command(entry), folder, minutes, env)
+        while True:
+            started, run_env = time.monotonic(), effort.environment(entry, env)
+            if live:   # aihub-1.60.0: what it prints goes to the task's pop-up, and a person may nudge, pause or take over the run
+                live.values = values
+                spec = reg[entry['agent']]
+                with live.meter.during(run_cost.on_computer(entry['agent'], folder, run_env)) if live.meter else contextlib.nullcontext(), \
+                    live.circles.during(entry['agent'], run_cost.on_computer(entry['agent'], folder, env), folder) if live.circles else contextlib.nullcontext():   # aihub-1.97.0, aihub-1.98.0
+                    code, out, err = task_live.run(lambda note, so_far, spec=spec, entry=entry: command(entry) if note is None
+                                                   else task_live.continue_argv(ms, spec, entry, note, so_far), folder, minutes, run_env, live)
+            else:
+                code, out, err = run_agent(command(entry), folder, minutes, run_env)
+            # aihub-1.98.0: an agent that did not take the step it was told runs once more without it (then `think` is gone: never a third time)
+            plain = None if live and (live.wrapped or live.priced) else effort.refused(hub, ms, reg[entry['agent']], entry, t, code, out, err, time.monotonic() - started)
+            if plain is None:
+                effort.ignored(hub, ms, reg[entry['agent']], entry, t, err)
+                break
+            _check_lease(t)
+            entry = plain
         out, err = _scrub(hub, out, values), _scrub(hub, err, values)
         with (folder / 'run.log').open('a', encoding='utf-8') as f:
             f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")

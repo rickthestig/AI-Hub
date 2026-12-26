@@ -317,6 +317,9 @@ other machine when one refuses the connection; during the seconds before a stand
 - `python -m hubstore.ha check` is the container healthcheck above. It passes when this instance checked in recently, and when it is the
   active one, also answers its own `/healthz`.
 
+A standby has a data folder of its own. When it takes over for the first time, the audit trail gets an entry, and an alert for a week, that the mark
+beside the database is gone: that is the takeover ([signed-audit-trail.md](signed-audit-trail.md)). Both hubs need the same web token for the signatures to go on.
+
 ## Backups and restoring
 
 - The hub's backups stay SQLite files, so they can be opened, checked and put back without PostgreSQL.

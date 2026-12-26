@@ -2,6 +2,7 @@
 // Hub 1.224.0 (static/js/whats-new.js with the real static/js/markdown.js): after an update a card shows a few lines and the notes open
 // drawn as Markdown, never as raw text or markup; it shows once per person (the seen version is a synced choice, and one seen elsewhere
 // takes the card away here); someone new gets no backlog; a hub without notes, a refusal or a failed read shows nothing.
+// Hub 1.269.0: the card is short: the version and only the names of up to four things, in one run of text.
 // Hub 1.227.0 (section 8): the Settings menu has "What's new" just above Help for someone who may read release notes; focus goes back to
 // the Settings button when the notes close, and Help can ask for the notes to wait until it has closed.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
@@ -13,7 +14,7 @@ const answer=(after,version,versions)=>({version,after,available:true,more:0,
   highlights:versions.slice(0,2).flatMap(v=>[{version:v,text:'**A list of shortcuts.** Press ? to see every key.'},{version:v,text:'**Jump to everywhere.** Also in the `Classic` look.'}]).slice(0,4)});
 function make(opts={}){
   const p=page();
-  const header=p.make('header');header.id='page-header';p.main.append(header);
+  const pane=p.make('div');pane.id='notes-new';p.main.append(pane);   // the top of the notification pane (static/js/recent-messages.js)
   p.env.whatsNewNoStart=true;p.env.asked=[];
   p.env.portalWho=async()=>opts.who===undefined?{role:'owner'}:opts.who;
   p.env.portalMay=()=>opts.may!==false;
@@ -38,15 +39,14 @@ p=make({seen:'',answer:after=>answer(after,'1.224.0',[])});
 assert.equal(await check(p),'new');assert.equal(p.local.getItem('aihub-seen-version'),'1.224.0');assert.equal(p.document.getElementById('whats-new'),null);
 assert.deepEqual(p.env.asked,[['release_notes','']]);
 
-// 2. After an update: the card, with up to four lines drawn from Markdown, above the page's heading. It is not a pop-up.
+// 2. After an update: the card on top of the notification pane, with the names of up to four things and nothing of what they do. It is not a pop-up.
 p=make({seen:'1.220.0',answer:after=>answer(after,'1.224.0',['1.224.0','1.223.0','1.222.0'])});
 assert.equal(await check(p),'card');
-const card=p.document.getElementById('whats-new');assert(card);assert.equal(card.tag,'section');assert.equal(p.main.children.indexOf(card)+1,p.main.children.indexOf(p.document.getElementById('page-header')));
-assert.equal(card.getAttribute('aria-labelledby'),'whats-new-title');assert.equal(p.document.getElementById('whats-new-title').textContent,"What's new");
-assert(p.text(card).includes('This hub now runs version 1.224.0. You last saw version 1.220.0.'));
-const items=card.querySelector('.whats-new-list').children;assert.equal(items.length,4);
-assert.equal(items[0].children[0].tag,'strong');assert.equal(items[0].children[0].children[0].textContent,'A list of shortcuts.');
-assert(!p.text(items[0]).includes('**'),'no raw Markdown marks');assert.equal(items[1].querySelector('code').textContent,'Classic');
+const card=p.document.getElementById('whats-new');assert(card);assert.equal(card.tag,'section');assert.equal(card.parentNode.id,'notes-new');
+assert.equal(card.getAttribute('aria-labelledby'),'whats-new-title');assert.equal(p.document.getElementById('whats-new-title').textContent,"What's new in version 1.224.0");
+assert.equal(p.document.getElementById('whats-new-title').title,'You last saw version 1.220.0.');
+assert.equal(card.querySelector('.whats-new-names').textContent,'A list of shortcuts · Jump to everywhere · A list of shortcuts · Jump to everywhere');
+assert.deepEqual(p.walk(card).filter(n=>n.tag==='button').map(n=>n.textContent),['See all changes','Dismiss']);assert.equal(p.walk(card).filter(n=>['ul','li'].includes(n.tag)).length,0);
 assert.equal(p.walk(p.body).filter(n=>n.tag==='dialog').length,0,'a card, not a pop-up');
 assert.equal(p.local.getItem('aihub-seen-version'),'1.220.0','showing it is not seeing it: it stays until dismissed');
 assert.deepEqual(p.env.asked,[['release_notes','1.220.0']]);
@@ -64,6 +64,21 @@ assert(p.text(body).includes('<script>alert(1)</script>'),'markup shows as the w
 assert(p.walk(body).some(n=>n.tag==='pre'&&p.text(n).includes('# not a heading')),'a # inside a code block is left alone');
 const a=p.walk(body).find(n=>n.tag==='a');assert.equal(a.href,'https://example.org/x');assert.equal(a.rel,'noopener noreferrer');
 assert.equal(p.document.getElementById('whats-new'),null);assert.equal(p.local.getItem('aihub-seen-version'),'1.224.0');
+// The name of a thing: its bold lead, or its first few words. No marks of Markdown, no full stop, and a long one ends at a word.
+p=make({answer:()=>({})});
+for(const [text,want] of [['**Going in circles.** An agent that repeats a step is paused.','Going in circles'],['**Messages say where the board\'s settings are:** Settings, Tasks and board.','Messages say where the board\'s settings are'],
+  ['**Home, Deploys** shows the step a deploy is at.','Home, Deploys'],['**The `aihub.py undo` command.** It lists the moments.','The aihub.py undo command'],['**What changed?** See it.','What changed?'],
+  ['In Setup and routing, **Change the rules** no longer touches the row below it.','In Setup and routing, Change the rules…'],['Two fixes, see [the guide](docs/x.md).','Two fixes, see the guide'],
+  ['**A shared project no longer loses work when the other hub comes back from a backup.** More.','A shared project no longer loses work when the other…'],['<b>x</b> is text','<b>x</b> is text'],['','']]){p.env.t=text;assert.equal(p.run('whatsNewName(t)'),want)}
+// Four long names still fit: 54 letters each at most (their widths: docs/pending/four-design-changes-2026-12-23.md).
+p.env.t='**'+'word '.repeat(40)+'.** x';assert(p.run('whatsNewName(t)').length<=55);
+// A version with nothing new says so before the names, or "Sub agents" would read as something new.
+const only=(section,lines)=>{const text='# AI Hub 1.268.2\n\nMore small things put right.\n\n## '+section+'\n\n'+lines.map(l=>'- '+l).join('\n')+'\n\n## Updating\n\n- Nothing to set.\n';
+  return {version:'1.268.2',after:'1.268.1',available:true,more:0,notes:[{version:'1.268.2',title:'AI Hub 1.268.2',text,cut:false}],highlights:lines.map(text=>({version:'1.268.2',text}))}};
+const drawn=async r=>{const q=make({seen:'1.268.1',answer:()=>r});assert.equal(await check(q),'card');return q.document.getElementById('whats-new').querySelector('.whats-new-names')?.textContent};
+assert.equal(await drawn(only('Changed',['**Messages say where the settings are:** x','**Sub agents** says why.'])),'Changed: Messages say where the settings are · Sub agents');
+assert.equal(await drawn(only('Fixed',['**Home:** lessons.'])),'Fixed: Home');assert.equal(await drawn(only('New',['**Undo on a computer.** x'])),'Undo on a computer');
+assert.equal(await drawn({...only('Changed',[]),highlights:[]}),undefined,'no names: the version and the buttons alone');
 // 4. Dismiss settles it too; the next page load asks and shows nothing.
 p=make({seen:'1.223.0',answer:after=>answer(after,'1.224.0',after==='1.223.0'?['1.224.0']:[])});
 await check(p);p.document.getElementById('whats-new-dismiss').click();

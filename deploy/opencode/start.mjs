@@ -60,8 +60,10 @@ const cache = writable('/task/cache') ? '/task/cache' : '/tmp/home/.cache';
 mkdirSync(cache,{recursive:true});
 const caches = {XDG_CACHE_HOME:cache, UV_CACHE_DIR:cache+'/uv', PIP_CACHE_DIR:cache+'/pip', npm_config_cache:cache+'/npm',
   COREPACK_HOME:cache+'/corepack', GOCACHE:cache+'/go-build', GOMODCACHE:cache+'/go-mod'};
+// Hub 1.283.0: the project's own opencode.json and .opencode stay out of a run with nobody there (client aihub-1.100.0, contained.py).
+const own = process.env.PROJECT_SETTINGS==='leave' ? {OPENCODE_DISABLE_PROJECT_CONFIG:'1'} : {};
 const proc=spawn('opencode',['serve','--hostname','0.0.0.0','--port','4096'],{
-  env:{...process.env,...caches,OPENCODE_SERVER_PASSWORD:token},stdio:'inherit'});
+  env:{...process.env,...caches,...own,OPENCODE_SERVER_PASSWORD:token},stdio:'inherit'});
 proc.on('exit',code=>process.exit(code??1));
 process.on('SIGTERM',()=>proc.kill('SIGTERM'));
 setTimeout(()=>proc.kill('SIGKILL'),Number(process.env.LIFETIME)*1000).unref();

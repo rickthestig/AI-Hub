@@ -39,6 +39,7 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS board_timings(id INTEGER PRIMARY KEY AUTOINCREMENT,task TEXT NOT NULL,handoff TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL,
   at REAL NOT NULL,seconds REAL NOT NULL,shown REAL);
  CREATE INDEX IF NOT EXISTS board_timings_kind ON board_timings(kind,at);
+ CREATE INDEX IF NOT EXISTS board_timings_task ON board_timings(task);
  CREATE TABLE IF NOT EXISTS board_progress(handoff TEXT PRIMARY KEY,at REAL NOT NULL);
  ''')
 
@@ -143,6 +144,8 @@ def _quiet(c,t,h,beat,progress,now,s):
  if h['lease_until'] and h['lease_until']<now: lease='lost'
  elif beat: lease='late' if st and now-beat>=st*60 else 'healthy'
  live=c.execute('SELECT text,client FROM board_live WHERE handoff=?',(t['handoff'],)).fetchone() if t['handoff'] else None
+ from hubstore.circles import circle_paused
+ if live and circle_paused(c,t['handoff']): live=None   # 1.267.0: it waits for its owner
  if not live or not live['client']: return dict(lease=lease,quiet_for=None,quiet_allowed=None)
  last=progress or h['claimed'] or now
  allowed=(s or {}).get('quiet_alert_minutes',0)*60
@@ -166,6 +169,7 @@ def _alert(p,s,now):
 def pickup_alerts(c,s,now,label=lambda c,t:''):
  """Board tick: alert once per hand-off that has passed a threshold. Returns how many alerts went."""
  from hubstore.notify_send import notify_event
+ from hubstore.places import place_task
  if not (s.get('unclaimed_alert_minutes') or s.get('stalled_alert_minutes') or s.get('quiet_alert_minutes')): return 0
  sent=0
  for t in c.execute("SELECT * FROM board_tasks WHERE status IN ('underway','review') AND handoff NOT IN ('','api')").fetchall():
@@ -179,7 +183,7 @@ def pickup_alerts(c,s,now,label=lambda c,t:''):
   elif p['alert']=='quiet': text=f"{who} still checks in, but has printed nothing for {mins} minutes: it may be stuck on a long step (it is not handed out again)"
   else: text=f"{who} took it and has not checked in for {mins} minutes"
   c.execute('INSERT INTO board_events(task,at,text) VALUES(?,?,?)',(t['id'],now,text))
-  notify_event('board','Board work '+{'unclaimed':'not picked up','quiet':'quiet for a long time'}.get(p['alert'],'stalled'),f"{t['title']}: {text}")
+  notify_event('board','Board work '+{'unclaimed':'not picked up','quiet':'quiet for a long time'}.get(p['alert'],'stalled'),f"{t['title']}: {text}",open=place_task(t['id']))
   sent+=1
  c.execute('DELETE FROM board_pickup_alerts WHERE at<?',(now-TIMINGS_DAYS*86400,))
  c.execute("DELETE FROM board_progress WHERE handoff NOT IN (SELECT handoff FROM board_tasks WHERE status IN ('underway','review'))")
@@ -224,7 +228,7 @@ def mark_shown(now=None,seen=None):
     c.execute("INSERT INTO board_timings(task,handoff,kind,at,seconds) SELECT task,handoff,'shown',?,? FROM board_timings WHERE id=?",(now,r['seconds']+(now-r['at']),r['id']))
    if rows:
     old=c.execute('SELECT id FROM board_timings ORDER BY id DESC LIMIT 1 OFFSET ?',(TIMINGS_KEEP,)).fetchone()
-    if old: c.execute('DELETE FROM board_timings WHERE id<=?',(old[0],))
+    if old: c.execute('DELETE FROM wl_sums WHERE task IN (SELECT task FROM board_timings WHERE id<=?)',(old[0],)); c.execute('DELETE FROM board_timings WHERE id<=?',(old[0],))   # 1.275.0: what the Work Log keeps was made from them too (hubstore/work_sum.py)
    return len(rows)
  except Exception: return 0
 

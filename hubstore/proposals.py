@@ -23,6 +23,7 @@ Limits: PROPOSALS_OPEN waiting changes on the hub, PROPOSALS_PER_KEY per key, PR
 outcome (not their edits) for proposals_mine, the newest PROPOSALS_KEPT."""
 import json, secrets, time
 from hubstore.approvals import _gone, approvals_decider, approvals_mine_source, approvals_source
+from hubstore.blobs import _sizes
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.git_link import GL_SUBJECTS, _gl_choices, _gl_may, _gl_row, _gl_settings, _gl_subject, _gl_subjects, _gl_text
@@ -30,6 +31,7 @@ from hubstore.holders import _key_label, _person_of, holder as _holder
 from hubstore.lookups import _manifest, _multi_user, project
 from hubstore.notify import notify_wanted
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision
 from hubstore.patches import MAX_EDITS, _apply, patch_files
 from hubstore.policy import Forbidden
 from hubstore.reviews import DIFF_SOURCES, _udiff
@@ -40,6 +42,8 @@ from hubstore.secret_checks import secret_gate
 CR_ACTIONS=('save','propose'); CR_RANK={'save':1,'propose':2}
 DECIDE_GUARDS=[]   # 1.168.0: fn(c,row) raising ValueError keeps a yes from landing a change (hubstore/maint_fix.py: a repair not verified)
 ITEM_EXTRAS=[]     # 1.168.0: fn(c,row) -> dict of extra fields on the inbox item (a repair's verification)
+MADE=[]            # 1.272.0: fn(c,id) in the transaction that makes a change (hubstore/new_packages.py)
+LANDED=[]          # 1.271.0: fn(c,id,revision) in the transaction that writes down where a change landed (hubstore/take_out.py)
 CR_DEFAULTS=dict(owner='propose',people='propose',rules=[])   # what turning it on means, until the owner picks
 CR_RULES_MAX=50
 PROPOSALS_OPEN=500; PROPOSALS_PER_KEY=50; PROPOSALS_KEPT=200
@@ -156,7 +160,7 @@ def _cr_try(c,project_id,base_rev,edits):
  manifest,texts,done,conflicts,_=_apply(c,current,edits,base,others)
  return p['revision'],current,manifest,texts,done,conflicts
 def _candidate(c,project_id,base,auth,handoff,edits):
- # Never expose another key's unapproved edits to a receiver. 1.257.0: nor the half change of a run that was stopped at its price.
+ # Never expose another key's unapproved edits to a receiver. 1.257.0: nor the half change of a run that was stopped at its price, or (1.267.0) because it went in circles.
  claim=c.execute("SELECT h.* FROM prompt_handoffs h JOIN board_tasks t ON t.handoff=h.id "
                  "WHERE h.id=? AND h.claimed_by=? AND h.project=? AND h.status='claimed' "
                  "AND h.worker_proposal='' AND (h.lease_until=0 OR h.lease_until>?) AND t.status='underway'",
@@ -165,7 +169,8 @@ def _candidate(c,project_id,base,auth,handoff,edits):
   raise ValueError('Check needs a live worker and the current project revision')
  rows=c.execute("SELECT p.id,p.base_rev,p.edits FROM change_proposals p JOIN prompt_handoffs h ON h.worker_proposal=p.id "
                 "WHERE p.project=? AND p.key=? AND p.state IN ('open','landing') "
-                "AND NOT EXISTS(SELECT 1 FROM cost_stops s WHERE s.handoff=h.id AND s.state IN ('stopped','on')) ORDER BY p.id LIMIT 21",(project_id,auth)).fetchall()
+                "AND NOT EXISTS(SELECT 1 FROM cost_stops s WHERE s.handoff=h.id AND s.state IN ('stopped','on')) "
+                "AND NOT EXISTS(SELECT 1 FROM circle_runs s WHERE s.handoff=h.id AND s.state='stopped') ORDER BY p.id LIMIT 21",(project_id,auth)).fetchall()
  if len(rows)>20 or sum(len(r['edits']) for r in rows)>PROPOSAL_BYTES:
   raise ValueError('Review pending worker changes before testing more')
  combined=[]; seen=set()
@@ -255,12 +260,35 @@ def propose_change(project_id: str,base_revision: int,title: str,edits: list[dic
             (pid,project_id,title.strip(),body,base_revision,stored,auth,_cut(session or '',120),who,'open',len(changed),removes,now,now))
   if checked_candidate:
    c.execute('INSERT INTO worker_checks VALUES(?,?,?,?)',(pid,checked_candidate,json.dumps(tested['proposals']),now))
+  for fn in MADE: fn(c,pid)
   r=_cr_proposal(c,pid); deciders=_cr_deciders(c,project_id,auth); name=project(c,project_id)['name']
  if notify_wanted('approvals'):
   try: notify_event('approvals',f'Change waits for your yes: {_cut(title.strip(),80)}',f'{who} proposed a change to {name} ({len(changed)} file{"" if len(changed)==1 else "s"}). '
-                    'Open Settings, Approvals in the hub to see it and approve or decline it.',people=deciders)
+                    'Open Settings, Approvals in the hub to see it and approve or decline it.',people=deciders,open=place_decision('change:'+pid))
   except Exception: pass
  return {**_cr_brief(r),'changed':{p:done[p] for p in changed},**noted}
+def propose_here(project_id,base_revision,title,body,edits,who,bind=None):
+ """1.271.0: a change that the hub drew up for a person in the portal (hubstore/take_out.py): it waits in Approvals like any other and lands under the portal's
+ name. {"hash"} edits are taken too, for files the hub has already, so a binary file can come back. None when the project moved on from base_revision meanwhile:
+ nothing is made, and the caller works it out again. bind(c,id): in the same transaction."""
+ if not edits or len(edits)>MAX_EDITS: raise ValueError(f'A proposed change holds 1 to {MAX_EDITS} edits')
+ stored=json.dumps(edits)
+ if len(stored.encode('utf-8'))>PROPOSAL_BYTES: raise ValueError(f'A proposed change holds up to {PROPOSAL_BYTES>>20} MiB of edits')
+ noted=secret_gate('saves','web',{**{e['path']:e['content'] for e in edits if 'content' in e},'title':title,'body':body},project_id)
+ pid=secrets.token_hex(6); now=time.time()
+ with connect() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if project(c,project_id)['revision']!=base_revision: return None
+  _,current,manifest,texts,done,conflicts=_cr_try(c,project_id,base_revision,edits)
+  sent={e['hash'] for e in edits if 'hash' in e}; missing=sent-set(_sizes(c,sent))
+  if conflicts or missing: raise ValueError('Some of its files are not in the hub any more, so the change cannot be made')
+  if c.execute("SELECT count(*) FROM change_proposals WHERE state='open'").fetchone()[0]>=PROPOSALS_OPEN: raise ValueError(f'{PROPOSALS_OPEN} proposed changes already wait on this hub: decide some first')
+  c.execute('INSERT INTO change_proposals(id,project,title,body,base_rev,edits,key,session,who,state,files,removes,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (pid,project_id,title,_cut(body,BODY_MAX),base_revision,stored,'web','',_cut(who,120),'open',len(done),sum(1 for p in done if p not in manifest and p not in texts),now,now))
+  if bind: bind(c,pid)
+  for fn in MADE: fn(c,pid)
+  r=_cr_proposal(c,pid)
+ return {**_cr_brief(r),**noted}
 def _cr_proposal(c,id): return c.execute('SELECT * FROM change_proposals WHERE id=?',(id,)).fetchone()
 def _cr_deciders(c,project_id,key):
  try:
@@ -351,6 +379,7 @@ def _cr_diff(ref):
      status='changed' if old else 'added'
      diff,cut=_udiff(before or '',texts[path],path) if before is not None else (f'(binary file {path} replaced by text)\n',False)
     elif old and not new: status='removed'; before=_stored_text(c,old); diff,cut=_udiff(before,'',path) if before is not None else (f'(binary file {path})\n',False)
+    elif new and old!=new: status='changed' if old else 'added'; diff,cut=f'(binary file {path})\n',False   # 1.271.0: by its hash (propose_here)
     else: continue
     out[status].append(path); files.append(dict(path=path,status=status,diff=diff,truncated=cut))
   return dict(item,**out,unchanged=0,files=files,conflicts=conflicts,body=r['body'],latest=latest,changelog='')
@@ -366,13 +395,13 @@ def _cr_decide(ref,decision,by,actor):
    c.execute("UPDATE change_proposals SET state='declined',edits='[]',decided_by=?,updated=? WHERE id=?",(_cut(by,120),now,ref)); _cr_tidy(c)
    return dict(item,key=r['key'],done=dict(state='declined'))
   for guard in DECIDE_GUARDS: guard(c,r)   # 1.168.0: e.g. a repair that is not verified on the latest revision
-  if not c.execute('SELECT 1 FROM tokens WHERE id=?',(r['key'],)).fetchone():
+  if r['key']!='web' and not c.execute('SELECT 1 FROM tokens WHERE id=?',(r['key'],)).fetchone():
    raise ValueError('The key that proposed this change was revoked, so it cannot land under its name: decline it')
   c.execute("UPDATE change_proposals SET state='landing',updated=? WHERE id=?",(now,ref))   # nobody else lands it twice meanwhile
  token=APPROVED.set(r['project'])
  try:
   got=patch_files(r['project'],r['base_rev'],r['title'],json.loads(r['edits']),prompt=(r['body']+'\n\n' if r['body'].strip() else '')+f'Proposed change, approved by {by} in Approvals.',
-                  merge=True,session=r['session'],auth=r['key'])
+                  event_id='change-'+ref,merge=True,session=r['session'],auth=r['key'])   # event_id: 1.271.0, so that a save is still known as this change's when its row here is gone
  except (ValueError,Forbidden) as e:
   with connect() as c: c.execute("UPDATE change_proposals SET state='open',error=?,updated=? WHERE id=? AND state='landing'",(_cut(str(e),300),time.time(),ref))
   details=getattr(e,'details',None)
@@ -382,6 +411,7 @@ def _cr_decide(ref,decision,by,actor):
     kept=clash_from_change(r,e)
    except Exception: kept=''
    if kept: raise Refused(f'It no longer applies cleanly, so it waits on the clash screen now as clash:{kept}: pick what to keep from both sides there, then approve the clash. {e}',dict(details,clash='clash:'+kept)) from None
+  if r['key']=='web' and details: raise Refused(f'It did not land, because the project moved on: decline it and make it again. {e}',details) from None   # 1.271.0: made here, so there is no author to ask
   raise Refused(f'It did not land, and still waits: {e}',details) if details else ValueError(f'It did not land, and still waits: {e}') from None
  except BaseException:
   with connect() as c: c.execute("UPDATE change_proposals SET state='open',updated=? WHERE id=? AND state='landing'",(time.time(),ref))
@@ -389,6 +419,7 @@ def _cr_decide(ref,decision,by,actor):
  finally: APPROVED.reset(token)
  with connect() as c:
   c.execute("UPDATE change_proposals SET state='approved',edits='[]',revision=?,decided_by=?,error='',updated=? WHERE id=?",(got['revision'],_cut(by,120),time.time(),ref)); _cr_tidy(c)
+  for fn in LANDED: fn(c,ref,got['revision'])
  return dict(item,key=r['key'],done=dict(revision=got['revision'],**{k:got[k] for k in ('merged_over','warnings') if k in got}))
 approvals_source('change',_cr_items); approvals_decider('change',_cr_decide); approvals_mine_source('change',_cr_items_mine)
 DIFF_SOURCES['change']=_cr_diff

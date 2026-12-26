@@ -77,6 +77,12 @@ def project_root(hub,entry):
  root=Path(entry['dir']).expanduser().resolve()
  if not (root/'.aihub'/'state.json').exists(): raise RuntimeError(f'{root} is not an enrolled project folder (run init there)')
  return root
+def update_by_itself(hub):
+ """agent.json "auto_update". One that no trusted key signed yet waits, and is no fault of this check-in (aihub-1.100.0, update_signing.py)."""
+ try: return hub.update(restart=False,trial=True,newer=True)
+ except RuntimeError as e:
+  if type(e).__name__!='Unsigned': raise
+  hub.log('AI Hub: '+str(e)); return False
 def update_task(hub,task,conf):
  """A portal request to install the client this hub carries (task name 'kit': then also the Agent Kit). Sets task['restart'] when the client
  was replaced, so the receiver restarts into it. agent.json "remote_update": false refuses these requests on this computer; a computer pinned
@@ -86,8 +92,16 @@ def update_task(hub,task,conf):
  if pin and task.get('name')!='kit': return 'skipped',f'This computer stays on {pin} (agent.json "pin_client"; aihub.py update --unpin follows the hub again)'
  if pin: out.write(f'Client kept at {pin} (pinned on this computer)\n')
  else:
-  with contextlib.redirect_stdout(out): task['restart']=hub.update(restart=False)
- if task.get('name')=='kit':
+  # aihub-1.98.0: the new version is on trial (update_watch.py); one that the hub asked for by itself is never an older one. A program on disk that another
+  # update replaced meanwhile is only started anew.
+  try:
+   with contextlib.redirect_stdout(out): task['restart']=hub.update(restart=False,trial=True,newer=str(task.get('created_by') or '') in hub.client_part('update_watch').BY_ITSELF) or hub.installed_version(Path(hub.__file__).resolve().parent)!=hub.CLIENT
+  except RuntimeError as e:
+   if type(e).__name__!='Unsigned': raise
+   return 'skipped',str(e)   # aihub-1.100.0: it waits for the signature of a key this computer trusts
+ if task.get('name')=='kit' and str(task.get('created_by') or '') in hub.client_part('update_watch').BY_ITSELF and conf.get('auto_update_kit',True) is not True:
+  out.write('Agent Kit left as it is (agent.json "auto_update_kit": false)')   # aihub-1.98.0: nobody pressed anything, so what holds for auto_update holds here
+ elif task.get('name')=='kit':
   # In a separate process: after a client update that is already the new program, with the newest kit logic.
   try: r=subprocess.run([sys.executable,str(Path(hub.__file__).resolve()),'--config',str(hub.CONFIG),'update','--kit-only'],capture_output=True,text=True,timeout=600)
   except (OSError,subprocess.SubprocessError) as e: return 'failed',out.getvalue()+'Agent Kit: '+str(e)
@@ -120,6 +134,8 @@ def handle_task(hub,task,conf):
  if task['kind']=='maint_test': return hub.client_part('maint_tests').task(hub,task,conf)   # aihub-1.84.0: a scheduled test on a pinned revision
  if task['kind']=='wake': return hub.client_part('wake').task(hub,task,conf)   # aihub-1.97.0: wake another computer on this network, only where its owner allowed it (hub 1.258.0)
  if task['kind']=='fixture_cleanup': return hub.client_part('maint_tests').cleanup_task(hub,task,conf)   # aihub-1.88.0: a fixture instance's volumes removed (hub 1.186.0)
+ if task['kind']=='undo': return hub.client_part('undo_back').task(hub,task,conf)   # aihub-1.98.0: a person's request in the portal about the moments kept here (hub 1.266.0)
+ if task['kind']=='save_here': return hub.client_part('unsaved').task(hub,task,conf)   # aihub-1.99.0: Save it now, a person's press in the portal (hub 1.277.0)
  entry=conf['projects'].get(task['project'])
  if not entry: return 'skipped','This device has no local folder for the project (agent.json)'
  root=hub.project_root(entry)
@@ -151,6 +167,7 @@ def handle_task(hub,task,conf):
  if task['kind']=='run':
   commands=(entry.get('actions') or {}).get(task['name'])
   if commands is None: return 'skipped',f"Action '{task['name']}' is not defined for this project on this device"
+  if hasattr(hub,'undo_keep'): hub.undo_keep(root,'','run',15.0)   # aihub-1.98.0: an action may write over the folder's files
   ok,output=hub.run_commands(commands,root,project=task['project'],use='actions')
   return ('done' if ok else 'failed'),output
  return 'skipped','Unknown task kind '+str(task['kind'])
@@ -174,7 +191,13 @@ def check_task(hub,task,conf):
   return ('done' if ok else 'failed'),f"Checked revision {remote['revision']} ({len(held)} files) in a temporary folder\n"+(f'Not among them, because computers never hold them: {left_text(left)}\n' if left else '')+output
  finally: shutil.rmtree(work,ignore_errors=True)
 def agent(hub,once=False,interval=30):
- """One receiver per device config; repeated starts cannot duplicate popups or tasks."""
+ """One receiver per device config; repeated starts cannot duplicate popups or tasks. After an update that no service starts again: update_watch.keep."""
+ watch=hub.client_part('update_watch')
+ try: return hub.agent_locked(once,interval)
+ except watch.Again: pass
+ hub._TRIAL['leave']=True   # from here on this process ends with the code that is asked for
+ sys.exit(watch.AGAIN if os.environ.get(watch.KEPT)==str(os.getppid()) else watch.keep(hub))
+def agent_locked(hub,once,interval):
  if sys.platform!='win32':
   if once: return hub.agent_loop(once,interval)
   import fcntl
@@ -183,12 +206,13 @@ def agent(hub,once=False,interval=30):
   try:
    try: fcntl.flock(lock_f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
    except OSError as e:
-    if e.errno in (errno.EACCES,errno.EAGAIN,errno.EWOULDBLOCK): hub.log('AI Hub receiver is already running'); return
+    if e.errno in (errno.EACCES,errno.EAGAIN,errno.EWOULDBLOCK): hub.log('AI Hub receiver is already running'); hub._trial_uncount(); hub._TRIAL['leave']=True; return
     raise
    return hub.agent_loop(once,interval)
   finally:
    with contextlib.suppress(OSError): fcntl.flock(lock_f.fileno(),fcntl.LOCK_UN)
    lock_f.close()
+ if os.environ.pop('AIHUB_AFTER',''): time.sleep(5)   # aihub-1.98.0: the program this one replaces is ending and still holds the lock
  import ctypes
  from ctypes import wintypes
  kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -199,33 +223,36 @@ def agent(hub,once=False,interval=30):
  handle=kernel.CreateMutexW(None,False,name)
  if not handle: raise ctypes.WinError(ctypes.get_last_error())
  try:
-  if ctypes.get_last_error()==183: hub.log('AI Hub receiver is already running'); return
+  if ctypes.get_last_error()==183: hub.log('AI Hub receiver is already running'); hub._trial_uncount(); hub._TRIAL['leave']=True; return
   return hub.agent_loop(once,interval)
  finally: kernel.CloseHandle(handle)
 def agent_loop(hub,once=False,interval=30):
  """Poll the hub for tasks addressed to this device and carry them out locally: sync (pull) project updates, then run the commands this device configured."""
  def checkin():
   """Register, and learn whether the hub carries a newer client. agent.json "auto_update": true installs it and restarts this agent (not on Windows)."""
+  says={}
   try:
    r=hub.api('device_register',info=hub.device_info())
+   if isinstance(r.get('hub'),str): says={'version':r['hub']}   # aihub-1.98.0: which version of the hub this is (hub 1.265.0)
    if r.get('notice'): hub.log('AI Hub: this client is not enrolled under its computer yet. Run: aihub.py enroll')
    if r.get('update'):
     hub.log('AI Hub: '+r['update'])
-    if hub.agent_config().get('auto_update') is True and sys.platform!='win32' and not once and hub.update(restart=False):
+    if hub.agent_config().get('auto_update') is True and sys.platform!='win32' and not once and not watch.refused(hub,r.get('latest_client')) and update_by_itself(hub):
      if hub.agent_config().get('auto_update_kit',True) is True:
       try:
        result=subprocess.run([sys.executable,str(Path(hub.__file__).resolve()),'--config',str(hub.CONFIG),'update','--kit-only'],capture_output=True,text=True,timeout=600)
        hub.log('Agent Kit update failed' if result.returncode else result.stdout.strip()[-500:])
       except (OSError,subprocess.SubprocessError) as e: hub.log('Agent Kit update failed: '+str(e))
-     hub.log('AI Hub: client updated; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
+     hub.log('AI Hub: client updated; restarting the agent'); hub.start_anew()
+   watch.reached(hub,once)   # aihub-1.98.0: a new version on trial got through
    if isinstance(r.get('modes'),dict):
     for change in hub.apply_modes(r['modes']): hub.log('AI Hub: set from the portal: '+change)
    if r.get('rotate'):   # hub 1.51.0: the owner asked, or this key nears its longest life (Settings, Security, Key hygiene)
     try: hub.log('AI Hub: replaced the hub key of '+hub.rotate_key())
     except (RuntimeError,OSError) as e: hub.log('Could not replace this computer\'s hub key: '+str(e))
-  except (RuntimeError,OSError) as e: hub.log('Could not register this device: '+str(e))
+  except (RuntimeError,OSError) as e: hub.log('Could not register this device: '+str(e)); watch.turned_away(hub,e)
   report=getattr(hub,'report_agent_models',None)   # hub 1.64.0: the agents and models here, for the board (looks at most hourly, sends on change)
-  if report: report()
+  if report: report(**says)
   own_keys=getattr(hub,'agent_keys_ensure',None)   # hub 1.115.0: a key of its own for each agent here (calls the hub only for an agent with none)
   if own_keys: own_keys()
   signing=getattr(hub,'signing_register',None)   # hub 1.128.0: signing keys for this computer and its agents (calls the hub only for a new one)
@@ -240,13 +267,17 @@ def agent_loop(hub,once=False,interval=30):
   if secrets: secrets()
   waking=getattr(hub,'report_wake',None)   # hub 1.258.0: this computer may be woken, or wake others, only while its owner allows it here (aihub.py wake on)
   if waking: waking()
+  undo=getattr(hub,'report_undo',None)   # hub 1.266.0: how many moments this computer keeps for Undo, and how much they take (on change or once a day, never a name)
+  if undo: undo()
+  tools=getattr(hub,'report_tools',None)   # hub 1.279.0: the hub's list of tools and permissions, only where a person here switched something of it on (aihub.py tools)
+  if tools: tools()
   if not once: hub.sync_skills()   # skills this computer follows (portal: Skills > Who gets which skills); nothing when it follows none
   return time.time()
  def look_in():
   """checkin, where a fault of any kind costs that check-in only (aihub-1.90.0); the next try comes a minute later."""
   try: return checkin()
-  except Exception as e: hub.log('check-in: '+(str(e) or repr(e))); return time.time()-540
- jobs=hub.client_part('receiver_jobs'); outbox=hub.client_part('receiver_outbox'); saves=hub.client_part('save_problems'); tidy=hub.client_part('receiver_tidy')
+  except Exception as e: hub.log('check-in: '+(str(e) or repr(e))); watch.fault(hub,e); return time.time()-540
+ watch=hub.client_part('update_watch'); jobs=hub.client_part('receiver_jobs'); outbox=hub.client_part('receiver_outbox'); saves=hub.client_part('save_problems'); tidy=hub.client_part('receiver_tidy')
  CONF['loop']=True
  if not once: jobs._load_all(hub)   # now, not when first needed: the program on disk may be another version by then (an update, --rollback, --pin)
  checked=look_in()
@@ -256,7 +287,7 @@ def agent_loop(hub,once=False,interval=30):
  tidy_at=0; faults=0; fault=None; said=('',0)   # aihub-1.90.0: the clean-up of old task folders and the log; how many looks in a row went wrong, and what was logged about it
  while True:
   try:
-   if time.time()-checked>600: checked=look_in()  # also how a mode chosen in the portal arrives
+   if time.time()-checked>600 or not once and watch.tick(hub): checked=look_in()  # also how a mode chosen in the portal arrives
    outbox.resend(hub)   # aihub-1.90.0: what an outage left unsent goes first, before the hub hands the same work out again
    hub.announce_handoffs(announced)
    hub.announce_tasks(asked)
@@ -281,7 +312,9 @@ def agent_loop(hub,once=False,interval=30):
     if once: jobs.forget(hub,str(task['id']))   # left waiting by a receiver that no longer runs
     elif jobs.is_long(hub,task,conf): jobs.add(hub,task,jobs.key_of(task,conf)); continue   # beside this loop (receiver_jobs.py)
     try: status,output=hub.handle_task(task,conf)
-    except Exception as e: status,output='failed',str(e)
+    except Exception as e:
+     status,output='failed',str(e)
+     if isinstance(e,watch.OWN): watch.fault(hub,e)
     hub.log(f'  -> {status}: {output.splitlines()[0] if output else ""}')
     outbox.send(hub,outbox.keep(hub,'task',task['id'],output,status))   # one that cannot be sent now is kept; the rest of the batch goes on
     if task.get('restart'): restart=True
@@ -293,11 +326,18 @@ def agent_loop(hub,once=False,interval=30):
    if not once: jobs.tick(hub)
    passing=None if once else getattr(hub,'preview_line_tick',None)   # aihub-1.94.0: previews here, opened on other devices
    if passing: passing()
+   unsaved=getattr(hub,'unsaved_tick',None)   # aihub-1.99.0: how much is not saved in the project folders here, looked at where something happened
+   if unsaved: unsaved()
+   app_errors=None if once else getattr(hub,'app_errors_tick',None)   # aihub-1.99.0: what the log of an app deployed here says since its last deploy, where its owner switched that on (hub 1.278.0)
+   if app_errors: app_errors()
+   finding=None if once else getattr(hub,'find_line_tick',None)   # aihub-1.99.0: the portal's search through this computer's conversations, only after `aihub.py find on`
+   if finding: finding()
    if not once and time.time()-tidy_at>3600: tidy_at=time.time(); tidy.tick(hub)
    if faults: hub.log('agent: working again'+(f' after {faults} tries' if faults>1 else '')); faults=0; said=('',0)
    if restart and not once: hub.restart_receiver()
   except Exception as e:   # aihub-1.90.0: anything but a stop signal, or one bad answer would end the receiver for good
    if once: raise
+   if not isinstance(e,(RuntimeError,OSError)): watch.fault(hub,e)
    faults+=1; fault=e; text=str(e) if isinstance(e,(RuntimeError,OSError)) and str(e) else repr(e)
    if said[0]!=text or time.time()-said[1]>3600: hub.log('agent: '+text); said=(text,time.time())   # once, not at every look
    # Tell the person at this computer once when the hub stays unreachable, and once when it is back.
@@ -314,8 +354,13 @@ def restart_receiver(hub):
  """After a portal-requested update replaced the client: tell the hub the new version (enroll with the new program) and run it."""
  here=Path(hub.__file__).resolve()
  with contextlib.suppress(OSError,subprocess.SubprocessError): subprocess.run([sys.executable,str(here),'--config',str(hub.CONFIG),'enroll'],timeout=120,capture_output=True)
- if sys.platform=='win32': hub.log('AI Hub: client updated; restart the receiver to use it (sign out and in, or run: aihub.py install agent)'); return
- hub.log('AI Hub: client updated from the portal; restarting the agent'); os.execv(sys.executable,[sys.executable,*sys.argv])
+ hub.log('AI Hub: client updated from the portal; restarting the agent'); hub.start_anew()
+def start_anew(hub):
+ """systemd starts this service again when the new program fails (on trial it never ends with code 0 by itself, so in every case), so the process becomes it. Anywhere else (Windows, started by hand) the lock is given
+ free first, and this process stays as the small keeper that starts the new program (update_watch.keep, aihub-1.98.0)."""
+ watch=hub.client_part('update_watch')
+ if watch.in_service(hub): os.execv(sys.executable,[sys.executable,*sys.argv])
+ raise watch.Again()
 def apply_modes(hub,modes):
  """Apply what the portal chose for this client to its own files: handoffs (notify/auto/off) in agent.json, launch (auto/desktop/terminal) in
  switch.json. Only these fixed values are accepted; anything else from the hub is ignored. Returns what changed."""

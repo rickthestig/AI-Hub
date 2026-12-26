@@ -11,7 +11,7 @@
 - Left out: a provider out of usage (expected, and Usage shows it), what a person stopped, and texts that name nothing. Runs of repairs, bisects and
   replays are not read at all.
 - State: open; task (its board task is not over); watching (the task is done: only a run on the revision it saved, or begun after it ended, counts as
-  back); fixed (AG_DAYS days without it); left (hidden until a time). Back after watching or fixed: open again with `returned` counted.
+  back); fixed (AG_STILL days without it, or AG_PASSED deploys of that computer that went through since, or AG_DAYS days after a task); left (hidden until a time). Back after watching or fixed: open again with `returned` counted.
 - Nothing starts by itself: the task is a person's press, through board_add with its rules, linked in the same transaction, so two presses make one.
 - Who reads the words: a run of a conversation or of a text a model wrote for one person (talk_turns, text_runs) is never read for them. The answer of
  a quick task or a routine and the log of a deploy are shown to those who may open that elsewhere (AG_OPENS): another admin sees that and how often it
@@ -22,7 +22,7 @@
 Own tables; plain SQL (SQLite and PostgreSQL). An older hub ignores them after a rollback."""
 import hashlib, json, re, secrets, time
 from hubstore.admins import admin_may
-from hubstore.again_key import _ak_plain, again_key, again_line, again_vague
+from hubstore.again_key import _ak_plain, again_key, again_line, again_tests, again_vague
 from hubstore.board_recovery import RC_ADVICE, rc_classify
 from hubstore.db import connect
 from hubstore.formats import _cut
@@ -38,7 +38,7 @@ from hubstore.users import _effective, _person
 from hubstore import board as _ag_board, git_work as _ag_git, task_templates as _ag_templates
 
 AG_EVERY=300; AG_ROWS=500; AG_LATE=600                      # seconds between rounds; rows of one source in a round; seconds looked at again behind the mark
-AG_DAYS=14; AG_MIN=3; AG_PLACES=2; AG_GONE=30; AG_KEEP=90   # days that count; runs and different places to be listed; days until it leaves the list; days kept after its last run
+AG_DAYS=14; AG_MIN=3; AG_PLACES=2; AG_GONE=30; AG_KEEP=90; AG_STILL=8; AG_PASSED=5; AG_LINES=2   # days that count; runs and different places to be listed; days until it leaves the list; days kept after its last run; days, or passed deploys, without it that end it; how lines are told apart
 AG_SAMPLE=600; AG_TITLE=160; AG_SHOWN=100; AG_RUNS=50; AG_NAMED=5; AG_LEAVE=(1,7,30); AG_PAST=5
 AG_STATES=('open','task','watching','fixed','left')
 AG_KINDS=dict(board='Board task',test='Scheduled test',deploy='Deploy',routine='Routine',quick='Quick task',git='Checks at the Git host',save='Save')
@@ -46,7 +46,7 @@ AG_OPENS=dict(quick='prompt_handoff_read',routine='prompt_handoff_read',deploy='
 AG_OWNERS=frozenset(('quick','routine'))   # kinds whose words no project gives a right to: not for a maintainer's page or an agent's key
 AG_WHY='Find why this keeps happening and fix the cause, not one case.'
 _AG_STOPPED=re.compile(r'^\W*(?:the (?:task|run|agent|work) (?:was )?)?(?:stopped|cancell?ed|interrupted)\b|\b(?:stopped|cancell?ed|interrupted) by (?:you|a person|the (?:user|owner)|someone)\b|^\W*every agent is stopped',re.I)
-_AG_USAGE=re.compile(r'too many requests|\b(?:http(?:/\d(?:\.\d)?)?|status|error|code)\W{0,3}429\b|\boverloaded\b|insufficient credit',re.I); _AG_DISK=re.compile(r'disk quota',re.I)
+_AG_USAGE=re.compile(r'too many requests|payment required|\b(?:http(?:/\d(?:\.\d)?)?|status|error|code|upstream)\W{0,3}(?:402|429)\b|\boverloaded\b|insufficient credit',re.I); _AG_DISK=re.compile(r'disk quota',re.I)
 _AG_LAST=[0.0,False]
 with connect() as c:
  c.executescript('''
@@ -126,6 +126,14 @@ def again_of(run):
   cause='check' if run['kind']=='test' else cause; line=f"{run['named']}: {line}"; key=f"{run['named'].lower()} {run['task'] if run['kind']!='deploy' else run.get('place') or ''}: {key}"
  h=lambda *a: hashlib.sha256('|'.join(a).encode('utf-8','replace')).hexdigest()[:32]
  return dict(fp=h(run.get('project') or '',cause,key),same=h(cause,key),cause=cause,title=_ag_clean(line,AG_TITLE),sample=_ag_sample(text,line))
+def again_all(run):
+ """What a failed run is about, one for each failing test where its output only ends with "the tests failed" (hub 1.290.0), else what again_of says."""
+ text=redact(run.get('text') or '') if run['kind'] in ('deploy','test') else ''
+ h=lambda *a: hashlib.sha256('|'.join(a).encode('utf-8','replace')).hexdigest()[:32]; out=[]
+ for name,said in again_tests(text):
+  key=again_key('test '+name); head=_ag_clean(name,AG_TITLE-6)+' fails'
+  if key: out.append(dict(fp=h(run.get('project') or '','check',key),same=h('check',key),cause='check',title=head,sample=_cut('\n'.join([head,*(_ag_clean(x,AG_SAMPLE//4) for x in said)]),AG_SAMPLE-1)))
+ return out or [again_of(run)]
 def _ag_sample(text,line):
  """The words around the telling line, up to AG_SAMPLE characters."""
  rows=[l for l in (_ag_clean(x,AG_SAMPLE) for x in text[-20000:].replace('\r','\n').split('\n')[-400:]) if l]
@@ -139,17 +147,17 @@ def _ag_sample(text,line):
 def again_sweep(now=None,force=False):
  """Background: read what failed since the last round. Returns how many rows it read. A round that left rows waiting is followed by the next one at
  the board's own pace instead of after AG_EVERY seconds."""
- now=now or time.time()
+ now=now or time.time(); anew=False
  if not force and now-_AG_LAST[0]<AG_EVERY and not _AG_LAST[1]: return 0
- _AG_LAST[:]=[now,False]; read=0; told=[]
+ busy=_AG_LAST[1]; _AG_LAST[:]=[now,False]; read=0; told=[]
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); _ag_tasks(c,now)
+  c.execute('BEGIN IMMEDIATE'); anew=_ag_anew(c,busy); _ag_tasks(c,now)
  for source,rows in AG_SOURCES.items():
   with connect() as c:   # reading and working out the lines holds no lock
    m=c.execute('SELECT at FROM again_marks WHERE source=?',(source,)).fetchone(); floor=now-AG_DAYS*86400; since=max(floor,m['at']-AG_LATE) if m else floor
-   got=[(r,again_of(r)) for r in rows(c,since)]
-  if len(got)>=AG_ROWS: _AG_LAST[1]=True
-  read+=len(got)
+   found=rows(c,since); got=[(r if n==0 else dict(r,ref=f"{r['ref']}#{n+1}",words=r['ref']),a) for r in found for n,a in enumerate(again_all(r))]
+  if len(found)>=AG_ROWS: _AG_LAST[1]=True
+  read+=len(found)
   if not got and m: continue
   with connect() as c:
    c.execute('BEGIN IMMEDIATE'); told+=[x for r,a in got if (x:=_ag_put(c,source,r,a,now))]
@@ -157,7 +165,24 @@ def again_sweep(now=None,force=False):
    c.execute('INSERT INTO again_marks(source,at) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET at=CASE WHEN excluded.at>at THEN excluded.at ELSE at END',(source,min(mark,now)))
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); told+=_ag_list(c,now); _ag_quiet(c,now); _ag_tidy(c,now)
- _ag_tell(told); return read
+ if not anew: _ag_tell(told)   # old failures under a better name are no news
+ return read
+def _ag_anew(c,busy):
+ """Once, after an update that tells failures apart better (AG_LINES): the lines of deploys and scheduled tests that nobody did anything with, and those of a
+ provider out of credit, are taken out, and their runs of the last AG_DAYS days are read again. A line with a task, one that was left, fixed or joined stays as it is.
+ True while that is going on: from the reading anew until a round had no more to read."""
+ m=c.execute("SELECT at FROM again_marks WHERE source='lines'").fetchone(); at=m['at'] if m else 0
+ if at==AG_LINES: return False
+ if at!=-AG_LINES and not c.execute('SELECT 1 FROM again_marks').fetchone(): at=-AG_LINES; busy=False   # a new hub, with nothing to read anew
+ if at!=-AG_LINES:
+  for p in c.execute("SELECT id,sample,kind FROM again WHERE state='open' AND task='' AND past='[]' AND alias_of='' AND id NOT IN (SELECT alias_of FROM again WHERE alias_of<>'')").fetchall():
+   if p['kind'] in ('deploy','test'): c.execute('DELETE FROM again_runs WHERE problem=?',(p['id'],))
+   elif p['kind'] in ('board','quick','routine') and _AG_USAGE.search(p['sample']): c.execute("UPDATE again_runs SET problem='' WHERE problem=?",(p['id'],))
+   else: continue
+   c.execute('DELETE FROM again WHERE id=?',(p['id'],))
+  c.execute("DELETE FROM again_marks WHERE source IN ('deploy','test')")
+ more=at!=-AG_LINES or bool(busy)
+ c.execute("INSERT INTO again_marks(source,at) VALUES('lines',?) ON CONFLICT(source) DO UPDATE SET at=excluded.at",(-AG_LINES if more else AG_LINES,)); return more
 def _ag_put(c,source,r,a,now):
  """Write one run and count it on its problem. Returns the problem's id when it is back after it was fixed."""
  id=''; back=None
@@ -166,13 +191,13 @@ def _ag_put(c,source,r,a,now):
  if a and not p:
   id='ag_'+secrets.token_hex(8)
   c.execute('INSERT INTO again(id,project,fp,same,cause,kind,title,sample,first,last,words_kind,words_source,words_ref,words_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-   (id,r.get('project') or '',a['fp'],a['same'],a['cause'],r['kind'],a['title'],a['sample'],r['at'],r['at'],r['kind'],source,r['ref'],r['at']))
+   (id,r.get('project') or '',a['fp'],a['same'],a['cause'],r['kind'],a['title'],a['sample'],r['at'],r['at'],r['kind'],source,r.get('words') or r['ref'],r['at']))
  elif p: id=p['alias_of'] or p['id']; p=c.execute('SELECT * FROM again WHERE id=?',(id,)).fetchone()
  if c.execute('INSERT OR IGNORE INTO again_runs(source,ref,problem,at,begun,revision,place,agent,task,spot) VALUES(?,?,?,?,?,?,?,?,?,?)',(source,r['ref'],id,r['at'],r['begun'],r.get('revision'),
   r.get('place') or '',_ag_plain(r.get('agent') or '',120),r.get('task') or '',r['spot'])).rowcount!=1 or not a: return None   # another round was faster
  c.execute('UPDATE again SET runs=runs+1,first=CASE WHEN first>? THEN ? ELSE first END,last=CASE WHEN last<? THEN ? ELSE last END WHERE id=?',(r['at'],r['at'],r['at'],r['at'],id))
  if p and (p['words_at'] is None or (_ag_few(r['kind']),-r['at'])<=(_ag_few(p['words_kind']),-p['words_at'])):   # the newest words, before that those that more people may read
-  c.execute('UPDATE again SET title=?,sample=?,words_kind=?,words_source=?,words_ref=?,words_at=? WHERE id=?',(a['title'],a['sample'],r['kind'],source,r['ref'],r['at'],id))
+  c.execute('UPDATE again SET title=?,sample=?,words_kind=?,words_source=?,words_ref=?,words_at=? WHERE id=?',(a['title'],a['sample'],r['kind'],source,r.get('words') or r['ref'],r['at'],id))
  if p and p['state'] in ('watching','fixed') and p['fixed_at'] is not None:
   if r.get('revision') and p['fixed_rev']: back=r['revision']>=p['fixed_rev']   # what the fix saved is in it
   else: back=r['begun']>p['fixed_at']
@@ -216,7 +241,12 @@ def _ag_quiet(c,now):
  since=now-AG_DAYS*86400
  c.execute("UPDATE again SET state='open',until=NULL WHERE state='left' AND until<=?",(now,))
  c.execute("UPDATE again SET state='fixed' WHERE state='watching' AND fixed_at<?",(since,))
- c.execute("UPDATE again SET state='fixed',fixed_at=last,fixed_rev=NULL WHERE state='open' AND listed=1 AND last<?",(since,))
+ c.execute("UPDATE again SET state='fixed',fixed_at=last,fixed_rev=NULL WHERE state='open' AND listed=1 AND last<?",(now-AG_STILL*86400,))   # 1.290.0: 14 days before; a weekly one still counts
+ for p in c.execute("SELECT id,last FROM again WHERE state='open' AND listed=1 AND kind='deploy'").fetchall():   # 1.290.0: the same computer deployed AG_PASSED times since, all of it, so it is over
+  r=c.execute("SELECT x.place,t.project FROM again_runs x JOIN tasks t ON t.id=x.task WHERE x.problem=? AND x.source='deploy' ORDER BY x.at DESC LIMIT 1",(p['id'],)).fetchone()
+  went=c.execute("SELECT finished FROM tasks WHERE kind='sync' AND status='done' AND project=? AND target=? AND claimed>? AND coalesce(result,'') NOT LIKE '%tests skipped documentation only%' AND coalesce(result,'') NOT LIKE 'Already at revision%' ORDER BY finished LIMIT ?",
+   (r['project'],r['place'],p['last'],AG_PASSED)).fetchall() if r else []
+  if len(went)==AG_PASSED: c.execute("UPDATE again SET state='fixed',fixed_at=?,fixed_rev=NULL WHERE id=?",(went[-1][0],p['id']))
 def _ag_tidy(c,now):
  """Runs go after the time for agent activity, at least 30 days; a problem AG_KEEP days after its last run; those of a project that an older hub, which
  does not know these tables, deleted meanwhile. What a hold covers stays."""
@@ -241,12 +271,13 @@ def _ag_tell(ids):
  if not ids: return
  by={}
  with connect() as c:
+  from hubstore.alert_faults import fault_heard   # 1.262.0: a place that was told of the failure itself does not hear this on top
   for id in dict.fromkeys(ids):
-   p=c.execute('SELECT a.project,a.returned,n.name FROM again a LEFT JOIN projects n ON n.id=a.project WHERE a.id=?',(id,)).fetchone()
-   if p: by.setdefault((p['project'],p['name'] or 'Work without a project'),[]).append(p['returned'])
- for (pid,name),got in list(by.items())[:10]:
+   p=c.execute('SELECT a.project,a.returned,a.fp,n.name FROM again a LEFT JOIN projects n ON n.id=a.project WHERE a.id=?',(id,)).fetchone()
+   if p: by.setdefault((p['project'],p['name'] or 'Work without a project',tuple(fault_heard(c,p['fp']))),[]).append(p['returned'])
+ for (pid,name,heard),got in list(by.items())[:10]:
   n=len(got); back=sum(1 for x in got if x)
-  notify_event('again','The same failure keeps coming back',f"{name}: {n} problem{'' if n==1 else 's'}"+(f', {back} back after it was fixed' if back else '')+' (Status, Keeps coming back)',open='#status/wrong')
+  notify_event('again','The same failure keeps coming back',f"{name}: {n} problem{'' if n==1 else 's'}"+(f', {back} back after it was fixed' if back else '')+' (Status, Keeps coming back)',open='#status/again',unless=heard)
 
 # ---- what a person sees -------------------------------------------------------------------------------------------------------------------------
 def _ag_shut(actor):
@@ -294,7 +325,7 @@ def _ag_listing(c,pids,state,now,shut=(),own=False):
  names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects').fetchall()}; more=max(0,len(rows)-AG_SHOWN); rows=rows[:AG_SHOWN]; same={}
  for r in c.execute("SELECT same,project,words_kind FROM again WHERE listed=1 AND last>=?",(now-AG_GONE*86400,)):
   if may(r): same.setdefault(r['same'],set()).add(r['project'])
- return dict(problems=[_ag_view(c,r,runs.get(r['id'],[]),now,names,len(same.get(r['same'],set())-{r['project']})) for r in rows],more=more,days=AG_DAYS,least=AG_MIN,advice=RC_ADVICE)
+ return dict(problems=[_ag_view(c,r,runs.get(r['id'],[]),now,names,len(same.get(r['same'],set())-{r['project']})) for r in rows],more=more,days=AG_DAYS,least=AG_MIN,still=AG_STILL,advice=RC_ADVICE)
 def _ag_arg(project_id,state):
  if not isinstance(project_id,str) or not isinstance(state,str) or state and state not in AG_STATES: raise ValueError('state is one of: '+', '.join(AG_STATES))
 def again_list(project_id: str='',state: str='',_actor=None):
@@ -447,7 +478,7 @@ def me_again_list_of(key,project_id=''):
  with connect() as c:
   mine=_ag_mine(c,key)
   if project_id and project_id not in mine: raise Forbidden('You are not a maintainer of this project')
-  return _ag_listing(c,{project_id} if project_id else mine,'',time.time(),own=True) if mine else dict(problems=[],more=0,days=AG_DAYS,least=AG_MIN,advice=RC_ADVICE)
+  return _ag_listing(c,{project_id} if project_id else mine,'',time.time(),own=True) if mine else dict(problems=[],more=0,days=AG_DAYS,least=AG_MIN,still=AG_STILL,advice=RC_ADVICE)
 def me_again_get_of(key,id):
  with connect() as c: mine=_ag_mine(c,key); return _ag_whole(c,_ag_row(c,id,mine),mine)
 def me_again_task_of(key,id,title,detail='',priority=2):

@@ -231,7 +231,7 @@ def _up_after(event,target,report,alert):
  """The alert and the audit trail entry for a report; neither may stop the updater."""
  try:
   from hubstore.notify_send import notify_event
-  if alert: notify_event('updates',*alert,also=('approvals',) if alert[0]=='An update is ready' else ())
+  if alert: notify_event('updates',*alert,also=('approvals',) if alert[0]=='An update is ready' else (),open='#settings/updates')
  except Exception: pass
  if event in ('checked','installing'): return
  try:

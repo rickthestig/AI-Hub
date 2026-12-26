@@ -103,7 +103,8 @@ function revealIn(node){
   if(!node||!node.closest)return;
   const collapsed=node.closest('.settings-fold.is-closed');
   if(collapsed)collapsed.querySelector('.settings-heading').click();
-
+  const part=node.closest('.part-fold.is-closed');   // 1.289.0: static/js/part-folds.js
+  if(part)pfOpen(part,true);
   for(const [name,t] of Object.entries(viewTabSets)){
     const unit=$(name+'-view').contains(node)?node.closest('[data-view-tab]'):null;
     if(unit&&unit.dataset.viewTab!==t.current)t.select(unit.dataset.viewTab);
@@ -149,7 +150,7 @@ const SETTINGS_TABS=[['general','General'],['account','Your account'],['updates'
 const SETTINGS_GROUPS=['security','projects','usage'];
 // 1.74.0: settings panels that other scripts build, and the tab each one lives on, in the order they show there. Each script puts its panel in
 // settingsSlot(id) when this page has one and where it always did otherwise; the place it left says where it went.
-const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
+const SETTINGS_SLOTS=[['offsite','data'],['gc-panel','data'],['self-runs','tasks'],['task-routing','tasks'],['board-settings','tasks'],['skill-subs-panel','skills'],['memory-stale-panel','skills'],
   ['usage-alerts','usage'],['usage-cost-limits','usage'],['usage-days-flag-panel','usage'],['removal-bulk-panel','projects'],['live-checks-hub-panel','projects'],['event-rules-hub-panel','projects'],['preview-open-panel','projects'],['hub-secrets-panel','security']];   // 1.75.0: static/js/removal-guard-bulk.js; 1.95.0: static/js/live-checks.js; 1.99.0: static/js/project-secrets.js; 1.233.0: static/js/event-rules.js; 1.246.0: static/js/preview-open.js
 function settingsSlot(id){return $('settings-slot-'+id)}
 // 1.115.0: a long Settings tab opens a submenu beside the tab list (a row above its panels on a narrower window), and only the chosen part's
@@ -157,31 +158,35 @@ function settingsSlot(id){return $('settings-slot-'+id)}
 // on every part. A part with nothing to show is hidden. The chosen part is kept per tab (hub.settings.sub.<tab>, synced like the tab).
 const SETTINGS_SUBS={
   account:[['you','Your account'],['signin','Sign-in and passkeys']],
-  security:[['main','Agent stop and encryption'],['access','Access and API'],['agents','Agent security'],['detect','Detections'],['flight','Flight recorder'],['provenance','Signed provenance'],['policy','Policy as code'],['comply','Compliance evidence']],
+  security:[['open','Open to the outside'],['main','Agent stop and encryption'],['access','Access and API'],['agents','Agent security'],['detect','Detections'],['flight','Flight recorder'],['provenance','Signed provenance'],['policy','Policy as code'],['comply','Compliance evidence']],
   people:[['people','People'],['signin','Team sign-in and groups'],['admins','Hub admins']],
   data:[['keep','Keeping data'],['export','Export and restore'],['storage','Copies and clean up']],
   teamwork:[['mode','Hub mode and saves'],['locks','Locks, scratchpad and clashes']],
   integrations:[['chat','Chat, webhooks and digest'],['trackers','Issue trackers']]};
 const SETTINGS_SUB_OF={
   'settings-account':'you','settings-signin':'signin',
-  'settings-agents-stop':'main','settings-encryption':'main','settings-audit':'main',
-  'security-access':'access','settings-key-hygiene':'access','settings-admin-api':'access','settings-slot-hub-secrets-panel':'access','settings-share-links':'access',
+  'settings-open-doors':'open','settings-agents-stop':'main','settings-encryption':'main','settings-audit':'main',
+  'security-access':'access','settings-key-hygiene':'access','settings-signin-rules':'access','settings-admin-api':'access','settings-slot-hub-secrets-panel':'access','settings-share-links':'access',
   'settings-guardrails':'agents','settings-secrets':'agents','settings-planted':'agents','settings-agent-keys':'agents','settings-compliance':'comply','settings-detections':'detect','settings-flight':'flight','settings-provenance':'provenance','settings-policy-code':'policy',
   'settings-people':'people','project-members-panel':'people','groups-panel':'signin','scim-panel':'signin','settings-sso':'signin','admins-panel':'admins','admins-glass':'admins',
   'settings-data-retention':'keep','settings-data-holds':'keep','settings-data-export':'export','settings-data-restore':'export','settings-slot-offsite':'storage','settings-slot-gc-panel':'storage',
   'settings-teamwork-hubmode':'mode','settings-teamwork-saves':'mode','settings-teamwork-multi':'mode','settings-teamwork-locks':'locks','settings-teamwork-scratch':'locks','settings-teamwork-clashes':'locks',
   'integrations-chat':'chat','integrations-webhooks':'chat','integrations-digest':'chat','settings-trackers':'trackers'};
 const settingsSubBars={};
-const settingsSubWide=matchMedia('(min-width:1440px)');
+// hub 1.286.0: the parts stand in the Settings menu under their page (one menu, not two side by side), and only the open page's show.
+function settingsSubsShow(){
+  for(const [k,t] of Object.entries(settingsSubBars))t.wrap.hidden=!settingsTabs||settingsTabs.current!==k;
+  if(typeof sgDraw==='function')sgDraw();
+}
 function settingsSubOf(n,subs){
   if(n.classList.contains('settings-intro'))return '*';
-  return SETTINGS_SUB_OF[n.id]||subs[0][0];
+  return SETTINGS_SUB_OF[n.id]||(subs.some(s=>s[0]==='main')?'main':subs[0][0]);
 }
 function settingsSubs(tab){
   const subs=SETTINGS_SUBS[tab],pane=$('settings-pane-'+tab);
   if(!subs||!pane||settingsSubBars[tab])return settingsSubBars[tab]||null;
   let queued=false;
-  const kids=()=>[...pane.children].filter(n=>n!==t.wrap);
+  const kids=()=>[...pane.children];
   const shows=n=>!n.hidden&&!n.classList.contains('hv-off')&&!(n.classList.contains('settings-slot')&&!n.childElementCount);   // hv-off: folded on a one-person hub (static/js/hub-views.js, hub 1.212.0)
   const sort=()=>{
     queued=false;
@@ -199,22 +204,22 @@ function settingsSubs(tab){
   const t=tabBar('settings-sub-'+tab,(SETTINGS_TABS.find(x=>x[0]===tab)||[,tab])[1]+' parts',subs,(key,changed)=>{
     sort();
     try{localStorage.setItem('hub.settings.sub.'+tab,key)}catch{}
+    if(typeof sgDraw==='function')sgDraw();
+    if(changed)settingsToTop(pane);
     if(changed)for(const n of kids())if(!n.classList.contains('settings-sub-off')&&!n.hidden&&n.dataset.settingsSub!=='*')anim(n,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:220});
   });
   t.wrap.classList.add('settings-subnav');t.bar.classList.add('settings-sub-bar');t.sort=sort;   // hub 1.212.0: hub-views.js asks for a fresh look after folding
   for(const b of t.buttons)b.setAttribute('aria-controls',pane.id);
-  pane.classList.add('has-subs');pane.prepend(t.wrap);
-  const turn=()=>{t.bar.setAttribute('aria-orientation',settingsSubWide.matches?'vertical':'horizontal');t.move()};
-  turn();settingsSubWide.addEventListener('change',turn);
+  pane.classList.add('has-subs');t.bar.setAttribute('aria-orientation','vertical');
+  const at=String(SETTINGS_TABS.findIndex(x=>x[0]===tab)*2+3);for(const b of t.buttons)b.style.order=at;   // right under its page
+  settingsTabs.wrap.append(t.wrap);
   // Panels arrive and show themselves later (scripts that load after this one, the hub's answer): place them when they do.
-  // A script that rebuilds the whole tab (Settings, People: static/js/people.js) takes the submenu out with the rest: put it back first.
   new MutationObserver(records=>{
-    if(t.wrap.parentNode!==pane){pane.prepend(t.wrap);requestAnimationFrame(t.move)}
     for(const r of records){const n=r.target;if(n===pane||n.parentNode===pane){later();return}}
   }).observe(pane,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
   let last='';try{last=localStorage.getItem('hub.settings.sub.'+tab)||''}catch{}
-  t.current=null;t.select(subs.some(x=>x[0]===last)?last:subs[0][0]);
-  return settingsSubBars[tab]=t;
+  settingsSubBars[tab]=t;t.current=null;t.select(subs.some(x=>x[0]===last)?last:subs[0][0]);settingsSubsShow();
+  return t;
 }
 // The part of a tab that holds node (revealIn and the search open it), or a part by name (an address #settings/<tab>/<part>).
 function settingsSubShow(tab,sub){
@@ -225,11 +230,10 @@ function settingsSubReveal(node){
   const pane=node.closest&&node.closest('#settings-view .pane');if(!pane)return;
   const tab=pane.id.replace('settings-pane-',''),t=settingsSubBars[tab];if(!t)return;
   let n=node;while(n&&n.parentNode!==pane)n=n.parentNode;
-  if(!n||n===t.wrap)return;
+  if(!n)return;
   const sub=settingsSubOf(n,SETTINGS_SUBS[tab]);
   if(sub!=='*'&&sub!==t.current){const b=t.buttons.find(x=>x.dataset.tab===sub);if(b)b.hidden=false;t.select(sub)}
 }
-const settingsWide=matchMedia('(min-width:1180px)');
 const TEAMWORK_MERGE=[['allow','Merge them onto the latest revision'],['never','Refuse them, as before']];
 const TEAMWORK_LOCKS=[['off','Off: no locks'],['warn','Warn: the save goes through and says whose lock it touched'],['enforce','Enforce: the save is refused']];
 const TEAMWORK_LOCK_KEYS=['locks','lock_minutes','lock_max','release_on_stop'];
@@ -433,11 +437,19 @@ async function loadInfrastructureHosts(){
   }catch{rows.textContent='Worker reports unavailable. Try refreshing.'}
 }
 let fillEnvironment;
+/* hub 1.280.1: another section or part starts at its top. Only upwards, and at once: a link to one panel scrolls on to it afterwards. */
+function settingsToTop(n){
+  if(!n||!n.offsetWidth)return;
+  const bar=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar'))||0,top=n.getBoundingClientRect().top;
+  if(top<bar)scrollBy({top:top-bar-18,behavior:'instant'});
+}
 function settingsBuild(){
   let v=$('settings-view');
   if(!v){v=el('section',undefined,'view');v.id='settings-view';v.hidden=true;$('main').append(v)}   // a page saved before hub 1.27.0
   settingsTabs=tabBar('settings-tabs','Settings sections',SETTINGS_TABS,(key,changed)=>{
     for(const [k] of SETTINGS_TABS)$('settings-pane-'+k).hidden=k!==key;
+    settingsSubsShow();
+    if(changed)settingsToTop(v);
     if(changed)anim($('settings-pane-'+key),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:240});
     try{localStorage.setItem('hub.settings.tab',key)}catch{}
     settingsTabs.loading=settingsLoad(key);
@@ -450,8 +462,8 @@ function settingsBuild(){
     $('settings-tabs-'+k).setAttribute('aria-controls',p.id);v.append(p);
   }
   for(const k of SETTINGS_GROUPS)$('settings-tabs-'+k).classList.add('tab-group-start');
-  const turn=()=>{settingsTabs.bar.setAttribute('aria-orientation',settingsWide.matches?'vertical':'horizontal');settingsTabs.move()};
-  turn();settingsWide.addEventListener('change',turn);
+  settingsTabs.bar.setAttribute('aria-orientation','vertical');
+  settingsTabs.buttons.forEach((b,i)=>{b.style.order=String(i*2+2)});   // with the parts of a page right under it (settingsSubs)
   // General: the hub's name and links (hub-identity.js keeps the dialog), and the switches from the Settings menu.
   const hub=settingsPanel('general','settings-identity','Name, logo and links','Choose the name, logo, browser icon and sidebar links everyone sees.');
   const summary=el('div',undefined,'rows');summary.id='settings-identity-summary';
@@ -465,6 +477,8 @@ function settingsBuild(){
     const grow=el('div',undefined,'actions start');grow.append(go);guide.append(grow);
   }
   if(typeof setupDiscoveryBuild==='function')setupDiscoveryBuild();   // 1.142.0: setup and routing, read-only (static/js/setup-discovery.js)
+  if(typeof wdPanelBuild==='function')wdPanelBuild();   // 1.305.0: My words (static/js/my-words.js)
+  if(typeof thinkBuild==='function')thinkBuild();   // 1.269.0: how hard agents think, a panel of its own (static/js/thinking.js)
   if(typeof profilesBuild==='function')profilesBuild();   // 1.151.0: portable profiles, owners only (static/js/profiles.js)
   const look=settingsPanel('general','settings-appearance','Appearance','Theme, colours and motion apply to this browser, and to your other devices while your account syncs them (Settings, Your account). Changing the portal look reloads the page for you and sets the look for everyone.');
   const mirrors=el('div',undefined,'actions start settings-mirrors');mirrors.id='settings-mirrors';look.append(mirrors);
@@ -473,12 +487,14 @@ function settingsBuild(){
   // 1.115.0: Sign-in and passkeys is part of Settings (Your account, Sign-in and passkeys): static/js/signin-settings.js brings the sections of
   // static/login-setup.html in here and runs static/login-setup.js on them. That page stays for links from before and the sign-in provider's return.
   const signin=el('div',undefined,'login-setup ls-embedded');signin.id='settings-signin';$('settings-pane-account').append(signin);
+  if(typeof openDoorBuild==='function')openDoorBuild();   // 1.270.0: what is open to the outside, the first page of Security (static/js/open-doors.js)
   // Security: the access settings (connections.js builds them in #security-access) and the audit trail (static/js/audit.js fills it).
   const access=el('div');access.id='security-access';$('settings-pane-security').append(access);
   if(typeof guardrailsBuild==='function')guardrailsBuild();   // Stop every agent and Agent guardrails (static/js/guardrails.js, hub 1.42.0)
   if(typeof secretChecksBuild==='function')secretChecksBuild();   // Secret checks (static/js/secret-checks.js, hub 1.41.0)
   if(typeof plantedBuild==='function')plantedBuild();   // Texts to look at: signs of planted instructions in what agents share (static/js/planted.js, hub 1.234.0)
   if(typeof keyHygieneBuild==='function')keyHygieneBuild();   // Key hygiene: key lifetimes, people's keys, revoke every key (static/js/key-hygiene.js, hub 1.51.0)
+  if(typeof signinRulesBuild==='function')signinRulesBuild();   // Sign-in rules: use notice, session times, passkeys only, new passwords, unused people (static/js/signin-rules.js, hub 1.282.0)
   if(typeof adminApiBuild==='function')adminApiBuild();   // Admin API and metrics: keys for scripts and scrapers (static/js/admin-api.js, hub 1.65.0)
   if(typeof encryptionBuild==='function')encryptionBuild();   // Encryption at rest and in transit (static/js/encryption.js, hub 1.102.0)
   if(typeof agentKeysBuild==='function')agentKeysBuild();   // Agent keys: each agent's own key under its computer (static/js/agent-keys.js, hub 1.115.0)
@@ -503,6 +519,7 @@ function settingsBuild(){
   fillEnvironment=buildEnvironmentSettings();
   if(typeof workerProvidersBuild==='function')workerProvidersBuild();   // Model providers for Docker workers: the list the worker settings pick from (static/js/worker-providers.js, hub 1.216.0)
   if(typeof openCodeBuild==='function')openCodeBuild();   // OpenCode for board workers: config versions, AI setup, sealed key files (static/js/opencode-config.js, hub 1.131.0)
+  if(window.toolList)window.toolList.build();   // Tools and permissions: one list for the agents on every computer (static/js/tool-list.js, hub 1.279.0)
   const hosts=settingsPanel('infrastructure','settings-worker-health','Docker hosts',
     'Counts include all labeled Hub containers on each engine at the last report. Receivers may share an engine.');
   const hostRows=el('div',undefined,'rows'),reloadHosts=el('button','Refresh','sm ghost');
@@ -762,11 +779,13 @@ async function settingsLoad(key,savedForm){
 }
 async function loadSettingsPanels(key){
   if(key==='general'){
-    if(typeof setupDiscoveryLoad==='function')setupDiscoveryLoad().catch(()=>{});   // 1.142.0: not waited for, so the rest of the tab shows at once
-    if(typeof profilesLoad==='function')profilesLoad().catch(()=>{});   // 1.151.0: portable profiles, not waited for either
+    settingsTabs.growing=Promise.all([typeof setupDiscoveryLoad==='function'?setupDiscoveryLoad().catch(()=>{}):null,   // 1.142.0: not waited for, so the rest of the tab shows at once
+      typeof profilesLoad==='function'?profilesLoad().catch(()=>{}):null]);   // 1.151.0: portable profiles, not waited for either
+    if(typeof wdPanelLoad==='function')wdPanelLoad().catch(()=>{});   // 1.305.0
+    const thinking=typeof thinkLoad==='function'?thinkLoad().catch(()=>{}):null;   // 1.269.0
     const box=$('settings-mirrors');
     box.replaceChildren(...['theme-toggle','palette-toggle','look-toggle','motion-toggle'].map(settingsMirror).filter(Boolean));
-    const [s,w]=await Promise.all([api('hub_identity').catch(()=>null),typeof portalWho==='function'?portalWho():null]),sum=$('settings-identity-summary');
+    const [s,w]=await Promise.all([api('hub_identity').catch(()=>null),typeof portalWho==='function'?portalWho():null,thinking]),sum=$('settings-identity-summary');
     const canEdit=!!s&&!!$('identity-toggle')&&(typeof portalMay!=='function'||portalMay('hub_identity_set',w));
     $('settings-identity-change').disabled=!canEdit;
     $('settings-identity-change').hidden=!canEdit;
@@ -780,7 +799,7 @@ async function loadSettingsPanels(key){
     await Promise.all([typeof accountLoad==='function'?accountLoad().catch(()=>{}):null,typeof signinSettingsLoad==='function'?signinSettingsLoad().catch(()=>{}):null]);
   }else if(key==='security'){
     const box=$('audit-list');   // the audit trail (static/js/audit.js); the older portal log only where that script did not load
-    await Promise.all([accessSettings(),typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof plantedLoad==='function'?plantedLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof agentKeysLoad==='function'?agentKeysLoad():null,typeof shareLinksLoad==='function'?shareLinksLoad():null,typeof detectionLoad==='function'?detectionLoad():null,typeof flightRecorderLoad==='function'?flightRecorderLoad():null,typeof provenanceLoad==='function'?provenanceLoad():null,typeof policyCodeLoad==='function'?policyCodeLoad():null,typeof complianceLoad==='function'?complianceLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
+    await Promise.all([accessSettings(),typeof openDoorLoad==='function'?openDoorLoad():null,typeof guardrailsLoad==='function'?guardrailsLoad():null,typeof secretChecksLoad==='function'?secretChecksLoad():null,typeof plantedLoad==='function'?plantedLoad():null,typeof projectSecretsHubLoad==='function'?projectSecretsHubLoad():null,typeof keyHygieneLoad==='function'?keyHygieneLoad():null,typeof signinRulesLoad==='function'?signinRulesLoad():null,typeof adminApiLoad==='function'?adminApiLoad():null,typeof encryptionLoad==='function'?encryptionLoad():null,typeof agentKeysLoad==='function'?agentKeysLoad():null,typeof shareLinksLoad==='function'?shareLinksLoad():null,typeof detectionLoad==='function'?detectionLoad():null,typeof flightRecorderLoad==='function'?flightRecorderLoad():null,typeof provenanceLoad==='function'?provenanceLoad():null,typeof policyCodeLoad==='function'?policyCodeLoad():null,typeof complianceLoad==='function'?complianceLoad():null,typeof auditTrailLoad==='function'?auditTrailLoad():api('audit_list').then(rows=>{
       box.replaceChildren(...rows.map(r=>el('p',[new Date(r.at*1000).toLocaleString(),r.actor,r.operation,r.target].filter(Boolean).join(' · '))));
       if(!rows.length)box.append(el('p','Nothing yet.','muted small-note'));
       fold(box,{keep:5,noun:'entries',key:'audit-list'});
@@ -789,6 +808,7 @@ async function loadSettingsPanels(key){
     await loadInfrastructureHosts();
     if(portalMay('environment_defaults'))fillEnvironment(await api('environment_defaults').catch(()=>null),false);
     if(typeof workerProvidersLoad==='function')await workerProvidersLoad().catch(e=>notice(e.message,true));
+    if(window.toolList)window.toolList.load().catch(e=>notice(e.message,true));   // 1.279.0
     if(typeof openCodeLoad==='function')await openCodeLoad().catch(e=>notice(e.message,true));
   }else if(key==='projects'){
     const [d,list]=await Promise.all([api('project_state_defaults_get').catch(()=>null),projects.length?projects:api('list_projects')]);
@@ -884,8 +904,10 @@ async function settingsMoved(key){
     const gc=$('gc-panel');if(gc)gc.hidden=!may('gc_blobs');
     if($('storage-chart')&&!$('storage-chart').dataset.fed&&may('hub_status'))jobs.push(api('hub_status').then(()=>{$('storage-chart').dataset.fed='1'}));   // the stored-content bar (static/ui/storage-chart.js) fills from it
   }else if(key==='tasks'){
+    if(window.selfRuns&&may('self_runs'))jobs.push(window.selfRuns.hub());   // 1.276.0: what runs by itself (static/js/self-runs.js)
     if(typeof inboxRefresh==='function'&&may('routing_get'))jobs.push(inboxRefresh(true));
     if(typeof deployTargetsLoad==='function'&&may('deploy_targets_list'))jobs.push(deployTargetsLoad());   // 1.153.0: Deploy targets (static/js/deploy-targets.js)
+    if(typeof roomLoad==='function'&&may('plan_room_get'))jobs.push(roomLoad());   // 1.274.0: When there is room (static/js/plan-room.js)
     if(typeof boardSettings==='function'&&typeof boardPanel==='function'&&may('board_settings')){
       boardPanel();   // the board's own panels (static/js/board.js); its settings go to this tab
       jobs.push((async()=>{if(typeof boardRoster==='function'&&typeof boardAgentsState!=='undefined'&&!boardAgentsState)await boardRoster();await boardSettings()})());
@@ -970,12 +992,16 @@ function buildSettingsSearch(){
         const labels=[...panel.querySelectorAll('label')].map(label=>typeof glossOwnText==='function'?glossOwnText(label):label.firstChild?.nodeValue||'');   // 1.225.0: whole when a word in it is underlined (static/js/glossary.js)
         const hints={
           'settings-appearance':'theme colours colors motion',
+          'settings-thinking':'how hard agents think effort reasoning plan lasts longer kind of work',   // 1.269.0
+          'settings-my-words':'my words snippets snippet text expander slash commands canned replies templates phrases saved text shortcuts keep a text reuse',   // 1.305.0
           'settings-planted':'planted hidden instructions prompt injection invisible characters zero-width poisoned skill suspicious texts caution hold marked skills',   // 1.234.0
           'settings-display':'dates times clock 12-hour 24-hour am pm time zone timezone week first day money currency dollars usd exchange rate format',   // 1.217.0
           'settings-account':'account keys apps computers sync devices preferences rename',
           'settings-environments':'docker runtime containers development environments model escalation OpenCode limits',
           'settings-key-hygiene':'api keys expiry',
+          'settings-signin-rules':'banner use notice consent session timeout idle sign out automatically concurrent browsers passkeys only phishing-resistant breached leaked password inactive unused people disable fedramp nist compliance',   // 1.282.0
           'settings-opencode':'opencode config mcp servers key files secrets ai setup worker',
+          'settings-tools':'tools permissions mcp servers allow deny ask never commands same on every computer laptop claude codex gemini opencode settings sync',   // 1.279.0
           'settings-worker-providers':'model providers endpoint openai compatible api key file codex claude plan bridge local model docker workers',
           'ls-passkeys':'passkey passkeys fingerprint face sign-in',   // 1.115.0: Sign-in and passkeys, under Your account
           'ls-password':'password authenticator code totp two-factor 2fa sign-in',
@@ -1031,6 +1057,10 @@ function openHubSettings(tab,panelId){
     if(focus.tagName!=='BUTTON')focus.tabIndex=-1;
     focus.focus({preventScroll:true});
     focus.scrollIntoView({block:'center'});
+    if(tab!=='general')return;   // 1.269.0: Setup and routing fills in above some of the panels there: go back to the one asked for, unless you went on meanwhile
+    const at=scrollY;
+    await settingsTabs.growing;
+    if(document.activeElement===focus&&scrollY===at)focus.scrollIntoView({block:'center'});
   })();
 }
 settingsBuild();
@@ -1065,7 +1095,7 @@ function foldSetting(id){
   expand(open);
 }
 [
-  'settings-guardrails','settings-secrets','settings-key-hygiene','settings-audit',
+  'settings-guardrails','settings-secrets','settings-key-hygiene','settings-signin-rules','settings-audit',
   'settings-teamwork-locks','settings-teamwork-scratch','settings-teamwork-clashes','settings-teamwork-multi',
   'settings-data-holds','settings-data-export','removal-guard-panel',
   'secret-checks-panel','project-state-settings','project-danger'
@@ -1134,7 +1164,7 @@ function popupTile(tile,key,what){
   const toSettings=key.startsWith('settings:');
   tile.classList.add('stat-pop');tile.tabIndex=0;tile.setAttribute('role','button');
   if(!toSettings)tile.setAttribute('aria-haspopup','dialog');
-  const go=()=>toSettings?openHubSettings(key.slice(9)):popupOpen(key,tile);
+  const go=()=>toSettings?openHubSettings(...key.slice(9).split('/')):popupOpen(key,tile);
   tile.onclick=go;
   tile.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}};
   tile.append(el('span',what||(toSettings?'Open in Settings':'Details'),'stat-more'));

@@ -86,7 +86,7 @@ class AuditTrailStore(unittest.TestCase):
   self.assertEqual(row(new)['prev'],v['anchor']['hash'])
   v=store.audit_trail_verify(); self.assertTrue(v['ok']); self.assertEqual(v['checked'],1)
   for i in range(4): store.audit_trail_record('prune_test',target=f'count {i}')
-  with unittest.mock.patch.object(at,'_at_settings',lambda c:dict(at.AT_DEFAULTS,max_rows=2)):
+  with unittest.mock.patch.object(at,'as_limits',lambda c:(365,2)):
    self.assertEqual(store.audit_trail_prune(),3)
   self.assertEqual([e['target'] for e in entries()],['count 3','count 2']); self.assertTrue(store.audit_trail_verify()['ok'])
  def test_the_older_portal_log_is_copied_in_once(self):

@@ -10,7 +10,7 @@ function searchHitLines(kind,h){
   const status=s=>(typeof PROMPT_STATUS!=='undefined'&&PROMPT_STATUS[s])||s;   // static/js/prompt-handoffs.js
   switch(kind){
     case 'projects':return [h.name,'Revision '+h.revision+(h.archived?' · archived':'')];
-    case 'files':return [h.path,h.name+' · revision '+h.revision];
+    case 'files':return [h.path,h.name+' · revision '+h.revision+(h.line?' · line '+h.line:'')];
     case 'old_files':return [h.path,'Older version · '+h.name+' · revision '+h.revision];
     case 'notes':return h.label?[h.label,`Named revision ${h.revision} of ${h.name}`+(h.summary?' · '+h.summary:'')]:[h.name+' · revision '+h.revision,h.summary||''];   // label: hub 1.243.0, a revision someone named
     case 'memories':return [h.name,h.hub_wide?'Hub-wide memory':'Memory in '+h.project_name];
@@ -46,14 +46,15 @@ function everythingResults(res,words){
   const total=Object.values(counts).reduce((a,b)=>a+b,0);
   const similar=searchSimilarSection(res.similar,words,true);   // 1.169.0: search by meaning, under the word results
   const ask=searchAskThis();
-  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true),...ask,...similar];
-  const many=k=>counts[k]>=50&&(k==='files'||k==='skills');   // those two stop counting at 50
+  const talks=res.files_most?[]:[...(typeof qnSearchRows==='function'?qnSearchRows(words.join(' ')):[]),...(window.talkFind?window.talkFind.row():[])];   // 1.280.0: a last row that asks only at a press: static/js/talk-find.js
+  if(!total)return [emptyState('ill-search','No matches.','Every word has to appear in a hit: try fewer or shorter words'+(history?'.':', or tick "Also search older revisions".'),true),...(typeof fdNone==='function'?fdNone():[]),...ask,...similar,...talks];
+  const many=k=>counts[k]>=(k==='files'&&res.files_most||50)&&(k==='files'||k==='skills');   // those two stop counting at 50
   const rows=ranked.map(r=>{const b=searchHitButton(r.kind,r.hit,words,true);b.dataset.kind=r.kind;return b});
   const note=el('p','','results-note');
   const say=kind=>{
     const shown=rows.filter(b=>!kind||b.dataset.kind===kind).length,n=kind?counts[kind]:total,more=kind?many(kind):Object.keys(counts).some(many);
     note.textContent=(shown<n?`Best ${shown} of ${n}${more?'+':''} matches`:`${n} match${n===1?'':'es'}, best first`)
-      +(history?.partial?' · Older revisions: only the newest were read':'');
+      +(history?.partial?' · Older revisions: only the newest were read':'')+(typeof fdSaid==='function'?fdSaid(res):'');
   };
   const kinds=Object.keys(counts).filter(k=>counts[k]),chips=el('div',undefined,'toggle-row search-kinds');
   if(kinds.length>1)for(const k of ['',...kinds]){
@@ -62,7 +63,7 @@ function everythingResults(res,words){
     chips.append(c);
   }
   say('');
-  return [note,...(kinds.length>1?[chips]:[]),...ask,...rows,...similar];
+  return [note,...(kinds.length>1?[chips]:[]),...ask,...rows,...similar,...talks];
 }
 /** Hub 1.252.0: what is typed, as a question to the hub (static/js/hub-answers.js), which looks for any of its words. */
 function searchAskThis(){
@@ -146,22 +147,24 @@ async function showFoundTask(id){
 }
 /** Open a hit where it lives: a project or one of its revisions, the file preview, the memory or skill dialog, or the handoff. */
 async function openSearchHit(kind,h,words=[]){
+  if(kind==='files'&&h.line&&typeof fdOpen==='function')return fdOpen({...h,find:words.join(' ')});   // 1.300.0: at its line
   if(kind==='files'||kind==='old_files')return openFoundFile(h,words);
   if(kind==='projects')return openProject(h.project);
   if(kind==='notes')return openProject(h.project,h.revision);
   if(kind==='memories'){
-    await memories();   // static/js/memories.js: shows the Memories view with a fresh list
+    await memoriesLoad();   // static/js/memories.js: a fresh list; 1.301.0: over the page you are on
     const m=memoryList.find(x=>x.name===h.name&&(h.hub_wide?x.hub_wide:!x.hub_wide&&x.project_id===h.project_id));
     if(!m)throw Error('That memory is no longer there.');
     return showMemory(m);
   }
   if(kind==='skills'){$('skills-tab').click();return showSkill(h.name)}
-  if(kind==='board'){view('board');return boardOpen(h.id)}
+  if(kind==='board')return boardOpen(h.id);
   if(kind==='people')return pplOpen(h.id);   // hub 1.259.0 (static/js/people-tasks.js)
   if(kind==='handoffs')return h.kind==='prompt'?showFoundTask(h.id):openProject(h.project,h.revision);
 }
 /** Jump to (static/ui/command-palette.js): what a query finds inside the hub, as palette items. */
 async function searchEverythingItems(q,kinds){
+  const notes=typeof qnJump==='function'?qnJump(q):[];   // 1.292.0: your own quick notes, asked for on their own
   const res=await api('search_everything',{query:q,limit:4,kinds,similar:false}),words=searchWords(q),out=[];
   const cut=(s,n)=>{s=String(s||'').replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'…':s};
   for(const [kind,hits] of Object.entries(res.groups||{}))
@@ -169,5 +172,6 @@ async function searchEverythingItems(q,kinds){
       const [title,sub]=searchHitLines(kind,h);
       out.push({group:'Found in '+SEARCH_GROUPS[kind][0].toLowerCase(),label:cut(title,90),hint:cut(sub,48),run:()=>run(()=>openSearchHit(kind,h,words))()});
     }
+  out.push(...await notes);
   return out;
 }

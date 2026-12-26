@@ -10,11 +10,11 @@ import types
 
 # Loaded by name so no module object lands here: hubstore.alerts must not hide the alerts() function.
 MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
-    'settings', 'db', 'formats', 'lookups', 'holds', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'revision_names', 'review_store', 'answers_store', 'people_store', 'outside_store', 'progress_store', 'projects', 'redact', 'faults', 'deploys', 'tasks', 'holders', 'save_hooks', 'teamwork', 'secret_checks', 'planted_marks', 'sync_names', 'revisions',
-    'textpatch', 'patches', 'chunks', 'file_versions', 'review_rules', 'undo', 'memory_versions', 'memory', 'memory_keep', 'users', 'access', 'memory_history', 'guardrails', 'blob_delta', 'atrest', 'partials', 'backups', 'backup_full', 'offsite_targets', 'offsite', 'offsite_pull', 'alerts', 'status', 'modes', 'key_life', 'tokens', 'agent_keys', 'activity', 'audit_trail', 'computers', 'agent_status', 'agent_asks',
+    'settings', 'db', 'formats', 'places', 'lookups', 'holds', 'identity', 'policy', 'inbox', 'search', 'blobs', 'parts', 'revision_names', 'review_store', 'answers_store', 'people_store', 'outside_store', 'progress_store', 'write_ups_store', 'projects', 'redact', 'faults', 'deploys', 'tasks', 'holders', 'save_hooks', 'teamwork', 'secret_checks', 'planted_marks', 'sync_names', 'revisions',
+    'textpatch', 'patches', 'chunks', 'file_versions', 'review_rules', 'undo', 'memory_versions', 'memory', 'memory_keep', 'users', 'access', 'memory_history', 'guardrails', 'blob_delta', 'atrest', 'partials', 'backups', 'backup_full', 'offsite_targets', 'offsite', 'offsite_pull', 'computer_use', 'alert_faults', 'alerts', 'status', 'modes', 'key_life', 'tokens', 'agent_keys', 'activity', 'audit_sign', 'audit_trail', 'computers', 'agent_status', 'agent_asks',
     'conversation_carry',
     'handoffs', 'ask_files', 'prompt_handoffs', 'talks', 'task_routing', 'task_inbox', 'routines', 'skill_tags', 'skills', 'briefing', 'skill_subs',
-    'project_state', 'webpush', 'notify_retry', 'notify', 'notify_send', 'notify_events', 'locks', 'scratch', 'search_all', 'usage_days', 'removal_guard', 'memory_tidy', 'approvals', 'sso', 'admins', 'groups', 'offboard', 'scim', 'updates', 'notify_people', 'notify_desktop', 'key_networks', 'key_moves', 'key_hygiene', 'reviews', 'usage_cost', 'data_rules', 'restores', 'sealed', 'webhooks', 'chat_actions', 'git_remote', 'git_link', 'agent_catalog', 'board', 'board_tools', 'board_folders', 'board_shots', 'board_live', 'board_fast', 'board_pickup', 'board_verify', 'board_recovery', 'work_log', 'board_capacity', 'board_replay', 'lessons', 'admin_api', 'tracker_remote', 'trackers', 'conversations', 'usage_alerts', 'allow_links', 'memory_check', 'weekly_digest', 'readme_refresh', 'dep_remote', 'deps', 'widgets', 'widget_pages', 'proposals', 'live_checks', 'release_parts', 'clashes', 'project_secrets', 'plugins', 'plugin_data', 'peer_hubs', 'accounts', 'share_links', 'compliance', 'start_page', 'impact', 'detections', 'flight_recorder', 'provenance', 'policy_code', 'opencode_setup', 'meaning', 'file_edit', 'worker_deploy', 'opencode_config_test', 'plan_signins', 'marketplace', 'setup_discovery', 'setup_found', 'setup_models', 'route_rules', 'recipes', 'recipe_flows', 'profiles', 'deploy_targets', 'work_ops', 'impact_links', 'hub_assistant', 'project_templates', 'deploy_steps', 'acceptance', 'previews', 'preview_open', 'evals', 'release_guard', 'install_check', 'recovery_drill', 'maint_tests', 'maint_fix', 'graph', 'run_live', 'cost_ledger', 'decision_inbox', 'review_guide', 'review_notes', 'automation_control', 'regress_bisect', 'contracts', 'fair_queue', 'board_places', 'decision_memory', 'setup_package', 'route_shadow', 'support_bundle', 'merge_queue', 'repro', 'takeover', 'bring_in', 'fixtures', 'release_set', 'incidents','drift','continuity','model_pool','peer_jobs','extension_lab','offline','upcoming','send_later','week','setting_effective','release_notes','flow_starts','rule_tries','event_rules','board_table','prompt_blanks','task_templates','git_work_remote','git_work','cloud_agents',
+    'project_state', 'webpush', 'notify_retry', 'notify', 'notify_send', 'notify_events', 'locks', 'scratch', 'search_all', 'usage_days', 'removal_guard', 'memory_tidy', 'approvals', 'signin_rules', 'sso', 'admins', 'groups', 'offboard', 'scim', 'updates', 'notify_people', 'notify_desktop', 'key_networks', 'key_moves', 'key_hygiene', 'reviews', 'usage_cost', 'data_rules', 'restores', 'sealed', 'webhooks', 'chat_actions', 'git_remote', 'git_link', 'agent_catalog', 'board', 'board_tools', 'board_folders', 'board_shots', 'board_live', 'board_fast', 'board_pickup', 'board_verify', 'board_recovery', 'work_log', 'board_capacity', 'board_replay', 'lessons', 'admin_api', 'tracker_remote', 'trackers', 'conversations', 'usage_alerts', 'allow_links', 'memory_check', 'weekly_digest', 'readme_refresh', 'dep_remote', 'deps', 'widgets', 'widget_pages', 'proposals', 'live_checks', 'release_parts', 'clashes', 'project_secrets', 'plugins', 'plugin_data', 'peer_hubs', 'accounts', 'share_links', 'compliance', 'start_page', 'impact', 'detections', 'flight_recorder', 'provenance', 'policy_code', 'opencode_setup', 'meaning', 'file_edit', 'client_signatures', 'client_rounds', 'worker_deploy', 'opencode_config_test', 'plan_signins', 'marketplace', 'setup_discovery', 'setup_found', 'setup_models', 'route_rules', 'recipes', 'recipe_flows', 'profiles', 'deploy_targets', 'work_ops', 'impact_links', 'hub_assistant', 'project_templates', 'deploy_steps', 'acceptance', 'previews', 'preview_open', 'evals', 'release_guard', 'install_check', 'recovery_drill', 'maint_tests', 'maint_fix', 'graph', 'run_live', 'cost_ledger', 'decision_inbox', 'review_guide', 'review_notes', 'automation_control', 'regress_bisect', 'contracts', 'fair_queue', 'board_places', 'decision_memory', 'setup_package', 'route_shadow', 'support_bundle', 'merge_queue', 'repro', 'takeover', 'bring_in', 'fixtures', 'release_set', 'incidents','drift','continuity','model_pool','peer_jobs','extension_lab','offline','upcoming','send_later','week','setting_effective','release_notes','flow_starts','rule_tries','event_rules','board_table','prompt_blanks','task_templates','git_work_remote','git_work','cloud_agents',
     'text_runs', 'hub_answers','hub_health','again',
     'session_lessons',
     'plans','cost_stops',
@@ -22,7 +22,30 @@ MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
     'project_ready', 'project_copy',
     'people_tasks',
     'outside',
-    'progress_pages'))
+    'progress_pages',
+    'local_undo',
+    'agent_rules', 'review_words', 'approvals_many',   # 1.263.0
+    'board_plans', 'board_assumed',
+    'circles',
+    'thinking',   # 1.264.0   # 1.267.0   # 1.268.0
+    'take_out',   # 1.271.0
+    'new_packages',   # 1.272.0
+    'look_limit',   # 1.273.0
+    'plan_room',   # 1.274.0
+    'work_sum',   # 1.275.0
+    'person_steps', 'self_runs',   # 1.276.0
+    'unsaved',   # 1.277.0
+    'app_errors',   # 1.278.0
+    'tool_list',   # 1.279.0
+    'talk_find',   # 1.280.0
+    'quick_notes',   # 1.292.0
+    'file_lines',   # 1.293.0
+    'project_groups',   # 1.295.0
+    'day_by_day',   # 1.296.0
+    'write_ups',   # 1.297.0
+    'file_moves',   # 1.299.0
+    'find_files',   # 1.300.0
+    'my_words'))   # 1.305.0
 
 for _module in MODULES:
     for _name, _value in vars(_module).items():

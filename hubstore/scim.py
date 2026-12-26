@@ -24,6 +24,7 @@ from hubstore.groups import _gname, _scim_group_delete, _scim_group_new, _scim_m
 from hubstore.notify_events import alert_people
 from hubstore.offboard import _last_owner, offboard_alert, offboard_in
 from hubstore.people_store import pt_person_gone
+from hubstore.signin_rules import person_kept
 from hubstore.teamwork import hub_mode
 from hubstore.users import MAX_PEOPLE, PERSON_ROLES, _end_work, _keys_of_person, _row
 
@@ -249,7 +250,7 @@ def _apply_user(c,user,old,new,conf,by,record):
   if state: record.append(('scim_user_'+('offboarded' if state=='offboarded' else 'disabled'),name,summary or {}))
   return state,summary
  if not old.get('active',True) and new['active'] and person['disabled']:
-  c.execute('UPDATE users SET disabled=NULL WHERE id=?',(user,)); _set_invite(c,user,email,conf)
+  c.execute('UPDATE users SET disabled=NULL WHERE id=?',(user,)); person_kept(c,user); _set_invite(c,user,email,conf)
   record.append(('scim_user_enabled',name,{}))
   return 'enabled',None
  return '',None

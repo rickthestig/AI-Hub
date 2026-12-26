@@ -5,7 +5,7 @@ Hub 1.175.0. P0 CONTROL of the [ranked proposals](orchestration-roadmap.md#addit
 One policy per project says what may happen **by itself** there, when, within which spending, and when it stops. A project without a policy
 works as before. The hub-wide stop switch (Settings, guardrails) stays above every project policy.
 
-Board, Work Log, **Automation control** (with a project picked).
+In the project: Tools, **Runs by itself** (1.276.0), below the [list of what runs there](runs-by-itself.md). Or Board, Work Log, **Automation control** (with a project picked).
 
 ## The policy
 
@@ -15,6 +15,8 @@ Board, Work Log, **Automation control** (with a project picked).
 | Time window | Weekdays and hours; a window may run past midnight and belongs to the day it starts. Outside it, the three steps wait. From 1.200.0 the end is either an exact time (23:59 stays 23:59) or the end of the day (stored as 24:00), and the window either follows a time zone's local time through clock changes (`tz`, such as America/Chicago; the portal offers the browser's own) or keeps a fixed offset (`tz_minutes` only). A hub whose computer has no time zone data refuses a zone name with that reason. |
 | Spending | A cap a day and a month in dollars. These are the project's own spend caps in the routing rules (Settings, Setup and routing), which the board already keeps; the other routing rules are left as they are. |
 | Stop conditions | Board tasks that needed you so many times in a row, unknown cost in the [cost ledger](cost-ledger.md), or a failed deploy. When one is met the project pauses itself and says why. |
+
+How many things may wait for you before agents start nothing new here is a number of its own on the same page ([waiting-for-you.md](waiting-for-you.md), hub 1.273.0).
 
 ## Dry run
 

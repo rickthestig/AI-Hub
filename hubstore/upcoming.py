@@ -34,8 +34,11 @@ def upcoming_runs(hours: float=48,_actor=None):
  hours=max(1.0,min(hours,float(UP_HOURS_MAX)))
  now=time.time();end=now+hours*3600;items=[]
  from hubstore.routines import routines_list
+ from hubstore.plan_room import room_waiting
+ with connect() as c: room=room_waiting(c,not _actor or _actor.get('role')=='owner')   # 1.274.0: without a time
+ kept={x['id'] for x in room if x['kind']=='routine'}
  for r in routines_list().get('routines',[]):
-  if r.get('next_run') and now<=r['next_run']<=end:
+  if r['id'] not in kept and r.get('next_run') and now<=r['next_run']<=end:
    items.append(dict(kind='routine',id=r['id'],name=r['name'],project='',at=r['next_run'],zone='',hosts=[r.get('to_label') or r.get('to') or 'the hub'],
                      host_keys=[r.get('to') or 'hub'],estimate=None,when=r.get('when','')))
  with connect() as c:
@@ -76,4 +79,4 @@ def upcoming_runs(hours: float=48,_actor=None):
     a['conflict'].append(b['name']);b['conflict'].append(a['name'])
     conflicts.append(dict(first=a['name'],second=b['name'],at=b['at'],hosts=sorted(set(a['hosts'])&set(b['hosts'])) or sorted(same)))
  for it in items: it.pop('host_keys',None)
- return dict(now=now,hours=hours,items=items,conflicts=conflicts)
+ return dict(now=now,hours=hours,items=items,conflicts=conflicts,when_room=room)

@@ -1,5 +1,6 @@
 """Backups, alerts and per-computer modes."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (the shared namespace test_hub.py used to have)
+from hubstore import computer_use
 
 class BackupAlertModeTests(unittest.TestCase):
  @classmethod
@@ -48,12 +49,12 @@ class BackupAlertModeTests(unittest.TestCase):
   self.assertEqual(self.http.get('/backups/'+listed[0]['name'],headers=self.web).status_code,404)
  def test_silent_home_device_alert_and_tick_reports_changes_once(self):
   p=store.create_project('home '+tag())['id']; save(p,{'a.txt':'1'}); t=store.tokens_create('home-'+tag()); store.home_set(p,t['id'])
-  store.SILENT_MINUTES=15; store.STARTED=time.time()-3600; store.BACKUP_HOURS=0
+  store.SILENT_MINUTES=15; store.STARTED=time.time()-3600; store.BACKUP_HOURS=0; computer_use._CU_CLOCK[:]=[None,0.0]
   key='home-silent:'+t['id']; self.assertIn(key,self.ids())  # never seen
   lines=store.alerts_tick(); self.assertTrue(any(t['label'] in l for l in lines)); self.assertEqual([l for l in store.alerts_tick() if t['label'] in l or key in l],[])  # told once
   since=next(a['since'] for a in store.alerts() if a['id']==key); time.sleep(0.01); self.assertEqual(next(a['since'] for a in store.alerts() if a['id']==key),since)
   with store.connect() as c: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(time.time(),t['id']))
-  self.assertNotIn(key,self.ids()); self.assertIn('Resolved: '+key,store.alerts_tick())
+  self.assertNotIn(key,self.ids()); self.assertIn(f"Resolved: {t['label']} is back",store.alerts_tick())   # 1.262.0: by its name
   store.STARTED=time.time();
   with store.connect() as c: c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(time.time()-7200,t['id']))
   self.assertNotIn(key,self.ids())  # just restarted: give devices time to check in

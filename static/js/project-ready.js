@@ -5,7 +5,7 @@
    - A late answer never shows on another project or over a newer one (projectReady.seq). A redraw keeps the keyboard's place.
    Every top-level name starts with projectReady. File names and commands are the project's: shown as text, never as HTML. */
 const projectReady={seq:0,id:'',last:null};
-const PROJECT_READY_OPEN={agents:'Open Sub agents',project:'Open Automation',board:'Open the board settings',stop:'Open the stop switch'};   // where the reason stands why nobody takes work
+const PROJECT_READY_OPEN={agents:'Open Sub agents',project:'Open Runs by itself',board:'Open the board settings',stop:'Open the stop switch'};   // where the reason stands why nobody takes work
 const PROJECT_READY_STATUS={todo:'To do',underway:'Underway',review:'In review',needs_you:'Needs you',done:'Done'};
 function projectReadyMay(op){return typeof portalMay!=='function'||portalMay(op)}
 function projectReadyBox(){
@@ -110,6 +110,6 @@ function projectReadyOpen(where){
   if(where==='project'&&typeof ptOpen==='function'&&projectReadyMay('control_get'))return ptOpen('automation');   // static/js/project-tools.js
   const id={start:'start-page-box',state:'project-state-settings',environment:'project-environment',checks:'live-checks-panel'}[where],n=id&&$(id);
   if(!n||n.hidden){notice('That setting is not on this page now. If you may change it, it stands in this project\'s Settings tab.');return}
-  showPane(where==='start'?'overview':'settings');if(n.tagName==='DETAILS'||n.tag==='details')n.open=true;
+  showPane(where==='start'?'overview':'settings');if(typeof revealIn==='function')revealIn(n);if(n.tagName==='DETAILS'||n.tag==='details')n.open=true;
   const to=where==='state'&&$('state-start-page')||n.querySelector('summary')||n;if(to===n)n.tabIndex=-1;to.focus({preventScroll:true});n.scrollIntoView({block:'start'});
 }

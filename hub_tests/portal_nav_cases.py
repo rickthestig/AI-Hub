@@ -18,7 +18,7 @@ class PortalNavTests(unittest.TestCase):
         """portal_tests/route_test.js: an entry per page, project, task, decision; tabs on the same entry; two quick steps; pop-ups with
         typed text stay; the scroll comes back; an Allow link's token is in no entry. The callers of the address still work."""
         self.assertIn('route.js: ok', _node(self, 'route_test.js', ROOT / 'static' / 'js' / 'route.js'))
-        for name in ('copy_link_test.js', 'glossary_help_test.js', 'whats_new_test.js'): _node(self, name)
+        for name in ('copy_link_test.js', 'glossary_help_test.js', 'whats_new_test.js', 'part_folds_test.js'): _node(self, name)
 
     def test_a_sign_in_that_ended(self):
         """portal_tests/signed_out_test.js: one banner, timers pause, a press opens the window, typed text stays, the separate pages too."""

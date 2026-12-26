@@ -45,6 +45,8 @@ from hubstore.git_sign import load_key
 from hubstore.holders import _key_label, _person_of, holder as _holder
 from hubstore.lookups import _manifest, _multi_user, project
 from hubstore.notify_send import notify_event
+from hubstore.places import place_decision, place_project
+from hubstore.alert_faults import fault_failed, fault_open, fault_passed, fault_said
 from hubstore.policy import Forbidden
 from hubstore.save_hooks import Refused, register_after, register_check
 from hubstore.sealed import SealError, seal, sealed_ok, unseal
@@ -796,10 +798,10 @@ def _gl_import(row,remote,head,rev,files,deleted):
  return revs[-1],others
 
 # ---- alerts ---------------------------------------------------------------------------------------------------------------------------
-def _gl_alert(project_id,title,body,event='git',also=('alerts',),people=()):
+def _gl_alert(project_id,title,body,event='git',also=('alerts',),people=(),open=''):
  """One alert to the owner's destinations that chose Git link alerts (or hub alerts, which these are too). Never raises."""
- try: notify_event(event,_cut(title,120),_cut(body,600),also=also,people=people)
- except Exception: pass
+ try: return notify_event(event,_cut(title,120),_cut(body,600),also=also,people=people,open=open or place_project(project_id,'settings','git-link-panel'))
+ except Exception: return False
 def _gl_where(row): return f"{row['repo']}@{row['branch']}"
 def _gl_problem(project_id,row,op,why,outcome='failed',**detail):
  """1.83.0: a Git link that could not sync, paused on a conflict or saw checks fail, in the audit trail. The link works for the hub, so the
@@ -941,9 +943,12 @@ def _gl_checks(project_id,now=None,remote=None):
    c.execute('INSERT INTO git_ci(project,sha,state,detail,first,checked) VALUES(?,?,?,?,?,?) ON CONFLICT(project,sha) DO UPDATE SET state=excluded.state,detail=excluded.detail,checked=excluded.checked',
              (project_id,sha,state,_cut(detail,300),now,now))
    states[sha]=_gl_ci_row(c,project_id,sha)
- alerts=[]
+ alerts=[]; over=0
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
+  for _,_,rev in fault_open(c,'git',project_id):   # 1.262.0: what failed there passes now
+   r=c.execute("SELECT max(v.revision) FROM git_link_revs v JOIN git_ci g ON g.project=v.project AND g.sha=v.sha WHERE v.project=? AND g.state='passed' AND v.revision>=?",(project_id,rev)).fetchone()
+   if r and r[0] is not None: over=fault_passed(c,'git',project_id,'',r[0])
   for h in holds:
    sha=shas.get(h['task']); ci=states.get(sha)
    if not ci: continue   # not sent to Git yet
@@ -958,11 +963,14 @@ def _gl_checks(project_id,now=None,remote=None):
      if not h['owner']: _gl_release(c,h['task'])
     elif not ci['alerted']&2:
      c.execute('UPDATE git_ci SET alerted=alerted|2 WHERE project=? AND sha=?',(project_id,sha)); alerts.append(('none',h,ci))
+ if over: _gl_alert(project_id,f'Works again: the checks of {_gl_where(row)}','They pass'+(f', after {over} failed tries.' if over>1 else '.'),also=('alerts','deploys'))
  for why,h,ci in alerts:
   if why=='failed':
    _gl_problem(project_id,row,'git_checks_failed','Checks failed: '+(ci['detail'] or 'a check'),revision=h['revision'],sha=str(dict(ci).get('sha') or '')[:12])
-   _gl_alert(project_id,f"Checks failed on revision {h['revision']} ({_gl_where(row)})",
-   f"Failed: {ci['detail'] or 'a check'}. What the save sends to its home computers waits. Fix it and save again, or send it anyway in Settings, Approvals.",also=('alerts','deploys'))
+   with connect() as c: c.execute('BEGIN IMMEDIATE'); got=fault_failed(c,'git',project_id,'',ci['detail'] or '',h['revision'],named='The checks at the Git host')   # 1.262.0: the same failure again is not told again (hubstore/alert_faults.py)
+   if got['say'] and _gl_alert(project_id,f"Checks failed on revision {h['revision']} ({_gl_where(row)})" if got['say']=='new' else f"Still failing, {got['times']} times: the checks of {_gl_where(row)}",
+   f"Failed: {ci['detail'] or 'a check'}. What the save sends to its home computers waits. Fix it and save again, or send it anyway in Settings, Approvals.",also=('alerts','deploys')):
+    with connect() as c: fault_said(c,got)
   elif why=='unread':
    _gl_problem(project_id,row,'git_checks_unread',ci['detail'],revision=h['revision'],sha=str(dict(ci).get('sha') or '')[:12])
    _gl_alert(project_id,f"The checks of revision {h['revision']} cannot be read ({_gl_where(row)})",f"{ci['detail']}. What the save sends to its home computers waits. You can send it anyway in Settings, Approvals.",also=('alerts','deploys'))
@@ -1077,7 +1085,7 @@ def git_propose(project_id: str,title: str,edits: list[dict],body: str='',sessio
   deciders=_gl_deciders(c,project_id,auth)
   view=_gl_proposal_view(c,_gl_proposal(c,pid))
  _gl_alert(project_id,f'Pull request waiting: {_cut(title.strip(),80)}',f'{who} proposed a change to {_gl_where(row)}. Approve or decline it in Settings, Approvals.',
-  event='approvals',also=(),people=deciders)
+  event='approvals',also=(),people=deciders,open=place_decision('git:'+pid))
  return {**view,'changed':done,**noted}
 def _gl_own_request(c,project_id,id,key):
  """1.245.0: an open pull request this key may change: it opened it, it has the board's follow-up work on it, or it is the portal."""
@@ -1104,7 +1112,7 @@ def _gl_propose_again(project_id,id,row,base_rev,changes,m,author,who,auth,sessi
   if p['head_sha'] and not _gl_saves(c,id): _gl_put(c,id,p['head_sha'],p['key'],p['created'])   # opened by an older hub: the version it showed until now, so a yes to that one is not taken for this one
   c.execute('UPDATE git_proposals SET head_sha=?,base_rev=?,base_sha=?,updated=? WHERE id=?',(sha,base_rev,row['synced_sha'],now,id)); _gl_put(c,id,sha,auth)
   deciders=_gl_deciders(c,project_id,auth); view=_gl_proposal_view(c,_gl_proposal(c,id))
- _gl_alert(project_id,f"Pull request changed: {_cut(p['title'],80)}",f"{who} put another change into pull request #{p['number']} of {_gl_where(row)}. It still waits for a yes in Settings, Approvals.",event='approvals',also=(),people=deciders)
+ _gl_alert(project_id,f"Pull request changed: {_cut(p['title'],80)}",f"{who} put another change into pull request #{p['number']} of {_gl_where(row)}. It still waits for a yes in Settings, Approvals.",event='approvals',also=(),people=deciders,open=place_decision(f'git:{id}.{sha[:12]}'))
  return view
 def _gl_proposal(c,id): return c.execute('SELECT * FROM git_proposals WHERE id=?',(id,)).fetchone()
 def _gl_deciders(c,project_id,key):
@@ -1245,7 +1253,7 @@ def _gl_offers_tick(project_id,now=None):
   ask=_gl_push_item(c,_gl_offer(c,oid)); deciders=_gl_deciders(c,project_id,'')
  _gl_alert(project_id,f"Send to Git? "+(f"Version {ask['version']}" if ask['version'] else f"Revision {ask['revision']}")+f" of {_cut(ask['project_name'],60)}",
   (f"Its newest revision, {ask['revision']}, passed" if ask['version'] else 'It passed')+f" and nothing newer was saved for {s['quiet']} minute{'' if s['quiet']==1 else 's'}. A yes in Settings, Approvals sends it to {ask['where']}.",
-  event='approvals',also=(),people=deciders)
+  event='approvals',also=(),people=deciders,open=place_decision(ask['id']))
 def _gl_offer(c,id): return c.execute('SELECT * FROM git_push_offers WHERE id=?',(id,)).fetchone()
 def _gl_push_item(c,o):
  link=_gl_row(c,o['project']); name=c.execute('SELECT name FROM projects WHERE id=?',(o['project'],)).fetchone()

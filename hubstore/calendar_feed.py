@@ -5,7 +5,7 @@ events, for the next 14 days. hubweb/calendar_web.py answers it, hubweb/calendar
   calendar's provider reads it. Only its SHA-256 is kept, so the address is shown once: a new one replaces it, and the old one stops at once.
 - Without "show the names" an event says one of a few fixed words (CF_TITLES) and when, nothing else. With it, the names of routines, flows, scheduled tests
   and projects too, cleaned of what looks like a secret, of characters nobody sees and of text that reads like an instruction to an agent.
-  Never, either way: the words of a quick task, a board task's title, a computer's name, a reason, a note, a link, the hub's own name or address.
+  Never, either way: the words of a quick task or of a task for a person ("A task is due"), a board task's title, a computer's name, a reason, a note, a link, the hub's own name or address.
   The week is read as someone who is no owner, so a change there cannot let the words of a quick task in here.
 - It stops when it is turned off, when its owner is offboarded or is no owner any more, and on the demo hub. While the stop switch is on, it is empty:
   nothing starts then. The switch for share links is another thing and does not touch it.
@@ -25,7 +25,7 @@ CF_LONG=30*60     # how long an event is when nothing says how long it takes
 CF_EVERY=300      # seconds an answer is kept
 CF_READ_EVERY=60  # seconds between two notes of when it was read
 CF_NAME=80
-CF_TITLES=dict(routine='Routine',flow='Flow',test='Scheduled test',window='Work may start by itself',update='The hub may update',later='Sent later',task='Board task')
+CF_TITLES=dict(routine='Routine',flow='Flow',test='Scheduled test',window='Work may start by itself',update='The hub may update',later='Sent later',task='Board task',person='A task is due')
 CF_OTHER='Something planned'
 _CF_KEPT={}; _CF_LOCK=threading.Lock()   # owner: (hash, names, tz, worked out at, text)
 
@@ -121,13 +121,13 @@ def _cf_said(name):
 def _cf_title(i,names):
  """The words of an event. Only what this returns, and a number of runs, ever goes in the feed as text."""
  kind=CF_TITLES.get(i['kind'],CF_OTHER)
- if not names: return kind
+ if not names or i['kind']=='person': return kind   # 1.262.0: a task for a person says no more than that, with the names shown too
  name=_cf_said(i['name']) if i['kind'] in ('routine','flow','test') or (i['kind']=='later' and i.get('saved')) else ''   # never a quick task's words or a board task's title
  project=_cf_said(i['project_name']); return kind+(': '+name if name else '')+(' ('+project+')' if project else '')
 def _cf_events(r,now):
  """[(steady id, starts, ends, words)] of the next days, the nearest first."""
  from hubstore.week import week_runs
- w=week_runs(tz=r['tz'],utc_offset=r['utc_offset'],days=CF_DAYS,_actor=dict(role='auditor',user=''))   # as someone who sees no words of a quick task
+ w=week_runs(tz=r['tz'],utc_offset=r['utc_offset'],days=CF_DAYS,_actor=dict(role='auditor',user='',feed=True))   # as someone who sees no words of a quick task
  key=r['salt'].encode(); names=bool(r['names']); out={}
  uid=lambda *a: hmac.new(key,'\n'.join(str(x) for x in a).encode(),hashlib.sha256).hexdigest()[:40]
  for day in w['days']:
@@ -136,9 +136,10 @@ def _cf_events(r,now):
    if i['count']>CF_EACH:
     out[uid(k,i['id'],day['date'],'many')]=(i['at'],i['at']+CF_LONG,f"{words}, {i['count']} {'more times today' if day['date']==w['today'] else 'times that day'}"); continue
    for t in i['times']:
+    if i.get('all_day'): t+=9*3600   # a day without a time: at nine, when its person is reminded
     until=i.get('until')
     # What has one time (sent later, not before) keeps its id when that time is moved; a window that is open now starts "now" at every reading
-    id=uid(k,i['id']) if k in ('later','task') else uid(k,i['id'],'until',int(until)) if until else uid(k,i['id'],'due') if t<=w['now']+1 else uid(k,i['id'],int(t))
+    id=uid(k,i['id']) if k in ('later','task','person') else uid(k,i['id'],'until',int(until)) if until else uid(k,i['id'],'due') if t<=w['now']+1 else uid(k,i['id'],int(t))
     out[id]=(t,until if until and until>t else t+CF_LONG,words)
  return sorted(((id,*v) for id,v in out.items()),key=lambda e:(e[1],e[0]))[:CF_MAX]
 def _cf_time(t): return datetime.datetime.fromtimestamp(int(t),datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')

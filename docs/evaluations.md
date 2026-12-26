@@ -26,6 +26,9 @@ kept (1 to 168). Once the known spend reaches the budget, runs that have not sta
 agent reports: a tool's own cost, or an estimate from the prices in Usage and alerts. A run with no usage report has unknown cost, never
 zero, and the comparison says for how many runs the cost is known.
 
+Since hub 1.268.0 a variant can also say how hard its agent thinks (**Thinking**), so the same agent and model can be compared at two steps. The step is listed, not
+adopted: set it in Settings, General, Thinking ([how-hard-agents-think.md](how-hard-agents-think.md)).
+
 ## Comparison
 
 `board_eval_compare(id)` (and the Work Log) shows per variant: cases passed (every criterion met), quality (share of criteria met; a case

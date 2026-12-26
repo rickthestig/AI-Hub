@@ -71,6 +71,7 @@ def auth_url(cfg,doc,redirect_uri,state,nonce,verifier,prompt='',max_age=None):
  q=dict(response_type='code',client_id=cfg['client_id'],redirect_uri=redirect_uri,scope=cfg['scopes'],state=state,nonce=nonce,code_challenge=pkce(verifier),code_challenge_method='S256')
  if prompt: q['prompt']=prompt
  if max_age is not None: q['max_age']=str(int(max_age))
+ if cfg.get('ask_acr') or cfg.get('require_acr'): q['acr_values']=cfg.get('ask_acr') or ' '.join(cfg['require_acr'])   # 1.282.0
  end=doc['authorization_endpoint']
  return end+('&' if '?' in end else '?')+urllib.parse.urlencode(q)
 def exchange(cfg,doc,code,verifier,redirect_uri):
@@ -121,6 +122,16 @@ def verify(cfg,doc,id_token,nonce,max_age=None):
   if at>now+SKEW: raise OIDCError('The ID token authentication time is from the future')
   if now-at>max_age: raise OIDCError('The sign-in at the provider is not recent enough; confirm it is you again')
  return claims
+def _values(*claims):
+ out=set()
+ for v in claims: out|={x for x in (v if isinstance(v,list) else [v]) if isinstance(x,str)}
+ return out
+def strong_enough(cfg,claims):
+ """1.282.0: raise OIDCError when the owner asks for a kind of sign-in at the provider and the ID token does not show it. acr: the level the
+ provider says the sign-in reached (Entra: acrs, the authentication contexts); amr: how the person proved it (RFC 8176)."""
+ for name,wanted,got in (('acr',cfg.get('require_acr'),_values(claims.get('acr'),claims.get('acrs'))),('amr',cfg.get('require_amr'),_values(claims.get('amr')))):
+  if wanted and not got&set(wanted):
+   raise OIDCError(f"This hub asks for a stronger sign-in at {cfg['name']}: use a passkey, a security key or a smart card there ({name} was {', '.join(sorted(got))[:80] or 'not sent'})")
 def _pick(keys,kid,alg):
  kty='EC' if alg.startswith('ES') else 'RSA'
  fits=[k for k in keys if k.get('kty')==kty and k.get('use','sig')=='sig' and (not kid or k.get('kid')==kid) and k.get('alg') in (None,alg)]
@@ -141,6 +152,7 @@ def claims_for(cfg,code,verifier,nonce,redirect_uri,max_age=None):
  doc=discover(cfg['issuer'])
  tokens=exchange(cfg,doc,code,verifier,redirect_uri)
  claims=verify(cfg,doc,tokens['id_token'],nonce,max_age=max_age)
+ strong_enough(cfg,claims)   # before anything is made, linked or approved
  if cfg.get('groups_claim') and cfg['groups_claim'] not in claims:
   extra=userinfo(doc,tokens.get('access_token'),claims['sub'])
   if cfg['groups_claim'] in extra: claims=dict(claims,**{cfg['groups_claim']:extra[cfg['groups_claim']]})

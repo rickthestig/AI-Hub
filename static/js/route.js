@@ -2,7 +2,7 @@
    devices, Skills or Settings after the # as you move, and opens the same
    place again when the page loads: a reload, a sign-in that comes back (base.js stepUp and the sign-in after a session ends pass the whole
    address as next), or an address someone kept. #project/<id>/<tab>/<revision> (the tab and revision only when not the overview or the
-   latest), #connections/<tab>, #board/<tab>, #board/find/<filter> (1.239.0, static/js/board-filter.js), #talk[/new or /<conversation>] (1.241.0, static/js/talk.js), #talk/ask/<id> (1.251.0: a waiting agent's question, static/js/agent-asks.js), #board/task/<id> (1.223.0: a board task's pop-up while it is open), #page/<id> (1.244.0: a page of widgets over Home), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status, #status/wrong and #status/tasks (1.248.0: What is wrong, static/js/hub-health.js, and the device tasks); Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
+   latest), #connections/<tab>, #board/<tab>, one thing inside a page (1.262.0, static/js/alert-place.js), #board/find/<filter> (1.239.0, static/js/board-filter.js), #projects/find/<search> (1.300.0, static/js/search-narrow.js), #talk[/new or /<conversation>] (1.241.0, static/js/talk.js), #talk/ask/<id> (1.251.0: a waiting agent's question, static/js/agent-asks.js), #board/task/<id> (1.223.0: a board task's pop-up while it is open), #file/<project>/<path as one part> (1.298.0: a file open large, static/js/file-link.js), #page/<id> (1.244.0: a page of widgets over Home), #skills/<tab>, #settings/<tab>[/<part>[/<section>]] (1.115.0), #memories, #status, #status/wrong and #status/tasks (1.248.0: What is wrong, static/js/hub-health.js, and the device tasks); Projects uses #projects and Home has none. #decision/<key> (1.174.0) is one incident's review page. #allow/<token> (hub
    1.72.0) is a removal alert's Allow link: allow-link.js opens it on Settings, Approvals and it stays in the address while its panel is open. Loaded before app.js, which calls
    routeStart once the page is set up. Every top-level name here starts with route.
    Back and Forward (1.231.0; Q-06 in docs/audits/qol-2026-12-21/usability.md): each page, project, board task, decision and Help gets a history
@@ -18,7 +18,8 @@ let routeOwn=null,routeOwnTimer=0,routeY=0,routeYTimer=0,routeExact=false,routeW
 function routeHash(){
   if(typeof allowLinkHash==='function'){const a=allowLinkHash();if(a)return a}
  if(typeof approvalsDecisionHash==='function'){const a=approvalsDecisionHash();if(a)return a}   // 1.174.0: an open decision page
-  if(currentView==='board'&&routeTask)return '#board/task/'+encodeURIComponent(routeTask);   // 1.223.0
+  if(routeTask)return '#board/task/'+encodeURIComponent(routeTask);   // 1.223.0; 1.301.0: over any page
+  if(typeof fileLinkNow==='function'&&fileLinkNow())return fileLinkNow();   // 1.298.0: a file open large (static/js/file-link.js)
   return routeViewHash();
 }
 function routeViewHash(){   // the page itself, whatever is open over it
@@ -42,12 +43,13 @@ function routeViewHash(){   // the page itself, whatever is open over it
   if(v==='talk'&&typeof talkHash==='function')return talkHash();   // 1.241.0: the list, a new one, or one conversation
   const t=typeof viewTabSets==='object'?viewTabSets[v]:null;
   if(v==='board'&&typeof bfHash==='function'&&bfHash()&&(!t||t.current===t.buttons[0].dataset.tab))return bfHash();   // 1.239.0
+  if(v==='projects'&&typeof fdHash==='function'&&fdHash())return fdHash();   // 1.300.0: what you search for (static/js/search-narrow.js)
   if(t)return '#'+v+(t.current!==t.buttons[0].dataset.tab?'/'+encodeURIComponent(t.current):'');
   return v==='home'?'':'#'+v;
 }
 // The part of an address that makes a history entry of its own: tabs, parts and revisions are left out.
 function routePlace(hash){
-  const [kind,one,two]=String(hash||'').replace(/^#/,'').split('/');
+  const [kind,one,two,...more]=String(hash||'').replace(/^#/,'').split('/');
   if(!kind)return 'home';
   if(kind==='project')return 'project/'+(one||'');
   if(kind==='talk'&&one==='ask')return 'talk/ask/'+(two||'');   // 1.251.0 (static/js/agent-asks.js)
@@ -55,9 +57,10 @@ function routePlace(hash){
   if(kind==='page')return 'page/'+(one||'');   // 1.244.0
   if(kind==='board'&&one==='task')return 'board/task/'+(two||'');
   if(kind==='decision')return 'decision/'+(one||'');
+  if(kind==='file')return ['file',one||'',two||'',...more].map(s=>{try{return decodeURIComponent(s)}catch(e){return s}}).join('/');   // 1.298.0: however its name was written
   return kind==='allow'||kind==='approvals'?'settings':kind;   // both open Settings, Approvals
 }
-function routeOver(place){return /^(board\/task\/|decision\/)|^help$/.test(place)}   // a pop-up over a page
+function routeOver(place){return /^(board\/task\/|decision\/|file\/)|^(help|notes)$/.test(place)}   // a pop-up over a page
 function routeEntry(){const s=typeof history==='object'?history.state:null;return s&&s.r?s:null}
 function routeUrl(hash){return location.pathname+location.search+hash}
 function routeKeep(state,hash){try{history.replaceState(state,'',routeUrl(hash))}catch(e){}}
@@ -76,7 +79,7 @@ function routePut(hash,push){
     else if(next.base===undefined){next.base=under;if(routeWas&&routeWas.i<at.i&&routePlace(routeWas.hash)===under)next.bi=routeWas.i}
     routeKeep(next,hash);
   }
-  routeWas=null;routeNote();
+  routeWas=null;routeNote();if(typeof fdSeenHash==='function')fdSeenHash(hash);   // 1.300.0: Recently opened (static/js/find-names.js)
 }
 /* One move of our own along the history (closing a pop-up, staying where you are) to entry number to: then() runs once the browser is there. */
 function routeTravel(to,then){
@@ -98,7 +101,7 @@ function routeWrite(how){
   if(h===null)return;
   const at=routeEntry(),from=routePlace(location.hash),to=routePlace(h);
   if(h===location.hash){if(!at)routePut(h);return}
-  if(how==='replace'||from===to){routePut(h);return}
+  if(how==='replace'||from===to||routeOver(from)&&routeOver(to)&&typeof nxOn==='function'&&nxOn()){routePut(h);return}   // 1.301.0: one after another (static/js/go-through.js) is one step, so Back leaves it
   if(routeOver(from)&&at){   // a pop-up closed: back to the entry it was opened from
     const back=at.pp===to&&at.i>0&&(to===at.base||routeOver(to))?at.i-1:to===at.base?at.bi:undefined;
     if(back!==undefined&&typeof history.go==='function'){routeTravel(back,went=>routeWrite(went?'':'replace'));return}
@@ -156,27 +159,40 @@ async function routeTab(t,key){
   if(!b.hidden&&t.current!==key&&mine===routeSeq)t.select(key);
 }
 const routeFirst=t=>t&&t.buttons&&t.buttons[0]?t.buttons[0].dataset.tab:'';
+/* 1.301.0: the page that belongs under a pop-up of this entry: the one that shows (Forward), or the one it was opened from (a reload). False: neither, so the
+   caller shows the page it stands for. */
+async function routeUnder(){
+  const at=routeEntry(),mine=routeSeq,show=()=>routePlace(routeViewHash()||'');
+  if(!at||at.base===undefined)return false;
+  if(routeReady&&at.base===show())return true;
+  if(routeReady||at.base==='board'||routeOver(at.base))return false;
+  try{await routeGo('#'+at.base)}catch(e){return false}
+  return mine!==routeSeq||at.base===show();
+}
 // Open the place an address names; false when it names none of the portal's places (a skip link's #main, say).
 async function routeGo(hash){
-  const [kind,one,two,three]=String(hash||'').replace(/^#/,'').split('/').map(s=>{try{return decodeURIComponent(s)}catch(e){return ''}});
+  const parts=String(hash||'').replace(/^#/,'').split('/').map(s=>{try{return decodeURIComponent(s)}catch(e){return ''}}),[kind,one,two,three,four]=parts;
   const nav=$(kind+'-tab');
   if(nav&&nav.hidden)return false;   // a section this admin cannot use
   const mine=routeSeq,exact=routeExact;   // exact: an entry of the history, where no tab named means the first one
+  const at=typeof alertPlaceGo==='function'?alertPlaceGo(parts):null;   // 1.262.0: one thing inside a page, where an alert goes: static/js/alert-place.js
+  if(at){await at;return true}
   if(kind==='project'&&one){
     // There once it is drawn: the extras under its tabs load on, and say themselves what goes wrong.
     let drawn=false;
-    const here=new Promise(y=>routeWaits.push(id=>id===one&&(drawn=true,y(),true))),opening=Promise.resolve(openProject(one,/^\d+$/.test(three||'')?+three:undefined));
+    const here=new Promise(y=>routeWaits.push(id=>id===one&&(drawn=true,y(),true))),opening=Promise.resolve((()=>{if(typeof wdLinked==='boolean')wdLinked=true;try{return openProject(one,/^\d+$/.test(three||'')?+three:undefined)}finally{if(typeof wdLinked==='boolean')wdLinked=false}})());   // wdLinked, 1.305.0: an address names the tab, or means Overview (static/js/use-again.js)
     opening.catch(e=>{if(drawn&&mine===routeSeq)notice(e.message,true)});
     await Promise.race([opening,here]);
     if(mine!==routeSeq)return true;
     if(exact&&!two&&detailPane!=='overview')showPane('overview');
     const bar=$('detail-tabs'),b=two&&bar&&[...bar.querySelectorAll('[role=tab]')].find(x=>x.dataset.pane===two);
     if(b&&!b.hidden&&detailPane!==two)showPane(two);
+    if(three==='at'&&typeof alertPlacePanel==='function')alertPlacePanel(four);   // 1.262.0: a panel of it, which may still be loading
     return true;
   }
   if(kind==='page'&&one&&typeof wpGo==='function'){await wpGo(one);return true}   // 1.244.0: a page of widgets over Home (static/js/widget-pages.js)
   if(kind==='allow'&&typeof allowLinkOpen==='function'){await allowLinkOpen(one);return true}
- if(kind==='decision'&&one&&typeof approvalsDecisionOpen==='function'){view('home');await approvalsDecisionOpen(one);return true}   // 1.174.0: one incident's review page
+ if(kind==='decision'&&one&&typeof approvalsDecisionOpen==='function'){if(!await routeUnder())view('home');if(mine===routeSeq)await approvalsDecisionOpen(one);return true}   // 1.174.0: one incident's review page
   if(kind==='approvals'&&typeof openHubSettings==='function'){openHubSettings();await routeTab(settingsTabs,'approvals');return true}
   if(kind==='settings'&&typeof openHubSettings==='function'){
     openHubSettings();const tab=one||(exact?SETTINGS_TABS[0][0]:'');await routeTab(settingsTabs,tab);
@@ -188,9 +204,11 @@ async function routeGo(hash){
   }
   if(kind==='talk'&&one==='ask'&&typeof agentAskOpen==='function'&&agentAskOpen(two))return true;   // 1.251.0 (static/js/agent-asks.js)
   if(kind==='talk'&&typeof agentAskGo==='function')agentAskGo('');
-  if(kind==='talk'&&typeof talkShow==='function'){talkShow(one);return true}   // 1.241.0 (static/js/talk.js)
-  if(kind==='board'&&one==='task'&&two&&typeof boardOpen==='function'){view('board');await boardOpen(two);return true}   // 1.223.0: a board task's pop-up
+  if(kind==='talk'&&typeof talkShow==='function'){if(/^tk_/.test(one||'')&&typeof alertPlaceGo==='function')await api('talk_get',{id:one});talkShow(one);return true}   // 1.241.0 (static/js/talk.js)
+  if(kind==='board'&&one==='task'&&two&&typeof boardOpen==='function'){if(!await routeUnder())view('board');if(mine===routeSeq)await boardOpen(two);return true}   // 1.223.0: a board task's pop-up
+  if(kind==='file'&&one&&typeof fileLinkGo==='function'){await fileLinkGo(one,parts.slice(2).join('/'));return true}   // 1.298.0
   if(kind==='board'&&one==='find'&&typeof bfGo==='function'){bfGo(two);return true}   // 1.239.0: the board with a filter
+  if(kind==='projects'&&typeof fdGo==='function'&&fdGo(one==='find'?two:''))return true;   // 1.300.0: #projects/find/<search>, and Projects before it
   const open={home:()=>view('home'),projects:()=>view('projects'),connections:()=>connections(),board:()=>view('board'),skills:()=>skills(),memories:()=>memories(),status:()=>typeof statusGo==='function'?statusGo(one):statusPage()}[kind];
   if(!open)return false;
   const p=open();   // each view shows at once and fills in when the hub answers
@@ -201,7 +219,7 @@ async function routeGo(hash){
 /* ---- going somewhere: what is open over the page, the move itself, and where the page was scrolled ---- */
 function routeDialogs(){return typeof document==='object'&&document.querySelectorAll?[...document.querySelectorAll('dialog[open]')]:[]}
 function routeTyped(d){   // a reply to a task is kept with its task (static/js/task-panel.js)
-  if(d.id==='help-dialog'||d.id==='cmdk')return false;   // a search, nothing to lose
+  if(d.id==='help-dialog'||d.id==='cmdk'||d.id==='qn-dialog')return false;   // a search, nothing to lose; a quick note keeps its draft
   if(d._typed)return true;
   return typeof reauthTyped==='function'&&reauthTyped()&&[...reauth.typed].some(n=>n.id!=='board-reply-text'&&d.contains(n));
 }
@@ -217,7 +235,8 @@ function routeStop(){
 function routeClear(hash){   // close what is open, but for a pop-up the address itself names
   const to=routePlace(hash);
   for(const d of routeDialogs()){
-    if((d.id==='board-task-dialog'&&/^board\/task\//.test(to))||(d.id==='help-dialog'&&to==='help')||(d.classList.contains('decision-dialog')&&/^decision\//.test(to)))continue;
+    if((d.id==='board-task-dialog'&&/^board\/task\//.test(to))||(d.id==='help-dialog'&&to==='help')||(d.id==='qn-dialog'&&to==='notes')||(d.classList.contains('decision-dialog')&&/^decision\//.test(to)))continue;
+    if(typeof fileLinkKeeps==='function'&&fileLinkKeeps(d,hash))continue;   // 1.298.0
     if(d.id==='hub-reauth'||d.classList.contains('ask-dialog')||routeTyped(d))continue;
     if(d.id==='file-editor'&&typeof edClose==='function'){if(!edDirty())edClose();continue}
     if(d.id==='board-task-dialog')routeTask='';
@@ -245,7 +264,11 @@ async function routeRun(hash,back){   // back: the browser is on that entry alre
     if(!hash||hash==='#')view('home');else{ok=await routeGo(hash);if(!ok&&currentView==='home'&&mine===routeSeq)view('home')}
   }catch(e){
     ok=false;
-    if(mine===routeSeq){notice(e.message,true);if(currentView==='detail'&&!(current&&current.id))view('projects')}
+    const list=mine===routeSeq&&typeof alertPlaceList==='function'?alertPlaceList(hash,e):null;   // 1.262.0: the hub says it is gone: the list it stood in, and one word about it
+    if(list){
+      try{await list()}catch(x){}
+      if(mine===routeSeq)notice('That is already settled.');
+    }else if(mine===routeSeq){notice(e.message,true);if(currentView==='detail'&&!(current&&current.id))view('projects')}
   }finally{
     if(mine===routeSeq){   // else a newer move took over, and it writes
       routeHold=0;routeExact=false;routeReady=true;
@@ -264,6 +287,7 @@ function routeArrive(){
   if(stop&&typeof history.go==='function'){routeTravel(was.i,()=>stop());return}
   const go=()=>{
     routeAt={i,hash:location.hash};routeWas=at?null:was;clearTimeout(routeYTimer);
+    if(at&&!routeHold&&/^#(file|board\/task|decision)\//.test(was.hash)&&location.hash===(routeViewHash()||'')){++routeSeq;routeClear(location.hash);return}   // 1.298.0: back from a file (1.301.0: a task, a decision) to the page under it: that is there as you left it
     if(routeHold||location.hash!==routeHash())routeRun(location.hash,!!at);else routeWrite();
   };
   if(at&&/^#allow\//.test(was.hash)&&typeof history.go==='function'){   // the entry just left holds an Allow link's token: take it out, then go on

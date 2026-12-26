@@ -45,12 +45,14 @@ function bvStatus(t){
   if(t.status==='done')return {text:'Finished'+(t.updated?' · '+bvAgo(t.updated):''),kind:'success'};
   if(t.status==='cancelled')return {text:'Cancelled',kind:'neutral'};
   if(t.waits_person)return {text:(t.paused_too?'Paused, and waits for ':'Waits for ')+(typeof pplWho==='function'?pplWho(t.id):'a person'),kind:'neutral'};   // hub 1.259.0 (static/js/people-tasks.js)
+  if(t.flow_waits)return {text:t.flow_waits==='approval'?'Waits for your approval in its flow':'Waits for a person in its flow',kind:t.flow_waits==='approval'?'warn':'neutral'};   // hub 1.280.2
   if(t.paused)return {text:'Paused · resume it to go on',kind:'neutral'};
   if(t.not_before&&t.not_before>Date.now()/1000&&typeof laterWhen==='function')return {text:'Not before '+laterWhen(t.not_before),kind:'neutral'};   // hub 1.242.0
   if(t.needs_yes)return {text:'Waits for your yes',kind:'warn'};
   if(t.tools?.state==='needs_ok')return {text:'Needs your OK on tools',kind:'warn'};
+  if(t.plan)return {text:'Plan ready: '+countNoun(t.plan.tasks,'task'),kind:'warn'};   // hub 1.264.0 (static/js/board-plan.js)
   if(t.status==='needs_you'){
-    if(t.result||t.review)return {text:'Ready for your review',kind:'warn'};
+    if((t.result||t.review)&&!t.circle?.waits)return {text:'Ready for your review',kind:'warn'};
     return {text:t.note?'Needs you: '+t.note:'Needs your answer',kind:'warn'};
   }
   if(t.kind==='product'){
@@ -94,7 +96,7 @@ function bvCard(node,t){
   const marks=typeof baMarks==='function'?baMarks(t):[];   // 1.239.0: Next, a priority, a place of yours (static/js/board-arrange.js)
   for(const [text,kind,why] of marks){const m=el('span',text,'ba-mark ba-mark-'+kind);if(why)m.title=why;line.append(' ',m)}
   const title=b.querySelector('.board-title'),after=title?title.nextSibling:null;
-  if(who)b.insertBefore(el('small',who,'board-who muted'),after);
+  if(who){const w=el('small',who,'board-who muted');if(typeof pgBefore==='function')pgBefore(w,t.project);b.insertBefore(w,after)}   // 1.295.0: the project's mark
   b.insertBefore(line,after);
   b.setAttribute('aria-label',[t.title,who,s.text,...marks.map(m=>m[0])].filter(Boolean).join('. '));
   // A tick box beside the card (not inside it: a button cannot hold a control), shown while selecting.
@@ -175,6 +177,7 @@ function bvBulkPlan(kind,tasks,priority){
   for(const t of tasks){
     let why='';
     if(['done','cancelled'].includes(t.status))why='finished';
+    else if(t.circle?.waits&&['todo','review'].includes(kind))why='it is paused: open it and say how it goes on';   // hub 1.267.0
     else if((kind==='cancel'||(kind==='review'&&t.status==='needs_you'))&&items.has(t.product))why='goes with its item';
     else if(kind==='priority'&&t.priority===priority&&!(t.kind==='product'&&[...boardTasks.values()].some(k=>k.product===t.id&&k.status==='todo'&&k.priority!==priority)))why='has that priority already';
     else if(kind==='todo'&&t.status!=='needs_you')why=t.status==='todo'?'already in To do':'an agent or a reviewer has it: cancel it first';
@@ -183,6 +186,7 @@ function bvBulkPlan(kind,tasks,priority){
     else if(kind==='group'&&(t.kind!=='task'||t.status!=='todo'||t.handoff))why='only a waiting task joins a task group';
     else if(kind==='group'&&t.needs_yes&&!t.group)why='it waits for your yes first';   // hub 1.258.2: a group goes out in one run
     else if(kind==='pause'&&t.paused&&(!t.waits_person||t.paused_too))why='already paused';
+    else if(kind==='resume'&&t.flow_waits)why=t.flow_waits==='approval'?"waits for your approval: press Approve in its flow's run":'waits for a person in its flow';   // hub 1.280.2
     else if(kind==='resume'&&t.waits_person&&!t.paused_too)why="waits for a person: open it to let it go without them";   // hub 1.259.0
     else if(kind==='resume'&&!t.paused)why='not paused';
     if(why)skip.push([t,why]);else change.push(t);
@@ -228,6 +232,7 @@ function bvBulkBar(){
     act('Back to To do','todo',(k,_,x)=>`Put ${n(k)} back in To do? ${x.start?'That starts '+countNoun(x.start,'new run')+', as agents are free.':'Nothing starts: '+(k===1?'it is':'they are')+' paused.'}`+(x.cloud?` The cloud work of ${n(x.cloud)} may still be going on. The hub no longer waits for its result, and the work is done again, which can use your plan a second time.`:'')),
     act('Review again','review',(k,_,x)=>`Send ${n(k)} back for review? ${x.start?'That starts '+countNoun(x.start,'new review')+'.':'Nobody reviews on this board, so '+(k===1?'it goes':'they go')+' to Done.'}`),
     act('Cancel tasks','cancel',(k,_,x)=>`Cancel ${n(k)}?`+(x.with?` ${countNoun(x.with,'task')} of the chosen items ${x.with===1?'goes':'go'} too.`:'')+(x.stop?` ${countNoun(x.stop,'running task')} ${x.stop===1?'stops':'stop'} now, and what ${x.stop===1?'it':'they'} did so far is not kept.`:(k===1?' It is not running now.':' None of them is running now.')),true),
+    ...(typeof roomBulk==='function'&&(typeof portalMay!=='function'||portalMay('board_room_set'))?[bButton('When there is room','sm',async()=>{if(!tasks.length)throw Error('Tick the cards first.');if(await roomBulk(tasks)){bvSelected.clear();await boardRefresh()}})]:[]),   // hub 1.274.0 (static/js/plan-room.js)
     bButton('Clear','sm ghost',()=>{bvSelected.clear();bvLastTick='';for(const c of document.querySelectorAll('#board-panel .board-select input'))c.checked=false;bvBulkBar()}));
   if(had)[...bar.children].find(b=>b.textContent===had)?.focus({preventScroll:true});   // 1.231.0
 }
@@ -248,7 +253,7 @@ function bvSummary(t,acts){
   const blocks=[];
   if(t.needs_yes)blocks.push('It waits for your yes before it runs.');
   if(t.tools?.state==='needs_ok')blocks.push('It needs your OK on the tools it asked for.');
-  if(t.waits_person)blocks.push('It waits for a person to do something first.');if(t.paused&&(!t.waits_person||t.paused_too))blocks.push('It is paused.');
+  if(t.waits_person)blocks.push('It waits for a person to do something first.');if(t.flow_waits)blocks.push(t.flow_waits==='approval'?"It waits for your approval: press Approve in its flow's run.":'It waits for a person in its flow.');else if(t.paused&&(!t.waits_person||t.paused_too))blocks.push('It is paused.');
   const open=(['done','cancelled'].includes(t.status)?[]:t.depends||[]).filter(id=>{const d=boardTasks.get(id);return !d||!['done','cancelled'].includes(d.status)});
   if(open.length)blocks.push('It waits for '+open.length+' prerequisite'+(open.length===1?'':'s')+' to finish.');
   if(p.blocking?.length)blocks.push('It waits for '+p.blocking.map(b=>b.title||b.id).join(', ')+'.');
@@ -280,7 +285,7 @@ function bvEnhance(id,read){   // read (1.258.1): the task as boardOpen just rea
     const f=el('details',undefined,'bv-history');f.append(el('summary','History ('+list.children.length+')'));
     h.replaceWith(f);f.append(list);
   }
-  const order=bvOrder(),i=order.indexOf(id),close=[...acts.children].find(b=>b.textContent==='Close')||null;
+  const order=(typeof currentView==='undefined'||currentView==='board')&&!(typeof nxOn==='function'&&nxOn())?bvOrder():[],i=order.indexOf(id),close=[...acts.children].find(b=>b.textContent==='Close')||null;
   if(!['done','cancelled'].includes(t.status))acts.insertBefore(bButton('Check again','sm ghost',()=>boardOpen(id)),acts.firstChild);
   if(i>=0&&order.length>1){
     const prev=bButton('Previous','sm ghost',()=>boardOpen(order[i-1])),next=bButton('Next','sm ghost',()=>boardOpen(order[i+1]));
@@ -299,7 +304,7 @@ function bvFallback(id,err){
   const body=$('board-task-body');body.replaceChildren();
   if(t.note)body.append(el('p',t.note,'note'));
   const msg=el('div',undefined,'bv-partial');msg.setAttribute('role','alert');
-  msg.append(el('p','The rest of this task could not load'+(err&&err.message?': '+err.message:'.')+' What is shown is from the board.'),bButton('Retry','sm',()=>boardOpen(id)));
+  msg.append(el('p','The rest of this task could not load'+(err&&err.message?': '+err.message.replace(/([^.!?])$/,'$1.'):'.')+' What is shown is from the board.'),bButton('Retry','sm',()=>boardOpen(id)));
   body.append(msg);
   const acts=$('board-task-actions');acts.replaceChildren();
   const close=el('button','Close','sm');close.type='button';close.onclick=()=>shut(d);acts.append(close);
@@ -313,7 +318,10 @@ function bvFallback(id,err){
   wrap('boardRefresh',f=>async function(...a){bvLoadNames();const r=await f.apply(this,a);try{bvTicks();bvBulkBar()}catch(e){}return r});   // project names show from the next refresh
   wrap('boardOpen',f=>async function(id,...a){
     let r;
-    try{r=await f.call(this,id,...a)}catch(e){bvFallback(id,e);return}
+    try{r=await f.call(this,id,...a)}catch(e){
+      if(/^No such board task/.test(e&&e.message||'')&&!(typeof boardTasks!=='undefined'&&boardTasks.get(id)))throw e;   // gone, and the board has nothing of it to show: whoever asked says so (static/js/route.js)
+      bvFallback(id,e);return;
+    }
     if(r===false)return r;   // 1.231.0: another task was asked for meanwhile, nothing was drawn
     try{bvEnhance(id,r)}catch(e){}
     return r;

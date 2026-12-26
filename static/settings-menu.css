@@ -25,28 +25,37 @@ button.link-button:active:not(:disabled){transform:none}
 @media (max-width:760px){.subnav{flex-wrap:wrap}.subnav .subnav-indicator{display:none}.subnav [role=tab][aria-selected=true]{box-shadow:inset 0 -2px 0 var(--accent)}}
 /* 1.74.0: settings that moved off the pages sit in places on their Settings tab (.settings-slot), after the tab's own panels. */
 .settings-slot:empty{display:none}
-.settings-slot>.panel{margin-top:var(--s5)}
+.settings-slot>.panel,.settings-slot:not(:empty)+.panel{margin-top:var(--s5)}
 .settings-intro{margin:0 0 var(--s2)}
 .settings-none{margin-top:var(--s4)}
-/* 1.210.1: below the side-menu width the Settings tabs wrap to several rows, and stuck there they covered much of a small screen and slid
-   over each other with a tab's parts bar: both scroll with the page instead. */
-@media (max-width:1179px){#settings-view.settings-page>.subnav-wrap{position:static}}
-@media (max-width:1439px){.pane.has-subs>.settings-subnav{position:static}}
-/* A wide window: the Settings tabs are a side menu in four groups (the hub, access, work, usage), the chosen tab's panels beside it. */
+/* Settings has one menu (hub 1.286.0): its pages in four groups, and the open page's parts under it. The bars' own boxes are display:contents, so the
+   pages and the parts are laid out as one column in the order the script gives them. */
+#settings-view.settings-page>.subnav-wrap{display:flex;flex-direction:column;gap:2px;position:static;margin:0 0 var(--s4);padding:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;overflow:visible}
+#settings-tabs:not([hidden]),.settings-subnav:not([hidden]),.settings-sub-bar{display:contents}
+#settings-tabs[hidden]~.settings-subnav{display:none}
+#settings-tabs .subnav-indicator,.settings-sub-bar .subnav-indicator{display:none}
+#settings-view.settings-page>.subnav-wrap [role=tab]{justify-content:flex-start;text-align:left;width:100%;min-height:36px;border-radius:var(--r-sm);padding:8px 12px;white-space:normal;box-shadow:none;flex:none}
+#settings-view.settings-page>.subnav-wrap [role=tab]:hover{background:var(--sunken)}
+#settings-view.settings-page>.subnav-wrap [role=tab][aria-selected=true]{background:var(--surface);box-shadow:inset 3px 0 0 var(--accent),0 0 0 1px var(--line)}
+#settings-view.settings-page>.subnav-wrap .settings-sub-bar [role=tab]{width:auto;min-height:32px;margin-left:14px;padding:6px 10px;font-size:13px;border-left:1px solid var(--line-2);border-radius:0 var(--r-sm) var(--r-sm) 0}
+#settings-view.settings-page>.subnav-wrap .settings-sub-bar [role=tab][aria-selected=true]{background:var(--accent-soft);box-shadow:none;border-left-color:var(--accent);color:var(--accent-ink)}
+#settings-tabs .tab-group-start{margin-top:var(--s4);position:relative}
+#settings-tabs .tab-group-start::before{content:"";position:absolute;left:12px;right:12px;top:calc(-1 * var(--s2) - 1px);border-top:1px solid var(--line)}
+.settings-where{display:none;justify-content:space-between;width:100%;min-height:44px;margin:0 0 var(--s2);text-align:left;white-space:normal}
+.settings-where::after{content:"";flex:none;width:8px;height:8px;margin:-4px 4px 0 10px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.settings-where[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}
+@media (max-width:1179.9px){
+  .settings-where{display:flex}
+  #settings-view.settings-page>.subnav-wrap:not(.is-open) :is(#settings-tabs,.settings-subnav){display:none}
+  #settings-view.settings-page>.subnav-wrap.is-open{padding-bottom:var(--s3);border-bottom:1px solid var(--line)}
+}
+@media (pointer:coarse){#settings-view.settings-page>.subnav-wrap [role=tab],#settings-view.settings-page>.subnav-wrap .settings-sub-bar [role=tab]{min-height:44px}}
 @media (min-width:1180px){
-  #settings-view.settings-page{display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:var(--s6);align-items:start}
-  #settings-view.settings-page>.subnav-wrap{grid-column:1;grid-row:1;position:sticky;top:var(--s4);margin:0;padding:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0}
+  #settings-view.settings-page{display:grid;grid-template-columns:220px minmax(0,1fr);column-gap:var(--s6);align-items:start}
   #settings-view.settings-page>.pane{grid-column:2;grid-row:1;min-width:0}
-  /* 1.210.1: on a short screen the side menu was taller than the window and its last tabs could not be reached; it scrolls now (the
-     padding keeps a tab's focus ring from being cut off at the edge) */
-  #settings-view.settings-page>.subnav-wrap{max-height:calc(100vh - 2*var(--s4));max-height:calc(100dvh - 2*var(--s4));overflow-y:auto;overscroll-behavior:contain;padding:3px}
-  #settings-tabs{flex-direction:column;gap:2px;overflow:visible}
-  #settings-tabs [role=tab]{justify-content:flex-start;text-align:left;width:100%;border-radius:var(--r-sm);padding:8px 12px;white-space:normal}
-  #settings-tabs [role=tab]:hover{background:var(--sunken)}
-  #settings-tabs [role=tab][aria-selected=true]{background:var(--surface);box-shadow:inset 3px 0 0 var(--accent),0 0 0 1px var(--line)}
-  #settings-tabs .subnav-indicator{display:none}
-  #settings-tabs .tab-group-start{margin-top:var(--s4);position:relative}
-  #settings-tabs .tab-group-start::before{content:"";position:absolute;left:12px;right:12px;top:calc(-1 * var(--s2) - 1px);border-top:1px solid var(--line)}
+  /* 1.210.1: on a short screen the menu was taller than the window and its last pages could not be reached: it scrolls (the padding keeps a
+     tab's focus ring from being cut off at the edge) */
+  #settings-view.settings-page>.subnav-wrap{grid-column:1;grid-row:1;position:sticky;top:var(--s4);margin:0;max-height:calc(100vh - 2*var(--s4));max-height:calc(100dvh - 2*var(--s4));overflow-y:auto;overscroll-behavior:contain;padding:3px;scrollbar-width:thin}
 }
 /* Pop-ups (popupMake in static/js/settings-page.js): a page's breakdown in a wide dialog. A panel moved into one loses its frame and its title,
    which the pop-up's own heading carries. */
@@ -124,28 +133,9 @@ dialog.popup .dialog-body>*+*{margin-top:var(--s5)}
 #status-tools details>button,#overview-tools details>button{margin-bottom:var(--s3)}
 .memory-comparison{white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto}
 
-/* 1.115.0: a long Settings tab's submenu (settingsSubs in static/js/settings-page.js). A row of parts above the tab's panels; on a wide
-   window (1440px and up) a second menu that slides out beside the tab list. Panels of the other parts are .settings-sub-off. */
+/* 1.115.0: a long Settings tab's parts (settingsSubs in static/js/settings-page.js); panels of the other parts are .settings-sub-off. */
 .settings-sub-off{display:none!important}
-.pane.has-subs>.settings-subnav{margin:0 0 var(--s4)}
 .pane.has-subs>.settings-sub-first{margin-top:0!important}
-.settings-sub-bar [role=tab]{font-size:13px}
-@media (min-width:1440px){
-  #settings-view .pane.has-subs{display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:var(--s5);align-items:start}
-  #settings-view .pane.has-subs>*{grid-column:2;min-width:0}
-  #settings-view .pane.has-subs>.settings-subnav{grid-column:1;grid-row:1 / span 40;position:sticky;top:var(--s4);margin:0;padding:var(--s2);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);-webkit-backdrop-filter:none;backdrop-filter:none;animation:settings-sub-in .22s ease both}
-  #settings-view .pane.has-subs>.settings-subnav .subnav{flex-direction:column;flex-wrap:nowrap;gap:2px;padding:0;overflow:visible}
-  #settings-view .pane.has-subs>.settings-subnav [role=tab]{justify-content:flex-start;text-align:left;width:100%;white-space:normal;padding:8px 10px;flex:none}
-  #settings-view .pane.has-subs>.settings-subnav [role=tab][aria-selected=true]{background:var(--surface);box-shadow:inset 3px 0 0 var(--accent),0 0 0 1px var(--line);color:var(--text)}
-}
-@keyframes settings-sub-in{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){#settings-view .pane.has-subs>.settings-subnav{animation:none}}
-:root[data-motion=off] #settings-view .pane.has-subs>.settings-subnav{animation:none}
-/* Phones: the parts wrap onto as many rows as they need, so every part stays in view (a sideways-scrolling row hid the last ones). */
-@media (max-width:760px){
-  .pane.has-subs>.settings-subnav .subnav{flex-wrap:wrap;overflow:visible}
-  .pane.has-subs>.settings-subnav [role=tab]{flex:1 1 auto;min-height:40px;white-space:normal}
-}
 
 /* 1.115.0: Sign-in and passkeys inside Settings, Your account (static/js/signin-settings.js copies static/login-setup.html's sections in
    with ids prefixed ls-). The page's own layout rules (static/login-setup.css), for the copy. */
@@ -178,3 +168,20 @@ dialog.popup .dialog-body>*+*{margin-top:var(--s5)}
 #ls-totp-form>label{margin:0 0 var(--s2)}
 #ls-sso-form h4{margin:var(--s3) 0 var(--s2)}
 #ls-sso-form label.inline{margin:0 0 var(--s2);gap:6px}
+
+/* Panels that open (static/js/part-folds.js), hub 1.289.0: closed, a panel is its name and one line */
+.part-toggle{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;margin:0;padding:0;border:0;background:transparent;box-shadow:none;color:inherit;font:inherit;text-align:left;white-space:normal}
+.part-toggle:hover{color:var(--accent-ink);background:transparent}
+.part-toggle::after{content:"";flex:none;width:7px;height:7px;margin-inline:6px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(225deg)}
+.part-fold.is-closed .part-toggle::after{transform:rotate(45deg)}
+.part-fold.is-alone .part-toggle{cursor:inherit;color:inherit}.part-fold.is-alone .part-toggle::after{display:none}
+.panel-heading .part-h,.panel-heading :has(>.part-h){flex:1 1 auto;min-width:0}
+.part-fold.is-closed{padding-block:14px;box-shadow:none}
+.part-fold.is-closed>:not(.part-head){display:none!important}
+.part-fold.is-closed>.part-head{margin:0;cursor:pointer;flex-wrap:wrap}
+.part-fold.is-closed>.part-head>:not(.part-toggle,.part-h,:has(.part-h)){display:none!important}
+.panel.part-fold.is-closed+.panel,.panel.settings-fold.is-closed+.panel{margin-top:var(--s2)}
+.panel.is-closed>[data-said]:not([data-said=""])::after{content:attr(data-said);display:block;flex:1 1 100%;min-width:0;margin-top:4px;padding-right:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:var(--fs-sm);font-weight:400;line-height:1.45;letter-spacing:normal}
+.part-fold.is-closed:has(.settings-unsaved)>.part-head::before{content:"Unsaved changes";display:block;flex:1 1 100%;color:var(--accent-ink);font-size:var(--fs-sm);font-weight:500}
+.panel.settings-fold.is-closed>h3[data-said]{padding-bottom:14px}.panel.settings-fold.is-closed>h3[data-said] .settings-heading{padding-bottom:0}
+@media (pointer:coarse){.part-toggle{min-height:44px}.part-fold.is-closed{padding-block:8px}}

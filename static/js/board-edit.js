@@ -7,7 +7,7 @@
    - An item's priority can go to its tasks that still wait in To do.
    Every top-level name here starts with be. Nothing here uses innerHTML. */
 const BE_OPEN=['todo','underway','review','needs_you'],BE_NAMES={title:'Title',detail:'Detail',size:'Size',priority:'Priority',depends:'Waits for'};
-const beDrafts=new Map();   // task id -> {base, values}: typed and not saved; this visit only
+const beDrafts=typeof wdStore==='function'?wdStore('edit'):new Map();   // task id -> {base, values}: typed and not saved; 1.305.0: through a reload too (static/js/drafts.js)
 function beOut(t){return !!t.handoff&&['underway','review'].includes(t.status)}
 function beKids(t){return [...boardTasks.values()].filter(k=>k.product===t.id&&k.status==='todo')}
 function beWaiting(t){return t.kind!=='product'?0:t.tasks?t.tasks.filter(k=>k.status==='todo').length:(t.parts||{}).todo||0}

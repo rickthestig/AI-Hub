@@ -78,7 +78,7 @@ def _rt_oldest(c,r):
  from hubstore import event_rules as er
  pid,t=r['project'],r['trigger']; w=er._params(r).get('watch')
  q=dict(deploy_failed=("SELECT min(finished) FROM tasks WHERE project=? AND kind IN ('sync','run')",(pid,)),needs_you=('SELECT min(e.at) FROM board_events e JOIN board_tasks t ON t.id=e.task WHERE t.project=?',(pid,)),
-  done=('SELECT min(created) FROM board_tasks WHERE project=?',(pid,)),check_failed=('SELECT min(finished) FROM live_check_runs WHERE project=?',(pid,)),
+  done=('SELECT min(created) FROM board_tasks WHERE project=?',(pid,)),person_done=('SELECT min(made) FROM people_tasks WHERE project=?',(pid,)),person_late=('SELECT min(made) FROM people_tasks WHERE project=?',(pid,)),check_failed=('SELECT min(finished) FROM live_check_runs WHERE project=?',(pid,)),
   routine_failed=('SELECT min(at) FROM routine_runs WHERE '+('routine=?' if w else 'routine IN (SELECT routine FROM recipes WHERE project=?)'),(w or pid,))).get(t,('SELECT min(created) FROM checkpoints WHERE project=?',(pid,)))
  return c.execute(*q).fetchone()[0]
 def _rt_walk(c,r,back,now):
@@ -98,6 +98,7 @@ def _rt_walk(c,r,back,now):
   else: ran.append(ev['at'])
   x=dict(at=ev['at'],what=er._clean(ev['what'],300),state='would' if state=='done' else state,why=why,title='',text='')
   if state=='done' and r['action']=='board': x['title'],text=er._board_item(p,ev); x['text']=_cut(text,2000)
+  elif state=='done' and r['action']=='person': x['title'],x['text']=er._person_item(p,ev)   # 1.276.0
   elif state=='done' and r['action']=='alert': x['title'],x['text']=er._alert_text(r,p,ev)
   rows.append(x)
  return dict(sentence=er._sentence(c,r),then=r['action'],back=back,looked_from=looked,held_from=oldest,cut=looked>lo,runs=len(ran),left=len(rows)-len(ran),
@@ -110,7 +111,7 @@ def _rt_history(project_id,user,id,back,given):
   if given.get('when'):
    import json
    keys=('when','then','paths','watch','days','title','text','routine','priority','flow')
-   p=er._cleaned(c,project_id,user,*(given.get(k) for k in keys[:3]),given.get('watch') or '',given.get('days'),given.get('title') or '',given.get('text') if given.get('text') is not None else '',given.get('routine') or '',given.get('priority'),given.get('flow') or '',need=False)   # 1.258.1: when it would have run does not hang on the text
+   p=er._cleaned(c,project_id,user,*(given.get(k) for k in keys[:3]),given.get('watch') or '',given.get('days'),given.get('title') or '',given.get('text') if given.get('text') is not None else '',given.get('routine') or '',given.get('priority'),given.get('flow') or '',need=False,person=given.get('person'))   # 1.258.1: when it would have run does not hang on the text
    r=dict(id=id or '',project=project_id,trigger=given['when'],action=given['then'],params=json.dumps(p),cooldown=er._whole(given.get('cooldown'),'cooldown (minutes)',*er.ER_COOLDOWN),max_day=er._whole(given.get('max_day'),'max_day',*er.ER_DAY),since=0)
   elif not r: raise ValueError('Name a rule, or give its when and then')
   return _rt_walk(c,r,back,now)
@@ -128,18 +129,18 @@ def _rt_decisions(project_id,id,limit):
   return dict(id=id,sentence=er._sentence(c,r),looked=r['looked'],since=r['since'],now=why,quiet=quiet,rows=sorted(rows,key=lambda x:-x['at'])[:limit],kept_days=er.ER_KEEP_DAYS,misses_days=RT_KEEP_DAYS)
 
 def event_rule_history(project_id: str,id: str='',back: int | None=None,when: str='',then: str='',paths: list | None=None,watch: str='',days: int | None=None,title: str='',text: str='',
- routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,flow: str=''):
+ routine: str='',priority: int | None=None,cooldown: int | None=None,max_day: int | None=None,flow: str='',person: dict | None=None):
  """Admin (portal): when an event rule would have run over the last `back` days (14, up to 60) and what it would have done, from what the hub still
  has on record: a saved rule (id), or one still being written (when, then and the rest, as event_rule_save takes them). Says how far back it
  could look. Starts, sends and records nothing."""
- return _rt_history(project_id,'',id,back,dict(when=when,then=then,paths=paths,watch=watch,days=days,title=title,text=text,routine=routine,priority=priority,cooldown=cooldown,max_day=max_day,flow=flow))
+ return _rt_history(project_id,'',id,back,dict(when=when,then=then,paths=paths,watch=watch,days=days,title=title,text=text,routine=routine,priority=priority,cooldown=cooldown,max_day=max_day,flow=flow,person=person))
 def event_rule_decisions(project_id: str,id: str,limit: int=50):
  """Admin (portal): what an event rule decided lately, newest first: each time it ran, was held back and why, and what it looked at that did not meet
  its condition; when it last looked, and why it would not run now, if so."""
  return _rt_decisions(project_id,id,limit)
 def me_event_rule_history_of(key,project_id,id='',back=None,**given):
  from hubstore.event_rules import _me_named
- return _rt_history(project_id,_me_named(key,project_id)[0],id,back,given)
+ d=_rt_history(project_id,_me_named(key,project_id)[0],id,back,given); return dict(d,rows=[dict(x,title='',text='') for x in d['rows']]) if d['then']=='person' else d
 def me_event_rule_decisions_of(key,project_id,id,limit=50):
  from hubstore.event_rules import _me_named
  _me_named(key,project_id); return _rt_decisions(project_id,id,limit)

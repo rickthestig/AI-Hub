@@ -56,8 +56,9 @@ function rvFacts(p){
     else unknown.push('The whole suite was not run');
   }
   if(k){if(k.breaks?.length)matters.push('Breaks '+k.breaks.map(b=>b.project).join(', '));for(const u of k.unverified||[])unknown.push('Not checked: '+u)}
+  const np=ev.packages;if(np){if(np.state==='fine')passed.push('New packages: '+np.words);else if(np.state==='looking'||np.state==='unknown')unknown.push(np.words)}   // 1.272.0: what was found is in the risks
   const c=p.cost||{};if(c.unknown)unknown.push(c.unknown+' cost'+(c.unknown===1?'':'s')+' not reported yet');
-  if(!rep&&!k)unknown.push('No checks are attached to this decision');
+  if(!rep&&!k&&!np)unknown.push('No checks are attached to this decision');
   const deploy=p.kind==='deploy'||/deploy/i.test(p.kind||'');
   const does=deploy?'Approve deployment lets this save go live on the project\'s home computers. It does not change the code.'
     :'Approve change accepts it as a saved version. It does not deploy it: going live is a separate step, decided on its own.';
@@ -212,6 +213,7 @@ function rvChanges(p){
   }
   return box;
 }
+function rvOffered(n){return n===1?'One thing you asked for waits under Lessons, to keep as a rule for agents.':`${n} things you asked for wait under Lessons, to keep as rules for agents.`}   // hub 1.263.0
 function rvRequest(p,item,d,acts){
   let box=d.querySelector('.rv-request');if(box){box.querySelector('textarea')?.focus?.();return}
   box=el('section',undefined,'rv-request');box.setAttribute('aria-label','Request changes');
@@ -221,11 +223,12 @@ function rvRequest(p,item,d,acts){
   const cancel=el('button','Cancel','ghost sm');cancel.type='button';cancel.onclick=()=>box.remove();
   send.onclick=run(async()=>{
     if(!String(msg.value||'').trim()){notice('Write what the author should change first.');return}
-    const got=await api('decision_request_changes',{key:p.key,item,message:msg.value});
-    notice('Sent to '+(got.to||to)+'. The change keeps waiting for a decision.');box.remove();await approvalsDecisionOpen(p.key);
+    const got=await api('decision_request_changes',{key:p.key,item,message:msg.value});draft?.sent();
+    notice('Sent to '+(got.to||to)+'. The change keeps waiting for a decision.'+(got.offered?' '+rvOffered(got.offered):''));box.remove();await approvalsDecisionOpen(p.key);
   });
   const label=el('label','Message to the author');label.append(msg);
   const row=el('div',undefined,'actions start');row.append(send,cancel);
   box.append(el('h3','Request changes'),el('p',`Goes to: ${to}. Your private note is not included. The change keeps waiting: nothing is approved, declined or deployed.`,'muted small-note'),label,row);
+  const draft=typeof wdDraft==='function'?wdDraft({key:'changes:'+p.key,fields:{text:msg},into:box}):null;   // 1.305.0
   d.insertBefore(box,acts);msg.focus&&msg.focus();
 }

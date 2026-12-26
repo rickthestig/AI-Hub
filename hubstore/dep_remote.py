@@ -10,7 +10,8 @@ on a hub that must not reach the internet (lists and board scans still work).
 
 Every address is a fixed public https registry: the name is looked up and checked like an event webhook's (hubstore/webhooks.py; never this
 computer or a private address), the connection goes to the address that was checked, redirects are never followed and answers are capped."""
-import json, os, re
+import http.client, json, os, re, time
+from datetime import datetime
 from urllib.parse import quote, urlsplit
 from hubstore.webhooks import _PinnedHTTPS, _wh_address
 
@@ -37,23 +38,29 @@ def dep_ecosystem(v):
  s=DEP_ALIASES.get(s,s)
  return s if s in ECOSYSTEMS else 'other'
 
-def _dep_http(method,url,body=None,headers=None):
- """One request to a public registry or OSV, to the address that was checked. Returns (status, body bytes). The tests replace this."""
+def _dep_http(method,url,body=None,headers=None,limit=DEP_ANSWER_MAX,seconds=0):
+ """One request to a public registry or OSV, to the address that was checked. Returns (status, body bytes). The tests replace this.
+ 1.272.0: limit bytes at most, whatever the answer says of its size, and with seconds the whole answer in that time, so one sent drop by drop ends too."""
  if not dep_lookups_on(): raise DepError('Lookups are turned off on this hub (AI_DEP_LOOKUPS=0)','off')
  u=urlsplit(url)
  if u.scheme!='https': raise DepError('Only https registries are used','other')
  port=u.port or 443
  try: ip=_wh_address(u.hostname,port,False)
  except ValueError as e: raise DepError(str(e),'net') from None
- conn=_PinnedHTTPS(u.hostname,ip,port,DEP_TIMEOUT)
+ conn=_PinnedHTTPS(u.hostname,ip,port,min(DEP_TIMEOUT,seconds) if seconds else DEP_TIMEOUT); end=time.monotonic()+seconds
  try:
   h={'User-Agent':'AI-Hub-Dependency-Tracker/1','Accept':'application/json',**(headers or {})}
   if body is not None: h['Content-Type']='application/json'
   conn.request(method,(u.path or '/')+('?'+u.query if u.query else ''),body=body,headers=h)
-  r=conn.getresponse(); data=r.read(DEP_ANSWER_MAX+1)
-  if len(data)>DEP_ANSWER_MAX: raise DepError(f'{u.hostname} answered with too much','big')
+  r=conn.getresponse(); data=b'' if seconds else r.read(limit+1)
+  while seconds and len(data)<=limit:
+   part=r.read1(65536)
+   if not part: break
+   data+=part
+   if time.monotonic()>end: raise DepError(f'{u.hostname} took too long to answer','net')
+  if len(data)>limit: raise DepError(f'{u.hostname} answered with too much','big')
   return r.status,data
- except OSError as e: raise DepError(f'Could not reach {u.hostname}: {e.__class__.__name__}','net') from None
+ except (OSError,http.client.HTTPException) as e: raise DepError(f'Could not reach {u.hostname}: {e.__class__.__name__}','net') from None
  finally: conn.close()
 
 def _dep_json(method,url,body=None):
@@ -199,3 +206,70 @@ def dep_fixed_for(adv,eco,name,version):
  later=sorted((dep_parts(v),v) for v in vs if dep_parts(v) and (not version or dep_newer(version,v)))
  if later: return later[0][1]
  return ''
+
+# ---- what the public list says of a package (1.272.0, hubstore/new_packages.py) ----------------------------------------------------------
+FACTS_MAX=3*1024*1024; FACTS_SECONDS=8; FACTS_KEPT=400   # bytes and seconds of one answer; versions kept of one package, the newest ones and those asked for
+FACT_SCRIPTS=('preinstall','install','postinstall')
+def _facts_json(url):
+ status,data=_dep_http('GET',url,None,None,FACTS_MAX,FACTS_SECONDS)
+ if status in (404,410): raise DepError('Not in the public list','missing')
+ if status==429: raise DepError('the public list asked the hub to slow down','net')
+ if status>=300: raise DepError(f'the public list answered {status}','other')   # 3xx too: a list that sends elsewhere is not followed
+ try: j=json.loads(data or b'null')
+ except (ValueError,RecursionError): raise DepError('the public list answered with something the hub cannot read','other') from None
+ if not isinstance(j,dict): raise DepError('the public list answered with something the hub cannot read','other')
+ return j
+def _facts_at(v):
+ try: return datetime.fromisoformat(str(v).replace('Z','+00:00')).timestamp()
+ except (ValueError,OverflowError,OSError): return None
+def _facts_dict(v): return v if isinstance(v,dict) else {}
+def _facts_npm(v):
+ """The marks of one npm version: s runs a script on install, w withdrawn, d deprecated."""
+ v=_facts_dict(v); sc=_facts_dict(v.get('scripts')); repo=v.get('repository')
+ held=str(v.get('version') or '').endswith('-security') and 'security-holder' in json.dumps(repo)
+ return ('s' if v.get('hasInstallScript') or any(sc.get(k) for k in FACT_SCRIPTS) or v.get('gypfile') is True else '')+('w' if held else '')+('d' if v.get('deprecated') else '')
+def _facts_pypi(files):
+ """(first upload, marks) of one PyPI version's files: o has no ready-made file, so installing it runs its own code; w withdrawn."""
+ files=[f for f in files if isinstance(f,dict)] if isinstance(files,list) else []
+ at=min((a for f in files for a in [_facts_at(f.get('upload_time_iso_8601') or f.get('upload_time'))] if a),default=None)
+ return at,('o' if files and not any(f.get('packagetype')=='bdist_wheel' for f in files) else '')+('w' if files and all(f.get('yanked') for f in files) else '')
+def dep_facts(eco,name,want=()):
+ """What the public list says of an npm or PyPI package: {missing: true}, or first (published when), latest, versions {version: [published when or None,
+ marks]}, n (how many it has), gone (taken off the list) and big (an answer too large to take, so only the asked version was looked at). DepError when it
+ could not be asked: that is no answer, neither good nor bad."""
+ if eco not in ('npm','pypi') or not DEP_NAME_RE.fullmatch(name or ''): raise DepError('Not a package name the public list takes','other')
+ want=[w for w in want if w]
+ try:
+  if eco=='npm':
+   j=_facts_json('https://registry.npmjs.org/'+quote(name,safe='@')); times=_facts_dict(j.get('time')); vs=_facts_dict(j.get('versions'))
+   got={str(v)[:64]:[_facts_at(times.get(v)),_facts_npm(x)] for v,x in vs.items()}
+   first=_facts_at(times.get('created')); latest=_facts_dict(j.get('dist-tags')).get('latest'); gone=not vs
+   got.update({v[:64]:[_facts_at(at),'w'] for v,at in times.items() if v not in vs and v not in ('created','modified','unpublished') and v in want})
+  else:
+   j=_facts_json('https://pypi.org/pypi/'+quote(name,safe='')+'/json'); got={str(v)[:64]:list(_facts_pypi(x)) for v,x in _facts_dict(j.get('releases')).items()}
+   first=None; latest=_facts_dict(j.get('info')).get('version'); gone=not got
+ except DepError as e:
+  if e.kind=='missing': return dict(missing=True)
+  if e.kind!='big': raise
+  return _facts_big(eco,name,want)
+ ats=[a for a,_ in got.values() if a]; first=first or (min(ats) if ats else None)
+ keep=set(sorted(got,key=lambda v:got[v][0] or 0,reverse=True)[:FACTS_KEPT])|{w for w in want if w in got}|({latest} if latest in got else set())
+ return dict(first=first,latest=str(latest or '')[:64],versions={v:got[v] for v in got if v in keep},n=len(got),gone=gone,big=False)
+def _facts_or_none(url):
+ try: return _facts_json(url)
+ except DepError as e:
+  if e.kind!='missing': raise
+  return None
+def _facts_big(eco,name,want):
+ """A package whose whole record is too large, which only one with a long history has: the versions asked for are looked at one by one, three at most. npm says no
+ time there, so deps.dev is asked."""
+ out=dict(first=None,latest='',versions={},n=0,gone=False,big=True)
+ for version in (want or [''])[:3]:
+  v=quote(version,safe='')
+  j=_facts_or_none('https://registry.npmjs.org/'+quote(name,safe='@')+'/'+(v or 'latest') if eco=='npm' else 'https://pypi.org/pypi/'+quote(name,safe='')+('/'+v if v else '')+'/json')
+  got=str((_facts_dict((j or {}).get('info')) if eco=='pypi' else j or {}).get('version') or '')[:64]
+  if not got: continue
+  if eco=='pypi': at,marks=_facts_pypi(j.get('urls'))
+  else: at=_facts_at((_facts_or_none('https://api.deps.dev/v3/systems/npm/packages/'+quote(name,safe='')+'/versions/'+quote(got,safe='')) or {}).get('publishedAt')); marks=_facts_npm(j)
+  out['versions'][got]=[at,marks]; out['n']+=1; out['latest']=out['latest'] or ('' if version else got)
+ return out

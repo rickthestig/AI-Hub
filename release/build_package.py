@@ -44,6 +44,8 @@ FILES += ['static/setup-guide.html','static/setup-guide.css','static/setup-guide
 FILES += ['docs/plugins.md','docs/plugin-example/plugin.json','docs/plugin-example/collector/plugin.json','docs/plugin-example/collector/collect.py']  # writing, installing and running plugins, and the sample plugin (hub 1.100.0); README links it
 FILES += ['docs/live-checks.md']  # checks before a save goes live (hub 1.95.0); the portal panels name it
 FILES += ['docs/peer-hubs.md']  # sharing a project with another hub (hub 1.101.0); the portal panel names it
+FILES += ['deploy/fips/'+name for name in ('Dockerfile','compose.yaml','entrypoint.sh','openssl-fips.cnf')]+['docs/fips.md']  # the hub and its gateway on a FIPS 140-validated module (hub 1.281.0; hubstore/fips.py)
+FILES += ['deploy/check_audit_export.py']  # checks a copy of the audit trail away from the hub (hub 1.284.0); docs/signed-audit-trail.md names it
 FILES += ['docs/encryption.md']  # what the hub encrypts, the keys, recovery and disk encryption (hub 1.102.0); the Encryption panel and docs/security-overview.md name it
 FILES += [str(p.relative_to(ROOT)) for p in sorted((ROOT/'desktop').rglob('*')) if p.is_file() and not {'node_modules','target','gen','icons','shared-modules','repo','build','.flatpak-builder','__pycache__'}&set(p.relative_to(ROOT/'desktop').parts) and p.name not in ('app-icon.png','aihub-desktop.deb','Cargo.lock')]  # the desktop app's source (hub 1.111.0, docs/desktop-apps.md), without what a build makes
 FILES += ['docs/desktop-apps.md']  # the desktop apps' guide (hub 1.111.0); README and the Alerts page name it
@@ -200,6 +202,7 @@ def _build(output,package,images,images_required):
                 raise RuntimeError('Private installation reference or credential-like string: '+str(p)+' ('+leaks(content,extra)+')')
     for p in [*(package/'docs').rglob('*.md'),package/'README.md']:
         text=p.read_text(encoding='utf-8');plain=without_internal_links(text)
+        if p.parent.name=='releases': plain=re.sub(r'\]\((?:\./)?docs/',']('+'../',plain)   # a release page that names a guide as from the project's top folder (1.283.0)
         if plain!=text: p.write_text(plain,encoding='utf-8')
     dead=dead_links(package)
     if dead: raise RuntimeError('Pages of the package link to files it does not carry (add them to FILES or fix the link): '+'; '.join(f'{page}: {link}' for page,link in dead))

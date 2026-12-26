@@ -22,6 +22,7 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _manifest
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project
 from hubstore.save_hooks import register_after
 
 RP_RE=re.compile(r'\bpart\s+(\d{1,2})\s+of\s+(\d{1,2})\b',re.I)
@@ -76,7 +77,7 @@ def _tell(c,r,body):
  if r['alerted']: return
  c.execute('UPDATE release_parts SET alerted=1 WHERE id=?',(r['id'],))
  name=c.execute('SELECT name FROM projects WHERE id=?',(r['project'],)).fetchone()
- try: notify_event('deploys','A deploy waits for the rest of a save in parts: '+_cut(name[0] if name else r['project'],60),body)
+ try: notify_event('deploys','A deploy waits for the rest of a save in parts: '+_cut(name[0] if name else r['project'],60),body,open=place_project(r['project']))
  except Exception: pass
 
 def _note(c,project_id,rev,now=None):
@@ -145,7 +146,7 @@ def _release(c,project_id):
   if h['status']=='held' and not h['owner']: _tasks.gate_release(c,h['task'],'parts')
   elif h['status']=='held' and h['owner']==2 and not _tasks._board_wait(c,project_id):   # whole now: the yes it needs is asked for once, here
    keys=_tasks._actors_parse(h['actors'])[0]
-   _tasks._alert_held(c,project_id,h['target'],h['kind'],h['name'],h['revision'],keys[-1] if keys else 'web')
+   _tasks._alert_held(c,project_id,h['target'],h['kind'],h['name'],h['revision'],keys[-1] if keys else 'web',h['task'])
 
 @register_after
 def _rp_after(c,project_id,revision,old,new,holder):

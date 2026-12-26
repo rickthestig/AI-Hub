@@ -62,6 +62,20 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertFalse(any(t.id().endswith('Stuck.test_after') for t in ran))   # test_after ran on another worker and passed
         self.assertGreaterEqual(result.testsRun, 8)
 
+    def test_a_class_starts_from_the_database_as_it_was(self):
+        import types, store
+        clean = parallel._CleanStart(types.SimpleNamespace(store=store))
+        if clean.saved is None: self.skipTest('PostgreSQL: the classes share one database')
+        names = lambda: {p['name'] for p in store.list_projects()}
+        before = names(); left = 'Left behind ' + os.urandom(3).hex(); store.create_project(left); self.assertIn(left, names())
+        clean.again(); self.assertEqual(names(), before)
+        kept = store.create_project(left)['id']; self.assertEqual(store.get_project(kept)['name'], left)   # and it goes on working
+        clean.again(); self.assertEqual(names(), before)
+
+    def test_a_failed_class_setup_is_named(self):
+        self.assertEqual(str(parallel._Reported('setUpClass (hub_tests.x_cases.XTests)', 'error', '', 0)), 'setUpClass (hub_tests.x_cases.XTests)')
+        self.assertEqual(str(parallel._Reported('hub_tests.x_cases.XTests.test_a', 'ok', '', 0)), 'test_a (hub_tests.x_cases.XTests)')
+
     def test_the_budget_ends_the_run_with_what_never_ran(self):
         result, said = self.run_fake(hang=True, budget=4, stall=100, workers=1)
         budget = [text for t, text in result.errors if t.id().endswith('parallel.budget')]
@@ -134,3 +148,20 @@ class DeployStepsTests(unittest.TestCase):
         self.assertEqual(got['failed_step'], '')   # step lines from tests before the gate's own snapshot line are not read
         waiting = deploy_steps.pipeline(6, dict(state='waiting', pulled_revision=5), '')
         self.assertEqual([x['state'] for x in waiting['steps']], ['done', 'waiting', 'waiting', 'waiting'])
+
+    def test_a_deploy_under_way_runs_one_step_and_what_comes_after_waits(self):
+        from hubstore import deploy_steps
+        at = 'AIHUB-STEP snapshot done revision 6\n'
+        for pulled, log, want in (
+                (5, '', ['done', 'running', 'waiting', 'waiting']),   # it has only just started
+                (6, '', ['done', 'done', 'running', 'waiting']),
+                (6, at + 'AIHUB-STEP tests running\n', ['done', 'done', 'running', 'waiting']),
+                (5, at + 'AIHUB-STEP tests running\n', ['done', 'done', 'running', 'waiting']),   # its tests run, so it has it
+                (6, at + 'AIHUB-STEP tests failed\n', ['done', 'done', 'failed', 'waiting']),
+                (6, at + 'AIHUB-STEP tests passed 57 s\n', ['done', 'done', 'passed', 'running']),
+                (6, at + 'AIHUB-STEP tests skipped documentation only\n', ['done', 'done', 'skipped', 'running'])):
+            got = deploy_steps.pipeline(6, dict(state='deploying', pulled_revision=pulled), log, 6)
+            self.assertEqual(([x['state'] for x in got['steps']], got['failed_step']), (want, ''), log)
+        p, d = self.homed(); self.store.tasks_claim(d); st = self.store.deploy_status(p); [h] = st['homes']   # as Home reads it, the computer at work
+        self.assertEqual((st['state'], [(x['step'], x['state']) for x in h['steps']]),
+                         ('deploying', [('saved', 'done'), ('pulled', 'running'), ('tested', 'waiting'), ('live', 'waiting')]))

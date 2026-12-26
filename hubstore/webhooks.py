@@ -439,7 +439,7 @@ def _wh_deliver(now,budget):
    with connect() as c:
     if c.execute('SELECT 1 FROM webhooks WHERE id=?',(r['id'],)).fetchone(): c.execute('INSERT INTO webhook_refused(webhook,event,times,in_row,skipped,last_type,last_at,last_status) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(webhook) DO UPDATE SET '
      'event=excluded.event,times=excluded.times,in_row=excluded.in_row,skipped=excluded.skipped,last_type=excluded.last_type,last_at=excluded.last_at,last_status=excluded.last_status',tuple(x[k] for k in ('webhook','event','times','in_row','skipped','last_type','last_at','last_status')))
-  if pause: notify_event('alerts',f"Webhook paused: {r['name']}",f"{pause} ({error or 'no answer'}). Events wait for 3 days: fix the receiver, then resume it in Settings, Integrations.")
+  if pause: notify_event('alerts',f"Webhook paused: {r['name']}",f"{pause} ({error or 'no answer'}). Events wait for 3 days: fix the receiver, then resume it in Settings, Integrations.",open='#settings/integrations/chat')
  return sent
 def _wh_prune(now):
  """Forget events older than WH_KEEP (or past WH_KEEP_ROWS), counting on each webhook that had not had them yet the ones it wanted

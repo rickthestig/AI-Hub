@@ -72,7 +72,7 @@ class FairQueueTests(_Base):
   waiting=b if self.status(a)=='underway' else a
   e=store.queue_explain(waiting)
   self.assertTrue(e['waiting']); self.assertEqual(e['position'],1); self.assertIn('slots',e['limiting'])
-  self.assertIn('raise parallel',e['what_if']); self.assertTrue(e['hosts'])
+  self.assertIn('at once in Settings, Tasks and board',e['what_if']); self.assertTrue(e['hosts'])
   self.assertGreaterEqual(e['estimated_minutes'],0)
   self.assertIn('computer',fq._resource('needs 2 CPUs, 1 free on box','todo')+fq._resource('box is under load (93%)','todo'))
 

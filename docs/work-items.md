@@ -4,9 +4,75 @@ The full record of each row of the Work in progress table in AI_CONTEXT.md, as i
 was cut to one line each (December 20 review, item 4). Newer detail is in docs/in-progress.md and each item's note in docs/pending/ or
 docs/history.md. Keep an item here until what it still needs is done; then move it to docs/plan-archive.md.
 
+## DAILY
+
+Owner: Claude Duet. Latest version: 1.306.3.
+
+New features for everyday use, the layout kept clean (Erek, Dec 25: "look for and start adding new features ... good features that improve the user experience and some really big features as well").
+
+- 1.292.0: Quick notes (releases/1.292.0.md, pending/quick-notes-2026-12-25.md, quick-notes.md).
+- 1.293.0: Who wrote each line of a file and why, a change asked for at the lines, boxes ticked in a Markdown preview (releases/1.293.0.md, pending/who-wrote-this-2026-12-25.md, who-wrote-this.md).
+- 1.294.0: Canvas: a board of cards, files and tasks in a project, as an ordinary .canvas file (releases/1.294.0.md, pending/canvas-2026-12-25.md, canvas.md).
+- 1.295.0: Projects in groups, with a colour and a mark (releases/1.295.0.md, pending/projects-in-groups-2026-12-25.md, projects-in-groups.md).
+- 1.296.0: Day by day: what happened across the projects on a day or in a week (releases/1.296.0.md, pending/day-by-day-2026-12-25.md, day-by-day.md).
+- 1.297.0: Write it up: a project's history as a CV line, a portfolio page, a status update, a handover or answers (releases/1.297.0.md, pending/write-it-up-2026-12-25.md, write-it-up.md).
+- 1.298.0: A link to one file or canvas; a pin shows in the groups at once (releases/1.298.0.md, pending/file-links-2026-12-25.md, file-editor.md).
+- 1.299.0: Files like on your own computer: rename, move, copy, remove, select several (releases/1.299.0.md, pending/file-manage-2026-12-25.md, file-editor.md).
+- 1.300.0: Any file by its name, a search that narrows and is kept, replace in a whole project (releases/1.300.0.md, pending/find-and-replace-2026-12-25.md, find-and-replace.md).
+- 1.301.0: Going through what waits, one after another; a task opens over the page you are on (releases/1.301.0.md, pending/one-after-another-2026-12-25.md, one-after-another.md).
+- 1.302.0: Easier to read: contents, notes and formulas in Markdown, JSON and logs in parts, print, pictures before and after (releases/1.302.0.md, pending/easier-to-read-2026-12-25.md, easier-to-read.md).
+- 1.303.0: Diagrams in Markdown, drawn by the hub itself (releases/1.303.0.md, pending/diagrams-2026-12-25.md, diagrams.md).
+- 1.304.0: A better editor: find and replace, wrap, preview, pictures, drafts, two people on one line (releases/1.304.0.md, pending/better-editor-2026-12-25.md, file-editor.md).
+- 1.305.0: Type it once: My words, drafts that come back, Use again (releases/1.305.0.md, pending/type-it-once-2026-12-25.md, my-words.md).
+- 1.306.0: What a look in a real browser showed: HTML in a README, table columns, saves in parts as one line, one next deploy instead of a queue (releases/1.306.0.md, pending/seen-in-a-browser-2026-12-25.md).
+- 1.306.1: The editor on a tablet, and your own lock after a reload (releases/1.306.1.md, pending/seen-in-a-browser-2026-12-25.md).
+- 1.306.2: Messages after a pop-up closes (releases/1.306.2.md, pending/seen-in-a-browser-2026-12-25.md).
+- 1.306.3: The first tap after typing on a phone (releases/1.306.3.md, pending/seen-in-a-browser-2026-12-25.md).
+
+What it still needs: a person's look at each screen, wide and on a phone; the ideas not built are in orchestration-roadmap.md, Ideas for everyday use.
+
+## ONEHOME
+
+Owner: Claude Duet. Latest version: 1.291.0.
+
+A review of the portal's look and use (Erek, Dec 25: "do a thorough UI and UX review of the new hub").
+
+- 1.285.0: One Home made of widgets, a picker for the rest, one notification pane, a new look for the file explorer (releases/1.285.0.md, pending/one-home-2026-12-25.md, widgets.md, ui-redesign.md).
+- 1.285.1: small fixes from a look at the live hub, wide and at a phone's width (releases/1.285.1.md).
+- 1.285.2: the file explorer goes by its own width (releases/1.285.2.md).
+- 1.286.0: project headers into one menu, one main menu, a calmer Board toolbar, one Settings menu (releases/1.286.0.md, ui-redesign.md).
+- 1.287.0: Status decluttered, and the rules every page follows (releases/1.287.0.md, ui-redesign.md).
+- 1.289.0: Settings and project pages as short lists of panels that open (releases/1.289.0.md, ui-redesign.md).
+- 1.291.0: Skills, Memories, Board Sub agents and Connect devices (releases/1.291.0.md, ui-redesign.md).
+
+What it still needs: the other pages by the same rules, in small releases.
+
+## AGAIN
+
+Owner: Claude Duet. Latest version: 1.290.0.
+
+The failures behind Keeps coming back (Erek, Dec 25: "a lot of issues in the keeps coming back area").
+
+- 1.290.0: failed deploys listed by the test that failed, over after five deploys that passed or eight quiet days, each test class on a clean database (releases/1.290.0.md, pending/deploy-failures-2026-12-25.md).
+
+What it still needs: a few days of saves, to see that no test fails for what another one left.
+
+## SECURE
+
+Owner: Claude Duet. Latest version: 1.284.0.
+
+Security gaps of the December 4 list (Erek, Dec 24: "Ok let's start working thru some of the reqs for fedramp compliance"). Encryption and FIPS are a
+work item of their own and own every cipher, key and password hash. Nothing in the hub may say that it is compliant or authorized.
+
+- 1.282.0: Sign-in rules, a stronger sign-in at the provider, pinned Actions, a security scan, the page check in a container, a truer compliance report (releases/1.282.0.md, pending/signin-rules-2026-12-24.md, signin-rules.md).
+- 1.283.0 with client aihub-1.100.0: Client updates that the owner signs; an agent that runs alone leaves a project's agent settings out (releases/1.283.0.md, pending/signed-updates-2026-12-24.md, signed-updates.md, project-agent-settings.md).
+- 1.284.0: Signed audit entries, a check the hub makes by itself every day, alerts when the trail was changed (releases/1.284.0.md, pending/signed-audit-2026-12-24.md, signed-audit-trail.md).
+
+What it still needs: the owner's look and choices, a GitHub push he approves, his step on eg-server for the page check, and on each computer `aihub.py update` and, if he wants them, signed updates; the audit key's fingerprint written down somewhere else. The other bigger builds wait for his pick.
+
 ## DASH
 
-Owner: Claude Duet. Latest version: 1.261.2.
+Owner: Claude Duet. Latest version: 1.280.2.
 
 What came after SOLID (Erek, Dec 22: "Let's keep going with the hub work, start with the Git ignore change then keep working on improvements, like draggable and
 resizable widgets like in service now").
@@ -43,8 +109,43 @@ resizable widgets like in service now").
 - 1.261.0: Start from outside: an address an owner makes starts work the owner wrote, each behind a yes; none exists until one is made (releases/1.261.0.md, pending/start-from-outside-2026-12-23.md, start-from-outside.md).
 - 1.261.1: small things seen on the newest screens in the signed-in portal (releases/1.261.1.md).
 - 1.261.2: a project opened by its link showed an error, because two scripts gave one id to two things (releases/1.261.2.md).
+- 1.262.0: Alerts that are true, come once and open the thing they are about; a computer may come and go (releases/1.262.0.md, pending/true-alerts-2026-12-23.md, phone-alerts.md).
+- 1.263.0: Rules for agents reach every agent, what a person asks for in a review is offered as a rule, small approvals decided together (releases/1.263.0.md, pending/rules-for-agents-2026-12-23.md, project-decisions.md).
+- 1.264.0: The leader's plan corrected before work goes out, off until chosen, and what the agent assumed (releases/1.264.0.md, pending/plan-first-2026-12-23.md, agent-board.md).
+- 1.265.0: Computers that update their own client, one first, off until switched on; with client aihub-1.98.0, which also carries the client parts of 1.266.0 to 1.268.0 (releases/1.265.0.md, pending/updates-by-themselves-2026-12-23.md, updates-by-themselves.md).
+- 1.266.0: Files back as they were before an agent worked in a folder, from the computer or the portal (releases/1.266.0.md, pending/undo-on-a-computer-2026-12-23.md, undo-on-a-computer.md).
+- 1.267.0: A board run that goes in circles is paused and its owner asked (releases/1.267.0.md, pending/going-in-circles-2026-12-23.md, going-in-circles.md).
+- 1.268.0: How hard an agent thinks, by kind of work, as set on each computer until chosen (releases/1.268.0.md, pending/how-hard-agents-think-2026-12-23.md, how-hard-agents-think.md).
+- 1.268.1: 23 small faults on the screens of 1.262.0 to 1.268.0 put right after a look at them signed in (releases/1.268.1.md, pending/look-seven-2026-12-23.md, agent-board.md).
+- 1.268.2: messages name the place where the board's settings are, a sub agent says why it gets no work, a deploy shows the step it is at (releases/1.268.2.md, pending/look-seven-2026-12-23.md, agent-board.md).
+- 1.269.0: a shorter What's new card, Thinking as a panel of its own, the Tools menu of a project in groups, two explanations (releases/1.269.0.md, pending/four-design-changes-2026-12-23.md, how-hard-agents-think.md).
+- 1.270.0: What is open to the outside, on one page, with its last use and Close (releases/1.270.0.md, pending/open-to-the-outside-2026-12-23.md, open-to-the-outside.md).
+- 1.271.0: One task's, item's or revision's work taken back out as a proposed change, and what came later stays (releases/1.271.0.md, pending/take-work-back-out-2026-12-23.md, take-work-back-out.md).
+- 1.272.0: New packages looked at before they come in, off until switched on per project (releases/1.272.0.md, pending/new-packages-2026-12-23.md, new-packages.md).
+- 1.273.0: Waiting for you: at most N; while that many things wait for a person, agents start nothing new, off until a number is set (releases/1.273.0.md, pending/waiting-for-you-2026-12-23.md, waiting-for-you.md).
+- 1.274.0: When there is room: marked work goes out only when a plan would otherwise lose what it has left, off until a plan is ticked (releases/1.274.0.md, pending/when-there-is-room-2026-12-23.md, when-there-is-room.md).
+- 1.275.0: A Work Log, board and Home that stay fast with thousands of finished tasks (releases/1.275.0.md, pending/work-log-fast-2026-12-23.md, work-log.md).
+- 1.276.0: Everything that runs by itself on one page, and people as a step in a flow and a rule (releases/1.276.0.md, pending/runs-by-itself-2026-12-23.md, runs-by-itself.md).
+- 1.277.0: What isn't saved yet and on which computer, with Save it now; with client aihub-1.99.0, which also carries the client parts of 1.278.0 to 1.280.0 (releases/1.277.0.md, pending/not-saved-yet-2026-12-23.md, not-saved-yet.md).
+- 1.278.0: New errors in an app's log since a deploy, off until switched on per project (releases/1.278.0.md, pending/new-errors-after-a-deploy-2026-12-23.md, new-errors-after-a-deploy.md).
+- 1.279.0: One list of tool servers and permissions for the agents on every computer, applied after a yes there (releases/1.279.0.md, pending/tools-and-permissions-2026-12-23.md, tools-and-permissions.md).
+- 1.280.0: An old conversation with an agent found on any computer, off until find on is typed there (releases/1.280.0.md, pending/find-a-conversation-2026-12-23.md, find-a-conversation.md).
+- 1.280.1: small faults on the screens of 1.269.0 to 1.280.0 put right after a look at the live hub (releases/1.280.1.md, pending/look-eleven-2026-12-24.md, open-to-the-outside.md).
+- 1.280.2: Resume on the board no longer lets a flow go on past a step that waits for your approval (releases/1.280.2.md, pending/flow-approval-resume-2026-12-24.md, recipes.md).
 
 What it still needs: `aihub.py update` on each computer; a real Windows folder; Arrange on a real phone, in Safari and Firefox.
+
+## FIPS
+
+Owner: Claude Duet. Latest version: 1.281.0.
+
+Erek, Dec 24: "let's work on full fips encryption for the hub". Before, Dec 9: the goal is FIPS for FedRAMP High, "at all levels, but make sure that it
+doesn't break current agent comms".
+
+- 1.281.0: An opt-in FIPS image and FIPS mode, with an inventory of every use of cryptography (releases/1.281.0.md, pending/fips-mode-2026-12-24.md, fips.md).
+
+Built with the real module and tested on Dec 24 (the note has the results). Still needed: comparing the build with section 11 of the security policy; the owner's decision on switching eg-server; a
+validated proxy in front of it. Later: a report of each computer's OpenSSL from the client.
 
 ## SOLID
 

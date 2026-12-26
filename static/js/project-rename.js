@@ -39,7 +39,7 @@ function prApply(p){
     current.name=p.name;current.description=p.description;
     const h=$('project-name'),d=$('project-description'),r=$('resume');
     if(h)h.textContent=p.name;
-    if(d)d.textContent=p.description;
+    if(d){if(typeof projectAbout==='function')projectAbout(p.description);else d.textContent=p.description}
     if(r&&typeof resumeText==='function'){try{r.textContent=resumeText()}catch(e){}}
     if(typeof fxp!=='undefined'&&fxp&&typeof fxp.render==='function'){try{fxp.render()}catch(e){}}   // the file explorer's first crumb is the project's name
   }
@@ -67,7 +67,7 @@ function prDialog(){
   const problem=el('p','','pr-problem');problem.hidden=true;problem.setAttribute('role','alert');
   const cancel=el('button','Cancel','ghost'),save=el('button','Save','primary');cancel.type='button';save.type='submit';
   const actions=el('div',undefined,'actions');actions.append(cancel,save);
-  form.append(title,name.wrap,name.msg,hint,desc.wrap,desc.msg,keeps,problem,actions);d.append(form);
+  form.append(title,name.wrap,name.msg,hint,desc.wrap,desc.msg,keeps,problem,actions);d.append(form);if(typeof pgFields==='function')pgFields(keeps);   // 1.295.0: group, colour and mark (static/js/project-groups.js)
   cancel.onclick=()=>prClose();
   d.oncancel=e=>{if(e&&e.preventDefault)e.preventDefault();prClose()};            // Escape closes it the way the other pop-ups close
   form.onsubmit=e=>{if(e&&e.preventDefault)e.preventDefault();return typeof withBusy==='function'?withBusy(save,prSave):prSave()};
@@ -91,7 +91,7 @@ function prOpen(){
   if(typeof current==='undefined'||!current)return;
   const b=prDialog();
   prFor={id:current.id,name:current.name,description:current.description||''};prTried=false;
-  b.name.input.value=prFor.name;b.desc.input.value=prFor.description;b.idText.textContent=prFor.id;
+  b.name.input.value=prFor.name;b.desc.input.value=prFor.description;b.idText.textContent=prFor.id;if(typeof pgFields==='function')pgFields().fill(prFor.id);
   b.problem.hidden=true;b.problem.textContent='';
   prShow(prRead());
   if(typeof openDialog==='function')openDialog(b.d);else b.d.showModal();
@@ -102,9 +102,11 @@ async function prSave(){
   const b=prBox,cur=prFor;prTried=true;
   const got=prShow(prRead());
   if(!got.ok){(got.errors.name?b.name.input:b.desc.input).focus();return false}
-  if(!got.changed.length){prClose();notice('Nothing changed.');return true}
+  const looks=typeof pgFields==='function'?pgFields():null,look=looks&&looks.changed();
+  if(look&&!looks.ok())return false;
+  if(!got.changed.length&&!look){prClose();notice('Nothing changed.');return true}
   let p;
-  try{p=await api('project_rename',{project_id:cur.id,...got.args})}
+  try{if(look)await pgFieldsSave(cur.id,look);if(!got.changed.length){prClose();notice('Saved.');return true}p=await api('project_rename',{project_id:cur.id,...got.args})}
   catch(e){
     // The hub said no, or could not be reached: say it here and keep what was typed. Saving the same text again is safe.
     b.problem.textContent=(e&&e.unreachable?'Not saved yet. ':'Not saved. ')+((e&&e.message)||'The hub did not answer.')+(e&&e.unreachable?' What you typed is kept: press Save again.':'');
@@ -124,7 +126,8 @@ function prButton(id,cls){
 function prPlace(){
   if($('project-edit'))return;
   const meta=document.querySelector('.project-heading .ph-meta');
-  if(meta)meta.append(prButton('project-edit','sm'));   // an ordinary small outlined button (hub 1.227.0): borderless, it read as part of the line
+  if(meta)meta.append(prButton('project-edit','sm'));   // from there projectMenu (static/js/actions.js) takes it into the header's More (hub 1.286.0)
+  if(typeof projectMenu==='function')projectMenu();
   const danger=$('project-danger');
   if(danger&&!$('project-rename-panel')){
     const panel=el('article',undefined,'panel');panel.id='project-rename-panel';panel.hidden=true;

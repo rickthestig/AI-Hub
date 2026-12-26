@@ -35,6 +35,10 @@ const TOAST_MS=5200;
 function toastMs(t){const n=((t&&t.querySelector&&t.querySelector('.toast-text')||{}).textContent||'').length;return Math.min(15000,Math.max(TOAST_MS,2400+n*55))}
 /* A modal pop-up makes the rest of the page inert and draws over it, so a message raised while one is open went unseen and unread
    (hub 1.210.1). Show the toasts inside the pop-up that is in use, and put them back in the page when it closes. */
+/* The box itself is kept here (hub 1.306.2): a pop-up that clears what is in it, as Add widgets does when it closes, took the box out of the page with
+   it, and every message after that failed as "Cannot read properties of null". What a pop-up clears away now goes back to the page. */
+let noticeKept=null;
+function noticeBox(){const box=$('notice');if(box)noticeKept=box;else if(noticeKept)toastHost(noticeKept);return box||noticeKept}
 function toastHost(box){
   try{
     let host=null;
@@ -46,7 +50,12 @@ function toastHost(box){
     if(host){
       if(box.parentNode!==host){
         host.append(box);
-        host.addEventListener('close',()=>{if(box.parentNode===host)toastHost(box)},{once:true});
+        const back=()=>{if(box.parentNode===host||!box.parentNode)toastHost(box)};
+        host.addEventListener('close',back,{once:true});
+        if(typeof MutationObserver==='function'){
+          const watch=new MutationObserver(()=>{if(box.parentNode===host)return;watch.disconnect();if(!box.parentNode)back()});
+          watch.observe(host,{childList:true});
+        }
       }
     }else if(box._home&&box.parentNode!==box._home.parent){
       const h=box._home;
@@ -61,6 +70,13 @@ function dismissToast(t){
   if(a){a.onfinish=()=>t.remove();setTimeout(()=>t.remove(),400)}else t.remove();
 }
 function scheduleToast(t){clearTimeout(t._timer);t._timer=setTimeout(()=>dismissToast(t),toastMs(t))}
+/* A fault in the hub's own scripts says nothing to the person who meets it (hub 1.306.2): they read what to do, and the browser's console keeps the words. */
+const SCRIPT_FAULT=/^(Cannot (read|set) propert|Cannot access '|(null|undefined) is not an? |undefined is not |can't access property |Failed to execute '|Maximum call stack|Assignment to constant)|^\S+ is not (defined|iterable|a function|a constructor)( or its return value is not iterable)?$/;
+function plainError(text){
+  if(!SCRIPT_FAULT.test(String(text)))return text;
+  if(typeof console!=='undefined')console.error('[AI Hub]',text);
+  return 'Something went wrong on this page. Reload it, then look whether your last change is there before you try again.';
+}
 /* Scripts that want to hear every message as it is shown (hub 1.211.0: the recent-messages list) add a function here: fn(text,error). */
 const noticeListeners=[];
 /* notice(text) shows a message, notice(text,true) an error. A third argument (hub 1.211.0) adds one button to the message, for "Deleted. Undo":
@@ -69,7 +85,8 @@ const noticeListeners=[];
    pressed is true when the button was used. Returns the toast element. */
 const notice=(text,error=false,opts)=>{
   if(error&&typeof reauthQuiet==='function'&&reauthQuiet(text))return null;   // 1.231.0: a timer's "sign in" while the signed-out banner says it
-  const box=$('notice');
+  if(error)text=plainError(text);
+  const box=noticeBox();
   toastHost(box);
   for(const fn of noticeListeners){try{fn(text,!!error)}catch(e){}}
   if(opts&&opts.action){
@@ -198,7 +215,7 @@ function runButton(e){
 /* 1.258.1: an error that a press raised stays until it is read, but not once it is no longer true: it leaves when the same button succeeds (btn),
    or when you go to another page (nothing given, views.js). Other errors stay as they were. */
 function noticeSettled(btn){
-  const box=$('notice');if(!box||!box.querySelectorAll)return;
+  const box=noticeBox();if(!box||!box.querySelectorAll)return;
   for(const t of box.querySelectorAll('.toast.error'))if(t._from&&(!btn||t._from===btn))dismissToast(t);
 }
 function runPlace(){return typeof currentView==='string'?currentView:''}

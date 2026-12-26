@@ -15,9 +15,9 @@ async function recipeSetup(){
   if(!recipeKinds)[recipeKinds,recipeProjects]=await Promise.all([api('recipe_choices'),api('list_projects')]);
   return recipeKinds;
 }
-function recipeFields(r){
+function recipeFields(r,project_id){   // project_id (1.276.0): a new routine for this project (static/js/self-runs.js)
   // The recipe part of the routine form: empty kind means an ordinary routine. Returns {box, get(), kind}.
-  const x=r?.recipe||{},box=document.createElement('details');box.className='recipe-fields';box.open=!!x.kind;
+  const x=r?.recipe||(project_id?{project:project_id}:{}),box=document.createElement('details');box.className='recipe-fields';box.open=!!x.kind||!!project_id;
   box.append(el('summary','Automation recipe (optional)'),el('p','Have this routine do a set job on one project instead of a free-form task. Recipes marked no AI run inside the Hub. For AI recipes, preview what the selected agent will receive before saving.','muted small-note'));
   const kind=document.createElement('select'),project=document.createElement('select'),trigger=document.createElement('select');
   const approval=document.createElement('select'),dest=document.createElement('select'),role=document.createElement('select');
@@ -118,9 +118,9 @@ function routinesPanel(){
   if(box)return box;
   box=el('article',undefined,'panel');box.id='routines';box.hidden=true;   // shown once the hub answers (an older hub has no routines)
   box.append(el('h2','Routines and saved prompts'),
-    el('p','Keep a task you send often and send it with one press, or have the hub send it on a schedule, such as nightly tests or a weekly memory tidy. Each run is a quick task from this portal: the computer there asks first unless it allows that agent to run unattended. Nothing runs until you add a routine.','muted small-note'));
+    el('p','Keep a task you send often and send it with one press, or have the hub send it on a schedule. Nothing runs until you add one.','muted small-note'));
   const list=el('div',undefined,'rows');list.id='routine-list';
-  const add=document.createElement('details');add.id='routine-new';add.append(el('summary','New routine or saved prompt'));
+  const add=document.createElement('details');add.id='routine-new';add.append(el('summary','New routine or saved prompt'),el('p','For example nightly tests or a weekly memory tidy. Each run is a quick task from this portal: the computer there asks first unless it allows that agent to run unattended.','muted small-note'));
   add.ontoggle=()=>{if(add.open&&!add.querySelector('form'))add.append(routineForm(null,()=>{add.open=false;add.querySelector('form')?.remove()}))};
   box.append(list,add);
   const after=$('task-inbox')||(typeof promptPanel==='function'?promptPanel():$('prompt-handoffs'));   // under the quick tasks and task inbox panels
@@ -132,8 +132,8 @@ function routineInput(value,ph,max){const i=document.createElement('input');i.va
 function routineTargets(r){
   // The quick task form's own list of computers, clients and apps; a routine's saved target that is not in it (an app saved by name) is added.
   const sel=document.createElement('select'),src=$('prompt-to');
-  if(src&&src.options.length)for(const n of src.children)sel.append(n.cloneNode(true));
-  else sel.append(new Option('Any computer or app',''),new Option('Auto: the hub picks (task inbox and routing)','auto'));
+  if(src)for(const n of src.children)if(!n.dataset?.wdGone)sel.append(n.cloneNode(true));   // wdGone: what the form itself lost sight of (static/js/drafts.js)
+  if(!sel.children.length)sel.append(new Option('Any computer or app',''),new Option('Auto: the hub picks (task inbox and routing)','auto'));
   const to=r?.to||'',value=to.startsWith('auto')?'auto':to;
   if(![...sel.options].some(o=>o.value===value))sel.append(new Option(r.to_label||value,value));
   sel.value=value;
@@ -150,7 +150,7 @@ function routineSchedule(kind,every,unit,at,days){
   }
   return '';
 }
-function routineForm(r,done){
+function routineForm(r,done,project_id){
   const finish=()=>done();
   const form=document.createElement('form'),plan=r?.plan||{kind:'',days:ROUTINE_SETS.daily};
   const name=routineInput(r?.name,'Nightly tests',80),to=routineTargets(r),agent=routineInput(r?.agent,'any',64);
@@ -167,21 +167,25 @@ function routineForm(r,done){
   const everyL=el('span',undefined,'field-pair');everyL.append(routineField('Every',every),routineField('Unit',unit));
   const atL=el('span',undefined,'field-pair');atL.append(routineField('Time ('+(Intl.DateTimeFormat().resolvedOptions().timeZone||'this browser')+')',at));
   const show=()=>{everyL.hidden=kind.value!=='every';atL.hidden=dayBox.hidden=kind.value!=='at'};kind.onchange=show;show();
-  const text=document.createElement('textarea');text.required=!r?.recipe;text.maxLength=20000;text.value=r?.prompt||'';text.placeholder='What should it do, and what should it answer with?';
+  const text=document.createElement('textarea');text.required=!r?.recipe;text.maxLength=20000;text.value=r?.prompt||'';text.className='routine-text';text.placeholder='What should it do, and what should it answer with?';
   const on=document.createElement('input');on.type='checkbox';on.checked=r?r.enabled:true;const onL=el('label');onL.append(on,' On (scheduled runs happen)');
   const pair=el('div',undefined,'field-pair');pair.append(routineField('Name',name),routineField('Send to',to),routineField('Agent there (optional)',agent),needsL);
   const save=el('button',r?'Save routine':'Add routine','primary'),cancel=el('button','Cancel','sm ghost');cancel.type='button';cancel.onclick=finish;
   const actions=el('div',undefined,'row-actions');actions.append(save,cancel);
-  const recipe=recipeFields(r);recipe.kind.addEventListener('change',()=>{text.required=!recipe.kind.value});
+  const recipe=recipeFields(r,project_id);recipe.kind.addEventListener('change',()=>{text.required=!recipe.kind.value});
   const blanks=typeof pbEditor==='function'?pbEditor({text:()=>text.value,fields:r?.blanks,fresh:!r,alone:()=>!!kind.value}):null;   // 1.244.0: blanks such as {{goal}} (static/js/prompt-blanks.js)
   if(blanks){text.addEventListener('input',blanks.sync);kind.addEventListener('change',blanks.sync)}
-  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),...(blanks?[blanks.box]:[]),recipe.box,onL,actions);
+  const room=typeof roomRoutineField==='function'?roomRoutineField(r):null;   // hub 1.274.0: when there is room (static/js/plan-room.js)
+  if(room){const show=()=>{room.box.hidden=!kind.value};kind.addEventListener('change',show);show()}
+  form.append(pair,routineField('When',kind),everyL,atL,dayBox,routineField('Task',text),...(blanks?[blanks.box]:[]),recipe.box,onL,...(room?[room.box]:[]),actions);
+  const draft=typeof wdDraft==='function'?wdDraft({key:'routine:'+(r?.id||'new'+(project_id?':'+project_id:'')),fields:{text,name,to,agent,needs,kind,every,unit,at,on,...Object.fromEntries(days.map(i=>['day_'+i.value,i]))},into:form,old:!!r,left:()=>recipe.kind.options?.length&&recipe.kind.value!==(r?.recipe?.kind||'')||room?.box.querySelector?.('input')?.checked!==(room?!!r?.room:undefined)?'Choose its recipe and whether it waits for room again.':''}):null;form.wdKeep=draft;if(draft)form.addEventListener('change',()=>draft.typed());   // 1.305.0: static/js/drafts.js
   form.onsubmit=busyHandler(save,async()=>{
     const tags=to.value==='auto'?needs.value.split(',').map(t=>t.trim()).filter(Boolean).join(','):'';
     const sent={id:r?.id||'',name:name.value,prompt:text.value,to:tags?'auto:'+tags:to.value,agent:agent.value.trim(),
       schedule:routineSchedule(kind.value,every,unit,at,days),tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'',utc_offset:-new Date().getTimezoneOffset(),enabled:on.checked,
       ...(recipe.get()!==null?{recipe:recipe.get()}:{})};
-    const saved=await (blanks?.any()?api('routine_blanks_save',{routine:sent,fields:blanks.fields()}):api('routine_save',sent));
+    const saved=await (blanks?.any()?api('routine_blanks_save',{routine:sent,fields:blanks.fields()}):api('routine_save',sent));draft?.sent();
+    try{await room?.save(saved.id,!!kind.value)}catch(e){notice(`Saved "${saved.name}", but it does not wait for room: ${e.message}`,true);finish();await routinesRefresh(true);return}   // saved already: a second press must not add it twice
     notice(`Saved "${saved.name}": ${saved.when.toLowerCase()}`+(saved.note?'. '+saved.note:'.'));
     finish();await routinesRefresh(true);
   });
@@ -222,6 +226,7 @@ function routineRow(r){
   }else info.append(task);
   if(r.blanks)info.append(el('small','Asks for '+r.blanks.map(f=>f.name).join(', '),'muted'));   // 1.244.0
   if(r.note)info.append(el('small',r.note,'muted'));
+  const roomed=typeof roomRoutineLine==='function'?roomRoutineLine(r):null;if(roomed)info.append(roomed);   // hub 1.274.0
   if(r.last_run&&!rec){
     const last=el('span');last.append(el('small','Last run: ','muted'),routineRunLine(r.last_run));info.append(last);
     const ans=routineAnswer(r.last_run);if(ans)info.append(ans);
@@ -275,7 +280,7 @@ async function routinesRefresh(full){
       for(const d of row.querySelectorAll('details'))if(open.has(r.id+'|'+d.firstChild.textContent.split(' ')[0])){d.open=true}
       return row;
     }));
-    if(!got.routines.length)list.append(emptyState('ill-inbox','No routines yet.','Add one below: a task you send often, or one the hub sends on a schedule.',true));
+    if(!got.routines.length)list.append(el('p','No routines yet.','muted'));
     fold(list,{keep:5,noun:'routines',key:'routine-list'});
     box.hidden=false;
   }catch(e){panelNote(routinesPanel(),e,'the routines',()=>routinesRefresh(true))}   // quiet on an older hub (static/js/helpers.js)

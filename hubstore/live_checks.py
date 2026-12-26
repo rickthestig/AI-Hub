@@ -3,7 +3,8 @@ sends to its home computers goes out. Off by default: a project with no checks (
 
 - The checks. Hub-side kinds run in the hub on the revision's files, so they need no computer: files_present, files_absent, size_limit,
   text_absent, text_present, syntax (JSON, Python, TOML, and YAML where the hub has a YAML reader), no_secrets (the secret checks' finder) and
-  deps_clean (no open, unmuted issue at or above a severity in the project's dependency tracker, hubstore/deps.py). Kind computer runs a check
+  deps_clean (no open, unmuted issue at or above a severity in the project's dependency tracker, hubstore/deps.py). Kind new_packages (1.272.0,
+  hubstore/new_packages.py) looks up packages that were not there before and waits for a yes. Kind computer runs a check
   the chosen computer defines itself: a named list of commands under "checks" in that computer's own agent.json (`aihub.py checks add NAME
   "COMMAND"` in the project folder there). The hub sends the check's name and the revision, never a command; the computer downloads that
   revision to a temporary folder, runs the commands there, reports, and removes the folder (client aihub-1.37.0 or newer).
@@ -28,12 +29,13 @@ from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _label, _manifest, _multi_user, project
 from hubstore.notify_send import notify_event
+from hubstore.places import place_project
 from hubstore.save_hooks import APPROVED, Refused, register_after, register_check
 from hubstore.secret_checks import _config_like, find as _secrets_in
 from hubstore.settings import NAME_RE
 
-LC_KINDS=('files_present','files_absent','size_limit','text_absent','text_present','syntax','no_secrets','deps_clean','computer')
-LC_HUB_KINDS=LC_KINDS[:-1]   # run in the hub itself
+LC_KINDS=('files_present','files_absent','size_limit','text_absent','text_present','syntax','no_secrets','deps_clean','computer','new_packages')
+LC_HUB_KINDS=LC_KINDS[:-2]   # run in the hub itself; new_packages (1.272.0) asks public lists beside the save (hubstore/new_packages.py)
 LC_ON_FAIL=('hold','refuse'); LC_SEND_ANYWAY=('approvers','owner')
 LC_FORMATS={'json':('*.json',),'python':('*.py',),'toml':('*.toml',),'yaml':('*.yml','*.yaml')}
 LC_SEVERITIES=('low','moderate','high','critical')
@@ -86,7 +88,7 @@ def _whole(v,what,lo,hi):
 def _clean_check(c,given,old_ids,scope):
  """One check as the owner sent it, validated. Its id is kept when it names one of this list's checks, else a new one is made."""
  if not isinstance(given,dict): raise ValueError('checks: each check is an object with a name and a kind')
- known={'id','name','kind','on','on_fail','patterns','text','case','formats','max_file_kb','max_total_mb','max_files','severity','computer','check','timeout','note'}
+ known={'id','name','kind','on','on_fail','patterns','text','case','formats','max_file_kb','max_total_mb','max_files','severity','computer','check','timeout','note','days'}
  if set(given)-known: raise ValueError('checks: unknown field '+repr(sorted(set(given)-known)[0]))
  kind=given.get('kind')
  if kind not in LC_KINDS: raise ValueError('checks: kind must be one of '+', '.join(LC_KINDS))
@@ -94,7 +96,9 @@ def _clean_check(c,given,old_ids,scope):
  on=given.get('on',True)
  if not isinstance(on,bool): raise ValueError('checks: on must be true or false')
  on_fail=given.get('on_fail') or 'hold'
- if on_fail not in LC_ON_FAIL: raise ValueError('checks: on_fail must be hold or refuse')
+ if kind=='new_packages':   # 1.272.0
+  if on_fail not in ('hold','say'): raise ValueError(f'checks: {name}: on_fail must be hold or say, because public lists are asked beside the save')
+ elif on_fail not in LC_ON_FAIL: raise ValueError('checks: on_fail must be hold or refuse')
  if on_fail=='refuse' and kind=='computer': raise ValueError(f'checks: {name}: a check on a computer cannot refuse a save (it runs after the save): use hold')
  cid=given.get('id') if isinstance(given.get('id'),str) and given.get('id') in old_ids else ('h-' if scope=='hub' else 'p-')+secrets.token_hex(4)
  out=dict(id=cid,name=name,kind=kind,on=on,on_fail=on_fail)
@@ -120,6 +124,7 @@ def _clean_check(c,given,old_ids,scope):
   sev=given.get('severity') or 'high'
   if sev not in LC_SEVERITIES: raise ValueError('checks: severity must be one of '+', '.join(LC_SEVERITIES))
   out['severity']=sev
+ if kind=='new_packages': out['days']=_whole(given.get('days'),'days',1,90) or 3
  if kind=='computer':
   who=given.get('computer') or 'home'
   if not isinstance(who,str) or len(who)>100: raise ValueError('checks: computer is a computer\'s key id, or home')
@@ -148,7 +153,7 @@ def _clean(c,given,old,scope):
  return out
 def _fp(check):
  """What a result was made for: a changed check runs again on the next look."""
- keep={k:v for k,v in check.items() if k not in ('name','note','on','on_fail')}
+ keep={k:v for k,v in check.items() if k not in ('name','note','on')+(() if check.get('kind')=='new_packages' else ('on_fail',))}
  return hashlib.sha256(json.dumps(keep,sort_keys=True).encode()).hexdigest()[:16]
 def _effective(c,project_id):
  """[(scope, check)] that this project's revisions must pass: the hub-wide ones first, then the project's own; turned-off ones left out."""
@@ -379,6 +384,10 @@ def _start(c,project_id,rev,now):
     try: manifest=_manifest(c,project_id,rev)
     except ValueError as e: manifest=e
    if isinstance(manifest,ValueError): state,detail='failed',str(manifest)
+   elif check['kind']=='new_packages':   # 1.272.0: running until its look ends, which writes its answer here
+    from hubstore.new_packages import np_check
+    try: state,detail=np_check(c,project_id,rev,check,manifest,now)
+    except Exception as e: state,detail='failed','The check could not run: '+_cut(str(e) or e.__class__.__name__,200)
    else:
     try: state,detail=_run_hub(c,project_id,check,manifest)
     except Exception as e: state,detail='failed','The check could not run: '+_cut(str(e) or e.__class__.__name__,200)
@@ -405,7 +414,7 @@ def _tick(now):
   c.execute('BEGIN IMMEDIATE')
   for h in c.execute('SELECT h.task,h.project,h.owner,t.status FROM live_check_holds h LEFT JOIN tasks t ON t.id=h.task').fetchall():
    if h['status']!='held': c.execute('DELETE FROM live_check_holds WHERE task=?',(h['task'],))   # sent anyway, declined or done meanwhile
-  for r in c.execute("SELECT r.project,r.revision,r.started,r.task,r.check_id,r.name,t.status,t.target FROM live_check_results r LEFT JOIN tasks t ON t.id=r.task WHERE r.state='running'").fetchall():
+  for r in c.execute("SELECT r.project,r.revision,r.started,r.task,r.check_id,r.name,t.status,t.target FROM live_check_results r LEFT JOIN tasks t ON t.id=r.task WHERE r.state='running' AND r.kind<>'new_packages'").fetchall():
    check=next((x for s,x in _effective(c,r['project']) if x['id']==r['check_id']),None)
    limit=(check or {}).get('timeout') or LC_TIMEOUT
    if r['status'] is None or now-r['started']>=limit*60:
@@ -433,7 +442,29 @@ def _tick(now):
             'AND NOT EXISTS (SELECT 1 FROM tasks t JOIN live_check_holds h ON h.task=t.id WHERE t.project=live_check_results.project AND t.revision=live_check_results.revision)')
   c.execute("DELETE FROM live_checks WHERE project<>'' AND project NOT IN (SELECT id FROM projects)")
  for project_id,rev,v in alerts: _alert(project_id,rev,v)
+ _alert_over()
  return seen
+def _alert_over():
+ """Hub 1.262.0: checks that failed and passed on that revision or a later one since: over, said once for a project when their failure was told."""
+ from hubstore.alert_faults import fault_open, fault_passed
+ over={}
+ with connect() as c:
+  opened=fault_open(c,'checks')
+  if not opened: return
+  c.execute('BEGIN IMMEDIATE')
+  for project_id,check,rev in opened:
+   r=c.execute("SELECT max(revision) FROM live_check_results WHERE project=? AND check_id=? AND state='passed' AND revision>=?",(project_id,check,rev)).fetchone()
+   if r and r[0] is not None and (n:=fault_passed(c,'checks',project_id,check,r[0])): over.setdefault(project_id,[]).append((r[0],n))
+  names={x[0]:x[1] for x in c.execute('SELECT id,name FROM projects').fetchall()} if over else {}
+ for project_id,got in over.items():
+  name=names.get(project_id,project_id); n=max(x[1] for x in got)
+  try: notify_event('deploys',_cut(f'Works again: the checks of {name}',120),f'They pass on revision {max(x[0] for x in got)}'+(f', after {n} failed tries.' if n>1 else '.'),also=('alerts',),people=_lc_people(project_id),open=place_project(project_id))
+  except Exception: pass
+def _lc_people(project_id):
+ with connect() as c:
+  if not _multi_user(c): return set()
+  from hubstore.notify_events import _nt_people_in
+  return _nt_people_in(c,'deploys',project_id,'maintainer')
 def _alert(project_id,rev,v):
  """Once per revision that failed: the owner's (and on a hub for more than one person, the project's maintainers') alert, and the audit trail."""
  failed=[i for i in v['checks'] if i['state']=='failed']
@@ -448,7 +479,13 @@ def _alert(project_id,rev,v):
  what='; '.join(f"{i['name']}: {i['detail']}" for i in failed[:3])
  then=('What it sends to its home computers waits. Fix it and save again, or send it anyway in Settings, Approvals.' if homes else
        'Nothing deploys this project, and a Git link does not offer it for a push. Fix it and save again.')
- try: notify_event('deploys',_cut(f'Checks failed on {name} revision {rev}',120),_cut(what+'. '+then,600),also=('alerts',),people=people)
+ try:   # 1.262.0: each check that fails is a fault of its own; the same one again says nothing, but for the 5th and the 25th time (hubstore/alert_faults.py)
+  from hubstore.alert_faults import fault_failed, fault_said
+  with connect() as c: c.execute('BEGIN IMMEDIATE'); faults=[fault_failed(c,'checks',project_id,i['id'],i['detail'],rev,named='The check '+i['name']) for i in failed]
+  still=max([f['times'] for f in faults if f['say']=='still'],default=0); new=any(f['say']=='new' for f in faults)
+  title=f'Checks failed on {name} revision {rev}' if new else f'Still failing, {still} times: the checks of {name}' if still else ''
+  if title and notify_event('deploys',_cut(title,120),_cut(what+'. '+then,600),also=('alerts',),people=people,open=place_project(project_id)):
+   with connect() as c: [fault_said(c,f) for f in faults if f['say']]
  except Exception: pass
  try:
   from hubstore.audit_trail import audit_trail_problem
@@ -482,13 +519,15 @@ def _set(scope_key,settings,by):
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
   if scope_key: project(c,scope_key)
-  row=_lc_row(c,scope_key)
-  s=_clean(c,settings,_lc_settings(row),'hub' if scope_key=='' else 'project')
+  row=_lc_row(c,scope_key); before=_lc_settings(row)
+  s=_clean(c,settings,before,'hub' if scope_key=='' else 'project')
   if isinstance(settings,dict) and 'send_anyway' in settings and settings['send_anyway']!='approvers' and not _multi_user(c): raise ValueError('settings: send_anyway is for a hub for more than one person')
   saved={k:v for k,v in s.items() if k in LC_DEFAULTS}
   if not saved['checks'] and saved['send_anyway']=='approvers': c.execute('DELETE FROM live_checks WHERE project=?',(scope_key,))
   elif row: c.execute('UPDATE live_checks SET settings=?,by=? WHERE project=?',(json.dumps(saved),by,scope_key))
   else: c.execute('INSERT INTO live_checks(project,settings,since,by) VALUES(?,?,?,?)',(scope_key,json.dumps(saved),time.time(),by))
+  from hubstore.new_packages import np_switched
+  np_switched(c,scope_key,before,saved)   # 1.272.0: what the project has when it is switched on counts as known
   # every waiting revision runs the new checks at once; a project's latest revision too, so its state is known
   if scope_key: c.execute("INSERT OR IGNORE INTO live_check_runs(project,revision,state,started) SELECT id,revision,'queued',? FROM projects WHERE id=? AND revision>0",(time.time(),scope_key))
   c.execute("UPDATE live_check_runs SET state='queued' WHERE state IN ('passed','failed','running','replaced') AND (?='' OR project=?) "

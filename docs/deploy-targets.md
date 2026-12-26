@@ -75,6 +75,8 @@ A deploy that succeeds leaves the project running and checked:
 - **Why it failed.** When the start or a check fails, the output ends with the services' last 60 log lines (secrets scrubbed), so
   `deploy_log` shows the reason without a visit to the computer.
 
+Errors that only show in the log once people use the app: [New errors after a deploy](new-errors-after-a-deploy.md) (hub 1.278.0, client aihub-1.99.0).
+
 Still by hand: a reverse proxy's own configuration (SWAG's proxy-confs, DNS, certificates, logins) and deploy keys (`aihub.py secrets`).
 
 ## What the check refuses

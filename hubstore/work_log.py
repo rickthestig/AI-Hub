@@ -14,17 +14,21 @@ A project member answers what changed, who verified it, what is running and what
   and cost by task type, model, agent or computer, with sample counts, and estimated costs told apart from costs a tool reported.
 
 Every view keeps project permissions: a key sees only the tasks of projects it may read (the board's own scope), and text is redacted.
+Since hub 1.275.0 a search and How work went read one kept row for each finished task (hubstore/work_sum.py), and the page that is shown is read in sets
+(hubstore/read_sets.py).
 New tables only; plain SQL (SQLite and PostgreSQL)."""
-import csv, io, json, re, secrets, statistics, time
+import csv, functools, io, json, re, secrets, statistics, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 from hubstore.lookups import _label
+from hubstore.read_sets import ReadSets
 from hubstore.redact import redact
+from hubstore.work_sum import WS_COLS, _pieces, ws_failures, ws_files, ws_models, ws_partial, ws_read, ws_sets, ws_state
 
 WL_DAYS_MAX=365; WL_SCAN=3000; WL_PAGE_MAX=200; WL_FILTERS_MAX=50; WL_TAIL=1500
 WL_OUTCOMES=('waiting','partial','failed','closed_by_hand','unverified','verified')
 WL_DEPLOYS=('none','waiting','live','failed','rolled_back')
-WL_BY=('model','agent','computer','type','provider')
+WL_BY=('model','agent','computer','type','provider','thinking')   # thinking: 1.268.0 (hubstore/thinking.py)
 
 with connect() as c:
  c.executescript('''
@@ -47,12 +51,14 @@ KINDS=(('close',r'^(?:Marked done|Cancelled|Done\b|Every task is done)'),('rollb
  ('failure',r'^Failure cause|could not|failed|[Ee]xpired|error|refused'),('pickup',r'took it|not checked in|printed nothing|nobody has taken|[Nn]obody at'),
  ('dispatch',r'^(?:Handed to|Sent |Offered|Asked |Made by|Added )'))
 KIND_RE=[(k,re.compile(rx)) for k,rx in KINDS]
+@functools.lru_cache(maxsize=2048)   # 1.275.0: each line is asked about several times
 def wl_kind(text):
  for k,rx in KIND_RE:
   if rx.search(text or ''): return k
  return 'note'
 
-def _handoff_rows(c,t):
+HAND_COLS='id,from_device,to_device,agent,created,status,claimed_by,claimed,finished,model,lease_saved,worker_proposal,project'
+def _handoff_rows(c,t,cols='*'):
  """Every hand-off of this task's work, oldest first: from board_attempts, plus the current one and those the timings and checks name."""
  ids=[r['handoff'] for r in c.execute('SELECT handoff FROM board_attempts WHERE task=? ORDER BY id',(t['id'],)) if r['handoff'] and r['handoff']!='api']
  for q in ('SELECT DISTINCT handoff FROM board_timings WHERE task=?','SELECT DISTINCT handoff FROM board_verify WHERE task=?'):
@@ -61,8 +67,7 @@ def _handoff_rows(c,t):
  if t['handoff'] and t['handoff']!='api': ids.append(t['handoff'])
  ids=list(dict.fromkeys(ids))
  if not ids: return []
- rows={r['id']:r for r in c.execute(f"SELECT * FROM prompt_handoffs WHERE id IN ({','.join('?'*len(ids))})",ids)}
- return [rows[i] for i in ids if i in rows]
+ return [r for i in ids for r in c.execute(f'SELECT {cols} FROM prompt_handoffs WHERE id=?',(i,))]   # 1.275.0: one id at a time, so a list reads them in one set
 
 def _tagged_saves(c,project_id,h):
  if not project_id: return []
@@ -108,14 +113,16 @@ def _attempt_view(c,t,h,a,now):
  try: shots=c.execute('SELECT count(*) FROM board_shots WHERE task=? AND handoff=?',(t['id'],h['id'])).fetchone()[0]
  except Exception: shots=0
  from hubstore.board_pickup import _provider
- return dict(handoff=h['id'],stage=(a or {}).get('stage') or '',agent=(a or {}).get('label') or _label(c,h['to_device'] or ''),model=_model_of(c,h),
+ from hubstore.thinking import think_of
+ return dict(handoff=h['id'],thinking=think_of(c,[h['id']]).get(h['id'],'set'),stage=(a or {}).get('stage') or '',agent=(a or {}).get('label') or _label(c,h['to_device'] or ''),model=_model_of(c,h),
   provider=_provider(_model_of(c,h)),host=_label(c,h['claimed_by'] or h['to_device'] or ''),sent=h['created'],taken=h['claimed'],finished=h['finished'],
   seconds=round(dur,1) if dur is not None else None,status=h['status'],reply=_cut(redact(h['reply'] or h['detail'] or ''),600),
   revisions=[_rev_change(c,t['project'],r) for r in revs[:10]],output_tail=_cut(redact((live['text'] or '')[-WL_TAIL:]),WL_TAIL) if live else '',
   shots=shots)
 
-def wl_outcome(c,t,deploys=None):
- """{state, label, verification, deployment, reviewed, unresolved}: the work's outcome kept apart from where it is deployed."""
+def wl_outcome(c,t,deploys=None,whole=False):
+ """{state, label, verification, deployment, reviewed, unresolved}: the work's outcome kept apart from where it is deployed. whole (1.275.0): without "partly done", which
+ hubstore/work_sum.py adds when it is read, since that can change without the task."""
  from hubstore.board_verify import bv_view
  try: v=bv_view(c,t['id'])
  except Exception: v=None
@@ -128,7 +135,7 @@ def wl_outcome(c,t,deploys=None):
  elif st=='needs_you': state='failed' if t['tries'] or t['attempts'] or any(wl_kind(e)=='failure' for e in ev[-5:]) else 'waiting'
  elif st=='cancelled': state='failed'
  elif v and v.get('closed_by') and any(e.startswith('Marked done') for e in ev): state='closed_by_hand'
- elif early or (t['kind']=='product' and c.execute("SELECT 1 FROM board_tasks WHERE product=? AND status='cancelled'",(t['id'],)).fetchone()): state='partial'
+ elif not whole and (early or t['kind']=='product' and c.execute("SELECT 1 FROM board_tasks WHERE product=? AND status='cancelled'",(t['id'],)).fetchone()): state='partial'
  elif v and v['checked_verdict']=='verified' and not v.get('stale'): state='verified'
  else: state='unverified'
  deploys=deploys if deploys is not None else []
@@ -170,13 +177,14 @@ def work_log_task(device_id='web',id: str=''):
   if t['status'] in ('done','cancelled') and not any(e['kind']=='close' for e in events):
    events.append(dict(at=t['finished'] or t['updated'],kind='close',text=('Cancelled' if t['status']=='cancelled' else 'Done')+': '+outcome['label'].lower()))
   events.sort(key=lambda e:(e['at'] or 0))
-  kids=[dict(id=k['id'],title=k['title'],status=k['status'],outcome=wl_outcome(c,k)['state']) for k in c.execute('SELECT * FROM board_tasks WHERE product=? ORDER BY created',(id,))] if t['kind']=='product' else []
+  kids=c.execute('SELECT * FROM board_tasks WHERE product=? ORDER BY created',(id,)).fetchall() if t['kind']=='product' else []; ks=ReadSets(c).know([k['id'] for k in kids])
+  kids=[dict(id=k['id'],title=k['title'],status=k['status'],outcome=wl_outcome(ks,k)['state']) for k in kids]
   try:
    from hubstore.acceptance import ac_status
    acceptance=ac_status(c,t)   # 1.163.0: what done means, against the candidate
   except Exception: acceptance=None
  return dict(id=id,title=view['title'],project=view['project'],kind=view['kind'],status=view['status'],outcome=outcome,attempts=attempts,revisions=revs,
-  deploys=deploys,checks=checks[:5],events=events,tasks=kids,kinds=sorted({e['kind'] for e in events}),acceptance=acceptance)
+  deploys=deploys,checks=checks[:5],events=events,tasks=kids,kinds=sorted({e['kind'] for e in events}),acceptance=acceptance,assumed=view.get('assumed') or [],take_out=view.get('take_out'))   # take_out: 1.271.0 (hubstore/take_out.py); assumed: 1.264.0 (hubstore/board_assumed.py)
 
 # ---- search, filters, export --------------------------------------------------------------------------------------------------------------
 FILTER_KEYS=('since','until','project_id','file','agent','provider','model','outcome','failure','text','kind')
@@ -197,22 +205,23 @@ def _rows(device_id,c,f):
  where,args=board._scope(device_id,c,f.get('project_id',''))
  since=f.get('since') or time.time()-90*86400; until=f.get('until') or time.time()+60
  kind=f.get('kind')
- return c.execute(f"SELECT * FROM board_tasks WHERE COALESCE(finished,updated)>=? AND created<=?{' AND kind=?' if kind else ''}{where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",
+ return c.execute(f"SELECT t.id AS id,t.title AS title,t.kind AS kind,t.status AS status,t.updated AS updated{',t.detail AS detail,t.result AS result' if f.get('text') else ''},{WS_COLS} FROM board_tasks t LEFT JOIN wl_sums s ON s.task=t.id WHERE COALESCE(finished,updated)>=? AND created<=?{' AND kind=?' if kind else ''}{where} ORDER BY COALESCE(finished,updated) DESC LIMIT ?",
   (since,until,*([kind] if kind else []),*args,WL_SCAN)).fetchall()
 
-def _model_of(c,h):
+def _model_of(c,h,known=None):
  """The model a hand-off ran with: the one asked for, else (any model was fine) the one its computer reported using most (the cost ledger's
  reports, hub 1.258.1); '' when neither is known."""
  if h['model']: return h['model']
+ if known is not None: return known.get(h['id'],'')   # 1.275.0: read for a whole page (hubstore/work_sum.py)
  r=c.execute("SELECT r.model FROM cl_reports r JOIN cl_attempts a ON a.id=r.attempt WHERE a.handoff=? AND r.model<>'' GROUP BY r.model ORDER BY sum(r.output) DESC,r.model LIMIT 1",(h['id'],)).fetchone()
  return r[0] if r else ''
 def _one_spelling(models):
  """Claude-Opus-5-5 and claude-opus-5-5 are one model: {the name in small letters: the name to show}."""
  return {m.lower():m for m in sorted(models)}   # small letters sort last, so they win
-def _summary(c,t,attempts=None):
- hs=_handoff_rows(c,t)
+def _summary(c,t,known=None):
+ hs=_handoff_rows(c,t,HAND_COLS)
  from hubstore.board_pickup import _provider
- models=sorted(_one_spelling({_model_of(c,h) for h in hs}-{''}).values()); hosts=sorted({_label(c,h['claimed_by']) for h in hs if h['claimed_by']})
+ models=sorted(_one_spelling({_model_of(c,h,known) for h in hs}-{''}).values()); hosts=sorted({_label(c,h['claimed_by']) for h in hs if h['claimed_by']})
  agents=sorted({r['label'] for r in c.execute('SELECT label FROM board_attempts WHERE task=?',(t['id'],)) if r['label']})
  fail=c.execute('SELECT text FROM board_failures WHERE task=?',(t['id'],)).fetchone()
  failure=fail[0] if fail else next((e[0] for e in c.execute('SELECT text FROM board_events WHERE task=? ORDER BY id DESC LIMIT 20',(t['id'],)) if wl_kind(e[0])=='failure'),'')
@@ -246,14 +255,33 @@ def work_log_search(device_id='web',filters: dict | None=None,offset: int=0,limi
  f=_clean_filters(filters or {})
  if isinstance(offset,bool) or not isinstance(offset,int) or offset<0: raise ValueError('offset is 0 or more')
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=WL_PAGE_MAX: raise ValueError(f'limit is 1 to {WL_PAGE_MAX}')
- out=[]; total=0
- with connect() as c:
-  for t in _rows(device_id,c,f):
-   s=_summary(c,t)
-   if not _match(s,t,f): continue
-   total+=1
-   if total>offset and len(out)<limit: out.append(s)
- return dict(filters=f,total=total,offset=offset,items=out)
+ with connect() as c:   # 1.275.0: which ones, by what is kept of each (hubstore/work_sum.py); then only the page is worked out
+  rows=_rows(device_id,c,f); fits=_fitting(c,rows,f); page=[t['id'] for t in fits[offset:offset+limit]]; out=_summaries(c,page)
+ return dict(filters=f,total=len(fits),offset=offset,items=out)
+def _summaries(c,ids):
+ """_summary of these tasks, in their order, read in sets."""
+ if not ids: return []
+ by={t['id']:t for t in c.execute(f"SELECT * FROM board_tasks WHERE id IN ({','.join('?'*len(ids))})",ids)}; rows=[by[i] for i in ids if i in by]; c=ws_sets(c,rows)
+ known=ws_models(c,[h['id'] for t in rows for h in _handoff_rows(c,t,HAND_COLS) if not h['model']]); c.know([h['claimed_by'] for t in rows for h in _handoff_rows(c,t,HAND_COLS)])
+ return [_summary(c,t,known) for t in rows]
+def _fitting(c,rows,f):
+ """The rows (_rows) that a search's filters let through, in their order: what _match says of each task's _summary, from what is kept."""
+ if f.get('text'): low=f['text'].lower(); rows=[t for t in rows if low in ' '.join((t['title'],t['detail'] or '',t['result'] or '')).lower()]
+ if not rows or not any(f.get(k) for k in ('outcome','model','provider','agent','file','failure')): return rows
+ from hubstore.board_pickup import _provider
+ kept=ws_read(c,rows); low=lambda k: f[k].lower()
+ if f.get('outcome'): part=ws_partial(c); rows=[t for t in rows if ws_state(t,kept[t['id']],part)==f['outcome']]
+ if f.get('model'): x=low('model'); rows=[t for t in rows if any(x in m.lower() for m in kept[t['id']]['models'])]
+ if f.get('provider'): x=low('provider'); rows=[t for t in rows if any(x==(_provider(m) or '').lower() for m in kept[t['id']]['models'] if _provider(m))]
+ if f.get('agent'):
+  x=low('agent'); names={}
+  def said(key):
+   if key not in names: names[key]=(_label(c,key) or '').lower()
+   return names[key]
+  rows=[t for t in rows if any(x in a.lower() for a in kept[t['id']]['agents']) or any(x in said(h) for h in kept[t['id']]['hosts'])]
+ if f.get('file'): x=low('file'); files=ws_files(c,rows); rows=[t for t in rows if any(x in (p or '').lower() for p in files.get(t['id'],()))]
+ if f.get('failure'): x=low('failure'); told=ws_failures(c,rows,kept); rows=[t for t in rows if x in _cut(redact(told.get(t['id'],'')),300).lower() or x==kept[t['id']]['cause'].lower()]
+ return rows
 
 def _owner(device_id): return device_id or 'web'
 def work_log_filter_save(device_id='web',name: str='',filters: dict | None=None):
@@ -279,7 +307,7 @@ def work_log_filter_remove(device_id='web',id: str=''):
   if not c.execute('DELETE FROM work_log_filters WHERE id=? AND owner=?',(id,_owner(device_id))).rowcount: raise ValueError('No such saved filter of yours')
  return dict(removed=id)
 
-EXPORT_COLS=('id','title','project','kind','status','outcome','verification','reviewed','models','agents','hosts','tries','fixes','cause','failure','created','finished')
+EXPORT_COLS=('id','title','project','kind','status','outcome','verification','reviewed','models','agents','hosts','tries','fixes','cause','failure','created','finished','assumed')
 def _cell(v):
  if isinstance(v,list): v=', '.join(map(str,v))
  v='' if v is None else str(v)
@@ -289,16 +317,23 @@ def work_log_export(device_id='web',format: str='md',filters: dict | None=None,l
  if format not in ('md','json','csv'): raise ValueError('format is md, json or csv')
  got=work_log_search(device_id,filters,0,limit)
  rows=got['items']
+ from hubstore.board_assumed import assumed_view
+ with connect() as c:   # 1.264.0: what its agent took for granted, with what was said to it
+  c=ReadSets(c).know([r['id'] for r in rows])
+  for r in rows: r['assumed']=[dict(text=a['text'],answer=a['state'],said=a['said']) for a in assumed_view(c,r['id'])]
+ say=lambda a: a['text']+({'right':' (right)','wrong':f" (wrong: {a['said']})",'rule':' (kept as a rule)'}.get(a['answer'],''))
  if format=='json': text=json.dumps(dict(filters=got['filters'],total=got['total'],items=rows),indent=1,default=str)
  elif format=='csv':
   buf=io.StringIO(); w=csv.writer(buf); w.writerow(EXPORT_COLS)
-  for r in rows: w.writerow([_cell(r.get(k)) for k in EXPORT_COLS])
+  for r in rows: w.writerow([_cell([say(a) for a in r['assumed']] if k=='assumed' else r.get(k)) for k in EXPORT_COLS])
   text=buf.getvalue()
  else:
   esc=lambda v:_cell(v).replace('|','/').replace('\n',' ')
   lines=['# Work Log','',f"{got['total']} matching ({len(rows)} shown). Filters: "+(', '.join(f'{k}={v}' for k,v in got['filters'].items()) or 'none'),'',
    '| Task | Project | Outcome | Verified | Models | Failure |','|---|---|---|---|---|---|']
   lines+=[f"| {esc(r['title'])} | {esc(r['project'])} | {esc(r['outcome'])} | {esc(r['verification'] or '')} | {esc(r['models'])} | {esc(_cut(r['failure'],80))} |" for r in rows]
+  told=[r for r in rows if r['assumed']]
+  if told: lines+=['','## What the agents assumed','']+[f"- {esc(r['title'])}: {esc(say(a))}" for r in told for a in r['assumed']]
   text='\n'.join(lines)+'\n'
  return dict(format=format,total=got['total'],rows=len(rows),text=text)
 
@@ -319,7 +354,7 @@ def wl_daily(c,since,now,scope=('',[])):
   texts.setdefault(key,[]).append(r['task'])
  repeated=[dict(reason=k,tasks=v) for k,v in texts.items() if k and len(v)>=2]
  from hubstore.board_verify import bv_view
- unchecked=[]
+ unchecked=[]; c=ReadSets(c).know([t['id'] for t in rows if t['status']=='done' and t['kind']=='task'])   # 1.275.0
  for t in rows:
   if t['status']!='done' or t['kind']!='task': continue
   v=bv_view(c,t['id'])
@@ -342,46 +377,67 @@ def work_log_daily(device_id='web',hours: int=24):
 
 # ---- performance ----------------------------------------------------------------------------------------------------------------------------
 def _median(xs): return round(statistics.median(xs),1) if xs else None
+def wl_went(t,hs,meta,ev,model):
+ """What How work went counts of one task, as hubstore/work_sum.py keeps it (1.275.0): fx fixes, fl failures, iv times it needed you, fb take-overs, dp deployments; hs its hand-offs; w how
+ long each piece of work waited and w2 how long it ran; and of the first one f its id, m its model in small letters, a the agent's label, c the computer's key."""
+ work=[h for h in hs if (meta[h['id']]['stage'] if h['id'] in meta else 'work') in ('','work','fix')] or hs; first=work[0] if work else None
+ out=dict(fx=sum(1 for e in ev if 'FIX' in e),fl=sum(1 for e in ev if wl_kind(e)=='failure'),iv=sum(1 for e in ev if e.startswith('Needs you')),fb=sum(1 for e in ev if 'took over' in e or 'out of usage' in e),
+  dp=sum(1 for e in ev if 'Deployment' in e or 'deploy' in e.lower() and 'approv' in e.lower()),h=[h['id'] for h in hs],
+  w=[h['claimed']-h['created'] for h in work if h['claimed'] and h['created']],w2=[h['finished']-h['claimed'] for h in work if h['finished'] and h['claimed']])
+ if first: out.update(f=first['id'],m=model(first).lower(),a=meta[first['id']]['label'] if first['id'] in meta else '',c=first['claimed_by'] or '')
+ return out
 def work_log_performance(device_id='web',days: int=30,by: str='model'):
- """How board work went over the last `days` (1 to 365), grouped by model, provider, agent, computer or type (size and job): tasks (the sample
- count), first-pass success (done without a fix or a retry), corrections (fix rounds), interventions (times it needed you), retries,
+ """How board work went over the last `days` (1 to 365), grouped by model, provider, agent, computer, type (size and job) or thinking (hub
+ 1.268.0: the step its first piece of work ran at, with attempts, and about what it cost for cost_tasks of the tasks): tasks (the sample count), first-pass success (done without a fix or a retry), corrections (fix rounds), interventions (times it needed you), retries,
  fallbacks (another agent took over), deployments, median wait (sent to taken) and run time (taken to answered), and tokens and cost where
  usage was reported, with cost_kind estimated (from prices) or reported (a tool's own figure). Groups with few samples say so (low_sample)."""
  if isinstance(days,bool) or not isinstance(days,int) or not 1<=days<=WL_DAYS_MAX: raise ValueError(f'days is 1 to {WL_DAYS_MAX}')
  if by not in WL_BY: raise ValueError('by is one of: '+', '.join(WL_BY))
  from hubstore import board
  from hubstore.board_pickup import _provider
- since=time.time()-days*86400; groups={}
+ from hubstore.thinking import think_of
+ since=time.time()-days*86400; groups={}; names={}
  with connect() as c:
   where,args=board._scope(device_id,c,'')
-  for t in c.execute(f"SELECT * FROM board_tasks WHERE kind='task' AND created>=?{where} ORDER BY created LIMIT ?",(since,*args,WL_SCAN)).fetchall():
-   hs=_handoff_rows(c,t); meta={r['handoff']:dict(r) for r in c.execute('SELECT * FROM board_attempts WHERE task=?',(t['id'],))}
-   work=[h for h in hs if (meta.get(h['id']) or {}).get('stage','work') in ('','work','fix')] or hs
-   first=work[0] if work else None; model=(_model_of(c,first) if first else '').lower() if by in ('model','provider') else ''   # 1.258.1: in small letters, one model is one row
-   if by=='model': key=model or '(not recorded)'
-   elif by=='provider': key=_provider(model) or '(not recorded)'
-   elif by=='agent': key=((meta.get(first['id']) or {}).get('label') if first else '') or '(not recorded)'
-   elif by=='computer': key=_label(c,first['claimed_by']) if first and first['claimed_by'] else '(not recorded)'
+  rows=c.execute(f"SELECT t.id AS id,t.kind AS kind,t.status AS status,t.updated AS updated,t.size AS size,t.created_by AS created_by,s.went AS went,{WS_COLS} FROM board_tasks t LEFT JOIN wl_sums s ON s.task=t.id WHERE t.kind='task' AND t.created>=?{where} ORDER BY t.created DESC LIMIT ?",(since,*args,WL_SCAN)).fetchall()
+  rows.reverse(); kept=ws_read(c,rows,full=True)   # 1.275.0: the newest of the period where it has more than WL_SCAN (it took the oldest before), from what is kept of each (hubstore/work_sum.py)
+  went={t['id']:kept[t['id']]['went'] or dict(h=[],w=[],w2=[],fx=0,fl=0,iv=0,fb=0,dp=0) for t in rows}
+  hands=[h for w in went.values() for h in w['h']]; steps={}; runs={}; used={}
+  if by=='thinking':
+   steps=think_of(c,[w['f'] for w in went.values() if w.get('f')])
+   for part in _pieces([t['id'] for t in rows]):   # about what it cost, from the cost ledger, for the tasks of which every run was reported; the rest is not known
+    for r in c.execute(f"SELECT task,cost,unpriced FROM cl_attempts WHERE task IN ({','.join('?'*len(part))}) AND handoff NOT IN ('','api')",part): runs.setdefault(r['task'],[]).append(r)
+  else:
+   try:
+    for part in _pieces(hands):
+     for u in c.execute(f"SELECT session,input,output,cost FROM usage_tokens WHERE session IN ({','.join('?'*len(part))})",part): used.setdefault(u['session'],[]).append(u)
+   except Exception: used={}   # usage reports keep no board session on this hub
+  def said(key):
+   if key not in names: names[key]=_label(c,key)
+   return names[key]
+  for t in rows:
+   w=went[t['id']]; first=w.get('f')
+   if by=='model': key=w.get('m') or '(not recorded)'   # 1.258.1: in small letters, one model is one row
+   elif by=='provider': key=_provider(w.get('m') or '') or '(not recorded)'
+   elif by=='agent': key=w.get('a') or '(not recorded)'
+   elif by=='thinking': key=steps.get(first,'set') if first else '(not recorded)'   # 1.268.0: the step its first piece of work ran at
+   elif by=='computer': key=said(w['c']) if w.get('c') else '(not recorded)'
    else: key=t['size']+(' '+t['created_by'] if t['created_by'] not in ('web','controller','') else '')
-   g=groups.setdefault(key,dict(key=key,tasks=0,done=0,first_pass=0,corrections=0,interventions=0,retries=0,fallbacks=0,deployments=0,wait=[],run=[],tokens=0,cost=0.0,cost_kinds=set()))
-   ev=[r[0] for r in c.execute('SELECT text FROM board_events WHERE task=?',(t['id'],))]
+   g=groups.get(key)
+   if g is None: g=groups[key]=dict(key=key,tasks=0,done=0,first_pass=0,corrections=0,interventions=0,retries=0,fallbacks=0,deployments=0,wait=[],run=[],tokens=0,cost=0.0,cost_kinds=set(),attempts=0,known=0)
    g['tasks']+=1
-   fixes=sum(1 for e in ev if 'FIX' in e); fails=sum(1 for e in ev if wl_kind(e)=='failure')
    if t['status']=='done':
     g['done']+=1
-    if not fixes and not fails: g['first_pass']+=1
-   g['corrections']+=fixes; g['retries']+=fails
-   g['interventions']+=sum(1 for e in ev if e.startswith('Needs you'))
-   g['fallbacks']+=sum(1 for e in ev if 'took over' in e or 'out of usage' in e)
-   g['deployments']+=sum(1 for e in ev if 'Deployment' in e or 'deploy' in e.lower() and 'approv' in e.lower())
-   for h in work:
-    if h['claimed'] and h['created']: g['wait'].append(h['claimed']-h['created'])
-    if h['finished'] and h['claimed']: g['run'].append(h['finished']-h['claimed'])
-   try:
-    for u in c.execute('SELECT * FROM usage_tokens WHERE session IN ('+','.join('?'*len(hs))+')',[h['id'] for h in hs]) if hs else []:
-     u=dict(u); g['tokens']+=sum(int(u.get(k) or 0) for k in ('input','output'))
-     if u.get('cost') is not None: g['cost']+=float(u['cost']); g['cost_kinds'].add('reported')
-   except Exception: pass   # usage reports keep no board session on this hub
+    if not w['fx'] and not w['fl']: g['first_pass']+=1
+   g['corrections']+=w['fx']; g['retries']+=w['fl']; g['interventions']+=w['iv']; g['fallbacks']+=w['fb']; g['deployments']+=w['dp']; g['wait']+=w['w']; g['run']+=w['w2']
+   if by=='thinking':
+    mine=runs.get(t['id'],()); g['attempts']+=len(w['h'])
+    if mine and len(mine)>=len(w['h']) and all(x['cost'] is not None and not x['unpriced'] for x in mine): g['known']+=1; g['cost']+=sum(x['cost'] for x in mine)
+    continue
+   for h in w['h']:
+    for u in used.get(h,()):
+     g['tokens']+=int(u['input'] or 0)+int(u['output'] or 0)
+     if u['cost'] is not None: g['cost']+=float(u['cost']); g['cost_kinds'].add('reported')
  out=[]
  for g in groups.values():
   n=g['tasks']
@@ -389,7 +445,11 @@ def work_log_performance(device_id='web',days: int=30,by: str='model'):
    interventions=g['interventions'],retries=g['retries'],fallbacks=g['fallbacks'],deployments=g['deployments'],wait_median_s=_median(g['wait']),
    run_median_s=_median(g['run']),tokens=g['tokens'] or None,cost=round(g['cost'],4) if g['cost'] else None,cost_kind='reported' if g['cost_kinds'] else None,
    low_sample=n<5))
+  if by=='thinking': out[-1].update(attempts=g['attempts'],cost_tasks=g['known'],cost=round(g['cost'],4) if g['known'] else None,cost_kind='about' if g['known'] else None)
  out.sort(key=lambda x:-x['tasks'])
+ if by=='thinking':
+  order=['set','low','medium','high','highest','unknown']; out.sort(key=lambda x:order.index(x['key']) if x['key'] in order else 9)
+  return dict(days=days,by=by,groups=out,note='By the step the first piece of work of each task ran at. Cost is about what it would be at list prices, for the tasks of which every run was reported. Groups with fewer than 5 tasks say "few samples".')
  return dict(days=days,by=by,groups=out,note='Groups with fewer than 5 tasks say "few samples": compare them with care. Costs are only those a tool reported for a board run; the Usage page estimates the rest from prices.')
 
 # ---- readable history (Work Log P1) ---------------------------------------------------------------------------------------------------------

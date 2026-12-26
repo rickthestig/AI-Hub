@@ -93,7 +93,7 @@ def _wanted(path,paths): return not paths or any(path==p or (p.endswith('/') and
 
 def file_history(project_id: str,path: str,limit: int=50):
  """The revisions that changed one file, newest first: op (add, change, delete), hash ('' when deleted), size, time, the save's summary, and who
- saved it (the key's label, the agent session it sent, model and device). complete=false while older history is still being filled in."""
+ saved it (the key's label, the agent session it sent, model and device); moved_from or moved_to names the other path when a save moved the file. complete=false while older history is still being filled in."""
  path=clean_path(path); limit=max(1,min(int(limit),MAX_HISTORY))
  with connect() as c:
   p=project(c,project_id)
@@ -111,6 +111,8 @@ def file_history(project_id: str,path: str,limit: int=50):
   signed=pv_brief_for(c,project_id,[v['revision'] for v in versions])
   for v in versions:
    if v['revision'] in signed: v['provenance']=signed[v['revision']]
+  from hubstore.file_moves import fm_note   # 1.299.0: where a moved file came from, or went (hubstore/file_moves.py)
+  fm_note(c,project_id,path,versions)
   return dict(project=project_id,path=path,revision=p['revision'],complete=_complete(c,project_id,p['revision']),versions=versions)
 
 def file_versions(project_id: str,paths: list[str] | None=None,revision: int | None=None):

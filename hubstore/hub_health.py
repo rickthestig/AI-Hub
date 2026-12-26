@@ -22,6 +22,7 @@ row a day). Rows that name a project go with it (hubstore/revisions.py)."""
 import calendar, json, os, shutil, threading, time
 from hubstore.admins import admin_may, admin_name
 from hubstore.alerts import alerts
+from hubstore.alert_faults import failed_open
 from hubstore.backups import _meta, _meta_set, backup_now, backups_list
 from hubstore.backup_full import _bf_json, backup_test
 from hubstore.computers import update_request
@@ -87,19 +88,30 @@ HEALTH_WORDS={
  'offsite-key':dict(check='Copies off the disk',title='Write down the recovery key for the copies',means='Without it no copy can be opened.',open='#settings/data/storage'),
  'atrest-locked':dict(check='Encryption of stored secrets',title='The hub cannot open its encrypted values',means='Secrets and encrypted backups stay closed until this is settled.',open='#settings/security'),
  'atrest-key':dict(check='Encryption of stored secrets',title='Write down the recovery key',means='It is the only way back in if the hub\'s token is lost.',open='#settings/security'),
+ 'audit-changed':dict(check='The audit trail',title='The audit trail was changed',means='What it says from that entry on cannot be trusted.',
+  steps='Compare it with the copies on your syslog server or webhook, or with an older export or backup. Then find out who could reach the database.',open='#settings/security'),   # 1.284.0 (hubstore/audit_sign.py)
+ 'audit-cut':dict(check='The audit trail',title='Something other than the hub changed the audit trail',means='The hub goes on after an entry that says so.',
+  steps='If you put a backup back or moved the hub, that is why. If not, find out who could reach the database. This line goes after a week.',open='#settings/security'),
+ 'audit-unsigned':dict(check='The audit trail',title='Some entries of the audit trail have no good signature',means='The hub cannot say that nobody changed them.',
+  steps='An older version of the hub, one without its web token, or one that got a new token leaves such entries too. This line goes after a week.',open='#settings/security'),
  'transport-plain':dict(check='Encrypted connections',title='Some keys reach the hub without encryption',means='Anyone on that network could read them.',
   steps='Use the hub\'s https address on those computers.',open='#settings/security'),
  'notify-paused:':dict(check='Alert destinations',title='{name} gets no alerts',means='The hub stopped sending there after too many failures.',fix='notify'),
  'notify-failing:':dict(check='Alert destinations',title='Alerts do not reach {name}',means='What waits is kept for 3 days and sent when it works again.',fix='notify'),
- 'tasks-failed':dict(check='Work sent to computers',title='Work sent to a computer failed',means='A deploy, a sync or a run did not finish there.',open='#status/tasks'),
+ 'tasks-failed':dict(check='Work sent to computers',title='Work sent to a computer still fails',means='A deploy, a sync or a run did not finish there, and has not worked since.',open='#status/tasks'),
  'deps-issues':dict(check='Dependencies',title='Known security issues in dependencies',means='These projects use versions with known holes.',steps='Open each project\'s Settings tab, Dependencies.',open='#projects'),
  'routine-skipped:':dict(check='Routines',title='The routine {name} stands still',means='It is skipped while its last run has not ended.',steps='End or cancel the run it waits for.',open='#connections'),
  'impact':dict(check='Changes from other projects',title='Changes in other projects may affect yours',means='Something these projects use was changed.',steps='Open each project\'s Overview, Impact map.',open='#projects'),
  'detections':dict(check='Detections',title='Detection cases are open',means='A rule saw something unusual in what keys or people did.',open='#settings/security/detect'),
  'deploys-held':dict(check='Deploys that wait',title='Deploys wait for your yes',means='The home computers keep the older version until you decide.',open='#settings/approvals'),
  'agents-stopped':dict(check='The stop switch',title='Every agent is stopped',means='Nobody\'s agents work until you let them go on.',open='#settings/security'),
- 'home-silent:':dict(check='Home computers',title='{name} has not contacted the hub',means='It gets no new versions while it is away.',
-  steps='Turn on {name}. If it is on, check its network and that the AI Hub receiver runs there.')}
+ 'home-silent:':dict(check='Home computers',title='{name} has not contacted the hub',means='It gets no new versions while it is away.',fix='sleeps',keep=True,
+  steps='Turn on {name}. If it is on, check its network and that the AI Hub receiver runs there.'),
+ 'client-update':dict(check='Computers that update by themselves',title='A computer could not take the new client',means='The other computers keep the version they have until you decide.',fix='client_again',
+  steps='Try again goes on with the same version. To leave it until the next client: Computers, Update by themselves, Leave it.',open='#connections'),   # 1.265.0 (hubstore/client_rounds.py)
+ 'client-signature':dict(check='Clients that wait for a signature',title='A new client waits for your signature',means='The computers that ask for one keep the client they have, and go on working.',
+  steps='On the computer with your key: aihub.py signed-updates sign. It shows what changed first.',open='#connections'),   # 1.283.0 (hubstore/client_signatures.py)
+ 'home-waits:':dict(check='Computers that come and go',title='Work waits for {name}, which is off',means='It starts when that computer asks the hub for work again.',steps='Turn on {name}, or send the work to another computer.')}   # 1.262.0 (hubstore/computer_use.py)
 # What is offered to open: an address of the portal, and the words on the button.
 HH_OPEN={'#settings/data/storage':'Copies and clean up','#settings/security':'Security settings','#settings/security/detect':'Detections','#settings/approvals':'Approvals','#status/tasks':'See the tasks',
  '#projects':'Projects','#connections':'Connect devices','#settings/integrations':'Integrations','#settings/integrations/trackers':'Issue trackers','#settings/updates':'Updates','static/alerts.html':'Alerts',
@@ -123,6 +135,7 @@ def _hh_name(c,key,rest):
  """What the rest of an alert's id names, in words."""
  if key.startswith('notify-'): r=c.execute('SELECT name FROM notify_targets WHERE id=?',(rest,)).fetchone(); return r[0] if r else 'An alert destination'
  if key=='home-silent:': r=c.execute('SELECT label,info FROM tokens WHERE id=?',(rest,)).fetchone(); return (_info(r['info']).get('hostname') or r['label']) if r else 'A home computer'
+ if key=='home-waits:': return _pc_name(_pc_clients(c,rest),'') or 'A computer'
  if key=='routine-skipped:': r=c.execute('SELECT name FROM routines WHERE id=?',(rest,)).fetchone(); return _cut(r[0],80) if r else ''
  if key.startswith('offsite-'):
   t=next((t for t in _offsite_settings(c)['targets'] if t['id']==rest),None)
@@ -130,7 +143,7 @@ def _hh_name(c,key,rest):
  return rest
 
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------
-def _hh_failed(c): return c.execute("SELECT count(*) FROM tasks WHERE status='failed' AND finished>?",(time.time()-7*HH_DAY,)).fetchone()[0]
+def _hh_failed(c): return len(failed_open(c))   # 1.262.0: the same number as Home's and the alert's
 def _hh_deps_open(c): from hubstore.deps import deps_open_issues; return deps_open_issues(c)
 def _hh_impact_open(c): from hubstore.impact import impact_alerts; return sum(n for _,n in impact_alerts(c))
 def _hh_cases_open(c): from hubstore.detections import detection_alerts; return sum(detection_alerts(c).values())
@@ -155,8 +168,8 @@ def _hh_alerts(c,now):
   if not w: out.append(_hh_problem(a['id'],a['level'],_hh_said(a['text']),'',a['since'])); continue
   name=_hh_name(c,key,rest) if rest else ''; fix=w.get('fix','')
   if fix=='job' and rest not in HH_JOBS: fix=''
-  out.append(_hh_problem(a['id'],a['level'],w['title'].replace('{name}',name),w['means'],a['since'],a['text'],'' if fix else w.get('steps','').replace('{name}',name),w.get('open',''),fix,rest,
-   computer=dict(id=rest,name=name) if key=='home-silent:' else None,many=_hh_many(c,a['id'])))
+  out.append(_hh_problem(a['id'],a['level'],w['title'].replace('{name}',name),w['means'],a['since'],a['text'],'' if fix and not w.get('keep') else w.get('steps','').replace('{name}',name),w.get('open',''),fix,rest,
+   computer=dict(id=rest,name=name) if key in ('home-silent:','home-waits:') else None,many=_hh_many(c,a['id'])))
  said={p['id'] for p in out}
  for p in loop_problems():   # one that failed twice in a row is said here before it is an alert
   id='job-failing:'+p['name']
@@ -365,7 +378,7 @@ def _hh_look(again=False):
  found,broke=_hh_run('alerts','the hub\'s own alerts',_hh_alerts,now); own=_hh_own(now)
  with connect() as c: seen={r['id']:r['since'] for r in c.execute('SELECT id,since FROM hh_seen').fetchall()}
  problems=found+[p for _,_,ps,_ in own for p in ps]; out=[]
- silent={p['ref'] for p in found if p['id'].startswith('home-silent:')}
+ silent={p['ref'] for p in found if p['id'].startswith(('home-silent:','home-waits:'))}
  for p in problems:
   if p['since'] is None: p['since']=seen.get(p['id'],now)
   if p.pop('held') and now-p['since']<HH_HOUR: continue
@@ -400,6 +413,8 @@ HH_FIXES=dict(
  tracker=('tracker_link_check','Try again','Asks the issue tracker now.'),
  update=('update_request','Update it','Asks that computer to install the client this hub has.'),
  wake=('computer_wake','Wake it','Has another of your computers on its network send it a wake signal.'),   # 1.258.0 (hubstore/wake_up.py)
+ sleeps=('computer_use_set','This computer comes and goes','Then the hub tells you only when work has waited an hour for it. You can change it in Computers, Details.'),   # 1.262.0
+ client_again=('client_updates_again','Try again','Asks the computers for the same version once more, one first.'),   # 1.265.0
  job=('hub_health_fix','Run it now','Runs this job again now, as the hub does by itself every few minutes.'))
 def health_fix_op(id):
  """The operation behind the fix of this problem: its rules are the ones that count ('' when there is no button). From the start of the id
@@ -409,7 +424,7 @@ def health_fix_op(id):
  return HH_FIXES[key][0] if key else ''
 def _hh_update_keys(c,ref):
  return [r['id'] for r in _pc_clients(c,ref)] if ref.startswith('pc-') else [ref]
-def _hh_do(fix,ref):
+def _hh_do(fix,ref,by=''):
  """Run one fix. The answer is what it waits for, or '' when it is done and the hub looks again at once. What goes wrong raises."""
  if fix=='backup': backup_now(); return ''
  if fix=='backup_test': backup_test(); return 'Testing the newest backup. This can take a few minutes.'
@@ -439,6 +454,12 @@ def _hh_do(fix,ref):
  if fix=='wake':   # 1.258.0: the hub account's computers; a co-owner's own are in Computers
   from hubstore.wake_up import computer_wake_of
   t=computer_wake_of(('',),ref,'What is wrong'); return f"{t['via']} is asked to wake {t['name']}. This can take a few minutes."
+ if fix=='client_again':
+  from hubstore.client_rounds import client_updates_again_of
+  client_updates_again_of('',by); return ''
+ if fix=='sleeps':
+  from hubstore.computer_use import computer_use_set_of
+  computer_use_set_of(None,ref,'sleeps',by); return ''
  if fix=='job':
   run=HH_JOBS.get(ref)
   if not run: raise ValueError('The hub runs this job by itself every few seconds')
@@ -493,12 +514,15 @@ def health_fix(id,_actor=None):
    busy=None; c.execute('INSERT OR REPLACE INTO hh_asked(id,at,by_name,fix,ref,title,what,state,note,done,project) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
     (id,now,admin_name(_actor),p['fix'],p['ref'],p['title'],'Being fixed now.','running','',None,(p['project'] or {}).get('id','')))
  if busy is not None: return dict(state='asked',text=busy,health=health_view())   # pressed twice: once is enough
- try: what=_hh_do(p['fix'],p['ref']); why=''
+ try: what=_hh_do(p['fix'],p['ref'],admin_name(_actor)); why=''
  except Exception as e: what,why='',_hh_said(e) or type(e).__name__
  hh_forget()
  if what and not why:
   with connect() as c: c.execute("UPDATE hh_asked SET what=?,state='asked' WHERE id=? AND state='running'",(what,id))
   return dict(state='asked',text=what,health=health_view())
+ if p['fix']=='sleeps' and not why:   # nothing was broken, so nothing was fixed
+  with connect() as c: c.execute('DELETE FROM hh_asked WHERE id=?',(id,)); name=_hh_name(c,'home-silent:',p['ref'])
+  return dict(state='gone',text=f'Noted: {name} comes and goes. The hub tells you only when work has waited an hour for it.',health=health_view(True))
  left=_hh_find(_hh_look(True),id); state='wrong' if why or left else 'fixed'
  note=why or (left or {}).get('detail') or ('It is still there.' if left else '')
  with connect() as c: c.execute('UPDATE hh_asked SET state=?,note=?,what=?,done=? WHERE id=?',(state,note,'',time.time(),id))

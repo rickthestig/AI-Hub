@@ -8,7 +8,8 @@ PERSON_STEPUP: the calls that admit a new client or decide for others, which nee
 Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
 import urllib.parse
 import store
-from hubweb import answer_ops, ask_ops, bring_ops, health_ops, people_ops, preview_ops, suggest_ops, talk_ops, wake_ops
+from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, preview_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
+from hubweb import look_ops   # 1.273.0
 from hubweb import oidc, oauth_store as o, portal_login
 from hubweb.device_signin import device_code_approve, device_code_lookup
 
@@ -334,4 +335,11 @@ PERSON.update(ask_ops.PERSON); PERSON_READS|=ask_ops.PERSON_READS; PERSON_STEPUP
 PERSON.update(answer_ops.PERSON); PERSON_READS|=answer_ops.PERSON_READS   # 1.252.0: what the hub holds about a question of theirs, within what they may read (hubweb/answer_ops.py)
 PERSON.update(suggest_ops.PERSON); PERSON_READS|=suggest_ops.PERSON_READS; PERSON_STEPUP|={'me_suggestions_set'}   # 1.253.0: suggestions from their finished sessions (hubweb/suggest_ops.py)
 PERSON.update(wake_ops.PERSON); PERSON_READS|=wake_ops.PERSON_READS   # 1.258.0: waking their own computers (hubweb/wake_ops.py)
+PERSON.update(true_ops.PERSON); PERSON_READS|=true_ops.PERSON_READS   # 1.262.0: whether their own computers are always on (hubweb/true_ops.py)
+PERSON.update(update_ops.PERSON); PERSON_READS|=update_ops.PERSON_READS   # 1.265.0: whether they update by themselves (hubweb/update_ops.py)
 PERSON.update(people_ops.PERSON); PERSON_READS|=people_ops.PERSON_READS   # 1.259.0: the tasks they were given (hubweb/people_ops.py)
+PERSON.update(local_undo_ops.PERSON); PERSON_READS|=local_undo_ops.PERSON_READS   # 1.266.0: the moments their own computers keep (hubweb/local_undo_ops.py)
+PERSON.update(look_ops.PERSON); PERSON_READS|=look_ops.PERSON_READS   # 1.273.0: how much may wait for a person in the projects they maintain (hubweb/look_ops.py)
+PERSON.update(unsaved_ops.PERSON); PERSON_READS|=unsaved_ops.PERSON_READS   # 1.277.0: what is not saved on their own computers (hubweb/unsaved_ops.py)
+PERSON.update(note_ops.PERSON); PERSON_READS|=note_ops.PERSON_READS   # 1.292.0: their own quick notes (hubweb/note_ops.py)
+PERSON.update(words_ops.PERSON); PERSON_READS|=words_ops.PERSON_READS   # 1.305.0: the texts they keep (hubweb/words_ops.py)

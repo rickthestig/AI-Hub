@@ -7,7 +7,7 @@ Project `ai-workspace-hub-6e1994` is linked to `Home agent · eg-server`. The us
 The local pinned `/home/eg/server/ai-hub-home-deploy.py` performs these steps under an exclusive lock:
 
 1. Copy only manifest files into a separate snapshot, verifying hashes and rejecting unsafe paths and symlinks. Ignore untracked files. Reject Compose infrastructure changes for manual review. Run the application suite, deployment regression tests and JavaScript syntax validation.
-   Then the portal layout check (`portal_tests/layout_check.py`): every view of the candidate in headless Chromium at desktop and phone width, dark and light, failing on script errors, failed requests, sideways scrolling, squeezed or off-screen controls and overlapping controls. It runs with the Python named by `AIHUB_PORTAL_CHECK_PYTHON` and saves screenshots to `/home/eg/server/ai-hub-layout/rN`; without that variable it is skipped with a note, and `AIHUB_PORTAL_CHECK=required` makes a skip refuse the deploy.
+   Then the portal layout check (`portal_tests/layout_check.py`): every view of the candidate in headless Chromium at desktop and phone width, dark and light, failing on script errors, failed requests, sideways scrolling, squeezed or off-screen controls and overlapping controls. It runs in a container of the image named by `AIHUB_PORTAL_CHECK_IMAGE`, or without one with the Python named by `AIHUB_PORTAL_CHECK_PYTHON`, and saves screenshots to `/home/eg/server/ai-hub-layout/rN`; without either variable it is skipped with a note, and `AIHUB_PORTAL_CHECK=required` makes a skip refuse the deploy.
 2. Build once as `ai-hub:candidate-rN`. Resolve its immutable image ID; use that ID for staging and promotion.
 3. Back up SQLite consistently, then copy that backup into temporary staging data. Remove production device keys, homes and queued tasks from the clone. Generate an independent web token. Start `ai-hub-staging` on the internal-only `ai-hub-staging-private` Docker network with no published ports, using only temporary data/token mounts. The real database directory and real web-token are never mounted into staging.
 4. Smoke-test health; exact copied project inventory; a staging-only device key creating a checkpoint and reading it back; skill publication and retrieval; authenticated web UI and JavaScript content; unauthenticated RPC rejection with 401. Remove the staging container, network and temporary files. Any staging or cleanup failure aborts before changing production files or container.
@@ -20,7 +20,17 @@ Source for the pinned action is `deploy/home-deploy.py`. Project uploads do not 
 
 ## Enabling the portal layout check (one time, on eg-server)
 
-Needs the pinned script from this revision or later (install it as above), then:
+Needs the pinned script from this revision or later (install it as above).
+
+**In a container (hub 1.282.0, the safer way).** The candidate's code then never runs as a program of this computer: the container has no network, sees the candidate read only and can write only the screenshots. From `/home/eg/server/ai-hub`:
+
+```
+docker build -f deploy/portal-check/Dockerfile -t ai-hub-portal-check .
+```
+
+Then give the deploy its environment as below with `Environment=AIHUB_PORTAL_CHECK_IMAGE=ai-hub-portal-check` in place of the Python line. Build the image again when `requirements.txt` changes. When both variables are set the image is used.
+
+**With this computer's own Python.**
 
 ```
 python3 -m venv /home/eg/server/portal-check-venv

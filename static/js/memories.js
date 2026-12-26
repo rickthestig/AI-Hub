@@ -11,6 +11,7 @@ function fillScopeSelects(){
     const s=$(id),was=s.value;while(s.options.length>keep)s.remove(keep);
     for(const [pid,name] of opts){const o=el('option',name);o.value=pid;s.append(o)}
     if([...s.options].some(o=>o.value===was))s.value=was;
+    if(typeof wdWant==='function')wdWant(s);   // 1.305.0
   }
 }
 function renderMemories(animate){
@@ -56,11 +57,9 @@ function renderMemorySummary(){
   for(const m of memoryList)if(!m.hub_wide)per.set(m.project_id,(per.get(m.project_id)||0)+1);
   const top=[...per.entries()].sort((a,b)=>b[1]-a[1])[0],newest=[...memoryList].sort((a,b)=>(b.updated||0)-(a.updated||0))[0];
   const name=id=>(memoryList.find(m=>m.project_id===id)||{}).project_name||projects.find(p=>p.id===id)?.name||id;
-  const grid=el('div',undefined,'stats');
-  grid.append(stat('memories',memoryList.length,'',{scope:'mem:'}),stat('hub-wide',hub.length,'',{scope:'mem:',sub:'read on every project'}),
-    stat('projects with memories',per.size,'',{scope:'mem:',sub:top?`most: ${name(top[0])} (${top[1]})`:''}));
-  if(memoryStaleDays)grid.append(stat('not touched lately',memoryList.filter(m=>m.stale).length,'',{scope:'mem:',sub:`in ${memoryStaleDays} days`}));
-  const lines=[grid];
+  // 1.291.0: one sentence; the bar above it and the count beside the filter say the numbers already
+  const old=memoryStaleDays?memoryList.filter(m=>m.stale).length:0;
+  const lines=[el('p',`${hub.length} hub-wide, read on every project, and ${memoryList.length-hub.length} in ${countNoun(per.size,'project')}`+(top?`, most in ${name(top[0])}`:'')+'.'+(old?` ${old} not touched in ${memoryStaleDays} days.`:''),'memory-sums')];
   if(newest){
     const b=el('button',undefined,'ghost sm memory-newest');b.type='button';
     b.append(el('span','Newest: ','muted'),el('strong',newest.name),el('span',' · '+memoryScope(newest)+' · '+ago(newest.updated),'muted'));
@@ -99,7 +98,7 @@ async function memoriesAgain(){if(currentView==='memories'||memoryList.length)aw
 async function memoriesLoad(){
   if(!memoryList.length)$('memory-list').replaceChildren(...skelCards(4));
   const [rows,ps,cfg]=await Promise.all([api('memory_catalog'),projects.length?projects:api('list_projects'),api('memory_settings')]);
-  projects=ps;memoryList=rows;memoryStaleDays=cfg.stale_days;staleOption();fillScopeSelects();renderMemories(true);renderMemorySummary();
+  projects=ps;memoryList=rows;memoryStaleDays=cfg.stale_days;staleOption();fillScopeSelects();if(typeof memoryNewKeep==='function')memoryNewKeep();renderMemories(true);renderMemorySummary();
   if($('memory-stale-days'))$('memory-stale-days').value=String(memoryStaleDays);
   memoryTidyRefresh().catch(e=>notice(e.message,true));   // static/js/memory-tidy.js: the tidy-up queue
   if(typeof memoryHistoryGone==='function')memoryHistoryGone().catch(e=>notice(e.message,true));   // 1.229.0 (static/js/memory-history.js): Recently deleted
@@ -117,7 +116,7 @@ function showMemory(m){
   $('memory-title').textContent=m.name;
   $('memory-meta').textContent=`${memoryScope(m)}${m.hub_wide?' · seen by every project and agent':''} · ${m.author?memoryAuthor(m)+' · ':''}${date(m.updated)}${m.used?' · last found by a search '+ago(m.used):''}${m.reviewed?' · marked still true '+ago(m.reviewed):''}${m.stale?' · not touched lately':''}`;
   reviewButton();
-  $('memory-body').value=m.body;
+  $('memory-body').value=m.body;if(typeof dgAfter==='function')dgAfter($('memory-body').closest('label')||$('memory-body'),m.body);
   if(typeof plantedNote==='function')plantedBefore($('memory-body').closest('label')||$('memory-body'),plantedNote(m.planted,'This memory'));
   if(typeof memoryKeepOpen==='function')memoryKeepOpen(m);   // 1.215.0: the Name and Where it lives fields, and unsaved changes from before
   if(typeof memoryHistoryOpen==='function')memoryHistoryOpen(m);   // 1.229.0: its earlier versions, read when that part is opened
@@ -152,6 +151,8 @@ $('delete-memory').onclick=busyHandler($('delete-memory'),async()=>{
   if(typeof memoryKeepForget==='function')memoryKeepForget(m);   // 1.215.0: nothing typed in the pop-up is worth keeping now
   shut($('memory-dialog'));memoryDeleted(m,got);await memoriesAgain();
 });
+let memoryNewDraft=null;   // 1.305.0: what is typed in Add a memory, through a reload (static/js/drafts.js)
+function memoryNewKeep(){if(!memoryNewDraft&&typeof wdDraft==='function'&&$('memory-form'))memoryNewDraft=wdDraft({key:'memory-new',fields:{body:$('memory-new-body'),name:$('memory-new-name'),scope:$('memory-new-scope')},into:$('memory-form')})}
 $('memory-form').onsubmit=run(async()=>{
   const pid=$('memory-new-scope').value,name=$('memory-new-name').value.trim();
   const there=memoryList.find(m=>m.name===name&&(pid?m.project_id===pid&&!m.hub_wide:m.hub_wide));
@@ -161,5 +162,6 @@ $('memory-form').onsubmit=run(async()=>{
     if(!/^Conflict:/.test(e.message))throw e;
     await memoriesAgain();throw Error(`"${name}" was saved or changed there after this page loaded, so nothing was replaced. Look at it, then press Save memory again.`);
   }
-  $('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memoriesAgain();
+  if(typeof qnMemorySaved==='function')qnMemorySaved(pid,name);   // 1.292.0: a quick note became this
+  memoryNewDraft?.sent();$('memory-form').reset();if(typeof popupClose==='function')popupClose('memory-add');notice('Saved '+name+'.');await memoriesAgain();
 });

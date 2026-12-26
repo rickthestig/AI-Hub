@@ -68,6 +68,8 @@ with connect() as c:
   if col not in have: c.execute(f"ALTER TABLE prompt_handoffs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
  for col in ('lease_ttl','lease_until','lease_saved'):
   if col not in have: c.execute(f'ALTER TABLE prompt_handoffs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0')
+ from hubstore.db import PG
+ if PG: c.execute('ALTER TABLE prompt_handoffs ALTER COLUMN lease_until TYPE DOUBLE PRECISION')   # 1.262.0: a time with a fraction; as a whole number PostgreSQL refused every leased claim. SQLite keeps what it is given
  if 'background' not in have: c.execute('ALTER TABLE prompt_handoffs ADD COLUMN background INTEGER NOT NULL DEFAULT 0')   # hub 1.76.0
  if 'project' not in have: c.execute("ALTER TABLE prompt_handoffs ADD COLUMN project TEXT NOT NULL DEFAULT ''")   # hub 1.81.0: the board task's project
 
@@ -193,7 +195,10 @@ def _tidy(c,now):
  c.execute("UPDATE prompt_handoffs SET status='expired',finished=? WHERE status IN ('pending','claimed') AND created<?",(now,now-HANDOFF_DAYS*86400))
  prompts,replies=rt_days(c,'prompts'),rt_days(c,'replies'); keep=max(prompts,replies)
  free=f"from_device NOT IN {HELD_KEYS} AND to_device NOT IN {HELD_KEYS} AND COALESCE(claimed_by,'') NOT IN {HELD_KEYS}"
- c.execute(f"DELETE FROM prompt_handoffs WHERE status NOT IN ('pending','claimed') AND created<? AND {free}",(now-keep*86400,))
+ gone=f"status NOT IN ('pending','claimed') AND created<? AND {free}"
+ if c.execute(f'SELECT 1 FROM prompt_handoffs WHERE {gone} LIMIT 1',(now-keep*86400,)).fetchone():
+  from hubstore.work_sum import ws_forget
+  ws_forget(c,gone,(now-keep*86400,)); c.execute(f'DELETE FROM prompt_handoffs WHERE {gone}',(now-keep*86400,))   # 1.275.0: the Work Log's rows made from them first
  if prompts<keep: c.execute(f"UPDATE prompt_handoffs SET prompt=? WHERE status NOT IN ('pending','claimed') AND created<? AND prompt<>? AND {free}",(RT_GONE,now-prompts*86400,RT_GONE))
  if replies<keep: c.execute(f"UPDATE prompt_handoffs SET reply=?,detail='',progress='' WHERE status NOT IN ('pending','claimed') AND COALESCE(finished,created)<? AND reply IS NOT NULL AND reply<>? AND {free}",(RT_GONE,now-replies*86400,RT_GONE))
  from hubstore.ask_files import files_tidy
@@ -202,6 +207,8 @@ def _tidy(c,now):
  from hubstore.answers_store import answers_tidy
  from hubstore.text_runs import text_tidy
  text_tidy(c,now); answers_tidy(c,now)   # 1.252.0
+ from hubstore.write_ups_store import write_ups_tidy
+ write_ups_tidy(c,now)   # 1.297.0: drafts of Write it up
 def _row(c,handoff_id):
  if not isinstance(handoff_id,str): raise ValueError('No such prompt handoff')
  r=c.execute('SELECT * FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
@@ -389,6 +396,10 @@ def prompt_handoff_claim(device_id,handoff_id,development=False,lease=False,atte
     task['worker_tier']=worker_tier(board,env)
   from hubstore.cost_stops import cost_claim
   cost_claim(c,task,device_id)   # 1.257.0: whether to count what it uses while it works, and where it goes on
+  from hubstore.circles import circle_claim
+  circle_claim(c,task,device_id)   # 1.267.0: whether its run is looked after
+  from hubstore.thinking import think_claim
+  think_claim(c,task,device_id,replay)   # 1.268.0: how hard its agent is to think (`effort`), nothing unless an owner said so
   if lease is True and r['lease_ttl']:
    task['lease_seconds']=int(r['lease_until']-now) if replay else r['lease_ttl']
    if not replay:
@@ -414,6 +425,11 @@ def _with_talk(c,task,device_id,claiming=False):
  from hubstore.text_runs import text_body, text_claimed
  run=text_claimed(c,task['id'],claiming)   # 1.252.0: a text run: who writes it, and that nobody else does
  if run: task['text_run']=run; task['prompt']=text_body(task['prompt'])
+ else:
+  from hubstore.agent_rules import rules_claim
+  rules_claim(c,task,device_id)   # 1.263.0: the rules of the project its words are from
+  from hubstore.unsaved import uns_claim
+  uns_claim(c,task,device_id)   # 1.277.0: that work on it sits unsaved on another computer
 def prompt_handoff_report(device_id,handoff_id,state,detail='',checkpoint=None):
  """Device or connector: tell the sender what is happening: shown (the question is on screen here), running (an agent is working on it, after
  a claim), heartbeat (renew a negotiated board lease), or declined (the person here said no; this ends it)."""

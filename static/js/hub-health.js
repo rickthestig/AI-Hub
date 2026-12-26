@@ -1,5 +1,6 @@
 /* What is wrong, at the top of Status (hub 1.248.0; hubweb/health_ops.py, hubstore/hub_health.py, docs/hub-health.md): one line for each problem,
-   worst first, with what it means for you, since when, and one button that fixes it or the steps only you can do. Leave it hides a line for a while.
+   worst first, with one button that fixes it or the steps only you can do; what it means and since when open under Why (hub 1.287.0), and what can lose
+   work says what it means at once. Leave it hides a line for a while.
    Below, folded: what was left, and every check that found nothing. The menu shows how many of them can lose work (level error).
    - The hub decides everything: the page sends the id of a problem and never an operation, and says Fixed only when the hub has seen it work.
    - Two answers can be on their way at once: hubHealth.seq drops an older one, so a slow look never brings back a line that was just fixed.
@@ -50,7 +51,7 @@ function hubHealthDraw(){
   box.hidden=false;
   const said=el('p',hubHealthSaid(v),'muted hh-said');said.id='hub-health-said';said.setAttribute('role','status');
   const list=el('ul',undefined,'hh-list');list.setAttribute('aria-labelledby','hub-health-h');
-  for(const p of v.problems)list.append(hubHealthLine(p));
+  for(const p of v.problems)list.append(hubHealthLine(p,open));
   for(const a of v.asked)list.append(hubHealthNote(a,a.wrong?'warn':'wait',a.text));
   for(const f of v.fixed)list.append(hubHealthNote(f,'ok','Fixed '+ago(f.at)+'.'));
   const old=$('hub-health-said'),same=old&&old.textContent===said.textContent;   // the same words again are not read out again
@@ -77,12 +78,16 @@ function hubHealthRow(id,kind,title){
   return {li,words};
 }
 function hubHealthNote(a,kind,text){const {li,words}=hubHealthRow(a.id,kind,a.title);words.append(el('p',text,kind==='warn'?'warn-text':'muted'));return li}
-function hubHealthLine(p){
+function hubHealthLine(p,open){
   const {li,words}=hubHealthRow(p.id,p.level,p.title),acts=el('div',undefined,'hh-acts'),waits=p.asked&&!p.asked.wrong,busy=hubHealth.busy.has(p.id);
-  const means=el('p',p.means);if(p.since){means.append((p.means?' ':'')+'Since ');means.append(timeEl(p.since));means.append('.')}
-  words.append(means);
-  if(p.detail)words.append(el('small',p.detail,'muted hh-detail'));
-  if(p.steps)words.append(el('p',p.steps,'hh-steps'));
+  const means=el('p',p.means);if(p.since){means.append((p.means?' ':'')+'It began ');means.append(timeEl(p.since));means.append('.')}
+  const short=p.level!=='error'&&p.steps,detail=p.detail?el('small',p.detail,'muted hh-detail'):null;
+  if(short)words.append(el('p',p.steps));
+  else{words.append(means);if(detail)words.append(detail);if(p.steps)words.append(el('p',p.steps,'hh-steps'))}
+  if(short){
+    const d=el('details',undefined,'again-more'),s=el('summary','Why'),in_=el('div');
+    d.dataset.hhFold='why:'+p.id;d.open=!!open&&open.has('why:'+p.id);s.dataset.hh='why:'+p.id;s.setAttribute('aria-label','Why: '+p.title);in_.append(means,...detail?[detail]:[]);d.append(s,in_);words.append(d);
+  }
   if(p.asked)words.append(el('p',p.asked.text,p.asked.wrong?'warn-text':'hh-wait'));
   if(p.fix&&!waits&&hubHealthMay('hub_health_fix')){
     const b=el('button',busy?'Working on it':p.fix.label,'sm primary');b.type='button';b.disabled=busy;b.dataset.hh='fix:'+p.id;b.title=p.fix.does+(p.fix.fresh?' You may be asked to sign in again first.':'');b.setAttribute('aria-label',`${b.textContent}: ${p.title}`);
@@ -115,7 +120,7 @@ async function hubHealthLeave(id,days){
 /* The number beside Status: what can lose work, never what is only worth a look. */
 function hubHealthBadge(){
   const n=hubHealth.last?hubHealth.last.red:0,words=n?`, ${countNoun(n,'problem')} that can lose work`:'';
-  for(const id of ['status-tab','more-tab']){   // More: the shorter menu keeps Status inside it (static/js/nav-simple.js)
+  for(const id of ['status-tab','more-tab']){   // More: the menu keeps Status inside it (static/js/views.js)
     const tab=$(id);if(!tab)continue;
     let b=[...tab.children].find(x=>x.classList.contains('nav-count'));
     if(!n){if(b)b.remove();continue}

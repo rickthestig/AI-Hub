@@ -1,5 +1,5 @@
 /* Why a task is stuck, the same way everywhere (hub 1.206.0; UX-19 in docs/orchestration-roadmap.md).
-   uxBlocker(task) reads a board task as the Board, its pop-up and Home's catch-up all receive it, and says in one place: why it is not
+   uxBlocker(task) reads a board task as the Board, its pop-up and Since you last looked all receive it, and says in one place: why it is not
    moving, how old that evidence is, who can resolve it, the one safe next step, and whether it can go on if this device goes offline. A
    healthy quiet worker, a stopped computer, a usage hold, a waiting approval and a missing folder each get their own next step. When the
    hub has no recent sign from the computer running it, it never says this device may be turned off. Top-level names start with ux. */
@@ -17,12 +17,20 @@ function uxBlocker(t,now){
   const reason=String(p.retry_reason||'');
   if(t.waits_person)return {kind:'person',why:t.paused_too?'It is paused, and it waits for a person to do something first.':'It waits for a person to do something first.',age:uxAgo(p.since||t.updated,now),who:typeof pplWho==='function'&&pplWho(t.id)!=='a person'?pplWho(t.id).replace(/^you/,'You'):'The person it waits for',
     action:t.paused_too?'Tick their task off under For people on the Board, and resume it.':'Tick their task off under For people on the Board, or press Resume to go on without it.',offline:'It does not run until then.'};   // hub 1.259.0
+  if(t.flow_waits)return t.flow_waits==='approval'?{kind:'approval',why:'It is a step of a flow that waits for your approval.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',action:"Press Approve in the flow's run (the project's Tools, Runs by itself).",offline:'No agent gets it. The flow goes on once you approve.'}
+    :{kind:'person',why:'It is a step of a flow that waits for a person.',age:uxAgo(p.since||t.updated,now),who:'The person the flow asked',action:'Tick their task off under For people on the Board, or mark this one done.',offline:'No agent gets it.'};   // hub 1.280.2
   if(t.paused)return {kind:'paused',why:'It is paused'+(typeof t.paused==='string'?': '+t.paused:'')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or a hub admin',
     action:'Resume it from its pop-up or the Board.',offline:'It does not run while paused.'};
   if(t.not_before&&t.not_before>now&&!t.needs_yes)return {kind:'later',why:'It does not go out before '+new Date(t.not_before*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.',
     age:uxAgo(p.since||t.updated,now),who:'Nobody needs to act: it goes out from then on',action:'Wait, or change the time under Not before in its pop-up.',offline:'It goes to whichever computer takes it then.'};   // hub 1.242.0
+  if(t.held==='room')return {kind:'later',why:(t.note||'').replace(/[.]?$/,'.'),age:uxAgo(p.since||t.updated,now),who:'Nobody has to act: it goes out by itself',
+    action:'Wait, or press Send it now in its pop-up.',offline:'It waits for that plan, and for a computer that uses it.'};   // hub 1.274.0 (static/js/plan-room.js)
+  if(t.held==='look')return {kind:'look',why:(t.note||'').replace(/^Waits: (\d)/,'$1')+'.',age:uxAgo(p.since||t.updated,now),who:'You, or whoever decides in that project',
+    action:'Decide one of them, and the next task goes out. Or press Send it now in its pop-up.',offline:'It does not run until a place is free.'};   // hub 1.273.0 (static/js/look-limit.js)
   if(t.needs_yes||t.tools?.state==='needs_ok'||t.folder_ask)return {kind:'approval',why:t.needs_yes?'It waits for your yes before it runs.':'It waits for your OK on what it asked to use.',
     age:uxAgo(p.since||t.updated,now),who:'You, or whoever may approve on this hub',action:'Open Approvals and approve or decline it.',offline:'Nothing runs until someone answers, from any device.'};
+  if(t.plan)return {kind:'approval',why:'Its plan is ready and waits for you: '+countNoun(t.plan.tasks,'task')+'.',age:uxAgo(t.plan.at,now),who:'You, or another owner of the hub',
+    action:'Press Look at the plan, change what you like, then start it.',offline:'Nothing of it runs before you start it.'};   // hub 1.264.0
   if(t.status==='needs_you')return {kind:'answer',why:t.note?'It asks: '+t.note:'It waits for your answer or review.',age:uxAgo(t.updated,now),who:'You',
     action:t.result||t.review?'Review its result in its pop-up.':'Reply to the agent in its pop-up.',offline:'Nothing runs until you answer.'};
   if(/no such file|not found|missing (folder|mount|directory)|mount/i.test(reason))return {kind:'mount',why:'The computer could not find something it needs: '+reason,

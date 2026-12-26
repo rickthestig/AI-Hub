@@ -4,19 +4,20 @@ from hubstore.db import connect
 from hubstore import environments, hosted_limits
 from hubstore.formats import _brief, _cut, clean_path
 from hubstore.lookups import _manifest, project
+from hubstore.project_groups import pl_looks
 from hubstore.revision_names import rev_names
 from hubstore.settings import MAX_CHECKPOINT, MAX_FILE, MAX_FILES   # hub 1.219.0: get_project says the limits a save meets (upload_limits)
 
 def list_projects():
- """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, and one line about the latest checkpoint."""
+ """Every project, newest first, in summary form: id, name, a short description, revision, whether it is archived, the group its owner put it in (group, where there is one), and one line about the latest checkpoint."""
  with connect() as c:
   out=[]
   guarded={r[0] for r in c.execute('SELECT project FROM protected')}
-  unbounded={r[0] for r in c.execute('SELECT project FROM project_limits')}
+  unbounded={r[0] for r in c.execute('SELECT project FROM project_limits')}; looks=pl_looks(c)   # 1.295.0: its group, colour and mark, where they are set (hubstore/project_groups.py)
   for r in c.execute('SELECT p.*,f.archived AS flag,k.metadata AS meta FROM projects p LEFT JOIN project_flags f ON f.project=p.id LEFT JOIN checkpoints k ON k.project=p.id AND k.revision=p.revision ORDER BY p.updated DESC'):
    meta=json.loads(r['meta']) if r['meta'] else {}
    out.append(dict(id=r['id'],name=r['name'],description=_cut(r['description'],400),revision=r['revision'],updated=r['updated'],archived=bool(r['flag']),protected=r['id'] in guarded,no_file_limit=r['id'] in unbounded,
-    last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device',''))))
+    last=dict(summary=_cut(meta.get('summary',''),200),model=meta.get('model',''),device=meta.get('device','')),**looks.get(r['id'],{})))
   return out
 RESERVED=('AI Hub Agent Kit',)   # clients find the Agent Kit by this name and run its installer (client/aihubclient/kit.py): only one may exist
 # hub 1.203.0 (UX-12): one project for one intent. A portal or agent that sends request_id gets a receipt, written in the same transaction as
@@ -111,6 +112,8 @@ def _history_marks(c,project_id,rows):
  signed=pv_brief_for(c,project_id,[h['revision'] for h in rows])
  for h in rows:
   if h['revision'] in signed: h['provenance']=signed[h['revision']]
+ from hubstore.take_out import take_history
+ take_history(c,project_id,rows)   # 1.271.0: what was taken back out, and the revisions that did it (hubstore/take_out.py)
  try:
   from hubstore.work_log import wl_readable_history   # 1.155.0: readable titles for worker saves, the hub's start page saves marked
   wl_readable_history(c,project_id,rows)

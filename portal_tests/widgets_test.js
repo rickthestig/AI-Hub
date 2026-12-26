@@ -44,8 +44,8 @@ async function api(op,args){calls.push(op+' '+JSON.stringify(args||{}));if(op in
 function notice(t,bad){notices.push((bad?'! ':'')+t)}
 function texts(n){return n.all().filter(x=>x._text).map(x=>x._text)}
 `;
-const SCRIPT=fs.readFileSync(process.argv[2],'utf8');
-function fresh(before){const c=vm.createContext({console,Promise,JSON,Map,Set,Array,String,Object,Math,Date,Number,URL,Error});vm.runInContext(SETUP,c);if(before)vm.runInContext(before,c);vm.runInContext(SCRIPT,c);return c}
+const SCRIPT=fs.readFileSync(process.argv[2],'utf8'),GRID=fs.readFileSync(require('path').join(__dirname,'../static/js/widget-grid.js'),'utf8');
+function fresh(before){const c=vm.createContext({console,Promise,JSON,Map,Set,Array,String,Object,Math,Date,Number,URL,Error});vm.runInContext(SETUP,c);if(before)vm.runInContext(before,c);vm.runInContext(GRID,c);vm.runInContext(SCRIPT,c);return c}
 const ctx=fresh();
 const g=k=>vm.runInContext(k,ctx);
 let failed=0;
@@ -54,8 +54,8 @@ const flush=()=>new Promise(r=>setImmediate(r));
 function answer(layouts,widgets){
   return {mode:'single',surface:'portal',pages:[{id:'projects',name:'Projects'},{id:'status',name:'Status'}],may:{build:true,hub:false,share:false},count:{mine:widgets.length,max:40},
     sources:[{id:'projects',label:'Projects',text:'Your projects',op:'list_projects',filters:['words'],displays:['list','number','table'],needs:[]}],displays:['number','list','bars','table','text'],
-    defaults:{projects:[{id:'right-now',title:'Right now',text:'',locked:false},{id:'approvals',title:'Approvals',text:'',locked:false},{id:'agents-now',title:'Agents now',text:'',locked:false}],
-      status:[{id:'checks',title:'Checks',text:'',locked:false}]},layouts,widgets};
+    defaults:{projects:[{id:'right-now',title:'Right now',text:'',locked:false},{id:'approvals',title:'Approvals',text:'',locked:false},{id:'agents-now',title:'Agents now',text:'',locked:false,x:0,w:6}],
+      status:[{id:'checks',title:'Checks',text:'',locked:false}]},layouts:Object.fromEntries(Object.entries(layouts).map(([k,l])=>[k,{hidden:{},place:{},...(k==='projects'?{v:2}:{}),...l}])),widgets};
 }
 async function main(){
   // Before the layout is known: the sections exist where the old panels sat, and the built-in panels take their built-in order.
@@ -88,14 +88,18 @@ async function main(){
   same(g("calls.filter(c=>c.startsWith('list_projects')).length"),1,'one read of the projects for the widget');
   // Customize: take Agents now off; the change is saved at once and the page rearranged from the answer.
   ctx.answers.widget_layout_set=a=>{ctx.saved=a;return answer({projects:Object.assign({},a.layout,{came:'yours'}),status:{order:['checks'],size:{},removed:[],came:'built-in'}},[w,bad,note])};
-  g("$('widgets-projects').children[1].children[0].onclick()");await flush();
+  g("$('widgets-projects').children[1].children.at(-1).onclick()");await flush();
   const dialog=g("body.children.find(n=>n.tagName==='DIALOG')");
   same(!!(dialog&&dialog.open),true,'Customize opens');
   const off=g("body.children.find(n=>n.tagName==='DIALOG').all().filter(n=>n.tagName==='BUTTON'&&n.attrs['aria-label']===undefined&&n._text==='Take off')[0]");
   await off.onclick({preventDefault(){}});await flush();await flush();
   same(ctx.saved&&ctx.saved.page,'projects','saved for Projects');
-  same(ctx.saved&&ctx.saved.layout,{order:['w_1','right-now','w_2','w_3'],size:{'agents-now':'small'},removed:['approvals','agents-now'],hidden:{},place:{}},'Agents now taken off, the rest kept');
+  same(ctx.saved&&ctx.saved.layout,{order:['w_1','right-now','w_2','w_3'],size:{'agents-now':'small'},removed:['approvals','agents-now'],hidden:{},place:{},v:2},'Agents now taken off, the rest kept');
   same(g("AIHubWidgets.off('agents-now')"),true,'Agents now is off now');
+  // A panel that comes in after the layout, and is not on the page: hidden, and it reads nothing (1.285.0).
+  const lateC=fresh();lateC.answers.widgets_get=answer({projects:{order:['agents-now'],size:{},removed:[],came:'built-in'},status:{order:['checks'],size:{},removed:[],came:'built-in'}},[]);
+  vm.runInContext("document.readyState='complete';listeners.load&&listeners.load()",lateC);await vm.runInContext('AIHubWidgets.ready',lateC);await flush();
+  same(vm.runInContext("AIHubWidgets.place('approvals',new Node('article'));[$('widgets-projects').children[0].children.find(s=>s.dataset.widgetId==='approvals').dataset.widgetOff,AIHubWidgets.off('approvals'),AIHubWidgets.off('agents-now'),AIHubWidgets.off('checks')]",lateC),['',true,false,false],'a late panel that is not on the page stays off');
   // A person's own page: the two panels written in the page join the section after Allow, read with the person's own calls.
   const me=fresh("body.classList.add('me-page');var allow=new Node('section');allow.id='me-allow-panel';var usage=new Node('section');usage.id='me-usage-panel';var mine=new Node('section');mine.id='me-approvals-panel';"
     +"var main=new Node('main');main.append(allow,new Node('section'),usage,mine);body.replaceChildren(main)");
@@ -128,7 +132,7 @@ function chartAnswer(layout,widgets){
     sources:[AUDIT],displays:['number','list','bars','table','text','chart'],charts:['bars','line','donut'],hows:['has','is','not','lacks'],parts:{'right-now':PARTS},
     defaults:{projects:[{id:'right-now',title:'Right now',text:'',locked:false,parts:PARTS},{id:'approvals',title:'Approvals',text:'',locked:false,parts:[]},{id:'agents-now',title:'Agents now',text:'',locked:false,parts:[]}],
       status:[{id:'checks',title:'Checks',text:'',locked:false,parts:[]}]},
-    layouts:{projects:layout,status:{order:['checks'],size:{},removed:[],hidden:{},came:'built-in'}},widgets};
+    layouts:{projects:{hidden:{},place:{},v:2,...layout},status:{order:['checks'],size:{},removed:[],hidden:{},place:{},came:'built-in'}},widgets};
 }
 async function charts(){
   const c=fresh(),q=k=>vm.runInContext(k,c),now=Date.now()/1000;
@@ -170,7 +174,7 @@ async function charts(){
   same(q(`${slotOf('w_n')}.all().find(n=>n.className==='widget-number').textContent`),'3 entries that match','a number counts the matching rows');
   // Customize: Right now shows a chip for each tile; Saves is on and Computers off; the last tile shown cannot come off.
   c.answers.widget_layout_set=a=>{c.saved=a;return chartAnswer(Object.assign({},a.layout,{came:'yours'}),ws)};
-  q("$('widgets-projects').children[1].children[0].onclick()");await flush();
+  q("$('widgets-projects').children[1].children.at(-1).onclick()");await flush();
   const chips=()=>q("body.children.find(n=>n.tagName==='DIALOG').all().filter(n=>n.className==='sm chip widget-part').map(b=>[b._text,b.attrs['aria-pressed'],b.disabled])");
   same(chips(),[['Saves','true',false],['Computers','false',false],['Waiting for you','false',false],['Latest save','true',false]],'a chip for each of Right now\'s tiles');
   const before=q("calls.length");
@@ -184,7 +188,7 @@ async function charts(){
   // The builder: a chart by outcome with a filter, saved as the hub takes it.
   c.answers.widget_save=a=>{c.built=a;return chartAnswer(c.saved.layout,ws)};
   const dl="body.children.find(n=>n.tagName==='DIALOG')";
-  await q(`${dl}.all().find(n=>n.tagName==='BUTTON'&&n._text==='Build a widget')`).onclick({preventDefault(){}});for(let i=0;i<3;i++)await flush();
+  for(const t of ['Add widget','Build your own'])await q(`${dl}.all().find(n=>n.tagName==='BUTTON'&&n._text==='${t}')`).onclick({preventDefault(){}});for(let i=0;i<3;i++)await flush();
   const sel=label=>`${dl}.all().find(n=>n.tagName==='LABEL'&&n._text==='${label}').children.find(x=>x.tagName==='SELECT'||x.tagName==='INPUT')`;
   q(`(t=>{t.value='Failures by call';t.oninput()})(${sel('Title')})`);
   q(`(s=>{s.value='chart';s.onchange()})(${sel('Shown as')})`);await flush();

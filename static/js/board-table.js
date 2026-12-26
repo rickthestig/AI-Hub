@@ -116,6 +116,7 @@ function btCell(k,t){
   if(k==='state'){const s=bvStatus(t);return [bvChip(s.text,s.kind),s.text]}
   if(k==='item'&&text&&boardTasks.has(t.product))return [btLink(boardTasks.get(t.product),'bt-to'),text];
   if(k==='changed')return [t.updated?timeEl(t.updated):null,''];
+  if(k==='project'&&text&&typeof pgBefore==='function')return [pgBefore(el('span',text),t.project),text];   // 1.295.0
   if(k==='waits'&&text)return [el('span',(btWaits(t).length>1?btWaits(t).length+': ':'')+text),text];
   if(k==='cost')return [el('span',text||'–',text?undefined:'muted'),btCostWhy(t)];
   return [text?el('span',text):el('span','–','muted'),text];

@@ -91,15 +91,12 @@ class TabletLayoutTests(unittest.TestCase):
    self.assertTrue(all(l.startswith(lc.ADVISORY) for l in lines))
    # main(): the exit status is the real check's; the notes come first, so the result is the last thing printed.
    def main_with(problems,notes,views,crash=False):
-    def run(o,chromium):
-     lc.tablet['notes'],lc.tablet['views']=notes,views; lc.checked[0]=120
-     if crash: raise RuntimeError('boom')
-     return problems
+    def side_by_side(o,given):   # hub 1.303.0: what the parts saw, put together
+     return dict(problems=problems,arranged=[],tablet=dict(notes=notes,views=views),views=120,crashed='part base ended with 1'+chr(10)+'RuntimeError: boom' if crash else '',none=False)
     fake={'playwright':types.ModuleType('playwright'),'uvicorn':types.ModuleType('uvicorn')}
     so,se=io.StringIO(),io.StringIO()
-    with unittest.mock.patch.object(lc,'run',run),unittest.mock.patch.dict(sys.modules,fake),unittest.mock.patch.object(sys,'argv',['layout_check.py','--out',str(out)]),contextlib.redirect_stdout(so),contextlib.redirect_stderr(se):
-     try: code=lc.main()
-     except RuntimeError: code='raised'
+    with unittest.mock.patch.object(lc,'side_by_side',side_by_side),unittest.mock.patch.dict(sys.modules,fake),unittest.mock.patch.object(sys,'argv',['layout_check.py','--out',str(out)]),contextlib.redirect_stdout(so),contextlib.redirect_stderr(se):
+     code=lc.main()
     return code,so.getvalue().splitlines(),se.getvalue()
    many=[f'900px dark view{i}: something' for i in range(40)]
    code,lines,_=main_with([],many,18)
@@ -114,8 +111,8 @@ class TabletLayoutTests(unittest.TestCase):
    code,lines,_=main_with([],[],0)
    self.assertEqual(code,0); self.assertEqual(lines[0],'advisory (tablet): the 900 px pass did not run.')
    code,lines,err=main_with([],['900px dark: x'],18,crash=True)
-   self.assertEqual(code,'raised'); self.assertFalse([l for l in lines if 'advisory' in l]); self.assertIn('CRASHED',err)
-  # In run(): after the passes that can fail, guarded, and never added to problems.
+   self.assertEqual(code,1); self.assertEqual(lines[-1],'Portal layout check CRASHED'); self.assertIn('CRASHED',err); self.assertIn('RuntimeError: boom',err)   # a part that must finish did not
+  # In passes(): after the passes that can fail, guarded, and never added to problems.
   src=_read('portal_tests/layout_check.py'); body=src[src.index('def tablet_pass('):src.index('def advisory_lines(')]
   self.assertNotIn('problems',body.replace('the problems that fail','')); self.assertNotIn('checked[0]',body)
-  self.assertIn("            home_pass(browser, url, out, problems)\n            try: tablet['notes'], tablet['views'] = tablet_pass(browser, url, out)",src)
+  self.assertIn("('home', lambda: home_pass(b, u, o, p)), ('tablet', tablet_too)",src); self.assertIn("try: tablet['notes'], tablet['views'] = tablet_pass(b, u, o)",src)

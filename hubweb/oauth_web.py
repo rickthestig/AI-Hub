@@ -34,8 +34,8 @@ async def _finish(request,rid):
  if req: _signed_in(request,req)
  if req and o.is_portal(req):
   target=await run_in_threadpool(o.consume_portal,rid); old=portal_login.cookie_value(dict(request.headers.raw))
+  if old: await run_in_threadpool(portal_login.end_session,old)   # first, so it does not count toward the owner's limit on browsers (1.282.0)
   token=await run_in_threadpool(portal_login.create_session)
-  if old: await run_in_threadpool(portal_login.end_session,old)
   response=JSONResponse(dict(redirect=target),headers=NOSTORE)
   response.set_cookie(portal_login.COOKIE,token,max_age=portal_login.ABSOLUTE,path=portal_login.PREFIX or '/',httponly=True,secure=True,samesite='strict')
   return response
@@ -90,7 +90,7 @@ async def sign_in_password(request):
  try:
   data=await _json(request)
   if not o.get_request(data.get('req','')): raise o.OAuthError('invalid_request','This sign-in request expired; start again from Claude')
-  if not (await run_in_threadpool(login_creds.methods))['password']: raise o.OAuthError('access_denied','Password sign-in is not set up',403)
+  if not (await run_in_threadpool(login_creds.methods))['password']: raise o.OAuthError('access_denied','This hub takes passkeys only' if login_creds.passkey_only() else 'Password sign-in is not set up',403)
   if not await run_in_threadpool(login_creds.password_login,data.get('password'),data.get('code'),_ip(request)): raise o.OAuthError('access_denied','Sign-in failed',403)
   return await _finish(request,data['req'])
  except login_creds.Locked as e: return JSONResponse(dict(error='locked',error_description=f'Too many failed attempts. Try again in {e.args[0]} seconds.'),status_code=429,headers=NOSTORE)
@@ -153,9 +153,10 @@ async def portal_page(request):
  """The portal's sign-in page. Reachable by anyone (it must be); it only ever asks for the passkey or password + code, or offers team sign-in."""
  stepup=request.query_params.get('stepup')=='1'
  rid=await run_in_threadpool(o.begin_portal,stepup,request.query_params.get('next',''))
+ known=stepup and (await run_in_threadpool(portal_login.session,portal_login.cookie_value(dict(request.headers.raw))))[0]
  offer=not stepup and await run_in_threadpool(lambda: portal_login.required() and store.break_glass_offered())   # hub 1.45.0 (hubweb/break_glass_web.py)
  return _page(oauth_page.portal(rid,await run_in_threadpool(login_creds.methods),stepup,await run_in_threadpool(first_run.is_open),await run_in_threadpool(_team_buttons),offer,
-                                request.query_params.get('next','')[:300]))   # next: where the owner's own provider brings them back (hub 1.47.0)
+                                request.query_params.get('next','')[:300],known))   # next: where the owner's own provider brings them back (hub 1.47.0)
 async def portal_logout(request):
  try:
   await _json(request); audit_web.note(request,'portal_sign_out','portal'); cookie=portal_login.cookie_value(dict(request.headers.raw))

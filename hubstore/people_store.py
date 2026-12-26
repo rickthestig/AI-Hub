@@ -9,6 +9,7 @@ a row to an agent. Nothing that a key or a model can reach reads these three.
   date was set. state: open, done, back (they said they can't, or left the hub) or cancelled.
 - people_waits: board work that waits for one, held on the board by a row of board_paused with by 'person', or by your own pause (by 'web'), which ends first. state: waits,
   done, cancelled (the task was cancelled and the work let go with it; Undo holds it again, as after done) or let_go (somebody resumed it: it went on without them).
+- people_from (1.276.0): which flow's run and step, or which rule and event, a task came from (hubstore/person_steps.py). No words.
 - people_told: which alert went out for which task, so none goes twice; and two marks: ticked (somebody else than the person said it is done), gone (why is the hub's
   own sentence, not the person's words).
 New tables only; plain SQL (SQLite and PostgreSQL). An older hub leaves the work paused: it hands none of it out."""
@@ -26,6 +27,7 @@ with connect() as c:
  CREATE INDEX IF NOT EXISTS people_tasks_project ON people_tasks(project);
  CREATE TABLE IF NOT EXISTS people_waits(task TEXT NOT NULL,work TEXT NOT NULL,since REAL NOT NULL,state TEXT NOT NULL DEFAULT 'waits',PRIMARY KEY(task,work));
  CREATE INDEX IF NOT EXISTS people_waits_work ON people_waits(work,state);
+ CREATE TABLE IF NOT EXISTS people_from(task TEXT PRIMARY KEY,project TEXT NOT NULL DEFAULT '',run TEXT NOT NULL,step TEXT NOT NULL,work TEXT NOT NULL DEFAULT '',mark TEXT NOT NULL DEFAULT '',at REAL NOT NULL,UNIQUE(run,step));
  CREATE TABLE IF NOT EXISTS people_told(task TEXT NOT NULL,what TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(task,what));
  ''')
 
@@ -34,7 +36,7 @@ def pt_forget(c,where,args):
  mine=f'(SELECT id FROM people_tasks WHERE {where})'
  c.execute(f"UPDATE board_paused SET by='web' WHERE by='person' AND task IN (SELECT work FROM people_waits WHERE state='waits' AND task IN {mine}) "
   f"AND task NOT IN (SELECT work FROM people_waits WHERE state='waits' AND task NOT IN {mine})",(*args,*args))
- for t in ('people_waits','people_told'): c.execute(f'DELETE FROM {t} WHERE task IN {mine}',args)
+ for t in ('people_waits','people_told','people_from'): c.execute(f'DELETE FROM {t} WHERE task IN {mine}',args)
  return c.execute(f'DELETE FROM people_tasks WHERE {where}',args).rowcount
 def pt_tidy(c,now):
  """Finished and cancelled ones go after 400 days; what a legal hold covers stays."""

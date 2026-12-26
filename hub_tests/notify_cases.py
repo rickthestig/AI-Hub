@@ -122,7 +122,7 @@ class NotifyStoreTests(unittest.TestCase):
   self.assertEqual({k:headers[k] for k in ('Content-Encoding','TTL','Urgency')},{'Content-Encoding':'aes128gcm','TTL':str(_ns.NT_TTL),'Urgency':'high'})
   self.assertTrue(headers['Authorization'].startswith('vapid t=')); self.assertIn(store.notify_settings()['push_key'],headers['Authorization'])
   claims=json.loads(_wp.wp_unb64(headers['Authorization'][len('vapid t='):].split('.')[1])); self.assertEqual(claims['sub'],'mailto:me@example.com')
-  self.assertEqual(open_push(data,key,auth),{'title':'codex is waiting for you','body':'codex on laptop is waiting for your answer.','event':'asking','tag':_ns._nt_tag({'event':'asking','title':'codex is waiting for you'})})
+  self.assertEqual(open_push(data,key,auth),{'title':'codex is waiting for you','body':'codex on laptop is waiting for your answer.','event':'asking','tag':_ns._nt_tag({'event':'asking','title':'codex is waiting for you'}),'open':'#connections'})
  def pushes(self,key,auth):
   self.flush(); out=[(open_push(data,key,auth),headers['Urgency']) for url,data,headers in self.sent if url not in (SLACK,DISCORD)]; self.sent.clear(); return out
  def test_presets_choose_a_phones_alerts(self):   # hub 1.109.0
@@ -151,7 +151,7 @@ class NotifyStoreTests(unittest.TestCase):
   self.assertEqual(a['tag'],b['tag']); self.assertNotEqual(a['tag'],d['tag'])   # the same ask twice shows once; a done item apart
   self.assertRegex(a['tag'],r'^board:[0-9a-f]{12}$')
   self.assertEqual((ua,ud,uf),('high','normal','normal'))
-  for m in (h,x,y): self.assertNotIn('open',m)   # home, and never an address or a way out of the portal
+  for m in (h,x,y): self.assertEqual(m['open'],'#connections/tasks')   # its event's page (1.262.0), and never an address or a way out of the portal
  def test_quiet_hours_on_a_phone_travel_with_its_alerts(self):   # hub 1.109.0
   sub,key,auth=subscription(); t=store.notify_push_add(sub,events=['handoffs'])['id']; hook=store.notify_webhook_add('slack',SLACK)['id']; store.notify_configure(enabled=True)
   self.assertEqual(store.notify_target_set(t,quiet='22:00 - 07:30')['quiet'],'22:00-07:30')
@@ -238,6 +238,7 @@ class NotifyStoreTests(unittest.TestCase):
   store.alert_hub('Disk space is low'); store.alert_hub('Resolved: Disk space is low')
   texts=self.texts(); self.assertEqual(len(texts),3)
   self.assertTrue(texts[0].startswith('Deploy failed: Deploy site '+t)); self.assertIn('Revision 12',texts[0]); self.assertIn('Home-'+t,texts[0])
+  self.assertTrue(texts[0].endswith(f'\n<https://hub.test/ai/#project/{p}|Open it>'))   # 1.262.0: at the thing itself
   self.assertEqual(texts[1:],['Hub alert\nDisk space is low','Hub alert cleared\nDisk space is low'])
  def test_the_hooks_are_in_the_code_that_sees_each_event(self):
   import inspect
@@ -270,7 +271,7 @@ class NotifyServerTests(unittest.TestCase):
  def test_the_service_worker_and_the_app_manifest(self):
   r=self.http.get('/sw.js',headers=self.web)
   self.assertEqual(r.status_code,200); self.assertIn('javascript',r.headers['content-type']); self.assertEqual(r.headers['cache-control'],'no-cache')
-  self.assertIn("addEventListener('push'",r.text); self.assertNotIn('fetch',r.text)   # it answers no requests and caches nothing
+  self.assertIn("addEventListener('push'",r.text); self.assertEqual((r.text.count("'fetch'"),r.text.count('respondWith')),(1,1))   # 1.292.0: it answers one POST, what is shared to the app (hub_tests/quick_notes_cases.py), and keeps no page
   self.assertIn(self.http.get('/sw.js').status_code,(401,403))
   store.hub_identity_set(name='Cairn lab')
   r=self.http.get('/manifest.webmanifest',headers=self.web); m=r.json()

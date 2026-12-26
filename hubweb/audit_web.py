@@ -34,9 +34,14 @@ from hubstore.access import READ_OPS
 from hubweb.operations import UNAUDITED
 
 # Polling and housekeeping by computers' clients and agents: recorded only when refused.
-CHECKINS=frozenset({'device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
+CHECKINS=frozenset({'client_signatures','device_register','agent_status_report','usage_report','tasks_claim','handoffs_pending','alerts_pending','prompt_handoffs_poll',
  'offsite_pending','skill_sync','client_files','client_latest','hub_status','blobs_missing','blob_parts','blob_signature','app_key_refreshed',
  'usage_tokens_report','report_usage','prompt_handoff_live','worker_stack_files','setup_found_report','deploy_found_report','cloud_agents_report','cloud_report','wake_report','wake_target',
+ 'undo_report','undo_request',   # 1.266.0 (hubstore/local_undo.py)
+ 'unsaved_report','unsaved_request',   # 1.277.0 (hubstore/unsaved.py)
+ 'app_errors_want','app_errors_report',   # 1.278.0 (hubstore/app_errors.py)
+ 'tool_list_get','tool_list_report',   # 1.279.0 (hubstore/tool_list.py)
+ 'thinking_report',   # 1.268.0
  'agent_ask_open','agent_ask_look','agent_ask_close'})   # agent_ask_*: 1.251.0, a computer waiting for an answer; the answer itself is recorded
 # In READ_OPS because a read-only key may do them, but they change something: recorded as changes.
 _ACTS=frozenset({'device_enroll','tasks_report','handoff_claim','handoff_report','prompt_handoff_claim','prompt_handoff_report','prompt_handoff_reply',

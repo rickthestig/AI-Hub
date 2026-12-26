@@ -3,12 +3,9 @@
    to a page that doesn't exist"), the files with the broken line, the proposed one-line fix, a check that runs over the sample files only and
    fails before and passes after, Accept in example with Undo, and a finish that says nothing was published. Start my project opens the
    ordinary New project form with an empty name; Finish throws the sample away; Try again starts over.
-   It makes no request to the hub at all: no project, no task, no agent, no provider, no deploy, nothing stored but the explicit choice to skip
-   the welcome card (localStorage aihub.example.skip). Reloading starts the example over.
-   The welcome card shows on Home only after the hub said this account has no projects and no board work (a failed or empty read of something
-   else never counts as a new hub), and never again once skipped or once there is real work.
+   It makes no request to the hub at all: no project, no task, no agent, no provider, no deploy, nothing stored. Reloading starts it over.
+   It is offered in Home's New menu and, on a hub with no projects and no board work, in Home's Continue widget (static/js/home-calm.js).
    Every top-level name here starts with example. Nothing here uses innerHTML; the sample text is shown as text. */
-const EXAMPLE_SKIP='aihub.example.skip';
 const EXAMPLE_FILES=Object.freeze({
   'README.md':'# Sample notes\n\nA small sample to practise on.\n\n- [Getting started](docs/getting-start.md)\n- [Install](docs/install.md)\n',
   'docs/getting-started.md':'# Getting started\n\nOpen the README, then follow Install.\n',
@@ -102,31 +99,7 @@ function exampleOpen(){
   exampleDraw();openDialog(d);
   $('example-actions')?.querySelector('button')?.focus();
 }
-/* ---- the welcome card on Home ---- */
-function exampleSkipped(){if(typeof prefGet==='function')return String(prefGet(EXAMPLE_SKIP,''))==='1';try{return localStorage.getItem(EXAMPLE_SKIP)==='1'}catch(e){return false}}
-async function exampleWelcome(){
-  let card=$('home-welcome');
-  if(exampleSkipped()||currentView!=='home'||(typeof hcMode==='function'&&hcMode()==='simple')){card?.remove();return}   // Simpler Home has its own first-use part
-  const who=typeof portalWho==='function'?await portalWho():null;
-  if(!who||typeof portalMay!=='function'||!portalMay('list_projects',who))return;
-  let list,board;
-  try{list=await api('list_projects');board=portalMay('board_list',who)?await api('board_list',{done:1}):{columns:{}}}catch(e){return}   // a failed read is never a new hub
-  const work=Object.values(board?.columns||{}).flat().length+(board?.items||[]).length;
-  if(list.length||work){card?.remove();return}
-  if(card)return;
-  card=el('section',undefined,'panel home-welcome');card.id='home-welcome';card.setAttribute('aria-labelledby','home-welcome-title');
-  const h=el('h2','What would you like to do?');h.id='home-welcome-title';
-  const acts=el('div',undefined,'actions start');
-  const b=(label,cls,fn)=>{const x=el('button',label,cls);x.type='button';x.onclick=run(fn);return x};
-  acts.append(b('Try an example','primary',()=>exampleOpen()),b('Start a project','',()=>exampleStartProject()));
-  if($('connections-tab')&&!$('connections-tab').hidden)acts.append(b('Open existing work','ghost',()=>connections()));   // work on a computer: Connect devices says how to bring it in
-  const skip=b('Skip for now','link-button',()=>{if(typeof prefSet==='function')prefSet(EXAMPLE_SKIP,'1');else try{localStorage.setItem(EXAMPLE_SKIP,'1')}catch(e){}card.remove()});
-  card.append(h,el('p','Try a practice project in this browser first (no agent, no cost, nothing saved), start your own, or connect a computer that already has work.','muted'),acts,skip);
-  const box=$('home-overview');box?.parentNode?.insertBefore(card,box);
-}
 {
   const g=window.openProject;   // a project's Retry starter files belongs to that project only (static/js/projects.js)
   if(typeof g==='function')window.openProject=async function(id,...a){const r=await g.call(this,id,...a);if(typeof projectStarterRetry!=='undefined'&&projectStarterRetry&&current?.id!==projectStarterRetry.id)$('starter-retry')?.remove();return r};
-  const f=window.view;
-  if(typeof f==='function')window.view=function(name,...a){const r=f.call(this,name,...a);if(name==='home')exampleWelcome().catch(()=>{});else $('home-welcome')?.remove();return r};
 }

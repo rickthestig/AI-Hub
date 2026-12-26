@@ -58,6 +58,8 @@ Press **Add files**, paste a picture, or drop files on the page. This works in T
 **Rename** and **Archive** are at the top of a conversation. Archived ones are behind **Archived** under the list; writing in one brings it back. The
 search looks at names and at the words of your messages and their answers.
 
+**Find a conversation**, under the list, also searches the ones that did not begin here: what Claude Code, Codex and OpenCode keep on your computers ([find-a-conversation.md](find-a-conversation.md), hub 1.280.0).
+
 What you typed but did not send stays in this browser, per conversation and for your sign-in only, for 30 days.
 
 Only you see your conversations. Messages, answers and their files go with the hub's retention time for prompts, and a legal hold keeps them. When you

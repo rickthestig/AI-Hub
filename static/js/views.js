@@ -54,8 +54,39 @@ function ago(t){return t?fmtWhen(t):'—'}   // what a list shows: "5 min ago", 
 // <time> that keeps its relative text fresh (display.js repaints them); mode 'both' also shows the absolute date.
 function timeEl(t,mode,prefix=''){return timeTag(t,{mode,prefix})}
 function paintTime(n){displayPaint(n)}
+/* ---- One button for what is needed now and then (hub 1.286.0): the project header's and the board's More ----
+   It holds ordinary buttons and fields, so Tab goes through them; the arrows do too, and Escape or a press beside it closes it. */
+function moreMenu(id,label,name){
+  const wrap=el('div',undefined,'hc-new more-menu'),b=el('button',label),menu=el('div',undefined,'hc-menu');
+  b.id=id;b.type='button';b.setAttribute('aria-expanded','false');b.setAttribute('aria-controls',id+'-menu');if(name)b.setAttribute('aria-label',name);
+  menu.id=id+'-menu';menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label',name||label);
+  const items=()=>[...menu.querySelectorAll('button,a,select')].filter(x=>!x.hidden);
+  const away=e=>{if(!wrap.contains(e.target))close(false)};   // listens only while open: a list may draw many of these again and again
+  const close=focus=>{if(!menu.hidden&&document.removeEventListener)document.removeEventListener('click',away);menu.hidden=true;b.setAttribute('aria-expanded','false');if(focus)b.focus()};
+  b.onclick=()=>{
+    if(!menu.hidden)return close(false);
+    document.addEventListener('click',away);menu.classList.remove('from-left');menu.hidden=false;b.setAttribute('aria-expanded','true');
+    const main=$('main');if(main&&menu.getBoundingClientRect&&menu.getBoundingClientRect().left<main.getBoundingClientRect().left)menu.classList.add('from-left');
+    items()[0]?.focus();
+  };
+  menu.addEventListener('click',e=>{if(e.target.closest('button,a'))close(true)},true);   // closed before the item acts, so its pop-up gives the focus back to More
+  menu.addEventListener('keydown',e=>{
+    const all=items(),i=all.indexOf(document.activeElement);
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true)}
+    else if(e.target.tagName==='SELECT')return;
+    else if(e.key==='ArrowDown'){e.preventDefault();all[(i+1)%all.length]?.focus()}
+    else if(e.key==='ArrowUp'){e.preventDefault();all[(i-1+all.length)%all.length]?.focus()}
+  });
+  wrap.append(b,menu);return {wrap,menu,button:b,close};
+}
 /* ---- Status pills ---- */
 const PILL={pending:'warn',running:'info',claimed:'info',ready:'info',done:'success',added:'success',updated:'success',failed:'danger',error:'danger',superseded:'neutral',cancelled:'neutral',canceled:'neutral',skipped:'neutral',pruned:'neutral',archived:'neutral',unchanged:'neutral'};
+/* The same for one row of a list (hub 1.291.0). Without this script (an older page) its buttons stay in the row. */
+function rowMore(acts,id,name,...buttons){
+  const more=moreMenu(id,'More','More for '+name);more.button.className='sm';
+  for(const b of buttons){b.classList.remove('sm','danger-ghost');if(b.dataset.danger)b.classList.add('danger');more.menu.append(b)}
+  acts.append(more.wrap);return more;
+}
 function pill(text,kind){const n=el('span',text,'pill pill-'+(kind||PILL[text]||'neutral'));return n}
 /* ---- Stagger and reveal-on-scroll (IntersectionObserver) ---- */
 const revealIO='IntersectionObserver' in window?new IntersectionObserver(entries=>{
@@ -81,40 +112,47 @@ async function refresh(){if(!projects.length)$('project-list').replaceChildren(.
 function skelCards(n){const out=[];for(let i=0;i<n;i++){const c=el('div',undefined,'card skel-card');c.append(skel('sq'),skel('w60 tall'),skel('w90'),skel('w70'),skel('w40 thin'));out.push(c)}return out}
 function resumeText(){const c=current.checkpoint;return `Continue project "${current.name}" (${current.id}), revision ${current.selected_revision}.\nFirst pull the latest project files with the AI Workspace client.\nRead the shared checkpoint and inspect the files before changing them.\n\nLast prompt:\n${c.prompt||'No prompt saved yet.'}\n\nCompleted:\n${c.summary||'No checkpoint yet.'}\n\nNext steps:\n${c.next_steps||'Review the project and ask what to do next.'}\n\nSave an updated checkpoint when finished.`}
 
-// Browser-local layout only. Routes and authorization remain with the existing views.
+// The main menu, kept in this browser only: a few pages, and the rest under More. Routes and authorization remain with the existing views.
 function setupHubNavigation(){
   const nav=document.querySelector('.nav-list');
   if(!nav||$('nav-customize'))return;
   const presets={
-    simple:['home','projects','board'],
+    simple:['home','projects','board','talk'],
     developer:['home','projects','board','talk','skills','memories','connections','status'],
     administrator:['home','status','connections','board','talk','projects','skills','memories']
   };
   const tabs=presets.developer.filter(k=>$(k+'-tab'));
-  const key='aihub.navigation.v1';
+  // hub 1.286.0: one menu, the short one, and the rest under More. What somebody had picked themselves before (v1) is kept; the old full menu is not.
+  const key='aihub.navigation.v2';
   let saved={};
-  try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
-  let mode=Object.hasOwn(presets,saved.mode)?saved.mode:'developer';
+  try{
+    const now=localStorage.getItem(key),was=now?null:JSON.parse(localStorage.getItem('aihub.navigation.v1')||'null');
+    saved=now?JSON.parse(now)||{}:was&&was.mode!=='developer'&&Array.isArray(was.picks)?was:{};
+  }catch{}
+  let mode=Object.hasOwn(presets,saved.mode)?saved.mode:'simple';
   let picks=Array.isArray(saved.picks)?tabs.filter(k=>saved.picks.includes(k)):presets[mode];
   const button=(label,cls='ghost sm')=>{
     const b=el('button',label,cls);b.type='button';return b;
   };
-  const more=button('More','ghost sm nav-extra'),edit=button('Navigation','ghost sm nav-extra');
-  edit.id='nav-customize';edit.setAttribute('aria-label','Customize navigation');
-  nav.append(more,edit);
+  const entry=(id,label)=>{const b=el('button',undefined,'nav nav-extra');b.type='button';b.id=id;b.append(el('span',label));return b};
+  const more=entry('more-tab','More'),edit=entry('nav-customize','Edit this menu'),log=typeof workLogOpen==='function'?entry('work-log-tab','Work Log'):null;
+  const review=typeof approvalsOpen==='function'?entry('review-tab','Review'):null;   // the decisions that wait for you (Settings, Approvals)
+  if(review){review.onclick=()=>approvalsOpen();nav.insertBefore(review,$('settings-tab'))}
+  nav.insertBefore(more,$('settings-tab'));if(log){log.onclick=()=>workLogOpen();nav.insertBefore(log,$('settings-tab'))}
+  nav.insertBefore(edit,$('settings-tab'));
   let expanded=false;
   function apply(){
     const order=[...new Set([...presets[mode],...tabs])];
-    let count=0;
     for(const k of order){
       const tab=$(k+'-tab');if(!tab)continue;
       const secondary=k!=='home'&&!picks.includes(k);
-      if(secondary)count++;
       tab.classList.toggle('nav-secondary',secondary&&!expanded);
-      nav.insertBefore(tab,$('settings-tab')||more);
+      nav.insertBefore(tab,secondary?log||edit:more);   // the rest comes after More, which opens and closes it
+      if(k==='board'&&review)nav.insertBefore(review,more);
     }
-    more.hidden=!count;
-    more.textContent=expanded?'Show fewer':'More ('+count+')';
+    if(log)log.hidden=!expanded;
+    edit.hidden=!expanded;
+    more.children[0].textContent=expanded?'Less':'More';
     more.setAttribute('aria-expanded',String(expanded));
     moveNavIndicator();
   }
@@ -122,9 +160,9 @@ function setupHubNavigation(){
   edit.onclick=()=>{
     const dialog=el('dialog',undefined,'nav-preferences');
     dialog.setAttribute('aria-labelledby','nav-preferences-title');
-    const title=el('h2','Customize navigation');title.id='nav-preferences-title';
+    const title=el('h2','Edit this menu');title.id='nav-preferences-title';
     const select=el('select');select.setAttribute('aria-label','Navigation preset');
-    for(const [value,label] of Object.entries({simple:'Simple',developer:'Developer',administrator:'Administrator'})){
+    for(const [value,label] of Object.entries({simple:'Short',developer:'Every page',administrator:'Administrator'})){
       const option=el('option',label);option.value=value;select.append(option);
     }
     select.value=mode;

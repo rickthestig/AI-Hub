@@ -442,7 +442,7 @@ class PeoplePrivateTests(AdminBase):
   with store.connect() as c:
    t=c.execute('SELECT * FROM board_tasks WHERE id=?',(work,)).fetchone(); more=[bd._work_prompt(c,t,None),json.dumps(bd._view(c,t,True),default=str),json.dumps([list(r) for r in c.execute('SELECT * FROM board_events')],default=str)]
    for table in ('audit','audit_trail','webhook_events','flight_records','scratch','hub_answers'): more.append(json.dumps([list(r) for r in c.execute(f'SELECT * FROM {table}')],default=str))
-  more+=[json.dumps(self.admin('ask_sources',question=q+' words'),default=str).replace(q+' words',''),json.dumps(store.week_runs(tz='UTC',days=14),default=str),json.dumps(store.start_page(owner_key['id'],self.p) if 'device_id' in inspect.signature(store.start_page).parameters else store.start_page(self.p),default=str)]
+  more+=[json.dumps(self.admin('ask_sources',question=q+' words'),default=str).replace(q+' words',''),json.dumps(store.week_runs(tz='UTC',days=14,_actor=dict(role='auditor',user='x')),default=str),json.dumps(store.start_page(owner_key['id'],self.p) if 'device_id' in inspect.signature(store.start_page).parameters else store.start_page(self.p),default=str)]
   for op in ('audit_trail_list','approvals_inbox','agent_status_list','board_figures','upcoming_runs'): r=self.me(aud,op); self.assertEqual(r.status_code,200,op); more.append(r.text)
   for i,m in enumerate(more):
    for w in W: self.assertNotIn(w,m,i)

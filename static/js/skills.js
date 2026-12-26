@@ -11,6 +11,7 @@ function skillQuery(){
   for(const w of $('skill-filter').value.trim().toLowerCase().split(/\s+/)){if(w.startsWith('tag:'))tags.push(...w.slice(4).split(',').filter(Boolean).map(tagId));else if(w)text.push(w)}
   return{text:text.join(' '),tags};
 }
+let skillTagsAll=false;
 function renderSkillTags(){
   if(skillTag&&!skillTagList.some(t=>t.id===skillTag))skillTag='';
   let row=$('skill-tags');
@@ -24,7 +25,13 @@ function renderSkillTags(){
     b.onclick=()=>{skillTag=id;renderSkillTags();renderSkills(false)};
     return b;
   };
-  row.replaceChildren(el('span','Purpose','muted'),chip('','All',skillList.length,'Show every skill'),...skillTagList.map(t=>chip(t.id,t.label,t.skills,`Show the ${t.skills} skills for ${t.label}`)));
+  // 1.291.0: the largest six and the chosen one; the others one press away
+  const first=skillTagsAll?skillTagList:skillTagList.filter((t,i)=>i<6||t.id===skillTag),left=skillTagList.length-first.length;
+  row.replaceChildren(el('span','Purpose','muted'),chip('','All',skillList.length,'Show every skill'),...first.map(t=>chip(t.id,t.label,t.skills,`Show the ${t.skills} skills for ${t.label}`)));
+  if(left||skillTagsAll&&skillTagList.length>6){
+    const more=el('button',skillTagsAll?'Fewer':`${left} more`,'chip');more.type='button';more.id='skill-tags-all';more.setAttribute('aria-expanded',String(skillTagsAll));
+    more.onclick=()=>{skillTagsAll=!skillTagsAll;renderSkillTags();const b=$('skill-tags-all');if(b)b.focus()};row.append(more);
+  }
   row.hidden=!skillTagList.length;
 }
 /* Long libraries are drawn 60 cards at a time (hub 1.231.0), with Show 60 more under them, as Memories does. Another filter, purpose or sort starts
@@ -164,12 +171,12 @@ async function showSkill(name){
   $('skill-title').textContent=openSkill.name+' · v'+openSkill.version;
   $('skill-meta').textContent=`${openSkill.author} · ${date(openSkill.created)}${openSkill.changelog?' · '+openSkill.changelog:''}${openSkill.tags&&openSkill.tags.length?' · Purpose: '+openSkill.tags.map(tagLabel).join(', '):''}`;
   if(typeof plantedNote==='function')plantedBefore($('skill-md'),plantedNote(openSkill.planted,'This skill'));
-  $('skill-md').textContent=openSkill.skill_md;
+  $('skill-md').textContent=openSkill.skill_md;if(typeof dgAfter==='function')dgAfter($('skill-md'),openSkill.skill_md);
   const files=$('skill-files-list');files.replaceChildren();
   for(const f of openSkill.files){
     const b=el('button',undefined,'file');b.type='button';
     b.append(icon('file','file-ico'),el('span',f.path,'file-name'),el('span',skillKb(f.bytes),'file-size'));
-    b.onclick=run(async()=>{const r=await api('skill_read_file',{name:openSkill.name,path:f.path});$('skill-md').textContent=r.text;for(const x of files.children)x.classList.toggle('selected',x===b)});
+    b.onclick=run(async()=>{const r=await api('skill_read_file',{name:openSkill.name,path:f.path});$('skill-md').textContent=r.text;if(typeof dgAfter==='function')dgAfter($('skill-md'),mdIs(f.path)?r.text:'');for(const x of files.children)x.classList.toggle('selected',x===b)});
     files.append(b);
   }
   const vs=$('skill-versions');vs.replaceChildren(el('h3','Versions'));

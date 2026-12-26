@@ -33,6 +33,7 @@ RVG_MADE=re.compile(r'\.min\.(js|css)$|\.(js|css)\.map$|_pb2(_grpc)?\.pyi?$|\.pb
 RVG_TESTS=re.compile(r'(^|/)([^/]*[_-])?(tests?|__tests__|specs?|testdata|fixtures)/',re.I)
 RVG_DOCS=re.compile(r'\.(md|markdown|mdx|rst|adoc|asciidoc|tex|docx?|odt|pdf)$|(^|/)(docs?|documentation)/[^/]*\.(txt|html?)$|(^|/)(readme|licen[cs]e|changelog|changes|authors|contributing|notice|copying)(\.[a-z]+)?$',re.I)
 RVG_PICTURES=re.compile(r'\.(png|jpe?g|gif|webp|bmp|ico|avif|svg|woff2?|ttf|otf|mp3|mp4|mov|wav)$',re.I)
+RVG_SHOWN=re.compile(r'\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$',re.I)   # what a browser shows as a picture: IMAGE_TYPES in static/js/files.js
 RVG_CODE=re.compile(r'\.(py|pyi|[cm]?[jt]sx?|go|java|kts?|scala|groovy|rb|rs|c|h|cc|cpp|cxx|hpp|cs|fs|vb|php|swift|m|mm|dart|lua|pl|pm|r|jl|ex|exs|erl|clj|hs|ml|sql|sh|bash|zsh|ps1|psm1|bat|cmd|vue|svelte|astro|html?|css|scss|sass|less|graphql|proto|tf|ipynb|sol|zig|nim)$',re.I)
 RVG_INDENT=re.compile(r'\.(py|pyi|ya?ml|sass|haml|pug|slim|coffee|nim|fs|hs|mk|styl|rst|ipynb)$|(^|/)(Makefile|makefile|GNUmakefile)$',re.I)
 RVG_SECTIONS=(('core','Start here','What the other changes rest on, and the largest changes'),('uses','What builds on it','These use the files above'),
@@ -143,6 +144,7 @@ def _rvg_fill(c,s,old,new,texts=None,only=None):
  def text(path,side):
   if side=='new' and path in texts: return texts[path]
   return _rvg_text(c,(old if side=='old' else new).get(path))
+ s['pic']=lambda a,b: a!=b and all(c.execute('SELECT 1 FROM blobs WHERE hash=?',(h,)).fetchone() for h in (a,b) if h)   # stored: a proposed text is not yet
  s['files']=_rvg_changed(old,new,only); s['text']=text; s['known']=lambda path,side: path in (old if side=='old' else new); s['man']=set(new)
  return s
 def _rvg_landed(c,s,rev):
@@ -319,6 +321,7 @@ def rvg_order(s):
   e=dict(path=path,status=status,sig=hashlib.sha256(f'{was}\n{ho}\n{hn}'.encode()).hexdigest()[:32]); entries[path]=e
   if was: e['was']=was
   e['_role']=_rvg_role(path)
+  if RVG_SHOWN.search(path) and s.get('pic') and s['pic'](ho,hn): e['pic']=[ho,hn]   # 1.302.0: static/js/picture-pair.js shows both
   if was and not edited: e.update(add=0,**{'del':0},_fold='moved'); continue
   if e['_role'] in ('lock','made'): e['_fold']=e['_role']; e['later']=True; continue
   old,new=(read(was or path,'old') if ho else ''),(read(path,'new') if hn else '')
@@ -385,6 +388,18 @@ def _rvg_sections(s,entries,read):
   for k in ('_fold','_role'): e.pop(k,None)
  return [(k,out[k]) for k,_,_ in RVG_SECTIONS if out[k]]
 
+# ---- the version that was read (hub 1.301.0) ------------------------------------------------------------------------------------------------------
+RVG_MOVED='This changed since you read it, so nothing was decided. Read what is there now, then decide'
+def rvg_seen(s):
+ """The fingerprint of a change as it is now: its version and every file with its old and new side. A yes or a reply names the one that was read."""
+ return hashlib.sha256(json.dumps([s['version'],s['project'],[list(f) for f in s['files']],[x.get('path','') for x in s['conflicts']]]).encode()).hexdigest()[:32]
+def rvg_same(c,seen,item='',task='',actor=None):
+ """Refuse a decision on a change (a task's own work, or an Approvals item) that is another one than the one that was read."""
+ if not isinstance(seen,str) or not re.fullmatch(r'[0-9a-f]{32}',seen): raise ValueError('seen is the fingerprint that review_guide gave')
+ try: now=rvg_seen(rvg_subject(c,actor,item=item,task=task))
+ except ValueError: now=''
+ if now!=seen: raise ValueError(RVG_MOVED)
+
 # ---- reading marks ------------------------------------------------------------------------------------------------------------------------------
 def _rvg_reads(c,account,scope): return {r['path']:r['sig'] for r in c.execute('SELECT path,sig FROM review_reads WHERE account=? AND scope=?',(account,scope))}
 def rvg_guide(c,account,s,notes=True):
@@ -398,7 +413,7 @@ def rvg_guide(c,account,s,notes=True):
  p=c.execute('SELECT name FROM projects WHERE id=?',(s['project'],)).fetchone() if s['project'] else None
  title={k:(t,w) for k,t,w in RVG_SECTIONS}
  out=dict(kind=s['kind'],scope=s['scope'],version=s['version'],title=_cut(s['title'],200),project=s['project'],project_name=p['name'] if p else '',a=s['a'],b=s['b'],
-  sections=[dict(id=k,title=title[k][0],about=title[k][1],files=f) for k,f in sections],counts=n,conflicts=s['conflicts'][:20],about=s['notes'],
+  seen=rvg_seen(s),sections=[dict(id=k,title=title[k][0],about=title[k][1],files=f) for k,f in sections],counts=n,conflicts=s['conflicts'][:20],about=s['notes'],waits='change:'+s['proposal'] if s['proposal'] and s.get('state')=='open' else '',
   partial=f'{unread} file{"" if unread==1 else "s"} of this large change {"was" if unread==1 else "were"} placed by name alone: open one to see what changed.' if unread else '')
  if notes:
   from hubstore.review_notes import rvn_answer,rvn_for

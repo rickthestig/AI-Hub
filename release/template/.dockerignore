@@ -11,3 +11,8 @@ web-token
 *.zip
 backups
 desktop
+# certificates and their keys (docs/fips.md)
+*.pem
+**/*.pem
+*.key
+**/*.key

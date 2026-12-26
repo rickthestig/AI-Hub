@@ -18,7 +18,7 @@ shows the order and its settings.
 
 ## Kept room
 
-Of the board's parallel slots (Board settings), some stay for work a person asked for (default 1), and maintenance holds at most a share
+Of the board's parallel slots (Settings, Tasks and board), some stay for work a person asked for (default 1), and maintenance holds at most a share
 of them (default half). A large maintenance backlog cannot fill the board; a person's task that comes later starts at once.
 
 ## Why it waits
@@ -26,6 +26,8 @@ of them (default half). A large maintenance backlog cannot fill the board; a per
 **Why** on a waiting task gives its place, the resource that holds it (the board's slots, the kept room, a computer's capacity, busy
 agents, spending or request caps, a pause or the project's automation policy, the tasks it depends on), an estimated wait at the board's
 recent pace, each roster computer and what keeps it from taking the task, and how one more eligible computer would change the wait.
+
+Since hub 1.273.0 a task can also wait because as many things as you set wait for your look in its project: [Waiting for you: at most N](waiting-for-you.md).
 
 ## Operations
 

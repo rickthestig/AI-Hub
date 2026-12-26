@@ -74,22 +74,22 @@ def _queue(c,project_id,target,kind,name,revision,created_by,writer=None):
   if actors!=row['actors']: c.execute('UPDATE tasks SET actors=? WHERE id=?',(actors,row['id']))
   if hold and not held:
    c.execute("UPDATE tasks SET status='held' WHERE id=?",(row['id'],))
-   if tell: _alert_held(c,project_id,target,kind,name,revision,writer)
+   if tell: _alert_held(c,project_id,target,kind,name,revision,writer,row['id'])
   if revision and revision>(row['revision'] or 0): c.execute('UPDATE tasks SET revision=? WHERE id=?',(revision,row['id']))
   id=row['id']
  else:
   id=secrets.token_hex(8)
   actors=_actors_merge(c,None,add_keys)
   c.execute("INSERT INTO tasks(id,project,target,kind,name,revision,status,created,created_by,actors) VALUES(?,?,?,?,?,?,?,?,?,?)",(id,project_id,target,kind,name,revision,'held' if hold else 'pending',time.time(),created_by,actors))
-  if tell: _alert_held(c,project_id,target,kind,name,revision,writer)
+  if tell: _alert_held(c,project_id,target,kind,name,revision,writer,id)
  if board_wait: c.execute('INSERT OR IGNORE INTO board_deploy_once(task) VALUES(?)',(id,))
  if hold and kind=='sync':
   for fn in GATED: fn(c,id,project_id,owner_hold,bool(held),gate)
  return id
-def _alert_held(c,project_id,target,kind,name,revision,writer):
+def _alert_held(c,project_id,target,kind,name,revision,writer,task=''):
  """Hub 1.43.0: a deploy just started waiting for the owner's yes, so the approvals alert goes out once (not for each save folded into it)."""
  from hubstore.notify_events import alert_deploy_held   # here, not at the top: notify_events comes later (store.py MODULES)
- alert_deploy_held(c,project_id,target,kind,name,revision,writer)
+ alert_deploy_held(c,project_id,target,kind,name,revision,writer,task)
 def task_create(project_id: str,target: str,kind: str='sync',name: str='',created_by: str=''):
  """Queue work for a device. kind 'sync' pulls the project to the device's local folder; kind 'run' runs the action called `name` from that device's own agent.json. The hub sends names only, never commands."""
  if kind not in TASK_KINDS: raise ValueError('kind must be one of: '+', '.join(TASK_KINDS))
@@ -100,7 +100,10 @@ def task_create(project_id: str,target: str,kind: str='sync',name: str='',create
   return {'id':id,'status':c.execute('SELECT status FROM tasks WHERE id=?',(id,)).fetchone()[0]}
 def tasks_claim(device_id,limit=5,running=None):
  """Device: take the oldest pending tasks addressed to this device. Tasks claimed long ago by an agent that never reported are handed out again,
- except those it names in `running` (hub 1.230.0, client aihub-1.90.0): the ids of tasks it took and still works on beside its check-ins."""
+ except those it names in `running` (hub 1.230.0, client aihub-1.90.0): the ids of tasks it took and still works on beside its check-ins.
+ A project's next revision is handed out once the one before it is finished (hub 1.306.0). Until then it waits here, where _queue folds every newer
+ save into it, so ten saves in a row are at most two deploys and not ten in a line. An action, or a deploy taken back, that was asked for after that
+ revision waits with it: it would work on the files before it."""
  if running is not None and (not isinstance(running,list) or any(not isinstance(x,str) for x in running)): raise ValueError('running is a list of task ids')
  running=(running or [])[:200]; still=f" AND id NOT IN ({','.join('?'*len(running))})" if running else ''
  now=time.time(); limit=max(1,min(int(limit),20))
@@ -113,7 +116,14 @@ def tasks_claim(device_id,limit=5,running=None):
                WHERE target=? AND status='running' AND claimed<? AND id IN (SELECT task FROM board_deploy_once)"""+still,(now,device_id,now-CLAIM_TTL,*running))
   c.execute("UPDATE tasks SET status='pending',claimed=NULL WHERE target=? AND status='running' AND claimed<?"+still,(device_id,now-CLAIM_TTL,*running))
   if c.execute(f"DELETE FROM tasks WHERE status IN ('done','failed','skipped') AND finished<? AND project NOT IN {HELD_PROJECTS}",(now-rt_task_days(c)*86400,)).rowcount: _forget(c)   # 1.55.0: retention and legal holds (hubstore/holds.py)
-  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse','wake')) OR project IN (SELECT project FROM grants WHERE device=?)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
+  rows=[dict(r) for r in c.execute("SELECT * FROM tasks WHERE target=? AND status='pending' AND (?=0 OR (project='' AND kind IN ('usage_backfill','update','plan_login','rehearse','wake','undo','save_here')) OR project IN (SELECT project FROM grants WHERE device=?)) AND NOT (kind='sync' AND EXISTS (SELECT 1 FROM tasks o WHERE o.target=tasks.target AND o.project=tasks.project AND o.kind='sync' AND o.status='running')) AND NOT (kind IN ('run','deploy_setup','deploy_teardown','deploy_rollback') AND EXISTS (SELECT 1 FROM tasks o WHERE o.target=tasks.target AND o.project=tasks.project AND o.kind='sync' AND o.status='running') AND EXISTS (SELECT 1 FROM tasks w WHERE w.target=tasks.target AND w.project=tasks.project AND w.kind='sync' AND w.status='pending' AND w.created<=tasks.created)) ORDER BY created LIMIT ?",(device_id,int(_restricted(c,device_id)),device_id,limit))]
+  seen=set(); late=set(); got=[]   # one revision of a project at a time, and nothing that works in its folder before a revision that was asked for earlier
+  for r in rows:
+   if r['kind']=='sync' and r['project'] in seen: late.add(r['project']); continue
+   if r['project'] in late and r['kind'] in ('run','deploy_setup','deploy_teardown','deploy_rollback'): continue
+   if r['kind']=='sync': seen.add(r['project'])
+   got.append(r)
+  rows=got
   for r in rows: c.execute("UPDATE tasks SET status='running',claimed=? WHERE id=?",(now,r['id'])); r['status']='running'
  return rows
 def tasks_report(device_id,task_id,status,result=''):
@@ -126,7 +136,7 @@ def tasks_report(device_id,task_id,status,result=''):
   _record(c,task_id,status,text)
   row=c.execute('SELECT * FROM tasks WHERE id=?',(task_id,)).fetchone()
   after=[got for fn in REPORTED if callable(got:=fn(c,row,status,text))]
-  t=dict(row) if status=='failed' and row['kind'] not in ('check','wake') else None   # a failed check is the checks' own alert (hubstore/live_checks.py); wake: 1.258.0, a try says itself what became of it (hubstore/wake_up.py)
+  t=dict(row) if status=='failed' and row['kind'] not in ('check','wake','undo','save_here') else None   # save_here: 1.277.0, the same (hubstore/unsaved.py); a failed check is the checks' own alert (hubstore/live_checks.py); wake: 1.258.0, a try says itself what became of it (hubstore/wake_up.py); undo: 1.266.0, so does a request (hubstore/local_undo.py)
  for fn in after:
   try: fn()
   except Exception: pass

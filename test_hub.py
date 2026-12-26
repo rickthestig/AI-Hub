@@ -80,6 +80,7 @@ from hub_tests.updates_cases import *  # noqa: F401,F403
 from hub_tests.updater_cases import *  # noqa: F401,F403
 from hub_tests.alerts_people_cases import *  # noqa: F401,F403
 from hub_tests.key_hygiene_cases import *  # noqa: F401,F403
+from hub_tests.signin_rules_cases import *  # noqa: F401,F403
 from hub_tests.content_review_cases import *  # noqa: F401,F403
 from hub_tests.usage_cost_cases import *  # noqa: F401,F403
 from hub_tests.retention_cases import *  # noqa: F401,F403
@@ -196,6 +197,8 @@ from hub_tests.offline_fields_cases import *  # noqa: F401,F403  (1.209.0: offli
 from hub_tests.bisect_cases import *  # noqa: F401,F403  (1.176.0: the breaking revision)
 from hub_tests.contracts_cases import *  # noqa: F401,F403  (1.177.0: contract rehearsal)
 from hub_tests.fair_queue_cases import *  # noqa: F401,F403  (1.178.0: the fair queue)
+from hub_tests.agent_rules_cases import *  # noqa: F401,F403  (1.263.0: Rules for agents, a person's review words, several decided together)
+from hub_tests.board_plan_cases import *  # noqa: F401,F403  (1.264.0: look at the plan first, what an agent assumed)
 from hub_tests.decision_memory_cases import *  # noqa: F401,F403  (1.179.0: project decisions)
 from hub_tests.setup_package_cases import *  # noqa: F401,F403  (1.180.0: setup packages)
 from hub_tests.route_shadow_cases import *  # noqa: F401,F403  (1.181.0: routing shadow runs)
@@ -266,6 +269,43 @@ from hub_tests.look_three_cases import *  # noqa: F401,F403  (hub 1.258.1: stead
 from hub_tests.people_tasks_cases import *  # noqa: F401,F403  (hub 1.259.0: tasks for people)
 from hub_tests.progress_pages_cases import *  # noqa: F401,F403  (hub 1.260.0: a page that shows someone without an account how work stands)
 from hub_tests.outside_cases import *  # noqa: F401,F403  (hub 1.261.0: start from outside)
+from hub_tests.true_alerts_cases import *  # noqa: F401,F403  (hub 1.262.0: alerts that are true and open the thing they are about)
+from hub_tests.client_rounds_cases import *  # noqa: F401,F403  (hub 1.265.0: computers that update by themselves)
+from hub_tests.client_signatures_cases import *  # noqa: F401,F403  (hub 1.283.0: signatures on the client the hub hands out)
+from hub_tests.audit_sign_cases import *  # noqa: F401,F403  (hub 1.284.0: signed audit entries)
+from hub_tests.local_undo_cases import *  # noqa: F401,F403  (hub 1.266.0: undo on a computer)
+from hub_tests.circles_cases import *  # noqa: F401,F403  (hub 1.267.0: a run that goes in circles)
+from hub_tests.thinking_cases import *  # noqa: F401,F403  (hub 1.268.0: how hard agents think)
+from hub_tests.look_limit_cases import *  # noqa: F401,F403  (hub 1.273.0: at most so many waiting for you)
+from hub_tests.plan_room_cases import *  # noqa: F401,F403  (hub 1.274.0: when there is room)
+from hub_tests.work_log_fast_cases import *  # noqa: F401,F403  (hub 1.275.0: a Work Log that stays fast)
+from hub_tests.tool_list_cases import *  # noqa: F401,F403  (hub 1.279.0: tools and permissions)
+from hub_tests.talk_find_cases import *  # noqa: F401,F403  (hub 1.280.0: find a conversation)
+from hub_tests.look_five_cases import *  # noqa: F401,F403  (faults seen on the live hub 1.268.0)
+from hub_tests.fips_cases import *  # noqa: F401,F403  (hub 1.281.0: FIPS mode)
+from hub_tests.look_six_cases import *  # noqa: F401,F403  (faults seen on the live hub 1.280.0)
+from hub_tests.four_changes_cases import *  # noqa: F401,F403  (hub 1.269.0: What's new, Thinking, the Tools menu, two explanations)
+from hub_tests.open_doors_cases import *  # noqa: F401,F403  (hub 1.270.0: what is open to the outside, on one page)
+from hub_tests.take_out_cases import *  # noqa: F401,F403  (hub 1.271.0: take one task's work back out)
+from hub_tests.new_packages_cases import *  # noqa: F401,F403  (hub 1.272.0: a new package is looked at before it comes in)
+from hub_tests.self_runs_cases import *  # noqa: F401,F403  (hub 1.276.0: what runs by itself, on one page, and people as a step)
+from hub_tests.unsaved_cases import *  # noqa: F401,F403  (hub 1.277.0: what is not saved yet)
+from hub_tests.app_errors_cases import *  # noqa: F401,F403  (hub 1.278.0: new errors after a deploy)
+from hub_tests.quick_notes_cases import *  # noqa: F401,F403  (hub 1.292.0: quick notes)
+from hub_tests.file_lines_cases import *  # noqa: F401,F403  (hub 1.293.0: who wrote each line of a file)
+from hub_tests.canvas_cases import *  # noqa: F401,F403  (1.294.0: Canvas, the .canvas files of a project)
+from hub_tests.project_groups_cases import *  # noqa: F401,F403  (hub 1.295.0: projects in groups)
+from hub_tests.day_by_day_cases import *  # noqa: F401,F403  (hub 1.296.0: day by day)
+from hub_tests.write_ups_cases import *  # noqa: F401,F403  (hub 1.297.0: Write it up)
+from hub_tests.file_link_cases import *  # noqa: F401,F403  (hub 1.298.0: a link to one file)
+from hub_tests.file_manage_cases import *  # noqa: F401,F403  (hub 1.299.0: rename, move, copy and remove files)
+from hub_tests.find_files_cases import *  # noqa: F401,F403  (hub 1.300.0: find anything, replace everywhere)
+from hub_tests.go_through_cases import *  # noqa: F401,F403  (hub 1.301.0: one after another)
+from hub_tests.easier_to_read_cases import *  # noqa: F401,F403  (hub 1.302.0: easier to read)
+from hub_tests.diagrams_cases import *  # noqa: F401,F403  (hub 1.303.0: diagrams in Markdown)
+from hub_tests.layout_parts_cases import *  # noqa: F401,F403  (hub 1.303.0: the layout check's parts side by side)
+from hub_tests.editor_tools_cases import *  # noqa: F401,F403  (hub 1.304.0: a better editor)
+from hub_tests.my_words_cases import *  # noqa: F401,F403  (hub 1.305.0: My words, drafts, Use again)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

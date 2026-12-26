@@ -20,7 +20,7 @@ def agent_catalog(hub):
  try:
   sys.path.insert(0,here)
   import modelswitch
-  from . import tasks, text_runs
+  from . import tasks, text_runs, effort
   conf=modelswitch.load_config(); out={}; total=0
   for k,spec,_ in modelswitch.detect(conf):
    if not isinstance(k,str) or not hub.AGENT_KEY.fullmatch(k) or len(out)>=40: continue
@@ -38,19 +38,23 @@ def agent_catalog(hub):
     if text_runs.can(modelswitch,k,spec,tasks.options(hub)): out[k]['text']=True
    except text_runs.Unsure: out[k]['text']='unsure'   # it gave no answer: report_agent_models asks again soon
    except Exception: pass
+   with contextlib.suppress(Exception):   # aihub-1.98.0: whether it can be told how hard to think (effort.py, hub 1.268.0; an older hub skips it)
+    if unattended and effort.can(hub,modelswitch,k,spec): out[k]['thinks']=True
   return out
  except Exception: return {}
  finally:
   with contextlib.suppress(ValueError): sys.path.remove(here)
-def report_agent_models(hub,force=False):
+def report_agent_models(hub,force=False,version=''):
  """Tell the hub which agents and models this computer has (agent_models_report, hub 1.64.0). Looks again at most once an hour (listing OpenCode's
  models runs `opencode models`), and sends when the list changed or a day has passed; force (enrollment) sends now. Quiet for a day on a hub
- older than 1.64.0. Never raises: the receiver goes on either way. Returns what was sent, or None."""
+ older than 1.64.0. version: the hub's own, as it says at check-in (aihub-1.98.0): a hub that was updated or put back keeps other things of this than
+ the one before, so it looks and sends at once. Never raises: the receiver goes on either way. Returns what was sent, or None."""
  try:
   path=hub.CONFIG.with_name('agent-models.json'); now=time.time()
   try: st=hub.load(path) if path.exists() else {}
   except (ValueError,OSError): st={}
   if not isinstance(st,dict): st={}
+  force=force or bool(version) and version!=st.get('hub')
   if not force and (now<st.get('quiet_until',0) or now-st.get('looked',0)<3600): return None
   cat=hub.agent_catalog(); could=st.get('text') if isinstance(st.get('text'),list) else []; unsure=[k for k,v in cat.items() if isinstance(v,dict) and v.get('text')=='unsure']
   for k in unsure:   # aihub-1.96.0: a computer that just started, a full one: what it could the last time stands, and the next check-in looks again (three times), not one in an hour
@@ -61,9 +65,9 @@ def report_agent_models(hub,force=False):
   if force or digest!=st.get('digest') or now-st.get('sent',0)>86400:
    try:
     hub.api('agent_models_report',_retries=False,_timeout=30,agents=cat)
-    st.update(digest=digest,sent=now); st.pop('quiet_until',None); sent=cat
+    st.update(digest=digest,sent=now,hub=version or st.get('hub')); st.pop('quiet_until',None); sent=cat
    except RuntimeError as e:
-    if 'Unknown operation' in str(e): st['quiet_until']=now+86400
+    if 'Unknown operation' in str(e): st.update(quiet_until=now+86400,hub=version or st.get('hub'))
     else: st['looked']=0; hub.log('Could not report the agents on this computer: '+str(e)[:200])
   hub.save(path,st)
   return sent

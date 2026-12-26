@@ -71,10 +71,10 @@ hooks in hubstore/routines.py; tests: hub_tests/recipe_cases.py.
 ## Flows
 
 Hub 1.157.0 (Work Log P2). A recipe can carry a flow: up to 20 steps that run as board tasks in the recipe's project. Open it with **Flow**
-on the recipe's row (Connect devices, Tasks, Routines and saved prompts): steps are drawn in columns, so steps in the same column run side by side.
+on the recipe's row (Connect devices, Tasks, Routines and saved prompts), or make one in the project: Tools, [Runs by itself](runs-by-itself.md), New, **New flow** (1.276.0), with no routine to set up first. Steps are drawn in columns, so steps in the same column run side by side.
 
 - A step is a **task** (an agent does what its title and detail say), an **approval** (waits for you to press Approve in the flow's run;
-  no agent takes it) or a **deploy** (an agent prepares the work, then the board's usual deployment follows, held for approval as always).
+  no agent takes it, and since 1.280.2 Resume on the board does not let it go), a **task for a person** (1.276.0, below) or a **deploy** (an agent prepares the work, then the board's usual deployment follows, held for approval as always).
 - **After**: the steps it waits for. **When**: once they succeed (the default), only if one of them fails (a recovery step), or once they
   have all ended however they ended (always). **Paths**: the step runs only when the save the run starts from changed a matching path;
   otherwise it is skipped and the steps after it go on.
@@ -87,6 +87,20 @@ on the recipe's row (Connect devices, Tasks, Routines and saved prompts): steps 
 Operations: `recipe_flow_get`, `recipe_flow_set`, `recipe_flow_preview`, `recipe_flow_run`, `recipe_flow_runs`, `recipe_flow_approve`
 (portal). Code: hubstore/recipe_flows.py; tests: hub_tests/worklog_p2b_cases.py. The recipe's own schedule or trigger
 runs the recipe's job, not the flow. The flow has its own, below.
+
+### A step for a person
+
+Hub 1.276.0. Pick **Task for a person** as the kind of a step. Say what there is to do, who does it (you, somebody in the project, or somebody without an account), and how many days they have. 0 is no date.
+
+- The person gets it as an ordinary [task for people](tasks-for-people.md) once the steps before it are done, with its reminders. The days count from then. While every agent is stopped, or the project's automation is paused or outside its hours,
+  nobody is asked yet, and the run says so.
+- The flow waits until they press **Done**. What they write goes to the agents of the next steps as a quote, also through an approval in between.
+- If they are late, say they can't, leave the hub, or you cancel the task, the flow stops: the step's board task goes to Needs you, with an alert. Mark it done there and the flow goes on. Pick **Go on without them** for a step that must not stop it.
+- On the board such a step is called "For a person" with the step's name. What the person is asked does not stand there, since agents read the board.
+- Deleting the flow's routine takes the task back from the person. A run that is under way goes on with the steps it began with when you only change the flow.
+- These steps don't count towards the agent step limit.
+
+An older hub treats such a step as an approval of yours: it waits, and no agent gets it.
 
 ### Let a flow start by itself
 

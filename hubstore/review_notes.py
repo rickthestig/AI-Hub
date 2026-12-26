@@ -251,10 +251,11 @@ def _rvn_claim(ids,was,to):
   c.execute('BEGIN IMMEDIATE')
   if c.execute(f"UPDATE review_notes SET state=?,updated=? WHERE state=? AND id IN ({','.join('?'*len(ids))})",(to,time.time(),was,*ids)).rowcount!=len(ids): c.execute('ROLLBACK'); return False
  return True
-def review_notes_send(ids: list,item: str='',project_id: str='',a: int | None=None,b: int | None=None,task: str='',start_task: bool=False,_actor=None):
+def review_notes_send(ids: list,item: str='',project_id: str='',a: int | None=None,b: int | None=None,task: str='',start_task: bool=False,_actor=None,_by_hand=False):
  """Admin (portal): send your notes on a change (named as in review_guide) together to the agent that made it: as Request changes to the author
  of a waiting proposed change, or as your reply on the board task whose work it is. Notes that go to different agents go as one message each.
- start_task: where nobody answers, put one item on the board made of these notes instead. Nothing is approved, declined or deployed."""
+ start_task: where nobody answers, put one item on the board made of these notes instead. Nothing is approved, declined or deployed. A note of a person who is
+ signed in here (_by_hand, set by the hub) that reads like a rule is offered back as one (1.263.0, hubstore/lessons.py)."""
  from hubstore.admins import admin_may
  from hubstore.review_guide import _rvg_account,rvg_subject
  who=_rvg_account(_actor); role=(_actor or {}).get('role') or 'owner'
@@ -275,7 +276,7 @@ def review_notes_send(ids: list,item: str='',project_id: str='',a: int | None=No
   head=f"{len(rs)} note{'' if len(rs)==1 else 's'} on {s['title']}{' of '+project_name if project_name else ''}. The numbers are lines of that version; > marks the lines meant." if how=='board' else None
   plan.append((how,to,rs,rvn_message(rs,8000 if how=='board' else RVN_MESSAGE,head)))   # every message fits before the first one goes
  if not _rvn_claim([r['id'] for r in rows],'draft','sending'): raise ValueError('These notes are being sent already')
- sent=[]; tasks=[]
+ sent=[]; tasks=[]; offered=set()
  try:
   for how,to,rs,text in plan:
    board=''
@@ -291,12 +292,15 @@ def review_notes_send(ids: list,item: str='',project_id: str='',a: int | None=No
    now=time.time()
    with connect() as c:
     c.execute(f"UPDATE review_notes SET state='sent',scope=?,sent=?,sent_to=?,sent_version=?,board_task=?,updated=? WHERE id IN ({','.join('?'*len(rs))})",(s['scope'],now,_cut(to['to'],200),s['version'],board,now,*[r['id'] for r in rs]))
+    if _by_hand is True:   # each note by itself, never the message with the quoted lines of the change
+     from hubstore.lessons import lessons_from_person
+     offered|=set(lessons_from_person(c,s['project'],s['title'],[r['note'] for r in rs],'You (portal)' if not _actor else str(_actor.get('name') or 'admin'),now))
    sent+=[r['id'] for r in rs]
    if how=='task' and s['proposal']: _rvn_on_record(s,text,_actor)
  finally:
   left=[r['id'] for r in rows if r['id'] not in sent]
   if left: _rvn_claim(left,'sending','draft')
- return dict(sent=len(sent),to=[to['to'] for _,to,_,_ in plan],tasks=tasks,how=[how for how,_,_,_ in plan],held=next((to['held'] for _,to,_,_ in plan if to.get('held')),''))
+ return dict(sent=len(sent),to=[to['to'] for _,to,_,_ in plan],tasks=tasks,how=[how for how,_,_,_ in plan],held=next((to['held'] for _,to,_,_ in plan if to.get('held')),''),**({'offered':len(offered)} if offered else {}))
 def _rvn_on_record(s,text,actor):
  """A board task's change that still waits for a yes: the decision's history says that changes were asked for, too."""
  try:

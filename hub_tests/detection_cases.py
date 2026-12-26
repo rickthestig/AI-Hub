@@ -42,7 +42,7 @@ class DetectionRuleTests(Base):
   self.assertEqual((case['id'],case['rule'],case['severity'],case['state'],case['count']),(cid,'mass_delete','high','open',25))
   self.assertEqual(case['key'],'dk_test'); self.assertIn('removed 25 files',case['summary'])
   got=store.detection_case_get(cid); self.assertEqual(len(got['evidence']),3); self.assertTrue(all(e['hash'] for e in got['evidence']))
-  self.assertEqual([e[0] for e in self.sent],['detections']); self.assertIn('(high)',self.sent[0][1]); self.assertEqual(self.sent[0][3]['open'],'#settings/security')
+  self.assertEqual([e[0] for e in self.sent],['detections']); self.assertIn('(high)',self.sent[0][1]); self.assertEqual(self.sent[0][3]['open'],'#settings/security/detect')
   rec('memory_delete',target='other'); self.assertEqual(tick(),[]); [case]=cases()   # still open: added, no second alert
   self.assertEqual((case['count'],case['entries']),(26,4)); self.assertEqual(len(self.sent),1)
  def test_a_copied_key_a_new_network_and_an_old_key(self):
@@ -143,7 +143,7 @@ class DetectionCaseTests(Base):
  def test_alerts_wiring_and_the_compliance_entry(self):
   from hubstore import notify, notify_send, webhooks
   self.assertIn('detections',notify.NT_EVENTS); self.assertIn('detections',notify.NT_PRESET_EVENTS['security']); self.assertIn('detections',notify.NT_PRESET_EVENTS['problems'])
-  self.assertEqual(notify_send.NT_ROUTES['detections'],'#settings/security'); self.assertEqual(webhooks.WH_TYPES['detection.opened'],'detections')
+  self.assertEqual(notify_send.NT_ROUTES['detections'],'#settings/security/detect'); self.assertEqual(webhooks.WH_TYPES['detection.opened'],'detections')
   by={e['id']:e for e in store.compliance_report(verify_audit=False)['controls']}
   self.assertEqual(by['detections']['status'],'on'); self.assertIn('SI-4',by['detections']['nist'])
   store.detection_settings_set(on=False); by={e['id']:e for e in store.compliance_report(verify_audit=False)['controls']}

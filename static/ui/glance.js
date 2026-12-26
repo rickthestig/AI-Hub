@@ -40,7 +40,7 @@ function computersTile(pcs) {
   const list = el('ul', 'glance-list');
   for (const pc of [...real].sort((a, b) => lastSeen(b) - lastSeen(a)).slice(0, 4)) {
     const li = el('li', isOnline(pc) ? 'is-on' : '');
-    li.append(el('i', 'glance-dot'), el('span', 'glance-name', String(pc.name || 'Computer')), el('span', 'muted', isOnline(pc) ? 'online' : ago(lastSeen(pc))));
+    li.append(el('i', 'glance-dot'), el('span', 'glance-name', String(pc.name || 'Computer')), el('span', 'muted', isOnline(pc) ? 'online' : pc.uses === 'sleeps' && window.computerUse ? window.computerUse.word(pc) : ago(lastSeen(pc))));
     list.append(li);
   }
   if (real.length > 4) list.append(el('li', 'muted', `and ${real.length - 4} more`));
@@ -55,7 +55,7 @@ function waitingTile(status, codes) {
   const items = [];
   if (codes.length) items.push([`${plural(codes.length, 'computer')} waiting for sign-in approval`, 'Approve', openView('connections-tab')]);
   if (status.handoffs_pending) items.push([`${plural(status.handoffs_pending, 'handoff')} not picked up yet`, 'Status', openView('status-tab')]);
-  if (status.tasks_failed_7d) items.push([`${plural(status.tasks_failed_7d, 'device task')} failed this week`, 'Status', openView('status-tab')]);
+  if (status.tasks_failed_7d) items.push([`${plural(status.tasks_failed_7d, 'device task')} still ${status.tasks_failed_7d === 1 ? 'fails' : 'fail'}`, 'What is wrong', openWrong]);
   const bk = status.backup;
   if (bk && (bk.last_error || (bk.enabled && (!bk.last_ok || Date.now() / 1000 - bk.last_ok > 2 * 3600 * (bk.hours || 24))))) items.push([bk.last_error ? 'The last backup failed' : 'No recent backup', 'What is wrong', openWrong]);
   // 1.258.1: what has a line of its own above is not said again; the hub's alerts come first in warnings, in the same order
