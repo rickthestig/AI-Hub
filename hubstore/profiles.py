@@ -227,7 +227,7 @@ def _map_arg(mapping):
  return out
 
 class _Plan:
- def __init__(self): self.steps = []; self.warnings = []; self.lost = []
+ def __init__(self): self.steps = []; self.warnings = []; self.lost = []; self.refused = []
  def add(self, section, what, before, after, run): self.steps.append(dict(section=section, what=what, before=before, after=after, run=run))
  def warn(self, section, text): self.warnings.append(dict(section=section, text=text))
 
@@ -265,7 +265,8 @@ def _routing_rules_in(c, p, raw, where, by_host, mapping, cur):
   if lost: p.warn('routing', f'{where}: {lost} is not a computer on this hub, so it was left out of the allowed computers'); p.lost.append(lost)
   else: comps.append(loc)
  if rules.get('computers') and not comps:
-  raise ValueError(f'{where}: none of the allowed computers is on this hub, and an empty list means any computer: map them to your computers')
+  p.refused.append(f'{where}: none of the allowed computers is on this hub, and an empty list means any computer: map them to your computers')   # 1.329.0: the check still answers, so its page can ask which computer is meant
+  return cur
  rules['computers'] = comps
  for role, v in (rules.get('roles') or {}).items():
   if not isinstance(v, dict): raise ValueError(f'{where}: role {role} is an object')
@@ -351,13 +352,13 @@ def profile_check(text: str = '', starter: str = '', map: dict | None = None):
  """Admin (owner): read a profile (pasted text, or starter: one of profile_starters) without loading it. map: {"old host": "new host"} to
  name this hub's computers for the profile's. Returns sha256, sections, changes (section, what, before, after), warnings (what is skipped
  and why), missing_hosts (computers named in the profile that this hub does not have: map them), hosts (this hub's computer names, to map
- to) and unchanged. A profile that is not valid, or holds a setting a profile may not set, is refused with why."""
+ to), unchanged, and refused (why it cannot be loaded until its computers are mapped). A profile that is not valid, or holds a setting a profile may not set, is refused with why."""
  mapping = _map_arg(map); text, source = _source(text, starter); settings = _parse(text)
  with connect() as c:
   p = _plan(c, settings, mapping)
   by_id, _ = _hosts(c)
  return dict(source=source, sha256=_sha(settings), sections=sorted(settings), changes=_steps_view(p), warnings=p.warnings,
-             missing_hosts=sorted(set(p.lost)), hosts=sorted(set(by_id.values()), key=str.lower), unchanged=not p.steps)
+             missing_hosts=sorted(set(p.lost)), hosts=sorted(set(by_id.values()), key=str.lower), unchanged=not p.steps and not p.refused, refused=p.refused)
 
 # ---- loading and rolling back ----------------------------------------------------------------------------------------------------------------
 def _snapshot(c):
@@ -399,6 +400,7 @@ def profile_apply(text: str = '', starter: str = '', map: dict | None = None, ex
  with connect() as c:
   if _multi_user(c) and _actor and (_actor.get('role') or '') != 'owner': raise PermissionError('Only an owner loads a profile')
   p = _plan(c, settings, mapping); snap = _snapshot(c)
+ if p.refused: raise ValueError(p.refused[0])
  if not p.steps: return dict(version=None, changes=[], warnings=p.warnings, sections=[], unchanged=True)
  for s in p.steps:
   if not s['run']: continue

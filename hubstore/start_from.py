@@ -216,12 +216,22 @@ def _reset_sign_in(path):
    except sqlite3.OperationalError: pass   # a table an older hub did not have
   c.commit()
  finally: c.close()
+def _end_invites(path):
+ """1.332.0: a backup may hold an invite link as open that was used or taken back since it was made, so every one ends in the staged copy (hubstore/invites.py)."""
+ c=sqlite3.connect(path)
+ try:
+  for sql in ("UPDATE invite_links SET state='ended',ended=strftime('%s','now')+0.0,why='the hub started from a backup',code='' WHERE state='open'",'DELETE FROM person_ceremonies'):
+   try: c.execute(sql)
+   except sqlite3.OperationalError: pass   # a backup from before 1.332.0
+  c.commit()
+ finally: c.close()
 def use(reset_sign_in=False):
  """The owner's yes: this hub starts from the opened backup at its next start. Returns what will happen."""
  _need_available(); st=_state()
  if not st.get('opened') or not _f('PLAIN').exists(): raise ValueError('Open the backup first')
  if not isinstance(reset_sign_in,bool): raise ValueError('reset_sign_in must be true or false')
  if reset_sign_in: _reset_sign_in(_f('PLAIN'))
+ _end_invites(_f('PLAIN'))
  _write(_f('READY'),dict(at=time.time(),name=st['name'],reset_sign_in=reset_sign_in,summary=st['opened']))
  return dict(ready=True,restart=True)
 def restart_soon(delay=1.5):

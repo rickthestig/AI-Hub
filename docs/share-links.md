@@ -8,7 +8,7 @@ Share links are **off** until an owner turns them on.
 ## Turn them on
 
 Settings, Security, Access and API, **Pages people outside can open**: press **Turn them on** (owners). The same panel lists every link on the hub, and
-**Turn all of them off** stops all of them at once. Since hub 1.260.0 this one switch also holds for [progress pages](progress-page.md), which show how work stands
+**Turn all of them off** stops all of them at once. It stops every [page online](put-it-online.md) too, which has a switch of its own. Since hub 1.260.0 this one switch also holds for [progress pages](progress-page.md), which show how work stands
 and no files. No link and no page exists until an owner makes one. Owners and security admins can turn them off; only owners turn them on, with a fresh sign-in since hub 1.260.0. Turning them
 back on opens each link and each progress page again that was not turned off by itself and has not ended. The hub says how many first.
 

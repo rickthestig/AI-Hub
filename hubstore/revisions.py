@@ -323,7 +323,7 @@ def checkpoints_prune(project_id: str,keep_last: int=30,keep_days: float=0,dry_r
   if dry_run:
    # What would remain: every checkpoint except these rows.
    gone={r['revision'] for r in rows}
-   for proj,rev,m in c.execute('SELECT project,revision,manifest FROM checkpoints'):
+   for proj,rev,m in c.execute('SELECT project,revision,manifest FROM checkpoints UNION ALL SELECT project,revision,manifest FROM project_bin_history'):
     if proj==project_id and rev in gone: continue
     hashes.difference_update(json.loads(m).values())
    out['bytes']=_drop_blobs(c,hashes,False); return out
@@ -343,7 +343,7 @@ def project_archive(project_id: str,archived: bool=True):
 PROJECT_TABLES=('checkpoints','pruned','project_flags','homes','tasks','handoffs','protected','grants','project_limits','deploy_rules','file_versions','locks','scratch','project_members','group_projects','removal_guard','removal_asks','secret_check_projects','approval_grants','approval_decisions','revision_names','review_reads','review_notes')   # the last three: 1.243.0 (hubstore/revision_names.py, review_guide.py)
 # Not usage_tokens or hold_copies: past usage totals outlive the project, and copies kept for a legal hold (a person's hold covers their keys'
 # rows in any project) stay until an owner clears them (legal_hold_copies_clear) or deletes the project's data (project_data_delete).
-_PROJECT_MAYBE=('experiments','exp_trials','plugin_items','plugin_asks','alert_faults','project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items','rule_misses','flow_start_log','task_templates','git_work','git_work_items','preview_openings','preview_open_projects','cloud_projects','lesson_more','session_looks','cloud_runs','hh_quiet','hh_asked','hh_seen','again','agent_asks','ready_marks','project_copies','outside_calls','outside_doors','local_undo_folders','local_undo_asks','dm_decisions','board_lessons','board_plans','board_assumed','take_outs','np_looks','np_fine','np_base','look_limits','look_told','unsaved_folders','unsaved_asks','app_error_watch','app_error_looks','app_errors','bi_projects','bi_runs','bi_holes','project_looks','write_ups','pl_leads','pl_says','pl_turns','pl_work','pl_notes','pl_asks','pl_helps','pl_stuck','at_settings','at_runs','at_finds','project_tools','project_tools_off')   # at_settings, at_runs, at_finds: 1.322.0 (hubstore/app_tester.py); project_looks: 1.295.0 (hubstore/project_groups.py); write_ups: 1.297.0 (hubstore/write_ups_store.py); app_error_watch, app_error_looks, app_errors: 1.278.0 (hubstore/app_errors.py); unsaved_folders, unsaved_asks: 1.277.0 (hubstore/unsaved.py); look_limits, look_told: 1.273.0 (hubstore/look_limit.py); np_looks, np_fine, np_base: 1.272.0 (hubstore/new_packages.py); take_outs: 1.271.0 (hubstore/take_out.py); board_plans and board_assumed: 1.264.0; dm_decisions and board_lessons: 1.263.0, they stayed behind before   # outside_calls and outside_doors: 1.261.0 (hubstore/outside_store.py); project_copies: 1.255.0 (hubstore/project_copy.py); ready_marks: 1.254.0 (hubstore/project_ready.py); agent_asks: 1.251.0 (hubstore/agent_asks.py); provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0; rule_misses and flow_start_log: 1.242.0; task_templates: 1.244.0; git_work: 1.245.0; cloud_projects and cloud_runs: 1.247.0; hh_quiet, hh_asked and hh_seen: 1.248.0 (hubstore/hub_health.py); again: 1.249.0 (hubstore/again.py)
+_PROJECT_MAYBE=('first_plans','experiments','exp_trials','plugin_items','plugin_asks','alert_faults','project_state_settings','sso_members','agent_status','agent_save_problems','provenance_records','event_rules','event_rule_runs','planted_items','rule_misses','flow_start_log','task_templates','git_work','git_work_items','preview_openings','preview_open_projects','cloud_projects','lesson_more','session_looks','cloud_runs','hh_quiet','hh_asked','hh_seen','again','agent_asks','ready_marks','project_copies','outside_calls','outside_doors','local_undo_folders','local_undo_asks','dm_decisions','board_lessons','board_plans','board_assumed','take_outs','np_looks','np_fine','np_base','look_limits','look_told','unsaved_folders','unsaved_asks','app_error_watch','app_error_looks','app_errors','bi_projects','bi_runs','bi_holes','project_looks','write_ups','pl_leads','pl_says','pl_turns','pl_work','pl_notes','pl_asks','pl_helps','pl_stuck','at_settings','at_runs','at_finds','project_tools','project_tools_off')   # at_settings, at_runs, at_finds: 1.322.0 (hubstore/app_tester.py); project_looks: 1.295.0 (hubstore/project_groups.py); write_ups: 1.297.0 (hubstore/write_ups_store.py); app_error_watch, app_error_looks, app_errors: 1.278.0 (hubstore/app_errors.py); unsaved_folders, unsaved_asks: 1.277.0 (hubstore/unsaved.py); look_limits, look_told: 1.273.0 (hubstore/look_limit.py); np_looks, np_fine, np_base: 1.272.0 (hubstore/new_packages.py); take_outs: 1.271.0 (hubstore/take_out.py); board_plans and board_assumed: 1.264.0; dm_decisions and board_lessons: 1.263.0, they stayed behind before   # outside_calls and outside_doors: 1.261.0 (hubstore/outside_store.py); project_copies: 1.255.0 (hubstore/project_copy.py); ready_marks: 1.254.0 (hubstore/project_ready.py); agent_asks: 1.251.0 (hubstore/agent_asks.py); provenance_records: 1.128.0 (hubstore/provenance.py); event_rules: 1.233.0; planted_items: 1.234.0; rule_misses and flow_start_log: 1.242.0; task_templates: 1.244.0; git_work: 1.245.0; cloud_projects and cloud_runs: 1.247.0; hh_quiet, hh_asked and hh_seen: 1.248.0 (hubstore/hub_health.py); again: 1.249.0 (hubstore/again.py)
 def _del_maybe(c,sql,args):
  try: c.execute(sql,args)
  except sqlite3.OperationalError: pass
@@ -357,6 +357,8 @@ def _project_delete_in(c,project_id):
  from hubstore.people_store import pt_forget
  from hubstore.progress_store import pp_forget
  pp_forget(c,'project=?',(project_id,))   # 1.260.0: its pages for people outside (hubstore/progress_store.py): their addresses open nothing any more
+ from hubstore.online_store import on_forget
+ on_forget(c,'project=?',(project_id,))   # 1.333.0: its pages online (hubstore/online_store.py): gone with it
  pt_forget(c,'project=?',(project_id,))   # 1.259.0: its tasks for people (hubstore/people_store.py); work elsewhere that waited for one stays held
  from hubstore.quick_notes import qn_project_gone
  qn_project_gone(c,project_id)   # 1.292.0: a person's note stays theirs, without the project
@@ -376,11 +378,17 @@ def _project_delete_in(c,project_id):
  c.execute('DELETE FROM search_heads WHERE project=?',(project_id,))
  c.execute('DELETE FROM projects WHERE id=?',(project_id,)); _forget(c)   # its full task logs and deploy record
  return hashes
-def project_delete(project_id: str,confirm: str=''):
- """Admin: permanently delete a project, its whole history and any stored files nothing else uses. `confirm` must repeat the project id.
+def project_delete(project_id: str,confirm: str='',bin: bool=False,_actor=None):
+ """Admin: delete a project, its whole history and any stored files nothing else uses. `confirm` must repeat the project id. bin=true (what the portal asks
+ for, hub 1.328.0) keeps it in the bin for 30 days, where project_bin_back brings it back; without it the delete is final.
  Refused while a legal hold covers the project (hub 1.55.0)."""
  if confirm!=project_id: raise ValueError('To delete a project, pass its id again as confirm')
+ if not isinstance(bin,bool): raise ValueError('bin must be true or false')
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); project(c,project_id)
+  c.execute('BEGIN IMMEDIATE'); p=project(c,project_id)
+  if bin:
+   from hubstore.admins import admin_name   # here, not at the top: both come later (store.py MODULES)
+   from hubstore.project_bin import bin_put
+   return bin_put(c,p,admin_name(_actor))
   hashes=_project_delete_in(c,project_id)
   return {'deleted':True,'bytes':_drop_blobs(c,_unreferenced(c,hashes),True)}

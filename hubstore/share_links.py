@@ -188,12 +188,15 @@ def share_links_get(project_id: str='',_actor=None):
    may_make=_sl_role(_actor)=='owner',may_stop=_sl_role(_actor) in ('owner','security'))
 def share_links_hub_set(on: bool,_actor=None):
  """Admin (portal): turn share links and progress pages on or off for the whole hub. Owners turn them on, with a fresh sign-in (1.260.0, hubweb/progress_ops.opens), since each
- one that was not turned off by itself and has not ended opens again; owners and security admins turn them off, which stops every one at once."""
+ one that was not turned off by itself and has not ended opens again; owners and security admins turn them off, which stops every one at once, and pages online with them (1.333.0)."""
  if not isinstance(on,bool): raise ValueError('on must be true or false')
  if on: _owner_actor(_actor)
  else: _sl_owner_or_security(_actor,'turn share links off')
  with connect() as c:
   c.execute('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(SL_META,'1' if on else '0'))
+  if not on:   # 1.333.0: "every one" holds for pages online too; they have a switch of their own to come back by (hubstore/online_pages.py)
+   from hubstore.online_pages import online_all_off
+   online_all_off(c)
  return share_links_get('',_actor)
 def share_link_create(project_id: str,label: str='',expires_days: int=SL_DEFAULT_DAYS,revision: int | None=None,include: list | str | None=None,
                       exclude: list | str | None=None,history: bool=False,_actor=None):

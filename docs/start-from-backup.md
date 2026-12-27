@@ -44,6 +44,13 @@ python -m hubstore.start_from status
 python -m hubstore.start_from cancel
 ```
 
+Without Docker (`deploy/host`), run it in the hub's folder with its own Python and tell it where the hub's data and web token are, as in your
+`config.json` (these are the defaults on Linux and macOS):
+
+```
+AI_DATA=~/.ai-hub/data WEB_TOKEN_FILE=~/.ai-hub/secrets/web-token .venv/bin/python -m hubstore.start_from stage FILE
+```
+
 Then restart the hub. `stage` runs the same checks as the page.
 
 ## What comes along, and what does not
@@ -51,7 +58,8 @@ Then restart the hub. `stage` runs the same checks as the page.
 - **Stored secrets encrypted at rest** (authenticator secret, saved tokens and keys the hub keeps): they open on the new hub. The new hub's
   web token is different, so the data key is wrapped again under it with the recovery key, as `python -m hubstore.atrest unlock` does.
   The recovery key stays the same: keep using the one you wrote down for the old hub.
-- **Sealed secrets** (chat app signing secrets, webhook addresses and signing secrets): they come along only when the old hub's encrypted
+- **Sealed secrets** (chat app signing secrets, webhook addresses and signing secrets, the keys of projects linked to another hub, of jobs
+  taken from one and of its marketplace): they come along only when the old hub's encrypted
   backups carried their key ([full-backups.md](full-backups.md#carried-secrets)). The new hub keeps that key wrapped under its own web
   token (meta row `sealed_carried`) and opens old values with it; a hub moved again carries it on. Otherwise enter them again, as the
   portal asks.

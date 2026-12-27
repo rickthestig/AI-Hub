@@ -240,5 +240,5 @@ def offsite_alerts(c,now):
     out.append(('offsite-fetch:'+t['id'],'warn',f"The {label(c,t)} has not fetched its off-disk backup copy for {round((now-r['made'])/3600)} hours (aihub.py backups pull)"))
    held=_json_meta(c,'offsite_held:'+t['id'],{})
    if held.get('damaged'): out.append(('offsite-held:'+t['id'],'error',f"The {label(c,t)} reports {len(held['damaged'])} off-disk backup copy file(s) that no longer match what arrived (newest {held['damaged'][-1]}): its disk may be failing, and those copies cannot be trusted for a restore"))
- if not _meta(c,'offsite_key_saved'): out.append(('offsite-key','warn','Write down the recovery key for off-disk copies (Status, Off-disk copies): without it no copy can be opened'))
+ if not _meta(c,'offsite_key_saved'): out.append(('offsite-key','warn','Write down the recovery key for off-disk copies (Settings, Data, Off-disk copies): without it no copy can be opened'))
  return out

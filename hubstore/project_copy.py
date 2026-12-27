@@ -68,7 +68,7 @@ PC_LEFT={why:tuple(tables.split()) for why,tables in {
  'what was done and seen there, not a setting':'''ac_events again alert_faults audit audit_trail agent_results agent_save_problems agent_status board_settings_changes cn_rehearsals detection_cases detection_evidence event_rule_runs
   flight_records flow_start_log handoffs hold_copies hub_answers lesson_more board_lessons memory_marks opencode_setup_runs plugin_runs recipe_flow_runs release_good release_runs removal_asks rule_misses
   route_counts session_looks storage_measure storage_alerts task_logs text_runs undo_bin usage_tokens webhook_events hh_asked hh_quiet hh_seen review_notes review_reads ready_marks agent_asks outside_calls
-  meaning_vectors planted_items sb_bundles write_ups pl_leads pl_says pl_turns pl_work pl_notes pl_asks pl_helps pl_stuck experiments exp_trials''',   # the hub works out meaning_vectors and planted_items again by itself
+  meaning_vectors planted_items sb_bundles write_ups first_plans pl_leads pl_says pl_turns pl_work pl_notes pl_asks pl_helps pl_stuck experiments exp_trials''',   # the hub works out meaning_vectors and planted_items again by itself
  'the board and what is under way: a copy has no work':'''ac_holds board_disk_holds board_folders board_groups board_intent board_previews board_replays board_tasks board_tools change_proposals clashes cl_attempts
   cloud_runs conv_carry conversations git_ci_holds in_incidents in_remedies in_signals live_check_holds locks mp_requests prompt_handoffs release_holds release_part_holds release_parts scratch tasks tk_sessions
   look_told tracker_items worker_receipts od_drafts od_plans di_pages impact_flags peer_holds task_templates people_tasks people_from board_plans board_assumed take_outs np_fine''',
@@ -76,7 +76,7 @@ PC_LEFT={why:tuple(tables.split()) for why,tables in {
   fx_instances live_check_results dep_checks dep_entries dep_projects readme_refresh readme_runs retention''',
  'work that starts by itself starts off':'event_rules recipes routines later_sends outside_doors',
  'links to other places start off':'''git_ci git_conflicts git_link_files git_link_revs git_link_signing git_links git_proposals git_push_offers git_stages git_work git_work_items peer_conflicts peer_gone peer_link_files
-  peer_links peer_marks peer_rewinds peer_shares pj_inbound pj_jobs share_links progress_pages progress_steps progress_notes impact_uses related_projects webhooks''',
+  peer_links peer_marks peer_rewinds peer_shares peer_taken pj_inbound pj_jobs share_links online_pages progress_pages progress_steps progress_notes impact_uses related_projects webhooks''',
  'given to that project by a person: the copy asks again':'project_limits project_tools project_tools_off approval_grants approval_decisions allow_links board_skip conv_carry_rules cloud_projects preview_open_projects preview_openings od_devices',
  'people: a copy has no members, and what each of them set for themselves stays theirs':'project_members group_projects sso_members talks usage_alert_rules quick_notes',
  'what a computer keeps for itself of that project\'s own folder':'local_undo_folders local_undo_asks',   # 1.266.0 (hubstore/local_undo.py)
@@ -85,6 +85,7 @@ PC_LEFT={why:tuple(tables.split()) for why,tables in {
  'the break-in test starts off in a copy, and what it found belongs to that project':'bi_projects bi_runs bi_holes',   # 1.325.0 (hubstore/break_in.py)
  'what the app tester found in that project, and its switch, which spends: a copy starts with it off':'at_settings at_runs at_finds',   # 1.322.0 (hubstore/app_tester.py)
  'secrets stay where they are':'secret_names secret_presence',
+ 'a project in the bin is no project to copy':'project_bin project_bin_rows project_bin_history',   # 1.328.0 (hubstore/project_bin.py)
  'the hold covers that project; the audit line names both':'legal_holds',
  'archived or not is that project\'s own':'project_flags',
  'what plugins keep and asked for in that project: a copy starts empty':'plugin_items plugin_asks',   # 1.310.0 (hubstore/plugin_store.py)

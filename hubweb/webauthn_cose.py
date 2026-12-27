@@ -44,3 +44,6 @@ def key_from_attestation(attestation_object,rp_id):
  n=struct.unpack('>H',auth[53:55])[0]; cred=auth[55:55+n]; cose,_=_cbor(auth,55+n)
  if len(cred)!=n or not isinstance(cose,dict): raise ValueError('Attestation data is malformed')
  return cred,cose_to_spki(cose)
+def flags(attestation_object):
+ """The authenticator's flags in an attestationObject key_from_attestation took (hub 1.332.0): 1 present, 4 verified, 64 a credential follows."""
+ obj,_=_cbor(attestation_object); return obj['authData'][32]

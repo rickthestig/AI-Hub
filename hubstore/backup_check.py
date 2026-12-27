@@ -14,7 +14,7 @@ TEST_SAMPLE=64; TEST_SAMPLE_BYTES=256<<20; TEST_BIG_SAMPLE=2   # files read back
 LABEL_COUNTS=dict(projects='SELECT count(*) FROM projects',checkpoints='SELECT count(*) FROM checkpoints',files='SELECT count(*) FROM blobs',
  file_bytes='SELECT coalesce(sum(size),0) FROM blob_sizes',big_files='SELECT count(DISTINCT hash) FROM big_blobs WHERE complete IS NOT NULL',
  people='SELECT count(*) FROM users',keys='SELECT count(*) FROM tokens',skills='SELECT count(*) FROM skills',
- memories='SELECT count(*) FROM memories')
+ memories='SELECT (SELECT count(*) FROM memories)+(SELECT count(*) FROM hub_memories)')   # 1.329.0: the ones for the whole hub too
 def _backup_counts(c):
  out={}
  for name,sql in LABEL_COUNTS.items():

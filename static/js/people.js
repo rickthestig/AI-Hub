@@ -32,7 +32,7 @@ function peopleForget(){peopleCache=null}   // the hub mode or the people change
 if(!window.__AIHUB_BUNDLED){
 {const s=document.createElement('script');s.src=new URL('sso.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
 {const s=document.createElement('script');s.src=new URL('admins.js',document.currentScript.src).href;s.async=false;document.head.append(s)}
-for(const f of ['groups.js','scim.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;s.async=false;document.head.append(s)}
+for(const f of ['groups.js','scim.js','invites.js']){const s=document.createElement('script');s.src=new URL(f,document.currentScript.src).href;s.async=false;document.head.append(s)}
 }
 function peopleRefreshWork(){if(typeof locksRender==='function')locksRender();if(typeof scratchRender==='function')scratchRender()}   // a member change can end their locks and intents (hub 1.32.1)
 
@@ -40,7 +40,7 @@ function peopleRefreshWork(){if(typeof locksRender==='function')locksRender();if
 function peopleBuild(pane){
   if($('settings-people'))return;
   const p=el('article',undefined,'panel');p.id='settings-people';
-  p.append(el('h3','People'),el('p','Everyone besides you who works on this hub. A person\'s role here is the most they may do in any project; each project\'s Settings tab, Members, says which projects they use and with which role. People work through keys you make for them (Connections, Add a computer, which asks whose key it is), or sign in themselves through your company\'s sign-in provider and make their own (Team sign-in, below).','muted small-note'));
+  p.append(el('h3','People'),el('p','Everyone besides you who works on this hub. A person\'s role here is the most they may do in any project; each project\'s Settings tab, Members, says which projects they use and with which role. People work through keys you make for them (Connections, Add a computer, which asks whose key it is), or sign in themselves and make their own: with a passkey from a link you send them (Invite links, below), or through your company\'s sign-in provider (Team sign-in).','muted small-note'));
   const form=el('form');form.id='people-add-form';
   const name=document.createElement('input');name.id='people-add-name';name.required=true;name.maxLength=80;name.autocomplete='off';name.placeholder='Sam Rivera';
   const note=document.createElement('input');note.id='people-add-note';note.maxLength=300;note.autocomplete='off';note.placeholder='Optional';
@@ -110,6 +110,7 @@ async function peopleLoad(pane,fresh){
   if(!rows.length)rows.push(el('p','Nobody else yet. Add a person above.','muted small-note'));
   list.replaceChildren(...rows);
   fold(list,{keep:8,noun:'people',key:'people-list'});
+  if(typeof invitesRender==='function')await invitesRender(pane);   // Invite links (static/js/invites.js, hub 1.332.0)
   if(typeof groupsRender==='function')await groupsRender(pane);   // Groups (static/js/groups.js, hub 1.46.0)
   if(typeof ssoRender==='function')await ssoRender(pane);   // Team sign-in (static/js/sso.js, hub 1.44.0)
   if(typeof scimRender==='function')await scimRender(pane);   // Provisioning (static/js/scim.js, hub 1.46.0)

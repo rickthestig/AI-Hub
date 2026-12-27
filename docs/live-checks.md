@@ -53,7 +53,8 @@ A `computer` check runs a command on a computer, on a fresh copy of the revision
    is turned away with the check's name and what failed, and nothing is saved. The portal's own saves are never turned away; their deploy
    waits instead.
 3. Each home computer's deploy waits as "held" while the checks run. The project's deploy status says so.
-4. When every check passes, the deploy goes on its own, unless the project's own deploy rule asks for a yes anyway.
+4. When every check passes, the deploy goes on its own, unless the project's own deploy rule asks for a yes anyway. A yes given while the
+   checks still run sends the revision at once, without waiting for them; Approvals says so (hub 1.329.0).
 5. When a check fails, the deploy stays held, the failure is on the deploy status and in the audit trail's problems, and one alert goes out
    for that revision (event: Deploys, also to Alerts; on a hub for more than one person, to the project's maintainers too). Settings,
    Approvals shows the deploy with what failed; a yes sends it anyway.

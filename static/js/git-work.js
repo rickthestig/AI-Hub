@@ -1,4 +1,4 @@
-/* Work from GitHub or GitLab (hub 1.245.0, hubstore/git_work.py, docs/git-work.md): the part of a project's Git link panel where a person chooses
+/* Work from GitHub, GitLab or Azure DevOps (hub 1.245.0, hubstore/git_work.py, docs/git-work.md): the part of a project's Git link panel where a person chooses
    whether issues, failed checks and pull requests there become work on the board, tries it without adding anything, sees what the last look found
    and picks one by hand. A person's own page draws the same for the projects they are in (static/js/me-git-work.js), so gitWorkDraw takes what
    differs in `io`: call(name,args) (set, try, list, take, item, look), draw(answer,draft) to show an answer of the same shape, again(draft) to read it
@@ -17,17 +17,19 @@ function gitWorkOut(url,text){
   if(typeof url!=='string'||!/^https?:\/\//.test(url))return gitWorkNode('span',text);
   const a=gitWorkNode('a',text);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;
 }
-function gitWorkName(r){return r.kind==='build'?`${GIT_WORK_KINDS.build} ${r.ref}`:`${GIT_WORK_KINDS[r.kind]||r.kind} #${r.ref}`}
+function gitWorkName(r,w){return r.kind==='issue'&&w?`${w.Issue} #${r.ref}`:r.kind==='build'?`${GIT_WORK_KINDS.build} ${r.ref}`:`${GIT_WORK_KINDS[r.kind]||r.kind} #${r.ref}`}
+/* What this forge calls an issue and a label (1.330.0: a work item and a tag at Azure DevOps). */
+function gitWorkWords(g){const w=g.words||{},issue=w.issue||'issue';return {issue,Issue:issue[0].toUpperCase()+issue.slice(1),label:w.label||'label',an:issue==='issue'?'An':'A'}}
 function gitWorkCount(n,one,many){return n+' '+(n===1?one:many||one+'s')}
 /* The choices, as a form. Returns {box, values()} so that Try it can use what is not saved yet. */
 function gitWorkForm(g,io,s){
-  const F=g.forge,box=gitWorkNode('div',undefined,'git-work-form'),off=!io.edit,sub=[];
+  const F=g.forge,W=gitWorkWords(g),box=gitWorkNode('div',undefined,'git-work-form'),off=!io.edit,sub=[];
   const note=t=>gitWorkNode('p',t,'muted small-note');
   const part=(l,...more)=>{const d=gitWorkNode('div',undefined,'git-work-part');d.append(l,...more);box.append(d);return d};
-  const [il,issues]=gitWorkCheck('Issues',s.issues,off);
-  const pick=gitWorkNode('select');for(const [v,t] of [['label','with the label'],['assignee','given to the account'],['hand','only the ones I pick below']]){const o=gitWorkNode('option',t);o.value=v;pick.append(o)}
-  pick.value=s.pick;pick.setAttribute('aria-label','Which issues');
-  const label=gitWorkText(s.label,100,'agent'),who=gitWorkText(s.assignee,100,'account name');label.setAttribute('aria-label','Label');who.setAttribute('aria-label','Account name');
+  const [il,issues]=gitWorkCheck(W.Issue+'s',s.issues,off);
+  const pick=gitWorkNode('select');for(const [v,t] of [['label','with the '+W.label],['assignee','given to the account'],['hand','only the ones I pick below']]){const o=gitWorkNode('option',t);o.value=v;pick.append(o)}
+  pick.value=s.pick;pick.setAttribute('aria-label','Which '+W.issue+'s');
+  const label=gitWorkText(s.label,100,'agent'),who=gitWorkText(s.assignee,200,F==='Azure DevOps'?'email of the account':'account name');label.setAttribute('aria-label',W.label[0].toUpperCase()+W.label.slice(1));who.setAttribute('aria-label','Account name');
   const which=gitWorkNode('div',undefined,'git-work-which');which.append(pick,label,who);
   part(il,which,note(`Each becomes one item on the board, with its text as a quote. A commit closes it at ${F} (“Fixes #12”) once the work is done${g.offer?' and you said yes to sending it':''}.`));
   const [bl,builds]=gitWorkCheck('Failed checks',s.builds,off),tries=gitWorkNumber(s.tries,g.ranges.tries);
@@ -40,7 +42,7 @@ function gitWorkForm(g,io,s){
   const every=gitWorkNumber(s.every,g.ranges.every),most=gitWorkNumber(s.most,g.ranges.most),more=gitWorkNode('details'),pair=gitWorkNode('div',undefined,'field-pair');
   pair.append(gitWorkField('Minutes between looks',every),gitWorkField('Issues at work at once',most));
   const needs=gitWorkNode('ul',undefined,'small-note');
-  for(const [k,t] of [['issues','Issues'],['builds','Failed checks'],['pulls','Comments and conflicts']])needs.append(gitWorkNode('li',t+': '+(g.needs[k]||[]).join(', ')));
+  for(const [k,t] of [['issues',W.Issue+'s'],['builds','Failed checks'],['pulls','Comments and conflicts']])needs.append(gitWorkNode('li',t+': '+(g.needs[k]||[]).join(', ')));
   more.append(gitWorkNode('summary','How often, how many, and what the token needs'),pair,note(`The hub uses the Git link's own token and only reads. Besides what the link needs, the least for each part is:`),needs);
   if(g.provider==='github')more.append(note('Checks: read helps when your token can have it: without it only GitHub Actions jobs are seen, not the checks of other apps.'));
   box.append(more);
@@ -63,18 +65,18 @@ function gitWorkTried(t,g){
 }
 /* What the last look found, one line for each part that is on. */
 function gitWorkFound(g){
-  const out=[],f=g.found||{},s=g.settings,add=(name,p,text)=>{const line=gitWorkNode('p',name+': '+(p.error?'the last look failed. '+p.error:text),p.error?'git-work-wrong small-note':'small-note');out.push(line)};
-  if(s.issues&&f.issues)add('Issues',f.issues,s.pick==='hand'?'only the ones you pick':gitWorkCount(f.issues.count||0,'open one')+' that fit'+(f.issues.waits?`, ${f.issues.waits} wait their turn`:'')+(f.issues.more?' (there are more than the hub reads at once: a narrower label helps)':''));
+  const out=[],f=g.found||{},s=g.settings,W=gitWorkWords(g),add=(name,p,text)=>{const line=gitWorkNode('p',name+': '+(p.error?'the last look failed. '+p.error:text),p.error?'git-work-wrong small-note':'small-note');out.push(line)};
+  if(s.issues&&f.issues)add(W.Issue+'s',f.issues,s.pick==='hand'?'only the ones you pick':gitWorkCount(f.issues.count||0,'open one')+' that fit'+(f.issues.waits?`, ${f.issues.waits} wait their turn`:'')+(f.issues.more?' (there are more than the hub reads at once: a narrower '+W.label+' helps)':''));
   if(s.builds&&f.builds)add('Checks',f.builds,(f.builds.rows||[]).map(r=>`${r.ref}: ${GIT_WORK_CHECKS[r.state]||r.state}`+(r.why?`. ${r.why}`:'')).join('; ')||'none yet');
   if(s.pulls&&f.pulls)add('Pull requests of the hub',f.pulls,gitWorkCount((f.pulls.rows||[]).length,'open one')+(f.pulls.left?`, ${gitWorkCount(f.pulls.left,'comment')} from bots or people outside the repository left out`:''));
   return out;
 }
 function gitWorkItem(i,g,io){
   const row=gitWorkNode('div',undefined,'token-row git-work-item'),info=gitWorkNode('span',undefined,'row-info'),acts=gitWorkNode('span',undefined,'row-actions'),head=gitWorkNode('span',undefined,'row-title');
-  head.append(gitWorkNode('span',i.word,'pill pill-'+(GIT_WORK_PILLS[i.word]||'neutral')),' ',gitWorkOut(i.url,gitWorkName(i)),i.title?': '+i.title:'');info.append(head);
+  head.append(gitWorkNode('span',i.word,'pill pill-'+(GIT_WORK_PILLS[i.word]||'neutral')),' ',gitWorkOut(i.url,gitWorkName(i,gitWorkWords(g))),i.title?': '+i.title:'');info.append(head);
   const small=gitWorkNode('small',undefined,'muted');small.append([i.note,i.author?'by '+i.author:'',i.tries>1?gitWorkCount(i.tries,'try','tries'):''].filter(Boolean).join(' · ')+' · ',io.time(i.updated));info.append(small);
   if(i.answer){const d=gitWorkNode('details');d.append(gitWorkNode('summary','The review'),gitWorkNode('pre',i.answer));info.append(d)}
-  const name=gitWorkName(i),labelled=(b,t)=>{b.setAttribute('aria-label',t+' '+name);return b};
+  const name=gitWorkName(i,gitWorkWords(g)),labelled=(b,t)=>{b.setAttribute('aria-label',t+' '+name);return b};
   if(io.edit&&i.board==='yes')acts.append(labelled(gitWorkButton('Start it','primary',io,async()=>{await io.call('item',{id:i.id,action:'start'});io.say('It goes to the board now.');await io.again()}),'Start'));
   if(io.edit&&['yes','todo'].includes(i.board)&&i.kind!=='review')acts.append(labelled(gitWorkButton('Leave it','',io,async()=>{await io.call('item',{id:i.id,action:'leave'});io.say('Left. It is not taken again by itself.');await io.again()}),'Leave'));
   if(i.task&&io.open)acts.append(labelled(gitWorkButton('Open on the board','',io,()=>io.open(i.task)),'Open on the board:'));
@@ -82,25 +84,25 @@ function gitWorkItem(i,g,io){
 }
 /* Pick one by hand: the open issues, or the open pull requests to have reviewed. */
 function gitWorkPick(g,io){
-  const d=gitWorkNode('details',undefined,'git-work-pick'),out=gitWorkNode('div'),acts=gitWorkNode('div',undefined,'actions start');out.setAttribute('aria-live','polite');
+  const W=gitWorkWords(g),d=gitWorkNode('details',undefined,'git-work-pick'),out=gitWorkNode('div'),acts=gitWorkNode('div',undefined,'actions start');out.setAttribute('aria-live','polite');
   const show=async what=>{
     const got=await io.call('list',{what}),rows=gitWorkNode('div',undefined,'rows');
     for(const r of got.rows){
       const row=gitWorkNode('div',undefined,'token-row'),info=gitWorkNode('span',undefined,'row-info'),act=gitWorkNode('span',undefined,'row-actions'),issue=what==='issues';
       const t=gitWorkNode('span',undefined,'row-title');t.append(gitWorkOut(r.url,'#'+r.ref),': '+r.title);info.append(t,gitWorkNode('small',[r.author?'by '+r.author:'',(r.labels||[]).join(', '),r.why].filter(Boolean).join(' · '),'muted'));
-      const b=gitWorkButton(issue?'Put on the board':'Ask for a review','',io,async()=>{await io.call('take',{what:issue?'issue':'review',number:Number(r.ref)});io.say(issue?`Issue #${r.ref} is on the board.`:`A review of #${r.ref} is on the board. Its answer shows here.`);await io.again()});
+      const b=gitWorkButton(issue?'Put on the board':'Ask for a review','',io,async()=>{await io.call('take',{what:issue?'issue':'review',number:Number(r.ref)});io.say(issue?`${W.Issue} #${r.ref} is on the board.`:`A review of #${r.ref} is on the board. Its answer shows here.`);await io.again()});
       b.disabled=!r.can;b.setAttribute('aria-label',(issue?'Put on the board: #':'Ask for a review of #')+r.ref);act.append(b);row.append(info,act);rows.append(row);
     }
-    out.replaceChildren(got.rows.length?rows:gitWorkNode('p',`No open ${what==='issues'?'issues':'pull requests'} in ${got.repo}.`,'muted small-note'));
+    out.replaceChildren(got.rows.length?rows:gitWorkNode('p',`No open ${what==='issues'?W.issue+'s':'pull requests'} in ${got.repo}.`,'muted small-note'));
     if(got.more)out.append(gitWorkNode('p','Only the first ones are listed.','muted small-note'));
   };
-  acts.append(gitWorkButton('Show open issues','',io,()=>show('issues')),gitWorkButton('Show open pull requests','',io,()=>show('pulls')));
-  d.append(gitWorkNode('summary','Pick one yourself, or have a pull request reviewed'),gitWorkNode('p',`An issue goes on the board. A review reads anyone's pull request and answers here in the hub: nothing is written at ${g.forge}.`,'muted small-note'),acts,out);
+  acts.append(gitWorkButton('Show open '+W.issue+'s','',io,()=>show('issues')),gitWorkButton('Show open pull requests','',io,()=>show('pulls')));
+  d.append(gitWorkNode('summary','Pick one yourself, or have a pull request reviewed'),gitWorkNode('p',`${W.an} ${W.issue} goes on the board. A review reads anyone's pull request and answers here in the hub: nothing is written at ${g.forge}.`,'muted small-note'),acts,out);
   return d;
 }
 function gitWorkDraw(box,g,io,draft){
-  const F=g.forge,out=[gitWorkNode('h4','Work from '+F)],opened=box.querySelector('.git-work-pick')?.open;
-  out.push(gitWorkNode('p',`Let issues, failed checks and pull requests in ${g.repo} become work for your agents. The hub asks ${F} every ${gitWorkCount(g.settings.every,'minute')} and writes no comment, label or status there. A fix goes there the same way as every other save.`+(g.on?'':' Off until you switch a part on.'),'muted small-note'));
+  const F=g.forge,W=gitWorkWords(g),out=[gitWorkNode('h4','Work from '+F)],opened=box.querySelector('.git-work-pick')?.open;
+  out.push(gitWorkNode('p',`Let ${W.issue}s, failed checks and pull requests in ${g.repo} become work for your agents. The hub asks ${F} every ${gitWorkCount(g.settings.every,'minute')} and writes no comment, ${W.label} or status there. A fix goes there the same way as every other save.`+(g.on?'':' Off until you switch a part on.'),'muted small-note'));
   if(g.why)out.push(gitWorkNode('p',g.why,'git-work-wrong small-note'));
   if(g.on&&g.rests)out.push(gitWorkNode('p',g.rests+', so nothing is looked at now.','small-note'));
   if(g.on&&!g.board_on)out.push(gitWorkNode('p','The board is paused, so nothing starts yet (Settings, Tasks and board).','small-note'));

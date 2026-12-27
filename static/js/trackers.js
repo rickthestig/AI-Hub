@@ -1,5 +1,5 @@
 /* Settings, Integrations, Issue trackers (hub 1.66.0; hubstore/trackers.py, hubweb/tracker_web.py, docs/trackers.md). Work starts from a Jira
-   or Linear issue (its trigger label, a comment command, or Start from an issue here) and how it ended is posted back to the issue.
+   or Linear issue or an Azure Boards work item (1.330.0; its trigger label, a comment command, or Start from an issue here) and how it ended is posted back to the issue.
    Each link shows its state, whether its token and webhook secret open (never the values), the webhook address to paste into the tracker
    and its last issues. The add and change form keeps the options of a one-person hub apart from those a hub for more than one person adds
    (who the link acts as, and that work waits for a yes in the approvals inbox). A Jira webhook secret the hub makes is shown once.
@@ -9,14 +9,14 @@ const TRACKERS_STATES={new:'Reading the issue',waiting_yes:'Waits for a yes',que
 let trackersSeq=0;
 function trackersWhen(t){return t?fmtDateTime(t):'never'}   // hub 1.217.0: static/js/display.js
 function trackersMay(op){return typeof portalMay!=='function'||portalMay(op)}
-function trackersInput(id,type,max,value){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete='off';i.spellcheck=false;if(value!=null)i.value=String(value);return i}
+function trackersInput(id,type,max,value){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;if(value!=null)i.value=String(value);return i}
 function trackersField(text,control,note){const l=el('label',text);l.append(control);if(note)l.append(el('small',note,'muted'));return l}
-function trackersTick(id,text,on){const i=document.createElement('input');i.type='checkbox';i.id=id;i.checked=!!on;const l=el('label',undefined,'inline');l.append(i,' '+text);return l}
+function trackersTick(id,text,on){const i=document.createElement('input');i.type='checkbox';i.id=id;i.checked=!!on;const l=el('label',undefined,'inline'),row=el('div');l.append(i,' '+text);row.append(l);return row}
 function trackersSelect(id,choices,value){const s=document.createElement('select');s.id=id;for(const [v,t] of choices){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}return s}
 function trackersLines(text){return text.split(/[\n,]/).map(x=>x.trim()).filter(Boolean)}
 function trackersBuild(){
   if($('settings-trackers')||!$('settings-pane-integrations'))return;
-  const p=settingsPanel('integrations','settings-trackers','Issue trackers','Start a quick task, a project handoff or a board task from a Jira or Linear issue, and get the answer back on the issue as a comment. Add a label (ai-hub unless you choose another) or comment the command, and the hub reads the issue with the link\'s own token: what the tracker sends is only a nudge. Tokens are sealed and never shown again. Setup for Jira Cloud, Jira Server and Linear: docs/trackers.md.');
+  const p=settingsPanel('integrations','settings-trackers','Issue trackers','Start a quick task, a project handoff or a board task from a Jira or Linear issue or an Azure Boards work item, and get the answer back on the issue as a comment. Add a label (ai-hub unless you choose another) or comment the command, and the hub reads the issue with the link\'s own token: what the tracker sends is only a nudge. Tokens are sealed and never shown again. Setup for Jira Cloud, Jira Server, Linear and Azure Boards: docs/trackers.md.');
   const body=el('div');body.id='trackers-body';p.append(body);
 }
 async function trackersLoad(){
@@ -46,7 +46,7 @@ function trackersRow(l,s){
   head.append(pill(l.kind_name,'info'),' ',el('strong',l.name),' ',st.paused?pill('Paused','warn'):l.state==='ok'?pill('On','success'):pill('Needs you','danger'));
   if(l.token_set&&!l.token_ok)head.append(' ',pill('Token does not open: enter it again','danger'));
   if(l.hook_set&&!l.hook_ok)head.append(' ',pill('Webhook secret does not open: enter it again','danger'));
-  const where=l.kind==='jira'?`${l.site} (${l.deployment==='cloud'?'Cloud':'Server or Data Center'})`:'Linear workspace';
+  const where=l.kind==='jira'?`${l.site} (${l.deployment==='cloud'?'Cloud':'Server or Data Center'})`:l.kind==='azure'?l.site:'Linear workspace';
   const acct=l.account.name||l.account.email?` · signed in as ${l.account.name||l.account.email}`:'';
   info.append(head,el('small',where+acct,'muted'));
   const how=[`label ${st.label}`+(st.scope.length?' in '+st.scope.join(', '):''),st.command?`comment ${st.command}`:'no comment command',st.poll_minutes?`looks every ${st.poll_minutes} min`:'no polling',
@@ -56,7 +56,7 @@ function trackersRow(l,s){
   info.append(el('small',how.join(' · '),'muted'));
   const hook=el('small',undefined,'muted');
   if(l.hook_set){hook.append('Webhook address: ',el('code',new URL(l.hook_path,document.baseURI).href),' · last heard '+trackersWhen(l.last_hook))}
-  else hook.append(l.kind==='jira'?'No webhook secret: the hub finds labelled issues by polling only, and comment commands are off.':'No webhook secret: add Linear\'s signing secret to start work at once and to take comment commands.');
+  else hook.append(l.kind!=='linear'?'No webhook secret: the hub finds labelled issues by polling only, and comment commands are off.':'No webhook secret: add Linear\'s signing secret to start work at once and to take comment commands.');
   info.append(hook);
   const state=[`last looked ${trackersWhen(l.last_poll)}`];
   if(l.next_poll)state.push('next '+trackersWhen(l.next_poll));
@@ -93,7 +93,7 @@ function trackersRow(l,s){
 }
 function trackersStartForm(l){
   const f=el('form',undefined,'actions start');
-  const key=trackersInput('trackers-start-'+l.id,'text',64);key.placeholder='ENG-12';key.setAttribute('aria-label','Issue key to start work from');key.required=true;
+  const key=trackersInput('trackers-start-'+l.id,'text',64);key.placeholder=l.kind==='azure'?'123':'ENG-12';key.setAttribute('aria-label','Issue key to start work from');key.required=true;
   const go=el('button','Start from an issue','sm');go.type='submit';
   f.append(key,go);
   f.onsubmit=busyHandler(go,async()=>{
@@ -158,17 +158,21 @@ function trackersForm(s,l){
   const site=trackersInput('trackers-site','url',300,l?l.site:'');site.placeholder='https://your-site.atlassian.net';
   const dep=trackersSelect('trackers-deployment',Object.entries(s.choices.deployments),l?l.deployment:'cloud');
   const email=trackersInput('trackers-email','email',200,l?l.email:'');
+  const org=trackersInput('trackers-org','url',300,l?l.site:'');org.placeholder='https://dev.azure.com/your-organization';
   const token=trackersInput('trackers-token','password',2000);token.placeholder=l&&l.token_set?'Saved: leave empty to keep it':'';
   const local=trackersTick('trackers-local','My Jira Server is on my own network (a private address or plain http)',l?l.allow_local:false);
   const jiraHook=trackersTick('trackers-jira-hook',l&&l.hook_set?'Make a new webhook secret (the old one stops at once)':'Make a webhook secret for Jira',!l);
+  const azHook=trackersTick('trackers-azure-hook',l&&l.hook_set?'Make a new webhook password (the old one stops at once)':'Make a webhook password for Azure DevOps',!l);
+  const azLocal=trackersTick('trackers-azure-local','My Azure DevOps Server is on my own network (a private address or plain http)',l?l.allow_local:false);
   const linHook=trackersInput('trackers-linear-hook','password',200);linHook.placeholder=l&&l.hook_set?'Saved: leave empty to keep it':'Signing secret from the webhook in Linear';
   const hookOff=l&&l.hook_set?trackersTick('trackers-hook-off','Remove the webhook secret (the webhook address then answers 404)',false):null;
-  const jiraPart=el('div'),linPart=el('div');
+  const jiraPart=el('div'),linPart=el('div'),azPart=el('div');
   jiraPart.append(trackersField('Jira address',site),trackersField('Kind of Jira',dep),trackersField('Atlassian account email (Jira Cloud)',email),local,jiraHook);
   linPart.append(trackersField('Webhook signing secret',linHook));
-  const tokenNote=()=>kind.value==='jira'?(dep.value==='cloud'?'An API token of the account the link acts with (id.atlassian.com, Security, API tokens).':'A personal access token (your profile, Personal Access Tokens).'):'A personal API key (Linear, Settings, Security and access).';
+  azPart.append(trackersField('Address of your organization, or of the collection on your own server',org),azLocal,azHook);
+  const tokenNote=()=>kind.value==='jira'?(dep.value==='cloud'?'An API token of the account the link acts with (id.atlassian.com, Security, API tokens).':'A personal access token (your profile, Personal Access Tokens).'):kind.value==='azure'?'A personal access token for the one organization, with Work Items: Read & write (User settings, Personal access tokens).':'A personal API key (Linear, Settings, Security and access).';
   const tokenLabel=trackersField('Token',token,tokenNote());
-  const shape=()=>{jiraPart.hidden=kind.value!=='jira';linPart.hidden=kind.value!=='linear';email.parentElement.hidden=kind.value!=='jira'||dep.value!=='cloud';tokenLabel.querySelector('small').textContent=tokenNote()};
+  const shape=()=>{jiraPart.hidden=kind.value!=='jira';linPart.hidden=kind.value!=='linear';azPart.hidden=kind.value!=='azure';email.parentElement.hidden=kind.value!=='jira'||dep.value!=='cloud';tokenLabel.querySelector('small').textContent=tokenNote()};
   kind.onchange=dep.onchange=shape;
   // What starts work
   const label=trackersInput('trackers-label','text',60,st.label);label.required=true;
@@ -189,7 +193,7 @@ function trackersForm(s,l){
   // Who may start work, and who decides
   const authors=document.createElement('textarea');authors.id='trackers-authors';authors.rows=2;authors.value=st.authors.join('\n');
   const needsYes=trackersTick('trackers-needs-yes',s.multi?'Work waits for a yes in the approvals inbox':'Ask me first: work waits for my yes in the approvals inbox',st.needs_yes);
-  const startPart=el('fieldset');startPart.append(el('legend','What starts work'),trackersField('Trigger label',label),trackersField('Only these Jira project keys or Linear team keys',scope),
+  const startPart=el('fieldset');startPart.append(el('legend','What starts work'),trackersField('Trigger label (a tag in Azure Boards)',label),trackersField('Only these projects (Jira keys or Azure DevOps names) or Linear team keys',scope),
     trackersField('Comment command (webhook only; empty for none)',command),trackersField('Look for labelled issues every (minutes, 0 for never)',poll,'Polling suits a Jira Server without signed webhooks, or a hub the tracker cannot reach.'),rules,addRule);
   const backPart=el('fieldset');backPart.append(el('legend','What goes back to the issue'),trackersField('Comment',post),trackersField('Longest answer (characters)',replyMax),ack,rmLabel,trackersField('Label to add when the work ran',doneLabel));
   const whoPart=el('fieldset');whoPart.append(el('legend','Who may start work'),trackersField('Only these tracker accounts (account id, email or name, one a line; empty for anyone who can label the issue)',authors,'A link that names accounts uses its webhook only, so set polling to 0.'));
@@ -206,7 +210,7 @@ function trackersForm(s,l){
   const cancel=el('button','Cancel');cancel.type='button';cancel.onclick=()=>trackersAddButton(s);
   const acts=el('div',undefined,'actions start');acts.append(save,cancel);
   const paused=l?null:trackersTick('trackers-paused','Start paused (nothing is picked up until you resume it)',false);
-  f.append(el('h4',l?'Change '+l.name:'Add an issue tracker link'),trackersField('Tracker',kind),trackersField('Name',name),jiraPart,linPart,tokenLabel,...(hookOff?[hookOff]:[]),startPart,backPart,whoPart,teamPart,...(paused?[paused]:[]),acts);
+  f.append(el('h4',l?'Change '+l.name:'Add an issue tracker link'),trackersField('Tracker',kind),trackersField('Name',name),jiraPart,linPart,azPart,tokenLabel,...(hookOff?[hookOff]:[]),startPart,backPart,whoPart,teamPart,...(paused?[paused]:[]),acts);
   shape();
   f.onsubmit=busyHandler(save,async()=>{
     const settings={label:label.value.trim(),scope:trackersLines(scope.value),command:command.value.trim(),poll_minutes:Number(poll.value||0),rules:ruleRows().map(n=>n.trackersRule()),
@@ -218,6 +222,7 @@ function trackersForm(s,l){
     const args={name:name.value.trim(),settings};
     if(l)args.id=l.id;else args.kind=kind.value;
     if(kind.value==='jira'){args.site=site.value.trim();args.deployment=dep.value;args.email=email.value.trim();args.allow_local=local.querySelector('input').checked;if(jiraHook.querySelector('input').checked)args.hook_secret='new'}
+    else if(kind.value==='azure'){args.site=org.value.trim();args.allow_local=azLocal.querySelector('input').checked;if(azHook.querySelector('input').checked)args.hook_secret='new'}
     else if(linHook.value.trim())args.hook_secret=linHook.value.trim();
     if(hookOff&&hookOff.querySelector('input').checked)args.hook_secret='';
     if(token.value.trim())args.token=token.value.trim();
@@ -227,9 +232,9 @@ function trackersForm(s,l){
     if(r.hook_secret){
       shown=el('div');
       const pre=el('pre',r.hook_secret,'admins-code');pre.setAttribute('aria-label','Webhook secret');
-      const addr=el('p','','small-note');addr.append('Webhook address for Jira: ',el('code',new URL(r.hook_path,document.baseURI).href));
+      const addr=el('p','','small-note');addr.append(`Webhook address for ${r.kind==='azure'?'Azure DevOps':'Jira'}: `,el('code',new URL(r.hook_path,document.baseURI).href));
       const done=el('button','I copied it: hide it','sm');done.type='button';done.onclick=()=>shown.remove();
-      shown.append(el('p',`The webhook secret for ${r.name}. It is shown only this once: in Jira (System, WebHooks) make a webhook to the address below with this as its Secret, for issue updated and comment created events.`,'banner banner-warn'),pre,addr,done);
+      shown.append(el('p',r.kind==='azure'?`The webhook password for ${r.name}. It is shown only this once: in Azure DevOps (Project settings, Service hooks) make a Web Hooks subscription for each of Work item created, updated and commented on, with the address below, any user name (such as aihub) and this as its password.`:`The webhook secret for ${r.name}. It is shown only this once: in Jira (System, WebHooks) make a webhook to the address below with this as its Secret, for issue updated and comment created events.`,'banner banner-warn'),pre,addr,done);
     }
     trackersRender(fresh,shown);
     notice(l?'Link saved.':r.hook_secret?'Link added. Copy its webhook secret now.':'Link added.');

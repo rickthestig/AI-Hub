@@ -14,7 +14,7 @@ its test copy. Each hub keeps its own copy and its own rules. Nothing is shared 
   both sides with what they last agreed on, file by file, brings the other hub's changes in as one revision and sends its own as one save
   there.
   - A file changed on one side only crosses.
-  - A file changed on both sides is merged line by line. When the same lines changed, the link pauses and lists the files until the owner
+  - A file changed on both sides is merged line by line (a binary file never is: the link asks). When the same lines changed, the link pauses and lists the files until the owner
     keeps one side (Keep this hub's, Keep the other hub's), unless the link is set so that one side always wins.
   - Loops cannot happen: after a round both sides hold the same file, and only a new change moves again.
 - A project is either shared from a hub or linked to another hub's, not both, so one hub always holds the project.
@@ -26,7 +26,7 @@ its test copy. Each hub keeps its own copy and its own rules. Nothing is shared 
 - Everything the other hub sends is a save by the share's key, so every rule of this hub applies to it: protection and members, guardrails,
   secret checks, the removal guard, deploy rules and the audit trail. The key shows under Settings, Keys as "Other hub: NAME".
 - *Only let it receive* makes the key read-only: the other hub keeps receiving and its own changes stay there.
-- *Stop sharing* revokes the key. The other hub's link stops working at its next look; its copy stays there.
+- *Stop sharing* revokes the key, and any key the other hub made to replace it (hub 1.329.0). The other hub's link stops working at its next look; its copy stays there.
 - On a hub for more than one person, a share made for a person (the `person` argument) gives the key to that person, so their membership
   and role apply.
 
@@ -42,7 +42,8 @@ its test copy. Each hub keeps its own copy and its own rules. Nothing is shared 
 | Seconds between looks | 30 to 3600 | 60 |
 
 The other hub's changes are saved here as the hub itself (device "Hub: NAME"), so this hub's key rules do not stop them; the settings above
-are what controls them. A no in Approvals leaves that change out until the other hub changes again.
+are what controls them. A no in Approvals leaves that change out until the other hub changes again; it then waits with the newer ones, each
+named by what its save said (hub 1.329.0).
 
 **Never crosses, either way:** the paths the Git link keeps private (`.git`, `.env*`, keys, credentials, the AI Hub client's own files,
 archives and databases), the link's own patterns, and files over this hub's file size limit (they stay on the other hub and are listed).

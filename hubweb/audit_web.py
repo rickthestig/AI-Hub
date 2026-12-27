@@ -145,7 +145,7 @@ def summary(op,args,result=None):
    if p: detail[k]=p
    continue
   if k=='hashes' and isinstance(v,(dict,list,int)) and not isinstance(v,bool): detail['hashes']=v if isinstance(v,int) else len(v); continue
-  if any(w in low for w in SECRET_WORDS) or (op=='suggest_keep' and k in ('name','why')) or (op=='plugin_data_save' and k=='title'): continue   # 1.253.0: a suggestion is its person's alone until they keep it
+  if any(w in low for w in SECRET_WORDS) or (op=='first_plan_make' and k=='goal') or (op=='suggest_keep' and k in ('name','why')) or (op=='plugin_data_save' and k=='title'): continue   # 1.253.0: a suggestion is its person's alone until they keep it
   if isinstance(v,list) and all(_plain(x) is not None for x in v) and v: detail[k]=[_plain(x) for x in v[:5]]+([f'and {len(v)-5} more'] if len(v)>5 else []); continue
   pv=_plain(v)
   if pv is not None and pv!='': detail[k]=pv

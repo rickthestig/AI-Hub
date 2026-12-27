@@ -63,7 +63,7 @@ function routePlace(hash){
   if(kind==='file')return ['file',one||'',two||'',...more].map(s=>{try{return decodeURIComponent(s)}catch(e){return s}}).join('/');   // 1.298.0: however its name was written
   return kind==='allow'||kind==='approvals'?'settings':kind;   // both open Settings, Approvals
 }
-function routeOver(place){return /^(board\/task\/|decision\/|file\/)|^(help|notes|work-log)$/.test(place)}   // a pop-up over a page
+function routeOver(place){return /^(board\/task\/|decision\/|file\/)|^(help|make|notes|work-log)$/.test(place)}   // a pop-up over a page
 function routeEntry(){const s=typeof history==='object'?history.state:null;return s&&s.r?s:null}
 function routeUrl(hash){return location.pathname+location.search+hash}
 function routeKeep(state,hash){try{history.replaceState(state,'',routeUrl(hash))}catch(e){}}
@@ -223,7 +223,7 @@ async function routeGo(hash){
   if(kind==='talk'&&typeof agentAskGo==='function')agentAskGo('');
   if(kind==='talk'&&typeof talkShow==='function'){if(/^tk_/.test(one||'')&&typeof alertPlaceGo==='function')await api('talk_get',{id:one});talkShow(one);return true}   // 1.241.0 (static/js/talk.js)
   if(kind==='board'&&one==='task'&&two&&typeof boardOpen==='function'){if(!await routeUnder())view('board');if(mine===routeSeq)await boardOpen(two);return true}   // 1.223.0: a board task's pop-up
-  if(kind==='work-log'&&typeof workLogOpen==='function'){if(!await routeUnder())view('home');if(mine===routeSeq)await (one?workLogTask(one):workLogOpen());return true}   // 1.307.0
+  if(kind==='work-log'&&typeof workLogOpen==='function'&&(typeof portalMay!=='function'||portalMay('work_log_search'))){if(!await routeUnder())view('home');if(mine===routeSeq)await (one?workLogTask(one):workLogOpen());return true}   // 1.307.0
   if(kind==='file'&&one&&typeof fileLinkGo==='function'){await fileLinkGo(one,parts.slice(2).join('/'));return true}   // 1.298.0
   if(kind==='board'&&one==='find'&&typeof bfGo==='function'){bfGo(two);return true}   // 1.239.0: the board with a filter
   if(kind==='projects'&&typeof fdGo==='function'&&fdGo(one==='find'?two:''))return true;   // 1.300.0: #projects/find/<search>, and Projects before it
@@ -237,7 +237,7 @@ async function routeGo(hash){
 /* ---- going somewhere: what is open over the page, the move itself, and where the page was scrolled ---- */
 function routeDialogs(){return typeof document==='object'&&document.querySelectorAll?[...document.querySelectorAll('dialog[open]')].filter(d=>!(typeof bsHeld==='function'&&bsHeld(d))):[]}
 function routeTyped(d){   // a reply to a task is kept with its task (static/js/task-panel.js)
-  if(d.id==='help-dialog'||d.id==='cmdk'||d.id==='qn-dialog')return false;   // a search, nothing to lose; a quick note keeps its draft
+  if(d.id==='help-dialog'||d.id==='cmdk'||d.id==='qn-dialog'||d.id==='fp-dialog')return false;   // a search, nothing to lose; a quick note and Say what you want to make keep what you typed
   if(d._typed)return true;
   return typeof reauthTyped==='function'&&reauthTyped()&&[...reauth.typed].some(n=>n.id!=='board-reply-text'&&d.contains(n));
 }
@@ -253,7 +253,7 @@ function routeStop(){
 function routeClear(hash){   // close what is open, but for a pop-up the address itself names
   const to=routePlace(hash);
   for(const d of routeDialogs()){
-    if((d.id==='board-task-dialog'&&/^board\/task\//.test(to))||(d.id==='help-dialog'&&to==='help')||(d.id==='worklog-dialog'&&to==='work-log')||(d.id==='qn-dialog'&&to==='notes')||(d.classList.contains('decision-dialog')&&/^decision\//.test(to)))continue;
+    if((d.id==='board-task-dialog'&&/^board\/task\//.test(to))||(d.id==='help-dialog'&&to==='help')||(d.id==='worklog-dialog'&&to==='work-log')||(d.id==='qn-dialog'&&to==='notes')||(d.id==='fp-dialog'&&to==='make')||(d.classList.contains('decision-dialog')&&/^decision\//.test(to)))continue;
     if(typeof fileLinkKeeps==='function'&&fileLinkKeeps(d,hash))continue;   // 1.298.0
     if(d.id==='hub-reauth'||d.classList.contains('ask-dialog')||routeTyped(d))continue;
     if(d.id==='file-editor'&&typeof edClose==='function'){if(!edDirty())edClose();continue}

@@ -2,10 +2,12 @@
 
   POST /trackers/jira/<link id>     a Jira webhook (issue created or updated, comment created), signed with the link's secret (X-Hub-Signature)
   POST /trackers/linear/<link id>   a Linear webhook (Issue and Comment events), signed with the webhook's secret (Linear-Signature)
+  POST /trackers/azure/<link id>    an Azure DevOps service hook (work item created, updated or commented on; 1.330.0), which carries the link's secret as
+                                    the password of its Basic sign-in, since Azure signs nothing
 
 Behind the bundled proxy they are https://<your hub>/ai/trackers/jira/<link id> and /ai/trackers/linear/<link id>, which need the proxy's
-/ai/trackers/ block (no login of its own). A public path in the Guard (server.py): never the portal's web token, a person's session or a
-computer's key. Each request is proven by the link's signing secret over the exact body, checked before anything is read from it; one that
+/ai/trackers/ block (no login of its own, and the Authorization header passed on, for Azure). A public path in the Guard (server.py): never the portal's web token, a person's session or a
+computer's key. Each request is proven by the link's secret (over the exact body, for Jira and Linear), checked before anything is read from it; one that
 fails is a 401 recorded as a refused sign-in (tracker_signature, capped per address). A link that does not exist, is paused or has no signing
 secret answers 404. A webhook only says where to look: the hub reads the issue itself with the link's token. Bodies are at most BODY_MAX."""
 import sqlite3
@@ -32,7 +34,7 @@ def _plain(text,status): return Response(text,status_code=status,media_type='tex
 async def hook(request):
  call=audit_web.of(request.scope)
  kind=request.path_params.get('kind',''); link=request.path_params.get('link','')
- if kind not in ('jira','linear') or not link.startswith('tl_') or len(link)>40: return _plain('Not found',404)
+ if kind not in store.TK_KINDS or not link.startswith('tl_') or len(link)>40: return _plain('Not found',404)
  try: raw=await _raw(request)
  except _TooBig: return _plain('Too large',413)
  headers={k.lower():v for k,v in request.headers.items()}

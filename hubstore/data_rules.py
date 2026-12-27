@@ -31,7 +31,7 @@ from hubstore.blobs import _drop_blobs, _unreferenced
 from hubstore.deploys import _forget
 from hubstore.handoffs import _handoffs_tidy
 from hubstore.holds import (HELD_KEYS, HELD_PROJECTS, HELD_USERS, HOLD_REASON_MAX, HOLD_SCOPES, Held, RT_BUILTIN, RT_KINDS, RT_LIMITS,
- RT_TASKS_BUILTIN, _rt_conf, person_held, project_held, rt_days, rt_task_days)
+ RT_TASKS_BUILTIN, _rt_conf, hold_refuse, person_held, project_held, rt_days, rt_task_days)
 from hubstore.lookups import project
 from hubstore.memory_versions import MV_DAYS, MV_KEEP, mv_tidy
 from hubstore.notify import notify_wanted
@@ -39,6 +39,7 @@ from hubstore.notify_send import notify_event
 from hubstore.outside_store import od_forget_person
 from hubstore.people_store import pt_forget_person, pt_tidy
 import hubstore.progress_store   # noqa: F401  (its tables, for the triggers below)
+import hubstore.online_store   # noqa: F401  (the same)
 from hubstore.prompt_handoffs import _tidy as _prompt_tidy
 from hubstore.review_store import review_tidy
 from hubstore.quick_notes import qn_forget_person, qn_tidy   # its table too, for the triggers below (1.292.0)
@@ -87,8 +88,10 @@ _KEEP=(   # table, the copy's project, the copy's person, when a hold covers the
  ('people_tasks','OLD.project',f"CASE WHEN OLD.who IN {HELD_USERS} THEN OLD.who WHEN OLD.by_user IN {HELD_USERS} THEN OLD.by_user ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.who IN {HELD_USERS} OR OLD.by_user IN {HELD_USERS}'),   # 1.259.0: tasks for people (hubstore/people_store.py)
  *((t,'OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}') for t in ('progress_pages','progress_steps','progress_notes')))   # 1.260.0: pages for people outside (hubstore/progress_store.py); never with what opens one
 _KEEP+=(('quick_notes',"''",'OLD.owner',f'OLD.owner IN {HELD_USERS}'),)   # 1.292.0: a person's own notes: with a hold on the person, not on a project (hubstore/quick_notes.py)
+_KEEP+=(('online_pages','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.333.0: which files of which revision were online, where and how long (hubstore/online_store.py); the files are the project's own
 _KEEP+=(('outside_calls','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.261.0: what came from outside (hubstore/outside_store.py)
 _KEEP+=(('write_ups','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'),)   # 1.297.0: drafts of Write it up (hubstore/write_ups_store.py)
+_KEEP+=(('first_plans','OLD.project',f"CASE WHEN OLD.owner IN {HELD_USERS} THEN OLD.owner ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.owner IN {HELD_USERS}'),)   # 1.331.0: what somebody wanted to make (hubstore/first_plans_store.py)
 _KEEP+=(('my_words',"''",'OLD.owner',f'OLD.owner IN {HELD_USERS}'),)   # 1.305.0: the texts a person keeps for themselves (hubstore/my_words.py)
 _KEEP+=(('plugin_items','OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}'),)   # 1.310.0: what plugins keep in a project (hubstore/plugin_store.py)
 _KEEP+=tuple((t,'OLD.project',"''",f'OLD.project IN {HELD_PROJECTS}') for t in ('pl_notes','pl_asks','pl_work','pl_leads'))+(('pl_says','OLD.project',f"CASE WHEN OLD.by_user IN {HELD_USERS} THEN OLD.by_user ELSE '' END",f'OLD.project IN {HELD_PROJECTS} OR OLD.by_user IN {HELD_USERS}'),)   # 1.320.0: a project lead's conversation, decisions and work (hubstore/lead_store.py)
@@ -137,6 +140,9 @@ def _alert(title,body):
   if notify_wanted('data'): notify_event('data',title,body,open='#settings/data')
  except Exception: pass   # an alert never stops what it reports
 def _multi(c): return hub_mode(c)=='multi'
+def _binned(c,pid):
+ """A deleted project that is still in the bin (hubstore/project_bin.py, which comes later), or None."""
+ return c.execute('SELECT * FROM project_bin WHERE project=?',(pid,)).fetchone()
 def _text(name,value,required=False):
  if value is None: value=''
  if not isinstance(value,str): raise ValueError(f'{name} must be text')
@@ -154,7 +160,7 @@ def _kinds(c):
  out.append(dict(kind='audit',label=DR_KINDS['audit'],days=at['keep_days'],builtin=AT_DEFAULTS['keep_days'],keeps=at['keep_days'],max_rows=at['max_rows']))
  return out
 def _hold_view(c,r):
- live=c.execute('SELECT name FROM projects WHERE id=?' if r['scope']=='project' else 'SELECT name FROM users WHERE id=?',(r['target'],)).fetchone()
+ live=c.execute('SELECT name FROM projects WHERE id=?' if r['scope']=='project' else 'SELECT name FROM users WHERE id=?',(r['target'],)).fetchone() or r['scope']=='project' and _binned(c,r['target'])
  kept=c.execute('SELECT COUNT(*) FROM hold_copies WHERE '+('project=?' if r['scope']=='project' else 'user=?'),(r['target'],)).fetchone()[0]
  return dict(id=r['id'],scope=r['scope'],target=r['target'],name=live['name'] if live else r['name'],gone=not live,reason=r['reason'],placed=r['placed'],
   placed_by=r['placed_by'],ended=r['ended'],ended_by=r['ended_by'],end_reason=r['end_reason'],open=r['ended'] is None,kept=kept)
@@ -171,6 +177,7 @@ def _view(c):
    text='Kept in full'+(f'; {weekly} project{"s" if weekly!=1 else ""} thin{"" if weekly!=1 else "s"} out old revisions weekly' if weekly else ''))]
  also.append(dict(what='Earlier versions of memories',keeps=None,where='',
   text=f"The newest {MV_KEEP} of each memory; those of a deleted memory for {MV_DAYS} days"))   # 1.229.0 (hubstore/memory_versions.py)
+ also.append(dict(what='Deleted projects, in the bin (Projects, More, Bin)',keeps=30,where=''))   # 1.328.0 (hubstore/project_bin.py PB_DAYS)
  also.append(dict(what='Requests to bring files back on a computer',keeps=30,where=''))   # 1.266.0 (hubstore/local_undo.py LU_KEEP); the files stay on the computer
  also.append(dict(what='Requests to save a project folder on a computer',keeps=30,where=''))   # 1.277.0 (hubstore/unsaved.py UNS_KEEP)
  also.append(dict(what="Errors in the log of an app deployed by a computer, after they were last seen",keeps=90,where=''))   # 1.278.0 (hubstore/app_errors.py AE_KEEP)
@@ -179,6 +186,7 @@ def _view(c):
  also.append(dict(what='How the list of tools stands on each computer',keeps=90,where=''))   # 1.279.0 (hubstore/tool_list.py tl_tidy): since it last said so
  projects=[dict(id=r['id'],name=r['name'],archived=bool(r['archived']),held=bool(r['held'])) for r in
   c.execute(f'SELECT p.id,p.name,f.archived,p.id IN {HELD_PROJECTS} AS held FROM projects p LEFT JOIN project_flags f ON f.project=p.id ORDER BY p.name COLLATE NOCASE')]
+ projects+=[dict(id=r['project'],name=r['name'],archived=False,held=bool(project_held(c,r['project'])),bin=True) for r in c.execute('SELECT project,name FROM project_bin ORDER BY name COLLATE NOCASE').fetchall()]   # 1.328.0
  people=[dict(id=r['id'],name=r['name'],disabled=bool(r['disabled']),keys=r['keys'],held=bool(r['held'])) for r in
   c.execute(f"SELECT u.id,u.name,u.disabled,(SELECT COUNT(*) FROM token_users k JOIN tokens t ON t.id=k.token WHERE k.user=u.id) AS keys,u.id IN {HELD_USERS} AS held FROM users u ORDER BY u.name COLLATE NOCASE")] if multi else []
  return dict(mode='multi' if multi else 'single',retention=_kinds(c),limits=list(RT_LIMITS),also=also,holds=holds,ended=ended,
@@ -225,7 +233,7 @@ def legal_hold_place(scope: str,target: str,reason: str='',_actor=None):
  reason=_text('reason',reason,True); by=admin_name(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  if scope=='project': name=project(c,target)['name']
+  if scope=='project': name=(_binned(c,target) or project(c,target))['name']   # 1.328.0: also one in the bin, which then stays there
   else:
    if not _multi(c): raise ValueError('A hold on a person is for a hub for more than one person (Settings, Teamwork, Hub mode): on this hub, hold the project')
    name=_row(c,target)['name']
@@ -309,6 +317,7 @@ def project_export(project_id: str,_actor=None):
  token reports, Agents now rows, audit trail entries, legal holds and kept copies. A legal hold does not stop an export. For a security admin
  what only owners may read is left out, and the file says so (left_out)."""
  with connect() as c:
+  if _binned(c,project_id): raise ValueError('This project is in the bin. Bring it back (Projects, More, Bin), then export it')   # 1.328.0
   p=project(c,project_id); ex=_Export(_actor)
   flags=c.execute('SELECT archived FROM project_flags WHERE project=?',(project_id,)).fetchone()
   latest=c.execute('SELECT manifest FROM checkpoints WHERE project=? AND revision=?',(project_id,p['revision'])).fetchone()
@@ -370,6 +379,7 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'progress_pages','SELECT id,title,about,label,made,by,expires,off,off_by,views,last_view,updated FROM progress_pages WHERE project=? ORDER BY made DESC',(project_id,))   # 1.260.0: never what opens one (hubstore/progress_store.py)
   _maybe(ex,c,'progress_steps','SELECT * FROM progress_steps WHERE project=? ORDER BY page,n',(project_id,))
   _maybe(ex,c,'progress_notes','SELECT * FROM progress_notes WHERE project=? ORDER BY at DESC',(project_id,))
+  _maybe(ex,c,'pages_online','SELECT id,name,start,revision,files,hosts,size,first,put,by,expires,off,off_by,views,last_view FROM online_pages WHERE project=? ORDER BY first DESC',(project_id,))   # 1.333.0 (hubstore/online_store.py)
   _maybe(ex,c,'outside_addresses','SELECT id,name,by_name,proof,then_,work,fields,only_,ask,tools,max_day,state,off_why,last_at,made,updated FROM outside_doors WHERE project=? ORDER BY made DESC',(project_id,))   # 1.261.0: never what opens one (hubstore/outside.py)
   _maybe(ex,c,'outside_calls','SELECT * FROM outside_calls WHERE project=? ORDER BY at DESC',(project_id,))
   _maybe(ex,c,'rules_for_agents','SELECT * FROM dm_decisions WHERE project=? ORDER BY created DESC',(project_id,))   # 1.263.0 (hubstore/decision_memory.py)
@@ -381,6 +391,7 @@ def project_export(project_id: str,_actor=None):
   _maybe(ex,c,'new_packages_looked_at','SELECT ref,rev,state,found,made,looked,said_by FROM np_looks WHERE project=? ORDER BY made DESC',(project_id,))   # 1.272.0
   _maybe(ex,c,'group_colour_mark','SELECT grp,colour,mark,updated,by_whom FROM project_looks WHERE project=?',(project_id,))   # 1.295.0 (hubstore/project_groups.py)
   _maybe(ex,c,'waiting_for_you_at_most','SELECT * FROM look_limits WHERE project=?',(project_id,))   # 1.273.0 (hubstore/look_limit.py)
+  _maybe(ex,c,'first_plans',"SELECT id,answers,plan,created,updated FROM first_plans WHERE project=? AND owner='' ORDER BY created DESC",(project_id,))   # 1.331.0: what the hub account asked for when it was made
   _maybe(ex,c,'write_ups',"SELECT id,kind,ask,facts,text,created,updated FROM write_ups WHERE project=? AND owner='' ORDER BY created DESC",(project_id,))   # 1.297.0: the hub account's own drafts; another person's are in their own export
   for t in ('pl_leads','pl_says','pl_notes','pl_asks','pl_work'): _maybe(ex,c,DR_OWNERS_ROWS[t],f'SELECT * FROM {t} WHERE project=?',(project_id,))   # 1.320.0 (hubstore/lead_store.py)
   _maybe(ex,c,'experiments','SELECT * FROM experiments WHERE project=? ORDER BY created DESC',(project_id,))   # 1.324.0 (hubstore/experiments_store.py)
@@ -425,6 +436,7 @@ def person_export(user: str,_actor=None):
   ex.rows(c,'memberships','SELECT m.project,p.name,m.role,m.added FROM project_members m LEFT JOIN projects p ON p.id=m.project WHERE m.user=? ORDER BY m.added DESC',(user,))
   ex.rows(c,'groups','SELECT g.grp,h.name,g.source,g.added FROM group_members g LEFT JOIN hub_groups h ON h.id=g.grp WHERE g.user=? ORDER BY g.added DESC',(user,))
   _maybe(ex,c,'sign_in_links','SELECT provider,email,created FROM sso_identities WHERE user=?',(user,))
+  _maybe(ex,c,'passkeys','SELECT label,created,last_used FROM person_passkeys WHERE user=?',(user,)); _maybe(ex,c,'invite_links','SELECT kind,created,expires,state,opened,ended,used_from FROM invite_links WHERE user=?',(user,))   # 1.332.0: never a key or an address
   _maybe(ex,c,'sign_in_invites','SELECT provider,email,created FROM sso_invites WHERE user=?',(user,))
   _maybe(ex,c,'sign_in_projects','SELECT project,provider,since FROM sso_members WHERE user=?',(user,))
   _maybe(ex,c,'alert_destinations','SELECT kind,name,events,enabled,created FROM notify_person_targets WHERE user=?',(user,))
@@ -449,6 +461,8 @@ def person_export(user: str,_actor=None):
   _maybe(ex,c,'agent_conversations','SELECT id,title,target,agent,model,device,created,updated,archived FROM talks WHERE owner=? ORDER BY updated DESC',(user,))   # 1.241.0 (hubstore/talks.py); their messages are quick tasks, below
   _maybe(ex,c,'agent_conversation_messages','SELECT x.* FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE t.owner=? ORDER BY x.talk,x.n DESC',(user,))
   _maybe(ex,c,'questions_asked','SELECT id,thread,question,project,sources,text,created FROM hub_answers WHERE owner=? ORDER BY created DESC',(user,))   # 1.252.0 (hubstore/hub_answers.py)
+  _maybe(ex,c,'brought','SELECT id,name,source,at FROM brought WHERE owner=? ORDER BY at DESC',(user,))   # 1.331.0: what they brought in; the notes stand with their notes
+  _maybe(ex,c,'first_plans','SELECT id,answers,plan,project,created,updated FROM first_plans WHERE owner=? ORDER BY created DESC',(user,))   # 1.331.0 (hubstore/first_plans_store.py)
   _maybe(ex,c,'write_ups','SELECT id,project,kind,ask,facts,text,created,updated FROM write_ups WHERE owner=? ORDER BY created DESC',(user,))   # 1.297.0 (hubstore/write_ups_store.py)
   _maybe(ex,c,DR_OWNERS_ROWS['pl_says'],'SELECT project,text,at FROM pl_says WHERE by_user=? ORDER BY id DESC',(user,))   # 1.320.0: what they wrote to project leads
   _maybe(ex,c,'experiments_started','SELECT id,project,name,state,plan,limits,log,created,started,finished FROM experiments WHERE owner=? ORDER BY created DESC',(user,))   # 1.324.0: the runs are the project's (hubstore/experiments_store.py)
@@ -506,13 +520,18 @@ def project_data_delete(project_id: str,confirm: str='',_actor=None):
  by=admin_name(_actor)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE')
-  p=project(c,project_id); held=project_held(c,project_id); counts=_project_counts(c,project_id)
+  b=_binned(c,project_id); p=dict(b) if b else project(c,project_id); held=project_held(c,project_id); counts=_project_counts(c,project_id)
+  if b: counts.update({k:v for k,v in json.loads(b['counts']).items() if k!='tasks'})   # 1.328.0: out of the bin, for good
   audit=_count(c,'SELECT COUNT(*) FROM audit_trail WHERE project=?',(project_id,))
   if not confirm:
    return dict(state='preview',id=project_id,name=p['name'],held=held,counts=counts,audit_kept=audit,
     warnings=['A legal hold covers this project: it cannot be deleted until an owner ends the hold.'] if held else [])
   if not isinstance(confirm,str) or confirm not in (project_id,p['name']): raise ValueError("To delete it, type the project's name exactly")
-  hashes=_project_delete_in(c,project_id)   # refuses a held project (Held)
+  hold_refuse(c,project_id,'deleted'); hashes=set(); out=0
+  if b:
+   from hubstore.project_bin import bin_remove
+   out=bin_remove(c,project_id)
+  else: hashes=_project_delete_in(c,project_id)   # refuses a held project (Held)
   c.execute('DELETE FROM usage_tokens WHERE project=?',(project_id,)); c.execute('DELETE FROM agent_status WHERE project=?',(project_id,))
   c.execute('DELETE FROM agent_save_problems WHERE project=?',(project_id,))   # 1.230.0
   c.execute('DELETE FROM agent_asks WHERE project=?',(project_id,))   # 1.251.0
@@ -523,11 +542,11 @@ def project_data_delete(project_id: str,confirm: str='',_actor=None):
   c.executemany('DELETE FROM storage_alerts WHERE quota=?',[(q,) for q in quotas]); c.execute("DELETE FROM storage_quotas WHERE scope='project' AND target=?",(project_id,))
   c.execute("DELETE FROM storage_measure WHERE scope='project' AND target=?",(project_id,)); c.execute('DELETE FROM storage_alerts WHERE target=?',(project_id,))
   c.execute(f'DELETE FROM hold_copies WHERE project=? AND user NOT IN {HELD_USERS}',(project_id,))   # a person's open hold keeps its copies
-  freed=_drop_blobs(c,_unreferenced(c,hashes),True)
+  freed=out+_drop_blobs(c,_unreferenced(c,hashes),True)
  _alert('Project and its data deleted',f"{by} deleted the project {p['name']} and its data ({counts['revisions']} revision{'s' if counts['revisions']!=1 else ''}). Its audit trail entries stay for the trail's kept days.")
  return dict(state='deleted',id=project_id,name=p['name'],counts=counts,audit_kept=audit,bytes=freed)
 _PERSON_TABLES=('project_members','group_members','token_users','hub_admins','person_offboards','scim_users','hold_keys')
-_PERSON_MAYBE=('sso_identities','sso_invites','sso_members','sso_sessions','notify_person_targets','oauth_person_codes','memory_check_people')   # made by modules that may not be loaded (1.80.0: a person's own weekly memory check switch)
+_PERSON_MAYBE=('person_passkeys','person_ceremonies','invite_links','sso_identities','sso_invites','sso_members','sso_sessions','notify_person_targets','oauth_person_codes','memory_check_people')   # made by modules that may not be loaded (1.80.0: a person's own weekly memory check switch)
 def _person_counts(c,user,keys):
  marks=_in(keys)
  return dict(memberships=_count(c,'SELECT COUNT(*) FROM project_members WHERE user=?',(user,)),groups=_count(c,'SELECT COUNT(*) FROM group_members WHERE user=?',(user,)),
@@ -575,6 +594,8 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
   c.execute("DELETE FROM usage_alert_rules WHERE owner=? OR (scope='person' AND target=?)",(user,user)); c.execute('DELETE FROM usage_alert_log WHERE owner=? OR person=?',(user,user))
   c.execute('DELETE FROM guardrail_rules WHERE subject=?',('person:'+user,))
   for t in _PERSON_TABLES: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
+  from hubstore.person_passkeys import person_codes_gone
+  person_codes_gone(c,user)   # 1.332.0: with the codes, or one would become a key of the hub's own account
   for t in _PERSON_MAYBE:
    try: c.execute(f'DELETE FROM {t} WHERE user=?',(user,))
    except sqlite3.OperationalError: pass
@@ -593,12 +614,16 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
   try:   # 1.241.0: their conversations with agents and the files they sent (hubstore/talks.py, ask_files.py)
    c.execute('DELETE FROM talk_turns WHERE talk IN (SELECT id FROM talks WHERE owner=?)',(user,)); c.execute('DELETE FROM talks WHERE owner=?',(user,)); c.execute('DELETE FROM ask_files WHERE owner=?',(user,))
   except sqlite3.OperationalError: pass
-  for t in ('hub_answers','write_ups','text_runs'): c.execute(f'DELETE FROM {t} WHERE owner=?',(user,))   # 1.252.0: their questions (hubstore/hub_answers.py)
+  from hubstore.bring_work import bring_work_forget_person
+  bring_work_forget_person(c,user)   # 1.331.0
+  for t in ('hub_answers','write_ups','first_plans','text_runs'): c.execute(f'DELETE FROM {t} WHERE owner=?',(user,))   # 1.252.0: their questions (hubstore/hub_answers.py)
   try: c.execute('DELETE FROM preview_openings WHERE person=?',(user,))   # 1.246.0: the previews they opened (hubstore/preview_open.py)
   except sqlite3.OperationalError: pass
   from hubstore.lead_store import lead_person_gone
   lead_person_gone(c,user)   # 1.320.0: a project's conversation stays, without their name
   qn_forget_person(c,user)   # 1.292.0: their own notes
+  from hubstore.project_bin import bin_forget_person
+  bin_forget_person(c,user)   # 1.328.0: what is theirs in a deleted project that is still in the bin
   mw_forget_person(c,user)   # 1.305.0: and their own words
   experiments_person_gone(c,user)   # 1.324.0: experiments are the project's and stay, without their name
   try:   # 1.253.0: the suggestions from their finished sessions, and their switch
@@ -653,4 +678,6 @@ def data_rules_tick(now=None,force=False):
   from hubstore.tool_list import tl_tidy
   tl_tidy(c,now)   # 1.279.0: how the list of tools stands on a computer that has not said so for long
   qn_tidy(c,now)   # 1.292.0: sorted quick notes after a month
+ from hubstore.project_bin import bin_tidy
+ bin_tidy(now)   # 1.328.0: deleted projects whose time in the bin is over; each in a transaction of its own
  return True

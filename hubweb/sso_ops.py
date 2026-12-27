@@ -10,6 +10,7 @@ import urllib.parse
 import store
 from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, plugin_ops, preview_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
 from hubweb import look_ops   # 1.273.0
+from hubweb import invite_ops   # 1.332.0
 from hubweb import oidc, oauth_store as o, portal_login
 from hubweb.device_signin import device_code_approve, device_code_lookup
 
@@ -293,7 +294,7 @@ def me_event_rule_decisions(device_id: str,project_id: str,id: str,limit: int=50
  return store.me_event_rule_decisions_of(device_id,project_id,id,limit)
 # ---- work from GitHub in the projects you are in (hub 1.245.0, hubstore/git_work.py; static/js/me-git-work.js) ---------------------------------------
 def me_git_work(device_id: str,project_id: str=''):
- """Your projects that are linked to GitHub or GitLab, and what one of them (project_id, else the first) takes from there as work. Members see it, its
+ """Your projects that are linked to GitHub, GitLab or Azure DevOps, and what one of them (project_id, else the first) takes from there as work. Members see it, its
  maintainers change it (edit)."""
  return store.me_git_work_of(device_id,project_id)
 def me_git_work_set(device_id: str,project_id: str,settings: dict):
@@ -312,7 +313,7 @@ def me_git_work_item_set(device_id: str,project_id: str,id: str,action: str):
  """Start an item that waits for a yes in a project you maintain, or leave it."""
  return store.me_git_work_item_set_of(device_id,project_id,id,action)
 def me_git_work_look(device_id: str,project_id: str):
- """Ask GitHub or GitLab now for a project you maintain."""
+ """Ask the linked repository's service now for a project you maintain."""
  return store.me_git_work_look_of(device_id,project_id)
 PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_app_window_open,me_device_lookup,me_device_approve,me_approvals,me_approval_decide,
                                me_alerts,me_alert_push_add,me_alert_webhook_add,me_alert_desktop_add,me_alert_set,me_alert_remove,me_alert_test,me_key_rotate,me_keys_revoke_all,me_review_diff,me_usage,
@@ -343,4 +344,5 @@ PERSON.update(look_ops.PERSON); PERSON_READS|=look_ops.PERSON_READS   # 1.273.0:
 PERSON.update(unsaved_ops.PERSON); PERSON_READS|=unsaved_ops.PERSON_READS   # 1.277.0: what is not saved on their own computers (hubweb/unsaved_ops.py)
 PERSON.update(note_ops.PERSON); PERSON_READS|=note_ops.PERSON_READS   # 1.292.0: their own quick notes (hubweb/note_ops.py)
 PERSON.update(words_ops.PERSON); PERSON_READS|=words_ops.PERSON_READS   # 1.305.0: the texts they keep (hubweb/words_ops.py)
+PERSON.update(invite_ops.PERSON); PERSON_READS|=invite_ops.PERSON_READS; PERSON_STEPUP|=invite_ops.PERSON_STEPUP   # 1.332.0: the passkeys they sign in with (hubweb/invite_ops.py)
 PERSON.update(plugin_ops.PERSON); PERSON_READS|=plugin_ops.PERSON_READS   # 1.310.0: the screens of plugins opened to them (hubweb/plugin_ops.py)

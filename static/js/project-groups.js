@@ -114,8 +114,10 @@ function pgTools(){
   if(!$('projects-more')){
     const more=moreMenu('projects-more','More','More for Projects'),b=el('button','Sort into groups');b.type='button';b.id='pg-sort-open';b.onclick=run(()=>pgSortOpen());
     more.button.className='chip';more.wrap.classList.add('pg-tools');more.menu.append(b);row.append(more.wrap);
+    if(typeof projectBinOpen==='function'){const bin=el('button','Bin');bin.type='button';bin.id='project-bin-open';bin.onclick=run(()=>projectBinOpen());more.menu.append(bin)}   // 1.328.0: deleted projects (static/js/project-bin.js)
   }
-  $('projects-more').parentNode.hidden=!may||live.length<2;
+  const sort=may&&live.length>1,bin=$('project-bin-open'),binMay=!!bin&&typeof portalWhoData!=='undefined'&&!!portalWhoData&&pgMay('project_bin_list');
+  $('pg-sort-open').hidden=!sort;if(bin)bin.hidden=!binMay;$('projects-more').parentNode.hidden=!sort&&!binMay;
   let line=$('pg-offer');const show=may&&live.length>PG_OFFER_FROM&&![...pgLooks.values()].some(x=>x.group)&&!pgPrefs().asked;
   if(!show){line?.remove();return}
   if(!line){

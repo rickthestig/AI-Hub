@@ -1,4 +1,4 @@
-"""The two-way Git link (hub 1.60.0; docs/git-link.md): a project linked to one GitHub or GitLab branch. Off until the owner links a project in
+"""The two-way Git link (hub 1.60.0; docs/git-link.md): a project linked to one GitHub, GitLab or Azure DevOps (1.330.0) branch. Off until the owner links a project in
 its Settings tab, Git link.
 
 What it does:
@@ -40,7 +40,8 @@ from hubstore.approvals import _gone, approvals_decider, approvals_mine_source, 
 from hubstore.blobs import iter_blob, put_blob
 from hubstore.db import connect
 from hubstore.formats import _cut, _pc, clean_path
-from hubstore.git_remote import PROVIDERS, GitError, Remote, api_address, git_blob_id
+from hubstore.azure_remote import azure_place, remote_for
+from hubstore.git_remote import FORGES, PROVIDERS, GitError, api_address, git_blob_id
 from hubstore.git_sign import load_key
 from hubstore.holders import _key_label, _person_of, holder as _holder
 from hubstore.lookups import _manifest, _multi_user, project
@@ -260,7 +261,7 @@ def _gl_check(c,project_id,base,new,holder,settings):
  if action=='block':
   raise Refused(f'Git link: nothing saved. This project is linked to {where}, and {why} blocks changes from here. The owner sets who may change '
    'linked code in the project\'s Settings tab, Git link.',dict(git=dict(action='block',repo=row['repo'],branch=row['branch'])))
- forge={'github':'GitHub','gitlab':'GitLab'}.get(row['provider'],'Git')   # 1.81.0: say plainly that the save did not land on the hub
+ forge=FORGES.get(row['provider'],'Git')   # 1.81.0: say plainly that the save did not land on the hub
  raise Refused(f'Git link: nothing saved. This project is linked to {where}, and {why} sends changes from here through a pull request on {forge} '
   'instead of saving them on the hub: they reach the hub only once someone merges that pull request. Send the same edits with git_propose (same '
   'format as patch_files) to open one; the owner or a maintainer approves it in Approvals. To have these saves land on the hub, the owner sets '
@@ -300,7 +301,7 @@ def _gl_signer_for(row):
   except ValueError as e: raise GitError(f'{e}: fix the signing key on the link, or turn signing off','auth') from None
  return signer
 def _gl_remote(row):
- remote=Remote(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']),signer=_gl_signer_for(row))
+ remote=remote_for(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']),signer=_gl_signer_for(row))
  remote.hub_project=row['project']
  return remote
 def _gl_bytes(h): return b''.join(iter_blob(h))
@@ -377,15 +378,16 @@ def _gl_calm(c,project_id):
  try:
   from hubstore.git_work import in_use, quiet_refs
   if not in_use(c,project_id): return lambda text,key='',meta=None: text
+  row=_gl_row(c,project_id); forge=row['provider'] if row else ''
  except Exception: return lambda text,key='',meta=None: text
- return lambda text,key='',meta=None: quiet_refs(text) if text and (key not in ('','web') or str((meta or {}).get('event_id') or '').startswith('git:')) else text
+ return lambda text,key='',meta=None: quiet_refs(text,forge) if text and (key not in ('','web') or str((meta or {}).get('event_id') or '').startswith('git:')) else text
 def _gl_closes(c,row,first,last):
  """1.245.0: the issues a push of these revisions closes, as "#n": the ones whose finished work they hold, and any their messages name."""
  pid=row['project']; out=[]
  try:
   from hubstore.git_work import closes_in, fixes_due
   from hubstore.readme_refresh import commit_message_for
-  calm=_gl_calm(c,pid); lab=row['provider']=='gitlab'; out=[f"#{i['ref']}" for i in fixes_due(c,pid,last)]
+  calm=_gl_calm(c,pid); lab=row['provider']; out=[f"#{i['ref']}" for i in fixes_due(c,pid,last)]
   try: written=commit_message_for(c,pid,first,last)
   except Exception: written=''
   out+=closes_in(calm(written or '','agent'),lab)
@@ -585,7 +587,7 @@ def _gl_stage_check(row,s,remote,head,now=None):
  with connect() as c: st=_gl_stage_row(c,pid)
  if not st or not st['key'] or st['parent']!=head or st['state']=='closed': return 0   # stale: staged again with the hub's side at the next look
  if st['state']=='blocked' and now-st['checked']<BLOCKED_RETRY: return 0
- forge='GitHub' if row['provider']=='github' else 'GitLab'; where=_gl_where(row)
+ forge=FORGES[row['provider']]; where=_gl_where(row)
  if s['stage_merge']=='request':
   if not st['number']:
    number,url=_gl_stage_request(row,remote,st)
@@ -622,6 +624,7 @@ def _gl_stage_check(row,s,remote,head,now=None):
   if e.kind=='moved':   # the linked branch moved on: stage on top of it again
    with connect() as c: c.execute("UPDATE git_stages SET key='',state='stale',checked=? WHERE project=?",(now,pid)); c.execute('UPDATE git_links SET reconcile=1 WHERE project=?',(pid,))
    return 0
+  if e.kind=='slow': _gl_stage_note(row,st,'pending',str(e),now); return 0   # 1.330.0: the next look finds it merged, or asks again
   if e.kind not in ('refused','auth','missing'): raise
   hint=(f"If {row['branch']} is protected, set the link's stage_merge to request: the hub then merges through a pull request." if s['stage_merge']!='request'
         else f"Check the pull request at {forge} (required reviews or other rules), and that the token may merge pull requests.")
@@ -1141,9 +1144,9 @@ def _gl_proposals_tick(project_id,now=None):
    if ci: c.execute('INSERT INTO git_ci(project,sha,state,detail,first,checked) VALUES(?,?,?,?,?,?) ON CONFLICT(project,sha) DO UPDATE SET state=excluded.state,detail=excluded.detail,checked=excluded.checked',
                     (project_id,pr['sha'],ci[0],_cut(ci[1],300),now,now))
    c.execute('UPDATE git_proposals SET state=?,head_sha=?,url=?,updated=?,decided_by=CASE WHEN ?<>\'open\' AND decided_by=\'\' THEN ? ELSE decided_by END WHERE id=?',
-             (pr['state'],pr['sha'] or r['head_sha'],pr['url'] or r['url'],now,pr['state'],'at '+('GitHub' if row['provider']=='github' else 'GitLab'),r['id']))
+             (pr['state'],pr['sha'] or r['head_sha'],pr['url'] or r['url'],now,pr['state'],'at '+FORGES[row['provider']],r['id']))
    if pr['state']=='merged': c.execute('UPDATE git_links SET next_try=0 WHERE project=?',(project_id,))
-  if pr['state']=='closed' and row['provider']=='github':
+  if pr['state']=='closed' and row['provider'] in ('github','azure'):
    try: remote.branch_delete(r['branch'])
    except GitError: pass
 
@@ -1319,7 +1322,7 @@ def _gl_item(c,r):
   what+=f" (changed since it was opened{'' if by is None else ' by '+(_key_label(c,by) if by and by!='web' else 'you in the portal')}: now commit {r['head_sha'][:7]})"
  try:
   from hubstore.git_work import closes_in
-  what+=_gl_closes_text(closes_in(r['title']+'\n'+r['body'],bool(link) and link['provider']=='gitlab'))
+  what+=_gl_closes_text(closes_in(r['title']+'\n'+r['body'],link['provider'] if link else ''))
  except Exception: pass
  return dict(id='git:'+r['id']+('' if first or not r['head_sha'] else '.'+r['head_sha'][:12]),kind='git',project=r['project'],project_name=name[0] if name else r['project'],what=what,asked_by=r['who'] or 'Unknown',
              at=r['created'],url=r['url'],number=r['number'],title=r['title'],checks=view.get('checks'),commit=r['head_sha'][:12],decide=['approve','decline'],_key=r['key'],_keys=[s['key'] for s in saves if s['key'] not in ('','web')])
@@ -1349,7 +1352,7 @@ def _gl_decide(ref,decision,by,actor):
   row=_gl_row(c,r['project']); item={k:v for k,v in _gl_item(c,r).items() if k not in ('_key','_keys')}
   if not row: raise ValueError('The project is no longer linked to Git, so the hub cannot decide its pull request: decide it at the forge')
   s=_gl_settings(c,row)
- remote=_gl_remote(row); forge='GitHub' if row['provider']=='github' else 'GitLab'
+ remote=_gl_remote(row); forge=FORGES[row['provider']]
  try:
   pr=remote.pr_get(r['number'])
   if pr['state']!='open':
@@ -1371,7 +1374,9 @@ def _gl_decide(ref,decision,by,actor):
    try: remote.branch_delete(r['branch'])
    except GitError: pass
    state='closed'
- except GitError as e: raise ValueError(f'{forge} did not take it: {e}') from None
+ except GitError as e:
+  if e.kind=='slow': raise ValueError(f'{e}. Your yes reached {forge}: this pull request shows as merged here once it is done, so look again in a few minutes before you decide anything else') from None
+  raise ValueError(f'{forge} did not take it: {e}') from None
  with connect() as c:
   c.execute('UPDATE git_proposals SET state=?,decided_by=?,updated=? WHERE id=?',(state,_cut(by,120),time.time(),ref))
   if state=='merged': c.execute('UPDATE git_links SET next_try=0 WHERE project=?',(r['project'],))
@@ -1462,11 +1467,12 @@ def git_link_get(project_id: str):
  return out
 def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',token: str | None=None,api: str='',folder: str='',settings: dict | None=None,allow_local: bool | None=None,
                  signing_key: str | None=None):
- """Admin (portal), fresh sign-in only: link a project to a GitHub or GitLab branch, or change its link. provider github or gitlab; repo
- owner/name (GitHub) or the project's path or id (GitLab); branch an existing branch with at least one commit; token a fine-grained GitHub token
+ """Admin (portal), fresh sign-in only: link a project to a GitHub, GitLab or Azure DevOps branch, or change its link. provider github, gitlab or azure (1.330.0); repo
+ owner/name (GitHub), the project's path or id (GitLab) or organization/project/repository or the repository's address (Azure DevOps); branch an existing branch with at least one commit; token a fine-grained GitHub token
  (Contents and Pull requests read and write, Commit statuses and Checks read, or Actions read in place of Checks, and Workflows read and write when the project holds
- .github/workflows files) or a GitLab project or personal token with the api scope (kept
- sealed, never shown again; omit it to keep the one saved); api only for GitHub Enterprise or self-managed GitLab (https://host/api/v3 or /api/v4);
+ .github/workflows files), a GitLab project or personal token with the api scope, or an Azure DevOps personal access token for the one organization with
+ Code: Read & write (Build: Read shows failed builds) (kept
+ sealed, never shown again; omit it to keep the one saved); api only for GitHub Enterprise, self-managed GitLab or Azure DevOps Server (https://host/api/v3, /api/v4, https://host/tfs);
  folder: link only this folder of the repository to the project ('' for all of it); allow_local: let api be an address on your own network.
  settings (only those given change): owner and people (commit, propose or block: what your keys and other people's keys may do by default),
  rules (a list of {subject, action, note}: subject key:<id>, computer:pc-<12 hex>, agent:<name>, and on a hub for more than one person
@@ -1505,8 +1511,10 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
   new=dict(provider=provider or (old['provider'] if old else ''),repo=(repo or (old['repo'] if old else '')).strip().strip('/'),branch=(branch or (old['branch'] if old else '')).strip(),
            api=api.strip() if api else (old['api'] if old else ''),folder=folder.strip().strip('/') if folder or not old else old['folder'],
            allow_local=allow_local if allow_local is not None else bool(old['allow_local']) if old else False)
-  if new['provider'] not in PROVIDERS: raise ValueError('provider must be github or gitlab')
-  if not REPO_RE.fullmatch(new['repo']): raise ValueError('repo: owner/name on GitHub, the project\'s path (group/name) or id on GitLab')
+  if new['provider'] not in PROVIDERS: raise ValueError('provider must be github, gitlab or azure')
+  if new['provider']=='azure':   # 1.330.0: its own shape, or the address it shows
+   new['api'],new['repo']=azure_place(new['repo'],new['api']); new['api']='' if new['api'].rstrip('/')==PROVIDERS['azure'] else new['api']
+  elif not REPO_RE.fullmatch(new['repo']): raise ValueError('repo: owner/name on GitHub, the project\'s path (group/name) or id on GitLab')
   if not BRANCH_RE.fullmatch(new['branch']) or new['branch'].startswith('hub/'): raise ValueError('branch: a branch name (hub/ is kept for the link\'s pull requests)')
   if new['folder']:
    try: clean_path(new['folder'])
@@ -1516,6 +1524,7 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
   eff=dict(GL_DEFAULTS,**merged)
   if eff['stage_branch'] and eff['stage_branch']==new['branch']: raise ValueError('settings: stage_branch is another branch than the linked one, such as hub/next')
   if new['provider']=='gitlab' and eff['sign']: raise ValueError("settings: sign works with GitHub links (GitLab's API takes no commit signature)")
+  if new['provider']=='azure' and eff['sign']: raise ValueError('settings: sign works with GitHub links (Azure DevOps makes the commit itself, so the hub cannot sign it)')
   if new['provider']=='gitlab' and eff['stage_branch'] and eff['stage_merge']!='request':
    raise ValueError("settings: on GitLab, branch mode merges through a merge request: set stage_merge to request (GitLab's API cannot move a branch)")
   has_saved=bool(c.execute("SELECT 1 FROM git_link_signing WHERE project=? AND key<>''",(project_id,)).fetchone())
@@ -1532,10 +1541,11 @@ def git_link_set(project_id: str,provider: str='',repo: str='',branch: str='',to
  if old is None and not secret: raise ValueError('token: a new link needs the token it uses')
  where_changed=old is None or any(new[k]!=old[k] for k in ('provider','repo','branch','api','folder'))
  if where_changed or secret:
+  if secret is None and 'azure' in (new['provider'],old['provider']) and any(new[k]!=old[k] for k in ('provider','api')): raise ValueError('token: enter the token again for another server')   # 1.330.0: a saved token goes nowhere it was not entered for
   if secret is None: secret=_gl_token(old)
-  try: info=Remote(new['provider'],new['api'],new['repo'],new['branch'],secret,new['allow_local']).check()
+  try: info=remote_for(new['provider'],new['api'],new['repo'],new['branch'],secret,new['allow_local']).check()
   except GitError as e: raise ValueError(f'Git link: {e}') from None
-  if not info['can_push']: raise ValueError('Git link: this token may read the repository but not push to it: give it write access (Contents read and write on GitHub, the api scope and Developer role or higher on GitLab)')
+  if not info['can_push']: raise ValueError('Git link: this token may read the repository but not push to it: give it write access (Contents read and write on GitHub, the api scope and Developer role or higher on GitLab, Code: Read & write and the Contribute permission on Azure DevOps)')
   if not info['head']: raise ValueError(f"Git link: the branch {new['branch']} does not exist or has no commit yet: make it there first (one commit with a README is enough)")
   web=(info.get('web') or '')[:300]
  else: web=old['web']

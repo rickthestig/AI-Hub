@@ -7,7 +7,11 @@ from hubstore.settings import DATA, HASH_RE, LOW_DISK, MAX_FILE, MAX_FILES
 
 # The largest single value SQLite stores (1 GB unless compiled otherwise). A file is one blob row, so this is the real ceiling even for a project
 # exempt from the file-size limits: refuse it with a clear message instead of failing inside the insert.
-with connect() as c: MAX_BLOB=c.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
+with connect() as c:
+ MAX_BLOB=c.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
+ # 1.328.0: the history of a project in the bin (hubstore/project_bin.py) stands here, with the columns of checkpoints. Its files are in use like any other's.
+ c.execute('CREATE TABLE IF NOT EXISTS project_bin_history(project TEXT NOT NULL,revision INTEGER NOT NULL,created REAL,metadata TEXT NOT NULL,manifest TEXT NOT NULL,PRIMARY KEY(project,revision))')
+_MANIFESTS='SELECT manifest FROM checkpoints UNION ALL SELECT manifest FROM project_bin_history'
 def _blob_sizes_ready(c):
  """True when blob_sizes has been backfilled for this DB and triggers keep it in sync with blobs."""
  try:
@@ -133,7 +137,7 @@ def gc_blobs(dry_run: bool=True,min_age_days: float=7):
  cutoff=time.time()-max(float(min_age_days),1/24)*86400
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); used=set()
-  for (m,) in c.execute('SELECT manifest FROM checkpoints'): used.update(json.loads(m).values())
+  for (m,) in c.execute(_MANIFESTS): used.update(json.loads(m).values())
   blob_orphans=[(h,s) for h,s in c.execute('SELECT hash,length(data) FROM blobs WHERE created IS NOT NULL AND created<?',(cutoff,)) if h not in used]
   # Files stored in parts: unreferenced completed ones, legacy unfinished rows in big_blobs, and unfinished per-device uploads in big_uploads.
   scoped=_has_device_id(c,'big_blobs') and _has_device_id(c,'big_parts')
@@ -162,10 +166,10 @@ def _b64_size(encoded):
  if not isinstance(encoded,str) or len(encoded)%4: raise ValueError('Invalid base64 content')
  return len(encoded)//4*3-(encoded.endswith('=')+encoded.endswith('=='))
 def _unreferenced(c,hashes):
- """Of these blob hashes, the ones no remaining checkpoint in any project uses."""
+ """Of these blob hashes, the ones no remaining checkpoint in any project uses, one in the bin included."""
  hashes=set(hashes)
  if hashes:
-  for (m,) in c.execute('SELECT manifest FROM checkpoints'):
+  for (m,) in c.execute(_MANIFESTS):
    hashes.difference_update(json.loads(m).values())
    if not hashes: break
  return hashes

@@ -9,7 +9,8 @@ live](live-checks.md): a scheduled test never holds, releases or changes a deplo
 
 - **The test** is a computer check: commands the computer keeps itself in its own agent.json, under the project, added in the project
   folder there with `aihub.py checks add tests "python3 -m pytest -q"`. The hub only names the check and never sends a command.
-- **The computers**: one to three that hold the project, in order. The first that checked in within the last 10 minutes takes the run;
+- **The computers**: one to three that hold the project, in order: your own enrolled computers whose key may use every project (since hub
+  1.329.0), a project's home computers, and any computer granted access in the project's Settings tab. Another person's computer counts only by a grant or as a home. The first that checked in within the last 10 minutes takes the run;
   the others are named in the run's note.
 - **The image**: with an image (such as `python:3.12-slim`) each command runs in a fresh container of that image, resolved to its digest
   first (pulled once when missing). The revision's files are mounted at /work. The container gets no network unless allowed, no Docker

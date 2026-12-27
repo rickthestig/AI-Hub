@@ -3,6 +3,8 @@
 .me-main{max-width:46rem;margin:0 auto;padding:var(--s5,24px) var(--s4,16px);display:grid;gap:var(--s4,16px)}
 .me-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3,12px)}
 .me-head h1{margin:2px 0}
+@media(max-width:600px){.me-head{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end}.me-head>div{flex:1 1 100%}.me-head>#me-notes-open{margin-left:0}}   /* 1.329.0: both buttons in one row under the name */
+.me-main .widgets-bar{margin:0;flex-wrap:wrap}   /* 1.329.0: it lay over the card above it, and past the left edge of a phone */
 .me-form{display:grid;gap:6px;margin:var(--s3,12px) 0;max-width:24rem}
 .me-form button{justify-self:start}
 #me-project pre{max-height:24rem;overflow:auto;white-space:pre-wrap;word-break:break-word}

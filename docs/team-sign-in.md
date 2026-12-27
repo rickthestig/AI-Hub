@@ -2,11 +2,13 @@
 
 On a hub for more than one person, the people you add can sign in themselves through your company's sign-in provider (any OpenID
 Connect provider: Microsoft Entra ID, Google, Okta, Keycloak and others). Each person gets their own page on the hub (`/me`): only the
-projects they are a member of, with the role they have there, their own computers and keys, their own Claude app connection, and the
+projects they are a member of, with the role they have there, their own computers and keys, the client to download (hub 1.335.0), their own Claude app connection, and the
 approvals they may decide. Their groups at the provider can set their role on the hub and in single projects.
 
 You, the owner, keep signing in with your passkey or password and authenticator code. Team sign-in never makes anyone the owner, never
 opens your portal and never replaces your own sign-in, so a provider that is down or misconfigured cannot lock you out.
+
+No provider? [Invite links](invite-links.md) let single people in with a passkey instead.
 
 ## Before you start
 

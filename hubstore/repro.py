@@ -96,7 +96,8 @@ def repro_plan(task_id: str='',run_id: str='',schedule_id: str=''):
   names=[e['name'] for e in _ss_merged(c,pid)]
   if names: missing.append('Secrets the project expects are not sent (the reproduction runs without them): '+', '.join(names[:20]))
   fp=(failed['commands_fp'] if failed is not None else '') or s['commands_fp']
-  hosts=[dict(id=r['id'],label=r['label'],holds=bool(c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(r['id'],pid)).fetchone()))
+  from hubstore.maint_tests import mt_holds
+  hosts=[dict(id=r['id'],label=r['label'],holds=mt_holds(c,r['id'],pid))
          for r in c.execute('SELECT id,label FROM tokens WHERE last_seen IS NOT NULL ORDER BY last_seen DESC LIMIT 30')]
   original=(failed['device'] if failed is not None else '')
  return dict(project=pid,source=words,revision=rev,schedule=sid,check=s['check_name'],commands_fingerprint=fp,network=bool(s['network']),

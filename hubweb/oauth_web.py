@@ -20,7 +20,7 @@ async def _body(request,limit=65536):
 async def _json(request):
  if request.headers.get('origin') not in (None,o.ORIGIN): raise o.OAuthError('invalid_request','Bad origin',403)   # these are called from our own page
  try: data=json.loads(await _body(request))
- except ValueError: raise o.OAuthError('invalid_request','Invalid JSON')
+ except (ValueError,RecursionError): raise o.OAuthError('invalid_request','Invalid JSON')
  if not isinstance(data,dict): raise o.OAuthError('invalid_request','Invalid JSON')
  return data
 def _ip(request):

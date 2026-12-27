@@ -28,7 +28,7 @@ async function scimRender(pane){
   // settings
   const f=el('form');
   const role=scimSelect(peopleRoles,s.settings.default_role,'Role for new people');
-  const prov=scimSelect([['','No invite'],...s.providers.map(x=>[x.id,x.name])],s.settings.provider,'Team sign-in invite');
+  const prov=scimSelect([['auto',s.providers.length===1?`${s.providers[0].name} (the only one)`:'The only one, once there is just one'],['','No invite'],...s.providers.map(x=>[x.id,x.name])],s.settings.provider,'Team sign-in invite');
   const off=scimSelect([['offboard','Offboard them (revoke every key, app and session)'],['disable','Only disable them (keys kept but stop working)']],s.settings.deactivate,'When the provider turns someone off');
   const save=el('button','Save provisioning settings');save.type='submit';
   const pair=el('div',undefined,'field-pair');pair.append(peopleField('Role on the hub for new people',role),peopleField('Invite them to sign in with',prov));

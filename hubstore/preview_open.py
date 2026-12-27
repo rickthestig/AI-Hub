@@ -13,7 +13,7 @@ po_check is asked again and again while a page is open, so an opening ends at on
 goes off, when the preview is taken down, when the person is turned off or leaves the project, and while the owner keeps their sign-in paused.
 
 New tables only; plain SQL (SQLite and PostgreSQL). No address, token or cookie of an opened page is ever stored: those live in memory."""
-import json, re, secrets, time
+import json, os, re, secrets, time
 from urllib.parse import urlsplit
 from hubstore.db import connect
 from hubstore.formats import _cut, _info
@@ -60,7 +60,14 @@ def _site(host):
  last='.'.join(parts[-2:])
  if last in _SHARED or (len(parts)>2 and len(parts[-1])==2 and len(parts[-2])<=3): return '.'.join(parts[-3:])
  return last
-def _host(value):
+_ENDINGS=frozenset({'co','com','org','net','edu','gov','ac','or','ne','go','gob','gv','gouv','nom','mil','sch','ltd','plc','me','info','web'})
+def _same_site(a,b):
+ """Whether two hosts may share cookies: the same last two parts, unless those are an ending many people register under (co.uk, github.io). 1.333.0: not sure is yes."""
+ a,b=(x.split(':')[0].strip('.').lower().split('.') for x in (a,b)); n=0
+ while n<min(len(a),len(b)) and a[-1-n]==b[-1-n]: n+=1
+ if n>=3 or n==2 and n==min(len(a),len(b)): return True
+ return n==2 and not ('.'.join(a[-2:]) in _SHARED or len(a[-1])==2 and a[-2] in _ENDINGS)
+def _host(value,pages=False):   # pages: the address for pages that are online itself (hubstore/online_pages.py)
  v=value.strip().lower().rstrip('.')
  v=v[2:] if v.startswith('*.') else v
  v=v[:-4].rstrip('.') if v.endswith(':443') else v   # what https means anyway
@@ -70,7 +77,12 @@ def _host(value):
  name=v.split(':')[0]
  if re.fullmatch(r'[\d.]+',name): raise ValueError('That is an address of a computer. A preview needs a host name of its own')
  if hub.scheme!='https' and not name.endswith('.localhost'): raise ValueError('An address of its own needs https, and this hub is opened over plain http')
- if name==mine or _site(name)==_site(mine): raise ValueError(f'{name} is part of the same site as this hub ({mine}), so a page there could change the hub\'s sign-in cookies. Use a name under another domain, or leave this empty')
+ if name==mine or _same_site(name,mine): raise ValueError(f'{name} is part of the same site as this hub ({mine}), so a page there could change the hub\'s sign-in cookies. Use a name under another domain, or leave this empty')
+ for x in os.environ.get('AI_EXTRA_HOSTS','').split(','):   # other names this hub has (hubweb/extra_hosts.py)
+  x=x.strip().lower().rsplit(':',1)[0] if re.search(r':\d+$',x.strip()) else x.strip().lower()
+  if x and not x.startswith('[') and not re.fullmatch(r'[\d.:]+',x) and _same_site(name,x): raise ValueError(f'{name} is part of the same site as {x}, another name of this hub. Use a name under another domain')
+ from hubstore.online_pages import online_host   # 1.333.0: a public page of the same site could send a preview requests that carry its cookie
+ if not pages and online_host() and _same_site(v,online_host()): raise ValueError(f'{name} is part of the same site as the address for pages that are online ({online_host()}). Use a name under another domain')
  return v
 def preview_open_settings():
  """Admin: whether running previews may be opened on other devices, the longest time, the address of their own, the projects (on a hub for more

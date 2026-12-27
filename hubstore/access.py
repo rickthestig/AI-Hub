@@ -125,11 +125,18 @@ WRITES+=('clash_withdraw',)
 WRITES+=('start_page_write',)   # 1.123.0: writing the project's start page into its state page now (hubstore/start_page.py)
 WRITES+=('impact_use_set','impact_use_remove','impact_flag_set','impact_flag_board')   # 1.124.0: declared uses and flags of the impact map, on the flagged project (hubstore/impact.py)
 SENDS+=('board_add','impact_flag_board')   # 1.124.0: a flag sent to the board as a task
+PEER_OPS={'share':frozenset({'get_project','blobs_missing','blob_put','checkpoint','list_projects'}),'job':frozenset({'peer_job_fetch','peer_job_result','list_projects'})}
+def _peer_only(c,device_id,op):
+ """1.329.0: the key of a share or a job (hubstore/peer_hubs.py, peer_jobs.py) does what the other hub's link or job asks for and nothing else."""
+ key=(c.execute('SELECT old FROM key_rotations WHERE new=?',(device_id,)).fetchone() or [device_id])[0]
+ for kind,table in (('share','peer_shares'),('job','pj_jobs')):
+  if op not in PEER_OPS[kind] and c.execute(f'SELECT 1 FROM {table} WHERE key IN (?,?)',(device_id,key)).fetchone(): raise Forbidden('This key was made for another hub: it does only what sharing the project or the job needs')
 def authorize(device_id,op,args):
  """Raise Forbidden when the calling key may not run `op` with these arguments. The portal (and local callers without a key) are never limited."""
  if _admin(device_id): return
  pid=args.get('project_id') if isinstance(args,dict) else None
  with connect() as c:
+  _peer_only(c,device_id,op)   # 1.329.0: another hub's key does only what a link or a job needs
   from hubstore.guardrails import check as _guardrails   # here, not at the top: guardrails comes after this module (store.py MODULES)
   _guardrails(c,device_id,op,args)   # 1.42.0: the stop switch and the key's allowed actions
   policy=c.execute('SELECT read_only,no_publish FROM tokens WHERE id=?',(device_id,)).fetchone()
@@ -185,7 +192,7 @@ def scoped(device_id,op,result):
    out={k:result[k] for k in ('version','client','uptime') if k in result}
    out.update(projects=len(mine),alerts=[],warnings=[])
    return out
- if _admin(device_id) or not isinstance(result,list): return result
+ if _admin(device_id) or not isinstance(result,list) or op=='prompt_handoffs_sent': return result   # 1.329.0: only the tasks this very key sent; they name no project, so the filter below dropped every one
  if op=='list_projects' and not str(device_id).startswith('ps_'):   # 1.295.0: a key hears a project's group, not its colour and mark; a person's own page and portal have all three
   from hubstore.project_groups import pl_for_key
   pl_for_key(result)
@@ -195,7 +202,8 @@ def scoped(device_id,op,result):
   result=_person_scoped(c,device_id,op,result)
  key='id' if op=='list_projects' else 'project'
  if op=='tasks_claim':
-  return [r for r in result if not isinstance(r,dict) or 'project' not in r or r['project'] in mine or (r['project']=='' and r.get('kind') in ('usage_backfill','update'))]
+  from hubstore.tasks import NO_PROJECT_KINDS
+  return [r for r in result if not isinstance(r,dict) or 'project' not in r or r['project'] in mine or (r['project']=='' and r.get('kind') in NO_PROJECT_KINDS)]   # 1.329.0: the same kinds as tasks_claim hands out (hubstore/tasks.py); undo, Save it now, wake and the others were taken for a person's computer and never reached it
  return [r for r in result if not isinstance(r,dict) or key not in r or r[key] in mine]
 def project_protect(project_id: str,protected: bool=True):
  """Admin: protect a project (only the portal and keys granted to it can change it) or lift the protection. Reading is not affected."""
@@ -241,6 +249,7 @@ READ_OPS|={'me_look_limit'}   # 1.273.0: a person reads how much may wait in the
 READ_OPS|={'unsaved_report','unsaved_request','me_unsaved'}   # 1.277.0: what a computer says of its project folders, and what a request it took asks, also with a read-only key: the save itself needs the right to save (hubstore/unsaved.py)
 READ_OPS|={'app_errors_want','app_errors_report'}   # 1.278.0: check-ins of a computer that deploys, also with a read-only key (hubstore/app_errors.py)
 READ_OPS|={'app_test_begin','app_test_step','app_test_fault','app_test_end'}   # 1.322.0: what a computer says of the run its task names, also with a read-only key; for no other run (hubstore/app_tester.py _at_mine)
+READ_OPS|={'me_passkeys'}   # 1.332.0: a person sees the passkeys they sign in with (hubweb/invite_ops.py)
 READ_OPS|={'me_quick_notes_list','me_quick_note_file'}   # 1.292.0: a person reads their own quick notes (hubstore/quick_notes.py)
 READ_OPS|={'me_my_words_list'}   # 1.305.0: a person reads the texts they keep (hubstore/my_words.py)
 WRITES+=('project_look_set',)   # 1.295.0: as project_rename (hubstore/project_groups.py)

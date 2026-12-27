@@ -133,6 +133,7 @@ function groupsPlanText(name,pv){
   if(p.portal_key)lines.push('Sign out every browser of theirs (team sign-in)');
   if(p.sessions)lines.push(`End ${p.sessions} sign-in session${p.sessions===1?'':'s'}`);
   if(p.invites)lines.push('Drop their sign-in invite');
+  if(p.passkeys||p.links)lines.push('Forget '+[p.passkeys?`their ${p.passkeys===1?'passkey':p.passkeys+' passkeys'}`:'',p.links?'their open invite link':''].filter(Boolean).join(' and '));
   if(p.app_approvals||p.computer_signins)lines.push('Turn down app and computer sign-ins still waiting');
   if(p.handoffs||p.quick_tasks)lines.push(`Withdraw ${p.handoffs+p.quick_tasks} waiting handoff${p.handoffs+p.quick_tasks===1?'':'s'} and quick task${p.handoffs+p.quick_tasks===1?'':'s'}`);
   if(p.admin_role)lines.push('Take away their hub admin role');

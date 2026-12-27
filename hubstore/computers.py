@@ -44,14 +44,14 @@ def enroll_notice(device_id):
  """The reminder shown to a device key whose client has not enrolled; empty for enrolled keys and for the portal."""
  if not device_id or device_id=='web': return ''
  with connect() as c: r=c.execute('SELECT enrolled FROM tokens WHERE id=?',(device_id,)).fetchone()
- return ENROLL_NOTICE if r and not r['enrolled'] else ''
+ return ENROLL_NOTICE if r and not r['enrolled'] and not device_id.startswith('oc_') else ''   # 1.329.0: a connected app has no client to enroll
 def computers_list():
  """Computers a handoff can be sent to, each with its clients (the device keys enrolled or bound under its signature): id `pc-…`, name (hostname),
  last contact, and per client its key id, name, agents and whether it has enrolled. A key not yet bound to any computer is listed alone with an empty id.
- No credentials or full signatures."""
+ No credentials or full signatures. A person's own page on a team hub (ps_) is no computer and takes no handoff: left out (1.329.0)."""
  with connect() as c:
   groups={}
-  for r in c.execute('SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens ORDER BY label'): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
+  for r in c.execute("SELECT id,label,fingerprint,info,last_seen,enrolled FROM tokens WHERE substr(id,1,3)<>'ps_' ORDER BY label"): groups.setdefault(r['fingerprint'] or 'key:'+r['id'],[]).append(r)
   out=[]
   from hubstore.worker_status import FRESH_SECONDS
   from hubstore.computer_use import cu_sleepers
@@ -65,7 +65,7 @@ def computers_list():
  return sorted(out,key=lambda g:(not g['id'],g['name'].casefold()))
 def devices_list():
  """Devices a task can target: id, name, host and last contact. No credentials or fingerprints."""
- with connect() as c: return [dict(id=r['id'],label=r['label'],last_seen=r['last_seen'],hostname=_info(r['info']).get('hostname','')) for r in c.execute('SELECT id,label,last_seen,info FROM tokens ORDER BY label')]
+ with connect() as c: return [dict(id=r['id'],label=r['label'],last_seen=r['last_seen'],hostname=_info(r['info']).get('hostname','')) for r in c.execute("SELECT id,label,last_seen,info FROM tokens WHERE substr(id,1,3)<>'ps_' ORDER BY label")]
 def home_set(project_id,device_id):
  """Make a device the home of a project: when the project changes, the hub queues a sync task for that device."""
  with connect() as c:

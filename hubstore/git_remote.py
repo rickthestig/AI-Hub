@@ -12,7 +12,8 @@ from urllib.parse import quote, urlencode, urlsplit
 from hubstore.git_sign import commit_id, commit_object
 from hubstore.webhooks import _PinnedHTTP, _PinnedHTTPS, _wh_address, _wh_url
 
-PROVIDERS={'github':'https://api.github.com','gitlab':'https://gitlab.com/api/v4'}
+PROVIDERS={'github':'https://api.github.com','gitlab':'https://gitlab.com/api/v4','azure':'https://dev.azure.com'}
+FORGES={'github':'GitHub','gitlab':'GitLab','azure':'Azure DevOps'}   # 1.330.0: what each is called; Azure Repos itself is hubstore/azure_remote.py
 GIT_TIMEOUT=30; GIT_ANSWER_MAX=96<<20   # seconds per request; the largest answer read (a file is sent base64, so a third larger)
 TREE_MAX=20000; LOG_MAX=100              # files a linked tree may hold; commits named in one import's summary
 ONLY_ACTIONS='GitHub Actions and commit statuses only: the token cannot read the checks of other apps'   # 1.245.0: Remote.ci
@@ -21,7 +22,7 @@ FILE_MODES=('100644','100755')           # plain and executable files; links, su
 class GitError(ValueError):
  """The forge said no or could not be reached. kind: auth (the token is wrong, expired or lacks a permission), missing (no such repository,
  branch, file or request), moved (the branch moved on under us: try again after reading it), limit (rate limited), refused (the forge refused
- the change: a protected branch, a merge that is not possible), net (unreachable), big (too large), renamed (1.245.0: the repository moved; moved_to
+ the change: a protected branch, a merge that is not possible), net (unreachable), big (too large), slow (1.330.0: the forge took a merge and has not finished it: look again), renamed (1.245.0: the repository moved; moved_to
  is the forge's own address for it) or other. wait (1.245.0): when the forge says so, the time from which it answers again."""
  def __init__(self,message,kind='other',status=0):
   super().__init__(message); self.kind=kind; self.status=status; self.wait=None; self.moved_to=''
@@ -32,8 +33,8 @@ def git_blob_id(data):
 
 def api_address(provider,api,allow_local):
  """The API address to use: the provider's own when api is empty, else the owner's (GitHub Enterprise: https://host/api/v3; self-managed
- GitLab: https://host/api/v4), checked like a webhook's address."""
- if provider not in PROVIDERS: raise ValueError('provider must be github or gitlab')
+ GitLab: https://host/api/v4; Azure DevOps Server: https://host or https://host/tfs), checked like a webhook's address."""
+ if provider not in PROVIDERS: raise ValueError('provider must be github, gitlab or azure')
  if not api: return PROVIDERS[provider]
  url,host,_=_wh_url(api,allow_local)
  u=urlsplit(url)
@@ -72,9 +73,11 @@ class Remote:
   self.base=f"/repos/{'/'.join(quote(p,safe='') for p in repo.split('/'))}" if provider=='github' else f"/projects/{quote(repo,safe='')}"
   self.signer=signer; self.verification=None; self.left=None   # left: requests the forge says it still answers this hour (1.245.0)
  # ---- requests ----
+ def _headers(self):
+  return {'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Authorization':'Bearer '+self.token} if self.provider=='github' else {'PRIVATE-TOKEN':self.token,'Accept':'application/json'}
  def _call(self,method,path,body=None,query=None,ok=(200,201),raw=False,allow=()):
   url=self.api+path+('?'+urlencode(query) if query else '')
-  headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Authorization':'Bearer '+self.token} if self.provider=='github' else {'PRIVATE-TOKEN':self.token,'Accept':'application/json'}
+  headers=self._headers()
   data=None
   if body is not None: data=json.dumps(body).encode('utf-8'); headers['Content-Type']='application/json'
   status,head,answer=_git_http(method,url,headers,data,self.allow_local)

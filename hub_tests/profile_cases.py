@@ -46,7 +46,8 @@ class ProfileTests(unittest.TestCase):
   store.setup_route_rules_set('',computers=[self.a]); sm.setup_limits_set(self.a,quiet_start='23:00',quiet_end='06:00')
   text=store.profile_export(['routing','local_ai'])['text'].replace(self.ha,'old-server')
   _reset()
-  with self.assertRaisesRegex(ValueError,'empty list means any computer'): store.profile_check(text=text)
+  self.assertIn('empty list means any computer',store.profile_check(text=text)['refused'][0])   # 1.329.0: the check answers, so the page can ask which computer is meant
+  with self.assertRaisesRegex(ValueError,'empty list means any computer'): store.profile_apply(text=text)
   k=store.profile_check(text=text,map={'old-server':self.hb})
   self.assertFalse(k['unchanged']); self.assertEqual(k['missing_hosts'],[])
   out=store.profile_apply(text=text,map={'OLD-SERVER':self.hb},expect_sha256=k['sha256'],note='  moved   over ')

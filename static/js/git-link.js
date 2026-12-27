@@ -1,10 +1,12 @@
-/* The two-way Git link (hub 1.60.0, hubstore/git_link.py): the project Settings tab's panel. Link the project to a GitHub or GitLab branch,
+/* The two-way Git link (hub 1.60.0, hubstore/git_link.py): the project Settings tab's panel. Link the project to a GitHub, GitLab or Azure DevOps branch,
    then hub saves become commits under the saver's name, Git's commits come back as revisions, agents that may only propose open pull requests,
    and deploys can wait for the checks on their commit. The owner sets who may commit, propose or nothing at all (by key, computer, agent and,
    on a hub for more than one person, person or group). The token is sealed on the hub and never shown again. */
 // 1.81.0: the choices say where a save goes: a key set to propose has its saves turned away from the hub, and only a merged pull request brings them back
 const GIT_ACTION_WORDS={commit:'Save on the hub (Git gets them as commits)',propose:'Pull request only (nothing saved on the hub)',block:'No saves at all'};
 const GIT_STATE_WORDS={passed:'Checks passed',failed:'Checks failed',pending:'Checks running',none:'No checks',unread:'Checks cannot be read',not_sent:'Not in Git yet'};
+const GIT_FORGES={github:'GitHub',gitlab:'GitLab',azure:'Azure DevOps'};   // 1.330.0
+function gitForge(g){return GIT_FORGES[g.provider]||'Git'}
 function gitField(text,control){const l=el('label',text);l.append(control);return l}
 function gitInput(id,type,max,value){const i=document.createElement('input');i.id=id;i.type=type||'text';if(max)i.maxLength=max;i.autocomplete=type==='password'?'new-password':'off';i.spellcheck=false;if(value!==undefined&&value!==null)i.value=value;return i}
 function gitSelect(id,options,value){const s=el('select',undefined,'sm');s.id=id;for(const [v,t] of options){const o=el('option',t);o.value=v;o.selected=v===value;s.append(o)}return s}
@@ -29,18 +31,18 @@ async function renderGitLink(){
   const rl=$('git-requests');if(rl&&typeof fold==='function')fold(rl,{keep:4,noun:'pull requests',key:'git-requests'});
 }
 function gitNew(g,project,edit){
-  const out=[el('p','Not linked. Link this project to a branch on GitHub or GitLab: each save becomes a commit under the name of who saved it, commits made in Git come back here as revisions, and agents you allow only to propose open pull requests instead. Once linked, issues, failed checks and comments on pull requests there can become work for your agents too, if you switch that on.','muted small-note')];
+  const out=[el('p','Not linked. Link this project to a branch on GitHub, GitLab or Azure DevOps: each save becomes a commit under the name of who saved it, commits made in Git come back here as revisions, and agents you allow only to propose open pull requests instead. Once linked, issues, failed checks and comments on pull requests there can become work for your agents too, if you switch that on.','muted small-note')];
   if(!edit)return out;
-  const provider=gitSelect('git-provider',[['github','GitHub'],['gitlab','GitLab']],'github');
+  const provider=gitSelect('git-provider',Object.entries(GIT_FORGES),'github');
   const repo=gitInput('git-repo','text',200),branch=gitInput('git-branch','text',200,'main'),token=gitInput('git-token','password',500),folder=gitInput('git-folder','text',200);
   repo.placeholder='owner/name';folder.placeholder='all of it';
   const pair=el('div',undefined,'field-pair');pair.append(gitField('Repository',repo),gitField('Branch',branch));
   const pair2=el('div',undefined,'field-pair');pair2.append(gitField('Token',token),gitField('Only this folder of the repository (optional)',folder));
   const help=el('p','',`muted small-note`);help.id='git-token-help';
-  const say=()=>{help.textContent=provider.value==='github'?'GitHub: a fine-grained token for this repository with Contents and Pull requests read and write, and Commit statuses and Checks read. Add Workflows read and write if the project has .github/workflows files. The branch must already have a commit.':'GitLab: a project or personal access token with the api scope, from someone with the Developer role or higher. The branch must already have a commit.';repo.placeholder=provider.value==='github'?'owner/name':'group/name or project id'};
-  provider.onchange=say;say();
-  const more=el('details');more.append(el('summary','Your own server (GitHub Enterprise or self-managed GitLab)'));
-  const api_=gitInput('git-api','url',300);api_.placeholder='https://git.example.com/api/v4';
+  const say=()=>{help.textContent=provider.value==='azure'?'Azure DevOps: a personal access token for the one organization, with Code: Read & write. Add Build: Read to have failed builds seen, and Work Items: Read to take work items as work. Put the address of the repository as your browser shows it, or its three names. The branch must already have a commit.':provider.value==='github'?'GitHub: a fine-grained token for this repository with Contents and Pull requests read and write, and Commit statuses and Checks read. Add Workflows read and write if the project has .github/workflows files. The branch must already have a commit.':'GitLab: a project or personal access token with the api scope, from someone with the Developer role or higher. The branch must already have a commit.';repo.placeholder={github:'owner/name',azure:'organization/project/repository'}[provider.value]||'group/name or project id';api_.placeholder={github:'https://git.example.com/api/v3',azure:'https://azure.example.com/tfs'}[provider.value]||'https://git.example.com/api/v4'};
+  provider.onchange=say;
+  const more=el('details');more.append(el('summary','Your own server (GitHub Enterprise, self-managed GitLab or Azure DevOps Server)'));
+  const api_=gitInput('git-api','url',300);say();
   const [localRow,local]=gitCheck('git-allow-local','The server is on my own network',false);
   more.append(gitField('API address',api_),localRow);
   const multi=g.mode==='multi';
@@ -57,7 +59,7 @@ function gitNew(g,project,edit){
 }
 function gitLinked(g,project,edit){
   const out=[];
-  const where=el('p');where.append('Linked to ',gitLinkOut(g.web,g.repo),' on branch ',el('strong',g.branch),g.folder?' (folder '+g.folder+')':'',' at '+(g.provider==='github'?'GitHub':'GitLab')+'.');
+  const where=el('p');where.append('Linked to ',gitLinkOut(g.web,g.repo),' on branch ',el('strong',g.branch),g.folder?' (folder '+g.folder+')':'',' at '+gitForge(g)+'.');
   out.push(where);
   const facts=[];
   facts.push(g.state==='paused'?(g.why==='conflict'?'Paused: the same lines changed on both sides':'Paused by you'):'On');
@@ -110,7 +112,7 @@ function gitLinked(g,project,edit){
       row.append(info);list.append(row);
     }
     out.push(list);
-    if(g.requests.some(r=>r.state==='open'))out.push(el('p','Approve or decline open ones in Settings, Approvals, or at '+(g.provider==='github'?'GitHub':'GitLab')+'.','muted small-note'));
+    if(g.requests.some(r=>r.state==='open'))out.push(el('p','Approve or decline open ones in Settings, Approvals, or at '+gitForge(g)+'.','muted small-note'));
   }
   if(edit){
     const t=el('details');t.append(el('summary','Change the token'));
@@ -136,7 +138,7 @@ function gitRules(g,project,edit){
   const s=g.settings,ch=g.choices,multi=g.mode==='multi',box=el('div',undefined,'git-rules');box.id='git-rules';
   box.append(el('h4','Who may change the code'));
   box.append(el('p',multi?'Your keys and other people\'s keys each get a default. Rules below are for one key, computer, agent, person or group; the strictest rule that matches wins. The portal is never stopped.':'Your keys and agents get a default. Rules below are for one key, computer or agent; the strictest rule that matches wins. The portal is never stopped. Agent rules use the name the agent gives its status.','muted small-note'));
-  box.append(el('p','Save on the hub: saves land here as usual, and the link sends them to Git as commits (after your yes when it asks first). Pull request only: a save from here is turned away, and the agent opens a pull request on '+(g.provider==='gitlab'?'GitLab':'GitHub')+' instead; the change reaches the hub only once someone merges it there. It is not a check that lets good saves through. No saves at all: nothing from here changes this project.','muted small-note'));
+  box.append(el('p','Save on the hub: saves land here as usual, and the link sends them to Git as commits (after your yes when it asks first). Pull request only: a save from here is turned away, and the agent opens a pull request on '+gitForge(g)+' instead; the change reaches the hub only once someone merges it there. It is not a check that lets good saves through. No saves at all: nothing from here changes this project.','muted small-note'));
   const actions=Object.entries(GIT_ACTION_WORDS);
   const owner=gitSelect('git-owner',actions,s.owner),people=multi?gitSelect('git-people',actions,s.people):null;
   const defaults=el('div',undefined,multi?'field-pair':'');defaults.append(gitField(multi?'Your keys':'Every key and agent',owner));if(people)defaults.append(gitField('Other people\'s keys',people));
@@ -241,7 +243,7 @@ function gitStage(g,project,edit){
   const gitlab=g.provider==='gitlab';
   const merge=gitSelect('git-stage-merge',gitlab?[['request','Through a merge request']]:[['fast_forward','Move '+g.branch+' to the checked commit'],['request','Through a pull request']],gitlab?'request':(s.stage_merge||'fast_forward'));
   const pair=el('div',undefined,'field-pair');pair.append(gitField('Branch to check on',name),gitField('How it merges',merge));
-  box.append(onRow,pair,el('p','Your checks must run on that branch: in a GitHub workflow, add it under on: push: branches (or run them on pull requests). When they pass, the hub merges and '+g.branch+' gets the same commit, so a workflow that builds releases from '+g.branch+' runs as usual. If they fail, nothing merges and you get an alert; the next save that fixes it is checked again. Pick the pull request way when '+g.branch+' is protected.','muted small-note'));
+  box.append(onRow,pair,el('p','Your checks must run on that branch: '+(g.provider==='azure'?'in a pipeline, add it under trigger: branches: include (or run them on pull requests, with a build validation policy)':'in a GitHub workflow, add it under on: push: branches (or run them on pull requests)')+'. When they pass, the hub merges and '+g.branch+' gets the same commit, so a workflow that builds releases from '+g.branch+' runs as usual. If they fail, nothing merges and you get an alert; the next save that fixes it is checked again. Pick the pull request way when '+g.branch+' is protected.','muted small-note'));
   if(!edit){on.disabled=true;name.disabled=true;merge.disabled=true;return box}
   const save=el('button','Save','primary sm');save.type='button';save.id='git-stage-save';
   save.onclick=busyHandler(save,async()=>{

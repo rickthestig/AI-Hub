@@ -9,7 +9,7 @@ The connection address is a URL (AI_DB_URL): postgres://user:password@host:5432/
 (a CA file, with sslmode=verify-ca or verify-full), host=/path (a unix socket folder), connect_timeout (seconds), application_name and
 password_file (the password is read from that file instead of the URL, for Docker secrets). Nothing here logs the URL or the password.
 """
-import base64, hashlib, hmac, os, secrets, socket, ssl, struct, urllib.parse
+import base64, hashlib, hmac, os, secrets, select, socket, ssl, struct, urllib.parse
 from hubstore.fips import enforced
 
 PROTOCOL = 196608
@@ -257,6 +257,13 @@ class Conn:
 
  @property
  def closed(self): return self._sock is None
+ def dropped(self):
+  """Is this idle connection over at the server's end (hub 1.329.0)? Nothing is due on it, so anything to read is the end of it, or a notice of that."""
+  if self._sock is None: return True
+  try:
+   if not hasattr(select, 'poll'): return bool(select.select([self._sock], [], [], 0)[0])   # Windows
+   p = select.poll(); p.register(self._sock, select.POLLIN); return bool(p.poll(0))   # select() takes no file number over 1023
+  except (OSError, ValueError): return True
 
  def close(self):
   if self._sock is not None:

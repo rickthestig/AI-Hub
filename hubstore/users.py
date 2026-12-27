@@ -198,19 +198,22 @@ def people_list():
  their keys and their projects (role there, and the role they really get: the lower of the two)."""
  with connect() as c:
   return dict(mode=hub_mode(c),roles=list(PERSON_ROLES),people=[_view(c,r) for r in c.execute('SELECT * FROM users ORDER BY name COLLATE NOCASE')])
+def _person_new(c,name,role,note=''):
+ """Add a person in the caller's transaction (person_add, and hubstore/invites.py since 1.332.0): their id. The caller raises the people alert."""
+ name=_name(name); _role(role)
+ if not isinstance(note,str): raise ValueError('note must be text')
+ if c.execute('SELECT 1 FROM users WHERE name=? COLLATE NOCASE',(name,)).fetchone(): raise ValueError(f'{name} is already on this hub')
+ if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=MAX_PEOPLE: raise ValueError(f'A hub holds up to {MAX_PEOPLE} people')
+ hosted_limits.check(c,'people')   # hub 1.135.0: a hosted team's plan (off on every other hub)
+ id='u_'+secrets.token_hex(6)
+ c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(id,name,role,time.time(),' '.join(note.split())[:NOTE_MAX]))
+ return id
 def person_add(name: str,role: str='member',note: str=''):
  """Admin (portal): add a person with a hub-wide role (maintainer, member or viewer). Then make keys for them (Connections) and add them to
  projects (each project's Settings, Members). Names are unique on the hub."""
- name=_name(name); _role(role)
- if not isinstance(note,str): raise ValueError('note must be text')
+ name=_name(name)
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE')
-  if c.execute('SELECT 1 FROM users WHERE name=? COLLATE NOCASE',(name,)).fetchone(): raise ValueError(f'{name} is already on this hub')
-  if c.execute('SELECT COUNT(*) FROM users').fetchone()[0]>=MAX_PEOPLE: raise ValueError(f'A hub holds up to {MAX_PEOPLE} people')
-  hosted_limits.check(c,'people')   # hub 1.135.0: a hosted team's plan (off on every other hub)
-  id='u_'+secrets.token_hex(6)
-  c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(id,name,role,time.time(),' '.join(note.split())[:NOTE_MAX]))
-  out=_view(c,_row(c,id))
+  c.execute('BEGIN IMMEDIATE'); out=_view(c,_row(c,_person_new(c,name,role,note)))
  from hubstore.notify_events import alert_person_new   # here, not at the top: notify_events comes later (store.py MODULES) and imports this module
  alert_person_new(name,role,'in Settings, People')   # hub 1.49.0: the people alert
  return out
@@ -239,6 +242,8 @@ def person_set(id: str,name: str | None=None,role: str | None=None,disabled: boo
    cf_forget_person(c,id)   # 1.255.0: their calendar address opens without a sign-in, so it stops for good and does not come back with them
    pt_person_gone(c,id,r['name'],time.time())   # 1.259.0: their open tasks go back to who gave them
    from hubstore.outside_store import od_person_gone
+   from hubstore.invites import inv_end
+   inv_end(c,id,why='the person was turned off'); inv_end(c,by=id,why='whoever made it was turned off')   # 1.332.0: an invite link of theirs, or one they made, ends for good
    od_person_gone(c,id,time.time())   # 1.261.0: nor do the addresses for work from outside that stood on their word
    _end_work(c,_keys_of_person(c,id),f"{r['name']} was disabled on this hub")
   elif r['role']=='viewer' and before['role']!='viewer': _end_work(c,_keys_of_person(c,id),f"{r['name']} became a viewer on this hub")
@@ -266,6 +271,8 @@ def hub_mode_set(mode: str,confirm: bool=False):
   if off: _end_work(c,[k['id'] for k in off],'the hub was switched to one person, which turned this key off')
   if mode=='single':
    from hubstore.outside_store import od_one_person
+   from hubstore.invites import inv_end
+   inv_end(c,why='the hub was switched to one person')   # 1.332.0: open invite links end for good
    od_one_person(c,time.time())   # 1.261.0: other people's addresses for work from outside stop too, and do not come back by themselves
   if mode!=was: _audit(c,'hub_mode_set',f"{mode}-user"+(f", {len(off)} key{'s' if len(off)!=1 else ''} of other people turned off" if off else ''),'web')
  if mode!=was:

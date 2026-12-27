@@ -13,6 +13,8 @@ computer keeps a copy of that moment. If something goes missing, pick the time a
 - **In Computers:** a computer's **Details** say how many moments it keeps, how large they are and since when. There you turn it off or on, and delete its moments.
 - **On a hub for several people** each person has the same for their own computers on their own page. Owners see every computer.
 
+A new moment is in the list within about a minute (client aihub-1.106.0; before that up to ten minutes).
+
 The receiver has to run on that computer (`aihub.py install agent`). When the computer is off, the page says that the request waits. You can take it back. After 7 days it is dropped; a count, or a yes to bring files back in place, after an hour.
 
 ## On the computer

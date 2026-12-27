@@ -168,7 +168,7 @@ def _safety_step():
 
 def _git_step():
  d=store.GL_DEFAULTS
- return _step('git','Linking a project to GitHub or GitLab',
+ return _step('git','Linking a project to GitHub, GitLab or Azure DevOps',
   'Each project can be linked to a branch. A new link starts like this, and the Link form lets you change it before the first sync:',
   now=[('Your saves','Committed straight to the branch' if d['owner']=='commit' else d['owner']),
        ('Pushing','After each save' if d['push']=='each_save' else 'Offered, then pushed after your yes'),

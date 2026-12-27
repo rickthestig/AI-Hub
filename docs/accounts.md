@@ -70,5 +70,5 @@ secret. A person's export includes their account and synced choices; deleting a 
   with its authenticator app, or the other way round. Each of those steps still needs the setup code. **Finish and sign in**, or the time
   running out, ends it. `recover.py --reset-factors` and starting from a backup clear it.
 - Settings, Your account says when the hub's own account has a passkey but no password, or the other way round, with a link to add it.
-- People on a hub for more than one person sign in with team sign-in (Settings, People, Team sign-in and groups); they have no passkeys or
-  passwords of their own on the hub.
+- People on a hub for more than one person sign in with team sign-in (Settings, People, Team sign-in and groups), or with a passkey they made
+  from an [invite link](invite-links.md). They have no passwords on the hub.

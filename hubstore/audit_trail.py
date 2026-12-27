@@ -121,7 +121,7 @@ def _at_insert(c,fields,look=True):
   said=_at_notice(c,why); as_settle(c)
   if not as_stored(c,said): lost=why
  last_id,last_hash=_at_head(c); as_begin(c,(last_id,last_hash))
- row=dict(fields,id=last_id+1)
+ row=dict({k:v.replace('\0',chr(0xfffd)) if isinstance(v,str) else v for k,v in fields.items()},id=last_id+1)   # 1.329.0: PostgreSQL text holds no NUL, and the hash covers what is kept
  row['hash']=_at_hash(last_hash,row); row['prev']=last_hash; row['sig']=as_entry(c,row['id'],row['hash'])
  c.execute('INSERT INTO audit_trail(id,at,kind,outcome,op,target,project,key,key_label,person,user,session,agent,computer,address,via,detail,prev,hash,sig) VALUES(:id,:at,:kind,:outcome,:op,:target,:project,:key,:key_label,:person,:user,:session,:agent,:computer,:address,:via,:detail,:prev,:hash,:sig)',row)
  row['told']=why; row['lost']=lost or ('' if as_stored(c,row) else 'The database did not keep an entry of the audit trail that the hub wrote.')

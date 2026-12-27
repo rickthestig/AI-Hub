@@ -25,6 +25,7 @@ from hubstore.notify_events import alert_people
 from hubstore.offboard import _last_owner, offboard_alert, offboard_in
 from hubstore.people_store import pt_person_gone
 from hubstore.signin_rules import person_kept
+from hubstore.sso import SCIM_PERSON
 from hubstore.teamwork import hub_mode
 from hubstore.users import MAX_PEOPLE, PERSON_ROLES, _end_work, _keys_of_person, _row
 
@@ -36,7 +37,7 @@ S_ERROR='urn:ietf:params:scim:api:messages:2.0:Error'
 S_SPC='urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig'
 S_RT='urn:ietf:params:scim:schemas:core:2.0:ResourceType'
 S_SCHEMA='urn:ietf:params:scim:schemas:core:2.0:Schema'
-SCIM_DEFAULTS=dict(default_role='member',provider='',deactivate='offboard')
+SCIM_DEFAULTS=dict(default_role='member',provider='auto',deactivate='offboard')   # auto (1.329.0): nobody chose; the hub's only team sign-in provider counts, see _scim_person
 DEACTIVATE=('offboard','disable')
 PAGE_MAX=200; MAX_TOKENS=10; LABEL_MAX=60; TEXT_MAX=254; MAX_EMAILS=10; MAX_OPS=100; MAX_MEMBERS_CALL=1000
 with connect() as c:
@@ -73,7 +74,7 @@ def _multi(c):
  if hub_mode(c)!='multi': raise ValueError('Provisioning is for a hub for more than one person: switch the hub to multi-user first (Settings, Teamwork, Hub mode)')
 def scim_settings_set(default_role: str | None=None,provider: str | None=None,deactivate: str | None=None):
  """Admin (portal), owners, fresh sign-in: the role new provisioned people get on the hub (maintainer, member or viewer), the team sign-in
- provider their invite is for ('' for none), and what turning someone off in the provider does: offboard (revoke every key, app and session)
+ provider their invite is for (auto: the hub's only one; '' for none), and what turning someone off in the provider does: offboard (revoke every key, app and session)
  or disable (their keys stop working but are kept)."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); _multi(c); conf=_conf(c)
@@ -81,7 +82,7 @@ def scim_settings_set(default_role: str | None=None,provider: str | None=None,de
    if default_role not in PERSON_ROLES: raise ValueError('default_role must be maintainer, member or viewer')
    conf['default_role']=default_role
   if provider is not None:
-   if provider and not c.execute('SELECT 1 FROM sso_providers WHERE id=?',(provider,)).fetchone(): raise ValueError('No such team sign-in provider')
+   if provider not in ('','auto') and not c.execute('SELECT 1 FROM sso_providers WHERE id=?',(provider,)).fetchone(): raise ValueError('No such team sign-in provider')
    conf['provider']=provider
   if deactivate is not None:
    if deactivate not in DEACTIVATE: raise ValueError('deactivate must be offboard or disable')
@@ -216,6 +217,15 @@ def _set_invite(c,user,email,conf):
  c.execute('DELETE FROM sso_invites WHERE provider=? AND user=?',(prov,user))
  if email and not c.execute('SELECT 1 FROM sso_invites WHERE provider=? AND email=?',(prov,email)).fetchone():
   c.execute('INSERT INTO sso_invites VALUES(?,?,?,?)',(prov,email,user,time.time()))
+def _scim_person(c,provider_id,email):
+ """Who the identity provider made for this verified email, when nobody chose a team sign-in provider for the invites and the hub has only this one
+ (1.329.0). Without it their first sign-in made a second person, whom turning them off at the provider did not reach."""
+ if _conf(c)['provider']!='auto' or c.execute('SELECT COUNT(*) FROM sso_providers').fetchone()[0]!=1: return ''
+ found=[r['user'] for r in c.execute('SELECT s.user,s.user_name,s.data FROM scim_users s JOIN users u ON u.id=s.user')
+        if email in {r['user_name'].lower(),*(str(e.get('value','')).lower() for e in json.loads(r['data']).get('emails') or [])}]
+ found=[u for u in found if not c.execute('SELECT 1 FROM sso_identities WHERE provider=? AND user=?',(provider_id,u)).fetchone()]
+ return found[0] if len(found)==1 else ''
+SCIM_PERSON[0]=_scim_person
 def _turn_off(c,user,conf,by,why):
  """The provider turned a person off: offboard or disable them (setting). Returns ('offboarded', summary), ('disabled', None) or ('', None)."""
  person=_row(c,user)
@@ -325,6 +335,8 @@ def scim_user_create(base,body,by):
    c.execute('INSERT INTO users(id,name,role,disabled,created,note) VALUES(?,?,?,NULL,?,?)',(user,name,conf['default_role'],now,f'Provisioned by {by}'[:300]))
    record.append(('scim_user_created',name,dict(id=user,role=conf['default_role'])))
   c.execute('INSERT INTO scim_users(user,user_name,external_id,data,active,created,updated) VALUES(?,?,?,?,1,?,?)',(user,p['userName'],p.get('externalId',''),'{}',now,now))
+  from hubstore.person_passkeys import pk_moved
+  pk_moved(c,user)   # 1.332.0: the identity provider decides whether they come in from now on
   if state=='created': _set_invite(c,user,email,conf); before=dict(userName=p['userName'],active=True)
   else: before=dict(p,active=True)   # a person who was already here keeps their hub name and sign-in
   st,summary=_apply_user(c,user,before,p,conf,by,record)

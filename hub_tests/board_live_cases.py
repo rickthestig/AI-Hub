@@ -30,6 +30,8 @@ class BoardLiveTests(_Base):
  def test_the_worker_sends_its_output_and_the_pop_up_reads_it_clean(self):
   tid,key,hid=self.claimed()
   self.assertFalse(_t(tid)['live']['steerable'])   # no live view yet: an older client
+  self.assertIn('just started',_t(tid)['live']['why'])   # 1.329.0: and not that its client is too old
+  with store.connect() as c: c.execute('UPDATE prompt_handoffs SET claimed=claimed-60 WHERE id=?',(hid,))
   self.assertIn('aihub-1.60.0',_t(tid)['live']['why'])
   other=self.w2 if key!=self.w2 else self.w1
   with self.assertRaisesRegex(ValueError,'not yours'): store.prompt_handoff_live(other,hid,'hello')
@@ -59,6 +61,7 @@ class BoardLiveTests(_Base):
 
  def test_steers_go_to_the_worker_and_come_back_done(self):
   tid,key,hid=self.claimed()
+  with store.connect() as c: c.execute('UPDATE prompt_handoffs SET claimed=claimed-60 WHERE id=?',(hid,))
   with self.assertRaisesRegex(ValueError,'aihub-1.60.0'): store.board_steer(tid,'pause')
   store.prompt_handoff_live(key,hid,'working\n',state='running')
   with self.assertRaisesRegex(ValueError,'kind is'): store.board_steer(tid,'explode')

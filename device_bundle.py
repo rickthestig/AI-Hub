@@ -51,7 +51,8 @@ You need Python 3.11 or newer. On Windows, get it from python.org or the Microso
 
 {_commands('setup'+_plain_flag(url))}
 3. It shows a code and this computer's name. In the portal, open Connect devices,
-   Add a computer, enter the code, check the name and approve it.
+   Add a computer, enter the code, check the name and approve it. On a hub for a
+   team, that is on your own page: Your computers and apps, Add a computer.
 
 4. To save a project to the hub, go to the project's own folder and run these
    (on Windows, py instead of python3, with the full path of aihub.py):

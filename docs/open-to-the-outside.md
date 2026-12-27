@@ -7,7 +7,7 @@ Open it from Settings, **Security**, **Open to the outside** (the first page the
 
 | Group | What it holds |
 | --- | --- |
-| Whoever has the address | Share links, progress pages, addresses that start work from outside, calendar addresses, previews that are open on another device now, and this hub's marketplace while anybody may read it |
+| Whoever has the address | Share links, progress pages, [pages online](put-it-online.md), addresses that start work from outside, calendar addresses, previews that are open on another device now, and this hub's marketplace while anybody may read it |
 | Programs and services with a key of their own | Slack and Teams with their linked accounts, issue trackers that call in, admin API keys, provisioning tokens, sign-in providers, projects shared with another hub and jobs given to one, marketplace keys, plugins that read data, desktop apps that fetch alerts, and the ten minutes in which new apps may ask to be connected |
 | Your computers and connected apps | Every key of a computer, and every app you approved |
 | The hub sends to | Event webhooks, issue trackers, Git links, and projects that come from another hub. These let nobody in: the hub calls them |
@@ -32,7 +32,7 @@ Rows that deserve a look stand at the top. A mark is a hint, not an alarm.
 - A sign-in provider has no Close here, because people could lose their way in. **Open** leads to it.
 - Only its owner turns off a calendar address, and only the person themselves turns off the alerts of their desktop app.
 - Taking a key away cannot be undone: the computer needs a new one.
-- **Close every link and page** turns off **Pages people outside can open**. Every share link and every progress page stops at once. When an owner turns that switch on again, each of them opens again,
+- **Close every link and page** turns off **Pages people outside can open**. Every share link, progress page and page online stops at once (pages online then have to be switched on again too). When an owner turns that switch on again, each of them opens again,
   so close by itself what should stay closed. There is no such button for keys.
 
 A row that says **Closed by its switch** answers nothing now, but would when the switch goes on again.

@@ -57,7 +57,7 @@ def _seen(w, role):
   "ON CONFLICT (node) DO UPDATE SET role = EXCLUDED.role, seen = EXCLUDED.seen, version = EXCLUDED.version; "
   "DELETE FROM pghub_nodes WHERE seen < clock_timestamp() - interval '1 day'")
 
-def _try_take(w, holder):
+def _try_take(w, holder, again=True):
  """Take the lease if it is free or has run out; returns the new epoch, or 0 while another instance holds it."""
  from hubstore import pgdb
  w.simple('BEGIN')
@@ -71,8 +71,7 @@ def _try_take(w, holder):
    w.simple(f'SELECT pg_advisory_xact_lock({pgdb.WRITE_LOCK})')
   except Exception:
    w.simple('ROLLBACK')
-   _end_stuck_writers(w)
-   return 0
+   return _try_take(w, holder, False) if _end_stuck_writers(w) and again else 0   # 1.329.0: at once, not after another wait
   got = w.simple(
    f"INSERT INTO pghub_leader(id, holder, epoch, lease_until, started) VALUES(1, {_lit(holder)}, 1, clock_timestamp() + {_lease_s()}, clock_timestamp()) "
    f"ON CONFLICT (id) DO UPDATE SET holder = EXCLUDED.holder, epoch = pghub_leader.epoch + 1, lease_until = EXCLUDED.lease_until, started = EXCLUDED.started "
@@ -86,12 +85,15 @@ def _try_take(w, holder):
   raise
 
 def _end_stuck_writers(w):
- """Disconnect the sessions holding the writer lock after the lease ran out (an instance that hung mid-write): its write is undone."""
+ """Disconnect the sessions holding the writer lock after the lease ran out (an instance that hung mid-write): its write is undone.
+ Only this database's (1.329.0): pg_locks lists the whole server's, and another hub in a database of its own there uses the same lock number."""
  from hubstore import pgdb
  try:
   w.simple("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 "
-   f"AND objid = {pgdb.WRITE_LOCK} AND objsubid = 1 AND granted AND pid <> pg_backend_pid()")
+   f"AND objid = {pgdb.WRITE_LOCK} AND objsubid = 1 AND granted AND pid <> pg_backend_pid() "
+   "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")
   log.warning('Standby: disconnected a write still holding the lock after the active instance\'s lease ran out')
+  return True
  except Exception as e:
   log.warning('Standby: could not end a stuck write (%s); trying again', e)
 
@@ -159,7 +161,8 @@ def _exit():
  os._exit(75)
 
 def release():
- """Give the lease up on a clean stop, so a standby takes over at once."""
+ """Give the lease up on a clean stop, so a standby takes over at its next look. server.py calls it when the hub is told to stop (1.329.0): uvicorn then
+ ends the process with the same signal, and what atexit holds never runs."""
  global ROLE
  _STOP.set()
  if ROLE != 'active' or not EPOCH: return
@@ -183,8 +186,9 @@ def status(c=None):
  try:
   row = c.execute("SELECT holder, epoch, extract(epoch FROM lease_until) FROM pghub_leader WHERE id = 1").fetchone()
   out['active'] = row[0].split('/')[0] if row else ''
+  if row: out['epoch'] = int(row[1])   # the lease's, also from the command line, which is no instance itself
   out['lease_until'] = float(row[2]) if row else None
-  out['instances'] = [dict(node=r[0], role=r[1], seen=float(r[2]), version=r[3]) for r in c.execute(
+  out['instances'] = [dict(node=r[0], role=r[1] if r[1] != 'active' or r[0] == out['active'] else 'gone', seen=float(r[2]), version=r[3]) for r in c.execute(
    "SELECT node, role, extract(epoch FROM seen), version FROM pghub_nodes WHERE seen > clock_timestamp() - interval '2 minutes' ORDER BY node")]
   out['standbys'] = sum(1 for i in out['instances'] if i['role'] == 'standby')
  except sqlite3.Error:

@@ -154,7 +154,7 @@ function dataRulesFillFields(s){
   }
   // Export or delete
   const pick=$('data-export-project'),keep=pick.value;
-  const label=p=>p.name+(p.archived?' (archived)':'')+(p.held?' (on hold)':'');
+  const label=p=>p.name+(p.bin?' (in the bin)':'')+(p.archived?' (archived)':'')+(p.held?' (on hold)':'');
   pick.replaceChildren(new Option('Choose a project',''),...s.projects.filter(p=>!p.archived).concat(s.projects.filter(p=>p.archived)).map(p=>new Option(label(p),p.id)));
   if([...pick.options].some(o=>o.value===keep))pick.value=keep;
   const exp=dataRulesCanHold();
@@ -171,7 +171,7 @@ function dataRulesTargets(){
   const s=dataRulesLast,t=$('data-hold-target');if(!s||!t)return;
   const keep=t.value,scope=$('data-hold-scope').value||'project';
   const list=scope==='person'?s.people.filter(u=>!u.held).map(u=>new Option(u.name+(u.disabled?' (offboarded)':''),u.id)):
-    s.projects.filter(p=>!p.held).map(p=>new Option(p.name+(p.archived?' (archived)':''),p.id));
+    s.projects.filter(p=>!p.held).map(p=>new Option(p.name+(p.bin?' (in the bin)':'')+(p.archived?' (archived)':''),p.id));
   t.replaceChildren(...list);
   if([...t.options].some(o=>o.value===keep))t.value=keep;
   $('data-hold-place').disabled=!list.length;

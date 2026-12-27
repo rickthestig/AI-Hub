@@ -49,7 +49,7 @@ def _pg_parts(words):
  return head, f"{doc} @@ x.q", f"ts_rank({doc}, x.q) DESC"
 def search_files(query: str, project_id: str='', limit: int=50, auth: str=''):
  """Search current UTF-8 project files up to 512 KiB for all the given words. Returns paths and matching excerpts."""
- words=query.split()[:32]
+ words=query.replace('\0',' ').split()[:32]
  if not words: return []
  expression=' AND '.join('"'+w.replace('"','""')+'"' for w in words)
  lim=max(1,min(int(limit),200))

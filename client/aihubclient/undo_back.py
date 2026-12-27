@@ -680,6 +680,29 @@ def report_undo(hub):
         hub.log('Undo: ' + (str(e) or repr(e))[:200])
 
 
+TICK = {'files': None, 'at': 0.0}   # what undo_tick saw last, and when it told the hub
+
+
+def undo_tick(hub):
+    """aihub-1.106.0: a new moment is told within about a minute, not at the next check-in ten minutes on: whoever just lost files looks for the newest one."""
+    if not hub.CONFIG.exists():
+        return
+    seen = []
+    for name in ('undo.sqlite3', 'undo.sqlite3-wal'):
+        with contextlib.suppress(OSError):
+            st = (undo.box(hub) / name).stat()
+            seen.append((name, st.st_mtime_ns, st.st_size))
+    if TICK['files'] is None:   # just started: its check-in has told it
+        TICK['files'] = seen
+    if seen == TICK['files'] or 0 <= time.time() - TICK['at'] < 60:
+        return
+    TICK.update(files=seen, at=time.time())
+    try:
+        report(hub)
+    except Exception as e:
+        hub.log('Undo: ' + (str(e) or repr(e))[:200])
+
+
 def _root_of(hub, folder):
     with undo.opened(hub) as db:
         for (path,) in db.execute('SELECT path FROM folders').fetchall():

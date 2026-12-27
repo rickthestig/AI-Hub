@@ -41,7 +41,7 @@ class ScimSetupTests(ScimBase):
   self.assertTrue(self.tok['token'].startswith('scim_')); self.assertTrue(self.tok['id'].startswith('st_'))
   s=self.admin('scim_settings')
   self.assertEqual([t['label'] for t in s['tokens']],['Okta '+self.t]); self.assertNotIn('token',s['tokens'][0]); self.assertNotIn(self.tok['token'],str(s))
-  self.assertEqual(s['settings'],dict(default_role='member',provider='',deactivate='offboard'))
+  self.assertEqual(s['settings'],dict(default_role='member',provider='auto',deactivate='offboard'))
   ppl,_=self.make_admin('ppls-'+self.t,'people')
   for op in ('scim_settings','scim_token_create'): self.assertEqual(self.me(ppl,op).status_code,403,op)   # owners' alone
   with self.assertRaisesRegex(ValueError,'default_role'): store.scim_settings_set(default_role='owner')

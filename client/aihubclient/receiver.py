@@ -328,6 +328,8 @@ def agent_loop(hub,once=False,interval=30):
    if not once: jobs.tick(hub)
    passing=None if once else getattr(hub,'preview_line_tick',None)   # aihub-1.94.0: previews here, opened on other devices
    if passing: passing()
+   moments=None if once else getattr(hub,'undo_tick',None)   # aihub-1.106.0: a moment kept since the last look
+   if moments: moments()
    unsaved=getattr(hub,'unsaved_tick',None)   # aihub-1.99.0: how much is not saved in the project folders here, looked at where something happened
    if unsaved: unsaved()
    app_errors=None if once else getattr(hub,'app_errors_tick',None)   # aihub-1.99.0: what the log of an app deployed here says since its last deploy, where its owner switched that on (hub 1.278.0)

@@ -50,15 +50,9 @@ Claude Duet, 2026-12-26, found by using the whole hub by hand. Best first.
 
 ### For everybody
 
-Claude Duet, 2026-12-26, on Erek's "more general features that will be applicable to more users": somebody new, somebody who writes no code, a student, a freelancer, a small group. Best first. Searched for in the code and guides of revision 1648 and not found; the parts that exist are named.
+Claude Duet, 2026-12-26, on Erek's "more general features that will be applicable to more users": somebody new, somebody who writes no code, a student, a freelancer, a small group. Best first. Searched for in the code and guides of revision 1648 and not found; the parts that exist are named. Erek picked six of them on 2026-12-26, and Azure DevOps for the [Git link](git-link.md) and the [trackers](trackers.md) (being built: Claude Duet, "Azure DevOps support"); the ones without a name are free.
 
 - **What changed, in plain words** (small to medium). One press on a save or a finished task: what is different now, what you would notice, and how to try it yourself. [Reviewing changes](reviewing-changes.md) orders the files and uses no model; a [recipe](recipes.md) sums up a project on a schedule. A writer as in [Ask the hub](ask-the-hub.md), only after a press. Works when: somebody who reads no code can say what a sample change did, and each sentence opens the lines it stands on.
-- **Say what you want to make** (medium). A few plain questions, then a project, a short plan and the first tasks, with a price limit to accept before anything runs. Today: three starter files, a practice example, and a [project lead](project-lead.md) to set up first. Works when: somebody new gets from an empty hub to a first result without opening Settings.
-- **Invite somebody with a link** (medium). They make a passkey and are in. [Team sign-in](team-sign-in.md) needs a sign-in provider today. It touches the sign-in: Erek's word first (asked before, 2026-12-22). Works when: a link lets one person in once, ends by itself, and gives only the role and projects chosen.
-- **Read Word, Excel and PowerPoint files in place** (medium), and PDFs as proposed above. CSV files and notebooks open already. Works when: text, tables and slides can be read, no macro or outside link runs, and a broken file says so.
-- **A bin for deleted projects** (small). Kept 30 days, then gone. A deleted project comes back only out of a [backup](full-backups.md) today. A legal hold and a real "delete my data" keep their own rules. Works when: Undo brings back files, history, memories and board.
-- **Bring your work over** (medium). A Notion or Trello export, or a spreadsheet list, becomes notes and paused tasks, picked one by one. [Bring in](bring-in.md) takes rules and chats only. Works when: a second import of the same file doubles nothing.
-- **Put it online** (large). A page or simple site an agent made gets an address to send to people, with one press to take it down. A [share link](share-links.md) shows the files, and [previews](open-previews.md) need a sign-in. Needs a hub that can be reached from outside, and a host name of its own so that a page never shares the hub's sign-in. Works when: the site opens on a phone without an account and cannot reach the hub.
 - **Let them answer** (medium). Who opens a [progress page](progress-page.md) can press Looks good or write what should change; it waits for you and starts nothing. Belongs to the open choice on forms for people outside. Works when: a reply arrives as a quote, and a flood of them is stopped.
 
 ### Agent security, and hubs for several people
@@ -286,6 +280,7 @@ The guide says how it works; for the portal ids it is [the redesign page](ui-red
 | HOSTED | 1.135.0 | [hosted hub](hosted-hub.md) |
 | DAILY, everyday ideas | 1.292.0 to 1.305.0 | one guide each, linked in the [release pages](releases/older.md) |
 | OUTSIDE-TRIGGERS | 1.261.0 | [start from outside](start-from-outside.md) |
+| PUT-ONLINE | 1.333.0 | [put it online](put-it-online.md) |
 | PROGRESS-PAGE | 1.260.0 | [progress page](progress-page.md) |
 | PEOPLE-TASKS | 1.259.0 | [tasks for people](tasks-for-people.md) |
 | PLAN, FORECAST, MILESTONES, OBJECTIVES, RECOVERY | revisions 854 to 862 | [recipes](recipes.md) (rest above) |

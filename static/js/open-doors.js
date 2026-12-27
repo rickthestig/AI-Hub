@@ -63,9 +63,9 @@ function openDoorDraw(){
   if(g.hidden)out.push(el('p',`${g.hidden} more ${g.hidden===1?'is':'are'} in projects or settings you may not open. An owner sees ${g.hidden===1?'it':'them'}.`,'muted small-note'));
   const acts=el('div',undefined,'actions start'),pages=g.pages||{};
   if(g.can_close_pages){
-    const said=[pages.share?countNoun(pages.share,'share link'):'',pages.progress?countNoun(pages.progress,'progress page'):''].filter(Boolean).join(' and ');
+    const said=[pages.share?countNoun(pages.share,'share link'):'',pages.progress?countNoun(pages.progress,'progress page'):'',pages.online?countNoun(pages.online,'page')+' online':''].filter(Boolean).join(', ').replace(/, ([^,]*)$/,' and $1');
     acts.append(openDoorButton('Close every link and page','',async()=>{
-      if(!await askYesNo({title:'Close every link and page?',text:`${said} ${pages.share+pages.progress===1?'stops':'stop'} at once. This turns off Pages people outside can open. When an owner turns that on again, each opens again, so close by itself what should stay closed.`,yes:'Close them all',danger:true}))return;
+      if(!await askYesNo({title:'Close every link and page?',text:`${said} ${(pages.share||0)+(pages.progress||0)+(pages.online||0)===1?'stops':'stop'} at once. This turns off Pages people outside can open${pages.online?', and pages online':''}. When an owner turns that on again, each opens again, so close by itself what should stay closed.`,yes:'Close them all',danger:true}))return;
       await api('share_links_hub_set',{on:false});notice('Closed. No share link and no progress page opens now.');await openDoorLoad(true);
     }));
   }

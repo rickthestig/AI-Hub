@@ -632,6 +632,8 @@ label.inline{display:inline-flex;align-items:center;margin:0;font-weight:400}
 #tokens>.token-row{flex-wrap:wrap}
 #tokens>.token-row>.row-info{flex:1 1 0}
 #tokens>.token-row>.row-settings{flex:1 0 100%;max-width:none;justify-content:flex-start;padding-left:46px}
+.people-row{flex-wrap:wrap}.people-row>.row-info{flex:1 1 14rem}.people-row>.row-settings{flex:1 0 100%;max-width:none;justify-content:flex-start;padding-left:46px}   /* 1.329.0: a person with two keys left no room for their own name */
+@media (max-width:760px){.people-row>.row-settings{padding-left:0}}
 .row-info small.row-set{color:var(--text-2)}
 /* Which conversation comes back next on a computer (hub 1.70.0). */
 .conv-next{display:flex;flex-direction:column;gap:4px;padding:2px 0 10px 46px;min-width:0;font-size:var(--fs-sm)}
@@ -876,6 +878,9 @@ button.now-project:hover{background:none;text-decoration:underline;text-underlin
 .admins-acts{display:inline-flex;gap:6px;flex-wrap:wrap}
 #admins-panel ul{margin:var(--s2) 0;padding-left:1.2em}
 .admins-add{margin-top:var(--s3)}
+.invites-once{border:1px solid var(--line-2);border-radius:8px;padding:12px 14px;margin:10px 0}.invites-once>*{margin:0 0 10px}.invites-once>button{margin-right:8px}
+.invites-link{font-size:.92rem;padding:10px 12px;border:1px dashed var(--line-2);border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}.invites-digits{font-size:1.25rem;letter-spacing:.08em;white-space:nowrap}
+.invites-projects{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(14rem,100%),1fr));max-height:20rem;overflow:auto;padding:8px 0}
 .admins-code{font-size:1.05rem;letter-spacing:.04em;padding:10px 12px;border:1px dashed var(--line-2);border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}
 /* Name, logo and links (hub 1.50.0, static/js/hub-identity.js): the logo and tab icon as they will look, before Save */
 .brand-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0;min-height:32px}
@@ -2476,6 +2481,19 @@ button.week-item:hover{border-color:var(--accent-line)}
 .fv-err{border-left-color:var(--danger)}.fv-err strong{color:var(--danger);font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
 .fv-img{max-width:100%;height:auto;background:var(--sunken);border-radius:var(--r-sm)}
 @media (pointer:coarse){.fv-sort{padding:12px 10px}}
+/* ---- Word, Excel and PowerPoint files (hub 1.334.0, static/js/office-files.js) ---- */
+.off-doc p,.off-slide p{white-space:pre-wrap;tab-size:4}
+.off-doc .off-item,.off-slide .off-item{display:flex;gap:.6em;margin:.25em 0}.off-item>.off-mark{flex:none;min-width:1.1em}.off-item>:last-child{min-width:0}
+.off-in-1{padding-left:.8em}.off-in-2{padding-left:2.2em}.off-in-3{padding-left:3.6em}.off-in-4{padding-left:5em}.off-in-5,.off-in-6,.off-in-7,.off-in-8{padding-left:6.4em}
+.off-quote{padding-left:1em;border-left:3px solid var(--line-3)}
+.off-left,.off-comment{color:var(--muted);font-size:.92em}
+.off-page{border:0;border-top:1px dashed var(--line-3);margin:1.2em 0}
+.off-view ins{color:var(--success);text-decoration:underline}.off-view del{color:var(--danger)}
+.off-table{border-collapse:collapse;font-size:var(--fs-sm);min-width:100%}.off-table td{border:1px solid var(--line);padding:5px 10px;vertical-align:top;min-width:4rem}.off-table td>p{margin:0}.off-table td>p+p{margin-top:.4em}
+.off-grid th{padding:5px 10px;font-weight:600;color:var(--muted);text-align:center}.off-grid tbody th{position:sticky;left:0;top:auto;z-index:0;border-right:1px solid var(--line);font-weight:400;font-variant-numeric:tabular-nums}.off-grid thead th:first-child{left:0;z-index:2}.off-grid td{border-right:1px solid var(--line);max-width:24rem}
+.off-sheets{display:flex;align-items:center;gap:var(--s2);margin:0}.off-sheets select{max-width:100%}
+.off-slide{border:1px solid var(--line);border-radius:var(--r-sm);padding:var(--s3) var(--s4);min-width:0;overflow-wrap:anywhere}.off-slide h3{margin:var(--s1) 0 var(--s2)}.off-slide p{margin:.4em 0}.off-slide details{margin-top:var(--s3)}
+.off-notes{padding-left:1.6em}.off-notes li{margin:.3em 0}.off-notes li>p{margin:0}
 .rev-name{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* Blanks in a prompt (static/js/prompt-blanks.js) and task templates (static/js/task-templates.js), hub 1.244.0 */
 .pb-form,.pb-rows{display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
@@ -2691,6 +2709,17 @@ p.hh-wait{color:var(--info)}
 .project-copy-lists ul{margin:0;padding-left:1.2em;font-size:var(--fs-sm)}
 .project-copy-lists li{overflow-wrap:anywhere}
 #project-copied-from{margin:var(--s1) 0 0;overflow-wrap:anywhere}
+/* ---- The bin for deleted projects (hub 1.328.0, static/js/project-bin.js) ---- */
+.project-bin{width:min(720px,calc(100vw - 32px))}
+.project-bin-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.project-bin-info{flex:1 1 auto;min-width:0}
+.project-bin-info small{display:block;margin-top:var(--s1);overflow-wrap:anywhere}
+.project-bin-name{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2)}
+.project-bin-name strong{min-width:0;overflow-wrap:anywhere}
+.project-bin-row .row-actions{flex:none}
+.project-bin>.actions{justify-content:space-between}.project-bin>.actions>:last-child{margin-left:auto}
+@media (max-width:600px){.project-bin-row{flex-direction:column;align-items:stretch;gap:var(--s2)}.project-bin-row .row-actions{justify-content:flex-start}}
+@media (pointer:coarse){.project-bin button{min-height:44px}}
 /* Wake a sleeping computer (hub 1.258.0, static/js/wake-up.js): under a computer's name in Computers, and on a person's own page */
 .wake-up{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-sm)}
 .wake-up:empty{display:none}
@@ -2834,6 +2863,19 @@ p.hh-wait{color:var(--info)}
 .think-rule select{width:100%;margin:0}
 .think-add select,.think-agent select{max-width:18rem}
 @media (max-width:480px){.think-rule{grid-template-columns:minmax(0,1fr)}.think-head{display:none}}
+/* Put it online (hub 1.333.0, static/js/online.js): the panel, the pop-up of the project's Tools and the rows in Settings, Security */
+.online-row .row-info{display:grid;gap:2px;justify-items:start;min-width:0;overflow-wrap:anywhere}
+.online-row .row-actions{flex-wrap:wrap}.online-on{color:var(--success)}
+.online-form{min-width:0}.online-form input:not([type=checkbox]),.online-form select{max-width:100%}
+.online-files{max-height:18rem;overflow:auto;border:1px solid var(--line);border-radius:var(--r-xs);padding:4px 12px;margin:0 0 var(--s3)}
+.online-files label.inline,.online-asks label.inline{display:flex;align-items:flex-start;gap:8px;padding:5px 0;min-width:0}
+.online-files label.inline span,.online-asks label.inline span{min-width:0;overflow-wrap:anywhere}
+.online-files label.inline input,.online-asks label.inline input{flex:none;margin-top:3px}
+.online-stops,.online-asks{border:1px solid var(--line);border-left:3px solid var(--danger);border-radius:var(--r-xs);padding:8px 12px;margin:0 0 var(--s3);overflow-wrap:anywhere}
+.online-asks{border-left-color:var(--warn)}.online-stops ul,.online-asks ul{margin:4px 0;padding-left:1.2em}
+.online-host{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin:0 0 var(--s2)}.online-host label{flex:1 1 16rem;min-width:0}
+@media (max-width:600px){.online-row .row-info{flex:1 1 100%}}
+@media (pointer:coarse){.online-files label.inline,.online-asks label.inline{min-height:44px;align-items:center}.online-row .row-actions button{min-height:44px}}
 /* What is open to the outside (hub 1.270.0, static/js/open-doors.js): one row per way in; its words wrap, and on a phone its buttons go below them */
 .open-door .row-info{display:grid;gap:2px;justify-items:start;min-width:0;overflow-wrap:anywhere}
 .open-door .pill{white-space:normal}.open-door-shut,.open-door-closed{color:var(--muted);font-style:italic}
@@ -3509,3 +3551,41 @@ body.bs-open dialog.bs-left:not(#_) .toasts{right:calc(var(--bs-w) + 20px)}
 .xp-plan{margin:0 0 var(--s3);padding-left:1.2rem;overflow-wrap:anywhere}.xp-plan>li{white-space:pre-line}
 @media (max-width:600px){.xp-factor,.xp-factor.is-short{grid-template-columns:minmax(0,1fr) auto}.xp-factor>.xp-field{grid-column:1/-1}.xp-factor>button{margin:0 0 var(--s3);justify-self:start}.xp-strip{grid-template-columns:minmax(0,1fr);gap:0}.xp-label{text-align:left}.xp-strip:has(.xp-scale)>.xp-label{display:none}}
 @media (forced-colors:active){.xp-dot,.xp-mean,.xp-ci{forced-color-adjust:none;background:CanvasText}}
+/* Say what you want to make (hub 1.331.0, static/js/first-plan.js) */
+dialog.wide.fp-dialog{width:min(760px,calc(100vw - 32px))}
+.fp-dialog h2:focus{outline:none}.fp-dialog .dialog-head p{margin:var(--s1) 0 0}
+.fp-field{display:flex;flex-direction:column;gap:4px;margin:0 0 var(--s4);min-width:0}.fp-field>:is(input,textarea,select){margin:0;width:100%;min-width:0}.fp-field small{font-weight:400}
+.fp-pick{border:0;margin:0 0 var(--s4);padding:0;min-width:0}.fp-pick legend{padding:0;margin:0 0 6px;font-weight:600;font-size:var(--fs-sm)}
+.fp-chips{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.fp-chip{display:inline-flex;align-items:center;gap:7px;margin:0;padding:6px 12px;min-height:36px;border:1px solid var(--line-2);border-radius:var(--r-pill);font-weight:400;cursor:pointer;min-width:0}
+.fp-chip input{margin:0;flex:none;width:auto}.fp-chip span{overflow-wrap:anywhere}
+.fp-chip:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}.fp-chip:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.fp-chips>input[type=number]{width:7rem;margin:0}.fp-price small{display:block;margin-top:6px}
+.fp-h{margin:var(--s4) 0 0}.fp-else{margin:0}
+.fp-steps{margin:var(--s2) 0 var(--s3);padding:0;list-style:none;counter-reset:fp}
+.fp-step{counter-increment:fp;position:relative;padding:var(--s3) 0 var(--s3) 36px;border-top:1px solid var(--line);min-width:0}
+.fp-step::before{content:counter(fp);position:absolute;left:0;top:var(--s3);display:grid;place-items:center;width:26px;height:26px;margin-top:5px;border-radius:50%;background:var(--accent-soft);font-weight:600;font-size:var(--fs-sm)}
+.fp-step>input{width:100%;margin:0 0 var(--s2);font-weight:600}.fp-step .fp-field{margin:0 0 var(--s2)}
+.fp-step summary{cursor:pointer;padding:6px 0;font-size:var(--fs-sm);color:var(--text-2)}.fp-step details{margin:0;border:0;background:none;padding:0}.fp-step textarea{width:100%;margin:0}
+.fp-step-acts{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0 -8px}
+.fp-guess{margin:0 0 var(--s4);padding:var(--s3);border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface-2);overflow-wrap:anywhere}.fp-guess ul{margin:4px 0;padding-inline-start:1.2em}
+.fp-makes{margin:0}.fp-said{font-size:1rem;overflow-wrap:anywhere}.fp-done{margin:0 0 var(--s3);padding-inline-start:1.4em}.fp-done li{padding:3px 0;overflow-wrap:anywhere}
+.fp-instead{margin:0 0 var(--s3)}
+@media (max-width:600px){.fp-step{padding-left:0}.fp-step::before{position:static;margin:0 0 6px}#fp-actions{flex-wrap:wrap}#fp-actions button{flex:1 1 auto}}
+@media (pointer:coarse){.fp-chip,.fp-step-acts button,.fp-step summary{min-height:44px}.fp-step summary{display:flex;align-items:center}}
+/* Bring your work over (hub 1.331.0, static/js/bring-work.js) */
+dialog.wide.bw-dialog{width:min(820px,calc(100vw - 32px))}.bw-dialog.bw-over #bw-body{outline:2px dashed var(--accent);outline-offset:-6px}
+.bw-dialog h2:focus{outline:none}.bw-dialog .dialog-head p{margin:var(--s1) 0 0}.bw-dialog h2{overflow-wrap:anywhere}
+.bw-file{display:flex;flex-direction:column;gap:6px;margin:0 0 var(--s4);padding:var(--s4);border:1px dashed var(--line-2);border-radius:var(--r-md);font-weight:400;cursor:pointer;min-width:0}.bw-file input{margin:4px 0 0;max-width:100%}
+.bw-field{display:flex;flex-direction:column;gap:4px;margin:0 0 var(--s3);min-width:0}.bw-field>:is(textarea,select){margin:0;width:100%;min-width:0}
+.bw-how{margin:var(--s4) 0 0}.bw-how ul{margin:var(--s2) 0 0;padding-inline-start:1.2em}.bw-how li{margin:0 0 6px}
+.bw-h{margin:var(--s4) 0 var(--s2)}.bw-before,.bw-list{list-style:none;margin:0;padding:0}.bw-before li{display:flex;gap:var(--s3);align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.bw-before button{flex:none}
+.bw-top{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 var(--s4)}
+.bw-group{margin:var(--s4) 0 0;min-width:0}.bw-group-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);padding:0 0 var(--s2);border-bottom:1px solid var(--line-2)}.bw-group-head select{width:auto;margin:0 0 0 auto}
+.bw-all{display:flex;align-items:center;gap:10px;margin:0;min-width:0}.bw-all h3{margin:0;overflow-wrap:anywhere}.bw-all input,.bw-row input{margin:0;flex:none;width:auto}
+.bw-list li{padding:var(--s2) 0;border-bottom:1px solid var(--line);min-width:0}.bw-row{display:flex;align-items:flex-start;gap:10px;margin:0;font-weight:400;cursor:pointer}.bw-row input{margin-top:4px}
+.bw-words{min-width:0;overflow-wrap:anywhere}.bw-name{font-weight:600}.bw-why{display:block;color:var(--text-2)}
+.bw-text{margin:4px 0 0 26px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm);color:var(--text-2);max-height:320px;overflow:auto}.bw-more{margin:2px 0 0 26px;padding:0;border:0;background:none;min-width:0}.bw-more .bw-text{margin-left:0}.bw-more summary{cursor:pointer;padding:4px 0;font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
+.bw-made{font-size:1rem}.bw-refused{padding-inline-start:1.2em;overflow-wrap:anywhere}.bw-dialog>.bw-said{margin:0;padding:var(--s2) var(--s4)}
+@media (max-width:600px){#bw-actions{flex-wrap:wrap}#bw-actions button{flex:1 1 auto}.bw-group-head select{margin:0;width:100%}.bw-before li{flex-wrap:wrap}}
+@media (pointer:coarse){.bw-row,.bw-all,.bw-more summary{min-height:44px}}

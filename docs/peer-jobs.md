@@ -24,13 +24,13 @@ A result is checked against the contract and taken once. A late result (after th
 with fields the contract does not name is refused with the reason, and the refusal is recorded on the job.
 
 The source hub stays responsible: a result waits for the owner to **Accept** or **Reject** it. Accepting can publish it into the project as
-one JSON file, saved as a new revision by this hub, never by the partner. Once reviewed, the job's key is revoked.
+one JSON file, saved as a new revision by this hub, never by the partner. Once reviewed, the job's key is revoked, with any key made to replace it.
 
 ## Taking a job (the partner hub)
 
 Paste the job code and press Take the job (fresh sign-in). The hub fetches the job once, checks every file's SHA-256 and keeps the approved
 files in a new project of its own made for the job, so its agents work only on those. Send result posts the one result (checked against the
-contract here first). The other hub's address is checked as for a shared project: https only, no private network unless allowed.
+contract here first). When its answer was lost on the way, send the same result again: the source hub knows it. The other hub's address is checked as for a shared project: https only, no private network unless allowed.
 
 ## Operations
 

@@ -45,6 +45,7 @@ async function renderPreview(box,file,words=[]){
   if(file.parts)return previewInfo(box,file,'Stored in parts: too large to preview.');
   const most=type?PREVIEW_IMAGE_MAX:typeof fvMax==='function'&&fvMax(file.path)||PREVIEW_TEXT_MAX;   // 1.243.0: tables and notebooks have room of their own (static/js/file-views.js)
   if(typeof fvKind==='function'&&fvKind(file.path)==='pdf')return fvPdf(box,file);
+  if(typeof offKind==='function'&&offKind(file.path))return offShow(box,file,words);   // 1.334.0: Word, Excel and PowerPoint (static/js/office-files.js)
   if(file.size>PREVIEW_TEXT_MAX&&typeof rdLong==='function'&&await rdLong(box,file,words)||box._seq!==seq)return;   // 1.302.0: long text opens in parts (static/js/long-text.js)
   if(file.size!=null&&file.size>most)return previewInfo(box,file,`Too large to preview here: this kind of file shows up to ${fmtBytes(most)}.`);
   if(file.size!=null&&file.size>PREVIEW_TEXT_MAX&&typeof fvKind==='function'&&fvKind(file.path)==='table')return fvShow(box,file,null,words);   // a large table: its first rows only

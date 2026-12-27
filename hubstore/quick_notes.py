@@ -98,7 +98,7 @@ def quick_notes_list_of(owner,q='',limit=50,done=0):
   rows=[dict(r) for r in c.execute("SELECT * FROM quick_notes WHERE owner=? AND state='open' ORDER BY pinned DESC,made DESC,id LIMIT ?",(owner,limit)).fetchall()]
   old=[dict(r) for r in c.execute("SELECT * FROM quick_notes WHERE owner=? AND state='sorted' ORDER BY sorted_at DESC,id LIMIT ?",(owner,done)).fetchall()] if done else []
   return dict(notes=_qn_views(c,owner,rows),sorted=_qn_views(c,owner,old),found=total,total=total,sorted_total=put)
-def quick_note_add_of(owner,text,project='',files=None,once='',who='web'):
+def quick_note_add_of(owner,text,project='',files=None,once='',who='web',also=None):
  text=_qn_text(text); files=_af.files_check(files); now=time.time()
  if not text and not files: raise ValueError('Write something, or add a picture or a file')
  if not isinstance(once,str) or len(once)>64: raise ValueError('once is a short text')
@@ -114,6 +114,7 @@ def quick_note_add_of(owner,text,project='',files=None,once='',who='web'):
    if c.execute('SELECT count(*) FROM quick_notes WHERE owner=?',(owner,)).fetchone()[0]>=QN_MOST: raise ValueError(f'You have {QN_MOST} notes, which is the most: delete some first')
    id='qn_'+secrets.token_hex(8)
    c.execute('INSERT INTO quick_notes(id,owner,text,project,once,made,updated) VALUES(?,?,?,?,?,?,?)',(id,owner,text,project,once,now,now)); _qn_files(c,owner,id,files)
+   if also: also(c,id,now)   # 1.331.0: what goes with it, in the same transaction (hubstore/bring_work.py)
   out=dict(_qn_view(c,owner,id),**({'already':True} if old else {}))
  return with_secrets(out,found)
 def quick_note_set_of(owner,id,text=None,project=None,pinned=None,files=None,who='web'):

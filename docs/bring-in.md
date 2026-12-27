@@ -4,7 +4,7 @@ You have probably told an agent how you work before: in a `CLAUDE.md`, an `AGENT
 turns that into [memories](memories.md), one piece at a time, and you pick what to keep. New in hub 1.250.0.
 
 You find it on the **Memories** page, beside Import, and on the page itself while it is empty. On a hub for more than one person everybody has it on
-their own page, for their own projects.
+their own page, for their own projects. For pages, cards and lists from Notion, Trello or a sheet there is [Bring your work over](bring-your-work.md).
 
 ## 1. From where
 

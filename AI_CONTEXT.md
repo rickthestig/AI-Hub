@@ -31,7 +31,7 @@ The hub does the rest by itself (merge setting tidy, [guide](docs/tidy-docs.md))
 | Execution | docker-host setup, controller profile requests, default and per-project Docker profiles, OpenCode workers, optional medium review, combined checks and bounded repair. Controller runs externally. | [Stack](deploy/opencode/README.md), hubstore/environments.py |
 | Knowledge | Skills, subscriptions, memories, freshness, project state, handoff context, Agent Kit and optional search by meaning (a local model). Instructions and app hooks install separately. | [State](docs/design-skills-and-state.md), [Plugins](docs/plugins.md), [Meaning](docs/meaning-search.md) |
 | Access | Setup, team sign-in, roles, approvals, device and app keys, audit, local secrets and encryption at rest. No general client-to-client E2EE. | [Security](docs/security-overview.md), [Encryption](docs/encryption.md), [FIPS mode](docs/fips.md) |
-| Integrations | MCP, admin API, GitHub/GitLab links, tracker sync, README refresh, chat, webhooks and peer projects. Check existing workflows before adding CI. | hubweb/, [Git](docs/git-link.md), .github/workflows/ |
+| Integrations | MCP, admin API, GitHub/GitLab/Azure DevOps links, tracker sync, README refresh, chat, webhooks and peer projects. Check existing workflows before adding CI. | hubweb/, [Git](docs/git-link.md), .github/workflows/ |
 | Operations | Optional board completion approval for home syncs, deploy queue, logs, checks, dependencies, usage and alerts, widgets, backups, restore, SQLite or PostgreSQL standby. | [Checks](docs/live-checks.md), [Restore](docs/restore-drill.md), [Full backups](docs/full-backups.md), [Start from a backup](docs/start-from-backup.md), [Accounts and sync](docs/accounts.md), [Standby](docs/postgres-and-standby.md) |
 
 ## Versions and where it runs
@@ -65,22 +65,22 @@ The hub does the rest by itself (merge setting tidy, [guide](docs/tidy-docs.md))
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 1649, 2026-12-26 20:59 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1699, 2026-12-27 01:04 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 1649, 2026-12-26, Claude Duet cloud):** Docs only: proposals for everybody, also people new to the hub or who write no code, in the hub plans
+**Latest save (revision 1699, 2026-12-27):** Refresh the README for 1.335.0: changed README.md, release/template/README.md, 1.335.0.md
 
-**Next steps (from revision 1627):** When live: turn it on for this project, press it once, then save the short docs pages on top.
+**Next steps (from revision 1675):** Try both with a real writer, a real agent and real exports (docs/pending/two-ways-in-2026-12-26.md).
 
 **Earlier saves:**
-- Revision 1647, 2026-12-26: Docs only: proposals for agent security and for hubs with several people in the hub plans
-- Revision 1646, 2026-12-26: Refresh the README for 1.327.0: changed README.md, 1.327.0.md, release/template/README.md
-- Revision 1644, 2026-12-26: Refresh the README for 1.327.0: changed README.md, 1.327.0.md, release/template/README.md
-- Revision 1643, 2026-12-26: Docs only: the right Docker version in one line of the known limits
-- Revision 1642, 2026-12-26: Hub 1.327.0 with client aihub-1.105.0: Docker deploys and previews refuse files from outside the project, not even read while the compose file is checked
+- Revision 1697, 2026-12-27: Refresh the README for 1.333.0: changed 1.333.0.md
+- Revision 1695, 2026-12-27: Refresh the README for 1.333.0: changed README.md, 1.333.0.md, release/template/README.md
+- Revision 1694, 2026-12-27: Hub 1.335.0: members download the client without a key on their own page (with three small edits for the pages online)
+- Revision 1693, 2026-12-27: Hub 1.334.0: Word, Excel and PowerPoint files open in place, to read (docs/office-files.md). Part 1 of 1
+- Revision 1692, 2026-12-27: Refresh the README for 1.330.0: changed 1.330.0.md
 
 **Open on the board:** nothing.
 
-**Notes not merged yet:** 4 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 12 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->

@@ -1,6 +1,7 @@
 """`aihub.py task ...`: send a task to another computer or a connector, list, wait for and show answers, and save a patch a task left.
 Part of tasks.py until client aihub-1.57.0; tasks.py still offers every name below."""
 import argparse
+import contextlib
 import sys
 import time
 
@@ -123,8 +124,12 @@ def main(hub, argv):
     elif args.verb == 'run':
         tasks.run(hub, args.id, args.ask)
     elif args.verb == 'cancel':
+        was = {}
+        with contextlib.suppress(Exception):   # aihub-1.106.0: only to say what is true of it
+            was = hub.api('prompt_handoff_get', handoff_id=args.id)
         hub.api('prompt_handoff_withdraw', handoff_id=args.id)
-        print('Withdrawn.')
+        print('Withdrawn.' + (f" It had started on {was.get('claimed_label') or 'the other computer'}: the agent there may still work on it to its end, but no answer comes back."
+                              if isinstance(was, dict) and was.get('status') == 'claimed' else ''))
     elif args.verb == 'takeover':
         raise SystemExit(takeover(hub, args.id, args.agent))
     elif args.verb == 'save':

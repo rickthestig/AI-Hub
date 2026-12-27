@@ -1,6 +1,6 @@
 """Off-disk copies of the hub on this computer (aihub-1.18 and later, with hub 1.26 or newer).
 
-The owner can have the hub keep an encrypted copy of each nightly backup for one computer (portal: Status, Off-disk copies, Add a place,
+The owner can have the hub keep an encrypted copy of each nightly backup for one computer (portal: Settings, Data, Off-disk copies, Add a place,
 "one of my computers"). That computer fetches them with
 
   aihub.py backups pull --dest FOLDER [--keep N]
@@ -143,7 +143,7 @@ def pull(hub, dest, keep=KEEP):
         lines.append('Removed older copies: ' + ', '.join(removed))
     have = copies_in(dest)
     if not got and not have:
-        lines.append('No copy is waiting for this computer. The owner picks it in the portal: Status, Off-disk copies, Add a place.')
+        lines.append('No copy is waiting for this computer. The owner picks it in the portal: Settings, Data, Off-disk copies, Add a place.')
     elif not got:
         lines.append(f'No new copy. {len(have)} in {dest}, newest {have[-1].name}')
     else:

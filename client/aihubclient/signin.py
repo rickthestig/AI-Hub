@@ -44,6 +44,7 @@ def device_signin(hub,url):
  if status in (401,404,405): return None
  if status!=200 or 'device_code' not in start: raise RuntimeError('Device sign-in failed: '+str(start.get('error_description') or start.get('error') or f'HTTP {status}'))
  print('To connect this computer, open the AI Hub portal at '+url.rstrip('/')+'/ and go to Connect devices, Approve a new computer.')
+ print('On a hub for a team, sign in there with your own account and go to Your computers and apps, Add a computer.')   # aihub-1.106.0: a person's own page has no Connect devices
  print('Enter this code there:\n\n    '+str(start['user_code'])+'\n')
  print(f"The portal shows the computer asking. Approve only if it says {socket.gethostname()} ({'pc-'+fp[:12]}).")
  print('Waiting for approval (Ctrl+C to stop)...',flush=True)

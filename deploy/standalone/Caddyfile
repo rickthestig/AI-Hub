@@ -98,7 +98,7 @@
 				import upstream
 			}
 		}
-		# Issue tracker webhooks (hub 1.66.0, docs/trackers.md): signed by Jira or Linear with the link's webhook secret.
+		# Issue tracker webhooks (hub 1.66.0, docs/trackers.md): signed by Jira or Linear with the link's webhook secret, or carrying it as a password (Azure DevOps).
 		handle {$AI_HUB_PATH:/ai}/trackers/* {
 			header Cache-Control "no-store"
 			request_body {

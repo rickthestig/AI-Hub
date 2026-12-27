@@ -324,7 +324,7 @@ def _note(view,owner):
  failed=[i['name'] for i in view['checks'] if i['state']=='failed']
  text={'passed':'Checks before going live passed','failed':'Checks before going live failed: '+', '.join(failed[:SHOWN]),
        'running':'Checks before going live are running','replaced':'A newer revision replaced this one before its checks finished','none':''}[st]
- if st=='running' and not owner: text+='; it goes on its own once they pass'
+ if st=='running': text+='. A yes now sends it without waiting for them' if owner else '; it goes on its own once they pass'   # 1.329.0: a yes while they ran sent a revision that then failed, and nothing had said so
  return text
 def _lc_hold_view(c,task):
  h=c.execute('SELECT owner FROM live_check_holds WHERE task=?',(task['id'],)).fetchone()

@@ -89,7 +89,7 @@ def _clean(c,pid,given,old=None):
  hosts=[str(h).strip() for h in hosts]
  for h in hosts:
   if not c.execute('SELECT 1 FROM tokens WHERE id=?',(h,)).fetchone(): raise ValueError('No such computer: '+h)
-  if not c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(h,pid)).fetchone(): raise ValueError(f'{_label(c,h)} does not hold this project (give it the project first: aihub.py init there)')
+  if not mt_holds(c,h,pid): raise ValueError(f'{_label(c,h)} does not hold this project: grant it access in the project\'s Settings tab, or make it the project\'s home (aihub.py link there)')
  if len(set(hosts))!=len(hosts): raise ValueError('A computer is named twice')
  p=_parse(str(g.get('schedule') or ''))
  if p[0]=='': raise ValueError('A scheduled test needs a schedule, such as "daily 02:00" or "every 12h"')
@@ -183,9 +183,20 @@ def _overlaps(c,pid,s,times):
   for t in times:
    if any(abs(x-t)<window for x in _occurrences(o,t-window-1,t+window,5)): out.append(f"Scheduled test {o['name']} runs on the same computer near {_iso(t,s)}"); break
  return out[:12]
-def _hosts_view(c,pid):
+def mt_holds(c,key,pid,owner=''):
+ """1.329.0: whether a computer may be asked to test this project: it was let in by hand (a grant) or is the project's home, or it is an enrolled computer
+ of the hub's owner whose key may use every project, as a key may unless the owner said otherwise. Only the first counted before, so a hub that never gave
+ a grant found no computer at all. Another person's computer counts by a grant or as a home alone, but for work of that person's own (owner)."""
+ if c.execute('SELECT 1 FROM grants WHERE device=? AND project=? UNION ALL SELECT 1 FROM homes WHERE device=? AND project=?',(key,pid,key,pid)).fetchone(): return True
+ if key.startswith(('oc_','ps_')) or not c.execute('SELECT 1 FROM tokens WHERE id=? AND enrolled IS NOT NULL',(key,)).fetchone(): return False
+ from hubstore.access import _readable
+ from hubstore.users import _key_person
+ if _key_person(c,key)!=owner: return False
+ mine=_readable(c,key); return mine is None or pid in mine
+def _hosts_view(c,pid,owner=''):
  now=time.time(); out=[]
- for r in c.execute('SELECT t.id,t.label,t.last_seen,t.info FROM tokens t JOIN grants g ON g.device=t.id WHERE g.project=? ORDER BY t.label',(pid,)).fetchall():
+ for r in c.execute('SELECT id,label,last_seen,info FROM tokens ORDER BY label').fetchall():
+  if not mt_holds(c,r['id'],pid,owner): continue
   docker=None
   f=c.execute('SELECT report FROM deploy_found WHERE device=?',(r['id'],)).fetchone()
   if f:
@@ -278,7 +289,7 @@ def maint_tests_state(project_id: str,id: str,state: str,by: str='web'):
   now=time.time()
   if state=='on':
    for h in json.loads(r['hosts']):
-    if not c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(h,project_id)).fetchone(): raise ValueError(f'{_label(c,h)} no longer holds this project: change the computers first')
+    if not mt_holds(c,h,project_id): raise ValueError(f'{_label(c,h)} no longer holds this project: change the computers first')
    fp=r['commands_fp'] if r['state']=='on' or not r['reason'].startswith('The commands') else ''
    c.execute("UPDATE mt_schedules SET state='on',reason='',commands_fp=?,last_planned=?,updated=?,by=? WHERE id=?",(fp,max(r['last_planned'] or 0,now),now,str(by)[:64],id))
   else:
@@ -318,7 +329,7 @@ def _pick_host(c,s,now):
  for h in s['hosts']:
   t=c.execute('SELECT last_seen FROM tokens WHERE id=?',(h,)).fetchone()
   if not t: why.append(f'{h} is gone'); continue
-  if not c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(h,s['project'])).fetchone(): why.append(f'{_label(c,h)} no longer holds the project'); continue
+  if not mt_holds(c,h,s['project']): why.append(f'{_label(c,h)} no longer holds the project'); continue
   if not t['last_seen'] or now-t['last_seen']>ONLINE:
    ago='never checked in' if not t['last_seen'] else f"last checked in {int((now-t['last_seen'])//60)} minutes ago"
    why.append(f'{_label(c,h)} is offline ({ago})'); sleeps.append(h); continue

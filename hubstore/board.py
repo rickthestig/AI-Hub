@@ -1233,6 +1233,7 @@ def _scope(device_id,c,project_id):
  if mine is not None:
   ids=sorted(mine); seen=(['project IN ('+','.join('?'*len(ids))+')'] if ids else [])+([] if person else ["project=''"])
   where.append('('+(' OR '.join(seen) or '0')+')'); args+=ids
+ if device_id and device_id!='web': where.append('id NOT IN (SELECT r.ref FROM brought_rows r JOIN board_paused b ON b.task=r.ref)')   # 1.331.0: other people's words out of a file, until somebody resumes it (hubstore/bring_work.py)
  return ''.join(' AND '+w for w in where),args
 def _finished_sql(view,job=''):
  """The finished board tasks a Completed view lists (hub 1.89.0). all: items and the tasks that are not part of one (each item stands for its
@@ -1355,6 +1356,7 @@ def board_task_get(device_id='web',id: str=''):
  with connect() as c:
   r=_row(c,id); mine=_readable(c,device_id)
   if mine is not None and r['project'] and r['project'] not in mine: raise ValueError('No such board task')
+  if device_id and device_id!='web' and c.execute('SELECT 1 FROM brought_rows r JOIN board_paused b ON b.task=r.ref WHERE r.ref=?',(id,)).fetchone(): raise ValueError('That task was brought in from a file and is paused: it is there for you once a person resumes it')
   return _stopped(c,[_view(c,r,True)])[0]
 def board_task_set(id: str,title: str | None=None,detail: str | None=None,size: str | None=None,priority: int | None=None,status: str | None=None,
  depends: list | None=None,approve: bool | None=None,as_task: bool | None=None,ask: bool | None=None,use_tools: bool | None=None,
@@ -1707,24 +1709,27 @@ def _take_replies(c,now):
   text='\n\n'.join(m for _,m in msgs)
   if row['kind']=='product' and _has_tasks(c,task): _event(c,task,'Your reply came after it was broken into tasks: reply on its tasks instead',now); continue
   cloud_asked(c,task,now); _reply_now(c,row,text,now); _event(c,task,'Your reply went with it: back to work',now)   # 1.247.0: you asked for this round
-def board_task_remove(id: str):
- """Admin: delete a finished or cancelled task (a product with its tasks) and its history."""
+def _remove(c,ids):
+ """Inside the caller's transaction: these tasks and everything that hangs on them. The caller looked whether they may go."""
  from hubstore.circles import circle_forget
  from hubstore.cost_stops import cost_forget
  from hubstore.thinking import think_forget
+ for x in ids:
+  cost_forget(c,x); circle_forget(c,x)   # 1.257.0, 1.267.0
+  think_forget(c,'task',x)   # 1.268.0: what its runs had stays with the cost ledger's rows
+  c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_failures WHERE task=?',(x,)); c.execute('DELETE FROM board_shots WHERE task=?',(x,)); c.execute('DELETE FROM ask_files WHERE place=?',('b:'+x,)); c.execute('DELETE FROM board_steers WHERE task=?',(x,)); c.execute('DELETE FROM board_live WHERE task=?',(x,)); board_fast.forget(c,x); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
+  for q in ('board_plans WHERE item','board_plan_marks WHERE task','board_assumed WHERE task'): c.execute(f'DELETE FROM {q}=?',(x,))   # 1.264.0
+  c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
+  c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_places WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,)); c.execute('DELETE FROM board_takeovers WHERE task=?',(x,))
+def board_task_remove(id: str):
+ """Admin: delete a finished or cancelled task (a product with its tasks) and its history."""
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); r=_row(c,id)
   if r['status'] in ('underway','review') and r['handoff']: raise ValueError('Cancel the task first')
   ids=[id]+[k[0] for k in c.execute('SELECT id FROM board_tasks WHERE product=?',(id,))]
   if any(k['status'] in ('underway','review') and k['handoff'] for k in c.execute(f"SELECT status,handoff FROM board_tasks WHERE id IN ({','.join('?'*len(ids))})",ids)):
    raise ValueError("Cancel the product first: some of its tasks are being worked on")
-  for x in ids:
-   cost_forget(c,x); circle_forget(c,x)   # 1.257.0, 1.267.0
-   think_forget(c,'task',x)   # 1.268.0: what its runs had stays with the cost ledger's rows
-   c.execute('DELETE FROM board_events WHERE task=?',(x,)); c.execute('DELETE FROM board_failures WHERE task=?',(x,)); c.execute('DELETE FROM board_shots WHERE task=?',(x,)); c.execute('DELETE FROM ask_files WHERE place=?',('b:'+x,)); c.execute('DELETE FROM board_steers WHERE task=?',(x,)); c.execute('DELETE FROM board_live WHERE task=?',(x,)); board_fast.forget(c,x); c.execute('DELETE FROM board_tasks WHERE id=?',(x,)); c.execute('DELETE FROM board_ask WHERE task=?',(x,))
-   for q in ('board_plans WHERE item','board_plan_marks WHERE task','board_assumed WHERE task'): c.execute(f'DELETE FROM {q}=?',(x,))   # 1.264.0
-   c.execute('DELETE FROM board_replies WHERE task=?',(x,)); c.execute('DELETE FROM board_tools WHERE task=?',(x,)); c.execute('DELETE FROM board_tools_use WHERE task=?',(x,)); c.execute('DELETE FROM board_folders WHERE task=?',(x,)); c.execute('DELETE FROM board_repeating WHERE task=?',(x,))
-   c.execute('DELETE FROM board_paused WHERE task=?',(x,)); c.execute('DELETE FROM board_places WHERE task=?',(x,)); c.execute('DELETE FROM board_groups WHERE task=?',(x,)); c.execute('DELETE FROM board_takeovers WHERE task=?',(x,))
+  _remove(c,ids)
  return {'removed':len(ids)}
 
 # ---- prompts ----
@@ -2276,15 +2281,15 @@ def _pick_none(c,t,tier,entries,receivers,o,levels,s,now,avoid,prefer,uptimes,tl
  if not entries: return None,"No agent is on the board's roster yet (Board, Sub agents)"+(', and no other agent of yours can take it: '+other if other else '')
  return None,('No '+('supervisor' if tier=='strong' else 'worker')+' can take it now'+(': '+', '.join(sorted(set(why))) if why else '')
   +('; nor any other agent of yours: '+other if other else ''))
-def board_would(c,project_id,now=None):
+def board_would(c,project_id,now=None,task=None):
  """Hub 1.254.0, for "Ready for agents?" (hubstore/project_ready.py): what the board would do with a small task added to this project now, by its own
- choice (_pick, with the rules, caps and pauses it asks) for a task that is made up and stands in no table. Writes nothing. dict(goes: the entry's name,
+ choice (task: a row of the board, 1.331.0, with its price limit and all, as if nothing stood before it; _pick, with the rules, caps and pauses it asks) for a task that is made up and stands in no table. Writes nothing. dict(goes: the entry's name,
  or ''; busy: agents may have it, and all of them are at work; why: why nobody takes it; where: stop, board, project or agents, the place that says so)."""
  from hubstore.guardrails import _stop
  now=now or time.time(); s=_settings(c); no=lambda why,where: dict(goes='',busy=False,why=why,where=where)
  if _stop(c): return no('The stop switch is on: every agent is stopped','stop')
  if not s['running']: return no('Handing board tasks to agents is switched off','board')
- t=dict(id='would',kind='task',project=project_id,product='',title='',detail='',size='small',priority=2,status='todo',depends='[]',assignee='',reviewer='',handoff='',stage='',avoid='[]',
+ t=dict(task,depends='[]') if task else dict(id='would',kind='task',project=project_id,product='',title='',detail='',size='small',priority=2,status='todo',depends='[]',assignee='',reviewer='',handoff='',stage='',avoid='[]',
   note='',fix='',needs_yes=0,created_by='web',created=now,updated=now)
  why=route_rules.cap_reached(c,t,now,'work')
  if why: return no(why,'project')
@@ -2717,9 +2722,9 @@ def _broken_down(c,p,reply,now):
  from hubstore.board_plans import plan_waits
  if plan_waits(c,p,tasks,answer,reply,_breaker(c,p),now): return   # 1.264.0: a person looks at it first
  _land(c,p,tasks,answer,reply,now)
-def _land(c,p,tasks,answer,reply,now):
+def _land(c,p,tasks,answer,reply,now,who=None):
  """Put a plan on the board: the leader's as it came, or (1.264.0, hubstore/board_plans.py) as a person started it."""
- who=_breaker(c,p); before=_json(p['depends'],[])
+ mine=bool(who); who=who or _breaker(c,p); before=_json(p['depends'],[])   # 1.331.0: who made the plan when no leader did (hubstore/first_plans.py)
  prio=lambda x: p['priority'] if p['priority']!=2 else x['priority']   # the person's First or Later wins; else the leader's order
  profile='' if str(p['created_by']).startswith('outside:') else environments.leader_choose(c,p['project'],answer)   # 1.261.0: work from outside never sets where a project's work runs
  if profile: _event(c,p['id'],'Controller selected the '+profile+' development environment',now)
@@ -2738,7 +2743,7 @@ def _land(c,p,tasks,answer,reply,now):
   deps=sorted(set([ids[d-1] for d in x['depends']]+before))
   c.execute('INSERT INTO board_tasks(id,kind,project,product,title,detail,size,priority,status,depends,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
    (id,'task',p['project'],p['id'],x['title'],x['detail'],x['size'],prio(x),'todo',json.dumps(deps),'controller',now+i*1e-3,now))
-  _event(c,id,('Added by you to the plan of "' if x.get('yours') else 'Made by the leader from "')+_cut(p['title'],80)+'"',now)
+  _event(c,id,('Added by you to the plan of "' if x.get('yours') or mine else 'Made by the leader from "')+_cut(p['title'],80)+'"',now)
   if x.get('group'):   # 1.108.0
    c.execute('INSERT INTO board_groups(task,scope,name) VALUES(?,?,?)',(id,p['id'],x['group'])); _event(c,id,'In task group '+x['group'],now)
   if x['loops']: _event(c,id,'Does not wait for '+', '.join('"'+_cut(tasks[d-1]['title'],60)+'"' for d in x['loops'])+', as the leader asked: they would have waited for each other',now)   # 1.228.0

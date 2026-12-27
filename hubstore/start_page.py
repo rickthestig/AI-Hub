@@ -46,10 +46,10 @@ def _day(ts,full=False): return time.strftime('%Y-%m-%d %H:%M UTC' if full else 
 def _line(text,n): return _cut(' '.join(str(text or '').split()),n)
 def _board(c,project_id):
  try:
-  rows=c.execute("SELECT * FROM board_tasks WHERE project=? AND status IN ('needs_you','underway','review','todo') ORDER BY CASE status WHEN 'needs_you' THEN 0 WHEN 'underway' THEN 1 "
+  rows=c.execute("SELECT * FROM board_tasks WHERE project=? AND status IN ('needs_you','underway','review','todo') AND id NOT IN (SELECT r.ref FROM brought_rows r JOIN board_paused b ON b.task=r.ref) ORDER BY CASE status WHEN 'needs_you' THEN 0 WHEN 'underway' THEN 1 "
    "WHEN 'review' THEN 2 ELSE 3 END,priority,created LIMIT ?",(project_id,BOARD_ROWS+1)).fetchall()
  except Exception: return []
- from hubstore.board import _view
+ from hubstore.board import _view   # brought_rows: 1.331.0, what waits as it was brought in (hubstore/bring_work.py) is not told to an agent
  out=[]
  for r in rows:
   try: who=_view(c,r).get('assignee_label','')

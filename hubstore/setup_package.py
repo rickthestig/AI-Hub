@@ -156,7 +156,7 @@ def setup_package_preview(text: str,name: str='',map: dict | None=None):
   from hubstore.profiles import profile_check
   try:
    pc=profile_check(text=doc['profile'],map=map)
-   out['profile']=dict(changes=pc.get('changes',[]),warnings=pc.get('warnings',[]),missing_hosts=pc.get('missing_hosts',[]),hosts=pc.get('hosts',[]))
+   out['profile']=dict(changes=pc.get('changes',[]),warnings=pc.get('warnings',[])+[dict(section='routing',text=x) for x in pc.get('refused',[])],missing_hosts=pc.get('missing_hosts',[]),hosts=pc.get('hosts',[]))
   except Exception as e: out['profile']=dict(error=_cut(str(e),200))
  with connect() as c: out['computers']=_fits(c,doc.get('needs') or {})
  out['rehearse']='Run an install rehearsal on the computer you mean to use first (Settings, install checks), with this package\'s profile.'
@@ -189,7 +189,7 @@ def setup_package_import(text: str,expect_sha256: str,name: str='',apply_profile
  try:
   rev=0
   if doc['files']:
-   got=checkpoint(pid,0,f"Imported from a setup package ({doc.get('exported_at') or 'undated'})",files=doc['files'],device='Setup package')
+   got=checkpoint(pid,0,f"Imported from a setup package ({doc.get('exported_at') or 'undated'})",files=dict(doc['files']),device='Setup package')
    rev=got.get('revision',1) if isinstance(got,dict) else 1
   if doc.get('template'):
    from hubstore.project_templates import project_template_preview, project_template_apply

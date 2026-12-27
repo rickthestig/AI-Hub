@@ -191,6 +191,8 @@ def _expr(toks, P, schema=None):
   is_call = nxt is not None and nxt.kind == 'op' and nxt.text == '('
   if u == 'USER' and not is_call:
    out.append(T('qid', '"user"')); i += 1; continue
+  if u == 'FULL' and not (nxt is not None and nxt.kind == 'id' and nxt.up in ('JOIN', 'OUTER')):   # hub 1.329.0: a column's name to SQLite, the word of FULL JOIN to Postgres
+   out.append(T('qid', '"full"')); i += 1; continue
   if u in ('ROWID', '_ROWID_', 'OID') and not is_call:
    out.append(_id('ctid')); i += 1; continue
   if after_dot:
@@ -287,6 +289,8 @@ def _boolify(toks):
   x = toks[k]
   if x.kind == 'op': return x.text in (')', ';')
   return x.kind == 'id' and x.up in _BOOL_END_IDS
+ for i, t in enumerate(toks):   # hub 1.329.0: a condition in parentheses, AND (0) or AND (instr(a,?) OR b=?), starts one inside them too
+  if cond[i] and t.kind == 'op' and t.text == '(' and i + 1 < n and ends(_match(toks, i) + 1): cond[i + 1] = True
  out, i = [], 0
  while i < n:
   t = toks[i]
@@ -313,7 +317,22 @@ def _call(name, args, suffix=None):
  if suffix: out.append(_op(suffix))
  return out
 
+_COMPARES = {'=', '==', '<>', '!=', '<', '>', '<=', '>='}
+_COMPARE_IDS = {'IS', 'LIKE', 'ILIKE', 'IN', 'NOT', 'BETWEEN', 'EXISTS', 'AND', 'OR'}
+
+def _is_condition(toks):
+ """Is this expression a condition at its own level (a=b, a IS NULL, x IN (...)), not only inside parentheses or a CASE?"""
+ depth = 0
+ for t in toks:
+  if t.kind == 'op' and t.text == '(' or t.kind == 'id' and t.up == 'CASE': depth += 1
+  elif t.kind == 'op' and t.text == ')' or t.kind == 'id' and t.up == 'END': depth -= 1
+  elif depth == 0 and (t.kind == 'op' and t.text in _COMPARES or t.kind == 'id' and t.up in _COMPARE_IDS): return True
+ return False
+
 def _function(u, t, inner, P, schema):
+ if u in ('SUM', 'TOTAL', 'AVG', 'MAX', 'MIN') and len(_split_top(inner)) == 1 and _is_condition(inner):   # hub 1.329.0: SQLite counts a condition as 1 or 0: sum(status='done')
+  total = _call('avg' if u == 'AVG' else u.lower() if u != 'TOTAL' else 'sum', [[_op('(')] + _expr(inner, P, schema) + [_op(')'), _op('::int')]])
+  return [_id('coalesce'), _op('(')] + total + [_op(','), T('num', '0'), _op(')'), _op('::float8')] if u == 'TOTAL' else total
  if u == 'IFNULL': return _call('coalesce', _args(inner, P, schema))
  if u == 'INSTR':
   a = _args(inner, P, schema)

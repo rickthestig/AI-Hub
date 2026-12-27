@@ -88,6 +88,7 @@ In a project's Files tab, the file explorer and search results:
   limit is 25 MB.
 - **Jupyter notebooks** (up to 10 MB) show their text, code, pictures and text results, to read only. Nothing in them runs. Results that are web
   pages, scripts or interactive parts are named and left out.
+- **Word, Excel and PowerPoint files** open to read: [the guide](office-files.md).
 - **PDFs** are offered as a download. The hub does not open them in its pages: a PDF from a project can hold scripts and forms, and browsers do not
   show one inside the locked frame that would keep it apart from the hub.
 

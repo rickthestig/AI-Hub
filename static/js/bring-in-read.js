@@ -353,7 +353,7 @@ async function bringInZipList(blob){
   return out;
 }
 /** One entry's text. left: how many bytes may still be unpacked: what a zip says about its own sizes is not believed, so it stops there. */
-async function bringInZipRead(blob,entry,left){
+async function bringInZipRead(blob,entry,left,raw){   // raw (1.331.0, static/js/bring-work-read.js): its bytes as a Blob instead
   const head=new DataView(await blob.slice(entry.at,entry.at+30).arrayBuffer());
   if(entry.locked||head.byteLength<30||head.getUint32(0,true)!==0x04034b50||(entry.how!==0&&entry.how!==8))throw Error('This zip cannot be opened here. Unpack it and choose conversations.json.');
   const at=entry.at+30+head.getUint16(26,true)+head.getUint16(28,true),packed=blob.slice(at,at+entry.packed);let stream=packed.stream();
@@ -367,8 +367,9 @@ async function bringInZipRead(blob,entry,left){
     if(r.done)break;
     got+=r.value.byteLength;
     if(got>left){reader.cancel().catch(()=>{});throw Error(`This zip unpacks to over ${bringInSize(BRING_IN_UNPACK_MAX)}, more than can be read here. Unpack it and choose one of its files.`)}
-    parts.push(text.decode(r.value,{stream:true}));
+    parts.push(raw?r.value:text.decode(r.value,{stream:true}));
   }
+  if(raw)return {blob:new Blob(parts),bytes:got};
   parts.push(text.decode());return {text:parts.join(''),bytes:got};
 }
 /** A chat file (a File or Blob, zipped or not) as bringInChats gives it. Throws in plain words when it is none. */

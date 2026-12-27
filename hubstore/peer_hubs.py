@@ -30,7 +30,7 @@ agreed on, file by file, brings the host's changes in as one revision, and sends
   unless "Allow my own network", never this computer itself) unless AI_PEER_LOOPBACK=1, which is for two test hubs on one computer.
 
 The background thread (hubweb/maintenance._peers) calls peer_links_tick; a save on a linked project wakes it. New tables only (peer_shares,
-peer_links, peer_link_files, peer_conflicts, peer_holds, peer_marks, peer_rewinds, peer_gone)."""
+peer_links, peer_link_files, peer_conflicts, peer_holds, peer_marks, peer_rewinds, peer_gone, peer_taken)."""
 import base64, contextvars, hashlib, http.client, ipaddress, json, os, re, secrets, socket, threading, time
 from urllib.parse import quote, urlsplit
 from hubstore import tasks as _tasks, deploys as _deploys
@@ -48,7 +48,7 @@ from hubstore.save_hooks import register_after
 from hubstore.sealed import SealError, seal, unseal
 from hubstore.settings import HASH_RE, MAX_FILE, MAX_FILES
 from hubstore.textpatch import merge3
-from hubstore.tokens import key_policy, tokens_create, tokens_revoke
+from hubstore.tokens import key_policy, tokens_create, tokens_revoke, tokens_revoke_in
 from hubstore.access import access_grant, device_restrict
 
 CODE_PREFIX='aihub-share-1.'
@@ -79,6 +79,7 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS peer_rewinds(project TEXT PRIMARY KEY,kind TEXT NOT NULL,seen INTEGER NOT NULL,rev INTEGER NOT NULL,mark TEXT NOT NULL DEFAULT '',
   files TEXT NOT NULL DEFAULT '[]',count INTEGER NOT NULL DEFAULT 0,keep TEXT NOT NULL DEFAULT '',at REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS peer_gone(project TEXT NOT NULL,path TEXT NOT NULL,at REAL NOT NULL,PRIMARY KEY(project,path));
+ CREATE TABLE IF NOT EXISTS peer_taken(project TEXT PRIMARY KEY,rev INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS peer_holds(task TEXT PRIMARY KEY,project TEXT NOT NULL,name TEXT NOT NULL DEFAULT '',since REAL NOT NULL);
  ''')
 
@@ -240,6 +241,12 @@ def peer_shares_list(project_id: str=''):
  with connect() as c:
   rows=c.execute("SELECT * FROM peer_shares WHERE ?='' OR project=? ORDER BY created",(project_id,project_id)).fetchall()
   return [_share_view(c,r) for r in rows]
+def peer_keys(c,key):
+ """The key and every key that replaces it but has not taken its place yet (key_rotate_own): whoever holds the code could have made one, so
+ what ends or limits a share or a job is done to them all (1.329.0)."""
+ out=[key]
+ for k in out: out+=[r[0] for r in c.execute('SELECT r.new FROM key_rotations r JOIN tokens t ON t.id=r.new WHERE r.old=?',(k,)) if r[0] not in out]
+ return out
 def _share(c,id):
  r=c.execute('SELECT * FROM peer_shares WHERE id=?',(id,)).fetchone()
  if not r: raise ValueError('No such share')
@@ -250,16 +257,18 @@ def peer_share_set(id: str,can_send: bool):
  with connect() as c:
   r=_share(c,id); k=c.execute('SELECT expires FROM tokens WHERE id=?',(r['key'],)).fetchone()
   if not k: raise ValueError('That share\'s key was revoked: remove the share and make a new one')
- key_policy(r['key'],read_only=not can_send,can_publish=False,expires=k['expires'])
+  keys=peer_keys(c,r['key'])
+ for key in keys: key_policy(key,read_only=not can_send,can_publish=False,expires=k['expires'])
  with connect() as c:
   c.execute('UPDATE peer_shares SET can_send=? WHERE id=?',(int(can_send),id))
   return _share_view(c,_share(c,id))
 def peer_share_remove(id: str):
  """Admin (portal): stop sharing: the share's key is revoked, so the other hub's link stops working at its next look (its copy of the
  project stays there)."""
- with connect() as c: r=_share(c,id)
  with connect() as c:
-  if c.execute('SELECT 1 FROM tokens WHERE id=?',(r['key'],)).fetchone(): tokens_revoke(r['key'])
+  c.execute('BEGIN IMMEDIATE'); r=_share(c,id)
+  keys=[k for k in peer_keys(c,r['key']) if c.execute('SELECT 1 FROM tokens WHERE id=?',(k,)).fetchone()]
+  for k in keys: tokens_revoke_in(c,k)
   c.execute('DELETE FROM peer_shares WHERE id=?',(id,))
  return {'removed':True,'id':id}
 
@@ -357,7 +366,7 @@ def peer_link_remove(project_id: str):
  with connect() as c:
   if not _row(c,project_id): raise ValueError('This project is not linked to another hub')
   c.execute('BEGIN IMMEDIATE')
-  for t in ('peer_links','peer_link_files','peer_conflicts','peer_marks','peer_rewinds','peer_gone'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
+  for t in ('peer_links','peer_link_files','peer_conflicts','peer_marks','peer_rewinds','peer_gone','peer_taken'): c.execute(f'DELETE FROM {t} WHERE project=?',(project_id,))
  return {'removed':True,'project':project_id}
 def peer_link_pause(project_id: str,paused: bool=True):
  """Admin (portal): pause the link (nothing crosses) or start it again."""
@@ -406,6 +415,7 @@ def peer_link_resolve(project_id: str,keep: str,paths: list | None=None):
 # ---- one look ------------------------------------------------------------------------------------------------------------------------------
 def _local_bytes(h): return b''.join(iter_blob(h))
 def _utf8(data):
+ if b'\0' in data: return None   # 1.329.0: a binary file whose bytes happen to read as text is never merged by lines
  try: return data.decode('utf-8')
  except UnicodeDecodeError: return None
 def _base(c,pid): return {r['path']:r['hash'] for r in c.execute('SELECT path,hash FROM peer_link_files WHERE project=?',(pid,))}
@@ -499,6 +509,7 @@ def _sync(pid):
   s=_settings(c,row); L=project(c,pid)['revision']; Lm=_manifest(c,pid,L); B=_base(c,pid)
   keep={r['path']:r['keep'] for r in c.execute('SELECT path,keep FROM peer_conflicts WHERE project=?',(pid,))}
   mark=c.execute('SELECT * FROM peer_marks WHERE project=?',(pid,)).fetchone(); asked=c.execute('SELECT * FROM peer_rewinds WHERE project=?',(pid,)).fetchone()
+  taken=c.execute('SELECT rev FROM peer_taken WHERE project=?',(pid,)).fetchone(); since=taken[0] if taken else row['remote_rev']   # 1.329.0: how far the other hub's saves were taken in, while some wait for a yes or were declined
  peer=_peer(row); remote=row['remote']; me=f'Hub: {hub_name()}'; them=_cut(f"Hub: {row['name']}",200)
  got=peer.rpc('get_project',dict(project_id=remote,history=True,history_limit=HISTORY_READ))
  R=got.get('revision'); Rm=got.get('manifest') or {}
@@ -574,13 +585,14 @@ def _sync(pid):
    'Share with another hub, and keep one side.',pid)
   return 'conflict'
  # Review: the other hub's changes wait for a yes (incoming review), unless this very revision was approved.
- incoming=sorted(set(imports)|set(merged)); waiting=False
+ incoming=sorted(set(imports)|set(merged)); waiting=False; left=False
  if incoming and s['incoming']=='review' and row['approved']!=R and not side:
-  waiting=row['declined']!=R
+  waiting=row['declined']!=R; left=True
+  with connect() as c: c.execute('INSERT OR IGNORE INTO peer_taken(project,rev) VALUES(?,?)',(pid,since))   # their summaries are still to be shown, and written on the save that takes them in
   if waiting:
    files=[[p,'removed' if p in imports and imports[p] is None else 'added' if p not in Lm else 'changed'] for p in incoming]
    old=json.loads(row['pending']) if row['pending'] else {}
-   pending=dict(rev=R,files=files[:PENDING_FILES],count=len(files),summaries=[list(x) for x in _summaries(got.get('history'),row['remote_rev'],f"peer:{row['fingerprint'][:12]}:")[-10:]],
+   pending=dict(rev=R,files=files[:PENDING_FILES],count=len(files),summaries=[list(x) for x in _summaries(got.get('history'),since,f"peer:{row['fingerprint'][:12]}:")[-10:]],
     at=old.get('at') if old.get('rev')==R else time.time())
    with connect() as c: c.execute('UPDATE peer_links SET pending=? WHERE project=?',(json.dumps(pending),pid))
    if old.get('rev')!=R:
@@ -604,7 +616,7 @@ def _sync(pid):
    h=hashlib.sha256(data).hexdigest(); put_blob(h,data); hashes[path]=h
   if hashes or deleted:
    from hubstore.revisions import checkpoint   # here, not at the top: revisions comes before this module
-   found=_summaries(got.get('history'),row['remote_rev'],f"peer:{row['fingerprint'][:12]}:")
+   found=_summaries(got.get('history'),since,f"peer:{row['fingerprint'][:12]}:")
    summary=f"From {row['name']}: "+('; '.join(x[1] for x in found[-5:] if x[1]) if found else f'{len(hashes)+len(deleted)} file(s) changed there')
    if len(found)>5: summary+=f' and {len(found)-5} more'
    if side: summary=f"From {row['name']}: its version after it went back to revision {R}, {len(hashes)+len(deleted)} file(s). This hub's version is the revision before this one"
@@ -641,7 +653,9 @@ def _sync(pid):
     if side:   # 1.237.0: its older files must not come in as changes at the next look: ask again, with theirs as the only answer
      with connect() as c: c.execute('UPDATE peer_links SET can_send=0 WHERE project=?',(pid,))
      return _pause_back(row,pid,back,R,now_mark,json.loads(asked['files']),bool(row['fails']))
-    with connect() as c: c.execute('UPDATE peer_links SET can_send=0,remote_rev=?,local_rev=? WHERE project=?',(R,new_local or L,pid))
+    with connect() as c:
+     c.execute('UPDATE peer_links SET can_send=0,remote_rev=?,local_rev=? WHERE project=?',(R,new_local or L,pid))
+     if not left: c.execute('DELETE FROM peer_taken WHERE project=?',(pid,))
     return 'receive only'
    raise
   R2=res.get('revision') if isinstance(res.get('revision'),int) else R; sent_as=res['sent_as']
@@ -661,6 +675,7 @@ def _sync(pid):
   c.execute('UPDATE peer_links SET remote_rev=?,local_rev=?,approved=?,declined=?,pending=? WHERE project=?',(R2,new_local or L,approved,declined,pending,pid))
   c.execute('INSERT OR REPLACE INTO peer_marks(project,rev,mark) VALUES(?,?,?)',(pid,R2,sent_as if sent_as and R2!=R else now_mark))
   c.execute('DELETE FROM peer_rewinds WHERE project=?',(pid,))
+  if not left: c.execute('DELETE FROM peer_taken WHERE project=?',(pid,))
  return 'sent' if pushes else 'received' if new_local else 'in step'
 def _ok(pid,now):
  with connect() as c:
@@ -704,7 +719,7 @@ def peer_links_tick(now=None,project_id=''):
 def _prune():
  with connect() as c:
   c.execute('DELETE FROM peer_links WHERE project NOT IN (SELECT id FROM projects)')
-  for t in ('peer_link_files','peer_conflicts','peer_marks','peer_rewinds','peer_gone'): c.execute(f'DELETE FROM {t} WHERE project NOT IN (SELECT project FROM peer_links)')
+  for t in ('peer_link_files','peer_conflicts','peer_marks','peer_rewinds','peer_gone','peer_taken'): c.execute(f'DELETE FROM {t} WHERE project NOT IN (SELECT project FROM peer_links)')
   c.execute('DELETE FROM peer_shares WHERE project NOT IN (SELECT id FROM projects)')
   c.execute("DELETE FROM peer_holds WHERE task NOT IN (SELECT id FROM tasks WHERE status='held')")
 

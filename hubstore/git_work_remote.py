@@ -16,7 +16,7 @@ INSIDE=('OWNER','MEMBER','COLLABORATOR')   # GitHub's author_association for peo
 # The least a token needs for each part, as each forge names it. Only what is on is asked for. Checks: read is not asked for, since GitHub does not
 # offer it for every kind of token: without it the jobs of GitHub Actions are read through Actions, and other apps' checks are not seen.
 NEEDS=dict(github=dict(issues=('Issues: read',),builds=('Actions: read','Commit statuses: read'),pulls=('Pull requests: read',)),
- gitlab=dict(issues=('api scope',),builds=('api scope',),pulls=('api scope',)))
+ gitlab=dict(issues=('api scope',),builds=('api scope',),pulls=('api scope',)),azure=dict(issues=('Work Items: Read',),builds=('Build: Read',),pulls=('Code: Read',)))   # 1.330.0: read by hubstore/azure_remote.py
 
 def _who(x): return str((x or {}).get('login') or (x or {}).get('username') or '')[:100]
 def _bot(x):

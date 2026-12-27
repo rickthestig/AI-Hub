@@ -178,10 +178,13 @@ class Pool:
   if not self._slots.acquire(timeout=30):
    raise sqlite3.OperationalError('database is locked: every database connection is in use')
   try:
-   with self._lock:
-    w = self._idle.pop() if self._idle else None
-   if w is not None and not w.closed: return w
-   return self._open()
+   while True:
+    with self._lock:
+     w = self._idle.pop() if self._idle else None
+    if w is None: return self._open()
+    if not w.dropped(): return w
+    try: w.close()   # 1.329.0: the database restarted, or cut it, while it was idle: the next call gets another one, not an error
+    except Exception: pass
   except BaseException:
    self._slots.release()
    raise
@@ -424,7 +427,8 @@ def _oid_of(v):
  return pgwire.OID_TEXT
 
 def _check_value(v, i):
- if v is None or isinstance(v, (int, float, str, bytes, bytearray, memoryview)): return v
+ if isinstance(v, str): return v.replace('\0', chr(0xfffd)) if '\0' in v else v   # hub 1.329.0: Postgres text cannot hold a NUL (terminal output has them); SQLite keeps it
+ if v is None or isinstance(v, (int, float, bytes, bytearray, memoryview)): return v
  raise sqlite3.ProgrammingError(f"Error binding parameter {i}: type '{type(v).__name__}' is not supported")
 
 class Connection:
@@ -784,6 +788,15 @@ class Connection:
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
     WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum""", (arg or '',))
    rows = [(r[0], r[1], pgsql.sqlite_type(r[2]), r[3], r[4], r[5]) for r in raw]
+  elif name == 'foreign_key_list':   # 1.328.0: the bin brings rows back in the order they lean on each other (hubstore/project_bin.py)
+   cols = ['id', 'seq', 'table', 'from', 'to', 'on_update', 'on_delete', 'match']
+   raw = self._query("""SELECT k.conname::text, u.ord::bigint - 1, f.relname::text, a.attname::text, b.attname::text, k.confdeltype::text
+    FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_class f ON f.oid = k.confrelid
+    CROSS JOIN LATERAL unnest(k.conkey, k.confkey) WITH ORDINALITY AS u(mine, theirs, ord)
+    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.mine JOIN pg_attribute b ON b.attrelid = k.confrelid AND b.attnum = u.theirs
+    WHERE k.contype = 'f' AND n.nspname = current_schema() AND c.relname = $1 ORDER BY 1, 2""", (arg or '',))
+   ids = {}; ends = {'c': 'CASCADE', 'n': 'SET NULL', 'd': 'SET DEFAULT', 'r': 'RESTRICT'}
+   rows = [(ids.setdefault(r[0], len(ids)), r[1], r[2], r[3], r[4], 'NO ACTION', ends.get(r[5], 'NO ACTION'), 'NONE') for r in raw]
   elif name == 'busy_timeout':
    if arg is not None: self._wait = int(arg)
    rows = [(self._wait,)]

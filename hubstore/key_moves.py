@@ -64,15 +64,16 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
   'conv_carry_rules.allowed','cloud_projects.allowed','dep_cache.key','dep_projects.settings','dev_egress.hosts','dev_fallback_steps.steps','di_events.key','di_items.key','di_pages.key',
   'dr_exceptions.subject','dr_findings.subject','dr_plans.steps','ext_runs.steps','fq_settings.value','fx_instances.owner','git_ci_holds.owner','git_link_signing.key','git_stages.key',
   'git_stages.parent','hub_update_reports.target_key','hub_update_requests.target','hub_update_requests.target_key','impact_flags.target','legal_holds.target',
-  'live_check_holds.owner','login_passkeys.public_key','market_sources.new_key','meaning_vectors.key','meta.key','notify_desktop_inbox.target','notify_desktop_seen.target','notify_failing.target','notify_waiting.target','od_conflicts.device','od_drafts.device',
+  'live_check_holds.owner','login_passkeys.public_key','person_passkeys.public_key','market_sources.new_key','meaning_vectors.key','meta.key','notify_desktop_inbox.target','notify_desktop_seen.target','notify_failing.target','notify_waiting.target','od_conflicts.device','od_drafts.device',
   'od_plans.device','offsite_copies.target','opencode_config_active.owner','opencode_config_tests.owner','opencode_configs.owner','opencode_keys.value',
   'peer_links.settings','git_work.settings','plugins.settings','planted_texts.rules','project_state_settings.settings','readme_refresh.settings','recipe_runs.proposal_key','recipe_runs.run_key','release_part_holds.owner','relset_plans.steps',
   'relset_runs.steps','rl_runs.steps','skill_tags.rules','sso_sessions.key','approval_rules.subject','storage_alerts.target','storage_measure.target','storage_quotas.target',
   'tk_sessions.holder','tracker_items.issue_key','tracker_items.key','usage_alert_log.owner','usage_alert_rules.owner','usage_alert_rules.settings','webhooks.host',
-  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','write_ups.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
+  'widget_defs.owner','widget_pages.owner','work_log_filters.owner','talks.owner','ask_files.owner','text_runs.owner','hub_answers.owner','write_ups.owner','first_plans.owner','brought.owner','brought_rows.owner','dm_decisions.owner','skill_subscriptions.value','agent_asks.by_who','lesson_more.target','session_look_people.settings','calendar_feeds.owner',
   'people_tasks.who','client_follow.who','client_rounds.who','client_round_keys.who','outside_doors.owner')}}
 KM_STAYS['client_signatures.key']=KM_STAYS['client_signatures.who']=_OTHER   # 1.283.0: an SSH key's public half, and a person
 KM_STAYS['plugin_asks.who']=KM_STAYS['plugin_items.by_who']=KM_STAYS['plugin_items.value']=_OTHER   # 1.310.0: names, and what a plugin keeps (hubstore/plugin_store.py)
+KM_STAYS['online_pages.hosts']=_OTHER   # 1.333.0: the sites a page may load from (hubstore/online_store.py)
 KM_STAYS['quick_notes.owner']=_OTHER   # 1.292.0: a person (hubstore/quick_notes.py)
 KM_STAYS['pl_says.who']=KM_STAYS['pl_leads.owner']=KM_STAYS['pl_leads.settings']=_OTHER   # 1.320.0: a person, and limits with a computer's own id (hubstore/lead_store.py)
 KM_STAYS['my_words.owner']=_OTHER   # 1.305.0: a person (hubstore/my_words.py)

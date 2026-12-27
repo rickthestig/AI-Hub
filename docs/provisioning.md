@@ -70,7 +70,9 @@ Settings, People, Provisioning (owners):
 - **Role for new people**: their hub-wide role (member unless you change it). The provider never sets roles; groups and project
   memberships do the rest.
 - **Invite them to sign in with**: one of your team sign-in providers. Each new person is invited there by their email, so their first
-  sign-in becomes them instead of making a second person. Pick the same company account the provider provisions from.
+  sign-in becomes them instead of making a second person. Pick the same company account the provider provisions from. Until you choose, the
+  hub's only team sign-in provider counts (hub 1.329.0); with **No invite** a first sign-in makes a second person, whom turning them off at
+  the provider does not reach.
 - **When the provider turns someone off**: **Offboard** (everything above; the default) or **Only disable** (their keys stay, but nothing
   of theirs works while they are disabled, and turning them on again brings it all back).
 - **Make a token**: give it the provider's name. The token is shown once; paste it into the provider. Revoke it here to stop the provider

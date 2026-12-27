@@ -107,6 +107,8 @@ Module map, in import order (each imports only modules above it, so there are no
   approvals  one approvals inbox (hub 1.43.0): deploys and removals waiting for the owner's yes, and computers asking to sign in, in one list;
              the rules that make them wait in one place (the deploy and removal settings above, and per-person rules on a multi-user hub)
   sso        team sign-in (hub 1.44.0): OIDC providers, who signed in through which, groups to roles, people's browser sessions (hubweb/sso_web.py)
+  person_passkeys  passkeys of people who came with an invite link (hub 1.332.0): what is kept, who may sign in with one, the questions asked of a browser
+  invites    invite somebody with a link (hub 1.332.0): links that let one person make a passkey, once (docs/invite-links.md, hubweb/invite_web.py)
   admins     more than one hub admin (hub 1.45.0): co-owners and narrower admin roles on a multi-user hub, what each role may do, the alert and
              audit trail entry on every change, and the sealed break-glass account (hubweb/break_glass_web.py)
   groups     hub groups (hub 1.46.0): groups of people on a multi-user hub, a group as a project member, groups kept by team sign-in rules
@@ -248,7 +250,10 @@ Module map, in import order (each imports only modules above it, so there are no
   review_store   the tables of the two below, made early: files a person marked as read, and their notes on lines
   people_store   the tables of people_tasks, made early for holds and a project's deletion, and how long a finished one stays (hub 1.259.0)
   progress_store the tables of progress_pages, made early for holds and a project's deletion (hub 1.260.0)
+  online_store   the tables of online_pages, made early for the same reasons (hub 1.333.0)
   outside_store  the tables of outside, made early for the same reason (hub 1.261.0)
+  online_pages, online_checks   put it online (hub 1.333.0): a page of a project at an address of its own under a host for pages alone; what is looked at
+                 before (files, secrets, fields for passwords, names); off by default (docs/put-it-online.md)
   review_guide   a change in the order to read it (hub 1.243.0), by rules: core, what uses it, tests, documents, folded; reading marks
   review_notes   notes on a line, sent together to the agent that made the change, and what became of their place in the next version
   decision_inbox the decision inbox (hub 1.174.0): one review page per incident from Approvals, with evidence, risk, cost, owner and next
@@ -283,6 +288,8 @@ Module map, in import order (each imports only modules above it, so there are no
   widget_pages     pages of widgets people make (hub 1.244.0): name, icon, ready-made ones, copies, tabs, sharing and removing with Undo
   prompt_blanks    blanks such as {{goal}} in saved prompts and routines (hub 1.244.0): their kinds, filling them in, and each person's last answers
   task_templates   board tasks kept for later (hub 1.244.0): title, detail, size, priority, criteria, first choice of agent, blanks
+  azure_remote, azure_boards  Azure DevOps (hub 1.330.0): Azure Repos, Boards and Pipelines in the shape of git_remote and git_work_remote for the Git
+                 link, and Azure Boards in the shape of tracker_remote's Jira for the issue tracker link
   git_work_remote, git_work  work from GitHub and GitLab (hub 1.245.0): a linked repository's issues, failed checks and the hub's own pull requests
                    as board work, each once, quoted as data, read at intervals with the link's token; "Fixes #12" in the commit that closes an issue
   board_table      what the board's table shows that the board does not carry (hub 1.244.0): runs, and reported cost and tokens, per open task
@@ -367,6 +374,10 @@ Module map, in import order (each imports only modules above it, so there are no
                    a handover or a talk that a chosen writer makes from exactly those (hubweb/write_ops.py); write_ups_store keeps the last drafts
   project_lead     Project lead (hub 1.320.0, docs/project-lead.md): one lasting chat per project that puts work on the board, looks at what comes back and asks a person
                    only what is theirs to decide, within a weekly limit in dollars (hubweb/lead_ops.py); off by default. lead_store keeps what it knows
+  bring_work       Bring your work over (hub 1.331.0, docs/bring-your-work.md): things from a Notion or Trello export, a table or a pasted list as quick notes and paused
+                   tasks, never twice, and one import out again (hubweb/bring_work_ops.py, static/js/bring-work.js, bring-work-read.js)
+  first_plans      Say what you want to make (hub 1.331.0, docs/say-what-you-want.md): a few questions, a short plan to correct, then a project whose first work stands on the
+                   board under one price limit (hubweb/first_plan_ops.py); first_plans_store keeps what was asked
   file_moves       Moved files (hub 1.299.0, docs/file-editor.md): where a file came from, worked out from the files a revision added and took away, and which files
                    name a file; it keeps nothing itself (hubweb/manage_ops.py, static/js/file-manage.js)
   find_files       Find anything, replace everywhere (hub 1.300.0, docs/find-and-replace.md): files by name in every project, exact text in one project and the edits that
@@ -378,6 +389,7 @@ Module map, in import order (each imports only modules above it, so there are no
   experiments      Experiments (hub 1.324.0, docs/experiments.md): one question, many settings, run several times. experiments is the plan, experiment_runs sends the runs
                    and takes what comes back, experiment_stats does the arithmetic, experiment_results makes tables and files (hubweb/experiment_ops.py);
                    experiments_store keeps them
+  project_bin      The bin (hub 1.328.0, docs/project-bin.md): deleted projects kept for 30 days with everything the delete took, brought back or removed for good
 
 Importing a module runs its schema statements, in the same order the single-file store ran them.
 """

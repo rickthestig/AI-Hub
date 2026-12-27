@@ -292,7 +292,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.105.0'
+CLIENT='aihub-1.106.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
@@ -730,6 +730,7 @@ def agent_config():
  try: conf=load(AGENT_CONFIG)
  except FileNotFoundError: return {'projects':{}}
  except ValueError as e: raise RuntimeError(f'{AGENT_CONFIG} is damaged and cannot be read ({e})') from e
+ if isinstance(conf,dict) and any(isinstance(conf.get(k),dict) for k in ('tasks','handoffs','alerts','backups')): conf.setdefault('projects',{})   # aihub-1.106.0: a file a person began by hand, as SETUP.md shows it
  if not isinstance(conf,dict) or not isinstance(conf.get('projects'),dict): raise RuntimeError('agent.json needs a "projects" object')
  return conf
 class _Here:
@@ -805,7 +806,7 @@ def fetch_parts(here):
 # this program, so commands, hooks, modelswitch.py and tests still find every name here, and tests can patch it here.
 FORWARDED={
  'sync_rules':'folder_state check_restored',
- 'projects':('project_rule root_at safe_name local_path plan_changes preview scan write_checkpoint_body already_applied upload_blobs '
+ 'projects':('shell_note project_rule root_at safe_name local_path plan_changes preview scan write_checkpoint_body already_applied upload_blobs '
    'send_checkpoint push settle_pending finish_pending merge3 sync push_merging fetch_file pull after_restore repair folder_plan link headless_set unlink '
    'checks_set'),
  'delta':'delta_signature delta_matches delta_encode delta_upload delta_locate delta_download',
@@ -823,7 +824,7 @@ FORWARDED={
  'agent_keys':'agent_of_run hook_agent agent_keys_wanted agent_keys_ensure',
  'signing':'signing_register signature_header',
  'wake':'report_wake',
- 'undo_back':'report_undo',
+ 'undo_back':'report_undo undo_tick',
  'unsaved':'unsaved_tick',
  'app_errors':'app_errors_tick',
  'break_in':'break_in_tick',

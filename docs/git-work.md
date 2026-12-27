@@ -1,9 +1,12 @@
-# Work from GitHub and GitLab
+# Work from GitHub, GitLab and Azure DevOps
 
 A project with a [Git link](git-link.md) can take work from its repository (hub 1.245.0): issues, checks that failed, and comments on pull requests
 the hub opened become work on the [agent board](agent-board.md). It is off until you switch it on, part by part.
 
-Open the project, then **Settings**, **Git link**, **Work from GitHub** (or GitLab).
+Open the project, then **Settings**, **Git link**, **Work from GitHub** (or GitLab, or Azure DevOps since hub 1.330.0).
+
+In Azure DevOps an issue is a **work item** of the repository's project and a label is its **tag**; the panel uses those words. Failed checks are the
+builds of Azure Pipelines. The rest of this page says GitHub and holds for all three; [what differs at Azure DevOps](#at-azure-devops) is below.
 
 ## What switching it on does
 
@@ -60,11 +63,11 @@ its log, with anything that looks like a secret blanked.
 
 The Git link's token, with these besides what the link itself needs. Switching a part on checks them and says which is missing.
 
-| Part | GitHub (fine-grained token) | GitLab |
-|---|---|---|
-| Issues | Issues: read | `api` scope |
-| Failed checks | Actions: read, Commit statuses: read | `api` scope |
-| Comments and conflicts | Pull requests: read | `api` scope |
+| Part | GitHub (fine-grained token) | GitLab | Azure DevOps (personal access token) |
+|---|---|---|---|
+| Issues | Issues: read | `api` scope | Work Items: Read |
+| Failed checks | Actions: read, Commit statuses: read | `api` scope | Build: Read |
+| Comments and conflicts | Pull requests: read | `api` scope | Code: Read (the link has it) |
 
 *Checks: read* helps where GitHub offers it for your kind of token. Without it the hub reads the jobs of GitHub Actions and does not see checks of other apps.
 
@@ -97,12 +100,23 @@ the repository are left out, and so are those of bots. A label or an assignee is
 *Wait for a yes* you read each one first, and an
 issue that is edited before it starts asks again.
 
+## At Azure DevOps
+
+- A work item is open until its state is in the category Resolved, Completed or Removed, whatever your project calls its states.
+- *Given to an account* takes the email the account signs in with. The text an agent gets is the description, the steps to reproduce and the acceptance criteria.
+- The hub's commit says `Fixes #12`, which Azure DevOps acts on when *Commit mention work item resolution* is on for the repository (it is at first). It
+  also takes a state's name before a number in a pull request ("Done: #12"), so in what an agent writes every `#12` becomes "no. 12".
+- Work items belong to the project, not to one repository. When two hub projects are linked to two repositories of one Azure project with the same tag, the first
+  that sees an item takes it: give each its own tag.
+- In a public project comments are left out, since Azure does not say who of their writers belongs to it. Comments of build services are left out everywhere.
+- A renamed project or repository is answered as missing: enter the new name on the Git link.
+
 ## Not tried yet
 
 Tested against an emulated GitHub and GitLab, not a real one: real tokens and their permissions, real job logs, a real renamed repository, GitHub
-Enterprise and a GitLab of your own, and the panel in a browser.
+Enterprise and a GitLab of your own, and the panel in a browser. Azure DevOps was tested only against a stand-in written from Microsoft's documentation.
 
 ## For developers
 
-`hubstore/git_work.py` (what becomes work), `hubstore/git_work_remote.py` (what is read), `static/js/git-work.js`, `static/js/me-git-work.js`; tests:
-`hub_tests/git_work_cases.py`, `portal_tests/git_work_test.js`. Tables `git_work` and `git_work_items`; ended rows go after 90 days.
+`hubstore/git_work.py` (what becomes work), `hubstore/git_work_remote.py` and `hubstore/azure_remote.py` (what is read), `static/js/git-work.js`, `static/js/me-git-work.js`; tests:
+`hub_tests/git_work_cases.py`, `hub_tests/azure_cases.py`, `portal_tests/git_work_test.js`. Tables `git_work` and `git_work_items`; ended rows go after 90 days.

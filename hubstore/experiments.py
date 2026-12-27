@@ -83,7 +83,7 @@ def _factors(given,kind):
 def _hosts(c,pid,owner):
  """The computers that hold the project and that this person may use for it: on a hub for several people, their own."""
  from hubstore.maint_tests import _hosts_view
- multi=_multi_user(c); return [h for h in _hosts_view(c,pid) if not multi or _key_person(c,h['key'])==owner]
+ multi=_multi_user(c); return [h for h in _hosts_view(c,pid,owner) if not multi or _key_person(c,h['key'])==owner]
 def _writers(c_unused,owner,pid):
  from hubstore.text_runs import text_run_writers
  return text_run_writers(owner,[pid],sender='web',every=True)

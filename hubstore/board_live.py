@@ -25,7 +25,7 @@ import re, secrets, time
 from hubstore.db import connect
 from hubstore.redact import redact
 
-LIVE_KEEP=200_000; LIVE_PIECE=64*1024; LIVE_DAYS=2; LIVE_FAST=2; LIVE_SLOW=20; WATCHING=15; PAUSE_HOURS=2
+LIVE_KEEP=200_000; LIVE_PIECE=64*1024; LIVE_DAYS=2; LIVE_FAST=2; LIVE_SLOW=20; WATCHING=15; LIVE_FIRST=45; PAUSE_HOURS=2
 NOTE_MAX=4000; STEERS_WAITING=5; STEER_KINDS=('nudge','pause','resume','takeover'); CAN_KINDS=('wrap','price','count','circles')   # circles: 1.267.0; wrap: hub 1.134.0; price, and count (it can start counting what the run uses now): 1.257.0
 CIRCLE='circle'   # 1.267.0: the text of the pause, and of the wrap, for a run that goes in circles (hubstore/circles.py)
 PRICE='price'   # 1.257.0: the text of the wrap steer of hubstore/cost_stops.py: stop, and nothing unfinished goes in by itself
@@ -170,10 +170,11 @@ def live_view(c,r):
  if r['kind']!='task' or not r['handoff'] or r['status'] not in ('underway','review'): return None
  from hubstore.cloud_agents import cloud_handoff
  if cloud_handoff(c,r['handoff']): return None   # 1.247.0: it runs at the provider: the task's cloud part has its page and Stop
- h=c.execute('SELECT status FROM prompt_handoffs WHERE id=?',(r['handoff'],)).fetchone()
+ h=c.execute('SELECT status,claimed FROM prompt_handoffs WHERE id=?',(r['handoff'],)).fetchone()
  row=c.execute('SELECT state,client FROM board_live WHERE handoff=?',(r['handoff'],)).fetchone()
  claimed=bool(h and h['status']=='claimed')
  why='' if claimed and row and row['client'] else ('Not started on a computer yet' if not claimed else
+  'It has just started: the computer has not told the hub yet that it can be watched. Try again in half a minute' if time.time()-(h['claimed'] or 0)<LIVE_FIRST else   # 1.329.0: it said here that the client was too old
   "This computer's AI Hub client sends no live view (it needs aihub-1.60.0 or later: aihub.py update)")
  return dict(out=True,state=row['state'] if row else '',steerable=not why,why=why,wrap=bool(not why and can(c,r['handoff'],'wrap')))   # wrap: 1.134.0
 

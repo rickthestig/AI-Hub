@@ -12,6 +12,9 @@ skipped.
 - **On a fresh hub** the Projects page offers it in a small panel ("Set up your hub") until you finish the guide or press "Don't show this again".
 - **Always** in Settings, General, Setup guide, which opens `static/setup-guide.html`.
 
+It is about the hub's settings. To begin with a project instead, press [Say what you want to make](say-what-you-want.md) at its top or on Home: nothing in the guide has to
+come first.
+
 A hub that already had keys, people or projects of its own when it was updated to 1.94.0 is never offered the guide on its front page; the
 owner can still open it from Settings. The built-in projects every hub gets do not count as in use.
 
@@ -33,7 +36,7 @@ For one person:
    `python update.py configure --source release|branch|auto`.
 7. **Backups, the recovery key and alerts**: links to off-disk copies, to the recovery key (write it down: without it, encrypted backups, off-disk
    copies and the hub's encrypted secrets cannot be opened when the server is lost) and to alerts. It says whether you ticked it as written down.
-8. **Linking a project to GitHub or GitLab**: what a new link does until you change it in the Link form.
+8. **Linking a project to GitHub, GitLab or Azure DevOps**: what a new link does until you change it in the Link form.
 9. **Agent Kit on your computers**: what the kit allows without asking, what the end-of-turn hook uploads, and how to turn each off.
 10. **Keeping your own copy on GitHub**: the package's release-on-push workflow, how to turn it off, and checking history before going public.
 

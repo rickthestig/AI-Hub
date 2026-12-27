@@ -1,7 +1,7 @@
 """Hub 1.270.0: what is open to the outside, on one page (hubstore/open_doors.py, hubweb/open_ops.py, docs/open-to-the-outside.md): every kind of way in is there with
 who opened it, its last use and its end, is closed by its own operation, says nothing secret, and a reader sees no name of a project they may not open."""
 from hub_tests.fixtures import *  # noqa: F401,F403  (sets the temporary data folder first)
-import json, os, shutil, subprocess, threading, time, unittest
+import base64, json, os, shutil, subprocess, threading, time, unittest
 from pathlib import Path
 import store
 from hubstore import access, admins, demo, open_doors as ow, plugins as pl, sealed
@@ -20,12 +20,12 @@ class _Doors(AdminBase):
   self.before={r['id'] for r in _sql('SELECT id FROM tokens')}; self.addCleanup(self.shut)   # the keys other classes left are not this one's: neither counted nor closed
  def shut(self):
   with store.connect() as c:
-   for t in ('share_links','share_visits','progress_pages','progress_steps','progress_notes','outside_doors','outside_calls','calendar_feeds','preview_openings','market_keys','chat_links','tracker_links','admin_api_keys','scim_tokens','peer_shares',
+   for t in ('share_links','share_visits','progress_pages','progress_steps','progress_notes','online_pages','online_files','outside_doors','outside_calls','calendar_feeds','preview_openings','market_keys','chat_links','tracker_links','admin_api_keys','scim_tokens','peer_shares',
     'pj_jobs','pj_events','plugin_data_keys','webhooks','git_links','peer_links'): c.execute(f'DELETE FROM {t}')
-   c.execute("DELETE FROM meta WHERE key IN ('share_links_on','preview_open','chat_actions','marketplace')"); c.execute("DELETE FROM notify_targets WHERE kind='desktop'"); c.execute("DELETE FROM notify_person_targets WHERE kind='desktop'"); c.execute("DELETE FROM plugins WHERE id='"+COLLECTOR['id']+"'")
+   c.execute("DELETE FROM meta WHERE key IN ('share_links_on','preview_open','online_pages','chat_actions','marketplace')"); c.execute("DELETE FROM notify_targets WHERE kind='desktop'"); c.execute("DELETE FROM notify_person_targets WHERE kind='desktop'"); c.execute("DELETE FROM plugins WHERE id='"+COLLECTOR['id']+"'")
    for r in c.execute('SELECT id FROM tokens').fetchall():
     if not r['id'].startswith('ps_') and r['id'] not in self.before: store.tokens_revoke_in(c,r['id'])
-  from hubstore import preview_open; preview_open._HOST[0]=None
+  from hubstore import preview_open; preview_open._HOST[0]=None; from hubstore import online_pages; online_pages._HOST[0]=None; online_pages.on_forget_kept()
  def mine(self,look=None): return [d for d in (look or self.admin('open_doors'))['doors'] if d['kind'] not in ('key','app') or d['id'].split(':',1)[1] not in self.before]
  def door(self,kind,look=None): return [d for d in self.mine(look) if d['kind']==kind]
  def everything(self):
@@ -33,6 +33,7 @@ class _Doors(AdminBase):
   t=self.t; told=[]; keep=lambda *v: told.extend(str(x) for x in v if x)
   self.admin('share_links_hub_set',on=True); keep(self.admin('share_link_create',project_id=self.p,label='Reviewer '+t)['path'].split('/')[-1])
   keep(self.admin('progress_make',project_id=self.p,title='How it goes '+t)['path'].split('/')[-1])
+  store.checkpoint(self.p,store.get_project(self.p,history=False)['revision'],'page',files={'index.html':base64.b64encode(b'<title>x</title><p>Hello').decode()}); store.online_hub_set_of(None,'pages.example.net',None); store.online_hub_set_of(True,None,None); l=store.online_look_of(self.p,'index.html',None,None,None,'page-'+t,'',None); store.online_put_of(self.p,'index.html','page-'+t,l['seen'],True,l['revision'],['index.html'],[],30,None)
   a=self.admin('outside_make',project_id=self.p,name='Form '+t,work=dict(title='Look',text='x')); keep(a['path'].split('/')[-1]); b=self.admin('outside_make',project_id=self.p,name='Signed '+t,proof='signed',work=dict(title='Look',text='x')); keep(b['secret'])
   keep(self.admin('calendar_feed_make',tz='UTC')['path'].split('/')[-1][:-4]); now=time.time()
   self.admin('preview_open_set',on=True); self.admin('preview_open_project_set',project_id=self.p,on=True)
@@ -53,9 +54,9 @@ class _Doors(AdminBase):
 class OpenDoorsTests(_Doors):
  def test_every_kind_is_there_says_no_secret_and_is_closed_by_its_own_operation(self):
   before=self.admin('open_doors'); self.assertEqual({d['kind'] for d in self.mine(before)}-{'sso'},set()); told=self.everything(); got=self.admin('open_doors'); mine=self.mine(got); text=json.dumps(got); self.assertEqual(got['unread'],[])
-  self.assertEqual({d['kind'] for d in mine},set(ow.OW_KINDS)); self.assertEqual({d['state'] for d in mine},{'open'},[d for d in mine if d['state']!='open'])
+  self.assertEqual({d['kind'] for d in mine},set(ow.OW_KINDS)-{'invite'}); self.assertEqual({d['state'] for d in mine},{'open'},[d for d in mine if d['state']!='open'])
   for x in told: self.assertNotIn(x,text)
-  self.assertEqual(got['pages'],dict(share=1,progress=1)); self.assertTrue(got['can_close_pages']); self.assertEqual(self.admin('open_doors',brief=True),{k:got[k] for k in ('open','keys','look','look_keys','hidden','unread','pages','reopens')}); self.assertEqual(got['keys'],before['keys']+2)
+  self.assertEqual(got['pages'],dict(share=1,progress=1,online=1)); self.assertTrue(got['can_close_pages']); self.assertEqual(self.admin('open_doors',brief=True),{k:got[k] for k in ('open','keys','look','look_keys','hidden','unread','pages','reopens')}); self.assertEqual(got['keys'],before['keys']+2)
   share=self.door('share',got)[0]; self.assertEqual((share['name'],share['project'],share['by'],share['last'],share['last_known']),('Reviewer '+self.t,self.p,'the hub account',None,True)); self.assertAlmostEqual(share['ends'],time.time()+30*DAY,delta=99)
   self.assertEqual(self.door('app',got)[0]['name'],'Claude '+self.t); self.assertFalse(self.door('feed',got)[0]['last_known'])
   self.assertIn('Bugs '+self.t,[s['name'] for s in got['sends']])

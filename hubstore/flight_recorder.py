@@ -150,7 +150,7 @@ def _fr_insert(c,body,**fields):
  body_hash=hashlib.sha256(text.encode('utf-8')).hexdigest()
  last_id,last_hash=_fr_head(c)
  row={k:'' for k in FR_FIELDS}
- row.update({k:_fr_text(v,120 if k in ('key_label','person','computer','session','model') else FR_TEXT) for k,v in fields.items() if k in FR_FIELDS and k!='at'})
+ row.update({k:_fr_text(v.replace('\0',chr(0xfffd)) if isinstance(v,str) else v,120 if k in ('key_label','person','computer','session','model') else FR_TEXT) for k,v in fields.items() if k in FR_FIELDS and k!='at'})
  row['at']=round(float(fields.get('at') or time.time()),3); row['id']=last_id+1; row['body_hash']=body_hash
  row['body']=_fr_seal(c,text,body_hash); row['prev']=last_hash; row['hash']=_fr_hash(last_hash,row)
  cols=('id',)+FR_FIELDS+('body','body_hash','prev','hash')

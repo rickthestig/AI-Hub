@@ -31,7 +31,7 @@ const items=()=>walk(nodes['project-tools-menu']).filter(n=>n.attrs&&n.attrs.rol
   nodes['project-tools'].onclick();
   const menu=nodes['project-tools-menu'],groups=()=>menu.children.filter(n=>n.attrs.role==='group');
   const drawn=()=>groups().map(g=>[nodes[g.attrs['aria-labelledby']].textContent,g.children.slice(1).map(r=>r.children[0].children[0].textContent)]);
-  same(drawn(),[['Test and check',['Tests','Changes','Find the breaking revision','Fixtures','Experiments','New errors','Break-in test','App tester']],['Rules',['Project lead','Rules for agents','Runs by itself','Why a setting wins']],['Look and share',['Graph','Show progress to someone','Canvas','Write it up']],['Release and undo',['Release safeguards','Undo on a computer']]]);
+  same(drawn(),[['Test and check',['Tests','Changes','Find the breaking revision','Fixtures','Experiments','New errors','Break-in test','App tester']],['Rules',['Project lead','Rules for agents','Runs by itself','Why a setting wins']],['Look and share',['Graph','Show progress to someone','Put it online','Canvas','Write it up']],['Release and undo',['Release safeguards','Undo on a computer']]]);
   assert(groups().every(g=>g.children[0]===nodes[g.attrs['aria-labelledby']]&&g.children[0].tag==='p'&&g.children[0].tabIndex===undefined),'a heading takes no focus');
   assert(menu.classList.contains('pt-two'));assert.equal(menu.style['--pt-room'],'622px','as high as the window has room for below the button');
   vm.runInContext('globalThis.theTools=PT_TOOLS;globalThis.theGroups=PT_GROUPS',env);assert(env.theTools.every(t=>env.theGroups.some(g=>g[0]===t.group)),'every tool stands in a group');
@@ -79,7 +79,7 @@ const items=()=>walk(nodes['project-tools-menu']).filter(n=>n.attrs&&n.attrs.rol
   // A group with nothing you may use has no heading; with one group left there is one column.
   for(const op of ['release_status','local_undo'])denied.add(op);await env.ptAdd(env.current);nodes['project-tools'].onclick();
   const left=()=>nodes['project-tools-menu'].children.filter(n=>n.attrs.role==='group').map(g=>g.children[0].textContent);same(left(),['Test and check','Rules','Look and share']);
-  for(const op of ['break_in_get','app_tester_get','app_errors_list','maint_tests_get','merge_queue_view','bisect_list','fixtures_list','experiment_list','progress_preview','file_versions','write_up_look'])denied.add(op);await env.ptAdd(env.current);env.innerHeight=400;nodes['project-tools'].onclick();
+  for(const op of ['break_in_get','app_tester_get','app_errors_list','maint_tests_get','merge_queue_view','bisect_list','fixtures_list','experiment_list','progress_preview','online_put','file_versions','write_up_look'])denied.add(op);await env.ptAdd(env.current);env.innerHeight=400;nodes['project-tools'].onclick();
   same(left(),['Rules']);assert(!nodes['project-tools-menu'].classList.contains('pt-two'));same(moved,[118]);assert.equal(nodes['project-tools-menu'].style['--pt-room'],'160px','a short window: the page moves up first, and where it cannot the menu is as high as fits, never less than that');
   denied.clear();await env.ptAdd(env.current);nodes['project-tools'].onclick();
   walk(nodes['project-tools-menu']).find(n=>n.textContent==='Restore default').onclick();

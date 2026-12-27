@@ -93,6 +93,8 @@ def where(item):
 
 def who(holder):
     """A lock's holder or an entry's author: "Sam (Sam's laptop), claude, session abc"."""
+    if isinstance(holder, str) and holder:   # aihub-1.106.0: what unlock_files says of a lock that is not yours is one text
+        return clean(holder, True)
     holder = holder if isinstance(holder, dict) else {}
     parts = [clean(holder.get('label') or 'unknown', True)]
     if holder.get('agent'):

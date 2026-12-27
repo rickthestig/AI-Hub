@@ -210,6 +210,8 @@ def _tidy(c,now):
  text_tidy(c,now); answers_tidy(c,now)   # 1.252.0
  from hubstore.write_ups_store import write_ups_tidy
  write_ups_tidy(c,now)   # 1.297.0: drafts of Write it up
+ from hubstore.first_plans_store import first_plans_tidy
+ first_plans_tidy(c,now)   # 1.331.0: ideas nothing was made of
  from hubstore.lead_store import lead_tidy
  lead_tidy(c,now)   # 1.320.0: what was said to a project lead
  from hubstore.experiments_store import experiments_tidy

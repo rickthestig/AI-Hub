@@ -98,7 +98,8 @@ def fixture_instance_create(project_id: str,name: str,host: str,owner: str='',ho
   p=project(c,project_id); rev=revision or p['revision']
   man=_manifest(c,project_id,rev) or {}
   f=_parse(c,project_id,rev,man,str(name))
-  if not c.execute('SELECT 1 FROM grants WHERE device=? AND project=?',(host,project_id)).fetchone(): raise ValueError('Pick a computer that holds the project')
+  from hubstore.maint_tests import mt_holds
+  if not mt_holds(c,host,project_id): raise ValueError('Pick a computer that holds the project')
   iid=secrets.token_hex(5)
   c.execute('INSERT INTO fx_instances(id,project,name,version,revision,data,services,host,owner,state,created,expires,updated,by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             ('fx_'+iid,project_id,f['name'],f['version'],rev,json.dumps(f['data']),json.dumps(f['services']),host,_cut(str(owner),120),'ready',now,now+hours*3600,now,str(by)[:64]))

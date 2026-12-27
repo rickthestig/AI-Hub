@@ -420,6 +420,8 @@ def run(argv_for, cwd, minutes, env, live, controls=None, stream=None):
         for r in readers:
             r.start()
         live.state = 'running'
+        if hasattr(live, 'wake'):   # not a review's (ReviewLive)
+            live.wake.set()   # aihub-1.106.0: the hub hears of the run at once, so that a person can steer it from its first second and not only after SLOW
         outcome = _watch(proc, controls, live, budget)
         for r in readers:
             r.join(timeout=10)

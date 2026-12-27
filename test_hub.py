@@ -72,6 +72,7 @@ from hub_tests.planted_cases import *  # noqa: F401,F403
 from hub_tests.guardrail_cases import *  # noqa: F401,F403
 from hub_tests.approvals_cases import *  # noqa: F401,F403
 from hub_tests.sso_cases import *  # noqa: F401,F403
+from hub_tests.invite_cases import *  # noqa: F401,F403
 from hub_tests.sso_owner_cases import *  # noqa: F401,F403
 from hub_tests.admins_cases import *  # noqa: F401,F403
 from hub_tests.groups_cases import *  # noqa: F401,F403
@@ -112,6 +113,7 @@ from hub_tests.deps_cases import *  # noqa: F401,F403
 from hub_tests.admin_api_cases import *  # noqa: F401,F403
 from hub_tests.tracker_cases import *  # noqa: F401,F403
 from hub_tests.postgres_cases import *  # noqa: F401,F403  (1.67.0: PostgreSQL storage and the standby hub; server cases skip without PostgreSQL)
+from hub_tests.team_pg_cases import *  # noqa: F401,F403  (1.329.0: the same calls on both databases, NUL in a text, a sum over a condition)
 from hub_tests.restore_file_cases import *  # noqa: F401,F403  (1.68.0: restore one file from the restore preview)
 from hub_tests.terminal_teamwork_cases import *  # noqa: F401,F403  (1.69.0: aihub.py lock, unlock, locks and scratchpad)
 from hub_tests.conversations_cases import *  # noqa: F401,F403  (1.70.0: which conversation each computer carries on next, Start fresh)
@@ -260,6 +262,8 @@ from hub_tests.answers_cases import *  # noqa: F401,F403  (hub 1.252.0: Ask the 
 from hub_tests.session_lessons_cases import *  # noqa: F401,F403  (hub 1.253.0: suggestions from finished sessions)
 from hub_tests.project_ready_cases import *  # noqa: F401,F403  (hub 1.254.0: is this project ready for agents)
 from hub_tests.project_copy_cases import *  # noqa: F401,F403  (hub 1.255.0: copy a project)
+from hub_tests.project_bin_cases import *  # noqa: F401,F403  (hub 1.328.0: the bin for deleted projects)
+from hub_tests.office_files_cases import *  # noqa: F401,F403  (hub 1.334.0: Word, Excel and PowerPoint files)
 from hub_tests.calendar_feed_cases import *  # noqa: F401,F403  (hub 1.255.0: a calendar feed of what runs next)
 from hub_tests.cost_stops_cases import *  # noqa: F401,F403  (hub 1.257.0: stop at a price)
 from hub_tests.plans_cases import *  # noqa: F401,F403  (hub 1.256.0: does my plan pay off)
@@ -270,6 +274,7 @@ from hub_tests.look_two_cases import *  # noqa: F401,F403  (hub 1.258.1: faults 
 from hub_tests.look_three_cases import *  # noqa: F401,F403  (hub 1.258.1: steady times in the week and the calendar, and faults seen on the live hub)
 from hub_tests.people_tasks_cases import *  # noqa: F401,F403  (hub 1.259.0: tasks for people)
 from hub_tests.progress_pages_cases import *  # noqa: F401,F403  (hub 1.260.0: a page that shows someone without an account how work stands)
+from hub_tests.online_pages_cases import *  # noqa: F401,F403  (hub 1.333.0: pages online, at a host of their own)
 from hub_tests.outside_cases import *  # noqa: F401,F403  (hub 1.261.0: start from outside)
 from hub_tests.true_alerts_cases import *  # noqa: F401,F403  (hub 1.262.0: alerts that are true and open the thing they are about)
 from hub_tests.client_rounds_cases import *  # noqa: F401,F403  (hub 1.265.0: computers that update by themselves)
@@ -301,6 +306,8 @@ from hub_tests.canvas_cases import *  # noqa: F401,F403  (1.294.0: Canvas, the .
 from hub_tests.project_groups_cases import *  # noqa: F401,F403  (hub 1.295.0: projects in groups)
 from hub_tests.day_by_day_cases import *  # noqa: F401,F403  (hub 1.296.0: day by day)
 from hub_tests.write_ups_cases import *  # noqa: F401,F403  (hub 1.297.0: Write it up)
+from hub_tests.bring_work_cases import *  # noqa: F401,F403  (hub 1.331.0: Bring your work over)
+from hub_tests.first_plan_cases import *  # noqa: F401,F403  (hub 1.331.0: Say what you want to make)
 from hub_tests.lead_cases import *  # noqa: F401,F403  (hub 1.320.0: Project lead)
 from hub_tests.file_link_cases import *  # noqa: F401,F403  (hub 1.298.0: a link to one file)
 from hub_tests.file_manage_cases import *  # noqa: F401,F403  (hub 1.299.0: rename, move, copy and remove files)
@@ -322,6 +329,10 @@ from hub_tests.beside_cases import *  # noqa: F401,F403  (hub 1.321.0: two thing
 from hub_tests.agents_board_cases import *  # noqa: F401,F403  (hub 1.323.0: what real agents ran into on the board)
 from hub_tests.agents_portal_cases import *  # noqa: F401,F403  (hub 1.323.0: running real agents from the Board, the portal's side)
 from hub_tests.experiments_cases import *  # noqa: F401,F403  (hub 1.324.0: Experiments)
+from hub_tests.team_peers_cases import *  # noqa: F401,F403  (hub 1.329.0: two and three real hubs side by side)
+from hub_tests.team_client_cases import *  # noqa: F401,F403  (hub 1.329.0: the client of several people of one team)
+from hub_tests.team_view_cases import *  # noqa: F401,F403  (hub 1.329.0: provisioned people signing in, what another hub may do with its key)
+from hub_tests.azure_cases import *  # noqa: F401,F403  (hub 1.330.0: Azure DevOps on the Git link, in the work from it and on the issue tracker link)
 
 # These classes' tests run on EndToEnd's one live server: their methods are copied onto it, in this order.
 for _mixin in (AgentTests, SkillMcpTests, NewBackendCompat, AccessMcpTests, SyncMergeTests, MemoryMcpTests, AgentStatusMcpTests, PromptHandoffMcpTests, PatchMcpTests, DeployMcpTests, BriefMcpTests, TaskInboxMcpTests, SkillSyncMcpTests, ProjectStateMcpTests, OffsitePullTests, TeamworkMcpTests, LockMcpTests, ScratchMcpTests, UsersMcpTests, DeltaSyncTests, AuditTrailMcpTests, TeamworkClientTests, BoardMcpTests, TerminalTeamworkTests, ProvenanceMcpTests):  # noqa: F405

@@ -38,6 +38,7 @@ from hubstore.db import connect
 from hubstore import hosted_limits
 from hubstore.teamwork import hub_mode
 from hubstore.guardrails import key_turned_away as _guardrail_away
+from hubstore.person_passkeys import PASSKEY, pk_identity, pk_moved, pk_offered, pk_refusal
 from hubstore.policy import Forbidden
 from hubstore.signin_rules import session_limits, sessions_trim, signin_rules
 from hubstore.users import ADMIN_ROLES, PERSON_ROLES, RANK, _audit, _end_work, _key_turned_away, _keys_of, _lower, _person, _person_projects_view, _row
@@ -63,6 +64,7 @@ with connect() as c:
  ''')
 SSO_TEAM_ONLY='Group rules, default roles and email domains are for team sign-in on a multi-user hub. On a one-person hub a provider signs in only the account you link'
 ADMIN_SYNC=[None]   # hubstore/admins.py: fn(c,provider_id,user,name,admin_role_or_'',sync) -> list of changes, inside sso_resolve's transaction
+SCIM_PERSON=[None]   # hubstore/scim.py (1.329.0): fn(c,provider_id,verified email) -> the id of the person provisioning made for it, or ''
 GROUP_SYNC=[None]   # hubstore/groups.py (1.46.0): fn(c,provider_id,user,name,set of hub group ids,sync) -> list of changes, inside sso_resolve's transaction
 class SSORefused(Exception):
  """A sign-in the hub turns away: `why` is for the audit trail, the message for the person."""
@@ -241,7 +243,7 @@ def sso_buttons():
  ({id, name, owner: true}, hub 1.47.0)."""
  with connect() as c:
   rows=[(r['id'],json.loads(r['data'])) for r in c.execute('SELECT * FROM sso_providers ORDER BY created')]
-  if hub_mode(c)=='multi': return [dict(id=i,name=d['name']) for i,d in rows if d.get('enabled')]
+  if hub_mode(c)=='multi': return [dict(id=i,name=d['name']) for i,d in rows if d.get('enabled')]+([dict(id=PASSKEY,name='your own passkey')] if pk_offered(c) else [])   # 1.332.0: whoever came with an invite link
   linked={r['provider'] for r in c.execute('SELECT provider FROM sso_owner')}
   return [dict(id=i,name=d['name'],owner=True) for i,d in rows if d.get('enabled') and i in linked]
 def sso_provider_config(provider_id,include_off=False):
@@ -302,7 +304,7 @@ def sso_resolve(provider_id,claims):
  if not isinstance(sub,str) or not sub or len(sub)>255: raise SSORefused('The provider did not say who you are.','no subject in the ID token')
  email=_verified(claims); groups=_groups(claims.get(cfg['groups_claim'])) if cfg['groups_claim'] else set()
  if cfg['email_domains'] and email.rsplit('@',1)[-1] not in cfg['email_domains']:
-  raise SSORefused('Your account is not one this hub lets in (its email domain).',f"email {'unverified or missing' if not email else 'domain '+email.rsplit('@',1)[-1]} not allowed")
+  raise SSORefused('Your account is not one this hub lets in (its email domain).' if email else 'Your sign-in provider did not send a verified email address, and this hub asks for one. Ask its owner.',f"email {'unverified or missing' if not email else 'domain '+email.rsplit('@',1)[-1]} not allowed")
  matched=[r for r in cfg['rules'] if r['group'] in groups]
  hub_groups={r['hub_group'] for r in matched if r.get('hub_group')}; matched=[r for r in matched if not r.get('hub_group')]   # 1.46.0: never a role by itself
  admins=[r['admin'] for r in matched if r.get('admin')]
@@ -324,6 +326,9 @@ def sso_resolve(provider_id,claims):
    inv=c.execute('SELECT user FROM sso_invites WHERE provider=? AND email=?',(provider_id,email)).fetchone()
    if inv and c.execute('SELECT 1 FROM users WHERE id=?',(inv['user'],)).fetchone() and not c.execute('SELECT 1 FROM sso_identities WHERE provider=? AND user=?',(provider_id,inv['user'])).fetchone():
     user=inv['user']; c.execute('DELETE FROM sso_invites WHERE provider=? AND email=?',(provider_id,email)); changes.append('linked by invite')
+   elif SCIM_PERSON[0]:   # 1.329.0
+    user=SCIM_PERSON[0](c,provider_id,email)
+    if user: changes.append('linked to the person the identity provider made')
   created=False
   if not user:
    if not cfg['create_people']: raise SSORefused('You have not been invited to this hub. Ask its owner.','not invited (people are not created on sign-in)')
@@ -335,6 +340,7 @@ def sso_resolve(provider_id,claims):
    created=True; changes.append(f'created as {wanted}'); _audit(c,'sso_person_created',f'{name} ({wanted})',who)
   if not ident or not user==ident['user']:
    c.execute('INSERT OR REPLACE INTO sso_identities VALUES(?,?,?,?,?,?)',(provider_id,sub,user,email,now,now))
+   pk_moved(c,user)   # 1.332.0: a passkey from an invite link is over
   person=_row(c,user)
   if person['disabled']: raise SSORefused('Your account is turned off on this hub. Ask its owner.',f"{person['name']} is disabled")
   if not created and not wanted and cfg['sync']: raise SSORefused('Your account is no longer in a group this hub lets in. Ask its owner.',f"{person['name']}: no matching group and no default role")
@@ -379,12 +385,14 @@ def _portal_key(c,user):
  c.execute('INSERT INTO tokens(id,label,hash,created) VALUES(?,?,?,?)',(key,SSO_PORTAL_LABEL,_h(secrets.token_urlsafe(32)),time.time()))
  c.execute('INSERT OR REPLACE INTO token_users VALUES(?,?,?)',(key,user,time.time()))
  return key
-def sso_session_create(user,provider_id,fresh_until=None):
- """A browser session for a person who just signed in: returns (cookie value, portal key). Fresh for SSO_FRESH seconds unless fresh_until is given."""
+def sso_session_create(user,provider_id,fresh_until=None,passkey=''):
+ """passkey: which of their own passkeys answered (provider PASSKEY, 1.332.0); it must still be theirs. A browser session for a person who just signed in: returns (cookie value, portal key). Fresh for SSO_FRESH seconds unless fresh_until is given."""
  token=secrets.token_urlsafe(32); now=time.time()
  fresh=now+SSO_FRESH if fresh_until is None else float(fresh_until); idle,whole=session_limits('team')   # 1.282.0: or shorter, by the owner's sign-in rules
  with connect() as c:
-  c.execute('BEGIN IMMEDIATE'); c.execute('DELETE FROM sso_sessions WHERE created<? OR last_seen<?',(now-whole,now-idle))
+  c.execute('BEGIN IMMEDIATE')
+  if provider_id==PASSKEY and (pk_refusal(c,user) or not c.execute('SELECT 1 FROM person_passkeys WHERE id=? AND user=?',(passkey,user)).fetchone()): raise SSORefused('You cannot sign in with this passkey any more. Ask the hub\'s owner.','the passkey or the right to use it went while they signed in')   # decided where the session is made
+  c.execute('DELETE FROM sso_sessions WHERE created<? OR last_seen<?',(now-whole,now-idle))
   key=_portal_key(c,user); c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,key))
   c.execute('INSERT INTO sso_sessions VALUES(?,?,?,?,?,?,?)',(_h(token),user,provider_id,key,now,now,fresh))
   sessions_trim(c,'sso_sessions',signin_rules()['team_sessions'],user)
@@ -402,6 +410,8 @@ def sso_session(token,away=0):
   if r['created']<now-whole or r['last_seen']<now-idle or not u or u['disabled'] or not live:
    c.execute('DELETE FROM sso_sessions WHERE hash=?',(r['hash'],)); return None
   if hub_mode(c)!='multi': return None   # kept, so switching back to multi-user restores it within its life
+  if r['provider']==PASSKEY and pk_refusal(c,r['user']):   # 1.332.0: invite links turned off, or their sign-in is the provider's business now
+   c.execute('DELETE FROM sso_sessions WHERE hash=?',(r['hash'],)); return None
   if now-away-r['last_seen']>60:   # away: signin_rules.idle_from
    c.execute('UPDATE sso_sessions SET last_seen=? WHERE hash=?',(now-away,r['hash']))
    c.execute('UPDATE tokens SET last_seen=? WHERE id=?',(now,r['key']))   # in use, so the owner's idle-key pause never catches it
@@ -502,7 +512,7 @@ def sso_me(key):
   names={r['id']:json.loads(r['data'])['name'] for r in c.execute('SELECT id,data FROM sso_providers')}
   ids=[dict(provider=r['provider'],name=names.get(r['provider'],r['provider']),email=r['email'],last=r['last_seen']) for r in
    c.execute('SELECT provider,email,last_seen FROM sso_identities WHERE user=? ORDER BY last_seen DESC',(p['id'],))]
-  return dict(user=p['id'],name=p['name'],role=p['role'],projects=projects,identities=ids)
+  return dict(user=p['id'],name=p['name'],role=p['role'],projects=projects,identities=ids or pk_identity(c,p['id']))   # 1.332.0: or the passkey they made from an invite
 def sso_my_keys(key):
  """A person's own keys and apps (never their portal key): id, name, kind (computer or app), last used, read-only."""
  with connect() as c:

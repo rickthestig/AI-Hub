@@ -1,6 +1,6 @@
 # The Git link
 
-Hub 1.60.0 can keep a project and one branch on GitHub or GitLab in step, both ways. It is off until you link a project.
+Hub 1.60.0 can keep a project and one branch on GitHub, GitLab or Azure DevOps (Azure Repos, since hub 1.330.0) in step, both ways. It is off until you link a project.
 
 - **Saves become commits.** Each revision saved in the hub becomes one commit on the branch, under the name of whoever saved it: a person's
   name on a hub for more than one person, or the name and email you set on the link. The message says which revision it was
@@ -20,8 +20,8 @@ Hub 1.60.0 can keep a project and one branch on GitHub or GitLab in step, both w
   check that lets good saves through: nothing from that key is saved until the pull request is merged. The strictest rule that matches wins. Without a rule, your keys use the
   default for your keys and other people's keys the default for people. The portal is never stopped.
 - **Pull requests wait for a yes.** They show in Settings, Approvals (and, on a hub for more than one person whose approvals are decided by
-  maintainers, on each maintainer's own page; nobody decides their own). Approve merges it at GitHub or GitLab; decline closes it and deletes
-  its branch. You can also decide it at GitHub or GitLab; the hub notices.
+  maintainers, on each maintainer's own page; nobody decides their own). Approve merges it at the Git service; decline closes it and deletes
+  its branch. You can also decide it there; the hub notices.
 - **Checks.** With *a pull request merges only after its checks pass* (on by default for a hub for more than one person), Approve is refused
   until its checks pass. With *deploys wait for the checks on their commit*, a save that would go to the project's home computers waits until the
   checks on its commit pass. Failed checks keep it waiting and alert you; you can still send it from Approvals. When no checks report within
@@ -67,16 +67,16 @@ Set *Check on a branch first* (`stage_branch`, such as `hub/next`) and the hub n
 
 1. The hub's changes go to the staging branch as one commit on top of the linked branch. The hub makes that branch itself and resets it
    each time.
-2. GitHub or GitLab runs your checks on it. Your CI must run on that branch: in a GitHub workflow, add it under `on: push: branches`, or
-   run the checks on pull requests and pick the pull request way below.
+2. GitHub, GitLab or Azure Pipelines runs your checks on it. Your CI must run on that branch: in a GitHub workflow, add it under
+   `on: push: branches`; in an Azure pipeline, under `trigger: branches: include`; or run the checks on pull requests and pick the pull request way below.
 3. When every check passes, the hub merges it: *Move the branch to the checked commit* (`stage_merge` `fast_forward`, the default on
-   GitHub) makes the linked branch point at the very commit that was checked; *Through a pull request* (`request`, the only way on GitLab)
+   GitHub and Azure DevOps) makes the linked branch point at the very commit that was checked; *Through a pull request* (`request`, the only way on GitLab)
    opens a pull request from the staging branch and merges it. Then the staging branch is deleted. A workflow that builds releases when the
    linked branch moves (hub 1.78.0's release on push) runs as usual.
 4. When a check fails, nothing merges and you get one alert. The commit stays on the staging branch; the next save that fixes it is staged
    and checked again. When no checks report within the minutes set for *When no checks report*, it waits and alerts you once.
 5. When someone commits to the linked branch meanwhile, the hub brings that in as usual and stages its changes again on top of it.
-   When GitHub refuses to move a protected branch, the link says so and alerts you: pick *Through a pull request*, or allow it.
+   When GitHub or Azure DevOps refuses to move a protected branch, the link says so and alerts you: pick *Through a pull request*, or allow it.
 
 With *Ask me after it passes*, your yes stages the commit, and it merges when its checks pass. Commits made in Git still come in on their
 own. Turning it off drops a staged commit that has not merged (its branch is deleted and its pull request closed) and sends the hub's
@@ -98,7 +98,7 @@ signature, so GitHub shows it as **Verified**:
 
 The panel shows what GitHub made of the newest signed commit. When GitHub shows it as Unverified, you get one alert that says why (no
 account has the key, the author email is not verified there, and so on); the commits are still made. GitLab's API takes no commit
-signature, so signing is for GitHub links only. The private key never goes into the hub's files, memories or audit trail.
+signature and Azure DevOps makes the commit itself, so signing is for GitHub links only. The private key never goes into the hub's files, memories or audit trail.
 
 ## Link a project
 
@@ -110,10 +110,15 @@ signature, so signing is for GitHub links only. The private key never goes into 
      **Workflows: read and write**: GitHub takes changes to those only with it, and without it the link stops at that commit and says so.
    - **GitLab:** a project access token (or a personal access token) with the **api** scope, from someone with the **Developer** role or
      higher on the project.
-3. In the portal, open the project, then **Settings**, **Git link**. Pick GitHub or GitLab, type the repository (`owner/name` on GitHub; the
-   project's path such as `group/name`, or its id, on GitLab), the branch and the token. To link only one folder of the repository, name it.
-   For GitHub Enterprise or a GitLab of your own, open *Your own server* and type its API address (`https://host/api/v3` or
-   `https://host/api/v4`); tick *on my own network* when that server has a private address.
+   - **Azure DevOps:** User settings, **Personal access tokens**, New token. Choose the one organization (not all of them: Microsoft is retiring tokens
+     for every organization) and **Code: Read & write**. Add **Build: Read** so the hub sees Azure Pipelines' builds, and **Work Items: Read** if work
+     items should become work. The account needs *Contribute* and *Contribute to pull requests* on the repository, and *Force push* on `hub/` branches
+     (whoever made a branch has it there).
+3. In the portal, open the project, then **Settings**, **Git link**. Pick GitHub, GitLab or Azure DevOps, type the repository (`owner/name` on GitHub; the
+   project's path such as `group/name`, or its id, on GitLab; the repository's address as your browser shows it, or `organization/project/repository`, on
+   Azure DevOps), the branch and the token. To link only one folder of the repository, name it.
+   For GitHub Enterprise, a GitLab or an Azure DevOps Server (2020 or newer) of your own, open *Your own server* and type its API address
+   (`https://host/api/v3`, `https://host/api/v4`, or `https://host` with its `/tfs` if it has one; the collection is then the repository's first part); tick *on my own network* when that server has a private address.
 4. Press **Link to Git**. Linking and changing the token or the rules need a sign-in from the last few minutes.
 
 The hub checks that the token can push and that the branch has a commit, then compares both sides: files only one side has are copied to the
@@ -152,10 +157,24 @@ next look. The same goes for a file with the name of a folder (`Tool` and `tool/
   **Actions: read**. It does not see the checks of other apps then, so make those required in GitHub's branch protection if you use branch mode.
   When it can read neither, the panel and one alert name the missing permission.
 
-## Work from GitHub or GitLab
+## Azure DevOps (hub 1.330.0)
+
+Azure Repos works like the other two: saves become commits, commits come back, pull requests wait for your yes, and branch mode works both ways. What is
+different there:
+
+- **A commit is one push.** A very large change becomes several commits, made on a branch of the hub's own (`hub/tmp-...`) first, so the linked branch gets
+  them all at once. A replaced staging branch goes the same way. If your pipelines run on every branch, leave these out: `trigger: branches: exclude: hub/tmp-*`.
+- **Branch policies.** A branch that only takes pull requests refuses the hub's commits: turn on *Check on a branch first* with *Through a pull request*.
+  The hub never asks to bypass a policy. When one still holds a merge you said yes to, the hub says so and looks again.
+- **Checks** are Azure Pipelines' builds of the commit (a partly succeeded one passes, a cancelled one does not) and the commit statuses other services
+  post. Builds are looked for among the repository's newest 600. Without **Build: Read** the hub goes by the statuses only, and says so.
+- **Work items** linked to a pull request stay as they are when the hub completes it. Only `Fixes #12` in a commit's message closes one.
+- **Not there:** signed commits, signing in with Microsoft Entra ID in place of a token, and Azure's Team Foundation Version Control.
+
+## Work from GitHub, GitLab or Azure DevOps
 
 Issues, failed checks and comments on the hub's own pull requests can become work on the agent board (hub 1.245.0). It is off until you switch it on,
-in this panel under *Work from GitHub*. See [git-work.md](git-work.md).
+in this panel under *Work from GitHub* (or the service you use). See [git-work.md](git-work.md).
 
 ## Limits and timing
 
@@ -168,4 +187,5 @@ request holds up to 200 files.
 These were tested against an emulated GitHub and GitLab, not a real one: a real repository and token, real CI checks, GitHub Enterprise or a
 self-managed GitLab, and the portal panel in a browser. Push offers were tested with emulated home computers, not a real deploy.
 Branch mode and signed commits (hub 1.86.0) were tested against the emulated GitHub and GitLab, which checks the SSH signatures itself;
-GitHub's own Verified badge and real checks on a staging branch were not tried.
+GitHub's own Verified badge and real checks on a staging branch were not tried. Azure DevOps (hub 1.330.0) was tested only against a stand-in written
+from Microsoft's documentation: no real organization, token, pipeline or Azure DevOps Server was reached.

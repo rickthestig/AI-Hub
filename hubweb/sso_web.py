@@ -41,6 +41,9 @@ def _next(value):
  """A path under the hub to land on after the owner's sign-in (as oauth_store.begin_portal allows), or ''. Short, so it fits beside a session ref."""
  ok=isinstance(value,str) and value.startswith(o.PREFIX+'/') and '//' not in value[len(o.PREFIX):] and len(value)<=130 and value.isprintable() and not any(ch in value for ch in '\\"<> ')
  return value if ok else ''
+def lands(nxt,is_admin):
+ """Whether a person who signs in lands on this path: an admin on any page of the hub, everyone else on their own page and the pages under /static."""
+ return is_admin or nxt==o.PREFIX+ME or nxt.startswith((o.PREFIX+ME+'#',o.PREFIX+ME+'?',o.PREFIX+'/static/'))
 async def _owner_start(request,pid,rid,stepup,link):
  """A one-person hub: the purpose and ref of the owner's own sign-in, or a page saying why not (hub 1.47.0)."""
  token=portal_login.cookie_value(dict(request.headers.raw)); nxt=_next(request.query_params.get('next',''))
@@ -63,6 +66,9 @@ async def _owner_start(request,pid,rid,stepup,link):
  return 'portal',nxt,None
 async def sso_start(request):
  q=request.query_params; pid=q.get('p',''); rid=q.get('req',''); stepup=q.get('stepup')=='1'; link=q.get('link')=='1'
+ if pid==store.PASSKEY:   # 1.332.0: no provider: the passkey somebody made from their invite link (hubweb/invite_web.py)
+  keep={k:q[k] for k in ('req','stepup','next','notice') if q.get(k)}
+  return Response(status_code=302,headers={**NOSTORE,'Location':o.ISSUER+'/oauth/person'+('?'+urllib.parse.urlencode(keep) if keep else '')})
  cfg=await run_in_threadpool(store.sso_provider_config,pid)
  if not cfg: return _note('Cannot sign in','This sign-in option is not available on this hub.',404)
  one=await run_in_threadpool(store.sso_one_person)
@@ -137,7 +143,7 @@ async def sso_callback(request):
   token,key=await run_in_threadpool(store.sso_session_create,who['user'],req['provider'],oidc.fresh_until(claims,store.SSO_FRESH))
   if call: call.key=key
   nxt=req['ref'] if req['purpose']=='portal' and _next(req['ref']) else ''
-  dest=o.ORIGIN+nxt if nxt and (is_admin or nxt==o.PREFIX+ME or nxt.startswith((o.PREFIX+ME+'#',o.PREFIX+ME+'?',o.PREFIX+'/static/'))) else home
+  dest=o.ORIGIN+nxt if nxt and lands(nxt,is_admin) else home
   response=_page(oauth_page.note('Signed in',f"Welcome, {who['name']}.",dest,'Continue' if dest!=home else ('Open the portal' if is_admin else 'Open your page'),refresh=dest))
   response.set_cookie(portal_login.COOKIE,token,max_age=store.SSO_ABSOLUTE,path=portal_login.PREFIX or '/',httponly=True,secure=True,samesite='strict')
  response.delete_cookie(BINDING,path=_binding_path())

@@ -1,4 +1,4 @@
-"""Work from GitHub and GitLab (hub 1.245.0; docs/git-work.md): issues, failed checks and pull requests of a project's linked repository become
+"""Work from GitHub, GitLab and Azure DevOps (hub 1.245.0, Azure DevOps 1.330.0; docs/git-work.md): issues (Azure's work items), failed checks and pull requests of a project's linked repository become
 work on the agent board. Three switches for a project, all off until a person turns them on:
 
 - issues: the ones with a label, given to a person there, or picked by hand from a list. Each is one item on the board.
@@ -30,8 +30,9 @@ from hubstore.db import connect
 from hubstore.event_rules import _during, _made_revision
 from hubstore.formats import _cut
 from hubstore.git_link import _gl_alert, _gl_ci_row, _gl_deciders, _gl_row, _gl_saver, _gl_settings, _gl_stage_row, _gl_token, _gl_where
-from hubstore.git_remote import GitError
-from hubstore.git_work_remote import NEEDS, WorkRemote
+from hubstore.azure_remote import REF_RE, STATE_RE, work_remote_for
+from hubstore.git_remote import FORGES as NAMES, GitError
+from hubstore.git_work_remote import NEEDS
 from hubstore.holds import HELD_PROJECTS
 from hubstore.lookups import _multi_user, project
 from hubstore.planted_marks import planted_caution
@@ -53,9 +54,9 @@ GW_NEVER=1e12; GW_CHECKED=20   # next_look with everything off; issues read one 
 GW_RUNS=5             # times the work of one item starts without a person's yes; the next one waits for it
 GW_OFTEN=f'Its work started {GW_RUNS} times already without anyone here saying yes, so this time it waits for a yes'
 GW_LEFT=60            # requests left this hour below which a look waits
-NAMES=dict(github='GitHub',gitlab='GitLab')
 _GW_LOCK=threading.Lock()
-_WHO=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}')
+_WHO=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}'); _WHO_AZURE=re.compile(r"[A-Za-z0-9][A-Za-z0-9._+'-]{0,99}@[A-Za-z0-9.-]{1,100}")   # 1.330.0: Azure DevOps knows an account by its email
+WORDS=dict(github=('issue','label'),gitlab=('issue','label'),azure=('work item','tag'))   # 1.330.0: what each forge calls them
 with connect() as c:
  c.executescript('''
  CREATE TABLE IF NOT EXISTS git_work(project TEXT PRIMARY KEY,settings TEXT NOT NULL DEFAULT '{}',by_user TEXT NOT NULL DEFAULT '',by_name TEXT NOT NULL DEFAULT '',
@@ -79,7 +80,7 @@ def _gw_row(c,pid): return c.execute('SELECT * FROM git_work WHERE project=?',(p
 def _gw_settings(r):
  out=dict(GW_DEFAULTS); out.update({k:v for k,v in _js(r['settings'],{}).items() if k in GW_DEFAULTS} if r else {}); return out
 def _gw_on(s): return any(s[p] for p in GW_PARTS)
-def _gw_clean_settings(given,old):
+def _gw_clean_settings(given,old,provider=''):
  if not isinstance(given,dict): raise ValueError('settings: an object')
  bad=set(given)-set(GW_DEFAULTS)
  if bad: raise ValueError('settings: unknown '+', '.join(sorted(map(str,bad))[:3]))
@@ -96,7 +97,7 @@ def _gw_clean_settings(given,old):
    if not isinstance(v,str) or not v.strip() or len(v)>100 or any(ch in v for ch in ',\r\n\0'): raise ValueError('label: one label, such as agent')
    v=v.strip()
   elif k=='assignee':
-   if not isinstance(v,str) or v.strip() and not _WHO.fullmatch(v.strip().lstrip('@')): raise ValueError('assignee: the name of one account, such as octocat')
+   if not isinstance(v,str) or v.strip() and not (_WHO_AZURE if provider=='azure' else _WHO).fullmatch(v.strip().lstrip('@')): raise ValueError('assignee: '+('the email an account signs in with, such as dana@example.com' if provider=='azure' else 'the name of one account, such as octocat'))
    v=v.strip().lstrip('@')
   s[k]=v
  if s['issues'] and s['pick']=='assignee' and not s['assignee']: raise ValueError('Say whose issues to take: the account they are assigned to')
@@ -118,8 +119,13 @@ def _may_not(c,w,pid):
  if not u or u['disabled']: return 'the person who switched it on is no longer on this hub'
  if _effective(c,dict(u),pid)!='maintainer': return f"{u['name']}, who switched it on, is no longer a maintainer of this project"
  return 'on this hub only the owner adds tasks to the board (Settings, Tasks and board)' if _bd._settings(c)['add_by']=='owner' else ''
-def _remote(row): return WorkRemote(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']))
-def _place(row,ident): return '|'.join((row['provider'],row['api'],ident['id'] or row['repo'].lower()))
+def _remote(row): return work_remote_for(row['provider'],row['api'],row['repo'],row['branch'],_gl_token(row),bool(row['allow_local']))
+def _place(row,ident,issues=False):
+ """What two projects of the hub share when they are linked to the same repository; for issues, whatever holds those: Azure DevOps keeps the work
+ items of a project's repositories together (1.330.0)."""
+ return '|'.join((row['provider'],row['api'],issues and ident.get('board') or ident['id'] or row['repo'].lower()))
+def _w(row,many=False): return WORDS[row['provider']][0]+('s' if many else '')
+def _tag(row): return WORDS[row['provider']][1]
 
 # ---- text from the forge -----------------------------------------------------------------------------------------------------------------------
 # 1.258.2: what shows as nothing though its kind says mark (as hubstore/agent_asks.py knows it): a whole hidden text fits behind the letters of a harmless
@@ -187,17 +193,22 @@ _CLOSER=r'(?<![A-Za-z0-9])(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]
 _REF=r'(?:https?://[^\s#]{1,300}/(?:issues|work_items)/|(?:[\w.-]{1,100}/){0,9}[\w.-]{0,100}#|(?<![A-Za-z0-9])GH-)(\d{1,10})'
 _CLOSER_RE=re.compile(_CLOSER,re.I); _REF_RE=re.compile(_REF,re.I); _CLOSES_RE=re.compile(_CLOSER+r'\W{0,3}(?:issues?\s{1,3})?'+_REF,re.I); _GH_CLOSES_RE=re.compile(r'(?<![A-Za-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\W{1,3}'+_REF,re.I); _NEXT_RE=re.compile(r'\s{0,3},?\s{0,3}(?:and\s{1,3})?'+_REF,re.I)
 _HASH_RE=re.compile(r'&(?:#0{0,5}35|#x0{0,5}23|num);',re.I)   # "#" as HTML writes it
-def closes_in(text,lab=False):
- """The issues ("#12") that a forge closes for this text in a commit message or a pull request. lab: GitLab, which knows more words and takes
- a list after one."""
+def closes_in(text,forge=''):
+ """The issues ("#12") that a forge closes for this text in a commit message or a pull request. GitLab knows more words than GitHub and takes a list
+ after one; Azure DevOps (1.330.0) one number for each: fix, fixes and
+ fixed in a commit, and in a pull request also the state it is to get, so those count too."""
+ lab=forge in ('gitlab',True)
+ if forge=='azure': return list(dict.fromkeys('#'+n for n in STATE_RE.findall(_HASH_RE.sub('#',str(text or '')[:40000]))))
  out=[]
  for line in _HASH_RE.sub('#',str(text or '')[:40000]).split('\n'):
   for m in (_CLOSES_RE if lab else _GH_CLOSES_RE).finditer(line[:4000]):
    out.append('#'+m.group(1))
    while lab and (m:=_NEXT_RE.match(line,m.end())): out.append('#'+m.group(1))
  return list(dict.fromkeys(out))
-def quiet_refs(text):
- """`text` with every issue named after such a word written as "no. 12", which no forge reads as a reference."""
+def quiet_refs(text,forge=''):
+ """`text` with every issue named after such a word written as "no. 12", which no forge reads as a reference. Azure DevOps takes any state's name for such
+ a word, and a project gives its states any name, so there every number loses its mark."""
+ if forge=='azure': return REF_RE.sub(r'no. \1',_HASH_RE.sub('#',str(text or '')))
  out=[]; hot=False
  for line in str(text or '').split('\n'):
   found=list(_CLOSER_RE.finditer(line)); at=0 if hot else found[0].end() if found else None
@@ -219,9 +230,9 @@ def _names(c,pid):
 def _issue_text(c,row,i,talk):
  F=NAMES[row['provider']]; body=_text(i['body'],GW_BODY) or '(no description)'
  said='\n\n'.join(f"{_line(t['who'],60) or 'Someone'} wrote:\n{_text(t['text'],600)}" for t in talk[-6:])
- make=lambda n: _quote(f"The issue at {F}",f"Title: {_line(i['title'],200)}\nWritten by: {_line(i['author'],100)}\n\n{_cut(body,n)}"+('\n\nComments:\n\n'+_cut(said,GW_TALK*n//GW_BODY) if said else ''))
- mark=_marked(c,[(f"issue #{i['number']}",i['title']+'\n'+i['body'])]+[(f"comment by {t['who']}",t['text']) for t in talk[-6:]])
- parts=[f"This work comes from {F} issue #{i['number']} of {row['repo']} ({i['url']}). Do what the issue asks for in this project.",DATA_LINE,SEND_LINE.format(forge=F)]
+ make=lambda n: _quote(f"The {_w(row)} at {F}",f"Title: {_line(i['title'],200)}\nWritten by: {_line(i['author'],100)}\n\n{_cut(body,n)}"+('\n\nComments:\n\n'+_cut(said,GW_TALK*n//GW_BODY) if said else ''))
+ mark=_marked(c,[(f"{_w(row)} #{i['number']}",i['title']+'\n'+i['body'])]+[(f"comment by {t['who']}",t['text']) for t in talk[-6:]])
+ parts=[f"This work comes from {F} {_w(row)} #{i['number']} of {row['repo']} ({i['url']}). Do what the {_w(row)} asks for in this project.",DATA_LINE,SEND_LINE.format(forge=F)]
  return _whole(parts+[mark],(make,GW_BODY))
 def _issue_title(i): return _cut(f"#{i['number']}: {_line(i['title'],180) or 'an issue without a title'}",_bd.TITLE_MAX)
 def _fail_quote(row,bad,names,most):
@@ -440,7 +451,7 @@ def _take_issue(row,s,place,i,remote,cache,now,how='auto',yes=None):
  it=_claim(pid,place,'issue',i['number'],now,title=_line(i['title'],200),url=i['url'][:500],author=i['author'][:100],how=how,stamp=i['updated'])
  if not it: return None
  with connect() as c: detail=_issue_text(c,row,i,talk); ask=_asks(c,s,it) if yes is None else not yes
- _add(it,_issue_title(i),detail,'item',ask,event=f"From {NAMES[row['provider']]} issue #{i['number']}"+(f", picked by {how[5:]}" if how.startswith('hand:') else ''))
+ _add(it,_issue_title(i),detail,'item',ask,event=f"From {NAMES[row['provider']]} {_w(row)} #{i['number']}"+(f", picked by {how[5:]}" if how.startswith('hand:') else ''))
  _trail(pid,row,'taken','issue',i['number'],it['id'])
  with connect() as c: return _item(c,it['id'])
 def _issue_changed(row,s,it,i,remote,cache,now):
@@ -454,8 +465,8 @@ def _issue_changed(row,s,it,i,remote,cache,now):
    if b in ('yes','todo') and t['kind']=='product' and _hash(t['title'],t['detail'])==it['wrote']:
     ask=bool(it['asks']) or _asks_yes(c,s); again=ask and b=='todo'
     _bd._set(c,t['id'],now,title=title,detail=detail,**(dict(needs_yes=1) if ask else {})); f.update(wrote=_hash(title,detail),asks=int(ask))
-    _bd._event(c,t['id'],f'The issue changed at {F}: this item has its new words'+(' and waits for a yes again' if again else ''),now)
-   elif it['note']!=(said:=f'The issue changed at {F} after its work began'): _bd._event(c,t['id'],said+f' ({i["url"]})',now); f['note']=said
+    _bd._event(c,t['id'],f'The {_w(row)} changed at {F}: this item has its new words'+(' and waits for a yes again' if again else ''),now)
+   elif it['note']!=(said:=f'The {_w(row)} changed at {F} after its work began'): _bd._event(c,t['id'],said+f' ({i["url"]})',now); f['note']=said
   _put(c,it['id'],now,**f)
  if again: _ask_alert(row['project'],title)
 def _issues_look(row,s,place,remote,cache,now):
@@ -475,8 +486,8 @@ def _issues_look(row,s,place,remote,cache,now):
   if not listed:
    i=remote.issue(it['ref'])
    if i is not None and i['open'] and (it['how']!='auto' or hand or out['more']): listed=True   # picked by hand: no label holds it
-  if i is None or not i['open']: hids=[_issue_over(row,it,'closed',f'Issue #{it["ref"]} was closed at {F}' if i else f'Issue #{it["ref"]} is no longer at {F}',now)]
-  elif not listed: hids=[_issue_over(row,it,'dropped',(f'The label {s["label"]} was taken off' if s['pick']=='label' else 'It is assigned to someone else now')+f' at {F}',now)]
+  if i is None or not i['open']: hids=[_issue_over(row,it,'closed',f'{_w(row).capitalize()} #{it["ref"]} was closed at {F}' if i else f'{_w(row).capitalize()} #{it["ref"]} is no longer at {F}',now)]
+  elif not listed: hids=[_issue_over(row,it,'dropped',(f'The {_tag(row)} {s["label"]} was taken off' if s['pick']=='label' else 'It is assigned to someone else now')+f' at {F}',now)]
   else:
    hids=[]
    if i['updated']!=it['stamp']: _issue_changed(row,s,it,i,remote,cache,now)
@@ -506,12 +517,12 @@ def _reopened(row,s,it,i,remote,cache,now):
  F=NAMES[row['provider']]; talk=_talk(remote,i,cache)
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); b,t=_board(c,it)
-  if b in GW_WORKING+('needs_you',): _put(c,it['id'],now,state='open',gone=None,note='',closing=0,sent=''); _bd._event(c,t['id'],f"Issue #{i['number']} was opened again at {F}: its work goes on",now); return None   # the next look says what changed in it
+  if b in GW_WORKING+('needs_you',): _put(c,it['id'],now,state='open',gone=None,note='',closing=0,sent=''); _bd._event(c,t['id'],f"{_w(row).capitalize()} #{i['number']} was opened again at {F}: its work goes on",now); return None   # the next look says what changed in it
  with connect() as c:
   if not it['task'] or _board(c,it)[0]!='done': return False
-  text=f"Issue #{i['number']} was opened again at {F} after your change. Find out what is still missing and finish it.\n\n"+_issue_text(c,row,i,talk); it=_item(c,it['id']); ask=_asks(c,s,it)
+  text=f"{_w(row).capitalize()} #{i['number']} was opened again at {F} after your change. Find out what is still missing and finish it.\n\n"+_issue_text(c,row,i,talk); it=_item(c,it['id']); ask=_asks(c,s,it)
   c.execute('BEGIN IMMEDIATE')
-  no=_back(c,it['task'],text,f"Issue #{i['number']} was opened again at {F}",ask,now)
+  no=_back(c,it['task'],text,f"{_w(row).capitalize()} #{i['number']} was opened again at {F}",ask,now)
   if no: return None if no=='busy' else False
   _put(c,it['id'],now,**dict(dict(state='open',gone=None,note='',stamp=i['updated'],from_rev=_rev(c,row['project']),closing=0,sent=''),**_started(it,ask)))
  if ask: _ask_alert(row['project'],_issue_title(i))
@@ -749,10 +760,10 @@ def _look(pid,now):
  try:
   remote=_remote(row); ident=_find_out(row,w,s,remote,now)
   if ident is None: return
-  place=_place(row,ident); head=remote.head() if s['builds'] else None
+  place=_place(row,ident); board=_place(row,ident,True); head=remote.head() if s['builds'] else None
  except GitError as e: wrong=e; parts=[]
  except Exception as e: wrong=GitError(f'{type(e).__name__}: {_cut(str(e),200)}'); parts=[]
- steps=dict(issues=lambda: _issues_look(row,s,place,remote,cache,now),builds=lambda: _builds_look(row,s,place,remote,now,head) if head else dict(at=now,took=0,rows=[]),pulls=lambda: _pulls_look(row,s,place,remote,cache,now))
+ steps=dict(issues=lambda: _issues_look(row,s,board,remote,cache,now),builds=lambda: _builds_look(row,s,place,remote,now,head) if head else dict(at=now,took=0,rows=[]),pulls=lambda: _pulls_look(row,s,place,remote,cache,now))
  order=[p for p in parts if p!='pulls']+(['pulls'] if s['pulls'] or s['builds'] else []) if parts else []
  for p in order:
   if remote.left is not None and remote.left<GW_LEFT: wrong=wrong or GitError(f"{NAMES[row['provider']]} answers only {remote.left} more requests with this token for now: the hub looks again later",'limit'); break
@@ -775,7 +786,7 @@ def _looked(pid,row,s,found,wrong,remote,now):
   tell=bool(wrong) and w['alerted']!=mark and (wrong.kind in ('auth','missing','renamed') or fails>=3) and not (wrong.status==401 and row['alerted'])   # the link's own alert says that its token stopped
   link=_gl_row(c,pid)
   c.execute('UPDATE git_work SET found=?,error=?,fails=?,looked=?,last_ok=CASE WHEN ?=1 THEN last_ok ELSE ? END,next_look=?,alerted=? WHERE project=?',(json.dumps(found),text,fails,now,int(bool(wrong)),now,at,(mark if tell else w['alerted']) if wrong else '',pid))
- if tell and link: _gl_alert(pid,f"Work from {NAMES[row['provider']]} stopped: {_gl_where(row)}",f"{_cut(text,300)} The hub keeps trying; the project's Settings tab, Work from GitHub or GitLab, shows it.")
+ if tell and link: _gl_alert(pid,f"Work from {NAMES[row['provider']]} stopped: {_gl_where(row)}",f"{_cut(text,300)} The hub keeps trying; the project's Settings tab, Work from {NAMES[row['provider']]}, shows it.")
 def git_work_tick(now=None,project_id=''):
  """The background thread's work (hubweb/maintenance._git; tests and Look now call it): every project whose time has come asks its forge what is new.
  One project's fault does not keep the others waiting. Returns how many looked."""
@@ -845,10 +856,10 @@ _WORDS=dict(new='Being added',open='At work',done='Done',sent='Sent',stuck='Need
 def _item_view(c,it,row,offer,s=None):
  s=s or _gw_settings(_gw_row(c,it['project'])); b,t=_board(c,it); it=dict(it,**_moved(it,b)); note=it['note']; F=NAMES[row['provider']]
  word='Waits for a yes' if it['state']=='open' and b=='yes' else _WORDS.get(it['state'],it['state'])
- if it['kind']=='issue' and it['state']=='done' and not note and not _closing(s,it): note=f'Done. Issues are switched off here, so no commit closes it: close it at {F} if that is right'
+ if it['kind']=='issue' and it['state']=='done' and not note and not _closing(s,it): note=f'Done. {_w(row,True).capitalize()} are switched off here, so no commit closes it: close it at {F} if that is right'
  if it['kind']=='issue' and it['state']=='done' and not note:
-  note=('Done. The commit that closes it at '+F+' waits for your yes' if offer else f'Done. The next commit that goes to {F} closes it') if _saved(c,it) else 'Done. Its pull request says that it fixes this issue, and waits for a yes' if _proposed(c,it) else 'Done, by a pull request that was merged' if _proposed(c,it,('merged',)) else f'Done without a change to the project. Close it at {F} if that is right'
- if it['kind']=='issue' and it['state']=='sent' and not note: note=f"Commit {it['sent'][:12]} says that it fixes this issue. {F} closes it when that reaches its default branch"
+  note=('Done. The commit that closes it at '+F+' waits for your yes' if offer else f'Done. The next commit that goes to {F} closes it') if _saved(c,it) else f'Done. Its pull request says that it fixes this {_w(row)}, and waits for a yes' if _proposed(c,it) else 'Done, by a pull request that was merged' if _proposed(c,it,('merged',)) else f'Done without a change to the project. Close it at {F} if that is right'
+ if it['kind']=='issue' and it['state']=='sent' and not note: note=f"Commit {it['sent'][:12]} says that it fixes this {_w(row)}. {F} closes it when that reaches its default branch"
  return dict(id=it['id'],kind=it['kind'],ref=it['ref'],title=it['title'],url=it['url'],author=it['author'],state=it['state'],word=word,note=note,task=it['task'] if t else '',board=b,tries=it['tries'],updated=it['updated'],
   answer=_cut(t['result'],20000) if t and it['kind']=='review' and it['state']=='done' else '')
 def _view(c,pid,edit=True):
@@ -860,7 +871,7 @@ def _view(c,pid,edit=True):
  forced=multi and b['people_need_yes']
  return dict(project=pid,project_name=p['name'],linked=True,provider=row['provider'],forge=NAMES[row['provider']],repo=row['repo'],branch=row['branch'],web=row['web'],settings=s,on=_gw_on(s),
   rests=_why_rests(c,row,w,s) if w else '',why=w['why'] if w else '',error=w['error'] if w else '',looked=w['looked'] if w else None,next_look=w['next_look'] if w and _gw_on(s) else None,by=w['by_name'] if w else '',
-  found=_js(w['found'],{}) if w else {},items=[_item_view(c,it,row,offer,s) for it in rows],total=total,needs={k:list(v) for k,v in NEEDS[row['provider']].items()},ranges=GW_RANGES,mode='multi' if multi else 'single',
+  found=_js(w['found'],{}) if w else {},items=[_item_view(c,it,row,offer,s) for it in rows],total=total,needs={k:list(v) for k,v in NEEDS[row['provider']].items()},words=dict(zip(('issue','label'),WORDS[row['provider']])),ranges=GW_RANGES,mode='multi' if multi else 'single',
   ask_forced=bool(forced),offer=offer,board_on=bool(b['running']),edit=edit)
 def _link(c,pid):
  project(c,pid); row=_gl_row(c,pid)
@@ -873,7 +884,7 @@ def _reads(row,fn):
  except GitError as e: raise ValueError(_said(row,remote,e)) from None
 def _set_it(pid,given,user,name):
  now=time.time()
- with connect() as c: row=_link(c,pid); w=_gw_row(c,pid); old=_gw_settings(w); s=_gw_clean_settings(given,old)
+ with connect() as c: row=_link(c,pid); w=_gw_row(c,pid); old=_gw_settings(w); s=_gw_clean_settings(given,old,row['provider'])
  new=[p for p in GW_PARTS if s[p] and not old[p]]; repo=(w['repo_id'],w['place']) if w else ('','')
  if _gw_on(s) and (new or not repo[0]):
   def check(remote):
@@ -898,7 +909,7 @@ def _wake():
  GL_WAKE.set()
 def _try_it(pid,given):
  """What would become work with these choices, read now; nothing is added, sent or remembered."""
- with connect() as c: row=_link(c,pid); w=_gw_row(c,pid); s=_gw_clean_settings(given or {},_gw_settings(w))
+ with connect() as c: row=_link(c,pid); w=_gw_row(c,pid); s=_gw_clean_settings(given or {},_gw_settings(w),row['provider'])
  F=NAMES[row['provider']]; rows=[]; lacks={}; notes=[]
  def go(remote):
   ident=remote.identity(); place=_place(row,ident); head=remote.head(); cache={}
@@ -908,11 +919,11 @@ def _try_it(pid,given):
    if s['pick']=='hand': notes.append('Issues: only the ones you pick from the list')
    else:
     got,more=remote.issues(label=s['label'] if s['pick']=='label' else '',assignee=s['assignee'] if s['pick']=='assignee' else '')
-    with connect() as c: plan=_issues_plan(c,pid,place,s,got)
+    with connect() as c: plan=_issues_plan(c,pid,_place(row,ident,True),s,got)
     for what,i,it,why in plan:
      rows.append(dict(kind='issue',ref=str(i['number']),title=_line(i['title'],160),url=i['url'],author=i['author'],would=what in ('take','again'),
       why={'take':'','again':'It was opened again: its work goes back to the agent that did it','have':'It is on the board already','elsewhere':'Another project of this repository has it at work','room':why}[what]))
-    if more: notes.append('There are more of these issues than the hub reads at once: a narrower label helps')
+    if more: notes.append('There are more of these '+_w(row,True)+' than the hub reads at once: a narrower '+_tag(row)+' helps')
   elif s['issues'] and not ident['issues']: notes.append(f'Issues are turned off in this repository at {F}')
   if s['builds'] and 'builds' not in lacks and head:
    with connect() as c: refs=_build_refs(c,row,head)
@@ -940,7 +951,7 @@ def _list_it(pid,what):
  if what not in ('issues','pulls'): raise ValueError('what is issues or pulls')
  with connect() as c: row=_link(c,pid)
  kind='issue' if what=='issues' else 'review'; ident,(rows,more)=_reads(row,lambda r:(r.identity(),r.issues(most=1) if what=='issues' else r.pulls()))
- place=_place(row,ident); out=[]
+ place=_place(row,ident,what=='issues'); out=[]
  with connect() as c:
   ours={n for n,_,_ in _hub_pulls(c,row)} if kind=='review' else set()
   for i in rows:
@@ -956,13 +967,13 @@ def _take_it(pid,what,number,name):
  now=time.time()
  with connect() as c: row=_link(c,pid); s=_gw_settings(_gw_row(c,pid)); F=NAMES[row['provider']]
  def go(remote):
-  ident=remote.identity(); place=_place(row,ident)
+  ident=remote.identity(); place=_place(row,ident,what=='issue')
   if what=='issue':
    i=remote.issue(number)
-   if not i: raise ValueError(f'There is no issue #{number} in {row["repo"]}')
+   if not i: raise ValueError(f'There is no {_w(row)} #{number} in {row["repo"]}')
    if not i['open']: raise ValueError(f'Issue #{number} is closed at {F}')
    with connect() as c:
-    if _elsewhere(c,pid,place,'issue',number): raise ValueError(f'Another project of this repository has issue #{number} at work')
+    if _elsewhere(c,pid,place,'issue',number): raise ValueError(f'Another project of this repository has {_w(row)} #{number} at work')
     it=_at(c,pid,'issue',number)
     if it and it['state'] in ('open','new') and _board(c,it)[0] in GW_WORKING+('needs_you',): raise ValueError(f'Issue #{number} is on the board already')
     if it and it['state'] in GW_ACTIVE: _put(c,it['id'],now,state='closed')   # done before, and wanted again

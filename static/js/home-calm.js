@@ -3,7 +3,7 @@
    failed deploys, checks to run again and files not saved for long), Continue (the last task or project you can open, with Resume, or how to
    start on a new hub), In progress, Recent changes and Computers. static/js/home.js reads for them and puts them on the page.
    An unknown stays unknown: never "caught up" from data that is missing.
-   One New menu (task, project, task for a person, example, page of widgets) stands in for the header's two buttons on Home.
+   One New menu (task, project, task for a person, idea, your work, example, page of widgets) stands in for the header's two buttons on Home.
    Every top-level name here starts with hc. Nothing here uses innerHTML. */
 /* ---- UI-07: one New menu ---- */
 function hcNewMenu(){
@@ -19,10 +19,12 @@ function hcNewMenu(){
   b.onclick=async()=>{
     if(!menu.hidden)return close(false);
     const who=typeof portalWho==='function'?await portalWho():null,items=[];
+    if(typeof fpOpen==='function'&&fpMay(who))items.push(item('Say what you want to make','From an idea to a plan, a project and its first work',()=>fpOpen()));   // 1.331.0
     if(!who||typeof portalMay!=='function'||portalMay('board_task_add',who))items.push(item('New task','Ask an agent to do something in a project',()=>homeContinueProject()));
     items.push(item('New project','A place for your files, notes and tasks',()=>$('new-project').click()));
     if(typeof pplGive==='function'&&(!who||portalMay('people_task_add',who)))items.push(item('Task for a person','For you, somebody here or somebody without an account',()=>pplGive()));   // 1.259.0
     if(typeof qnOpen==='function'&&qnMay('quick_note_add',who))items.push(item('Quick note','Keep a thought, a link or a picture, and sort it later',()=>qnOpen()));   // 1.292.0
+    if(typeof bwOpen==='function'&&bwMay(who))items.push(item('Bring your work over','From Notion, Trello, a spreadsheet or a pasted list',()=>bwOpen()));   // 1.331.0
     if(typeof exampleOpen==='function')items.push(item('Try an example','A practice project in this browser: nothing is saved or spent',()=>exampleOpen()));
     if(typeof wpNew==='function'&&wpNew.can())items.push(item('Page of widgets','A page of its own beside Home',()=>wpNew()));   // 1.244.0 (static/js/widget-pages.js)
     menu.replaceChildren(...items);menu.hidden=false;b.setAttribute('aria-expanded','true');items[0]?.focus();
@@ -147,9 +149,11 @@ Object.assign(HOME_DRAW,{
 /* Someone new: nothing to continue yet. */
 function hcWelcome(){
   const panel=homePanel('What would you like to do?'),acts=el('div',undefined,'actions start');panel.classList.add('hc-first');
-  panel.append(el('p','Try a practice project first (no agent, no cost, nothing saved), start your own, or connect a computer that already has work.','muted'));
-  if(typeof exampleOpen==='function')acts.append(homeButton('Try an example',()=>exampleOpen(),'primary sm'));
-  acts.append(homeButton('Start a project',()=>typeof exampleStartProject==='function'?exampleStartProject():$('new-project').click(),'sm'));
+  const say=typeof fpOpen==='function'&&fpMay();   // 1.331.0: one clear way in; the rest stands beside it
+  panel.append(el('p',say?'Say what you want to make. You get a short plan to correct first, then a project with its first work.':'Try a practice project first (no agent, no cost, nothing saved), start your own, or connect a computer that already has work.','muted'));
+  if(say)acts.append(homeButton('Say what you want to make',()=>fpOpen(),'primary sm'));
+  if(typeof exampleOpen==='function')acts.append(homeButton('Try an example',()=>exampleOpen(),say?'sm':'primary sm'));
+  if(!say)acts.append(homeButton('Start a project',()=>typeof exampleStartProject==='function'?exampleStartProject():$('new-project').click(),'sm'));
   if($('connections-tab')&&!$('connections-tab').hidden)acts.append(homeButton('Open existing work',()=>connections()));
   panel.append(acts);return panel;
 }

@@ -12,6 +12,7 @@ Open **Quick notes** in any of these ways:
 - The key **q** on any page, while you are not typing somewhere.
 - **Jump to** (Ctrl K, or ⌘ K on a Mac): type `note`. If you type a few words that match little else, the last line is **Keep as a note**, which keeps those words at once.
 - The share sheet of your phone. See below.
+- Many at once, from Notion or a list: [Bring your work over](bring-your-work.md).
 
 Write, and press **Keep** or Ctrl Enter (⌘ Enter on a Mac). Pictures and files go in with **Add files**, by paste or by drop: up to ten a note, 10 MB each and 25 MB together. The project
 is optional. What you typed stays in this browser until it is kept, also when you close the pop-up or lose the connection.

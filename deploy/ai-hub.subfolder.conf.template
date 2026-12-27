@@ -122,7 +122,8 @@ location ^~ /ai/admin-api/ {
     proxy_set_header Authorization $http_authorization;
 }
 # The issue tracker webhooks (hub 1.66.0, docs/trackers.md): Jira and Linear post here when an issue gets the link's label or a comment, each
-# request signed with the link's webhook secret (X-Hub-Signature or Linear-Signature). A separate top-level location so it does NOT get the
+# request signed with the link's webhook secret (X-Hub-Signature or Linear-Signature), and Azure DevOps with that
+# secret as the password of its Basic sign-in, so the Authorization header must go through. A separate top-level location so it does NOT get the
 # basic login or the web-token header the /ai/ block injects; the hub refuses any request whose signature, time or replay check fails, and it
 # reads the issue itself with the link's own token.
 location ^~ /ai/trackers/ {

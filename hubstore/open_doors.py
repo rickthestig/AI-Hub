@@ -22,9 +22,9 @@ OW_MAX=1000           # rows in one answer, those that deserve a look first
 OW_NAME=100
 OW_GROUPS=dict(address='Whoever has the address',service='Programs and services with a key of their own',key='Your computers and connected apps')
 OW_WEIGHT=dict(gone=4,unused=2,noend=1)
-OW_KINDS=dict(share='Share link',progress='Progress page',outside='Address that starts work',calendar='Calendar address',preview='Opened preview',feed='Public marketplace',
+OW_KINDS=dict(share='Share link',progress='Progress page',online='Page online',outside='Address that starts work',calendar='Calendar address',preview='Opened preview',feed='Public marketplace',
  chat='Chat app',chat_account='Linked chat account',tracker='Issue tracker',api='Admin API key',scim='Provisioning token',sso='Sign-in provider',hub='Project shared with another hub',
- job='Job for another hub',market='Marketplace key',plugin='Plugin read key',window='Window for new apps',desktop='Desktop app alerts',app='Connected app',key="Computer's key")
+ job='Job for another hub',market='Marketplace key',plugin='Plugin read key',window='Window for new apps',desktop='Desktop app alerts',app='Connected app',key="Computer's key",invite='Invite link')
 _HUB_NAMES={'','the hub account','you (portal)','you','portal','an owner','an account from the hosting platform'}
 
 def _name(v,other=''): return _cut(redact(' '.join(str(v or '').split())),OW_NAME) or other
@@ -37,7 +37,7 @@ def _n(n,word): return f'{n} {word}'+('' if n==1 else 's')
 class _Look:
  """One reading: who asks, what they may open, and the rows so far."""
  def __init__(self,c,actor,now):
-  self.now=now; self.role=(actor or {}).get('role') or 'owner'; self.owner=self.role=='owner'; self.actor=actor; self.multi=_multi_user(c); self.doors=[]; self.sends=[]; self.hidden=0; self.pages=dict(share=0,progress=0); self.reopens=0
+  self.now=now; self.role=(actor or {}).get('role') or 'owner'; self.owner=self.role=='owner'; self.actor=actor; self.multi=_multi_user(c); self.doors=[]; self.sends=[]; self.hidden=0; self.pages=dict(share=0,progress=0,online=0); self.reopens=0
   self.projects={r['id']:r['name'] for r in c.execute('SELECT id,name FROM projects').fetchall()}
   self.people={r['id']:(r['name'],bool(r['disabled'])) for r in c.execute('SELECT id,name,disabled FROM users').fetchall()}; self.here={' '.join(n.split()).casefold() for n,off in self.people.values() if not off}
   self.mine=None
@@ -88,6 +88,13 @@ def _shares(c,x):
   return f"Reads the files of {_n(n,'folder')}" if n else 'Reads the files of the project' if not r['revision'] else f"Reads the files of revision {r['revision']}"
  _pages(c,x,'share_links','share',lambda r:lets(r)+(' and the list of saves' if _json(r['options'],{}).get('history') else ''),lambda r:('share_link_off',dict(id=r['id'])),'share-links-panel')
 def _progress(c,x): _pages(c,x,'progress_pages','progress',lambda r:'Reads the page an owner wrote about how it goes',lambda r:('progress_off',dict(id=r['id'])),'progress-pages-panel')
+def _online(c,x):   # 1.333.0
+ from hubstore.online_pages import _on_conf
+ on=_on_conf(c)['on']; why='Pages online are off: turning them on opens this again'
+ for r in c.execute(f'SELECT id,project,name,revision,first,by,last_view,expires FROM online_pages WHERE {_OPEN} ORDER BY first DESC',(x.now,)).fetchall():
+  by,gone=x.said(r['by']); x.pages['online']+=on and r['project'] in x.projects
+  x.add('address','online',r['id'],r['name'],f"Shows a page of the project, as of revision {r['revision']}",by,gone,r['project'],r['first'],r['last_view'],True,r['expires'],True,'open' if on else 'switch','' if on else why,('online_down',dict(id=r['id'])),
+   'The page is gone for everybody. An owner can put it back.',dict(project=r['project'],panel='online-pages-panel'))
 def _outside(c,x):
  from hubstore.outside import _od_closed
  for r in c.execute("SELECT * FROM outside_doors WHERE state<>'off' ORDER BY made DESC").fetchall():
@@ -160,6 +167,14 @@ def _sso(c,x):
   held='' if x.multi or r['id'] in linked else 'This hub is for one person, and no account of yours is linked there'
   x.add('service','sso',r['id'],d.get('name'),('Signs people in'+(', new ones too' if d.get('create_people') else ', those you invited')) if x.multi else "Signs the hub's own account in",made=r['created'],last=used.get(r['id']),state='held' if held else 'open',why=held,
    go=dict(tab='people',panel='settings-sso'))
+def _invites(c,x):
+ """1.332.0: open invite links, each worth one passkey for one person (hubstore/invites.py). The passkeys people made are their sign-ins: Settings, People."""
+ from hubstore.invites import _inv_dead
+ go=dict(tab='people',panel='settings-invites')
+ for r in c.execute("SELECT * FROM invite_links WHERE state='open' AND expires>? ORDER BY created DESC",(x.now,)).fetchall():
+  by,gone=x.said(r['by_name']); name,_=x.person(r['user']); dead=_inv_dead(c,r,x.now)
+  x.add('address','invite',r['id'],f'Invite for {name}','Lets one person make a passkey and sign in as '+name+(', with a code' if r['code'] else ', without a code'),by,gone,'',r['created'],None,False,r['expires'],True,'held' if dead else 'open',dead[:1].upper()+dead[1:],
+   ('invite_link_withdraw',dict(id=r['id'])),'The link never opens again. The person stays on the hub without a way in until an owner makes a new one.',go)
 def _hubs(c,x):
  for r in c.execute('SELECT s.*,t.last_seen,t.read_only,t.expires FROM peer_shares s JOIN tokens t ON t.id=s.key ORDER BY s.created DESC').fetchall():
   if r['expires'] and r['expires']<=x.now: continue
@@ -222,8 +237,8 @@ def _git(c,x):
  for r in c.execute('SELECT project,provider,api,repo,state,why,last_ok FROM git_links ORDER BY created DESC').fetchall():
   x.send('Git link',r['repo'],_host(r['api']),r['last_ok'],'on' if r['state']=='on' else 'paused',r['why'],r['project'],dict(project=r['project'],panel='git-link-panel'))
 
-OW_PARTS=(('share links',_shares),('progress pages',_progress),('addresses that start work',_outside),('calendar addresses',_calendars),('opened previews',_previews),('the marketplace',_market),('chat apps',_chat),('issue trackers',_trackers),
- ('admin API keys',_api),('provisioning tokens',_scim),('sign-in providers',_sso),('other hubs',_hubs),('plugins that read data',_plugins),('the window for new apps',_window),('desktop apps',_desktops),('computers and apps',_keys),('event webhooks',_webhooks),('Git links',_git))
+OW_PARTS=(('share links',_shares),('progress pages',_progress),('pages online',_online),('addresses that start work',_outside),('calendar addresses',_calendars),('opened previews',_previews),('the marketplace',_market),('chat apps',_chat),('issue trackers',_trackers),
+ ('admin API keys',_api),('provisioning tokens',_scim),('sign-in providers',_sso),('invite links',_invites),('other hubs',_hubs),('plugins that read data',_plugins),('the window for new apps',_window),('desktop apps',_desktops),('computers and apps',_keys),('event webhooks',_webhooks),('Git links',_git))
 def _order(d,now): return (d['state']!='open',-sum(OW_WEIGHT[m] for m in d['marks']) if d['state']=='open' else 0,list(OW_GROUPS).index(d['group']),d['last'] or 0,d['name'].casefold(),d['id'])
 def open_doors_of(actor,brief=False,now=None):
  """{open: how many of pages and services answer now, keys: of computers and apps, look: how many deserve a look, look_keys: how many of those are keys, doors, sends, hidden, unread, ...}. brief: the numbers alone."""

@@ -683,6 +683,45 @@ DAYS_AT = r"""root => { const q = s => [...document.querySelectorAll(root + ' ' 
     picked: q('.dd-picked').length, stops: days.filter(d => d.tabIndex === 0).length, months: q('.dd-months span').map(n => n.textContent).join(' '), said: q('.dd-say').map(n => n.textContent), title: q('.dd-title').map(n => n.textContent + ' ' + at(n)), go: q('.dd-go > *').map(at), parts: q('.dd-project').map(n => at(n) + ' ' + n.querySelectorAll('li').length)}; }"""
 
 
+def online_pass(browser, url, out, problems):
+    """1.333.0: Put it online (static/js/online.js, hubweb/online_site.py): the panel, the form and Settings, Security with a page that is up, and the page itself at its own
+    address in a real browser: what its script finds when it reaches for the hub. Everything here is told in advisory lines."""
+    import base64, store
+    from hubstore.db import connect
+    host = 'pages.localhost:' + url.split('://', 1)[1].split('/')[0].rsplit(':', 1)[1]; hub = json.dumps(url.rstrip('/'))
+    enc = lambda t: base64.b64encode(t.encode()).decode()
+    html = ("<!doctype html><title>Garden plan</title><link rel=stylesheet href=style.css><img src='https://tiles.example.org/a.png'><h1 id=h>Garden plan</h1><pre id=o></pre><script>(async()=>{const o={cookie:document.cookie};"
+            f"const hub={hub};try{{const r=await fetch(hub+'/api/rpc',{{method:'POST',credentials:'include',headers:{{'Content-Type':'application/json','X-AI-Request':'1'}},body:'{{\"op\":\"list_projects\"}}'}});o.call=r.status}}catch(e){{o.call='refused'}}"
+            "try{const r=await fetch('/api/rpc');o.own=r.status}catch(e){o.own='refused'}try{await navigator.serviceWorker.register('/sw.js');o.worker='set up'}catch(e){o.worker='refused'}"
+            "const f=document.createElement('iframe');f.src=hub;document.body.append(f);await new Promise(r=>setTimeout(r,800));try{o.frame=f.contentDocument?'read':'closed'}catch(e){o.frame='closed'}document.getElementById('o').textContent=JSON.stringify(o)})()</script>")
+    p = store.create_project('Garden with a page online', 'A page anybody can open')['id']
+    store.checkpoint(p, 0, 'A page', files={'site/index.html': enc(html), 'site/style.css': enc('h1{color:rgb(1,2,3)}'), 'site/sw.js': enc('1'), 'site/' + 'averyveryverylongunbrokenword' * 3 + '.txt': enc('notes')})
+    store.online_hub_set_of(None, host, None); store.online_hub_set_of(True, None, None)
+    for name in ('garden-plan', 'garden-old-' + 'x' * 30):
+        l = store.online_look_of(p, 'site/index.html', None, None, None, name, '', None); store.online_put_of(p, 'site/index.html', name, l['seen'], True, l['revision'], [r['path'] for r in l['rows'] if r['on']], [], 0, None)
+    store.online_down_of(store.online_pages_of(p, None)['pages'][0]['id'], None); store.checkpoint(p, 1, 'Another style', files={'site/style.css': enc('h1{color:red}')}); at = f'http://garden-plan.{host}/'
+    for width, scheme, touch in ((1400, 'dark', False), (820, 'light', True), (390, 'light', True), (390, 'dark', True)):
+        tag = f'{width}px {scheme} online'; ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=touch); page = ctx.new_page(); page.set_default_timeout(8000); notes = []
+        page.on('pageerror', lambda e: notes.append('script error: ' + str(e)))
+
+        def look(where):
+            page.wait_for_timeout(300); checked[0] += 1; page.screenshot(path=str(out / f'{width}-{scheme}-online-{where}.png'), full_page=True)
+            notes.extend(where + ': ' + str(x) for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]))
+        try:
+            page.goto(url); page.wait_for_load_state('networkidle'); page.evaluate('async id => { await openProject(id); }', p); page.click('#tab-settings', force=True); page.evaluate('pfAll(true)'); page.wait_for_selector('#online-pages .online-row')
+            look('panel'); page.locator('#online-pages button', has_text='Put a page online').first.click(); page.wait_for_selector('.online-form .online-files'); look('form')
+            notes.append('the form: ' + ' / '.join(page.inner_text('#online-pages .online-form').split('\n'))[:380])
+            page.evaluate("async () => { await openHubSettings('security', 'settings-share-links'); pfAll(true); }"); page.wait_for_selector('#online-hub .online-row', state='attached'); look('security')
+            if width == 1400:
+                web = ctx.new_page(); web.set_default_timeout(8000); r = web.goto(at); web.wait_for_function("document.getElementById('o').textContent"); notes.append(f"the page: {r.status}, heading {web.evaluate('getComputedStyle(h).color')}, its script found {web.inner_text('#o')}")
+                notes.append(f"the check page: {web.goto(f'http://check.{host}/').status}; the page that is down: {web.goto('http://garden-old-' + 'x' * 30 + '.' + host + '/').status}; the hub's health there: {web.goto(at + 'healthz').status}")
+        except Exception as e: notes.append(f'stopped early ({type(e).__name__}: {why(e)})')
+        ctx.close(); arranged.extend(f'{tag}: {n}' for n in notes)
+    with connect() as c:
+        for t in ('online_pages', 'online_files'): c.execute(f'DELETE FROM {t}')
+    store.online_hub_set_of(None, '', None); store.project_delete(p, p)
+
+
 def days_pass(browser, url, out, problems):
     import base64, store
     from hubstore.db import connect
@@ -1037,6 +1076,70 @@ def write_up_pass(browser, url, out, problems, store):
                 lit = page.inner_text('#ptool-body .is-lit')[:60]; press('#ptool-body .wu-acts button:has-text("Edit")'); page.wait_for_selector('#ptool-body .wu-edit textarea'); look('edit'); wide = page.evaluate("Math.round(document.querySelector('.wu-edit textarea').getBoundingClientRect().width)")
                 arranged.append(f'{tag}: {seen}; a tick: {before} then {after}; the pressed number shows: {lit}; the editor is {wide}px')
                 if seen['sideways'] > 1 or len(seen['filled']) != 1 or before == after: arranged.append(f'{tag}: NOT AS EXPECTED, see the line above')
+            except Exception as e: arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+            finally:
+                for x in errors: problems.append(f'{tag}: {x}')
+                ctx.close()
+
+
+def bring_work_pass(browser, url, out, problems, store):
+    """1.331.0: Bring your work over (static/js/bring-work.js): where from, a pasted list with long words, what was made, and taken out again. As write_up_pass."""
+    long = 'averyveryverylongunbrokenword' * 3
+    for width in (390, 980, 1400):
+        for scheme in ('dark', 'light'):
+            touch = width == 390
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=touch); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} bring work'
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('dialog', lambda d: d.dismiss())
+
+            def look(where):
+                checked[0] += 1; page.wait_for_timeout(250); page.screenshot(path=str(out / f'{width}-{scheme}-bring-work-{where}.png'))
+                for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+                errors.clear()
+            try:
+                press = page.tap if touch else page.click
+                page.goto(url); page.wait_for_function("typeof bwOpen === 'function' && bwMay()"); page.evaluate('bwOpen()'); page.wait_for_selector('#bw-text'); look('from')
+                words = 'Task\tNotes\tDone\nPaint ' + long + '\tWhite, twice. ' + long + '\t\nDig the hole\tBy the fence\t\nCall Ann\t\tyes\n'
+                page.fill('#bw-text', words); press('#bw-body button:has-text("Look at what I pasted")'); page.wait_for_selector('#bw-go:not([disabled])'); look('pick')
+                seen = page.evaluate("""() => { const b = document.getElementById('bw-body'); return {sideways: b.scrollWidth - b.clientWidth, rows: b.querySelectorAll('.bw-row').length, ticked: b.querySelectorAll('.bw-row input:checked').length, go: document.getElementById('bw-go').textContent} }""")
+                press('#bw-go'); page.wait_for_selector('.bw-made'); look('made'); made = page.inner_text('.bw-made'); press('#bw-actions button:has-text("Undo all of it")'); page.wait_for_selector('#bw-text'); page.wait_for_function("document.getElementById('bw-said').textContent"); gone = page.inner_text('#bw-said')
+                arranged.append(f'{tag}: {seen}; {made} {gone}')
+                if seen['sideways'] > 1 or seen['rows'] != 3 or seen['ticked'] != 2 or seen['go'] != 'Make 2 paused tasks' or not gone.startswith('2 paused tasks taken out'): arranged.append(f'{tag}: NOT AS EXPECTED, see the line above')
+            except Exception as e: arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
+            finally:
+                for x in errors: problems.append(f'{tag}: {x}')
+                ctx.close()
+
+
+def first_plan_pass(browser, url, out, problems, store):
+    """1.331.0: Say what you want to make (static/js/first-plan.js): its address, the questions, the plan with a long guess, and what is there afterwards. As write_up_pass."""
+    long = 'averyveryverylongunbrokenword' * 3
+    for width in (390, 980, 1400):
+        for scheme in ('dark', 'light'):
+            touch = width == 390
+            ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=touch); page = ctx.new_page(); page.set_default_timeout(10000); errors = []; tag = f'{width}px {scheme} first plan'
+            page.on('pageerror', lambda e: errors.append('script error: ' + str(e)))
+            page.on('dialog', lambda d: d.dismiss())
+
+            def look(where):
+                checked[0] += 1; page.wait_for_timeout(250); page.screenshot(path=str(out / f'{width}-{scheme}-first-plan-{where}.png'))
+                for x in page.evaluate(PROBE, [MIN_CONTROL, ROWS]) + errors: problems.append(f'{tag} {where}: {x}')
+                errors.clear()
+            try:
+                press = page.tap if touch else page.click
+                with store.connect() as c: c.execute('DELETE FROM first_plans')
+                page.goto(url + '#make'); page.wait_for_selector('#fp-what'); look('ask'); at = page.evaluate('location.hash')
+                page.fill('#fp-what', 'A page with our recipes ' + long); press('#fp-dialog .fp-chip:has-text("Anyone")'); press('#fp-actions button.primary'); page.wait_for_selector('.fp-steps')
+                with store.connect() as c:
+                    r = c.execute('SELECT id,plan FROM first_plans').fetchone(); plan = json.loads(r['plan']); plan.update(guesses=['It needs no accounts, ' + long], later=['Pictures']); plan['steps'][1]['title'] += ' ' + long
+                    c.execute('UPDATE first_plans SET plan=? WHERE id=?', (json.dumps(plan), r['id']))
+                page.reload(); page.wait_for_selector('.fp-guess'); look('plan'); page.evaluate("document.querySelectorAll('.fp-step details').forEach(d => d.open = true)"); page.evaluate("document.getElementById('fp-body').scrollTop = 1e6"); look('plan-foot')
+                seen = page.evaluate("""() => { const b = document.getElementById('fp-body'), d = document.getElementById('fp-dialog').getBoundingClientRect(); return {dialog: [Math.round(d.width), Math.round(d.height)], sideways: b.scrollWidth - b.clientWidth, steps: b.querySelectorAll('.fp-step').length,
+                  filled: [...document.querySelectorAll('#fp-dialog button.primary')].map(x => x.textContent), buttons: [...document.querySelectorAll('#fp-actions button')].map(x => Math.round(x.getBoundingClientRect().height)), price: [...b.querySelectorAll('.fp-price .fp-chip')].map(x => Math.round(x.getBoundingClientRect().width))} }""")
+                press('#fp-actions button:has-text("start later")'); page.wait_for_selector('.fp-done'); look('after'); said = page.inner_text('#fp-dialog .fp-said')
+                press('#fp-actions button:has-text("Open the project")'); page.wait_for_function("document.body.dataset.view === 'detail'"); page.keyboard.press('Escape')
+                arranged.append(f'{tag}: address {at}; {seen}; afterwards: {said}')
+                if at != '#make' or seen['sideways'] > 1 or seen['filled'] != ['Make it and start'] or 'Nothing runs yet' not in said: arranged.append(f'{tag}: NOT AS EXPECTED, see the line above')
             except Exception as e: arranged.append(f'{tag}: this pass stopped early ({type(e).__name__}: {why(e)})')
             finally:
                 for x in errors: problems.append(f'{tag}: {x}')
@@ -1993,9 +2096,9 @@ def passes(part, browser, url, out, problems, store):
     return {
         'base': [('glass', lambda: glass_pass(b, u, o, p)), ('home', lambda: home_pass(b, u, o, p)), ('tablet', tablet_too), ('arrange', lambda: arrange_pass(b, u, o, p)), ('explorer', lambda: explorer_pass(b, u, o, p)),
                  ('board drag', lambda: board_drag_pass(b, u, o, arranged)), ('widgets', lambda: widgets_pass(b, u, o)), ('talk', lambda: talk_pass(b, u, o))],   # board drag: printed, never part of problems
-        'quick': [('quick notes', lambda: notes_pass(b, u, o, p)), ('lines', lambda: lines_pass(b, u, o, p, s))],   # 1.292.0, 1.293.0
+        'quick': [('quick notes', lambda: notes_pass(b, u, o, p)), ('lines', lambda: lines_pass(b, u, o, p, s)), ('first plan', lambda: first_plan_pass(b, u, o, p, s)), ('bring work', lambda: bring_work_pass(b, u, o, p, s))],   # 1.292.0, 1.293.0
         'canvas': [('canvas', lambda: canvas_pass(b, u, o, p)), ('groups', lambda: groups_pass(b, u, o, p))],   # 1.294.0, 1.295.0
-        'days': [('days', lambda: days_pass(b, u, o, p)), ('write it up', lambda: write_up_pass(b, u, o, p, s)), ('project lead', lambda: lead_pass(b, u, o, p, s)), ('file link', lambda: file_link_pass(b, u, o, p, s))],   # 1.296.0 to 1.298.0
+        'days': [('days', lambda: days_pass(b, u, o, p)), ('pages online', lambda: online_pass(b, u, o, p)), ('write it up', lambda: write_up_pass(b, u, o, p, s)), ('project lead', lambda: lead_pass(b, u, o, p, s)), ('file link', lambda: file_link_pass(b, u, o, p, s))],   # 1.296.0 to 1.298.0
         'files': [('files', lambda: files_pass(b, u, o, p, s)), ('plugin screens', lambda: plugins_pass(b, u, o, p, s)), ('own plugins', lambda: own_plugins_pass(b, u, o, s))],   # 1.299.0, 1.310.0
         'find': [('find', lambda: find_pass(b, u, o, p, s))],   # 1.300.0
         'waits': [('one after another', lambda: waits_pass(b, u, o, p, s)), ('side by side', lambda: beside_pass(b, u, o, p, s))],   # 1.301.0, 1.321.0

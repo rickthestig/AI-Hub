@@ -124,7 +124,7 @@ def _rs_open(source):
   return out,desc
  with connect() as c:
   t=next((t for t in _offsite_settings(c)['targets'] if t['id']==tid),None)
-  if not t: raise ValueError('That off-disk place is no longer set up (Status, Off-disk copies)')
+  if not t: raise ValueError('That off-disk place is no longer set up (Settings, Data, Off-disk copies)')
   key=_copy_key(c); where=label(c,t)
   row=c.execute('SELECT * FROM offsite_copies WHERE target=? AND name=?',(tid,name)).fetchone(); row=dict(row) if row else None
  if not key: raise ValueError('This hub has no key for its off-disk copies, so it cannot open one (open it with the recovery key and deploy/restore_backup.py)')
@@ -389,6 +389,7 @@ def _rs_restore_live(src,p0,live,copy,files,memories,keep_new,only_by,confirm,by
 def _rs_restore_gone(src,p0,copy,memories,confirm,by):
  pid=p0['id']
  with connect() as c:
+  if c.execute('SELECT 1 FROM project_bin WHERE project=?',(pid,)).fetchone(): raise ValueError('This project is in the bin (Projects, More, Bin): bring it back from there, or remove it there first')   # 1.328.0
   plan=_rs_plan_gone(c,src,p0,memories); need=_rs_missing(c,src,plan['hashes'])
  head=dict(id=pid,name=plan['name'],copy_name=p0['name'],live=False,copy=copy,revision=p0['revision'],bring_bytes=sum(need.values()))
  counts=dict(revisions=len(plan['history']),files=len(plan['head0']),memories=len(plan['memories']),members=len(plan['members']),groups=len(plan['groups']))

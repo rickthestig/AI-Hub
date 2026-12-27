@@ -15,8 +15,8 @@ function fxGet(key){try{return localStorage.getItem(key)||(key===FX_PROJECT_KEY?
 function fxSet(key,v){try{localStorage.setItem(key,v)}catch{}}
 /* The kinds of file: what the Type column says, and the mark and colour of the icon. */
 const FX_KINDS={code:['js JavaScript','mjs JavaScript','cjs JavaScript','ts TypeScript','jsx React','tsx React','py Python','sh Shell script','ps1 PowerShell','bat Batch file','rb Ruby','go Go','rs Rust','c C','h C header','cpp C++','cs C#','java Java','kt Kotlin','swift Swift','php PHP','sql SQL','lua Lua','r R'],
-  web:['html Web page','htm Web page','css Stylesheet','scss Stylesheet','vue Vue','svelte Svelte'],doc:['md Markdown','txt Text','pdf PDF','doc Word','docx Word','rst Text','tex LaTeX','odt Document','rtf Document','ipynb Notebook'],
-  data:['json JSON','jsonl JSON lines','yml YAML','yaml YAML','toml Settings','ini Settings','cfg Settings','conf Settings','env Settings','csv Table','tsv Table','xlsx Excel','xml XML','lock Lock file','db Database','sqlite Database'],
+  web:['html Web page','htm Web page','css Stylesheet','scss Stylesheet','vue Vue','svelte Svelte'],doc:['md Markdown','txt Text','pdf PDF','doc Word','docx Word','docm Word','pptx PowerPoint','ppt PowerPoint','rst Text','tex LaTeX','odt Document','rtf Document','ipynb Notebook'],
+  data:['json JSON','jsonl JSON lines','yml YAML','yaml YAML','toml Settings','ini Settings','cfg Settings','conf Settings','env Settings','csv Table','tsv Table','xlsx Excel','xlsm Excel','xls Excel','xml XML','lock Lock file','db Database','sqlite Database'],
   media:['png Image','jpg Image','jpeg Image','gif Image','webp Image','avif Image','bmp Image','ico Icon','svg Drawing','mp4 Video','webm Video','mp3 Audio','wav Audio','woff Font','woff2 Font','ttf Font'],
   pack:['zip Archive','gz Archive','tar Archive','7z Archive','rar Archive','whl Package','exe Program','dll Library','so Library']};
 const FX_KIND=new Map(Object.entries(FX_KINDS).flatMap(([tone,list])=>list.map(x=>{const at=x.indexOf(' ');return [x.slice(0,at),{tone,label:x.slice(at+1)}]})));

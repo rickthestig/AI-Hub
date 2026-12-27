@@ -39,13 +39,10 @@ $('archive-project').onclick=busyHandler($('archive-project'),async()=>{
 });
 $('delete-project').onclick=busyHandler($('delete-project'),async()=>{
   const id=current.id,name=current.name;
-  // hub 1.211.0 (Q-10): one pop-up that asks for the project's name (its id also works), not two browser boxes and a random id to retype
-  if(!await askTyped({title:`Delete "${name}"?`,text:'This permanently deletes the project with its whole history. This cannot be undone.',expect:name,accept:[id],
-    expectLabel:"Type the project's name to delete it: ",label:"The project's name",mismatch:'The typed name does not match, so nothing was deleted.',yes:'Delete project'}))return;
-  await api('project_delete',{project_id:id,confirm:id});
+  if(!await projectBinDelete(id,name))return;   // 1.328.0: into the bin, for 30 days (static/js/project-bin.js)
   if(current&&current.id===id){const here=currentView==='detail';current=null;if(here)view('projects')}   // 1.231.0: not when another project was opened meanwhile
   await refresh();
-  notice('Project deleted.');
+  projectBinGone(id,name);
 });
 projectMenu();
 /* ---- Project detail: storage and history ---- */

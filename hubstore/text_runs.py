@@ -28,7 +28,7 @@ from hubstore.holds import RT_GONE
 from hubstore.lookups import _key_person, _multi_user, _pc_clients, _pc_name
 from hubstore.settings import NAME_RE
 
-TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick','write_up','lead','experiment'); TEXT_AGENTS=('claude','codex','opencode')
+TEXT_CLIENT=(1,96); TEXT_KINDS=('answer','session','pick','write_up','lead','experiment','first_plan'); TEXT_AGENTS=('claude','codex','opencode')
 TEXT_PROMPT=18000; TEXT_ANSWER=8000; TEXT_DAY=60
 TEXT_LATE=600    # seconds after a computer took one: its own limit is six minutes, so it is not coming any more
 TEXT_WAIT=900    # seconds nobody took one

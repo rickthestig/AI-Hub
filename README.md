@@ -19,7 +19,7 @@
 - **Across people:** switch the hub to more than one person and add people with roles. Per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
 - **Around the work:** hand a goal to the agent board and it is planned, done, reviewed and checked, with a price limit you set. The hub keeps the history of every task, links projects to Git, watches deploys and tells you when something needs you. It runs on your own computers, with your keys kept there. [What it does](#what-it-does) lists every feature.
 
-This repository is the hub's full source: Hub 1.327.0 and client aihub-1.105.0. The package built from it for other people to run has its own README (`release/template/README.md`).
+This repository is the hub's full source: Hub 1.335.0 and client aihub-1.106.0. The package built from it for other people to run has its own README (`release/template/README.md`).
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -39,7 +39,7 @@ All three start with first-run setup: there is no default login. You create a pa
 
 Once you are in, write down the recovery key (**Settings, Security, Encryption**, Show the recovery key) and keep it somewhere other than the hub's computer. Without it, encrypted backups cannot be opened if that computer is lost.
 
-Then connect a computer. In the portal, open **Connect devices, Add a computer**, press **Download the client (ZIP)** and unzip all of it into a folder you keep. In that folder run:
+Then connect a computer. In the portal, open **Connect devices, Add a computer**, press **Download the client (ZIP)** and unzip all of it into a folder you keep. On a hub for more than one person, each person does this on their own page, under **Your computers and apps**. In that folder run:
 
 ```sh
 python3 aihub.py setup      # Windows: py aihub.py setup
@@ -66,11 +66,14 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | | |
 |---|---|
 | **Projects with history** | Every save is a revision you can compare, name, download and restore, whole or file by file, and the portal shows, edits, moves and removes files with **Undo**. One search covers projects, files, notes, memories, skills and handoffs, and **Replace** changes a text across a whole project in one save. Guides: [diagrams in Markdown](docs/diagrams.md), [find anything, replace everywhere](docs/find-and-replace.md). |
+| **Word, Excel and PowerPoint** | Press a `.docx`, `.xlsx` or `.pptx` file in a project and read it in the hub: headings, tables, pictures, comments and tracked changes; one sheet at a time with dates and the sums the file saved; slides with their speaker notes. Your browser takes the file apart, so macros never run, nothing outside it is loaded and the file is not changed. See [`docs/office-files.md`](docs/office-files.md). |
 | **Projects in groups** | Give projects a group, a colour and a mark, and Projects folds them into groups, with **Other projects** for the rest. **Sort into groups** suggests groups and archives projects without a save for 90 days, with **Undo** after each step. See also [`docs/projects-in-groups.md`](docs/projects-in-groups.md). |
+| **Say what you want to make** | Four plain questions, then a short plan you correct, and a project with its first work on the board under one price limit; a model on your computer, an agent on your plan or no AI writes the plan, and nothing is made before you say so. See [`docs/say-what-you-want.md`](docs/say-what-you-want.md). |
 | **Work together** | Every version of every file with who saved it, saves on an older revision merged line by line, file, folder and section locks, and an agent scratchpad for intents, notes and questions. See [`docs/design-teamwork.md`](docs/design-teamwork.md). |
-| **More than one person** | Add people as maintainers, members or viewers, with keys that reach only their own projects, while a one-person hub keeps team settings out of the way. Each person sees their own keys, computers and apps, and chooses how dates, times and money are written. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md). |
+| **More than one person** | Add people as maintainers, members or viewers, with keys that reach only their own projects, while a one-person hub keeps team settings out of the way. Each person sees their own keys, computers and apps, downloads the client on their own page, and chooses how dates, times and money are written. Somebody can join with an invite link and a passkey of their own, without a company sign-in, once an owner turns it on. Single sign-on and SCIM: [`docs/team-sign-in.md`](docs/team-sign-in.md), [`docs/provisioning.md`](docs/provisioning.md); invite links: [`docs/invite-links.md`](docs/invite-links.md). |
 | **Computers and handoffs** | Computers sign in with a code you approve; hand a project or a prompt to another computer, run it on a schedule or write to an agent from **Talk**, and when an agent hits its usage limit the next one goes on (`client/modelswitch.py`). Syncing merges and settles one conflicting file at a time. Guides: [not saved yet](docs/not-saved-yet.md), [undo on a computer](docs/undo-on-a-computer.md), [computers that update by themselves](docs/updates-by-themselves.md), [client updates that you sign](docs/signed-updates.md). |
 | **Quick notes** | Press **q** on any page to keep a thought, a link or a picture before you know where it belongs; it stays in the browser even if the connection drops. **Sort** turns it into a board task, a task for a person, a memory or a line in a project file. See also [`docs/quick-notes.md`](docs/quick-notes.md). |
+| **Bring your work over** | A Notion or Trello export, a spreadsheet or CSV, a file of text or a pasted list becomes quick notes and paused tasks, picked one by one, and one press takes the whole import out again later. See [`docs/bring-your-work.md`](docs/bring-your-work.md). |
 | **Type it once** | Type `/` where you write to an agent or a person to put in a text you keep or a saved prompt with `{{blanks}}`, kept in **Settings, General, My words** where no agent or model reads them. What you were writing comes back after a reload or a closed tab. See also [`docs/my-words.md`](docs/my-words.md). Guides: [prompts with blanks and task templates](docs/prompt-blanks.md). |
 | **Wake a sleeping computer** | With `python aihub.py wake on` at a computer that sleeps and at one that is always on, the sleeping one is woken when work waits for it, or when you press **Wake it** in **Computers**. Off until you switch it on, and never in your quiet hours. See [`docs/other-computers.md`](docs/other-computers.md#wake-a-computer-when-work-waits). |
 | **Skills and memories** | A shared, versioned skill store that computers follow by tag or name, and memories per project or hub-wide, each with a history that brings back one saved over or deleted ([`docs/memories.md`](docs/memories.md)). `brief_me` gives an agent the state, memories, skills and locks in one call. See [`docs/design-skills-and-state.md`](docs/design-skills-and-state.md). |
@@ -87,8 +90,8 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Widgets** | Home is one page of widgets, and Status and a person's own page start with a section of panels. **Arrange** moves and resizes them with a mouse, a finger or the keys. See also [`docs/widgets.md`](docs/widgets.md). Guides: [the UI redesign](docs/ui-redesign.md). |
 | **Day by day** | **Projects**, **Days** shows what happened across your projects on a day or in a week (tasks finished, what went live, saves, memories kept and costs), for all projects, a group or one. **Copy as text** turns it into Markdown without asking a model. See also [`docs/day-by-day.md`](docs/day-by-day.md). |
 | **Plugins** | Add widgets, agents, repeating board jobs and screens of their own without changing the hub's code, after reading what a plugin brings and approving each permission. The Agent Kit, the **Research library** and **Point and fix** come with the hub, the last two off until an owner turns them on. See [`docs/plugins.md`](docs/plugins.md). |
-| **Pages people outside can open** | A share link shows one project read-only to someone with no way into the hub, and **Show progress to someone** makes a page anyone opens on a phone, with steps that follow the board and never files, costs or errors. Both are off until an owner makes one. See [`docs/share-links.md`](docs/share-links.md) and [`docs/progress-page.md`](docs/progress-page.md). |
-| **Open to the outside** | **Settings, Security, Open to the outside** lists every way into your hub that somebody opened, from share links to computer keys, with who opened it and when it was last used. Each can be closed there, and an owner can **Close every link and page** at once. See also [`docs/open-to-the-outside.md`](docs/open-to-the-outside.md). |
+| **Pages people outside can open** | A share link shows one project read-only to someone with no way into the hub, and **Show progress to someone** makes a page anyone opens on a phone, with steps that follow the board and never files, costs or errors. Both are off until an owner makes one. **Put it online** gives a web page an agent made an address anyone can open, on a domain apart from the hub's, once an owner sets one up; it stays as you put it there until you press **Update**, and one press takes it down. See [`docs/share-links.md`](docs/share-links.md), [`docs/progress-page.md`](docs/progress-page.md) and [`docs/put-it-online.md`](docs/put-it-online.md). |
+| **Open to the outside** | **Settings, Security, Open to the outside** lists every way into your hub that somebody opened, from share links and pages online to computer keys, with who opened it and when it was last used. Each can be closed there, and an owner can **Close every link and page** at once. See also [`docs/open-to-the-outside.md`](docs/open-to-the-outside.md). |
 | **Compliance evidence** | A report of what the hub's own settings and records show for SOC 2 and FedRAMP High (NIST SP 800-53), each control marked set up, partly, off or not built, to download as JSON, CSV or Markdown for an auditor. Evidence, not a verdict. See [`docs/compliance-evidence.md`](docs/compliance-evidence.md). |
 | **Signed audit trail** | Every new entry of the audit trail carries the hub's signature, from a key kept out of the database and its backups, so a change made directly in the database shows; **Check the chain** checks them all. See also [`docs/signed-audit-trail.md`](docs/signed-audit-trail.md). |
 | **Sign-in rules** | Rules in **Settings, Security, Access and API** tighten how anyone signs in: a notice first, shorter sessions, passkeys only, a check of new passwords against known leaks, and turning off people nobody has seen for a while. Each is off until an owner changes it. See [`docs/signin-rules.md`](docs/signin-rules.md). |
@@ -107,10 +110,10 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Clash screen** | When two agents change the same lines, the refused save is kept, and the clash screen shows both versions so you keep one side, both or your own text. Clashes also show in Approvals. See [`docs/clashes.md`](docs/clashes.md). |
 | **Dependency tracker** | Each project's packages and versions, checked against the public registries and the OSV database for newer versions and known security issues, after a save or on a schedule. See [`docs/dependencies.md`](docs/dependencies.md). Guides: [new packages](docs/new-packages.md). |
 | **Deploy targets** | Computers whose owner allows it (`aihub.py deploys docker on`) offer their Docker Compose stacks for a project to deploy to. The computer checks the compose file and every file it opens, all from the project itself, starts only the project's services and puts the old images back if the start fails. See [`docs/deploy-targets.md`](docs/deploy-targets.md). Guides: [previews on other devices](docs/open-previews.md). |
-| **Git link** | A project linked both ways to a GitHub or GitLab branch: saves become commits, commits come back, pull requests for chosen keys, checks on a branch first and SSH-signed commits. With ask before sending, Git gets nothing beyond the revision you approved, and names that differ only in capital letters stay in Git without stopping the rest. See [`docs/git-link.md`](docs/git-link.md). |
+| **Git link** | A project linked both ways to a GitHub, GitLab or Azure DevOps branch: saves become commits, commits come back, pull requests for chosen keys, checks on a branch first and SSH-signed commits (GitHub). With ask before sending, Git gets nothing beyond the revision you approved, and names that differ only in capital letters stay in Git without stopping the rest. See [`docs/git-link.md`](docs/git-link.md). |
 | **README refresh and release notes** | When a version rises, an agent brings the README up to date and writes the version's commit message and release notes, and the push to Git waits for it. A README that has grown is shortened every 20 versions, with what stands nowhere else moved to an archive page. See [`docs/readme-refresh.md`](docs/readme-refresh.md). |
 | **Automation recipes** | A routine can do a set job on one project, such as a status, a summary of changes or a README proposal, on a schedule, after a save or when checks fail. A recipe can also carry a flow of board tasks, side by side or one after another, with conditions and recovery steps. See [`docs/recipes.md`](docs/recipes.md). Guides: [everything that runs by itself](docs/runs-by-itself.md). |
-| **Work from GitHub or GitLab** | In a project with a Git link, labelled issues, failed checks and comments on the hub's pull requests become work on the board, and a commit you approved closes the issue. Off until you switch it on. See [`docs/git-work.md`](docs/git-work.md). |
+| **Work from GitHub, GitLab or Azure DevOps** | In a project with a Git link, labelled issues (work items at Azure DevOps), failed checks and comments on the hub's pull requests become work on the board, and a commit you approved closes the issue. Off until you switch it on. See [`docs/git-work.md`](docs/git-work.md). |
 | **When this happens, do that** | Rules for a project: when a deploy, a check or a routine fails, board work needs you, files change or nothing was saved for a while, add a board item, run a routine, start a flow or send an alert. Try a rule on the past days first; none exists until a person makes one. See [`docs/event-rules.md`](docs/event-rules.md). |
 | **Send later, and the week** | A quick task or a saved prompt sent once at a time you pick or when an agent's usage limit resets, board tasks that wait for a time, and seven days of everything that is planned. See [`docs/send-later.md`](docs/send-later.md) and [`docs/week.md`](docs/week.md). |
 | **See it in your calendar** | The bell, **Coming up**, **See it in your calendar** makes an address your calendar app reads, with the next 14 days of planned work in fixed words unless you tick **Show the names**. Off until an owner makes one. See [`docs/week.md`](docs/week.md). |
@@ -123,8 +126,9 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Write it up** | Turn a project's real history into lines for a CV, a portfolio page, a status update or a handover, each sentence tied to the facts behind it. **Tools**, **Write it up** gathers the facts without a model, and you untick what should stay out. See also [`docs/write-it-up.md`](docs/write-it-up.md). |
 | **Ready for agents?** | One folded line on a project's Overview says what would help an agent find its way there, such as a start page, a command that tests it or first tests, with one button for each. See [`docs/ready-for-agents.md`](docs/ready-for-agents.md). |
 | **Copy a project** | A new project from any revision of another, with its files, checks, decisions and every limit. History, board, deploys, people and secrets start empty. See [`docs/copy-a-project.md`](docs/copy-a-project.md). |
+| **The bin** | A deleted project waits in **Projects**, **More**, **Bin** for 30 days, with its files and history, memories, board, settings and members, and **Bring back** returns it, paused if it was gone more than an hour. **Remove for good** removes it at once, and a legal hold keeps a project there past 30 days. See [`docs/project-bin.md`](docs/project-bin.md). |
 | **Start from outside** | An address that a script, a phone shortcut or a service calls to start work you wrote beforehand: a task for an agent or a person, or an alert. None exists until an owner makes one, and each task for an agent waits for your yes. See [`docs/start-from-outside.md`](docs/start-from-outside.md). |
-| **Issue trackers** | Work started from a Jira or Linear issue, with the result posted back. See [`docs/trackers.md`](docs/trackers.md). |
+| **Issue trackers** | Work started from a Jira or Linear issue or an Azure Boards work item, with the result posted back. See [`docs/trackers.md`](docs/trackers.md). |
 | **Webhooks and chat** | Signed event webhooks, and approvals, quick tasks and a daily digest from Slack or Teams. See [`docs/chat-and-webhooks.md`](docs/chat-and-webhooks.md). |
 | **Admin API and metrics** | Scoped admin API keys for scripts and a metrics endpoint for Prometheus or OpenTelemetry. See [`docs/admin-api.md`](docs/admin-api.md). |
 | **Storage and standby** | SQLite by default, PostgreSQL when you set `AI_DB_URL`, and a standby hub that takes over by itself. See [`docs/postgres-and-standby.md`](docs/postgres-and-standby.md). |
@@ -223,50 +227,49 @@ python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-
 The newest five versions are below; the full notes for each version are in [`docs/releases/`](docs/releases/), and texts for older versions that have no release notes are in [`docs/readme-archive.md`](docs/readme-archive.md).
 
 <details open>
-<summary><b>1.327.0</b>: deploys and previews into Docker take every file from the project itself, client aihub-1.105.0</summary>
+<summary><b>1.335.0</b>: people on a hub for a team download the client on their own page, without a key, client unchanged (aihub-1.106.0)</summary>
 
 <br>
 
-**A compose file can no longer reach into the rest of the computer: a deploy or a preview reads only files inside the project's own folder, and one that would pull in a file from elsewhere is refused before anything starts.** See [`docs/releases/1.327.0.md`](docs/releases/1.327.0.md).
+**Everybody who signs in to a hub for a team can now download the client on their own page, so they connect a computer without asking an owner, and the download holds no key.** See [`docs/releases/1.335.0.md`](docs/releases/1.335.0.md).
 
 </details>
 
 <details>
-<summary><b>1.326.0</b>: docs that tidy themselves, finished notes folded to one line each and what is still open kept on one list, client unchanged (aihub-1.104.0)</summary>
+<summary><b>1.334.0</b>: Word, Excel and PowerPoint files in a project open in the hub to read, and nothing in them runs, client unchanged (aihub-1.106.0)</summary>
 
 <br>
 
-**A project's docs can keep themselves small: once the project is quiet, finished notes become one line each in the history, what they leave open goes onto one list, and old release pages fold into one page; off until you choose it in the project's Settings.** See [`docs/releases/1.326.0.md`](docs/releases/1.326.0.md).
+**Word, Excel and PowerPoint files in a project now open in the hub to read: headings, tables, pictures, comments and tracked changes; one sheet at a time with dates and the sums the file saved; slides with their speaker notes.** See [`docs/releases/1.334.0.md`](docs/releases/1.334.0.md).
 
 </details>
 
 <details>
-<summary><b>1.325.0</b>: a break-in test, an agent that tries to break into a sealed copy of a project's app and proves each hole, client aihub-1.104.0</summary>
+<summary><b>1.333.0</b>: a web page an agent made can go online at an address of its own, apart from the hub's domain, and one press takes it down, client unchanged (aihub-1.106.0)</summary>
 
 <br>
 
-**An agent can look for ways into a throwaway copy of a project's own app in a sealed box on a computer of yours, and list only the holes it could prove twice, each with its fix and a button that gives it to an agent; off until an owner turns it on for a project.** See [`docs/releases/1.325.0.md`](docs/releases/1.325.0.md).
+**A page an agent made can now go online at an address you send to anyone, on a domain apart from the hub's: the hub checks what would go first, keeps the page as you put it there until you press Update, and takes it down in one press.** See [`docs/releases/1.333.0.md`](docs/releases/1.333.0.md).
 
 </details>
 
 <details>
-<summary><b>1.324.0</b>: experiments, one question run several times in every setting, with results that say how sure they are, client aihub-1.103.0</summary>
+<summary><b>1.332.0</b>: invite somebody to a hub for more than one person with a link and a passkey of their own, without a company sign-in, client unchanged (aihub-1.106.0)</summary>
 
 <br>
 
-**Write down one question, choose what varies and how often, and the hub runs every combination several times, shows the spread of the results, says a difference only when chance is unlikely, and gives you tables and a figure for a paper; nothing runs until an owner starts one.** See [`docs/releases/1.324.0.md`](docs/releases/1.324.0.md).
+**A hub for more than one person can now invite somebody with a link: they make a passkey on their own device and sign in with it from then on, without a company sign-in, and an owner can take the link or the passkey back.** See [`docs/releases/1.332.0.md`](docs/releases/1.332.0.md).
 
 </details>
 
 <details>
-<summary><b>1.323.0</b>: agents run more smoothly: Claude Code shown at work, tests that run, ended sign-ins said, client aihub-1.102.0</summary>
+<summary><b>1.331.0</b>: say what you want to make and correct a short plan, or bring over work you already have from Notion, Trello, a spreadsheet or a list, client unchanged (aihub-1.106.0)</summary>
 
 <br>
 
-**Watch Claude Code at work in a task, see board work in Agents now and hear when a worker's sign-in has ended; questions reach a client that takes them, and agents get the programs they need to run the tests.** See [`docs/releases/1.323.0.md`](docs/releases/1.323.0.md).
+**Two ways in: a few plain questions and a short plan to correct before anything is made, and an import that turns a Notion or Trello export, a spreadsheet or a list into quick notes and paused tasks you pick.** See [`docs/releases/1.331.0.md`](docs/releases/1.331.0.md).
 
 </details>
-
 
 ## Troubleshooting and help
 

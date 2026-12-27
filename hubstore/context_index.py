@@ -75,7 +75,7 @@ for _names,_rank in (
    'deno.json'),4),
  (('makefile','dockerfile','compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml','tox.ini','pytest.ini',
    'setup.cfg','noxfile.py','jest.config.js','jest.config.ts','webpack.config.js','vite.config.js','vite.config.ts',
-   'rollup.config.js','babel.config.js','gulpfile.js','gradlew','mvnw','jenkinsfile','.gitlab-ci.yml','.travis.yml',
+   'rollup.config.js','babel.config.js','gulpfile.js','gradlew','mvnw','jenkinsfile','.gitlab-ci.yml','azure-pipelines.yml','.travis.yml',
    'appveyor.yml'),5),
 ):
  for _n in _names: ENTRY_BASE[_n]=_rank

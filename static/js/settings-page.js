@@ -168,7 +168,7 @@ const SETTINGS_SUB_OF={
   'settings-open-doors':'open','settings-agents-stop':'main','settings-encryption':'main','settings-audit':'main',
   'security-access':'access','settings-key-hygiene':'access','settings-signin-rules':'access','settings-admin-api':'access','settings-slot-hub-secrets-panel':'access','settings-share-links':'access',
   'settings-guardrails':'agents','settings-secrets':'agents','settings-planted':'agents','settings-agent-keys':'agents','settings-compliance':'comply','settings-detections':'detect','settings-flight':'flight','settings-provenance':'provenance','settings-policy-code':'policy',
-  'settings-people':'people','project-members-panel':'people','groups-panel':'signin','scim-panel':'signin','settings-sso':'signin','admins-panel':'admins','admins-glass':'admins',
+  'settings-people':'people','settings-invites':'people','project-members-panel':'people','groups-panel':'signin','scim-panel':'signin','settings-sso':'signin','admins-panel':'admins','admins-glass':'admins',
   'settings-data-retention':'keep','settings-data-holds':'keep','settings-data-export':'export','settings-data-restore':'export','settings-slot-offsite':'storage','settings-slot-gc-panel':'storage',
   'settings-teamwork-hubmode':'mode','settings-teamwork-saves':'mode','settings-teamwork-multi':'mode','settings-teamwork-locks':'locks','settings-teamwork-scratch':'locks','settings-teamwork-clashes':'locks',
   'integrations-chat':'chat','integrations-webhooks':'chat','integrations-digest':'chat','settings-trackers':'trackers'};
@@ -509,7 +509,7 @@ function settingsBuild(){
   if(typeof dataRulesBuild==='function')dataRulesBuild();   // Data: retention times, legal holds, export or delete a project or a person (static/js/data-rules.js, hub 1.55.0)
   if(typeof restoresBuild==='function')restoresBuild();   // Data: restore one project or one person from a backup (static/js/restores.js, hub 1.56.0)
   if(typeof integrationsBuild==='function')integrationsBuild();   // Integrations: event webhooks, Slack and Teams chat actions, the daily digest (static/js/integrations.js, hub 1.59.0)
-  if(typeof trackersBuild==='function')trackersBuild();   // Integrations: issue trackers, work from a Jira or Linear issue (static/js/trackers.js, hub 1.66.0)
+  if(typeof trackersBuild==='function')trackersBuild();   // Integrations: issue trackers, work from a Jira, Linear or Azure Boards issue (static/js/trackers.js, hub 1.66.0)
   if(typeof pluginsBuild==='function')pluginsBuild();   // Plugins: widgets, agents and board jobs added without changing the hub's code (static/js/plugins.js, hub 1.100.0)
   if(typeof marketBuild==='function')marketBuild();   // Plugins: the skill and plugin marketplace shared with other hubs (static/js/marketplace.js, hub 1.138.0)
   if(typeof meaningBuild==='function')meaningBuild();   // Skills and memories: search by meaning, a small local model (static/js/meaning.js, hub 1.132.0)

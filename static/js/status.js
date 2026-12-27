@@ -99,9 +99,11 @@ async function statusLoad(){
     api('handoffs_list',{limit:listWant('status-handoffs',30,200)}),
     projects.length?null:api('list_projects').then(p=>{projects=p})
   ]);
+  const few=s.checkpoints===undefined;   // 1.329.0: an admin who is no owner gets the hub's version and uptime only; the page ended in an error here
   $('status-grid').replaceChildren(
     stat('version',s.version,'',{count:false}),
-    stat('uptime',dur(s.uptime),'',{count:false}),
+    stat('uptime',dur(s.uptime),'',{count:false}));
+  if(!few)$('status-grid').append(
     stat('database size',fmtBytes(s.db_bytes),'',{sub:s.storage&&s.storage.storage==='postgres'?'PostgreSQL':''}),
     stat('free disk',fmtBytes(s.free_bytes)),
     stat('projects',s.projects,'',{sub:s.archived?`${s.archived} archived`:''}),

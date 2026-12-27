@@ -18,6 +18,7 @@ class demo_on:
    if v is None: os.environ.pop(k,None)
    else: os.environ[k]=v
   demo._forget()
+@unittest.skipIf(os.environ.get('AIHUB_TEST_POSTGRES'),'the demo hub keeps its data in SQLite and says so (docs/demo-hub.md)')
 class DemoFolderTests(unittest.TestCase):
  def folder(self): return Path(tempfile.mkdtemp())
  def test_off_does_nothing_and_on_refuses_a_real_hubs_folder(self):

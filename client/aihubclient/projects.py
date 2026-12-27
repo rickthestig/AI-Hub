@@ -635,6 +635,11 @@ def repair(hub,root,project=''):
   yours=[n for n in local if n not in manifest]
   print(f"Rebuilt the record of this folder: project {project}, revision {remote['revision']}. {len(manifest)-older} file(s) are as on the hub, {older} are an earlier version of the hub's, {len(yours)} are this folder's own work"
         +(f' ({", ".join(sorted(yours)[:20])}{", ..." if len(yours)>20 else ""})' if yours else '')+f'. No file was changed; the damaged record is .aihub/{away.name}.\nNow run aihub.py sync, then aihub.py push --summary "..."')
+def shell_note(hub,commands):
+ """aihub-1.106.0: these commands run with no shell, so an "&&" between two is handed to the first as a word and the deploy fails with an error of that
+ program. Said when the command is given, where it can still be put right; nothing is refused."""
+ words=sorted({a for c in commands for a in c if a in ('&&','||','|',';','>','>>','<','2>&1','&')})
+ if words: print('Note: these commands run without a shell, so '+', '.join(words)+' is only a word to them. Give each command on its own, in turn, or put them in a script and name that.')
 def link(hub,root,after_pull,actions):
  """Make this computer the home of the enrolled project: updates are synced here, and the commands given here run afterwards."""
  state=folder_state(hub,root,False); conf=hub.agent_config(); entry=conf['projects'].setdefault(state['project'],{})
@@ -644,6 +649,7 @@ def link(hub,root,after_pull,actions):
   name,sep,command=item.partition('=')
   if not sep or not name or not command.strip(): raise RuntimeError('--action needs NAME="command args"')
   entry.setdefault('actions',{})[name]=hub.command_list([hub.split_command(command)])
+ hub.shell_note((entry.get('after_pull') or [] if after_pull else [])+[c for i in actions for c in entry['actions'][i.partition('=')[0]]])
  hub.save(hub.AGENT_CONFIG,conf)
  hub.api('device_register',info=hub.device_info()); hub.api('home_claim',project_id=state['project'])
  print(f"This computer is now the home of {state['project']}. Start the agent with: aihub.py agent  (or: aihub.py install agent)")
@@ -666,6 +672,7 @@ def checks_set(hub,root,action,name='',commands=()):
  else:
   if not commands or any(not c.strip() for c in commands): raise RuntimeError('Give the command to run, in quotes: aihub.py checks add tests "python3 -m pytest -q"')
   checks[name]=hub.command_list([hub.split_command(c) for c in commands])
+  hub.shell_note(checks[name])
  entry=conf['projects'].setdefault(project,{}); entry.setdefault('dir',str(root))
  if checks: entry['checks']=checks
  else: entry.pop('checks',None)

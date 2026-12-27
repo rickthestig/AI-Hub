@@ -121,7 +121,7 @@ async function renderShareLinksRowsOnly(){
 /* Settings, Security, Pages people outside can open: the switch, and every share link and progress page of the hub (static/js/progress-page.js). */
 function shareLinksBuild(){
   if($('settings-share-links')||!$('settings-pane-security'))return null;
-  const p=settingsPanel('security','settings-share-links','Pages people outside can open','Pages for someone with no access to this hub, like a client, a reviewer or a recruiter: a share link shows a project\'s files, a progress page shows how it goes. Off by default: while off, none opens. Make one in a project\'s Settings tab.');
+  const p=settingsPanel('security','settings-share-links','Pages people outside can open','Pages for someone with no access to this hub, like a client, a reviewer or a recruiter: a share link shows a project\'s files, a progress page shows how it goes, and a page online is a web page an agent made. Off by default: while off, none opens. Make one in a project\'s Settings tab.');
   const body=el('div');body.id='share-links-hub';p.append(body);
   return p;
 }
@@ -140,8 +140,8 @@ async function shareLinksLoad(){
     if(open&&!await askYesNo({title:'Turn these pages on?',text:`${open} ${links+pages===1?'opens':'open'} again. Anyone who has the address can read ${links+pages===1?'it':'them'}.`,yes:'Turn them on'}))return;
     await api('share_links_hub_set',{on:true});await shareLinksLoad();notice('They are on. Make a share link or a progress page in a project\'s Settings tab.')}));
   if(g.on&&portalMay('share_links_hub_set',w))out.push(shareLinksButton('Turn all of them off','',async()=>{
-    if(!await askYesNo({title:'Turn these pages off?',text:'Every share link and every progress page stops at once. Each keeps its settings and works again when they are turned back on.',yes:'Turn them off'}))return;
-    await api('share_links_hub_set',{on:false});await shareLinksLoad();notice('They are off. No share link and no progress page opens now.');
+    if(!await askYesNo({title:'Turn these pages off?',text:'Every share link, every progress page and every page online stops at once. Each keeps its settings. Share links and progress pages work again when they are turned back on; pages online have a switch of their own.',yes:'Turn them off'}))return;
+    await api('share_links_hub_set',{on:false});await shareLinksLoad();notice('They are off. No share link, no progress page and no page online opens now.');
   }));
   const rows=el('div',undefined,'rows');
   for(const l of g.links)rows.append(shareLinksRow(l,w,shareLinksLoad,true));
@@ -149,5 +149,7 @@ async function shareLinksLoad(){
   out.push(el('h4','Share links'),rows);
   const pages=typeof progressHubRows==='function'?await progressHubRows(w,shareLinksLoad):null;if(seq!==shareLinksHubSeq)return;
   if(pages)out.push(el('h4','Progress pages'),pages);
+  const online=typeof onlineHubPart==='function'?await onlineHubPart(w,shareLinksLoad):null;if(seq!==shareLinksHubSeq)return;   // hub 1.333.0: static/js/online.js
+  if(online)out.push(online);
   body.replaceChildren(...out);
 }

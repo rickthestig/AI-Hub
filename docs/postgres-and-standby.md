@@ -22,7 +22,10 @@ a **standby hub**: a second instance of the hub that waits, and takes over by it
 - **Backups** are still SQLite files (`hub-YYYYMMDD-HHMMSS.sqlite3`), made from one consistent snapshot of the database. Off-disk copies,
   the restore drill and restoring a project or a person from a backup work as before. The Status page shows the database's size and
   "PostgreSQL" under it.
-- **Search** uses PostgreSQL's own full-text search. It finds the same words, but ranks results a little differently from SQLite.
+- **Search** uses PostgreSQL's own full-text search. It finds the same words, but ranks results a little differently from SQLite, and file search
+  minds accents: `unicode` finds "Ünïcode" on SQLite only.
+- **A NUL character** in a text (terminal output has them now and then) cannot be kept by PostgreSQL. The hub puts the replacement character (U+FFFD)
+  in its place, also when it copies a SQLite hub (1.329.0). Files keep every byte.
 - Computers, agents, connectors and the portal see no difference.
 
 ### What the database needs
@@ -185,13 +188,17 @@ also be put back as `hub.sqlite3` the same way.
 - The others are **standbys**. A standby waits before it opens its port or touches the hub's data, so it serves nothing and the proxy sends
   every request to the active instance. Background work (backups, alerts, routines, the board) runs only on the active instance.
 - When the active instance stops renewing (it crashed, hung or its machine went away), a standby takes over after `AI_FAILOVER_LEASE`
-  seconds (15 by default). A clean stop (`docker compose stop`) gives the lease up, so a standby takes over at once.
+  seconds (15 by default), plus up to a third of that until its next look and a few seconds to start; about 10 seconds more when the old one hung in the
+  middle of a write. A clean stop (`docker compose stop`, or ending the process with SIGTERM, which needs 1.329.0) gives the lease up, so a standby takes
+  over at its next look, within about 6 seconds.
 - Before it starts, the new active instance waits for any write the old one began to end; one still stuck after 5 seconds is disconnected,
   and its write is undone. From then on, the database itself refuses every write from an instance that no longer holds the lease, even if
   that instance does not know it yet. When an old instance notices it lost the lease, it stops (exit code 75), and Docker's restart policy
   starts it again as a standby.
 - What the standby protects is the hub and the machine it runs on. The database is still one server unless you run it with its own
   replication (a managed PostgreSQL, or Patroni and the like); then point `AI_DB_URL` at the address that always reaches the primary.
+- When the database itself restarts, both instances wait for it and keep their roles; calls made meanwhile answer 503, and connections it cut while
+  they were idle are opened again without an error (1.329.0).
 - Requests that are in flight when the active instance fails are lost, as they would be with one instance. For the seconds before the
   standby takes over, the proxy has no instance to send requests to (the Caddy setting below makes them wait instead).
 
@@ -311,7 +318,7 @@ other machine when one refuses the connection; during the seconds before a stand
 - The **Status** page shows "standby hubs": how many are waiting, which instance is active and how fast a standby takes over. "none
   waiting" means nothing would take over.
 - `docker compose exec hub-a python -m hubstore.ha status` lists every instance seen in the last two minutes, with its role and version,
-  and who holds the lease until when.
+  and who holds the lease until when. `gone` is one that was active and stopped answering.
 - `docker compose exec hub-a python -m hubstore.ha step-down` hands over on purpose, for maintenance on the active machine: the active
   instance stops within a few seconds and a standby takes over.
 - `python -m hubstore.ha check` is the container healthcheck above. It passes when this instance checked in recently, and when it is the
@@ -330,8 +337,8 @@ beside the database is gone: that is the takeover ([signed-audit-trail.md](signe
 
 ## Tests
 
-`python -m unittest discover -s . -p test_hub.py` runs on SQLite. The PostgreSQL cases (hub_tests/postgres_cases.py: the translator, the
-connection, the move both ways and the standby taking over) skip, saying why, when there is no PostgreSQL. Two ways to run them:
+`python -m unittest discover -s . -p test_hub.py` runs on SQLite. The PostgreSQL cases (hub_tests/postgres_cases.py and
+hub_tests/team_pg_cases.py: the translator, the connection, the move both ways and the standby taking over) skip, saying why, when there is no PostgreSQL. Two ways to run them:
 
 - `AIHUB_TEST_POSTGRES=postgres://user:password@host:5432/postgres` runs the **whole suite** on PostgreSQL, each run in a new database on
   that server that is dropped at the end. The user needs `CREATEDB`; it does not need to be a superuser.

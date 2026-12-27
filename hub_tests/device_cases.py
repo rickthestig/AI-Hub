@@ -71,7 +71,7 @@ class ComputerTests(unittest.TestCase):
   self.assertEqual((alone[0]['id'],alone[0]['enrolled']),('',False))
  def test_old_clients_are_told_to_enroll_until_they_do(self):
   m=os.urandom(6); d=self.client('Old '+m.hex(),m,{'hostname':'old','client':'aihub-1.2'},enroll=False)
-  self.assertIn('enroll',store.device_register(d,{'hostname':'old'})['notice']); self.assertIn('enroll',store.enroll_notice(d)); self.assertEqual(store.enroll_notice('web'),'')
+  self.assertIn('enroll',store.device_register(d,{'hostname':'old'})['notice']); self.assertIn('enroll',store.enroll_notice(d)); self.assertEqual(store.enroll_notice('web'),''); self.assertEqual(store.enroll_notice('oc_x'),'')
   self.assertFalse([g for g in store.computers_list() if g['id']=='pc-'+sha(m)[:12]][0]['enrolled'])
   with self.assertRaisesRegex(ValueError,'signature'): store.device_enroll(store.tokens_create('nofp')['id'],{})  # an unbound key has no computer to enroll under
   with self.assertRaises(ValueError): store.device_enroll(d,{'x':'y'*500})

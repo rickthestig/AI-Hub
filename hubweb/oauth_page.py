@@ -19,7 +19,7 @@ button.alt{background:transparent;color:var(--text);border-color:var(--line-2)}b
 .err{color:var(--danger)}#msg{min-height:1.4em;margin-top:12px}small{color:var(--muted)}
 .hub-logo{display:block;height:40px;width:auto;max-width:100%;margin:0 0 16px;object-fit:contain}
 .notice{margin:0 0 18px;padding:12px 14px;border:1px solid var(--line-2);border-radius:8px}.notice p{margin:0 0 8px;color:var(--text);white-space:pre-line}.notice p:last-child{margin:0}
-a.sso{display:block;margin-top:12px;padding:11px;text-align:center;font-weight:600;text-decoration:none;border-radius:8px;border:1px solid var(--line-2);color:var(--text)}a.sso:hover{border-color:var(--accent)}'''
+a.sso{display:block;margin-top:12px;padding:11px;text-align:center;font-weight:600;text-decoration:none;border-radius:8px;border:1px solid var(--line-2);color:var(--text)}a.sso:hover{border-color:var(--accent)}[hidden]{display:none!important}'''
 JS='''(()=>{
 const $=id=>document.getElementById(id),yes=$('notice-yes');
 if(yes)yes.onclick=()=>{$('after-notice').hidden=false;yes.hidden=true;const next=$('after-notice').querySelector('button,input,a');if(next)next.focus()};
@@ -49,6 +49,7 @@ def _static_bytes(name):
 ASSETS={'consent.css':(CSS,'text/css'),'consent.js':(JS,'text/javascript'),'palettes.css':(_static('palettes.css'),'text/css'),'theme-boot.js':(_static('js/theme-boot.js'),'text/javascript'),
         'favicon.svg':(_static('favicon.svg'),'image/svg+xml'),'favicon-32.png':(_static_bytes('favicon-32.png'),'image/png'),
         'apple-touch-icon.png':(_static_bytes('apple-touch-icon.png'),'image/png'),
+        'person-passkey.js':(_static('js/person-passkey.js'),'text/javascript'),   # 1.332.0: hubweb/invite_web.py's pages
         'keep-place.js':(_static('js/keep-place.js'),'text/javascript')}   # 1.72.0: the sign-in redirect keeps the place after the # (server.py's Guard)
 # The portal's look on every page that uses consent.css (these sign-in pages and hubweb/setup_page.py): LOOK_HEAD goes after consent.css in
 # <head>, LOOK_LAYER (the texture layer) first in <body>. ICON_HEAD is the tab icon, the same files as the portal's static/favicon.svg,

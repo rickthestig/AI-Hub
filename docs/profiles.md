@@ -19,7 +19,8 @@ add work, whether people need a yes, whether the board runs, and each person's a
 
 A computer is written as `host:<its hostname>`. Loading finds each computer by hostname. When a hostname is not on this hub, Check shows a
 box to name one of yours instead, so a profile made on a Linux server loads on a Windows desktop. A computer left unnamed is dropped with a
-warning. A list of allowed computers that would end up empty is refused, because an empty list means any computer.
+warning. A list of allowed computers that would end up empty is refused, because an empty list means any computer: Check says so and shows
+the boxes, and Load appears once you have named a computer.
 
 Projects are found by id, then by a name only one project has.
 

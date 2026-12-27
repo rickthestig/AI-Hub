@@ -166,6 +166,16 @@ def peer_job_result(device_id, job_id: str, result: dict, nonce: str = ''):
     return dict(job=job_id, state='received', note='The source hub reviews it before anything is published.')
 
 
+def _end_key(key):
+    """The job's key ends, with any key its holder made to replace it (1.329.0)."""
+    from hubstore.peer_hubs import peer_keys
+    from hubstore.tokens import tokens_revoke
+    with connect() as c: keys = peer_keys(c, key)
+    for k in keys:
+        try: tokens_revoke(k)
+        except Exception: pass
+
+
 def _transferred(c, jid):
     out = []
     for e in c.execute("SELECT at,detail FROM pj_events WHERE job=? AND kind='fetched' ORDER BY at", (jid,)):
@@ -175,7 +185,6 @@ def _transferred(c, jid):
 
 def peer_job_revoke(id: str, _actor=None):
     """Admin (owner): end a job now. Its key stops working; the answer says which files the partner had already fetched, and when."""
-    from hubstore.tokens import tokens_revoke
     now = time.time()
     with connect() as c:
         r = c.execute('SELECT * FROM pj_jobs WHERE id=?', (id,)).fetchone()
@@ -184,8 +193,7 @@ def peer_job_revoke(id: str, _actor=None):
         c.execute("UPDATE pj_jobs SET state='revoked',revoked=? WHERE id=?", (now, id))
         _event(c, id, 'revoked', 'by ' + _by(_actor))
         sent = _transferred(c, id)
-    try: tokens_revoke(r['key'])
-    except Exception: pass
+    _end_key(r['key'])
     files = sorted({f for s in sent for f in s['files']})
     return dict(id=id, state='revoked', transferred=sent,
                 explain=(f"Already with the partner hub: {len(files)} file(s) of revision {r['revision']} ({', '.join(files[:10])}), fetched "
@@ -215,9 +223,7 @@ def peer_job_review(id: str, accept: bool, note: str = '', publish_path: str = '
         c.execute('UPDATE pj_jobs SET state=?,review=?,reviewed=?,reviewed_by=?,published=? WHERE id=?',
                   ('accepted' if accept else 'rejected', _cut(str(note), 1000), time.time(), _by(_actor), published, id))
         _event(c, id, 'accepted' if accept else 'rejected', f'published as revision {published}' if published else '')
-    from hubstore.tokens import tokens_revoke
-    try: tokens_revoke(r['key'])   # reviewed: the job's key has done its work
-    except Exception: pass
+    _end_key(r['key'])   # reviewed: the job's key has done its work
     return dict(id=id, state='accepted' if accept else 'rejected', published_revision=published)
 
 
@@ -295,11 +301,13 @@ def peer_job_submit(id: str, result: dict):
         if r['state'] != 'working': raise ValueError(f"The job is {r['state']}")
     why = _check_result(json.loads(r['contract']) or dict(fields=[], max_bytes=PJ_RESULT_MAX[1]), result)
     if why: raise ValueError('The result does not keep the job\'s contract: ' + why)
-    nonce = secrets.token_hex(8)
+    nonce = hashlib.sha256((r['fingerprint'] + json.dumps(result, sort_keys=True)).encode()).hexdigest()[:16]   # 1.329.0: the same result sent again is known there
     try: got = _peer(r).rpc('peer_job_result', dict(job_id=r['remote'], result=result, nonce=nonce))
     except PeerError as e:
-        with connect() as c: c.execute('UPDATE pj_inbound SET answer=? WHERE id=?', (_cut(str(e), 400), id))
-        raise ValueError(f'The other hub did not take the result: {e}') from None
+        if '(the same one again)' in str(e): got = dict(job=r['remote'], state='received', note='The source hub had taken this result already.')   # its answer was lost on the way
+        else:
+            with connect() as c: c.execute('UPDATE pj_inbound SET answer=? WHERE id=?', (_cut(str(e), 400), id))
+            raise ValueError(f'The other hub did not take the result: {e}') from None
     with connect() as c: c.execute("UPDATE pj_inbound SET state='sent',sent=?,answer=? WHERE id=?", (time.time(), _cut(json.dumps(got), 400), id))
     return dict(id=id, state='sent', answer=got)
 

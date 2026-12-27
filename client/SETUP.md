@@ -18,7 +18,7 @@ When disconnected, run `python aihub.py push --offline --summary "Describe the c
 
 ## 1. Set up this computer
 
-Get the client from the portal: **Connect devices, Add a computer, Download the client (ZIP)**. It holds no key. Unzip all of it into a permanent tools folder **outside any project you upload**; a copy of `aihub.py` without the `aihubclient` folder cannot run `setup`, and says so. A key ZIP (same page) holds the same files plus `KEY.txt`. Never print, commit or upload `KEY.txt`, the credential-bearing ZIP or `~/.config/ai-hub/config.json`.
+Get the client from the portal: **Connect devices, Add a computer, Download the client (ZIP)**. On a hub for a team, it is on your own page: **Your computers and apps, Add a computer**. It holds no key. Unzip all of it into a permanent tools folder **outside any project you upload**; a copy of `aihub.py` without the `aihubclient` folder cannot run `setup`, and says so. A key ZIP (same page) holds the same files plus `KEY.txt`. Never print, commit or upload `KEY.txt`, the credential-bearing ZIP or `~/.config/ai-hub/config.json`.
 
 Python 3.11 or newer is needed, and no extra packages. Open a terminal in that folder:
 
@@ -120,6 +120,8 @@ cd "/path/to/project"
 python "/path/to/aihub.py" link --after-pull "COMMAND" --action NAME="COMMAND"
 python "/path/to/aihub.py" agent --once       # try once; `install agent` writes a systemd user unit (Linux)
 ```
+
+Commands run without a shell: `&&`, `|` and `>` are only words to them. Give `--after-pull` once for each command, in turn (the first that fails ends the deploy), or name a script (client aihub-1.106.0 says so when it sees one).
 
 `link` records the folder, `--after-pull` commands and named `--action`s in `~/.config/ai-hub/agent.json` (`unlink` reverses it). The hub only sends a task kind and an action name, never a command, so a compromised hub cannot run anything the device didn't configure. Conflicting pulls fail with a reason rather than overwriting local edits. Results are readable with `tasks_list`. Design details: `docs/design.md`.
 

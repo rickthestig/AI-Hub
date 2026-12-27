@@ -24,21 +24,25 @@ function profilesMap(){
   return out;
 }
 async function profilesCheck(source){
+  if(JSON.stringify(source)!==JSON.stringify(PROFILES_STATE.source))$('profiles-result').replaceChildren();   // 1.329.0: another profile: the computers named for the last one do not count
   PROFILES_STATE.source=source;
   profilesResult(await api('profile_check',{...source,map:profilesMap()}));
 }
 function profilesResult(k){
   const box=$('profiles-result');const kept=profilesMap();box.replaceChildren();PROFILES_STATE.checked=k;
   const head=el('p','','small-note');
-  head.append(el('strong',k.unchanged?'This hub already works this way: loading it changes nothing.':`${k.changes.length} ${k.changes.length===1?'setting':'settings'} would change.`));
+  const refused=k.refused||[];
+  head.append(el('strong',refused.length?'This profile cannot be loaded yet.':k.unchanged?'This hub already works this way: loading it changes nothing.':`${k.changes.length} ${k.changes.length===1?'setting':'settings'} would change.`));
   head.append(el('span',' Sections: '+k.sections.map(s=>PROFILES_NAMES[s]||s).join(', ')+'.'));
   box.append(head);
-  if(k.missing_hosts.length){
+  for(const t of refused)box.append(el('p',t,'small-note'));
+  const hosts=[...new Set([...Object.keys(kept),...k.missing_hosts.map(h=>h.replace(/ \(as .*\)$/,''))])];   // 1.329.0: a computer already named stays on the page, so that loading uses it as the check did
+  if(hosts.length){
     box.append(el('h4','Computers this hub does not have'));
     box.append(el('p','Name one of your computers for each, then Check again. Left empty, what the profile sets for it is skipped.','muted small-note'));
     const list=el('datalist');list.id='profiles-hosts';for(const h of k.hosts){const o=el('option');o.value=h;list.append(o)}
     box.append(list);
-    for(const h of k.missing_hosts){
+    for(const h of hosts){
       const i=el('input');i.type='text';i.dataset.host=h;i.setAttribute('list','profiles-hosts');i.placeholder='one of your computers';i.value=kept[h.toLowerCase()]||kept[h]||'';
       box.append(settingsField(h+' is ',i));
     }
@@ -56,7 +60,7 @@ function profilesResult(k){
     }
     box.append(l);
   }
-  if(!k.unchanged){
+  if(!k.unchanged&&!refused.length){
     const note=el('input');note.type='text';note.maxLength=300;note.placeholder='Why (kept with the version)';
     const acts=el('div',undefined,'row-actions');
     acts.append(note,profilesButton('Load this profile','primary',async()=>{

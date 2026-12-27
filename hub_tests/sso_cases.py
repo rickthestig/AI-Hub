@@ -283,7 +283,7 @@ class SSOSignInTests(SSOBase):
   refused(self.callback(start,binding,code),502,'refused the sign-in code')
   store.sso_provider_set(name='Team '+self.t,issuer=ISS,client_id='ai-hub',id=self.prov['id'],email_domains=['example.org'],rules=[dict(group='hub-members',role='member')])
   refused(self.login('d1-'+self.t,email='d1@ex.test'),403,'email domain')
-  refused(self.login('d2-'+self.t,email='d2@example.org',verified=False),403,'email domain')
+  refused(self.login('d2-'+self.t,email='d2@example.org',verified=False),403,'did not send a verified email')
   self.assertEqual(self.login('d3-'+self.t,email='d3@example.org').status_code,200)
   self.assertEqual(len(store.people_list()['people']),people+1)   # only d3 got in
   why=[e['detail'].get('why','') for e in self.trail('sign_in','refused')]

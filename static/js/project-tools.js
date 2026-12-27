@@ -26,6 +26,7 @@ const PT_TOOLS=[   // in the order of the menu, each in the group it stands unde
   {key:'why',group:'rules',label:'Why a setting wins',about:'Spending caps, internet and automation: what holds and why',op:'setting_effective',open:(o,p)=>typeof seTool==='function'&&seTool(o,p)},   // 1.208.0 (UX-21)
   {key:'graph',group:'share',label:'Graph',about:'Packages, tests, services and releases',op:'graph_view',open:(o,p)=>wlGraph(o,p)},
   {key:'progress',group:'share',label:'Show progress to someone',about:'A page they open without an account',op:'progress_preview',open:(o,p)=>progressInto(o,p)},   // 1.260.0 (static/js/progress-page.js)
+  {key:'online',group:'share',label:'Put it online',about:'A web page from it, at an address you can send',op:'online_put',open:(o,p)=>onlineInto(o,p)},   // 1.333.0 (static/js/online.js)
   {key:'canvas',group:'share',label:'Canvas',about:'Cards, files and tasks joined by arrows',op:'file_versions',open:(o,p)=>cvTool(o,p)},   // 1.294.0 (static/js/canvas-view.js)
   {key:'writeup',group:'share',label:'Write it up',about:'For a CV, a portfolio, a status update or a handover',op:'write_up_look',open:(o,p)=>wuInto(o,p)},   // 1.297.0 (static/js/write-up.js)
   {key:'release',group:'release',label:'Release safeguards',about:'Stage, watch and roll back',op:'release_status',open:(o,p)=>wlRelease(o,p)},

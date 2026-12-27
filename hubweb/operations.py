@@ -175,6 +175,10 @@ ADMIN.update({f.__name__:f for f in (store.approvals_inbox,store.approvals_setti
 # 1.44.0: team sign-in (hubweb/sso_ops.py; people's own page is PERSON there, which server.py offers only to their browser sessions)
 from hubweb.sso_ops import ADMIN as SSO_ADMIN, UNAUDITED as SSO_UNAUDITED
 ADMIN.update(SSO_ADMIN); UNAUDITED+=SSO_UNAUDITED
+# 1.332.0: invite someone with a link (hubweb/invite_ops.py, docs/invite-links.md). The switch is the hub's own account's, making a link the owners'; people read
+# and change their own passkeys as PERSON (sso_ops.py). Looking is not audited; the pages behind a link write to the audit trail themselves (hubweb/invite_web.py).
+from hubweb.invite_ops import ADMIN as INVITE_ADMIN, UNAUDITED as INVITE_UNAUDITED
+ADMIN.update(INVITE_ADMIN); UNAUDITED+=INVITE_UNAUDITED
 UNAUDITED+=('approvals_inbox','approvals_settings')
 # 1.45.0: more than one hub admin (hubstore/admins.py). Co-owners and narrower admin roles act through their team sign-in session; server.py
 # checks each call against the role (admins.admin_refusal), passes _actor to these, and records who did it. A yes or no in the approvals inbox
@@ -345,6 +349,9 @@ UNAUDITED+=('widget_page_tabs',)
 # back with undo_restore. Any admin role may call it (admins._EVERY) and the store decides: a widget only for the person who deleted it,
 # the rest only for owners. It changes things, so it is written to the audit log like the delete it takes back.
 ADMIN['undo_restore']=store.undo_restore
+# 1.328.0: the bin of deleted projects (hubstore/project_bin.py, static/js/project-bin.js, docs/project-bin.md): owners', like the delete. Looking is not audited.
+ADMIN.update({f.__name__:f for f in (store.project_bin_list,store.project_bin_back,store.project_bin_remove)})
+UNAUDITED+=('project_bin_list',)
 # 1.215.0: memory housekeeping (hubstore/memory_keep.py, static/js/memory-keep.js): rename, move, one action on several memories and
 # import with a preview. Owners' (deny by default for the narrower admin roles), run as the portal and written to the audit log.
 ADMIN.update({f.__name__:f for f in (store.memory_rename,store.memory_move,store.memory_batch,store.memory_import)})
@@ -773,6 +780,10 @@ ADMIN.update(_people_ops.ADMIN); UNAUDITED+=_people_ops.UNAUDITED
 # them, security admins may close them, auditors see that they exist. The page itself opens only with its own token (hubweb/progress_web.py), never here.
 from hubweb import progress_ops as _progress_ops   # noqa: E402
 ADMIN.update(_progress_ops.ADMIN); UNAUDITED+=_progress_ops.UNAUDITED
+# 1.333.0: pages online (hubweb/online_ops.py, hubstore/online_pages.py, docs/put-it-online.md): owners put them there, security admins may take them down, auditors
+# see them. The pages themselves answer under a host of their own (hubweb/online_site.py), never here. No key and no MCP tool.
+from hubweb import online_ops as _online_ops   # noqa: E402
+ADMIN.update(_online_ops.ADMIN); UNAUDITED+=_online_ops.UNAUDITED
 # 1.261.0: Start from outside (hubweb/outside_ops.py, hubstore/outside.py, docs/start-from-outside.md): owners make a project's addresses, security admins may
 # close them, auditors see that they exist. An address itself is called at POST /remote/in (hubweb/outside_web.py), never here. No key and no MCP tool.
 from hubweb import outside_ops as _outside_ops   # noqa: E402
@@ -883,6 +894,12 @@ ADMIN.update(_plugin_ops.ADMIN); UNAUDITED+=_plugin_ops.UNAUDITED
 # audited; what a person says to it, and every switch, is (that it happened, not the words).
 from hubweb import lead_ops as _lead_ops   # noqa: E402
 ADMIN.update(_lead_ops.ADMIN); UNAUDITED+=_lead_ops.UNAUDITED
+from hubweb import bring_work_ops as _bring_work_ops   # 1.331.0: Bring your work over (hubstore/bring_work.py), owners only
+ADMIN.update(_bring_work_ops.ADMIN); UNAUDITED+=_bring_work_ops.UNAUDITED
+# 1.331.0: Say what you want to make (hubweb/first_plan_ops.py, hubstore/first_plans.py, docs/say-what-you-want.md): owners only, each with ideas of their own; no key may
+# call it and it has no MCP tool. Only Make makes something.
+from hubweb import first_plan_ops as _first_plan_ops   # noqa: E402
+ADMIN.update(_first_plan_ops.ADMIN); UNAUDITED+=_first_plan_ops.UNAUDITED
 # 1.324.0: Experiments (hubweb/experiment_ops.py, hubstore/experiments.py, docs/experiments.md): owners only, on the computers and plans of the one who starts. No key and no
 # MCP tool: an agent can't start one.
 from hubweb import experiment_ops as _experiment_ops   # noqa: E402

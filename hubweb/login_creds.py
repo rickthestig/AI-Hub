@@ -173,6 +173,7 @@ def passkey_add(label: str,credential_id: str,client_data_json: str,public_key: 
  else: raise ValueError('The browser returned no public key; the passkey cannot be registered')
  serialization.load_der_public_key(spki)
  with store.connect() as c:
+  if c.execute('SELECT 1 FROM person_passkeys WHERE cred_id=?',(credential_id.rstrip('='),)).fetchone(): raise ValueError('That passkey signs somebody else in on this hub')   # 1.332.0 (hubstore/person_passkeys.py)
   try: c.execute('INSERT INTO login_passkeys(id,label,cred_id,public_key,created) VALUES(?,?,?,?,?)',(secrets.token_hex(8),label.strip(),credential_id,b64u(spki),time.time()))
   except sqlite3.IntegrityError: raise ValueError('That passkey is already registered')
  return login_status()

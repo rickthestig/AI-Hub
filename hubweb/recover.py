@@ -18,7 +18,7 @@ def enable():
 def disable(reset_factors=False):
  with store.connect() as c:
   c.execute("DELETE FROM login_secrets WHERE kind IN ('portal_login','register_window')")
-  c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM sso_sessions'); c.execute('DELETE FROM sso_requests')
+  c.execute('DELETE FROM portal_sessions'); c.execute('DELETE FROM sso_sessions'); c.execute('DELETE FROM sso_requests'); c.execute('DELETE FROM person_ceremonies')
   c.execute('DELETE FROM break_glass_sessions'); c.execute('DELETE FROM oauth_requests')
   rules=c.execute("SELECT value FROM meta WHERE key='signin_rules'").fetchone()   # 1.282.0: a lost passkey must not keep the password out
   if rules:
