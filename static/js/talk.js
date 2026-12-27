@@ -5,6 +5,7 @@
    on its way says so; what you typed stays with its conversation, in this browser, until it is sent, under your account (drafts, whoIs); a message that is there already is
    not drawn again, so nothing is read out twice and a selection stays.
    Held beside another page (static/js/beside.js) the open conversation is this same one: its part of the page (ui.main) moves there, the list stays here.
+   Conversations that began at a computer (hub 1.337.0, static/js/talk-sessions.js, cs_…) are in the same list: read there, answered there, and closed like the others.
    For other scripts: talkOpen(id), talkHold(box, id), talkNow(), talkNew({to,agent,about,note,text}), talkFromTask(quick task id), talkHash(), talkShow(part of the address). */
 (()=>{
   const HOST=document.getElementById('talk-view')||document.getElementById('me-talk');
@@ -12,8 +13,9 @@
   const ME=HOST.id==='me-talk',call=(name,args={})=>api((ME?'me_':'')+name,args);
   const KEY='aihub.talk.drafts',LAST='aihub.talk.last',MOST=20000,KEEP=20,SOON=2500,LATER=15000,LIST=20000;
   const FINE=typeof matchMedia==='function'&&matchMedia('(pointer:fine)').matches;
-  const S={open:'',rows:[],more:false,q:'',archived:false,limit:50,places:null,placesAt:0,talks:new Map(),older:new Map(),sending:false,elsewhere:false,ready:false,none:false};
-  const WORDS={pending:'Waiting',claimed:'Working',waiting:'Waiting',working:'Working',failed:'Not done',declined:'Declined',cancelled:'Stopped',expired:'Not taken'};
+  const S={open:'',rows:[],more:false,q:'',archived:false,limit:50,places:null,placesAt:0,older:new Map(),sending:false,elsewhere:false,ready:false,none:false,talks:new Map(),ses:[],on:{},notes:[],off:[],said:new Map(),saidOlder:new Map()};
+  const isSes=id=>talkSes.is(id),sidOf=id=>isSes(id)?id:(S.talks.get(id)||{}).session||'',saidOf=id=>S.said.get(sidOf(id));   // what the computer says of it
+  const WORDS={pending:'Waiting',claimed:'Working',waiting:'Waiting',working:'Working',asking:'Needs you',failed:'Not done',declined:'Declined',cancelled:'Stopped',expired:'Not taken'};
   let held=null;   // the box beside that holds the open conversation, or null
   const here=()=>ME||!!held||currentView==='talk';
   const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n};
@@ -67,15 +69,16 @@
     let t=0;find.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{S.q=find.value.trim();S.limit=50;list().catch(e=>notice(e.message,true))},250)};
     ui.list=node('ul',undefined,'talk-list');ui.list.setAttribute('aria-label','Your conversations');
     ui.said=node('p','','sr-only');ui.said.setAttribute('role','status');
+    ui.note=node('div',undefined,'talk-side-note');
     ui.more=press('Show more','sm ghost',async()=>{S.limit=Math.min(200,S.limit+50);await list()});
-    ui.put=press('Archived','sm ghost',async()=>{S.archived=!S.archived;S.limit=50;await list()});ui.put.setAttribute('aria-pressed','false');
+    ui.put=press('Closed ones','sm ghost',async()=>{S.archived=!S.archived;S.limit=50;S.ses=[];await list()});ui.put.setAttribute('aria-pressed','false');
     const foot=node('div',undefined,'actions start talk-side-foot');foot.append(ui.more,ui.put);
     if(!ME&&window.talkFind&&window.talkFind.may()){const b=press('Find a conversation','sm ghost',()=>window.talkFind.open(ui.find.value));b.title='Also those with agents on your computers that did not begin here';foot.append(b)}   // hub 1.280.0 (static/js/talk-find.js)
-    side.append(top,find,ui.said,ui.list,foot);
+    side.append(top,find,ui.said,ui.list,ui.note,foot);
     const head=ui.head=node('div',undefined,'talk-head');
     ui.back=press('Conversations','sm ghost talk-back',()=>{go('');ui.fresh.focus()});
     ui.title=node(ME?'h3':'h2','');ui.sub=node('p','','muted small-note');
-    ui.rename=press('Rename','sm ghost',rename);ui.archive=press('Archive','sm ghost',archive);
+    ui.rename=press('Rename','sm ghost',rename);ui.archive=press('Close','sm ghost',archive);
     ui.beside=!ME&&typeof bsButton==='function'?bsButton(()=>window.bsHold({kind:'talk',id:S.open}),'Open this conversation beside'):null;
     ui.other=press('Go on elsewhere','sm ghost',()=>{S.elsewhere=!S.elsewhere;paintBox();if(S.elsewhere)ui.to.focus()});ui.other.title='With another agent or on another computer';
     const words=node('div',undefined,'talk-words');words.append(ui.title,ui.sub);const acts=ui.acts=node('div',undefined,'talk-acts');acts.append(...(ui.beside?[ui.beside]:[]),ui.rename,ui.archive,ui.other);
@@ -86,7 +89,7 @@
     ui.news=press('New answer below','sm talk-news',()=>{ui.news.hidden=true;end()});ui.news.hidden=true;
     ui.about=node('div',undefined,'talk-about');
     ui.goes=node('div',undefined,'talk-about talk-goes');
-    ui.stuck=node('div',undefined,'talk-stuck');
+    ui.stuck=node('div',undefined,'talk-stuck');ui.where=node('p','','talk-where muted small-note');
     const pick=ui.pick=node('div',undefined,'talk-pick'),l1=node('label','Computer'),l2=node('label','Agent');
     ui.to=node('select');ui.agent=node('select');l1.append(ui.to);l2.append(ui.agent);ui.placeNote=node('p','','muted small-note');pick.append(l1,l2,ui.placeNote);
     ui.to.onchange=()=>{S.picked=true;agents();remember()};ui.agent.onchange=()=>{S.picked=true;remember()};
@@ -94,7 +97,7 @@
     ui.slot=node('div');ui.tell=node('p','','talk-tell small-note');ui.tell.setAttribute('role','status');
     ui.send=node('button','Send','primary');ui.send.type='submit';ui.add=node('span');ui.hint=node('span',FINE?'Enter sends, Shift+Enter makes a new line.':'','muted small-note talk-hint');
     const row=node('div',undefined,'talk-row');row.append(ui.add,ui.hint,ui.send);
-    form.append(ui.news,ui.about,ui.goes,ui.stuck,pick,ui.text,ui.slot,ui.tell,row);
+    form.append(ui.news,ui.about,ui.goes,ui.stuck,pick,ui.where,ui.text,ui.slot,ui.tell,row);
     ui.text.oninput=()=>{const d=now();d.text=ui.text.value;d.said='';keep(S.open||'new',d.text);grow();paintBox()};
     ui.text.onkeydown=e=>{if(e.key==='Enter'&&FINE&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();form.requestSubmit?form.requestSubmit():send()}};
     form.onsubmit=e=>{e.preventDefault();send()};
@@ -144,11 +147,32 @@
   let listSeq=0;
   async function list(){
     const mine=++listSeq,q=S.q,archived=S.archived;
-    const r=await call('talks_list',{q,archived,limit:S.limit});
+    sessions(mine,q,archived).catch(()=>{});   // not waited for: a computer may take a moment
+    const r=await call('talks_list',{q,archived:q?null:archived,limit:S.limit});   // 1.337.0: a search finds the closed ones too
     if(mine!==listSeq)return;
-    S.rows=r.rows;S.more=r.more;S.listAt=Date.now();S.ready=true;
-    const none=S.none;if(!q&&!archived)S.none=!r.rows.length;
+    S.own=r.rows;S.more=r.more;S.listAt=Date.now();S.ready=true;listed();
+  }
+  function listed(){
+    const none=S.none;S.rows=talkSes.rows(S.own||[],S.ses,S.on);if(!S.q&&!S.archived&&S.ready)S.none=!S.rows.length;
     paintList();if(!!none!==!!S.none&&!ui.start.hidden)paint();
+  }
+  /* 1.337.0: those that began at your computers or in your connected apps. A computer that was not asked yet answers a moment later: look again. */
+  async function sessions(mine,q,closed,tries=0){
+    if(ME===false&&typeof portalMay==='function'&&!portalMay('session_list'))return;
+    let r;try{r=await call('session_list',{q,closed,limit:S.limit})}catch(e){if(mine===listSeq&&S.ses.length){S.ses=[];S.on={};listed()}return}
+    if(mine!==listSeq||!r||!Array.isArray(r.places))return;
+    S.ses=r.rows;S.on=r.on;S.notes=r.notes;S.off=r.places;S.sesMore=r.more;S.sesWait=r.waiting&&tries<40;listed();
+    if(S.sesWait)setTimeout(()=>{if(mine===listSeq&&shown())sessions(mine,q,closed,tries+1);else S.sesWait=false},1000);
+  }
+  function paintNote(){
+    const out=[],names=s=>S.off.filter(p=>p.state===s).map(p=>p.name).join(', ');
+    if(S.sesWait)out.push(node('p',S.q?'Your computers are looking through theirs…':'Asking your computers…','muted small-note'));
+    for(const n of S.notes)out.push(node('p',n,'muted small-note'));
+    if(!S.archived&&S.off.length){
+      const line=(s,t,cmd)=>{if(!names(s))return;const p=node('p',names(s)+': '+t,'muted small-note');if(cmd)p.append(' ',node('code',cmd));out.push(p)};
+      line('not_on','to read and answer its conversations here, type there:','aihub.py talks on');line('old','its AI Hub client is too old for its conversations to be read here. Update it, then type there:','aihub.py talks on');line('off','not on now.');
+    }
+    const sig=out.map(n=>n.textContent).join('|');if(ui.note._sig!==sig){ui.note._sig=sig;ui.note.replaceChildren(...out)}ui.note.hidden=!out.length;
   }
   function paintList(){
     const had=document.activeElement&&ui.list.contains(document.activeElement)?document.activeElement.dataset.id:'';
@@ -159,16 +183,17 @@
       if(was&&was._sig===sig)return was;
       const li=node('li'),b=node('button',undefined,'talk-item'),line=node('span',undefined,'talk-item-top');li.dataset.id=b.dataset.id=r.id;li._sig=sig;b.type='button';
       line.append(node('strong',titleOf(r)));
-      const state=r.new?(r.state==='failed'?['Not done','danger']:['New answer','success']):r.state==='working'||r.state==='waiting'?[WORDS[r.state],'info']:null;
+      const state=r.new?(r.state==='failed'?['Not done','danger']:['New answer','success']):r.state==='working'||r.state==='waiting'?[WORDS[r.state],'info']:r.state==='asking'?[WORDS.asking,'warn']:null;
       if(state)line.append(node('span',state[0],'pill pill-'+state[1]));
-      const sub=node('small',[agentName(r.agent)==='The agent'?'':agentName(r.agent),r.computer].filter(Boolean).join(' on ')+' · ','muted');sub.append(time(r.updated));
+      const sub=node('small',[agentName(r.agent)==='The agent'?'':agentName(r.agent),r.computer].filter(Boolean).join(' on ')+(r.folder?', '+r.folder:'')+' · ','muted');sub.append(time(r.updated));if(r.archived&&S.q)sub.append(' · Closed');
       b.append(line,sub);if(r.text)b.append(node('small',r.text,'talk-snip'));
       if(r.id===S.open)b.setAttribute('aria-current','true');
-      b.onclick=()=>go(r.id);li.append(b);return li;
+      b.onclick=()=>go(r.id);li.append(b);
+      const shut=press(r.archived?'Open again':'Close','sm ghost talk-item-shut',()=>close(r.id,!r.archived));shut.setAttribute('aria-label',(r.archived?'Open again: ':'Close: ')+titleOf(r));if(!r.archived)shut.title=SHUT;li.append(shut);return li;
     }));
-    if(!S.rows.length)ui.list.append(node('li',S.q?'Nothing found.':S.archived?'Nothing archived.':'Your conversations will be listed here.','muted small-note talk-none'));
+    if(!S.rows.length)ui.list.append(node('li',S.q?'Nothing found.':S.archived?'Nothing closed.':'Your conversations will be listed here.','muted small-note talk-none'));
     ui.said.textContent=S.q?(S.rows.length===1?'1 conversation found':S.rows.length+' conversations found'):'';
-    ui.more.hidden=!S.more;ui.put.textContent=S.archived?'Back to current ones':'Archived';ui.put.setAttribute('aria-pressed',String(S.archived));
+    ui.more.hidden=!(S.more||S.sesMore)||S.limit>=200;ui.put.textContent=S.archived?'Back to ongoing ones':'Closed ones';paintNote();ui.put.setAttribute('aria-pressed',String(S.archived));
     if(had){const b=[...ui.list.querySelectorAll('button')].find(x=>x.dataset.id===had);if(b)b.focus({preventScroll:true})}
   }
 
@@ -178,11 +203,13 @@
     if(reading===id&&!again)return;
     const mine=++readSeq,have=S.talks.get(id),d=drafts.get(id),no=d&&d.cannot;reading=id;
     try{
-      const r=await call('talk_get',{id,...(have&&!again?{stamp:have.stamp}:{})});
+      const r=await call(isSes(id)?'session_get':'talk_get',{id,...(have&&!again?{stamp:have.stamp}:{})});
       if(mine<readDone)return;   // a newer answer is on the page already
       readDone=mine;
       if(no&&d.cannot===no){d.cannot='';if(S.open===id)paintBox()}   // asked after that refusal: what the hub says now counts (r.cannot)
+      if(!isSes(id))said(id,r.same?have.session:r.session).catch(()=>{});
       if(r.same)return;
+      if(isSes(id)){if(r.talk&&S.open===id&&!r.waiting){go(r.talk);return}r.archived=r.closed;S.said.set(id,r)}   // it goes on in a conversation of Talk already
       const was=S.talks.get(id);S.talks.set(id,r);S.err='';
       if(S.open===id)paint(was);
       if(was&&was.busy&&!r.busy)list().catch(()=>{});
@@ -190,7 +217,29 @@
       if(S.open===id&&!S.talks.get(id)){S.err=e.message;paint()}else if(again)throw e;
     }finally{if(reading===id)reading='';S.readAt=Date.now()}
   }
+  /* 1.337.0: what the computer has of a conversation of Talk that goes on in one that began there. */
+  async function said(id,sid){
+    if(!sid)return;
+    const had=S.said.get(sid),r=await call('session_get',{id:sid,...(had?{stamp:had.stamp}:{})});
+    if(r.same)return;
+    S.said.set(sid,r);if(S.open===id&&S.talks.get(id))paint(S.talks.get(id));
+  }
+  function saidTurns(sid){
+    const r=S.said.get(sid),seen=new Set(),out=[];
+    for(const t of [...(r?r.turns:[]),...(S.saidOlder.get(sid)||[])])if(!seen.has(t.key)){seen.add(t.key);out.push(t)}
+    return out.sort((a,b)=>a.at-b.at);
+  }
+  async function saidEarlier(sid){   // the computer is asked, so it may take a moment
+    const first=saidTurns(sid)[0];if(!first)return;
+    for(let i=0;i<30;i++){
+      const got=await call('session_get',{id:sid,before:first.key});
+      if(got.read||!got.waiting){if(got.error)throw Error(got.error);const rest=[...got.turns,...(S.saidOlder.get(sid)||[])];rest.more=got.more;S.saidOlder.set(sid,rest);return}
+      await new Promise(f=>setTimeout(f,1000));
+    }
+    throw Error('The computer did not answer. Try again in a moment.');
+  }
   function turnsOf(id){
+    if(isSes(id))return [];
     const r=S.talks.get(id),seen=new Set(),out=[];
     for(const t of [...(S.older.get(id)||[]),...(r?r.turns:[])].sort((a,b)=>a.n-b.n))if(!seen.has(t.n)){seen.add(t.n);out.push(t)}
     return out;
@@ -199,7 +248,7 @@
     if(typeof mdParse==='function'&&typeof mdBuild==='function'&&text.length<60000)try{return mdBuild(mdParse(text),{path:'answer.md',has:()=>false})}catch(e){}
     return node('div',text,'talk-plain');
   }
-  function turn(t,r,isLast){
+  function turn(t,r,isLast,more){
     const box=node('div',undefined,'talk-turn');box.dataset.h=t.handoff;
     const mine=node('div',undefined,'talk-me');
     if(t.how==='fresh')box.append(node('p',t.quoted?`Started afresh, with ${t.quoted===1?'the message before':'the '+t.quoted+' messages before'} quoted.`:'Started afresh.','talk-mark muted small-note'));
@@ -209,7 +258,7 @@
     const when=node('small',undefined,'muted');when.append(time(t.at));mine.append(when);
     if(!t.removed&&!t.gone&&!['pending','claimed'].includes(t.status)){const b=press('Edit and send again','link-button talk-change',async()=>change(t));when.append(' ',b)}   // 1.305.0
    box.append(mine);
-    const it=node('div',undefined,'talk-it talk-'+t.status),who=agentName(r.agent);
+    const it=node('div',undefined,'talk-it talk-'+t.status),who=agentName(r.agent),way=more&&talkSes.steps(more);if(way)it.append(way);
     if(t.status==='pending'||t.status==='claimed'){
       const line=node('p',undefined,'talk-now');
       line.append(node('span',undefined,'talk-dot'),node('span',t.stopping?'Stopping…':t.status==='claimed'?`${who} is working${t.taken_by?' on '+t.taken_by:''}`:t.asking?`Waiting for a yes on the screen of ${r.computer}`:`Waiting for ${r.computer==='The hub picks'||r.computer==='Any computer'?'a computer':r.computer} to take it`));
@@ -224,7 +273,7 @@
       if(t.status==='failed')it.append(node('p','Not done','talk-why'));
       it.append(t.reply_removed?node('div',"This answer was removed after the hub's retention time.",'muted'):t.status==='failed'?node('div',t.reply,'talk-plain'):rich(t.reply));
       if(t.reply_length>t.reply.length&&!t.reply_removed)it.append(press(`Show the whole answer (${t.reply_length.toLocaleString()} characters)`,'sm',async()=>{
-        const got=await call('talk_message',{handoff_id:t.handoff});t.reply=got.reply;const again=turn(t,r,isLast);again._sig=box._sig;box.replaceWith(again);
+        const got=await call('talk_message',{handoff_id:t.handoff});t.reply=got.reply;const again=turn(t,r,isLast,more);again._sig=box._sig;box.replaceWith(again);
       }));
       const foot=node('div',undefined,'talk-foot'),at=node('small',undefined,'muted');if(t.finished)at.append(time(t.finished));foot.append(at);
       if(t.reply&&t.status==='answered'&&navigator.clipboard)foot.append(press('Copy','sm ghost',async()=>{await navigator.clipboard.writeText(t.reply_length>t.reply.length?(await call('talk_message',{handoff_id:t.handoff})).reply:t.reply);notice('Copied.')}));
@@ -232,6 +281,7 @@
       it.append(foot);
     }else it.append(node('p',{declined:'Declined on that computer.',cancelled:t.why==='Stopped'||!t.why?'Stopped.':t.why,expired:'No computer took it in time.'}[t.status]||WORDS[t.status]||t.status,'muted'),...(t.status==='declined'&&t.why?[node('p',t.why,'muted small-note')]:[]));
     if(isLast&&!t.removed&&!t.gone&&['failed','cancelled','declined','expired'].includes(t.status))it.append(press('Send it again','sm',async()=>{await again(t)}));
+    const kept=talkSes.saves(talkSes.both(t.saves,more&&more.saves),more&&more.unsure);if(kept)it.append(kept);   // 1.337.0
     box.append(it);return box;
   }
   const withFiles=t=>t.files.length?{of:t.handoff,names:t.files.map(f=>f.name)}:null;
@@ -255,35 +305,43 @@
     }else if(!r){
       ui.title.textContent=S.err?'Not found':'Opening…';ui.sub.textContent=S.err||'';ui.log.replaceChildren();ui.acts.hidden=true;
     }else{
-      ui.acts.hidden=false;ui.title.textContent=titleOf(r);ui.sub.textContent=[agentName(r.agent)==='The agent'?'':agentName(r.agent),r.computer].filter(Boolean).join(' on ')+(r.archived?' · Archived':'');
-      ui.archive.textContent=r.archived?'Take out of the archive':'Archive';
-      const turns=turnsOf(id),old=new Map([...ui.log.children].map(n=>[n.dataset.h,n])),out=[];
-      const before=S.older.has(id)?S.older.get(id).more:r.more;
+      ui.acts.hidden=false;ui.title.textContent=titleOf(r);ui.sub.textContent=[agentName(r.agent)==='The agent'?'':agentName(r.agent),r.computer].filter(Boolean).join(' on ')+(isSes(id)&&(r.project_name||r.folder)?', in '+(r.project_name||r.folder):'')+(r.archived?' · Closed':'');
+      ui.archive.textContent=r.archived?'Open again':'Close';ui.archive.title=r.archived?'':SHUT;ui.rename.hidden=isSes(id);
+      const turns=turnsOf(id),sid=sidOf(id),sr=S.said.get(sid),who=agentName(r.agent),old=new Map([...ui.log.children].map(n=>[n.dataset.h,n])),out=[];
+      const ownMore=!isSes(id)&&(S.older.has(id)?S.older.get(id).more:r.more),before=ownMore||!!sid&&(S.saidOlder.has(sid)?S.saidOlder.get(sid).more:!!(sr&&sr.more));
       if(before)out.push(old.get('more')||Object.assign(press('Show earlier messages','sm ghost',async()=>{
-        const got=await call('talk_get',{id,before:turnsOf(id)[0].n}),rest=[...got.turns,...(S.older.get(id)||[])];rest.more=got.more;S.older.set(id,rest);
+        const own=!isSes(id)&&(S.older.has(id)?S.older.get(id).more:S.talks.get(id).more);
+        if(own){const got=await call('talk_get',{id,before:turnsOf(id)[0].n}),rest=[...got.turns,...(S.older.get(id)||[])];rest.more=got.more;S.older.set(id,rest)}else await saidEarlier(sidOf(id));
         if(S.open!==id)return;
         if(held){const y=held.scrollHeight-held.scrollTop;paint(r);held.scrollTop=held.scrollHeight-y}
         else{const y=document.documentElement.scrollHeight-scrollY;paint(r);scrollTo(0,document.documentElement.scrollHeight-y)}
       }),{_more:true}));
       if(out[0])out[0].dataset.h='more';
       else if(r.older_gone){const p=old.get('gone')||node('p',"Earlier messages were removed after the hub's retention time.",'muted small-note talk-mark');p.dataset.h='gone';out.push(p)}
-      turns.forEach((t,i)=>{
-        const isLast=i===turns.length-1,sig=JSON.stringify([t,r.agent,r.computer,isLast]),have=old.get(t.handoff);
-        if(have&&have._sig===sig){out.push(have);return}
-        const n=turn(t,r,isLast);n._sig=sig;out.push(n);
+      const put=(h,sig,make)=>{const have=old.get(h);if(have&&have._sig===sig){out.push(have);return}const n=make();n._sig=sig;n.dataset.h=h;out.push(n)};
+      if(sid&&sr){
+        const p=sr.waiting?'Reading what was said, from '+sr.computer+'…':sr.error?sr.computer+': '+sr.error+'.':!sr.read&&sr.why?'What was said before cannot be shown here. '+sr.why:sr.part&&!before?'It is a very long one: its beginning is left out.':'';
+        if(p)put('note',p,()=>node('p',p,'muted small-note talk-mark'));
+      }
+      const last=turns[turns.length-1];
+      if(isSes(id)&&r.report&&!r.waiting)put('report',JSON.stringify([r.report,who]),()=>talkSes.report(r,who,rich));
+      const items=talkSes.merge(turns,sid?saidTurns(sid):[]);
+      items.forEach((x,i)=>{
+        if(x.s){const working=!!(sr&&sr.busy)&&i===items.length-1;put('s'+x.s.key,JSON.stringify([x.s,who,working]),()=>talkSes.turn(x.s,who,rich,working));return}
+        const t=x.t,isLast=t===last,sig=JSON.stringify([t,r.agent,r.computer,isLast,...(x.more?[x.more.steps,x.more.saves,x.more.unsure]:[])]);put(t.handoff,sig,()=>turn(t,r,isLast,x.more));
       });
       if(out.length!==ui.log.children.length||out.some((n,i)=>ui.log.children[i]!==n)){   // only what changed: the rest stays where it is
         for(const n of [...ui.log.children])if(!out.includes(n))n.remove();
         out.forEach((n,i)=>{if(ui.log.children[i]!==n)ui.log.insertBefore(n,ui.log.children[i]||null)});
         if(first||stay){ui.news.hidden=true;end()}else if(was&&was.busy&&!r.busy)ui.news.hidden=false;
       }
-      const d=now(),t=turns[turns.length-1];
+      const d=now(),t=last;
       if(t&&t.gone&&was&&was.busy&&!d.text){d.text=t.said;d.again=withFiles(t);ui.text.value=t.said;grow()}   // it did not get through: the words are back in the box
     }
     paintBox();
   }
   function paintBox(){
-    const d=now(),id=S.open,on=id&&id!=='new',r=on?S.talks.get(id):null,busy=!!(r&&r.busy),cannot=on&&!busy?(r&&r.cannot)||d.cannot:'',pick=!on&&!d.about||!!cannot||(S.elsewhere&&!busy);
+    const d=now(),id=S.open,on=id&&id!=='new',r=on?S.talks.get(id):null,ses=isSes(id),sr=on?saidOf(id):null,there=!!(sr&&sr.busy&&!(r&&!ses&&r.busy)),busy=!!(r&&r.busy)||there,cannot=on&&!busy?(r&&r.cannot)||d.cannot:'',pick=!on&&!d.about||!!cannot||(S.elsewhere&&!busy);
     if(ui.slot.firstChild!==d.files.node){ui.slot.replaceChildren(d.files.node);ui.add.replaceChildren(d.files.button)}
     ui.about.hidden=!d.about;
     if(d.about&&ui.about._of!==d.about){
@@ -295,21 +353,24 @@
     }
     ui.stuck.hidden=!(cannot||(S.elsewhere&&on&&!busy));
     if(!ui.stuck.hidden){
-      const text=cannot?'This conversation cannot go on where it was. '+cannot:'Go on somewhere else.';
-      if(ui.stuck._t!==text){ui.stuck._t=text;ui.stuck.replaceChildren(node('p',text),node('p','You can start afresh: the agent gets the earlier messages quoted, as far as they fit, and their files.','muted small-note'))}
+      const text=cannot?(ses?'You cannot write in this conversation from here. ':'This conversation cannot go on where it was. ')+cannot:'Go on somewhere else.';
+      if(ui.stuck._t!==text){ui.stuck._t=text;ui.stuck.replaceChildren(node('p',text),node('p',ses?'Or start a new one about it here: its agent gets what was said quoted, as far as it fits.':'You can start afresh: the agent gets the earlier messages quoted, as far as they fit, and their files.','muted small-note'))}
     }
     if(pick&&ui.pick.hidden!==false||ui.pick._for!==S.places)if(S.places){const same=ui.pick._for&&ui.pick._key===id&&ui.pick.hidden===false;ui.pick._for=S.places;ui.pick._key=id;fillPlaces(same?{to:ui.to.value,agent:ui.agent.value}:on&&r?{to:cannot&&!S.elsewhere?r.target:undefined,agent:r.agent}:d.to!==undefined?{to:d.to,agent:d.agent}:null)}
     ui.pick.hidden=!pick;
+    const where=!on||cannot||S.elsewhere||!sr||!sr.read?'':sr.state==='open'&&!(r&&!ses&&r.copied)?`It is open on the screen of ${sr.computer}, so your message goes on in a copy of it. The one on the screen stays as it is.`:ses?`Your message goes on in this same conversation, on ${sr.computer}.`:'';
+    if(ui.where.textContent!==where)ui.where.textContent=where;ui.where.hidden=!where;ui.add.hidden=!!(sr&&!cannot&&!S.elsewhere);
     ui.other.hidden=!r||busy||!!cannot;ui.other.setAttribute('aria-pressed',String(S.elsewhere));
     const fresh=!!cannot||(S.elsewhere&&on);
-    ui.send.textContent=S.sending?'Sending…':fresh?'Start afresh':'Send';ui.send.disabled=S.sending||busy||(on&&!r);ui.send.setAttribute('aria-busy',String(S.sending));
-    const words=d.said||(busy?'You can write your next message now, and send it once the answer is here.':d.files.busy()?'A file is still being added.':'');
+    ui.send.textContent=S.sending?'Sending…':fresh?(ses?'Start a new one':'Start afresh'):'Send';ui.send.disabled=S.sending||busy||(on&&!r)||!!(ses&&r&&r.waiting);ui.send.setAttribute('aria-busy',String(S.sending));
+    const words=d.said||(there?`${agentName(r&&r.agent)} is at work in it on ${sr.computer}. You can write now, and send it once that is done.`:busy?'You can write your next message now, and send it once the answer is here.':d.files.busy()?'A file is still being added.':'');
     if(ui.tell.textContent!==words)ui.tell.textContent=words;ui.tell.hidden=!words;ui.tell.classList.toggle('warn-text',!!d.said);
   }
   async function send(){
     const key=S.open||'new',d=draft(key),on=key!=='new',r=on?S.talks.get(key):null,text=d.text;
     const say=t=>{d.said=t;if(d===now())paintBox()};
     if(S.sending)return say('Your message is on its way.');
+    if(on&&r&&(saidOf(key)||{}).busy)return say(`${agentName(r.agent)} is at work in this conversation on ${saidOf(key).computer}. Send this once it is done.`);
     if(on&&(!r||r.busy))return say(r?'The agent still has your last message. Send this once its answer is here, or stop it first.':'The conversation is still opening.');
     if(!text.trim()){say(d.files.count()?'Say what to do with the files.':'Write a message first.');ui.text.focus();return}
     if(d.files.busy())return say('A file is still being added. Send again in a moment.');
@@ -324,7 +385,7 @@
       if(got.warning)notice(got.warning,true);else if(got.warnings&&got.warnings.length)notice(got.warnings.join(' '),true);
       if(d===now()){S.elsewhere=false;ui.text.value=d.text;grow()}
       if((S.open||'new')===key){
-        if(on)await read(key,true);else if(here())go(got.id);
+        if(on&&got.id===key)await read(key,true);else if(here())go(got.id);
         else{S.open=got.id;delete ui.root.dataset.open}   // you went elsewhere meanwhile: it is open when you come back (begin)
       }
       list().catch(()=>{});if(here())end();
@@ -336,12 +397,16 @@
     if(name===null)return;
     const got=await call('talk_set',{id,title:name});r.title=got.title;r.stamp='';if(S.open===id)ui.title.textContent=got.title;await list();
   }
-  async function archive(){
-    const id=S.open,r=S.talks.get(id),got=await call('talk_set',{id,archived:!r.archived});r.archived=got.archived;r.stamp='';
-    notice(got.archived?'Archived. Writing in it brings it back.':'It is back in the list.');
-    if(got.archived&&S.open===id)go('');else paint(r);
-    await list();
+  const SHUT='Takes it out of this list. You still find it, and nothing that runs in it is stopped.';
+  async function close(id,closed){   // 1.337.0: one press for both kinds, in place of Archive
+    const r=S.talks.get(id),row=S.rows.find(x=>x.id===id),works=!!(r&&r.busy||(saidOf(id)||{}).busy||row&&row.state==='working');
+    if(isSes(id))await call('session_close',{id,closed});else await call('talk_set',{id,archived:closed});
+    if(r){r.archived=closed;r.stamp=''}
+    notice(closed?'Closed. It is under Closed ones, and writing in it opens it again.'+(works?' Its agent goes on with what it does.':''):'It is open again.');
+    if(closed&&S.open===id)go('');else if(r&&S.open===id)paint(r);
+    S.ses=S.ses.filter(x=>x.id!==id);S.own=(S.own||[]).filter(x=>x.id!==id);await list();
   }
+  const archive=()=>close(S.open,!S.talks.get(S.open).archived);
   /* ---- going to one ---- */
   function go(id){
     id=id||'';
@@ -364,7 +429,7 @@
     await Promise.all([list(),places().then(()=>paintBox())]);
   }
   window.talkOpen=id=>{if(!ui.root)build();go(id)};
-  window.talkNow=()=>/^tk_/.test(S.open)?S.open:'';
+  window.talkNow=()=>/^(tk|cs)_/.test(S.open)?S.open:'';
   window.talkHold=(box,id)=>{
     if(!ui.root)build();
     held=box||null;(held||ui.root).append(ui.main);ui.root.classList.toggle('talk-away',!!held);if(ui.beside)ui.beside.hidden=!!held;
@@ -379,12 +444,12 @@
   };
   window.talkFromTask=async handoff=>{const got=await call('talk_from',{handoff_id:handoff});window.talkOpen(got.id);ui.text.focus({preventScroll:true})};
   window.talkHash=()=>S.open&&!held?'#talk/'+encodeURIComponent(S.open):'#talk';
-  window.talkShow=part=>{const id=/^(new|tk_[0-9a-f]{16})$/.test(part||'')?part:'';if(!ui.root)build();if(held){if(id&&id!==S.open)go(id);if(currentView!=='talk')view('talk');return}if(currentView!=='talk'||S.open!==id||ui.root.dataset.open===undefined)go(id)};
+  window.talkShow=part=>{const id=/^(new|tk_[0-9a-f]{16})$/.test(part||'')||talkSes.good(part)?part:'';if(!ui.root)build();if(held){if(id&&id!==S.open)go(id);if(currentView!=='talk')view('talk');return}if(currentView!=='talk'||S.open!==id||ui.root.dataset.open===undefined)go(id)};
   function tick(){
     if(!ui.root||!shown())return;
     if(ME&&!who)whoIs().catch(()=>{});   // me.js has it a moment later
     const id=S.open,r=S.talks.get(id),t=Date.now();
-    if(id&&id!=='new'&&t-(S.readAt||0)>=(r&&r.busy?SOON:LATER))read(id).catch(()=>{});
+    if(id&&id!=='new'&&t-(S.readAt||0)>=(r&&(r.busy||r.waiting||(saidOf(id)||{}).busy||(saidOf(id)||{}).waiting)?SOON:LATER))read(id).catch(()=>{});
     if(!ui.pick.hidden&&S.places&&document.activeElement!==ui.to&&document.activeElement!==ui.agent)places().then(paintBox).catch(()=>{});   // a computer added or started meanwhile
     if(t-(S.listAt||0)>=LIST&&S.ready){S.listAt=t;list().catch(()=>{})}
   }

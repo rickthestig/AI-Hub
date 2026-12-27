@@ -3589,3 +3589,12 @@ dialog.wide.bw-dialog{width:min(820px,calc(100vw - 32px))}.bw-dialog.bw-over #bw
 .bw-made{font-size:1rem}.bw-refused{padding-inline-start:1.2em;overflow-wrap:anywhere}.bw-dialog>.bw-said{margin:0;padding:var(--s2) var(--s4)}
 @media (max-width:600px){#bw-actions{flex-wrap:wrap}#bw-actions button{flex:1 1 auto}.bw-group-head select{margin:0;width:100%}.bw-before li{flex-wrap:wrap}}
 @media (pointer:coarse){.bw-row,.bw-all,.bw-more summary{min-height:44px}}
+/* hub 1.337.0: conversations that began at a computer, in Talk (static/js/talk-sessions.js): the files of each save, what was said on the way, and Close on each line of the list */
+.talk-list li{position:relative}.talk-item-shut{position:absolute;right:6px;bottom:6px;opacity:0;background:var(--surface);min-height:0;padding:2px 8px}
+.talk-list li:hover .talk-item-shut,.talk-item-shut:focus-visible{opacity:1}
+.talk-side-note{display:flex;flex-direction:column;gap:4px}.talk-side-note[hidden],.talk-where[hidden]{display:none}.talk-side-note p,.talk-where{margin:0;overflow-wrap:anywhere}
+.talk-saves{margin-top:var(--s3);display:flex;flex-direction:column;gap:6px;border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px}.talk-saves p{margin:0}.talk-saves-top{font-weight:600}
+.talk-save>summary,.talk-steps>summary{cursor:pointer;overflow-wrap:anywhere}.talk-save ul{list-style:none;margin:4px 0 0;padding:0 0 0 var(--s4);display:flex;flex-direction:column;gap:2px}.talk-save li{overflow-wrap:anywhere}
+.talk-save .link-button{text-align:left;white-space:normal;overflow-wrap:anywhere}.talk-op{display:inline-block;min-width:5.2em;color:var(--text-2);font-size:var(--fs-sm)}.talk-op-delete{color:var(--danger)}
+.talk-steps{margin-bottom:var(--s2);color:var(--text-2)}.talk-step{margin-top:6px;padding-left:var(--s3);border-left:2px solid var(--line-2)}
+@media (pointer:coarse){.talk-list li{display:flex;align-items:center}.talk-item{flex:1}.talk-item-shut{position:static;opacity:1;min-height:44px;flex:none}.talk-save>summary,.talk-steps>summary{padding:8px 0}.talk-save .link-button{min-height:36px}}

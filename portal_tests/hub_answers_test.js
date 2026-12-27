@@ -7,7 +7,7 @@ const {env,settle}=require('./portal_data_env.js');
 const ID=c=>'aq_'+c.repeat(16);
 function make({me=false}={}){
   const host=me?'me-talk':'talk-view';
-  const p=env(['js/request-files.js','js/talk.js','js/search-all.js','js/hub-answers.js'],{ids:me?{'me-talk-panel':'section','me-talk':'div'}:{'talk-view':'section','talk-tab':'button',search:'input','memory-form':'form','memory-new-name':'input','memory-new-body':'textarea','memory-new-scope':'select'},pre:`
+  const p=env(['js/request-files.js','js/talk-sessions.js','js/talk.js','js/search-all.js','js/hub-answers.js'],{ids:me?{'me-talk-panel':'section','me-talk':'div'}:{'talk-view':'section','talk-tab':'button',search:'input','memory-form':'form','memory-new-name':'input','memory-new-body':'textarea','memory-new-scope':'select'},pre:`
     var seen=[],routes=[],opened=[];MutationObserver=class{constructor(f){seen.push(f)}observe(){}disconnect(){}};
     var requestAnimationFrame=f=>f(),innerHeight=800,scrollY=0,scrollBy=()=>{},scrollTo=()=>{};
     {const make=document.createElement;document.createElement=t=>{const n=make(t);if(t==='select')Object.defineProperty(n,'options',{get(){return n.children}});n.scrollIntoView=()=>{};return n}}

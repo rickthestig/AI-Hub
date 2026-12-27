@@ -539,6 +539,22 @@ python aihub.py find off
 - While it is on, only a signed-in owner can ask, and on a hub for several people only for their own computers. What goes to the hub, only when asked and for at most 20 conversations: agent, folder name, title, time, the number of your messages and one line around the words. Secrets are taken out of the whole message before it is cut to that line. The hub keeps it for ten minutes at most, in memory.
 - The receiver has to run here (`aihub.py install agent`). It keeps one waiting call open to the hub, so an answer takes seconds, and opens nothing on this computer.
 
+## Read and answer this computer's conversations in Talk (client aihub-1.107.0)
+
+```
+python aihub.py talks on       read the conversations with Claude Code, Codex and OpenCode on this computer in Talk on the hub, and write back (hub 1.337.0)
+python aihub.py talks off
+python aihub.py talks status
+```
+
+- Off until you type `talks on` here, in a terminal. An agent cannot switch it on. The receiver has to run (`aihub.py install agent`), and for a reply to run by itself this computer has to take quick tasks from
+  the hub (Quick tasks, above).
+- Only you, signed in to the hub, can read them; on a hub for several people nobody else can, not even its owner. What goes to the hub, only while you look: what you and the agent said, the times, the folder's
+  name and the numbers of saves its tools reported. Never what tools printed, a file, a path or the conversation's id. Secrets are taken out first; what does not look like one is not recognized.
+- A reply works with Claude Code. In a conversation that is closed here it goes on in that one. One that is open on the screen goes on in a copy, because an open terminal does not see what is added from
+  elsewhere. While the agent works, nothing is sent.
+- A save tells the hub which conversation it was from, also while `talks` is off: a fingerprint, never the id. Talk shows the files of that save there.
+
 ## When the hub was put back from a backup
 
 A folder that is newer than the restored hub stops: `pull`, `sync`, `push` and the end-of-turn hook change nothing, here or there, and say so. This also works when the hub has been saved to again since and uses the same revision numbers. The hub is asked twice, two seconds apart, before a folder stops for this, so one outdated answer never holds up a deploy. Choose once per folder, starting with the computer that has the newest work:

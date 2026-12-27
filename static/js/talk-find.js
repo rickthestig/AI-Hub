@@ -37,12 +37,14 @@
  }
 
  // ---- one search ----
- function hit(h,name,words){
+ function hit(h,name,words,pc){
    const li=el('li'),line=el('p',h.line,'talk-find-line'),meta=[AGENTS[h.agent],h.folder&&'in '+h.folder,h.messages&&countNoun(h.messages,'message')+' of yours'].filter(Boolean).join(', '),when=note(meta+(h.at?', '+date(h.at):''),'muted');
    if(typeof markWords==='function')markWords(line,words);
    li.append(el('strong',h.title||'No title'),when,line);if(h.hid)li.append(note('Something that looked like a secret was left out of this line.','muted'));
    if(h.talk){const b=el('button','Open in Talk','sm');b.type='button';b.setAttribute('aria-label','Open in Talk: '+(h.title||'conversation'));b.onclick=()=>{const id=h.talk;shut(ui.d);view('talk');window.talkOpen(id)};li.append(b)}
-   else{const p=note(`To go on with it, type on ${name}:`);p.append(' ',code('aihub.py find open '+h.mark));li.append(p)}
+   else{
+     if(pc&&window.talkSes){const b=el('button','Open in Talk','sm');b.type='button';b.setAttribute('aria-label','Open in Talk: '+(h.title||'conversation'));b.onclick=()=>{shut(ui.d);view('talk');window.talkOpen('cs_'+pc+'_'+h.mark)};li.append(b)}   // hub 1.337.0: it says there when that computer does not let it be read
+     const p=note(`To go on with it, type on ${name}:`);p.append(' ',code('aihub.py find open '+h.mark));li.append(p)}
    return li;
  }
  function answer(p,words){
@@ -50,7 +52,7 @@
    if(p.state==='late')out.push(note(p.name+' did not answer. Is its receiver still running?'));
    else if(a.error)out.push(note(a.error+'.'));
    else{
-     if(a.hits.length){const ul=el('ul',undefined,'talk-find-hits');for(const x of a.hits)ul.append(hit(x,p.name,words));out.push(ul)}else out.push(note(a.all?'No conversation there has all of these words.':'Nothing found so far back.'));
+     if(a.hits.length){const ul=el('ul',undefined,'talk-find-hits');for(const x of a.hits)ul.append(hit(x,p.name,words,p.computer));out.push(ul)}else out.push(note(a.all?'No conversation there has all of these words.':'Nothing found so far back.'));
      if(!a.all&&a.back)out.push(note(`It looked back to ${date(a.back)}, then its time was over. Rarer words are found faster.`,'muted'));
      if(a.left)out.push(note(countNoun(a.left,'more match','more matches')+' in work of the Board or in handed on work: look in Everything for those.','muted'));
    }

@@ -77,48 +77,58 @@ def run(hub, t, folder, ms, entries, reg, opts):
             root, session, cwd = Path(kept['root']), kept['session'], str(kept.get('cwd') or kept['root'])
         if not Path(cwd).is_dir():
             raise task_talk.Gone('The folder of that session is no longer on the computer.')
-        spec = reg[agent]
         try:   # aihub-1.100.0: the project's own settings stay out of a run with nobody there (contained.py)
             project = (hub.load(Path(root) / '.aihub' / 'state.json') or {}).get('project') or ''
         except (OSError, ValueError, AttributeError):
             project = ''
-        left = hub.client_part('contained').leave_out(hub, agent, spec, ms.agent_bin(spec), cwd, project)
-        entry = dict(entry, contained=left.args)
-        first = argv(ms, spec, entry, words, session, new)   # what cannot run leaves the note, and the session, as they were
-        mine = {'agent': agent, 'session': new or session, 'root': str(root), 'cwd': cwd, 'at': time.time()}
-        if ask:
-            Path(folder).mkdir(parents=True, exist_ok=True)
-            (Path(folder) / task_talk.NOTE).write_text(json.dumps(mine), encoding='utf-8')
-            with contextlib.suppress(OSError):
-                path.unlink()   # answered: not offered again
-        label = ms.entry_label(entry, reg)
-        tasks._report(hub, t['id'], 'running', label + ' in ' + Path(root).name + (', without the settings for agents that the project carries' if left else ''))
-        # AIHUB_UNATTENDED: this run asks nobody anything, and is not the conversation a later pickup carries on
-        env = dict(tasks._run_env(hub, agent, [], None) or os.environ, AIHUB_TASK_ID=t['id'], AIHUB_UNATTENDED='1', **left.env)
-        tasks._check_lease(t)
-        task_talk.tell(hub, t, agent=agent)
-        if hasattr(hub, 'undo_keep'):   # aihub-1.98.0: it works in the project's own folder (undo.py)
-            hub.undo_keep(root, agent, 'task', 15.0)
-        minutes, live = float(opts.get('minutes', tasks.MINUTES)), task_live.current(t['id'])
-        if live:
-            stream = agent_stream.start(hub, ms, agent, spec)   # aihub-1.102.0
-            while True:
-                def leg(more, so_far, stream=stream):
-                    line = first if more is None else argv(ms, spec, entry, more, mine['session'])
-                    return stream.dress(line) if stream else line
-                code, out, err = task_live.run(leg, cwd, minutes, env, live, stream=stream)
-                if not (stream and stream.refused(code, err)):
-                    break
-                stream = None
-            if stream:
-                stream.report(ms)
-        else:
-            code, out, err = tasks.run_agent(first, Path(cwd), minutes, env)
-        with (Path(folder) / 'run.log').open('a', encoding='utf-8') as f:
-            f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
+
+        def begin():   # what cannot run leaves the note, and the session, as they were
+            if ask:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                (Path(folder) / task_talk.NOTE).write_text(json.dumps({'agent': agent, 'session': new or session, 'root': str(root), 'cwd': cwd, 'at': time.time()}), encoding='utf-8')
+                with contextlib.suppress(OSError):
+                    path.unlink()   # answered: not offered again
+            task_talk.tell(hub, t, agent=agent)
+        answer = drive(hub, t, folder, ms, reg, entry, opts, words, session, new, root, cwd, project, begin)
+    return answer + (f"\n\n(This went on in a copy of that session. To open the copy on that computer: claude --resume {new}, in {cwd})" if new else '')
+
+
+def drive(hub, t, folder, ms, reg, entry, opts, words, session, new, root, cwd, project, begin):
+    """Run Claude Code once, going on from `session` (in a copy with the id `new` when one is given), and return its answer. begin() is called when nothing can
+    keep it from running any more. The caller holds task_talk.alone. Used here and by talk_here.py (aihub-1.107.0)."""
+    from . import tasks
+    agent = entry['agent']
+    spec = reg[agent]
+    left = hub.client_part('contained').leave_out(hub, agent, spec, ms.agent_bin(spec), cwd, project)
+    entry = dict(entry, contained=left.args)
+    first = argv(ms, spec, entry, words, session, new)
+    tasks._check_lease(t)
+    begin()
+    label = ms.entry_label(entry, reg)
+    tasks._report(hub, t['id'], 'running', label + ' in ' + Path(root).name + (', without the settings for agents that the project carries' if left else ''))
+    # AIHUB_UNATTENDED: this run asks nobody anything, and is not the conversation a later pickup carries on
+    env = dict(tasks._run_env(hub, agent, [], None) or os.environ, AIHUB_TASK_ID=t['id'], AIHUB_UNATTENDED='1', **left.env)
+    if hasattr(hub, 'undo_keep'):   # aihub-1.98.0: it works in the project's own folder (undo.py)
+        hub.undo_keep(root, agent, 'task', 15.0)
+    minutes, live = float(opts.get('minutes', tasks.MINUTES)), task_live.current(t['id'])
+    if live:
+        stream = agent_stream.start(hub, ms, agent, spec)   # aihub-1.102.0
+        while True:
+            def leg(more, so_far, stream=stream):
+                line = first if more is None else argv(ms, spec, entry, more, new or session)
+                return stream.dress(line) if stream else line
+            code, out, err = task_live.run(leg, cwd, minutes, env, live, stream=stream)
+            if not (stream and stream.refused(code, err)):
+                break
+            stream = None
+        if stream:
+            stream.report(ms)
+    else:
+        code, out, err = tasks.run_agent(first, Path(cwd), minutes, env)
+    with (Path(folder) / 'run.log').open('a', encoding='utf-8') as f:
+        f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {label}: {code} ===\n{out}\n--- stderr ---\n{err}\n")
     if task_talk.lost(code, out, err):
         raise task_talk.Gone('Claude Code no longer has that session on the computer.')
     if code != 0:
         raise RuntimeError(f"{label} {'ended with status ' + str(code) if isinstance(code, int) else code}: {(err.strip() or out.strip())[-400:]}")
-    answer = out.strip() or '(The agent finished without an answer.)'
-    return answer + (f"\n\n(This went on in a copy of that session. To open the copy on that computer: claude --resume {new}, in {cwd})" if new else '')
+    return out.strip() or '(The agent finished without an answer.)'

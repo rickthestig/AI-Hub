@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {env,settle}=require('./portal_data_env.js');
 const ID=c=>'tk_'+c.repeat(16);
 function make(){
-  const p=env(['js/request-files.js','js/talk.js'],{ids:{'talk-view':'section','talk-tab':'button'},pre:`
+  const p=env(['js/request-files.js','js/talk-sessions.js','js/talk.js'],{ids:{'talk-view':'section','talk-tab':'button'},pre:`
     var seen=[],routes=0,files={};MutationObserver=class{constructor(f){seen.push(f)}observe(){}disconnect(){}};
     var requestAnimationFrame=f=>f(),innerHeight=800,scrollY=0,scrollBy=()=>{},scrollTo=()=>{};
     var FileReader=class{readAsDataURL(f){this.result='data:'+f.type+';base64,'+f.b64;this.onload()}};

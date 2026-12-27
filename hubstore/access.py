@@ -90,6 +90,7 @@ READ_OPS|={'deploy_found_report'}   # 1.153.0: a computer's own report of the Do
 READ_OPS|={'setup_found_report'}   # 1.144.0: a computer's own report of the GPUs and model services it found (hubstore/setup_found.py)
 READ_OPS|={'plan_signin_fetch','plan_signin_return','plan_signin_failed','plan_signin_login_report'}   # 1.137.0: the Codex or Claude Code sign-in for board work the computer holds, and a renewed Codex sign-in back (hubstore/plan_signins.py); a read-only receiver key takes board work too
 READ_OPS|={'prompt_handoff_file','talk_report'}   # 1.241.0: the files of a task the computer has taken, and what it says about a conversation (hubstore/ask_files.py, talks.py)
+READ_OPS|={'me_session_list','me_session_get','me_session_close','talk_save'}   # 1.337.0: a person reads and closes their conversations with agents; a computer says which one its own save was from (hubweb/session_ops.py)
 READ_OPS|={'me_talks_list','me_talk_get','me_talk_message','me_talk_places','me_talk_file_read'}   # 1.241.0: a person reads their own conversations
 READ_OPS|={'me_ask_sources','me_ask_get','me_ask_source','me_asks_list','me_ask_forget'}   # 1.252.0: a person asks what the hub holds that they may read, and reads and forgets their own questions (hubstore/hub_answers.py)
 READ_OPS|={'me_previews','me_preview_page','me_preview_open','me_preview_enter','me_preview_close'}   # 1.246.0: a person looks at a running preview of their projects (hubstore/preview_open.py): it changes no work

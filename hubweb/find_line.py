@@ -13,14 +13,21 @@ from hubstore.formats import _cut
 from hubstore.redact import redact
 
 FL_HEARD=75.0; FL_KEEP=600; FL_ANSWER=40; FL_AGAIN=20; FL_EACH=4; FL_ALL=200; FL_HITS=20   # FL_ANSWER: seconds a page waits for a computer; FL_EACH: questions of one person kept at once
-_LOCK=threading.Lock(); ASKS={}; HEARD={}; CALLS={}   # HEARD: computer -> when its call was open last; CALLS: computer -> the calls that wait now
+_LOCK=threading.Lock(); ASKS={}; HEARD={}; CALLS={}; WHAT={}   # WHAT: computer -> what is switched on there, {find, talks} (an older client says nothing: find); HEARD: computer -> when its call was open last; CALLS: computer -> the calls that wait now
 
 def _sweep(now):
  for id in [i for i,a in ASKS.items() if now-a['made']>FL_KEEP]: del ASKS[id]
  for d in [d for d,t in HEARD.items() if now-t>86400]: del HEARD[d]
 def _tidy():
  with _LOCK: _sweep(time.monotonic())
-def listening(device): return bool(CALLS.get(device)) or time.monotonic()-HEARD.get(device,-1e9)<=FL_HEARD
+def listening(device,what='find'):
+ """Whether this computer waits for questions of this kind: 'find' (words, for an owner), or 'talks' (hub 1.337.0, hubweb/talk_line.py)."""
+ return (bool(CALLS.get(device)) or time.monotonic()-HEARD.get(device,-1e9)<=FL_HEARD) and WHAT.get(device,dict(find=True)).get(what) is True
+def wake(devices):
+ with _LOCK: calls=[x for d in devices for x in CALLS.get(d,())]
+ for loop,event in calls:
+  try: loop.call_soon_threadsafe(event.set)
+  except RuntimeError: pass   # that call's loop is over
 def start(owner,words):
  """Ask the computers of this person that listen. {id, computers}."""
  if not isinstance(words,str) or len(words)>200: raise ValueError('Up to 200 characters')
@@ -31,11 +38,8 @@ def start(owner,words):
   _sweep(now); mine=sorted((i for i,a in ASKS.items() if a['owner']==owner),key=lambda i:ASKS[i]['made'])
   for i in [*mine[:max(0,len(mine)-FL_EACH+1)],*sorted(ASKS,key=lambda i:ASKS[i]['made'])[:max(0,len(ASKS)-FL_ALL+1)]]: ASKS.pop(i,None)
   if ready: ASKS[id]=dict(owner=owner,words=words,made=now,parts={p['device']:dict(name=p['name'],computer=p['computer'],state='waiting',sent=0.0,got=None) for p in ready})
-  calls=[x for p in ready for x in CALLS.get(p['device'],())]
  if ready: t=threading.Timer(FL_KEEP+1,_tidy); t.daemon=True; t.start()   # also when nobody ever looks again
- for loop,event in calls:
-  try: loop.call_soon_threadsafe(event.set)
-  except RuntimeError: pass   # that call's loop is over
+ wake([p['device'] for p in ready])
  return dict(id=id if ready else '',computers=places,status=f"asked {len(ready)} computer{'' if len(ready)==1 else 's'}")
 def look(owner,id,have=()):
  """{parts: [{computer, name, state: waiting, late or done, answer}], over}. have: the computers whose answer the page has: those are forgotten here."""
@@ -55,9 +59,10 @@ def stop(owner,id):
  with _LOCK:
   if isinstance(id,str) and id in ASKS and ASKS[id]['owner']==owner: del ASKS[id]
  return dict(stopped=True)
-def waits(device,call,on):
+def waits(device,call,on,what=None):
  """A call of this computer begins or ends to wait."""
  with _LOCK:
+  if what: WHAT[device]=what
   HEARD[device]=time.monotonic(); calls=CALLS.setdefault(device,[])
   calls.append(call) if on else calls.remove(call)
   if not calls: del CALLS[device]

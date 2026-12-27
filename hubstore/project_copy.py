@@ -64,7 +64,7 @@ PC_MADE=('checkpoints','file_versions','search_files','search_heads','provenance
 
 # ---- what stays: why -> the tables. A new table with a column for a project goes here or above, or the test of this file fails --------------------------
 PC_LEFT={why:tuple(tables.split()) for why,tables in {
- 'history: a copy starts with one revision':'pruned revision_names memory_versions impact_marks impact_items project_template_applies sp_imports',
+ 'history: a copy starts with one revision':'pruned revision_names save_sessions memory_versions impact_marks impact_items project_template_applies sp_imports',
  'what was done and seen there, not a setting':'''ac_events again alert_faults audit audit_trail agent_results agent_save_problems agent_status board_settings_changes cn_rehearsals detection_cases detection_evidence event_rule_runs
   flight_records flow_start_log handoffs hold_copies hub_answers lesson_more board_lessons memory_marks opencode_setup_runs plugin_runs recipe_flow_runs release_good release_runs removal_asks rule_misses
   route_counts session_looks storage_measure storage_alerts task_logs text_runs undo_bin usage_tokens webhook_events hh_asked hh_quiet hh_seen review_notes review_reads ready_marks agent_asks outside_calls

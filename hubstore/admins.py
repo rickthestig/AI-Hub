@@ -117,6 +117,7 @@ ADMIN_ACTOR_OPS|={'online_get','online_hub_set','online_look','online_put','onli
 ADMIN_ACTOR_OPS|={'progress_pages_get','progress_preview','progress_make','progress_set','progress_note','progress_renew','progress_copy','progress_off','progress_remove'}   # 1.260.0: who made a page for people outside, and who may see its words (hubweb/progress_ops.py)
 ADMIN_ACTOR_OPS|={'local_undo','local_undo_ask','local_undo_cancel'}   # 1.266.0: owners only, and who asked (hubweb/local_undo_ops.py)
 ADMIN_ACTOR_OPS|={'find_computers','find_start','find_look','find_stop'}   # 1.280.0: whose computers (hubweb/find_ops.py)
+ADMIN_ACTOR_OPS|={'session_list','session_get','session_close'}   # 1.337.0: whose conversations (hubweb/session_ops.py)
 ADMIN_ACTOR_OPS|={'tool_list','tool_list_set','tool_list_back'}   # 1.279.0: owners only, and who saved it (hubweb/tool_ops.py)
 ADMIN_ACTOR_OPS|={'circle_answer'}   # 1.267.0: who let a run go on, or stopped it (hubstore/circles.py)
 ADMIN_ACTOR_OPS|={'take_out_look','take_out_make'}   # 1.271.0: who took work back out (hubstore/take_out.py)

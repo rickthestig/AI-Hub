@@ -60,7 +60,7 @@ function build({width=1600,session=new Map(),hash=''}={}){
   for(const d of doc.querySelectorAll('dialog'))d.addEventListener('cancel',e=>{e.preventDefault();env.shut(d)});
   load('helpers.js',from('helpers.js','function countNoun')); 
   delete env.edAccess;env.edAccess=async()=>env.access;env.edRefusal=()=>'';
-  load('files.js',from('files.js','function searchWords','// File and section locks'));js('request-files.js');js('talk.js');
+  load('files.js',from('files.js','function searchWords','// File and section locks'));js('request-files.js');js('talk-sessions.js');js('talk.js');
   env.boardOpen=undefined;js('board.js');js('board-views.js');js('task-panel.js');js('access-keys.js');js('route.js');js('file-link.js');
   env.boardRefresh=async()=>{};p.hub=hub;p.hist=()=>hist.map(h=>h.url);
   for(const [f] of doc.on.DOMContentLoaded||[])f({});
@@ -145,7 +145,7 @@ async function conversation(){
   await env.openFileDialog(p.file('plan.md'));await settle();assert(p.d('file-dialog').classList.contains('bs-left'),'a chat next to its file');
   await p.run('bsSwap()');await settle();assert.equal(p.b().kind,'file');assert.equal(env.currentView,'talk');assert.equal(main.parentNode,home);assert.equal(box.value,'not sent');assert.equal(env.location.hash,'#talk/'+T1);
   await p.run('bsSwap()');await settle();assert.equal(p.b().kind,'talk');assert.equal(box.value,'not sent');
-  p.run('bsClear()');await settle();env.view('projects');await settle();await p.button(main,'Archive').click();await settle();assert(!p.b(),'archived: the pane goes');assert.equal(env.currentView,'projects');assert.equal(main.parentNode,home);ok.push('conversations');
+  p.run('bsClear()');await settle();env.view('projects');await settle();await p.button(main,'Close').click();await settle();assert(!p.b(),'closed: the pane goes');assert.equal(env.currentView,'projects');assert.equal(main.parentNode,home);ok.push('conversations');
 }
 async function review(){   // faults a second reader found
   let p=build(),{env,doc}=p;await p.start();const hold=(kind,x)=>p.run(`bsHold(${JSON.stringify(kind==='file'?{kind,file:p.file(x)}:{kind,id:x})})`);

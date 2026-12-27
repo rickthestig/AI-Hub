@@ -98,7 +98,7 @@ function fdFromHash(hash){
   if(kind==='project'||kind==='page')return {k:kind,id:one};
   if(kind==='file'&&more[0])return {k:'file',id:one,p:more.join('/')};
   if(kind==='board'&&one==='task'&&more[0])return {k:'task',id:more[0]};
-  if(kind==='talk'&&/^tk_/.test(one))return {k:'talk',id:one};
+  if(kind==='talk'&&/^(tk|cs)_/.test(one))return {k:'talk',id:one};
   return null;
 }
 function fdSeenHash(hash){const x=fdFromHash(hash),f=x&&x.k==='file'&&typeof fileLinkOpen==='function'?fileLinkOpen():null;if(f&&f.id===x.id)x.p=f.path;if(x)fdSeen(x)}   // f: without the heading an address may name (1.302.0); called by static/js/route.js for each address it writes

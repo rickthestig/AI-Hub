@@ -459,6 +459,7 @@ def person_export(user: str,_actor=None):
   _maybe(ex,c,'files_read','SELECT project,scope,path,at FROM review_reads WHERE account=? ORDER BY at DESC',(user,))
   _maybe(ex,c,'synced_choices','SELECT name,value,updated FROM account_prefs WHERE account=? AND value IS NOT NULL ORDER BY name',(user,))
   _maybe(ex,c,'agent_conversations','SELECT id,title,target,agent,model,device,created,updated,archived FROM talks WHERE owner=? ORDER BY updated DESC',(user,))   # 1.241.0 (hubstore/talks.py); their messages are quick tasks, below
+  _maybe(ex,c,'agent_conversations_closed','SELECT place,mark,at FROM talk_closed WHERE owner=? ORDER BY at DESC',(user,))   # 1.337.0 (hubstore/talk_sessions.py)
   _maybe(ex,c,'agent_conversation_messages','SELECT x.* FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE t.owner=? ORDER BY x.talk,x.n DESC',(user,))
   _maybe(ex,c,'questions_asked','SELECT id,thread,question,project,sources,text,created FROM hub_answers WHERE owner=? ORDER BY created DESC',(user,))   # 1.252.0 (hubstore/hub_answers.py)
   _maybe(ex,c,'brought','SELECT id,name,source,at FROM brought WHERE owner=? ORDER BY at DESC',(user,))   # 1.331.0: what they brought in; the notes stand with their notes
@@ -612,6 +613,7 @@ def person_data_delete(user: str,confirm: str='',_actor=None):
    pb_forget_person(c,user)
   except sqlite3.OperationalError: pass
   try:   # 1.241.0: their conversations with agents and the files they sent (hubstore/talks.py, ask_files.py)
+   c.execute('DELETE FROM talk_on WHERE talk IN (SELECT id FROM talks WHERE owner=?)',(user,)); c.execute('DELETE FROM talk_closed WHERE owner=?',(user,))   # 1.337.0
    c.execute('DELETE FROM talk_turns WHERE talk IN (SELECT id FROM talks WHERE owner=?)',(user,)); c.execute('DELETE FROM talks WHERE owner=?',(user,)); c.execute('DELETE FROM ask_files WHERE owner=?',(user,))
   except sqlite3.OperationalError: pass
   from hubstore.bring_work import bring_work_forget_person

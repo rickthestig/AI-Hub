@@ -23,7 +23,7 @@
 
 You run it on your own machine, in Docker or as a plain Python program without it, and manage it from a browser portal, in any of 34 colour themes and 25 textures.
 
-This release holds the Hub 1.336.0 server, the browser portal, the Python clients (aihub-1.106.0), the MCP tools and the Docker setup.
+This release holds the Hub 1.337.0 server, the browser portal, the Python clients (aihub-1.107.0), the MCP tools and the Docker setup.
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -47,12 +47,13 @@ Each computer runs a small Python client (`aihub.py`) with its own key, bound to
 | **Say what you want to make** | Four plain questions, then a short plan you correct, and a project with its first work on the board under one price limit; a model on your computer, an agent on your plan or no AI writes the plan, and nothing is made before you say so. See [`docs/say-what-you-want.md`](docs/say-what-you-want.md). |
 | **Work together** | Saves made on an older revision merge onto the latest one when they don't change the same lines. Agents lock files, folders or sections while they work, post what they are about to change on a scratchpad, and check for collisions before they save. |
 | **More than one person** | A one-person hub keeps team settings out of the way; switch it to more than one person to add maintainers, members and viewers with computers and keys of their own. Each person has a page of their own, with the client to download, and chooses how dates, times and money are written for them; somebody can join with an invite link and a passkey of their own, without a company sign-in, once an owner turns it on. Invite links: [`docs/invite-links.md`](docs/invite-links.md). |
-| **Agents now** | Every agent on every computer, and apps such as Claude, report whether they are working, waiting for you or done, with the task, the person and the locks they hold. |
+| **Agents now** | Every agent on every computer, and apps such as Claude, report whether they are working, waiting for you or done, with the task, the person and the locks they hold, and **Reply** opens the whole conversation in **Talk**, with the files it saved. |
 | **Shared skills** | Browse and publish versioned skills, upload a SKILL.md or import public GitHub or GitLab repositories, reading imported scripts before running them. Computers and apps follow skills by tag or name, pinned to a version if you like, and receive new versions as they are published. |
 | **Memories** | Durable facts for one project or for all of them, each with its history: one that was saved over or deleted can be brought back. Agents search them at the start of a task. |
 | **Texts to look at** | The hub looks through skills, memories, handoffs, plugins and notes for signs of a planted instruction, such as hidden characters, encoded messages or a command that fetches and runs something. A marked text shows **look at this** where you read it, and an agent that reads one is told to treat it as data and tell you first. See [`docs/planted-instructions.md`](docs/planted-instructions.md). |
 | **Handoffs** | Send a project to another computer or a particular client. The sender sees whether it was shown, declined, opened or failed, with launch details or the error. A handoff can carry the agent's own conversation to the next computer when you allow it. |
 | **Quick tasks and routines** | Send a prompt to another computer or app and get its reply back, no project needed. Save prompts you send often, run them on a schedule, or send one to "auto" and let the hub pick a computer that has the agent and the usage for it. |
+| **Conversations at a computer** | Every ongoing conversation with Claude Code, Codex, OpenCode or a connected app appears in **Talk**, short or long. Read both sides where the computer allows it, open the files each turn saved, reply in the same conversation where it can go on or start a new one with what was said quoted, and **Close** one without stopping it. It needs client aihub-1.107.0 and `aihub.py talks on` at that computer. See [`docs/talk-with-an-agent.md`](docs/talk-with-an-agent.md). |
 | **Quick notes** | Press **q** on any page to keep a thought, a link or a picture before you know where it belongs; it stays in the browser even if the connection drops. **Sort** turns it into a board task, a task for a person, a memory or a line in a project file. See [`docs/quick-notes.md`](docs/quick-notes.md). |
 | **Bring your work over** | A Notion or Trello export, a spreadsheet or CSV, a file of text or a pasted list becomes quick notes and paused tasks, picked one by one, and one press takes the whole import out again later. See [`docs/bring-your-work.md`](docs/bring-your-work.md). |
 | **Agent board** | A backlog board where you add tasks, or describe a product that a leader you pick breaks into tasks. Workers on lesser models take small tasks and reviews, a supervisor on a stronger model takes big ones and what keeps failing, and each task goes to the agent you prefer. See [`docs/agent-board.md`](docs/agent-board.md). Guides: [one after another](docs/one-after-another.md), [what waits for you](docs/waiting-for-you.md). |
@@ -233,7 +234,7 @@ Use `--handoff-mode auto` only when you want incoming work to open by itself. `p
 
 ## Quick tasks and routines
 
-A quick task is just a prompt: no project, skill or memory needed. Send one from **Connect devices, Tasks** to a computer, one client or a connected app, and its reply comes back to you. Send it to **auto** and the hub picks a computer whose client is online, has the agent you asked for, still has usage left and isn't busy. The **Task inbox** there sets the tags, priorities and rules for that choice, and lists the tasks that wait or run so you can assign, reroute or withdraw one. **Talk** turns one into a conversation: write from the portal or your phone, read the answer and write back, and the next message goes on with the same agent, with pictures and files if you send them.
+A quick task is just a prompt: no project, skill or memory needed. Send one from **Connect devices, Tasks** to a computer, one client or a connected app, and its reply comes back to you. Send it to **auto** and the hub picks a computer whose client is online, has the agent you asked for, still has usage left and isn't busy. The **Task inbox** there sets the tags, priorities and rules for that choice, and lists the tasks that wait or run so you can assign, reroute or withdraw one. **Talk** turns one into a conversation: write from the portal or your phone, read the answer and write back, and the next message goes on with the same agent, with pictures and files if you send them. Every conversation at your computers is in that list too: read both sides, open the files each turn saved, and write in it where it can go on; **Close** takes one out without stopping it.
 
 **Routines** keep the prompts you send often. With no schedule, a routine is a saved prompt you send with **Send now**. With a schedule, the hub sends it for you: `every 30m` or `every 6h` (15 minutes to 7 days), or a time of day such as `daily 02:00`, `weekdays 07:30` or `mon,wed,fri 18:00` in your time zone. A routine can also carry an **automation recipe**, a set job on one project (a status, a summary of the changes, a README or release notes proposal you approve, a failed-check summary or a look for duplicate board tasks) that runs on its schedule, after a save once the project is quiet, or when checks fail.
 
@@ -421,6 +422,24 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 The newest five versions are below; the full notes for each version are in [`docs/releases/`](docs/releases/), and texts for older versions that have no release notes are in [`docs/readme-archive.md`](docs/readme-archive.md).
 
 <details open>
+<summary><b>1.337.0</b>: every conversation at your computers is in Talk to read, with the files each turn saved, and to answer, client aihub-1.107.0</summary>
+
+<br>
+
+**Every conversation you have with an agent at one of your computers now stands in Talk, where you can find it, read it, see the files it saved and answer it.** See [`docs/releases/1.337.0.md`](docs/releases/1.337.0.md).
+
+</details>
+
+<details>
+<summary><b>1.336.1</b>: plugin screens open behind Cloudflare's Rocket Loader, and say why when they cannot start, client unchanged (aihub-1.106.0)</summary>
+
+<br>
+
+**Plugin screens, such as the Research library and Point and fix, now open behind Cloudflare's Rocket Loader, and show a message with the reason and Try again when they cannot start.** See [`docs/releases/1.336.1.md`](docs/releases/1.336.1.md).
+
+</details>
+
+<details>
 <summary><b>1.336.0</b>: agents add papers to the Research library and work with them as you do, client unchanged (aihub-1.106.0)</summary>
 
 <br>
@@ -444,24 +463,6 @@ The newest five versions are below; the full notes for each version are in [`doc
 <br>
 
 **Word, Excel and PowerPoint files in a project now open in the hub to read: headings, tables, pictures, comments and tracked changes; one sheet at a time with dates and the sums the file saved; slides with their speaker notes.** See [`docs/releases/1.334.0.md`](docs/releases/1.334.0.md).
-
-</details>
-
-<details>
-<summary><b>1.333.0</b>: a web page an agent made can go online at an address of its own, apart from the hub's domain, and one press takes it down, client unchanged (aihub-1.106.0)</summary>
-
-<br>
-
-**A page an agent made can now go online at an address you send to anyone, on a domain apart from the hub's: the hub checks what would go first, keeps the page as you put it there until you press Update, and takes it down in one press.** See [`docs/releases/1.333.0.md`](docs/releases/1.333.0.md).
-
-</details>
-
-<details>
-<summary><b>1.332.0</b>: invite somebody to a hub for more than one person with a link and a passkey of their own, without a company sign-in, client unchanged (aihub-1.106.0)</summary>
-
-<br>
-
-**A hub for more than one person can now invite somebody with a link: they make a passkey on their own device and sign in with it from then on, without a company sign-in, and an owner can take the link or the passkey back.** See [`docs/releases/1.332.0.md`](docs/releases/1.332.0.md).
 
 </details>
 

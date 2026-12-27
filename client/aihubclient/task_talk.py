@@ -57,7 +57,11 @@ def load(folder):
 
 
 def elsewhere(hub, t, folder):
-    """aihub-1.96.0: for a conversation that began as the answer to a session's question, what runs it (answers_go_on.py); else None."""
+    """aihub-1.96.0: for a conversation that began as the answer to a session's question, what runs it (answers_go_on.py); aihub-1.107.0: for one that goes on in a
+    conversation of this computer, talk_here.py; else None."""
+    if 'session' in of(t) or (of(t).get('resume') and load(folder).get('talks')):
+        from . import talk_here
+        return lambda ms, entries, reg, opts: talk_here.run(hub, t, folder, ms, entries, reg, opts)
     if not ('go_on' in of(t) or (of(t).get('resume') and load(folder).get('root'))):
         return None
     from . import answers_go_on

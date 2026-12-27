@@ -115,9 +115,11 @@ def save_turn(hub, root, client, agent, session, args, tries=0):
     rec = dict(state='saving', at=time.time(), since=(before or old or {}).get('since') or time.time(), client=client, agent=agent, args=list(args),
                sessions=_sessions(old, (agent, session)), tries=tries, before=before)
     _write(hub, root, rec)
-    hub.SAVE_LEFT_OUT = {}
+    hub.SAVE_LEFT_OUT, hub.SAVED = {}, None
     try:
         hub.push_merging(root, *args)
+        if session:
+            hub.client_part('talk_here').saved(hub, agent, session)   # aihub-1.107.0: Talk shows its files with the conversation
     except Exception as e:
         waiting = list(getattr(e, 'files', None) or [])
         if waiting:   # everything else was saved: these wait for a person's or the agent's choice, which trying again cannot make

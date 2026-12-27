@@ -39,6 +39,7 @@ MODULES=tuple(importlib.import_module('hubstore.'+_area) for _area in (
     'break_in',   # 1.325.0
     'tool_list',   # 1.279.0
     'talk_find',   # 1.280.0
+    'talk_sessions',   # 1.337.0
     'quick_notes',   # 1.292.0
     'file_lines',   # 1.293.0
     'project_groups',   # 1.295.0

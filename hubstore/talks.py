@@ -9,7 +9,8 @@ This module adds what ties them together:
   message which key has the conversation (device), in the folder of which quick task it runs there (root) and with which agent (ran).
 - talk_turns: the messages in order. lead: how many characters of the quick task's prompt are not the person's own words (earlier messages
   quoted, what an agent last did); how: new, resume (the same conversation goes on), fresh (a new one that was given the earlier messages)
-  or go_on (hub 1.251.0: the first one, the answer to a session's question, which goes on in a copy of that session).
+  go_on (hub 1.251.0: the first one, the answer to a session's question, which goes on in a copy of that session)
+  or session (hub 1.337.0: the first one written into a conversation that began at a computer, hubstore/talk_sessions.py).
 
 Going on. The first message runs in the quick task's own folder on the computer. A later one goes to that same key with the first one's id, and
 its client (from aihub-1.93.0) runs the same agent in that folder with the agent's own way of going on (Claude Code --resume or --continue,
@@ -107,12 +108,14 @@ def _about_lead(c,owner,about):
  return text,r['device'],r['agent']
 
 # ---- sending ----
-def talk_send(owner,sender,message,id='',to='',agent='',model='',fresh=False,files=None,about=None,again='',go_on=None):
+def talk_send(owner,sender,message,id='',to='',agent='',model='',fresh=False,files=None,about=None,again='',go_on=None,session=None):
  """Send a message: in a conversation (id) or as the first of a new one, to a computer (pc-… id or key), "auto" or whichever takes it first, with
  an agent. Returns {id, handoff, how, quoted, warning or note}; or {id, cannot} with nothing sent when the conversation cannot go on: then
  fresh=true starts afresh with the earlier messages quoted (to and agent may name another place). again: an earlier message of this conversation
  (its quick task) whose files go along once more. go_on (hub 1.251.0, the hub's own code alone): this first message goes on from a session on that
- computer whose turn ended with a question (hubstore/agent_asks.py); go_on(c, quick task) runs with the send, and what it raises sends nothing."""
+ computer whose turn ended with a question (hubstore/agent_asks.py); go_on(c, quick task) runs with the send, and what it raises sends nothing.
+ session (hub 1.337.0, hubweb/session_ops.py alone): a conversation that began at a computer: {place, device, agent, mark, title} for the first message written into it,
+ or {turns: [{said, answer}], title} to begin a new one with those quoted."""
  from hubstore.prompt_handoffs import PROMPT_MAX, _tidy, prompt_new
  if not isinstance(message,str): raise ValueError('message must be text')
  message=_HALF.sub(chr(0xfffd),message.replace('\r\n','\n')).strip(); files=files_check(files)
@@ -120,7 +123,7 @@ def talk_send(owner,sender,message,id='',to='',agent='',model='',fresh=False,fil
  if len(message)>PROMPT_MAX: raise ValueError(f'A message is at most {PROMPT_MAX} characters')
  if type(fresh) is not bool: raise ValueError('fresh is true or false')
  if not isinstance(to,str) or not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
- now=time.time(); t=None; how='go_on' if go_on else 'new'; lead=''; quoted=0; was=0; old=[]
+ now=time.time(); t=None; how='go_on' if go_on else 'session' if session and 'mark' in session else 'new'; lead=''; quoted=0; was=0; old=[]
  with connect() as c:
   if id:
    c.execute('BEGIN IMMEDIATE'); t=_mine_talk(c,owner,id); was=c.execute('SELECT max(n) FROM talk_turns WHERE talk=?',(id,)).fetchone()[0] or 1
@@ -140,7 +143,9 @@ def talk_send(owner,sender,message,id='',to='',agent='',model='',fresh=False,fil
   elif about is not None:
    lead,to,agent=_about_lead(c,owner,about)
    if len(lead)+len(message)>PROMPT_MAX: raise ValueError(f'A message about earlier work is at most {PROMPT_MAX-len(lead)} characters')
-  if go_on: lead=AK_LINE+'\n\n'   # 1.251.0: on an older hub this would be a task of its own
+  elif session and 'turns' in session:
+   lead,quoted=_talk_quote([dict(prompt=x['said'],lead=0,reply=x['answer'],status='answered') for x in session['turns']],message,PROMPT_MAX-len(message)); how='fresh' if quoted else 'new'
+  if go_on or how=='session': lead=AK_LINE+'\n\n'   # 1.251.0: on an older hub this would be a task of its own
   if sender=='web' and owner and to and _key_person(c,to)==owner: sender=_page_key(c,owner) or sender   # 1.251.0: the portal reaches the hub account's computers alone, a co-owner's page their own
   if again:
    if not id or not isinstance(again,str) or again not in {x['id'] for x in turns}: raise ValueError('That message is no longer here, so its files are not either: add them again')
@@ -150,15 +155,20 @@ def talk_send(owner,sender,message,id='',to='',agent='',model='',fresh=False,fil
  def link(c,handoff):   # inside the quick task's own transaction, so no computer ever sees it without its conversation
   last=c.execute('SELECT x.n,h.status FROM talk_turns x LEFT JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.talk=? ORDER BY x.n DESC LIMIT 1',(tid,)).fetchone()
   if last and last['status'] in ('pending','claimed'): raise ValueError('The agent still has your last message: wait for its answer, or stop it first')
-  if not id: c.execute('INSERT INTO talks(id,owner,title,target,agent,model,created,updated,seen) VALUES(?,?,?,?,?,?,?,?,?)',(tid,owner,_line(message,TALK_TITLE),to,agent,model,now,now,now))
+  if not id: c.execute('INSERT INTO talks(id,owner,title,target,agent,model,created,updated,seen) VALUES(?,?,?,?,?,?,?,?,?)',(tid,owner,_line((session or {}).get('title') or message,TALK_TITLE),to,agent,model,now,now,now))
   else:
    c.execute('UPDATE talks SET updated=?,archived=0 WHERE id=?',(now,tid))
    if how!='resume': c.execute("UPDATE talks SET target=?,agent=?,model=?,root='',device='',ran='',gone='' WHERE id=?",(to,agent,model,tid))
   c.execute('INSERT INTO talk_turns(handoff,talk,n,lead,how,quoted) VALUES(?,?,?,?,?,?)',(handoff,tid,(last['n'] if last else was)+1,len(lead),how,quoted))
   files_attach(c,owner,files,'h:'+handoff,old)
+  if how=='session': _sessions().ts_bind(c,tid,session['place'],session['device'],session['agent'],session['mark'])
+  elif id and how!='resume': c.execute('DELETE FROM talk_on WHERE talk=?',(tid,))   # it began afresh: elsewhere, or as another conversation
   if go_on: go_on(c,handoff)
  h=prompt_new(sender,lead+message,to,agent,model,files=bool(files or old),link=link)
  return dict(id=tid,handoff=h['id'],how=how,quoted=quoted,**{k:h[k] for k in ('warning','note','warnings','secrets') if h.get(k)})
+def _sessions():
+ import hubstore.talk_sessions as ts   # not at the top: store.py loads it after this one
+ return ts
 def _token():
  import secrets
  return secrets.token_hex(8)
@@ -198,6 +208,8 @@ def talk_claimed(c,handoff_id,device_id,claiming=False):
    on,why=agent_ask_goes_on(c,handoff_id,claiming)
    if claiming and why: raise ValueError(why)
    out['go_on']=on or {}   # {}: the client runs nothing then either
+  if x['how']=='session':   # 1.337.0: into a conversation that began at this computer, or nothing runs
+   on=_sessions().ts_of(c,x['talk']); out['session']=dict(mark=on['mark'],agent=on['agent']) if on else {}
   if claiming: c.execute("UPDATE talks SET root=?,device=?,ran='',gone='' WHERE id=?",(handoff_id,device_id,x['talk']))
   return out
  return dict(id=x['talk'],folder=x['root'],resume=True,agent=x['ran'])
@@ -207,20 +219,22 @@ def talk_refused(id,device_id):
  from hubstore.agent_asks import AK_CLIENT, agent_ask_goes_on
  from hubstore.prompt_handoffs import _addressed, _client_version
  with connect() as c:
-  if not c.execute("SELECT 1 FROM talk_turns WHERE handoff=? AND how='go_on'",(id,)).fetchone(): return ''
+  x=c.execute("SELECT how FROM talk_turns WHERE handoff=? AND how IN ('go_on','session')",(id,)).fetchone()
+  if not x: return ''
   c.execute('BEGIN IMMEDIATE'); h=c.execute("SELECT * FROM prompt_handoffs WHERE id=? AND status='pending'",(id,)).fetchone()
   if not h or not _addressed(c,h,device_id): return ''
   now=time.time(); r=c.execute('SELECT info FROM tokens WHERE id=?',(device_id,)).fetchone(); info=_info(r['info'] or '')
-  why=agent_ask_goes_on(c,id)[1] or ('' if info.get('answers') or (_client_version(info.get('client','')) or (0,0))>=AK_CLIENT else 'The AI Hub client on that computer is too old to go on with a session, so nothing was run. Update it there (aihub.py update).')
+  if x['how']=='session': why='' if (_client_version(info.get('client','')) or (0,0))>=_sessions().TS_CLIENT else 'The AI Hub client on that computer is too old to go on with a conversation that began there, so nothing was run. Update it there (aihub.py update).'
+  else: why=agent_ask_goes_on(c,id)[1] or ('' if info.get('answers') or (_client_version(info.get('client','')) or (0,0))>=AK_CLIENT else 'The AI Hub client on that computer is too old to go on with a session, so nothing was run. Update it there (aihub.py update).')
   if why: c.execute("UPDATE prompt_handoffs SET status='failed',finished=?,detail='',reply=?,progress='' WHERE id=?",(now,why,id)); talk_stamp(c,id,now)
  if why:
   from hubstore.notify_events import alert_prompt_handoff
   alert_prompt_handoff(device_id,True,id)
  return why
 def talk_goes_on(c,ids):
- """Which of these quick tasks go on from a session on a computer: the answer to its question, and what the person writes after it."""
+ """Which of these quick tasks go on from a session on a computer: the answer to its question or a message into it (1.337.0), and what the person writes after that."""
  return {r[0] for i in range(0,len(ids),400) for r in c.execute(f"""SELECT x.handoff FROM talk_turns x JOIN talks t ON t.id=x.talk WHERE x.handoff IN ({','.join('?'*len(ids[i:i+400]))})
-  AND (x.how='go_on' OR (x.how='resume' AND EXISTS (SELECT 1 FROM talk_turns y WHERE y.handoff=t.root AND y.how='go_on')))""",ids[i:i+400])}
+  AND (x.how IN ('go_on','session') OR (x.how='resume' AND EXISTS (SELECT 1 FROM talk_turns y WHERE y.handoff=t.root AND y.how IN ('go_on','session'))))""",ids[i:i+400])}
 def talk_no_agent(id):
  """For what agents and apps call (hubweb/mcp_tools.py): an answer to a session is for that session's copy alone, which the computer's client starts. No other
  agent there reads, takes or answers it."""
@@ -231,16 +245,19 @@ def talk_earlier(c,handoff_id):
  """The quick tasks before this message whose files a conversation that starts afresh takes along (hubstore/ask_files.py)."""
  x=c.execute("SELECT talk,n FROM talk_turns WHERE handoff=? AND how='fresh'",(handoff_id,)).fetchone()
  return [r[0] for r in c.execute('SELECT handoff FROM talk_turns WHERE talk=? AND n<? ORDER BY n',(x['talk'],x['n']))] if x else []
-def talk_report(device_id,handoff_id: str,agent: str='',gone: str=''):
+def talk_report(device_id,handoff_id: str,agent: str='',gone: str='',mark: str='',copy: bool=False):
  """Device (client aihub-1.93.0): about a message of a conversation this computer has taken: agent, the one that runs it; gone, why the
- conversation cannot go on there (its folder or the agent's own record of it is no longer on the computer), before the answer goes back as failed."""
+ conversation cannot go on there (its folder or the agent's own record of it is no longer on the computer), before the answer goes back as failed; mark and
+ copy (client aihub-1.107.0): in which conversation of the computer the message goes on, by its fingerprint, and whether that is a new copy of the one it was written into."""
  if not isinstance(agent,str) or (agent and not NAME_RE.fullmatch(agent)): raise ValueError('agent must be a short name such as codex')
  if not isinstance(gone,str): raise ValueError('gone must be text')
+ if not isinstance(mark,str) or (mark and not re.fullmatch('[0-9a-f]{12}',mark)) or type(copy) is not bool: raise ValueError('mark is 12 hex digits and copy true or false')
  with connect() as c:
   c.execute('BEGIN IMMEDIATE'); h=c.execute('SELECT status,claimed_by FROM prompt_handoffs WHERE id=?',(handoff_id,)).fetchone()
   x=c.execute('SELECT talk FROM talk_turns WHERE handoff=?',(handoff_id,)).fetchone()
   if not x or not h or h['status']!='claimed' or h['claimed_by']!=device_id: raise ValueError('That is not a message this computer has taken')
   if agent: c.execute('UPDATE talks SET ran=? WHERE id=?',(agent,x['talk']))
+  if mark: _sessions().ts_went(c,x['talk'],mark,copy)
   if gone:
    why=_line(gone,TALK_NOTE)
    c.execute('UPDATE talks SET gone=? WHERE id=?',(why,x['talk'])); c.execute('UPDATE talk_turns SET gone=? WHERE handoff=?',(why,handoff_id))
@@ -263,12 +280,13 @@ def _state(t):
  if not t: return ''
  return {'pending':'waiting','claimed':'working'}.get(t['status'],t['status'])
 def talks_list(owner,q='',archived=False,limit=TALK_LIST):
- """This person's conversations, newest first: {rows, more}. q: only those with these words in their title, a message or an answer."""
- if not isinstance(q,str) or type(archived) is not bool: raise ValueError('q is text and archived is true or false')
+ """This person's conversations, newest first: {rows, more}. q: only those with these words in their title, a message or an answer.
+ archived: the closed ones; None: both."""
+ if not isinstance(q,str) or type(archived) is not bool and archived is not None: raise ValueError('q is text and archived is true or false')
  limit=max(1,min(int(limit),200)); words=q.casefold().split()
  with connect() as c:
   rows=[]; more=False
-  for t in c.execute('SELECT * FROM talks WHERE owner=? AND archived=? ORDER BY updated DESC,id',(owner,int(archived))).fetchall():
+  for t in c.execute('SELECT * FROM talks WHERE owner=?'+('' if archived is None else ' AND archived=?')+' ORDER BY updated DESC,id',(owner,*(() if archived is None else (int(archived),)))).fetchall():
    hit=''
    if words:
     text=t['title'].casefold()
@@ -291,7 +309,7 @@ def _to_name(c,target):
 def _turn_view(c,x,now,whole=False):
  from hubstore.prompt_handoffs import _hint, _view
  v=_view(c,x_row(x),full=True); said=_said(x); reply=x['reply'] or ''
- out=dict(handoff=x['id'],n=x['n'],said=said,removed=x['prompt']==RT_GONE,at=x['created'],how=x['how'],quoted=x['quoted'],status=v['status'],finished=x['finished'],gone=x['turn_gone'],
+ out=dict(handoff=x['id'],n=x['n'],said=said,removed=x['prompt']==RT_GONE,at=x['created'],claimed=x['claimed'],how=x['how'],quoted=x['quoted'],status=v['status'],finished=x['finished'],gone=x['turn_gone'],
   reply='' if reply==RT_GONE else reply if whole else reply[:TALK_REPLY],reply_length=len(reply),reply_removed=reply==RT_GONE,files=files_view(c,'h:'+x['id']))
  if v['status'] in ('pending','claimed'):
   live=c.execute('SELECT text,updated FROM board_live WHERE handoff=?',(x['id'],)).fetchone()
@@ -303,9 +321,10 @@ def _turn_view(c,x,now,whole=False):
  elif v['status']!='answered': out['why']=x['detail'] or ''
  return out
 def x_row(x): return {k:v for k,v in x.items() if k not in ('n','lead','how','quoted','turn_gone')}
-def talk_get(owner,id,before=0,stamp='',watch=True):
+def talk_get(owner,id,before=0,stamp='',watch=True,reads=None):
  """One conversation of yours with its newest messages (or those before number `before`), oldest first. stamp: what the last answer gave; when
- nothing changed since, only {same: true} comes back. watch: you are looking at it, so its computer reports more often and the answer counts as seen."""
+ nothing changed since, only {same: true} comes back. watch: you are looking at it, so its computer reports more often and the answer counts as seen.
+ reads(c, project): whether you may read that project: then each finished message has the saves its run made (hub 1.337.0). session: the conversation of a computer it goes on in."""
  if not isinstance(before,int) or isinstance(before,bool) or before<0: raise ValueError('before is a message\'s number')
  now=time.time()
  with connect() as c:
@@ -315,9 +334,12 @@ def talk_get(owner,id,before=0,stamp='',watch=True):
    if last and last['status']=='claimed': c.execute('UPDATE board_live SET watched=? WHERE handoff=?',(now,last['id']))
    if last and (last['finished'] or 0)>t['seen']: c.execute('UPDATE talks SET seen=? WHERE id=?',(now,id))
   first=c.execute('SELECT min(n) FROM talk_turns x JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.talk=?',(id,)).fetchone()[0]
-  why=talk_cannot(c,t) if t['root'] else ''
+  why=talk_cannot(c,t) if t['root'] else ''; on=_sessions().ts_of(c,id)
   out=dict(id=id,title=t['title'],archived=bool(t['archived']),agent=t['ran'] or t['agent'],target=t['target'],model=t['model'],computer=_place_name(c,t['device']) or _to_name(c,t['target']),
-   turns=turns,more=more,older_gone=first is None or first>1,busy=_open(last),cannot='' if _open(last) else why)
+   turns=turns,more=more,older_gone=first is None or first>1,busy=_open(last),cannot='' if _open(last) else why,session=_sessions().ts_id(on['place'],on['mark']) if on else '',copied=bool(on and on['was']))
+ if reads:
+  saves=_sessions().ts_task_saves(id,turns,reads)
+  for x in turns: x['saves']=saves.get(x['handoff'],[])
  import hashlib, json
  mark=hashlib.sha256(json.dumps(out,sort_keys=True).encode()).hexdigest()[:16]
  return dict(same=True,stamp=mark) if stamp and stamp==mark else dict(out,stamp=mark)
@@ -387,4 +409,5 @@ def talks_tidy(c,now=None):
  """Messages go with their quick tasks (retention, holds); a conversation goes with its last message (one being written in now stays a while: talk_send), and a title made from a message that is gone goes too."""
  c.execute('DELETE FROM talk_turns WHERE NOT EXISTS (SELECT 1 FROM prompt_handoffs h WHERE h.id=talk_turns.handoff)')
  c.execute('DELETE FROM talks WHERE updated<? AND NOT EXISTS (SELECT 1 FROM talk_turns x WHERE x.talk=talks.id)',((now or time.time())-TALK_SPARE,))
+ c.execute('DELETE FROM talk_on WHERE NOT EXISTS (SELECT 1 FROM talks WHERE talks.id=talk_on.talk)')
  c.execute("UPDATE talks SET title='' WHERE named=0 AND title<>'' AND NOT EXISTS (SELECT 1 FROM talk_turns x JOIN prompt_handoffs h ON h.id=x.handoff WHERE x.talk=talks.id AND x.n=1 AND h.prompt<>?)",(RT_GONE,))

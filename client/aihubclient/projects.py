@@ -375,7 +375,7 @@ def finish_pending(hub,root,state):
     if hub.sha256_file(path)==record['manifest'][name]: path.unlink()
    for folder,_,_ in os.walk(source,topdown=False):
     with contextlib.suppress(OSError): Path(folder).rmdir()
- print('Saved checkpoint',result['revision'])
+ print('Saved checkpoint',result['revision']); hub.SAVED=(state['project'],result['revision'])   # aihub-1.107.0: talk_here.saved tells which conversation it was from
  # The save checks' warnings (aihub-1.30.0): others' locks this save touched, with their holders and notes, intents it changed, possible secrets.
  for w in (result.get('warnings') or []) if isinstance(result,dict) else []: print('Warning:',hub.client_part('teamwork').clean(w,True))
 def merge3(hub,base,local,remote):

@@ -858,6 +858,10 @@ ADMIN.update(_tool_ops.ADMIN); DEVICE.update(_tool_ops.DEVICE); UNAUDITED+=_tool
 # are routes of their own (/api/find-line/). No key and no MCP tool; the audit trail has that somebody searched, never the words.
 from hubweb import find_ops as _find_ops   # noqa: E402
 ADMIN.update(_find_ops.ADMIN); UNAUDITED+=_find_ops.UNAUDITED
+# 1.337.0: conversations that began at a computer, in Talk (hubweb/session_ops.py, hubstore/talk_sessions.py, docs/talk-with-an-agent.md): each person's own, read and
+# answered by somebody who is signed in, never by a key or an agent. A computer says which conversation a save of its own was from.
+from hubweb import session_ops as _session_ops   # noqa: E402
+ADMIN.update(_session_ops.ADMIN); DEVICE.update(_session_ops.DEVICE); UNAUDITED+=_session_ops.UNAUDITED
 # 1.292.0: Quick notes (hubweb/note_ops.py, hubstore/quick_notes.py, docs/quick-notes.md): each account its own, whatever its admin role, and a person on their own page.
 # No key and no MCP tool. Reading is not audited; the rest is, without a word of a note.
 from hubweb import note_ops as _note_ops   # noqa: E402

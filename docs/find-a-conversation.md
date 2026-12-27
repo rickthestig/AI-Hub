@@ -21,7 +21,7 @@ sends nothing anywhere.
 2. Press **Find a conversation**: in Talk, under Connect devices, or in Jump to. Everything search has it as its last row, **Look in conversations on your computers**.
 3. Write a few words and press **Search**. Each computer answers on its own, usually within ten seconds.
 
-A conversation that Talk has opens there. For any other the page gives the command to type on its computer. A computer that cannot be searched is listed with the reason: not on now, not switched on,
+**Open in Talk** opens a conversation there, to read it and write back where that computer allows it (`aihub.py talks on`, hub 1.337.0). The page also gives the command that goes on with it on its computer. A computer that cannot be searched is listed with the reason: not on now, not switched on,
 or its client is too old.
 
 `aihub.py find off` ends it at once, also for a search that is under way.
@@ -55,4 +55,4 @@ Only a computer's own key can answer, and only a question that went to it.
 - **The conversation is old**: Claude Code deletes its own after 30 days unless its setting `cleanupPeriodDays` says otherwise. What an agent deleted cannot be found.
 - **A lot of conversations**: a rarer word is found faster than a common one.
 
-Related: [talk-with-an-agent.md](talk-with-an-agent.md) searches the conversations that began on the hub.
+Related: [talk-with-an-agent.md](talk-with-an-agent.md) has the ones that began on the hub and, from a computer with `talks on`, the ones that began there. That computer then also looks through its own for the search in Talk.

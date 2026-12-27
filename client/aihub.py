@@ -292,7 +292,7 @@ def device_info():
  pin=client_pin()
  if pin: info['client_pin']=pin   # the hub then sends no update notice and Update all computers leaves this client alone
  return info
-CLIENT='aihub-1.106.0'
+CLIENT='aihub-1.107.0'
 PROGRAM_DOC=__doc__   # aihubclient/cli.py shows it as the command line's description
 SETUP_URL=dict(default='http://localhost:8080/ai')   # setup --url (aihubclient/cli_parser.py); the hub swaps this address for its own when it hands this file out
 ENROLL_REV=1  # raise when enrollment must be repeated; a config whose `enrolled` is lower gets the prompt again
@@ -867,7 +867,7 @@ def preview_line_tick():
  try: client_part('preview_line').tick(HERE)
  except Exception as e: log('Previews on other devices: '+(str(e) or repr(e))[:200])
 def find_line_tick():
- """Receiver (aihub-1.99.0, hub 1.280.0): while `aihub.py find on` holds here, keep the one waiting call going through which the portal asks for a search of
+ """Receiver (aihub-1.99.0, hub 1.280.0): while `aihub.py find on` or `talks on` (aihub-1.107.0) holds here, keep the one waiting call going through which the portal asks for a search of
  this computer's conversations (aihubclient/talk_find.py). A fault is logged, never fatal."""
  try: client_part('talk_find').tick(HERE)
  except Exception as e: log('Find a conversation: '+(str(e) or repr(e))[:200])

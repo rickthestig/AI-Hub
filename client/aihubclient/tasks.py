@@ -289,7 +289,7 @@ def execute(hub, t, opts, ms=None):
     if ms is None:
         import modelswitch as ms  # beside aihub.py; it shares this connection through AIHUB_CONFIG
     if str(t.get('prompt') or '').startswith(task_talk.ANSWER_LINE):   # aihub-1.96.0: a hub put back to an older version hands an answer to a session out as a task of its own: nothing runs then
-        if not (task_talk.of(t) or {}).get('go_on'):
+        if not any((task_talk.of(t) or {}).get(k) for k in ('go_on', 'session')):
             raise RuntimeError('this is the answer to a session on this computer, and this hub does not say to which any more. Nothing was run')
         t = dict(t, prompt=t['prompt'][len(task_talk.ANSWER_LINE):].lstrip('\n'))
     if isinstance(t.get('text_run'), dict):   # aihub-1.96.0: a text in, a text out: no tools, no folder, and only the writer it names (hub 1.252.0)

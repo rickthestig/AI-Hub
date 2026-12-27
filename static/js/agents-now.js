@@ -66,9 +66,16 @@ function nowTask(r){
 /* hub 1.241.0: write back to an agent about what it last did, as a conversation (static/js/talk.js). Its session on that computer's screen is not
    touched: the conversation is a new one, and begins with that result quoted. Not for another person's agent, whose computers take no work from you. */
 function nowReply(r){
+  const there=nowSes(r);if(there)return there;
   if(!r.result||r.board||r.person||typeof talkNew!=='function'||(typeof portalMay==='function'&&!portalMay('talk_send')))return null;
   const b=el('button','Reply','sm ghost now-reply');b.type='button';b.setAttribute('aria-label','Reply to '+(NOW_NAMES[r.agent]||r.agent)+' about what it last did');
   b.onclick=()=>nowTalk(r);return b;
+}
+/* hub 1.337.0: the conversation itself, in Talk (static/js/talk-sessions.js): what was said, the files it saved, and a reply that goes on in it where that can be; the page there says when it cannot. */
+function nowSes(r){
+  if(!r.conversation||r.board||r.person||!window.talkSes||typeof talkOpen!=='function'||(typeof portalMay==='function'&&!portalMay('session_get')))return null;
+  const b=el('button','Reply','sm ghost now-reply');b.type='button';b.setAttribute('aria-label','Read and reply to the conversation of '+(NOW_NAMES[r.agent]||r.agent)+(r.task?': '+r.task:''));
+  b.onclick=()=>{view('talk');talkOpen(r.conversation)};return b;
 }
 function nowTalk(r){
   const text=String(r.result||'').replace(/\s+/g,' ').trim(),chars=[...text];

@@ -3,6 +3,19 @@
 One line for each version whose notes are no longer kept as a page of their own, newest first. Versions before 1.88.0 had no page: the [README archive](../readme-archive.md) tells of them.
 
 <!-- aihub:older -->
+- **1.310.0** Plugins can bring screens of their own, and anybody can write one with the new reference.
+- **1.307.0** A hands-on pass through the hub in a real browser fixed about fifty small faults and made pages and settings easier to find.
+- **1.306.5** A condensed README keeps its way to every guide.
+- **1.306.4** A project's README that has grown with every version now gets shortened by itself, and keeps its structure.
+- **1.306.3** On a phone, the first tap on a button after typing could miss.
+- **1.306.2** Switching widgets on and off showed an error each time, though the widgets did switch.
+- **1.306.1** Two faults in the editor, found when the deploy's own browser went through the new screens.
+- **1.306.0** Markdown now draws the small bits of HTML that READMEs use, a save made in parts shows as one line, and saves made during a deploy become one next deploy.
+- **1.305.0** Keep the texts you use often, get back what you had not sent, and use a finished task again.
+- **1.304.0** The editor for project files opens where you were reading, finds and replaces, shows Markdown as you write it, and keeps what you typed.
+- **1.303.0** Diagrams that agents write in Markdown are now drawn instead of shown as code.
+- **1.302.0** Long documents, JSON, logs and changed pictures are easier to read.
+- **1.301.0** Go through everything that waits for you, one after another.
 - **1.300.0** Any file opens by its name from anywhere, a search can be narrowed and kept, and a text can be replaced in a whole project in one save.
 - **1.299.0** Files and folders in a project can now be renamed, moved, copied and removed like files on your own computer.
 - **1.298.0** A file you open large, or a canvas, now has a link you can copy and open on any device.

@@ -39,7 +39,7 @@ from hubweb.uploads import blob_get, blob_put, blob_ranges
 from hubweb.app_icons import BADGES, ICONS, app_icon, own_asset
 store.notify_origin(oauth_store.ISSUER)   # the contact push services see when the owner set none (hubstore/notify_send.py)
 
-VERSION='1.336.1'  # shown by /healthz?full=1 and hub_status; bump with each release
+VERSION='1.337.0'  # shown by /healthz?full=1 and hub_status; bump with each release
 WEB_TOKEN=Path(os.environ.get('WEB_TOKEN_FILE','/run/secrets/web_token')).read_text().strip()
 if not WEB_TOKEN: raise RuntimeError('The web token file is empty: refusing to start, because an empty token would make every request without a key an administrator')
 ORIGIN=store.ORIGIN   # the public address: PUBLIC_ORIGIN, or the default in hubstore/identity.py
@@ -170,7 +170,7 @@ async def rpc(request):
   if op=='login_portal_set': args=dict(args,_session_fresh=bool(request.scope.get('web_session') and request.scope.get('web_fresh')))   # decided here, never by the caller
   if op=='agent_ask_allow': args=dict(args,_session_fresh=bool((request.scope.get('web_session') and request.scope.get('web_fresh')) or (person and person['fresh'])))   # 1.251.0: a browser someone just signed in to, never a script's web token (hubweb/ask_ops.py)
   if admin and op in store.ADMIN_ACTOR_OPS: args=dict(args,_actor=actor)   # which admin decides (None: the hub's own account)
-  if op in ('decision_request_changes','review_notes_send','find_start'):   # 1.263.0: a person at a signed-in page wrote it, never a script with the web token or an admin API key; where the hub's own sign-in is off nobody can tell, and it counts
+  if op in ('decision_request_changes','review_notes_send','find_start','session_list','session_get','talk_send'):   # 1.263.0: a person at a signed-in page wrote it, never a script with the web token or an admin API key; where the hub's own sign-in is off nobody can tell, and it counts
    args=dict(args,_by_hand=bool(request.scope.get('web_session') or person or not await run_in_threadpool(portal_login.required)))
   if op in online_ops.BY_HAND: args=dict(args,_by_hand=bool((request.scope.get('web_session') and request.scope.get('web_fresh')) or (person and person['fresh'])))   # 1.333.0: what anybody outside can read takes a browser somebody just signed in to, also on a hub whose own sign-in is off
   if op=='portal_whoami' and admin:

@@ -7,7 +7,7 @@ Change this page when you settle something: delete the line, or the part of it t
 ## New
 
 <!-- aihub:open -->
-
+- [ ] The tidy that runs by itself, without a press, was seen in tests only: look at History a day or two after the next ten finished notes. (`docs/pending/docs-tidy-2026-12-26.md`, revision 1710)
 ## Waits on a choice (Erek)
 
 - **Agent Kit:** Should new installs say "ask before saving" or "save without asking", and should prompts, answers, status text and token counts be uploaded and kept by default? Prompts and the save rule have no switch today.

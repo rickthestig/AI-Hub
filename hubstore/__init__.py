@@ -360,6 +360,8 @@ Module map, in import order (each imports only modules above it, so there are no
   break_in         Break-in test (hub 1.325.0, docs/break-in-test.md): an agent attacks a sealed copy of a project's own app on one of the owner's computers; runs, the
                    limit in dollars, holes with a proof that is sent again after the fix (hubweb/break_in_ops.py, client/aihubclient/break_in.py)
   talk_find        Find a conversation (hub 1.280.0, docs/find-a-conversation.md): which computers one may search; the search itself is in memory alone (hubweb/find_line.py)
+  talk_sessions    Conversations that began at a computer, in Talk (hub 1.337.0, docs/talk-with-an-agent.md): whose they are, which one a conversation of Talk goes on
+                   in, the closed ones and which saves were from one; what was said is in memory alone (hubweb/talk_line.py, session_ops.py)
   quick_notes      Quick notes (hub 1.292.0, docs/quick-notes.md): a thought, a link or a picture a person keeps before they know where it belongs, theirs alone, and what
                    each became (hubweb/note_ops.py); its files are rows of ask_files
   tool_list        Tools and permissions (hub 1.279.0, docs/tools-and-permissions.md): one list of tool servers and rules for the agents on the owner's computers,

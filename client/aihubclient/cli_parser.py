@@ -4,7 +4,7 @@ options, so they are grouped here, never removed or renamed."""
 import argparse
 from pathlib import Path
 
-OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'answers', 'undo', 'tools', 'find', 'unsaved', 'signed-updates', 'project-settings')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
+OWN_OPTIONS = ('lock', 'unlock', 'locks', 'scratchpad', 'secrets', 'worker-stack', 'plan-login', 'worker-timings', 'deploys', 'rehearse', 'answers', 'undo', 'tools', 'find', 'talks', 'unsaved', 'signed-updates', 'project-settings')  # verbs whose options all belong to their module (argparse's REMAINDER drops a leading option)
 
 MODULE_VERBS = (('lock', 'claim files, folders or sections of a project so others do not change them meanwhile (aihub.py lock -h)'),
                 ('unlock', 'release your locks (aihub.py unlock -h)'),
@@ -116,6 +116,7 @@ def _module_verbs(sub, status_hooks):
                        ('signed-updates', 'take a client from the hub only when a key of yours signed it: key and sign on one computer, trust on the others (aihub.py signed-updates -h)'),
                        ('project-settings', 'the settings for coding agents that a project carries (hooks, tool servers, permissions): left out when an agent runs alone, until you allow them here (aihub.py project-settings -h)'),
                        ('find', 'an old conversation with an agent on this computer, by its words (aihub.py find WORDS, find open MARK); let the portal search here too: find on|off|status'),
+                       ('talks', 'read the conversations with agents on this computer in Talk on the hub, and write back from any browser you are signed in to (aihub.py talks on|off|status)'),
                        ('rehearse', 'look at this computer as a setup would need it, in a blank folder, changing nothing; offline lets no connection leave it (aihub.py rehearse [--online] [--json])'),
                        ('plan-login', "Docker workers: sign Codex in with a device code, a ChatGPT sign-in of the worker's own kept on the hub (aihub.py plan-login -h)"),
                        ('worker-timings', 'Docker workers: how long attempts here spent in each step, median and 95th percentile (aihub.py worker-timings -h)'),

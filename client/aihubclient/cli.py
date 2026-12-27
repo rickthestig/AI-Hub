@@ -293,6 +293,7 @@ STANDALONE = {
     'signed-updates': lambda hub, args: hub.client_part('update_signing').main(hub, args.rest or []),   # aihub-1.100.0: aihub.py signed-updates, key, sign, trust, off
     'project-settings': lambda hub, args: hub.client_part('contained').main(hub, args.rest or []),   # aihub-1.100.0: aihub.py project-settings, allow, forget, use, leave
     'find': lambda hub, args: hub.client_part('talk_find').main(hub, args.rest or ['-h']),   # aihub-1.99.0: aihub.py find WORDS, find open MARK, find on|off|status
+    'talks': lambda hub, args: hub.client_part('talk_here').main(hub, args.rest or []),   # aihub-1.107.0: aihub.py talks on|off|status
     'plan-login': lambda hub, args: sys.exit(hub.client_part('plan_login').main(hub, args.rest or [])),   # aihub-1.70.0
     'worker-timings': lambda hub, args: sys.exit(hub.client_part('worker_timings').main(hub, args.rest or [])),   # aihub-1.71.0
     **{verb: (lambda hub, args: hub.client_part('teamwork').main(hub, args.cmd, args.rest)) for verb in ('lock', 'unlock', 'locks', 'scratchpad')},   # aihub-1.30.0
@@ -331,6 +332,12 @@ OUTSIDE_FOLDER = {
 
 
 def cmd_push(hub, root, args):
+    hub.SAVED = None
+    try: _push(hub, root, args)
+    finally: hub.client_part('talk_here').saved(hub)   # aihub-1.107.0: an agent that runs this itself
+
+
+def _push(hub, root, args):
     model = hub.push_agent(args.agent)
     if args.after_restore:
         if args.only or args.remove_ignored is not None: raise RuntimeError('--after-restore sends the whole folder: use it without --only and --remove-ignored')

@@ -24,7 +24,7 @@ KM_EARLY=(('board_agents','target'),('deploy_targets','device'))
 KM_ROWS=(('agent_results','device'),('agent_save_problems','device'),('agent_status','device'),('board_disk_holds','target'),('board_live','device'),
  ('board_previews','device'),('preview_openings','device'),('board_uptime','target'),('change_proposals','key'),('clashes','key'),('cloud_runs','device'),('conv_carry','sender'),('conv_carry','fetched_by'),
  ('create_receipts','caller'),('deploy_found','device'),('dr_findings','device'),('fx_instances','host'),('git_proposals','key'),('git_proposal_saves','key'),
- ('handoff_reports','device'),('handoffs','claimed_by'),('talks','device'),('talks','target'),('install_rehearsals','computer'),('mp_loaded','computer'),('mp_requests','host'),('mt_runs','device'),
+ ('handoff_reports','device'),('handoffs','claimed_by'),('talks','device'),('talk_on','device'),('save_sessions','device'),('talks','target'),('install_rehearsals','computer'),('mp_loaded','computer'),('mp_requests','host'),('mt_runs','device'),
  ('opencode_key_uses','device'),('opencode_setup_runs','computer'),('peer_shares','key'),('pj_jobs','key'),('plan_signin_holds','device'),
  ('plan_signin_logins','device'),('plan_signin_ended','device'),('release_good','home'),('release_runs','home'),('release_runs','stage_device'),('removal_asks','key'),('rl_runs','host'),('rl_runs','drill_key'),
  ('routing_seen','device'),('rp_runs','host'),('secret_presence','device'),('setup_found','device'),('setup_jobs','device'),('setup_managed','device'),
@@ -74,6 +74,7 @@ KM_STAYS={**{x:_RECORD for x in ('audit.target','audit_trail.key','audit_trail.t
 KM_STAYS['client_signatures.key']=KM_STAYS['client_signatures.who']=_OTHER   # 1.283.0: an SSH key's public half, and a person
 KM_STAYS['plugin_asks.who']=KM_STAYS['plugin_items.by_who']=KM_STAYS['plugin_items.value']=_OTHER   # 1.310.0: names, and what a plugin keeps (hubstore/plugin_store.py)
 KM_STAYS['online_pages.hosts']=_OTHER   # 1.333.0: the sites a page may load from (hubstore/online_store.py)
+KM_STAYS['talk_closed.owner']=_OTHER   # 1.337.0: a person (hubstore/talk_sessions.py)
 KM_STAYS['quick_notes.owner']=_OTHER   # 1.292.0: a person (hubstore/quick_notes.py)
 KM_STAYS['pl_says.who']=KM_STAYS['pl_leads.owner']=KM_STAYS['pl_leads.settings']=_OTHER   # 1.320.0: a person, and limits with a computer's own id (hubstore/lead_store.py)
 KM_STAYS['my_words.owner']=_OTHER   # 1.305.0: a person (hubstore/my_words.py)

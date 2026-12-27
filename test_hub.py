@@ -288,6 +288,7 @@ from hub_tests.plan_room_cases import *  # noqa: F401,F403  (hub 1.274.0: when t
 from hub_tests.work_log_fast_cases import *  # noqa: F401,F403  (hub 1.275.0: a Work Log that stays fast)
 from hub_tests.tool_list_cases import *  # noqa: F401,F403  (hub 1.279.0: tools and permissions)
 from hub_tests.talk_find_cases import *  # noqa: F401,F403  (hub 1.280.0: find a conversation)
+from hub_tests.talk_sessions_cases import *  # noqa: F401,F403  (hub 1.337.0: conversations that began at a computer)
 from hub_tests.look_five_cases import *  # noqa: F401,F403  (faults seen on the live hub 1.268.0)
 from hub_tests.fips_cases import *  # noqa: F401,F403  (hub 1.281.0: FIPS mode)
 from hub_tests.look_six_cases import *  # noqa: F401,F403  (faults seen on the live hub 1.280.0)

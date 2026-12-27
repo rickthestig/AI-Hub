@@ -482,6 +482,12 @@ def on(hub):
         return False
 
 
+def line_on(hub):
+    """Whether anything here answers the hub: a search (find on) or the conversations in Talk (talks on, aihub-1.107.0, talk_here.py)."""
+    from . import talk_here
+    return on(hub) or talk_here.on(hub)
+
+
 def switch(hub, value):
     conf = hub.agent_config()
     conf.pop('find', None)
@@ -599,22 +605,26 @@ class FindLine(threading.Thread):
     def run(self):
         pool = ThreadPoolExecutor(2, thread_name_prefix='aihub-find')
         try:
-            while on(self.hub):
+            while line_on(self.hub):
                 pause = self.once(pool)
                 end = time.monotonic() + pause
-                while time.monotonic() < end and on(self.hub):
+                while time.monotonic() < end and line_on(self.hub):
                     time.sleep(min(5, max(0.05, end - time.monotonic())))
         except Exception as e:   # the receiver's next look starts a new one
             self.hub.log('Find a conversation: ' + repr(e)[:200])
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
+    def what(self):
+        from . import talk_here
+        return dict(find=on(self.hub), talks=talk_here.on(self.hub))
+
     def once(self, pool):
         """One waiting call. Returns the seconds to rest before the next."""
         import http.client
         from .preview_line import WAIT_TIMEOUT
         try:
-            status, got = self.http.post('wait', b'{}', WAIT_TIMEOUT)
+            status, got = self.http.post('wait', json.dumps(self.what()).encode(), WAIT_TIMEOUT)
         except (OSError, http.client.HTTPException):
             self.failed += 1
             return min(60, 2 ** min(self.failed, 6))
@@ -623,16 +633,20 @@ class FindLine(threading.Thread):
             return 600 if status in (400, 403, 404, 405) else min(60, 2 ** min(self.failed, 6))
         self.failed = 0
         for ask in got.get('asks') or []:
-            if isinstance(ask, dict) and isinstance(ask.get('id'), str) and isinstance(ask.get('words'), str):
+            if isinstance(ask, dict) and isinstance(ask.get('id'), str) and (isinstance(ask.get('words'), str) or ask.get('kind') in ('talks', 'talk')):
                 pool.submit(self.one, ask)
         again = got.get('again')
         return min(600, again) if type(again) in (int, float) and again > 0 else 0
 
     def one(self, ask):
         import urllib.parse
-        off = lambda: not on(self.hub)
+        from . import talk_here
+        talks = ask.get('kind') in ('talks', 'talk')   # aihub-1.107.0
+        off = lambda: not (talk_here.on if talks else on)(self.hub)
         try:
-            got = search(self.hub, ask['words'], gone=off)
+            got = dict(error='It is switched off there') if off() else talk_here.answer(self.hub, ask) if talks else search(self.hub, ask['words'], gone=off)
+        except Late:
+            got = dict(error='That took too long there')
         except RuntimeError as e:
             got = dict(error=str(e)[:200])
         except Exception as e:
@@ -645,8 +659,8 @@ class FindLine(threading.Thread):
 
 
 def tick(hub):
-    """The receiver's look, every half minute: keep the waiting call going while `find on` holds."""
+    """The receiver's look, every half minute: keep the waiting call going while `find on` or `talks on` holds."""
     line = _LINE[0]
-    if not (line and line.is_alive()) and on(hub):
+    if not (line and line.is_alive()) and line_on(hub):
         _LINE[0] = FindLine(hub)
         _LINE[0].start()

@@ -8,7 +8,7 @@ PERSON_STEPUP: the calls that admit a new client or decide for others, which nee
 Kept apart from hubweb/operations.py, which imports this, so this module imports nothing that imports operations."""
 import urllib.parse
 import store
-from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, plugin_ops, preview_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
+from hubweb import answer_ops, ask_ops, bring_ops, health_ops, local_undo_ops, note_ops, people_ops, plugin_ops, preview_ops, session_ops, suggest_ops, talk_ops, true_ops, unsaved_ops, update_ops, wake_ops, words_ops
 from hubweb import look_ops   # 1.273.0
 from hubweb import invite_ops   # 1.332.0
 from hubweb import oidc, oauth_store as o, portal_login
@@ -328,6 +328,7 @@ PERSON={f.__name__:f for f in (me_info,me_keys,me_key_create,me_key_revoke,me_ap
 PERSON_STEPUP=frozenset({'me_key_create','me_app_window_open','me_device_approve','me_approval_decide','me_alert_push_add','me_alert_webhook_add','me_alert_desktop_add','me_key_rotate','me_chat_link_code','me_approval_link_decide'})   # 1.59.0: a chat account that acts as you; 1.49.0: a new place your alerts go; 1.51.0: a new key's secret
 PERSON_READS={'me_memory_history','me_memory_deleted','me_clash_get','me_info','me_keys','me_approvals','me_device_lookup','me_alerts','me_review_diff','me_usage','me_chat_links','me_conversations','me_usage_alerts','me_approval_link','me_memory_check',
  'me_widgets_get','me_widget_layout_set','me_widget_layout_reset','me_widget_page_tabs','me_account_get','me_account_set','me_prefs_get','me_prefs_set','me_flight','me_provenance','me_event_rules','me_event_rule_try','me_event_rule_history','me_event_rule_decisions','me_git_work','me_git_work_try','me_git_work_list','me_review_guide','me_review_file','me_review_mark'}   # access.READ_OPS: a read-only rule never stops these
+PERSON.update(session_ops.PERSON); PERSON_READS|=session_ops.PERSON_READS   # 1.337.0: those that began at their own computers (hubweb/session_ops.py)
 PERSON.update(talk_ops.PERSON); PERSON_READS|=talk_ops.PERSON_READS   # 1.241.0: their own conversations with agents on their own computers (hubweb/talk_ops.py)
 PERSON.update(preview_ops.PERSON); PERSON_READS|=preview_ops.PERSON_READS   # 1.246.0: running previews of their projects (hubweb/preview_ops.py)
 PERSON.update(health_ops.PERSON); PERSON_READS|=health_ops.PERSON_READS   # 1.248.0: what is wrong with their own computers and keys (hubweb/health_ops.py)

@@ -6,6 +6,10 @@ The full text of everything before 2026-12-26 is in hub revision 1628 of this pr
 
 <!-- aihub:history -->
 
+- 2026-12-26: **Docs that tidy themselves, and the first clean-up.** Hub 1.326.0 folds finished notes, a long history and old release pages into a line each and keeps what is open; this project was the first to use it, and its start page, plans, open items and history were rewritten short by hand on top. Everything as it was is in revision 1628. (`docs/pending/docs-tidy-2026-12-26.md`, revision 1710)
+
+---
+
 - 2026-12-26: **Test drive: around Home, search, Status, Settings, Skills.** Fixed faults around Home, search, Status, Settings and Skills, with one matcher for everyday words. (1.307.0)
 - 2026-12-26: **Test drive, the board part.** Fixed the Board, review, approval and pop-up message faults of the first test drive, and made pause and policy holds safe on errors. (1.307.0)
 - 2026-12-26: **Test drive: projects and files.** Fixed 19 faults in projects and files that were found by hand in a real browser. (1.307.0)
