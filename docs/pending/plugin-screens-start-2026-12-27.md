@@ -10,4 +10,4 @@ Checks: PluginAppWebTests, plugin_host_test.js.
 
 ## Still open
 
-- See the Research library and Point and fix open on the live hub, on a phone and on a computer.
+- Open a PDF in the Research library, and start Point and fix, on the live hub. (Erek said on Dec 27 that the library itself opens there now. That Rocket Loader was the cause stays likely, not proven.)
