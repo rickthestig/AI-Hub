@@ -188,6 +188,8 @@ def planted_plugin_parts(m):
  out+=[(f"agent {a.get('key')}",'\n'.join(str(a.get(k) or '') for k in ('name','description','instructions'))) for a in m.get('agents') or []]
  out+=[(f"job {j.get('key')}",'\n'.join(str(j.get(k) or '') for k in ('title','detail'))) for j in m.get('jobs') or []]
  out+=[(f"widget {w.get('key')}",json.dumps(w.get('spec'),ensure_ascii=False,indent=1)) for w in m.get('widgets') or []]
+ app=m.get('app') or {}; tells=[app.get('guide') or '',*(w for d in app.get('data') or [] if d.get('items') for w in (d['items'].get('about') or '',*(f.get('about') or '' for f in (d['items'].get('fields') or {}).values())))]
+ if any(tells): out.append(('what it tells agents','\n'.join(t for t in tells if t)))   # 1.336.0
  if m.get('collect'): out.append(('collect',str(m['collect'].get('why') or '')))
  return out
 def planted_plugin(c,m,excerpts=False):

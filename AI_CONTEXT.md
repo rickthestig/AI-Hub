@@ -65,22 +65,22 @@ The hub does the rest by itself (merge setting tidy, [guide](docs/tidy-docs.md))
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 1699, 2026-12-27 01:04 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1705, 2026-12-27 06:27 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 1699, 2026-12-27):** Refresh the README for 1.335.0: changed README.md, release/template/README.md, 1.335.0.md
+**Latest save (revision 1705, 2026-12-27):** Refresh the README for 1.336.0: changed README.md, release/template/README.md, 1.336.0.md
 
 **Next steps (from revision 1675):** Try both with a real writer, a real agent and real exports (docs/pending/two-ways-in-2026-12-26.md).
 
 **Earlier saves:**
+- Revision 1703, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 3 of 3
+- Revision 1702, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 2 of 3
+- Revision 1701, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 1 of 3
+- Revision 1699, 2026-12-27: Refresh the README for 1.335.0: changed README.md, release/template/README.md, 1.335.0.md
 - Revision 1697, 2026-12-27: Refresh the README for 1.333.0: changed 1.333.0.md
-- Revision 1695, 2026-12-27: Refresh the README for 1.333.0: changed README.md, 1.333.0.md, release/template/README.md
-- Revision 1694, 2026-12-27: Hub 1.335.0: members download the client without a key on their own page (with three small edits for the pages online)
-- Revision 1693, 2026-12-27: Hub 1.334.0: Word, Excel and PowerPoint files open in place, to read (docs/office-files.md). Part 1 of 1
-- Revision 1692, 2026-12-27: Refresh the README for 1.330.0: changed 1.330.0.md
 
 **Open on the board:** nothing.
 
-**Notes not merged yet:** 12 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 13 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->

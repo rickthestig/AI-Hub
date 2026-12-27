@@ -23,7 +23,7 @@
 
 You run it on your own machine, in Docker or as a plain Python program without it, and manage it from a browser portal, in any of 34 colour themes and 25 textures.
 
-This release holds the Hub 1.335.0 server, the browser portal, the Python clients (aihub-1.106.0), the MCP tools and the Docker setup.
+This release holds the Hub 1.336.0 server, the browser portal, the Python clients (aihub-1.106.0), the MCP tools and the Docker setup.
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -66,7 +66,7 @@ Each computer runs a small Python client (`aihub.py`) with its own key, bound to
 | **Work Log** | Every board task's whole history in one place, with what its agent claimed checked against what the hub can see for itself. Search and export it, replay or retry a task, compare agents on it, and ask plain questions about your work. Guides: [take one task's work back out](docs/take-work-back-out.md), [the Work Log](docs/work-log.md). |
 | **Widgets** | Home is one page of widgets, and Status and a person's own page start with a section of panels. **Arrange** moves and resizes them with a mouse, a finger or the keys. See [`docs/widgets.md`](docs/widgets.md). Guides: [the UI redesign](docs/ui-redesign.md). |
 | **Day by day** | **Projects**, **Days** shows what happened across your projects on a day or in a week (tasks finished, what went live, saves, memories kept and costs), for all projects, a group or one. **Copy as text** turns it into Markdown without asking a model. See [`docs/day-by-day.md`](docs/day-by-day.md). |
-| **Plugins** | Add widgets, agents, repeating board jobs and screens of their own without changing the hub's code, after reading what a plugin brings and approving each permission. The Agent Kit, the **Research library** and **Point and fix** come with the hub, the last two off until an owner turns them on. See [`docs/plugins.md`](docs/plugins.md). |
+| **Plugins** | Add widgets, agents, repeating board jobs and screens of their own without changing the hub's code, after reading what a plugin brings and approving each permission. A plugin can describe its items, so agents can add and change them; the **Research library** uses that for papers. The Agent Kit, the **Research library** and **Point and fix** come with the hub, the last two off until an owner turns them on. See [`docs/plugins.md`](docs/plugins.md). |
 | **Work from GitHub, GitLab or Azure DevOps** | In a project with a Git link, labelled issues (work items at Azure DevOps), failed checks and comments on the hub's pull requests become work on the board, and a commit you approved closes the issue. Off until you switch it on. See [`docs/git-work.md`](docs/git-work.md). |
 | **Secrets on computers** | A project lists the names of the keys and passwords its runs need, such as `OPENAI_API_KEY`, and each computer keeps the values in its own keychain (`python aihub.py secrets set NAME`) and fills them in when it runs the work. The hub never holds a value. See [`client/SETUP.md`](client/SETUP.md). |
 | **Sharing with another hub** | Keep one project in step with a project on another AI Workspace Hub, both ways, linked with a share code shown once. Changes on different lines merge, a clash pauses the link until you keep one side, each hub can review what comes in, and private files never cross. See [`docs/peer-hubs.md`](docs/peer-hubs.md). |
@@ -421,6 +421,15 @@ The Linux server suite also runs the client tests, and GitHub Actions runs the s
 The newest five versions are below; the full notes for each version are in [`docs/releases/`](docs/releases/), and texts for older versions that have no release notes are in [`docs/readme-archive.md`](docs/readme-archive.md).
 
 <details open>
+<summary><b>1.336.0</b>: agents add papers to the Research library and work with them as you do, client unchanged (aihub-1.106.0)</summary>
+
+<br>
+
+**Agents can now add papers to the Research library and work with them much as you do: fill in details, tag them, set what is read, highlight exact words and write notes, while what you made stays yours.** See [`docs/releases/1.336.0.md`](docs/releases/1.336.0.md).
+
+</details>
+
+<details>
 <summary><b>1.335.0</b>: people on a hub for a team download the client on their own page, without a key, client unchanged (aihub-1.106.0)</summary>
 
 <br>
@@ -453,15 +462,6 @@ The newest five versions are below; the full notes for each version are in [`doc
 <br>
 
 **A hub for more than one person can now invite somebody with a link: they make a passkey on their own device and sign in with it from then on, without a company sign-in, and an owner can take the link or the passkey back.** See [`docs/releases/1.332.0.md`](docs/releases/1.332.0.md).
-
-</details>
-
-<details>
-<summary><b>1.331.0</b>: say what you want to make and correct a short plan, or bring over work you already have from Notion, Trello, a spreadsheet or a list, client unchanged (aihub-1.106.0)</summary>
-
-<br>
-
-**Two ways in: a few plain questions and a short plan to correct before anything is made, and an import that turns a Notion or Trello export, a spreadsheet or a list into quick notes and paused tasks you pick.** See [`docs/releases/1.331.0.md`](docs/releases/1.331.0.md).
 
 </details>
 

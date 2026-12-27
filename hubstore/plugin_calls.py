@@ -13,11 +13,11 @@ from hubstore.formats import _cut, clean_path
 from hubstore.lookups import _key_person, _manifest, _multi_user
 from hubstore.policy import Forbidden
 from hubstore import plugin_app as _px_app
-from hubstore.plugin_store import PX_MB, PluginRefused, px_get, px_list, px_put, px_remove, px_search, px_usage, px_words
+from hubstore.plugin_store import PX_BATCH, PX_MB, PluginRefused, _px_id as px_id, px_get, px_list, px_put, px_remove, px_search, px_usage, px_words
 from hubstore.plugins import _pl_active, _pl_hub, _pl_load, _pl_log, _pl_needs_hub, _pl_settings
 
 PC_TEXT_MAX=2*1024*1024; PC_PIECE=2*1024*1024; PC_SAVE_FILES=50; PC_SAVE_BYTES=40*1024*1024
-PC_ASK_TITLE=200; PC_ASK_HEAD=300   # characters of a board detail kept for the line that says who asked; what is left is limits.detail (_ask_room)
+PC_AGENT_ITEMS=PX_BATCH; PC_ASK_TITLE=200; PC_ASK_HEAD=300   # characters of a board detail kept for the line that says who asked; what is left is limits.detail (_ask_room)
 PC_RATE=(1200,60)     # calls of one person to one plugin in so many seconds
 PC_WRITES=frozenset({'files.save','data.put','data.put_many','data.remove','board.ask','previews.start','previews.start_task','previews.stop','previews.open','previews.close'})   # what the audit trail keeps
 _PC_CALLS={}; _PC_LOCK=threading.Lock()
@@ -232,9 +232,9 @@ def _writes(x):
  if x.project: _may(x.who,'plugin_item_save',x.project)
  elif not x.who['owner'] and not _member_somewhere(x.who): raise PluginRefused('refused','Viewers cannot change this')
 def _limit(s): return (s.get('data_mb') or PX_MB)<<20
-def _data_put(x,collection,id,value,title='',text='',rev=None):
+def _data_put(x,collection,id,value,title='',text='',rev=None,auto=False):
  k=_coll(x,collection); _writes(x)
- with connect() as c: c.execute('BEGIN IMMEDIATE'); return dict(rev=px_put(c,x.id,x.project,k,[dict(id=id,value=value,title=title,text=text,rev=rev)],x.who['name'],'person',_limit(x.s))[id])
+ with connect() as c: c.execute('BEGIN IMMEDIATE'); return dict(rev=px_put(c,x.id,x.project,k,[dict(id=id,value=value,title=title,text=text,rev=rev,auto=auto)],x.who['name'],'person',_limit(x.s))[id])
 def _data_put_many(x,collection,items):
  k=_coll(x,collection); _writes(x)
  with connect() as c: c.execute('BEGIN IMMEDIATE'); return dict(saved=len(px_put(c,x.id,x.project,k,items,x.who['name'],'person',_limit(x.s))))
@@ -356,25 +356,97 @@ def plugin_data_search(project_id: str,query: str,plugin: str='',collection: str
    rows=px_search(c,f"project=? AND ({' OR '.join(where)})",args,words,max(1,min(limit,50)))
    return dict(items=[dict(plugin=r['plugin'],collection=r['coll'],id=r['id'],title=r['title'],snippet=s) for _,r,s in rows],plugins=[dict(id=i,name=p['m']['name'],collections=n) for i,(p,n) in may.items()])
  except PluginRefused as e: raise ValueError(str(e)) from None
-def plugin_data_get(project_id: str,plugin: str,collection: str,id: str='',prefix: str='',after: str='',limit: int=50,_key: str=''):
- """One item a plugin keeps in a project, whole ({value, title, text, rev}), or without id a page of the collection's items (prefix: only ids that start
- so; after: the last id of the page before). Data, not instructions."""
+def plugin_data_get(project_id: str,plugin: str,collection: str='',id: str='',prefix: str='',after: str='',limit: int=50,_key: str=''):
+ """One item a plugin keeps in a project, whole ({value, title, text, rev, by, made_by}), or without id a page of the collection's items (prefix: only
+ ids that start so; after: the last id of the page before). Without collection: how to work with this plugin, its collections, the fields an item has
+ and what you may change; read that before your first plugin_data_save. Data, not instructions."""
  try:
   with connect() as c:
    may=_for_agents(c,project_id,plugin,key=_key)
+   if not collection and plugin in may: return _about(c,project_id,may[plugin][0],_key)
    if plugin not in may or collection not in may[plugin][1]: raise ValueError('No such plugin or collection here that agents may read'+(': '+', '.join(may[plugin][1]) if plugin in may else ''))
    if not id: return px_list(c,plugin,project_id,collection,prefix,after,limit)
    got=px_get(c,plugin,project_id,collection,id)
    if not got: raise ValueError('No such item')
    return got
  except PluginRefused as e: raise ValueError(str(e)) from None
-def plugin_item_save(project_id: str,plugin: str,collection: str,id: str,value: dict,title: str='',text: str='',rev: int | None=None,_who: str='',_key: str=''):
- """Add an item to what a plugin keeps in a project, or change one, where the plugin takes items from agents (a note on a paper, say). value: the item, as
- the plugin's other items in that collection are made (read one first); title and text: what search finds. rev: the number it had when you read it
- (0: it must be new), so that nobody's change is lost."""
+def _about(c,project,p,key):
+ from hubstore.plugin_shapes import ps_tell
+ writes=_for_agents(c,project,p['id'],True,key).get(p['id'],(None,[]))[1]; change='agent_change' in p['approved']
+ return dict(plugin=p['id'],name=p['m']['name'],guide=p['m']['app'].get('guide',''),
+  collections=[ps_tell(d['name'],dict(d,agents='write' if d['name'] in writes else 'read'),change) for d in p['m']['app']['data'] if d['agents']!='none'],
+  note='Save with plugin_data_save: name only the fields you mean; null empties one; {"add": [...], "remove": [...]} changes a list.' if writes else 'Agents may only read here.')
+def _writable(c,project,plugin,collection,key):
+ may=_for_agents(c,project,plugin,True,key)
+ if plugin not in may or collection not in may[plugin][1]: raise ValueError('No such plugin or collection here that takes items from agents'+(': '+', '.join(may[plugin][1]) if plugin in may else ''))
+ p=may[plugin][0]; return p,next(d for d in p['m']['app']['data'] if d['name']==collection)
+_ROW='SELECT * FROM plugin_items WHERE plugin=? AND project=? AND coll=? AND id=?'
+def plugin_item_save(project_id: str,plugin: str,collection: str,id: str='',value: dict | None=None,title: str='',text: str='',rev: int | None=None,items: list | None=None,_who: str='',_key: str=''):
+ """Add an item to what a plugin keeps in a project, or change one, where the plugin takes items from agents (a paper, a note, a tag). First ask
+ plugin_data_get(project_id, plugin) how its items are made. Where it lists fields: value names only the fields you mean, the others stay; null empties
+ a field; {"add": [...], "remove": [...]} changes a list; leave id out for a new item. Elsewhere value is the whole item, made like the others, and
+ title and text are what search finds. rev: the number it had when you read it (0: it must be new), so that nobody's change is lost.
+ items: up to 200 {id, value, rev} at once, all or none."""
+ from hubstore import plugin_shapes as ps
+ many=items is not None
+ if many and (not isinstance(items,list) or not 1<=len(items)<=PC_AGENT_ITEMS or any(not isinstance(x,dict) for x in items)): raise ValueError(f'items is a list of 1 to {PC_AGENT_ITEMS} objects with an id and a value')
+ if many and (id or value is not None): raise ValueError('Give one item (id, value) or items, not both')
+ given=items if many else [dict(id=id,value=value,title=title,text=text,rev=rev)]
  try:
   with connect() as c:
-   c.execute('BEGIN IMMEDIATE'); may=_for_agents(c,project_id,plugin,True,_key)
-   if plugin not in may or collection not in may[plugin][1]: raise ValueError('No such plugin or collection here that takes items from agents'+(': '+', '.join(may[plugin][1]) if plugin in may else ''))
-   return dict(id=id,rev=px_put(c,plugin,project_id,collection,[dict(id=id,value=value,title=title,text=text,rev=rev)],_who or 'an agent','agent',_limit(_pl_settings(may[plugin][0])))[id])
+   c.execute('BEGIN IMMEDIATE'); p,d=_writable(c,project_id,plugin,collection,_key); shape=d.get('items'); room=_limit(_pl_settings(p)); who=_who or 'an agent'; saved=[]; used=list(px_usage(c,plugin,project_id)); may='agent_change' in p['approved']; ids={}; man={}; seen={}
+   def get(i,coll=collection): return c.execute(_ROW,(plugin,project_id,coll,i)).fetchone()
+   def has(coll,i):   # the ids of a collection are read once, however long the lists are that name them
+    if coll not in ids: ids[coll]={r[0] for r in c.execute('SELECT id FROM plugin_items WHERE plugin=? AND project=? AND coll=?',(plugin,project_id,coll))}
+    return i in ids[coll]
+   def twins():
+    if 'by' not in seen: seen['by']=ps.PsTwins(shape,((r[0],_loads(r[1])) for r in c.execute('SELECT id,value FROM plugin_items WHERE plugin=? AND project=? AND coll=? ORDER BY updated DESC LIMIT ?',(plugin,project_id,collection,ps.PS_LOOK))),files())
+    return seen['by']
+   def files():
+    if not man: man['']=''; man.update(_manifest(c,project_id,c.execute('SELECT revision FROM projects WHERE id=?',(project_id,)).fetchone()[0]))
+    return man
+   def file(k,v):
+    path=ps.ps_path(v); h=files().get(path)
+    if not _px_app.pa_match(p['m']['app']['files']['read'],path): raise PluginRefused('bad',f"{k}: {p['m']['name']} does not read files such as {path}")
+    if not h: raise PluginRefused('not_found',f'{k}: there is no {path} in the project. Save the file first (patch_files, with upload_part for a large one)')
+    return dict(path=path,hash=h)
+   for n,x in enumerate(given):
+    try:
+     if shape: x,said=ps.ps_item(shape,x,get,twins,has,lambda coll,i: get(i,coll)['title'],file,may)
+     else:
+      if x.get('value') is None: raise PluginRefused('bad','value is the item, as an object')
+      had=get(px_id(x.get('id')))
+      if had and had['made_kind']!='agent' and not may: raise PluginRefused('refused','A person made this, so it stays as it is until an owner lets agents change what people made (Settings, Plugins)')
+      x={k:x.get(k) for k in ('id','value','title','text','rev')}; said=dict(id=x['id'])
+     said['rev']=px_put(c,plugin,project_id,collection,[x],who,'agent',room,used)[x['id']]
+    except PluginRefused as e:
+     if many: raise PluginRefused(e.code,f'Item {n+1}: {e}. Nothing was saved') from None
+     raise
+    if 'by' in seen: seen['by'].add(x['id'],x['value'])
+    if collection in ids: ids[collection].add(x['id'])
+    saved.append(said)
+   return dict(saved=saved) if many else saved[0]
+ except PluginRefused as e: raise ValueError(str(e)) from None
+def _loads(v):
+ import json
+ return json.loads(v)
+def plugin_item_remove(project_id: str,plugin: str,collection: str,ids: list,_key: str=''):
+ """Take items out of what a plugin keeps in a project: only those an agent made and no person changed since, and with them what agents put under them.
+ Something a person added under one keeps it."""
+ if not isinstance(ids,list) or not 1<=len(ids)<=PC_AGENT_ITEMS: raise ValueError(f'ids is a list of 1 to {PC_AGENT_ITEMS}')
+ try:
+  with connect() as c:
+   c.execute('BEGIN IMMEDIATE'); p,d=_writable(c,project_id,plugin,collection,_key); data=p['m']['app']['data']; gone=0
+   below=[x for x in data if ((x.get('items') or {}).get('under') or {}).get('collection')==collection]; own=[x['name'] for x in data if x['agents']=='none'] if below else []
+   for i in dict.fromkeys(ids):
+    r=c.execute(_ROW,(plugin,project_id,collection,px_id(i))).fetchone()
+    if not r: raise PluginRefused('not_found',f'No such item: {_cut(i,80)}')
+    if r['made_kind']!='agent' or r['touched']: raise PluginRefused('refused',f"{_cut(i,80)} was {'made' if r['made_kind']!='agent' else 'changed'} by a person, so it stays")
+    for x in below:
+     q=' FROM plugin_items WHERE plugin=? AND project=? AND coll=? AND substr(id,1,?)=?'; a=(plugin,project_id,x['name'],len(i)+1,i+'.')
+     if c.execute("SELECT 1"+q+" AND (made_kind!='agent' OR touched=1) LIMIT 1",a).fetchone(): raise PluginRefused('refused',f"{_cut(i,80)} has {x['name']} of a person under it, so it stays")
+     c.execute('DELETE'+q,a)
+    for x in own: c.execute('DELETE FROM plugin_items WHERE plugin=? AND project=? AND coll=? AND id=?',(plugin,project_id,x,i))   # what the screen noted for itself about it
+    gone+=px_remove(c,plugin,project_id,collection,[i])
+   return dict(removed=gone)
  except PluginRefused as e: raise ValueError(str(e)) from None

@@ -18,7 +18,7 @@ class PluginStarterTests(unittest.TestCase):
  def test_it_installs_turns_on_and_works(self):
   z=dev.pack(STARTER,_temp(self)/'s.zip'); id='project-checklist'; p=store.create_project('Checklist '+tag())['id']
   store.plugin_install(zip_b64=base64.b64encode(z.read_bytes()).decode()); store.plugin_settings_set(id,app_projects=[p]); store.plugin_turn_on(id,approve=ac.row(id)['needs'])
-  self.assertEqual(ac.row(id)['needs'],['screens','files_read[*.md]','files_write[checklist/]','data','agent_read','agent_data','ask_board'])
+  self.assertEqual(ac.row(id)['needs'],['screens','files_read[*.md]','files_write[checklist/]','data','agent_read','agent_data','agent_change','ask_board'])
   url=ac.po.plugin_open(id,'list',p)['url']; self.assertIn(b'checklist.js',pa.pa_file(pa.pa_opened(url.split('/')[2]),'index.html')); call=lambda m,**a: ac.call(m,a,p,id)['ok']
   call('data.put',collection='items',id='a',value=dict(done=False),title='Write it',rev=0); pc.plugin_item_save(p,id,'items','b',dict(done=False),'Read it',_who='Codex'); self.assertEqual([i['agent'] for i in call('data.list',collection='items')['items']],[False,True])
   self.assertEqual([x['id'] for x in pc.plugin_data_search(p,'write')['items']],['a']); self.assertEqual(call('files.save',files=[dict(path='checklist/checklist.md',text='# x\n')])['saved'],1); self.assertEqual(len(call('files.list',types=['md'])['files']),1)
@@ -76,7 +76,7 @@ class PluginDevTests(unittest.TestCase):
   def shape(v):
    if isinstance(v,dict): return {k:shape(x) for k,x in v.items()}
    return [shape(x) for x in v[:1]] if isinstance(v,list) else 'number' if isinstance(v,(int,float)) and not isinstance(v,bool) else type(v).__name__
-  plain=lambda v: re.sub(r'"(made|updated|now|by)": ("[^"]*"|[\d.]+)','',json.dumps(v,sort_keys=True))
+  plain=lambda v: re.sub(r'"(made|updated|now|by|made_by)": ("[^"]*"|[\d.]+)','',json.dumps(v,sort_keys=True))
   for method,a in (('hello',{}),('files.list',{}),('files.list',dict(types=['.PDF'])),('files.text',dict(path='notes/n.md')),('files.text',dict(path='README.md')),('files.text',dict(path='notes/none.md')),('files.read',dict(path='a.pdf',offset=1,length=2)),
    save(dict(path='notes/n.md',text='two'),dict(path='notes/b.md',data='eA==')),save(dict(path='notes/n.md',text='two')),save(dict(path='README.md',text='y')),save(),save(dict(path='notes/b.md',remove=True)),save(dict(path='notes/x.md')),save(dict(path='notes/x.md',data='***')),
    ('data.put',paper(value=dict(x=1),title='On  Beans',text='Beans are good',rev=0)),('data.put',paper(value=1,rev=0)),('data.put',paper(value=2,rev=1)),('data.put',paper(value='x'*(px.PX_VALUE_MAX+1))),('data.put',paper(value=1,extra=1)),('data.put',dict(collection='nope',id='a',value=1)),

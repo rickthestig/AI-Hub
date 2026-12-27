@@ -35,7 +35,8 @@ PA_HOST_RE=re.compile(r'(?=.{4,120}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a
 PA_WORDS=dict(screens='Show screens of its own. Its code runs in the browser of whoever opens one, locked away from the hub: it cannot use their sign-in, see other pages or call other sites. Traces such as the name of a site can still get out in some browsers',
  data='Keep what it works with in each project it may be used in, such as notes and marks, for everyone who may read the project',
  agent_read='Let agents read what it keeps in a project',
- agent_data='Let agents add to what it keeps',
+ agent_data='Let agents add to what it keeps, and change or remove what agents added',
+ agent_change='Let agents change what people saved in it, where the plugin allows that',
  ask_board='Prepare work for your agents. The hub shows the whole request, and nothing goes out before you press Send',
  previews='Ask the hub to run and show a preview of a project\'s app beside it, and learn what you click there while you pick something')
 
@@ -83,7 +84,7 @@ def pa_match(patterns,path):
  return False
 def pa_manifest(a,code=''):
  """The part `app` as the hub keeps it. code: the SHA-256 over its files, which the hub works out and never takes from a plugin.json."""
- _pa_only(a,'app',('api','screens','opens','files','data','board','previews','sites','parts','code'))
+ _pa_only(a,'app',('api','screens','opens','files','data','board','previews','sites','parts','code','guide'))
  if a.get('api',1)!=PA_API: raise ValueError(f'This hub speaks plugin api {PA_API}')
  out=dict(api=PA_API,screens=[],opens=[],files=dict(read=[],write=[]),data=[],board=False,previews=False,sites=[],parts=[],code=code)
  for s in _pa_list(a.get('screens'),'app.screens',PA_SCREENS,1):
@@ -101,11 +102,14 @@ def pa_manifest(a,code=''):
   out['opens'].append(dict(types=types,screen=o['screen'],label=_pa_text(o.get('label'),'a label',40)))
  f=_pa_only(a.get('files') or {},'app.files',('read','write'))
  out['files']=dict(read=_pa_patterns(f.get('read'),'app.files.read'),write=_pa_patterns(f.get('write'),'app.files.write'))
+ from hubstore.plugin_shapes import ps_check
+ names=[d.get('name') for d in _pa_list(a.get('data'),'app.data',PA_COLLECTIONS) if isinstance(d,dict) and isinstance(d.get('name'),str)]
  for d in _pa_list(a.get('data'),'app.data',PA_COLLECTIONS):
-  _pa_only(d,'A collection',('name','agents'))
+  _pa_only(d,'A collection',('name','agents','items'))
   if not isinstance(d.get('name'),str) or not PA_KEY_RE.fullmatch(d['name']) or any(x['name']==d['name'] for x in out['data']): raise ValueError('Each collection has a name of its own: lowercase letters, digits and dashes, up to 24')
   if d.get('agents','none') not in ('none','read','write'): raise ValueError('agents is none, read or write')
-  out['data'].append(dict(name=d['name'],agents=d.get('agents','none')))
+  out['data'].append(dict(name=d['name'],agents=d.get('agents','none'),**(dict(items=ps_check(d['name'],d['items'],names)) if d.get('items') is not None else {})))   # as before without items, so that an installed plugin's manifest stays the same
+ if a.get('guide') is not None: out['guide']=_pa_text(a['guide'],'guide',4000)
  for k in ('board','previews'):
   if not isinstance(a.get(k,False),bool): raise ValueError(f'app.{k} is true or false')
   out[k]=bool(a.get(k,False))
@@ -147,6 +151,7 @@ def pa_perms(m,optional=False):
  if a['data']: out.append('data')
  if any(d['agents']!='none' for d in a['data']): out.append('agent_read')
  if any(d['agents']=='write' for d in a['data']): out.append('agent_data')
+ if any(d['agents']=='write' and (d.get('items') or {}).get('people','change')=='change' for d in a['data']): out.append('agent_change')
  if a['board']: out.append('ask_board')
  if a['previews']: out.append('previews')
  out+=[f"site[{s['host']}]" for s in a['sites'] if not s['optional']]

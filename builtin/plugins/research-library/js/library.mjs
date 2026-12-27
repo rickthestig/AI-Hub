@@ -1,7 +1,7 @@
 /* The list of papers (Research library): looking for one, filters, several at once, and adding PDFs by dropping or picking them. A row is made once and kept until its
    paper changes, so typing in the search stays quick with many hundred papers. */
 import {el,box,button,iconButton,menuButton,input,choose,dialog,field,state,toast,plural,run} from './ui.mjs';
-import {STATES,stateName,titleOf,byline,sift,choices,slug,newId} from './describe.mjs';
+import {STATES,stateName,titleOf,byline,sift,choices,slug,newId,hands} from './describe.mjs';
 import {details,shelfWindow} from './details.mjs';
 import {citeWindow,importWindow} from './cite.mjs';
 import {askWindow} from './ask.mjs';
@@ -57,11 +57,12 @@ export class List{
   }
   row(r){
     const had=this.rows.get(r.id),key=`${r.rev} ${r.file?.path||''} ${!!r.gone}`;if(had?.key===key){had.check.checked=this.picked.has(r.id);return had.node}
-    const {app}=this,p=r.value,li=el('li'),check=input('',{type:'checkbox',checked:this.picked.has(r.id)}),title=el('button',titleOf(p),'rl-title'),line=byline(p),state=menuButton(stateName(p.state),()=>STATES.map(([k,n])=>[n,()=>app.setState([r.id],k),{on:(this.lib.paper(r.id).state||'toread')===k}]),{cls:'sm ghost rl-state-'+(p.state||'toread')});
+    const {app,lib}=this,p=r.value,li=el('li'),check=input('',{type:'checkbox',checked:this.picked.has(r.id)}),title=el('button',titleOf(p),'rl-title'),line=byline(p),state=menuButton(stateName(p.state),()=>STATES.map(([k,n])=>[n,()=>app.setState([r.id],k),{on:(this.lib.paper(r.id).state||'toread')===k}]),{cls:'sm ghost rl-state-'+(p.state||'toread')});
     li.dataset.id=r.id;check.setAttribute('aria-label','Pick '+titleOf(p));check.onchange=()=>{if(check.checked)this.picked.add(r.id);else this.picked.delete(r.id);this.drawBar()};
     title.type='button';title.onclick=()=>r.file?app.show(r.id):details(app,r.id);state.title='Reading';
     const about=el('p',line||(p.title?'':r.file?.path||''),'muted'),tags=(p.tags||[]).map(t=>{const b=el('button',t,'rl-tag');b.type='button';b.title='Show papers with this tag';b.onclick=()=>{this.how.tag=t;this.draw()};return b});
     if(!r.file)tags.unshift(el('span',r.gone?'The PDF is gone from the project':'No PDF','pill'+(r.gone?' warn':'')));
+    const it=lib.of('papers').get(r.id);if(it?.made_agent){const s=el('span','Added by an agent','pill info');s.title=hands(it);tags.unshift(s)}
     li.append(check,box('rl-paper',title,about,tags.length?box('rl-tags',...tags):null),state,menuButton('',()=>[...(r.file?[['Read',()=>app.show(r.id)]]:[]),['Details',()=>details(app,r.id)],['Collections',()=>shelfWindow(app,[r.id])],['Cite',()=>citeWindow(app,[r.id])],...(app.mayAsk?[['Ask an agent',()=>askWindow(app,[r.id])]]:[])],{ico:'more',title:'More about '+titleOf(p),cls:'ghost sm'}));
     this.rows.set(r.id,{key,node:li,check});return li;
   }

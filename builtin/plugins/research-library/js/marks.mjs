@@ -8,7 +8,7 @@ import {askWindow,noteBody} from './ask.mjs';
 export const COLOURS=[['yellow','Yellow'],['green','Green'],['blue','Blue'],['pink','Pink']];
 export class Marks{
   constructor({app,id,hash,texts,pages,labels,open}){
-    Object.assign(this,{app,lib:app.lib,id,hash,texts,pages,labels,open,placed:new Map(),editors:new Map(),chosen:'',finds:null,ends:new AbortController()});
+    Object.assign(this,{app,lib:app.lib,id,hash,texts,pages,labels,open,placed:new Map(),tried:new Map(),editors:new Map(),chosen:'',finds:null,ends:new AbortController()});
     this.list=box('rl-side-list');this.bar=this.makeBar();
     const on=(t,name,f)=>t.addEventListener(name,f,{signal:this.ends.signal});let wait=0,down=false;
     on(document,'selectionchange',()=>{clearTimeout(wait);if(getSelection().isCollapsed)this.bar.hidden=true;else if(!down)wait=setTimeout(()=>this.showBar(),220)});
@@ -34,20 +34,21 @@ export class Marks{
   }
   choose(id,list){this.chosen=id;this.pages.repaint();if(list){this.open();this.draw();this.list.querySelector('[data-id="'+id+'"]')?.scrollIntoView({block:'nearest'})}else for(const n of this.list.querySelectorAll('.rl-mark'))n.classList.toggle('chosen',n.dataset.id===id)}
   jump(it){const s=this.spot(it);this.choose(it.id);this.app.closeSide();this.pages.show(s.page,s.rects?.[0])}
-  /** Highlights made on an earlier version of the file: found again by their words, first near where they were. */
+  /** Highlights made on an earlier version of the file, or by an agent, who knows the words and not their place: found by their words, first near where they were. */
   async settle(goOn=()=>true){
-    const old=this.lib.under('highlights',this.id).filter(it=>it.value.hash!==this.hash);let lost=0;
+    const old=this.lib.under('highlights',this.id).filter(it=>it.value.hash!==this.hash&&this.tried.get(it.id)!==it.rev);let lost=0,agents=0;
+    for(const it of old)this.tried.set(it.id,it.rev);
     for(const it of old){
       let best=null;
       for(const n of outward(it.value.page,this.pages.pdf.numPages)){
         if(!goOn())return;const t=await this.texts.get(n);t.folded||=fold(t.text);const got=locate(t.text,it.value,t.folded);
-        if(got&&(!best||got.score>best.score))best={...got,n,t};if(best?.score>=.85)break;
+        if(got&&(!best||got.score>best.score))best={...got,n,t};if(best?.score>=(it.value.before||it.value.after?.85:.75))break;
       }
-      if(!best||best.score<.45){this.placed.set(it.id,null);lost++;continue}
+      if(!best||best.score<.45){this.placed.set(it.id,null);if(it.value.hash)lost++;else agents++;continue}
       const at={page:best.n,rects:rectsOf(best.t,best.start,best.end)};this.placed.set(it.id,at);
-      this.lib.change('highlights',it.id,v=>({...v,...at,label:this.label(at.page),hash:this.hash}),v=>this.about(v)).then(()=>this.placed.delete(it.id)).catch(()=>{});   // shown where it is even when it cannot be saved
+      this.lib.change('highlights',it.id,v=>({...v,...at,label:this.label(at.page),hash:this.hash}),v=>({...this.about(v),auto:true})).then(()=>this.placed.delete(it.id)).catch(()=>{});   // shown where it is even when it cannot be saved
     }
-    if(old.length){this.pages.repaint();this.draw();if(lost)toast(`This PDF was changed. ${lost} of its highlights ${lost===1?'has':'have'} words that are no longer in it; the list still has them.`)}
+    if(old.length){this.pages.repaint();this.draw();if(lost)toast(`This PDF was changed. ${lost} of its highlights ${lost===1?'has':'have'} words that are no longer in it; the list still has them.`);else if(agents)toast(`${agents} highlight${agents===1?'':'s'} of an agent ${agents===1?'has':'have'} words that are not in this PDF. The list shows ${agents===1?'it':'them'}.`)}
   }
   about(v){const p=this.lib.paper(this.id);return {title:`Highlight on page ${v.label||v.page} of ${p.title||''}`.slice(0,200),text:[v.quote,v.note].filter(Boolean).join('\n')}}
   /* ---- the bar over a selection ---- */
@@ -87,7 +88,7 @@ export class Marks{
     const where=v.page?button(`Page ${v.label||s.page}`,()=>c==='highlights'?this.jump(it):(this.app.closeSide(),this.pages.go(v.page)),{cls:'sm ghost rl-where'}):el('strong','About the paper');if(v.page)where.disabled=!!s.lost;
     n.append(box('rl-mark-head',where,el('span',(typeof v.by==='string'&&v.by)||(byAgent(it)?'':byName(it)),'muted grow'),menuButton('',()=>this.acts(it,c),{ico:'more',title:'What to do with it',cls:'ghost sm'})));
     if(c==='highlights'){n.append(el('blockquote',v.quote));if(s.lost)n.append(el('p','These words are no longer in the file.','rl-warn'))}
-    if(ed)n.append(ed);else if(c==='notes')n.append(noteBody(it));else if(v.note)n.append(noteBody({value:v.note}));
+    if(ed)n.append(ed);else if(c==='notes')n.append(noteBody(it));else{if(byAgent(it))n.append(el('span','Marked by an agent'+(byName(it)?`: ${byName(it)}`:''),'pill info'));if(v.note)n.append(noteBody({value:v.note}))}
     return n;
   }
   acts(it,c){

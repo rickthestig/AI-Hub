@@ -21,6 +21,8 @@ export function sayError(e){
   return ({offline:'The hub cannot be reached right now. Nothing was lost here. Try again in a moment.',closed:'This screen was closed by the hub. Open the library again.',full:'The library has used all the room this hub gives it. An owner can give it more in Settings, Plugins.',too_large:'This is too large to save.',
     changed:'Somebody else changed this at the same time.',not_approved:'The hub does not let the library do this. An owner can allow it in Settings, Plugins.',refused:e?.message||'The hub did not allow this.',off:'The library was turned off on this hub.',not_found:'This is no longer there.',busy:'The hub is busy. Try again in a moment.'})[e?.code]||e?.message||'Something went wrong.';
 }
+/** A collection as the screen counts on it, whoever saved it. */
+const shelfOf=i=>({...i,value:{...i.value,name:String(i.value?.name||'Without a name'),papers:Array.isArray(i.value?.papers)?i.value.papers:[]}});
 export class Library{
   constructor(hub){this.hub=hub;this.items={};this.files=[];this.revision=0;this.rows=[];this.byId=new Map();this.heard=new Set();this.me=String(hub.info.viewer?.id||'me').replace(/[^\w-]+/g,'-');this.waits=new Map()}
   on(f){this.heard.add(f);return()=>this.heard.delete(f)}
@@ -28,7 +30,7 @@ export class Library{
   of(collection){return this.items[collection]||=new Map()}
   async load(){
     const [files,papers,shelves]=await Promise.all([this.hub.files.list({types:['pdf']}),this.hub.data.all('papers'),this.hub.data.all('shelves')]);
-    this.files=files.files;this.revision=files.revision;this.items.papers=new Map(papers.map(i=>[i.id,i]));this.items.shelves=new Map(shelves.map(i=>[i.id,i]));this.compose();
+    this.files=files.files;this.revision=files.revision;this.items.papers=new Map(papers.map(i=>[i.id,i]));this.items.shelves=new Map(shelves.map(i=>[i.id,shelfOf(i)]));this.compose();
   }
   /** One list out of the files and the entries. A file that was moved is known by its content. */
   compose(){
@@ -58,7 +60,7 @@ export class Library{
   /** Saves one after another for each item, so that two quick presses do not race each other. */
   inTurn(key,job){const was=this.waits.get(key)||Promise.resolve(),now=was.catch(()=>{}).then(job);this.waits.set(key,now);const done=()=>{if(this.waits.get(key)===now)this.waits.delete(key)};now.then(done,done);return now}
   async write(collection,id,value,rev,about){
-    const r=await this.hub.data.put(collection,id,value,{...about,rev});this.of(collection).set(id,{...this.of(collection).get(id),id,value,rev:r.rev,title:about.title,by:r.by,updated:r.updated});return r;
+    const r=await this.hub.data.put(collection,id,value,{...about,rev});this.of(collection).set(id,{...this.of(collection).get(id),id,value,rev:r.rev,title:about.title,...(about.auto?{}:{by:this.hub.info.viewer?.name||'',agent:false}),updated:r.updated});return r;
   }
   /** edit(value) gives the new value, or null for no change; it runs again on the newest version when somebody saved in between. */
   change(collection,id,edit,about,first={}){
@@ -70,15 +72,17 @@ export class Library{
       }
     });
   }
-  async fresh(collection,id){const it=await this.hub.data.get(collection,id);if(it)this.of(collection).set(id,it);else this.of(collection).delete(id);return it}
-  /** Changes a paper. The entry of a PDF is made at its first change. */
-  async edit(id,edit){
+  async fresh(collection,id){const it=await this.hub.data.get(collection,id);if(it)this.of(collection).set(id,collection==='shelves'?shelfOf(it):it);else this.of(collection).delete(id);return it}
+  /** Changes a paper. The entry of a PDF is made at its first change. auto: the library does it on its own, so it is no person's change. */
+  async edit(id,edit,auto=false){
     const start=this.row(id)?.value||{};
-    const v=await this.change('papers',id,p=>{if(start.file&&!p.gone)p.file=start.file;const q=edit(p);return q&&this.ready(id,q)},paperItem,start);
+    const v=await this.change('papers',id,p=>{if(start.file&&!p.gone)p.file=start.file;const q=edit(p);return q&&this.ready(id,q)},auto?p=>({...paperItem(p),auto}):paperItem,start);
     this.compose();return v;
   }
   ready(id,p){p.added||=Date.now();if(!p.key&&p.title&&(p.authors?.length||p.year))p.key=makeKey(p,this.keys(id));return p}
   keys(but){return new Set(this.rows.filter(r=>r.id!==but&&r.value.key).map(r=>r.value.key))}
+  /** Makes the entry of a PDF that has none yet, so that others can put notes and collections on it. */
+  async enter(id){if(!this.of('papers').has(id)&&this.row(id))await this.edit(id,p=>p,true)}
   /** A form: base is what it showed first. -> {clashes} when somebody changed the same field; nothing is saved then. */
   async saveForm(id,base,mine){
     return this.inTurn('papers '+id,async()=>{
@@ -91,7 +95,7 @@ export class Library{
     });
   }
   /** Fields found in the PDF or at Crossref; what a person typed stays. -> the names of the fields that changed */
-  async found(id,fields,how){let changed=[];await this.edit(id,p=>{const r=applyFound(p,fields,how);changed=r.changed;return changed.length||!this.of('papers').has(id)?r.paper:null});return changed}
+  async found(id,fields,how){let changed=[];await this.edit(id,p=>{const r=applyFound(p,fields,how);changed=r.changed;return changed.length||!this.of('papers').has(id)?r.paper:null},true);return changed}
   /** Entries without a file, many at once. */
   async addMany(papers){
     const taken=this.keys(),items=papers.map(p=>{const q={...p,added:Date.now()};if(!q.key||taken.has(q.key))q.key=makeKey(q,taken);taken.add(q.key);return {id:'e'+newId(),value:q,...paperItem(q)}});
@@ -99,7 +103,7 @@ export class Library{
     await this.load();return items.map(i=>i.id);
   }
   /** What somebody else changed since the last look. */
-  async news(){const last=Math.max(0,...[...this.of('papers').values()].map(i=>+i.updated||0)),r=await this.hub.data.list('papers',{since:last,limit:200});if(r.items.some(i=>this.of('papers').get(i.id)?.rev!==i.rev))await this.load()}
+  async news(){for(const c of ['papers','shelves']){const last=Math.max(0,...[...this.of(c).values()].map(i=>+i.updated||0)),r=await this.hub.data.list(c,{since:last,limit:200});if(r.items.some(i=>this.of(c).get(i.id)?.rev!==i.rev)){await this.load();return}}}
   /* ---- highlights and notes ---- */
   saveMark(id,value){return this.saveUnder('highlights',id,value,markItem)}
   saveNote(id,value){return this.saveUnder('notes',id,value,noteItem)}

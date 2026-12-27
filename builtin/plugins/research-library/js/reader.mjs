@@ -40,7 +40,7 @@ export class Reader{
   async after(row){
     const {pdf}=this.doc,first=[];for(let n=1;n<=Math.min(4,pdf.numPages);n++)first.push((await this.texts.get(n)).text);if(this.dead)return;
     if(isScan(first))this.node.querySelector('.rl-strip').replaceChildren(el('span','This PDF is made of pictures of pages, so nothing in it can be selected, highlighted or found. A program that recognises text (OCR) can add the words; save that file in its place. Notes work all the same.'),iconButton('close','Close',e=>e.parentNode.replaceChildren(),'ghost sm'));
-    await this.marks.settle(()=>!this.dead);if(this.dead)return;
+    await this.marks.settle(()=>!this.dead);if(this.dead)return;this.settled=true;
     const {index}=this.app;if(!this.app.mayKeep||index.done(row)||index.state)return;
     const changed=await index.fields(row,pdf,this.texts);if(changed.length&&!this.dead)this.title();
     await index.pages(row,pdf,this.texts,()=>!this.dead);
@@ -108,7 +108,7 @@ export class Reader{
     if(!n){toast('This link leads to a place that is not in the file.');return}
     this.pages.go(n,part);if(from.n!==n)toast(`Page ${this.marks.label(n)}.`,async()=>this.pages.go(from.n,from.part),`Back to page ${this.marks.label(from.n)}`);
   }
-  async fresh(){if(this.marks&&!this.dead){await this.lib.open(this.id);this.drawAsks()}}
+  async fresh(){if(this.marks&&!this.dead){await this.lib.open(this.id);this.drawAsks();if(this.settled&&!this.dead)await this.marks.settle(()=>!this.dead)}}
   leave(){return this.app.mayDrop('',isDirty())}
   close(){if(this.pages)this.keepNow();this.dead=true;this.finder?.close();this.marks?.close();this.pages?.close();this.doc?.close();this.pages=this.marks=this.finder=this.doc=this.no=null}
 }

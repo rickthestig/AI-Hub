@@ -2,7 +2,7 @@
 import {el,box,button,dialog,field,input,choose,dirty,plural,toast} from './ui.mjs';
 import {readNames,nameLines,full} from './names.mjs';
 import {FIELDS,fromCrossref} from './metadata.mjs';
-import {STATES,titleOf,newId} from './describe.mjs';
+import {STATES,titleOf,newId,hands} from './describe.mjs';
 export const TYPES=[['','Not set'],['article','Journal article'],['inproceedings','Conference paper'],['incollection','Chapter in a book'],['book','Book'],['phdthesis','Doctoral thesis'],['mastersthesis',"Master's thesis"],['techreport','Report'],['misc','Something else']];
 const NAMES={title:'Title',authors:'Authors',year:'Year',venue:'Journal, conference or school',type:'Kind',volume:'Volume',issue:'Number',pages:'Pages',publisher:'Publisher',edition:'Edition',doi:'DOI',arxiv:'arXiv number',url:'Link',abstract:'Abstract',key:'Citation key',tags:'Tags',state:'Reading'};
 const words=(k,v)=>k==='authors'?(v||[]).map(full).join(', '):Array.isArray(v)?v.join(', '):k==='type'?TYPES.find(t=>t[0]===(v||''))?.[1]:k==='state'?STATES.find(s=>s[0]===(v||'toread'))?.[1]:v||'(empty)';
@@ -38,13 +38,13 @@ export function details(app,id){
     const free=lib.rows.filter(r=>r.file&&r.id!==id).sort((a,b)=>a.file.path.localeCompare(b.file.path));
     if(free.length){const pick=choose([['','Choose a PDF of this project'],...free.map(r=>[r.file.path,r.file.path])],'',null,'PDF for this entry');file.append(pick,button('Use this PDF',async()=>{if(!pick.value)return;if(changed().length&&!await app.mayDrop(name,true))return;const to=await lib.attach(id,pick.value);dirty(name,false);d.close(true);toast('The PDF and the entry are one paper now.');details(app,to)},{cls:'sm'}))}
   }
-  form.append(file);d.body.append(form,said);
+  form.append(file);d.body.append(form,said);const by=hands(lib.of('papers').get(id));if(by)form.append(el('p',by,'muted'));
   const save=async()=>{
     if(!read('title')){at.title.focus();return}
     const keys=changed(),mine={...base};for(const k of keys)mine[k]=read(k);
     const taken=lib.keys(id);if(mine.key&&taken.has(mine.key)){said.replaceChildren(el('p',`Another paper has the citation key ${mine.key}. Choose a different one.`,'rl-bad'));at.key.focus();return}
     if(keys.includes('authors'))delete mine.more;
-    mine.typed=[...new Set([...(base.typed||[]),...keys.filter(k=>FIELDS.includes(k)&&!found.has(k))])];
+    mine.typed=[...new Set([...(base.typed||[]),...keys.filter(k=>(FIELDS.includes(k)||k==='key')&&!found.has(k))])];
     const r=await lib.saveForm(id,base,mine);
     if(r.clashes){clash(r);return}
     dirty(name,false);d.close(true);app.changed(id);

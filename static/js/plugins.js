@@ -107,6 +107,7 @@ function pluginsPreview(out,p,args){
   for(const w of p.widgets)body.push(el('p',`Widget: ${w.title} (${w.kind})`,'small-note'));
   if(p.collect)body.push(el('p',`It reads: ${p.collect.reads.map(pluginsReadName).join(', ')}. What it does with them, in its own words: ${p.collect.why}`,'small-note'));
   for(const a of p.agents){const d=el('details');d.append(el('summary',`Agent: ${a.name}`+(a.description?' · '+a.description:'')),el('pre',a.instructions||'(no instructions)','plugins-text'));body.push(d)}
+  if(p.app&&p.app.guide){const d=el('details');d.append(el('summary','What it tells agents that work with its data'),el('pre',p.app.guide,'plugins-text'));body.push(d)}   // 1.336.0
   for(const j of p.jobs){const d=el('details');d.append(el('summary',`Board job: ${j.title} · ${j.schedule} · ${j.project==='each'?'in each project you pick':'in no project'}`),el('pre',j.detail||'(no detail)','plugins-text'));body.push(d)}
   const inst=el('button','Install (off until you turn it on)','primary');inst.type='button';inst.id='plugins-install';inst.disabled=!!(p.too_old||p.installed);
   inst.onclick=busyHandler(inst,async()=>{await pluginsSave('plugin_install',args,`${p.name} is installed and off. Turn it on from its row when you are ready.`);out.replaceChildren()});

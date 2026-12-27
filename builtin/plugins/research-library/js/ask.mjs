@@ -1,6 +1,6 @@
 /* Ask an agent (Research library): ready questions about a paper, a highlight or several papers, or one's own words, sent to the board. The hub shows the whole request before
    it goes. The answer comes back as a note on the paper: the agent saves it with the hub's tools, or, where it has none, its result is kept as the note. */
-import {newId,titleOf,byline,noteText,byAgent} from './describe.mjs';
+import {newId,titleOf,byline,noteText,byAgent,byName} from './describe.mjs';
 import {el,box,button,dialog,field,input,plural,rich,dirty} from './ui.mjs';
 export const READY={
   paper:[['Summarise it','Summarise this paper: the question, the method, the main findings with their numbers, and the limits the authors name. End with what it does not answer.'],
@@ -40,7 +40,7 @@ export function askWindow(app,papers,mark=null){
     const question=words.value.trim();if(!question){words.focus();return}
     const token='a'+newId(),marks=mark?[]:list.length>1?[]:lib.under('highlights',papers[0]).map(i=>i.value),label=READY[kind].find(r=>r[1]===question)?.[0]||cut(question.split('\n')[0],60);
     const r=await hub.board.ask({title:cut(`${label}: ${titleOf(list[0])}${list.length>1?` and ${list.length-1} more`:''}`,140),detail:askText({project:hub.info.project,papers:list,question,mark:mark?.value,marks,token},hub.info.limits?.detail),size:'small'});
-    if(!r)return;
+    if(!r)return;await lib.enter(papers[0]).catch(()=>{});   // the agent's note needs the paper's own entry
     dirty(name,false);const it={task:r.id,question:cut(question,2000),label,papers,note:`${papers[0]}.${token}`,made:Date.now(),by:hub.info.viewer?.name||''};
     await hub.data.put('asks',r.id,it,{title:'',text:''});app.asks.set(r.id,it);d.close(true);app.asked(papers[0]);
   },{cls:'primary'}));
@@ -76,4 +76,4 @@ export class Asked{
   }
 }
 /** A note as it stands in a list. */
-export function noteBody(it){const n=rich(noteText(it.value));return byAgent(it)?box('',el('span','Written by an agent','pill info'),n):n}
+export function noteBody(it){const n=rich(noteText(it.value));return byAgent(it)?box('',el('span','Written by an agent'+(byName(it)?`: ${byName(it)}`:''),'pill info'),n):n}

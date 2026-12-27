@@ -20,7 +20,7 @@ import base64, hashlib, json, os, subprocess, sys, tempfile, time
 from hubstore.db import connect
 from hubstore.formats import _cut
 
-FEATURES = (('1.100.0', 'plugins', 'plugin format 1 (widgets, agents and board jobs)'), ('1.113.0', 'collect', 'data collectors ("collect")'), ('1.310.0', 'app', 'screens of its own ("app")'))
+FEATURES = (('1.100.0', 'plugins', 'plugin format 1 (widgets, agents and board jobs)'), ('1.113.0', 'collect', 'data collectors ("collect")'), ('1.310.0', 'app', 'screens of its own ("app")'), ('1.336.0', 'items', 'how agents make its items ("items", "guide")'))
 EXT_VERSIONS_MAX = 8
 STEPS = ('check', 'install', 'turn_on', 'widgets', 'jobs', 'agents', 'collect', 'refused_kind', 'screens')   # and refused_call, for each kind of call that a plugin with screens did not ask for
 
@@ -65,7 +65,7 @@ def compat(m, versions):
     for v in versions:
         why = []
         for since, key, what in FEATURES:
-            used = key == 'plugins' or (key in ('collect', 'app') and m.get(key))
+            used = key == 'plugins' or (key in ('collect', 'app') and m.get(key)) or key == 'items' and bool(m.get('app')) and (bool(m['app'].get('guide')) or any(d.get('items') for d in m['app']['data']))
             if used and _vk(v) < _vk(since): why.append(f'{what} came in hub {since}')
         if m.get('hub') and _vk(v) < _vk(m['hub'][2:]): why.append(f"plugin.json says it needs hub {m['hub'][2:]} or newer")
         note = 'newer than this hub: not checked against it' if _vk(v) > _vk(cur) else ''

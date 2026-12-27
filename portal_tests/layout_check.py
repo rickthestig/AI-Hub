@@ -1925,7 +1925,10 @@ def own_plugins_pass(browser, url, out, store):
     for pid, key in (('point-and-fix', 'fix'), ('research-library', 'library')):
         try:
             need = next(x for x in store.plugins_list()['plugins'] if x['id'] == pid)['needs']; store.plugin_settings_set(pid, app_projects='all'); store.plugin_turn_on(pid, approve=need)
-            if pid == 'research-library': store.plugin_parts_get(pid)
+            if pid == 'research-library':
+                store.plugin_parts_get(pid)
+                from hubstore import plugin_calls as pc   # 1.336.0: an agent adds the paper and marks words; the screen has to find their place
+                it = pc.plugin_item_save(p, pid, 'papers', value=dict(file='papers/deep.pdf', title='Deep Things in Shallow Water', tags=['water']), _who='Codex')['id']; pc.plugin_item_save(p, pid, 'highlights', value=dict(paper=it, page=1, quote='The result was clear'), _who='Codex')
         except Exception as e: say(f'{pid} is not ready here ({why(e)})'); continue
         for width, scheme in ((1400, 'dark'), (390, 'light')):
             ctx = browser.new_context(viewport={'width': width, 'height': 900}, color_scheme=scheme, has_touch=width == 390); page = ctx.new_page(); page.set_default_timeout(12000); tag = f'{pid} {width}px'; errors = []
@@ -1945,6 +1948,7 @@ def own_plugins_pass(browser, url, out, store):
                 else:
                     frame.click('.rl-title'); frame.wait_for_selector('.rl-page canvas'); frame.wait_for_selector('.rl-page span'); seen('reader')
                     say(f"{tag} read {frame.evaluate('document.documentElement.dataset.reads')}, drawn: {frame.evaluate('JSON.stringify([...document.querySelectorAll(' + repr('.rl-page canvas') + ')].map(c => [c.width, c.height, [...c.getContext(' + repr('2d') + ').getImageData(0, 0, c.width, c.height).data].some((v, i) => i % 4 < 3 && v < 90)]))')}")
+                    page.wait_for_timeout(1200); say(f"{tag} an agent's words, on page 2: {frame.evaluate('JSON.stringify([...document.querySelectorAll(' + repr('.rl-page i.rl-c-blue') + ')].map(n => [n.closest(' + repr('.rl-page') + ').dataset.page, n.style.left, n.style.top]))')} {frame.evaluate('(document.body.innerText.match(/Marked by an agent[^\\n]*/) || [' + repr('') + '])[0]')}")
                     frame.evaluate("""() => { const s = [...document.querySelectorAll('.rl-page span')].find(n => /remarkable/.test(n.textContent)), r = document.createRange(); r.selectNodeContents(s); getSelection().removeAllRanges(); getSelection().addRange(r); }"""); frame.wait_for_selector('.rl-bar:not([hidden])'); seen('selected')
                     frame.click('.rl-bar button'); page.wait_for_timeout(700); seen('highlighted')
             except Exception as e:

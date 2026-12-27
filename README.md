@@ -19,7 +19,7 @@
 - **Across people:** switch the hub to more than one person and add people with roles. Per-file versions, merged saves, locks and an agent scratchpad keep agents from overwriting each other's work.
 - **Around the work:** hand a goal to the agent board and it is planned, done, reviewed and checked, with a price limit you set. The hub keeps the history of every task, links projects to Git, watches deploys and tells you when something needs you. It runs on your own computers, with your keys kept there. [What it does](#what-it-does) lists every feature.
 
-This repository is the hub's full source: Hub 1.335.0 and client aihub-1.106.0. The package built from it for other people to run has its own README (`release/template/README.md`).
+This repository is the hub's full source: Hub 1.336.0 and client aihub-1.106.0. The package built from it for other people to run has its own README (`release/template/README.md`).
 
 <p align="center">
   <img src="docs/images/portal-projects.png" alt="The Projects page: saves today, computers online, what is waiting for you, the latest save, and Agents now listing Claude, Codex and OpenCode on five computers, two of them other people's, with the locks they hold" width="100%">
@@ -89,7 +89,7 @@ It shows a short code and the computer's name; enter the code in the portal, che
 | **Work Log** | Every board task's whole history in one place, with what its agent claimed checked against the evidence the hub holds itself. Search and export it, replay or retry a task, compare agents on it in previews, and ask plain questions about your work. See also [`docs/work-log.md`](docs/work-log.md). Guides: [take one task's work back out](docs/take-work-back-out.md). |
 | **Widgets** | Home is one page of widgets, and Status and a person's own page start with a section of panels. **Arrange** moves and resizes them with a mouse, a finger or the keys. See also [`docs/widgets.md`](docs/widgets.md). Guides: [the UI redesign](docs/ui-redesign.md). |
 | **Day by day** | **Projects**, **Days** shows what happened across your projects on a day or in a week (tasks finished, what went live, saves, memories kept and costs), for all projects, a group or one. **Copy as text** turns it into Markdown without asking a model. See also [`docs/day-by-day.md`](docs/day-by-day.md). |
-| **Plugins** | Add widgets, agents, repeating board jobs and screens of their own without changing the hub's code, after reading what a plugin brings and approving each permission. The Agent Kit, the **Research library** and **Point and fix** come with the hub, the last two off until an owner turns them on. See [`docs/plugins.md`](docs/plugins.md). |
+| **Plugins** | Add widgets, agents, repeating board jobs and screens of their own without changing the hub's code, after reading what a plugin brings and approving each permission. A plugin can describe its items, so agents can add and change them; the **Research library** uses that for papers. The Agent Kit, the **Research library** and **Point and fix** come with the hub, the last two off until an owner turns them on. See [`docs/plugins.md`](docs/plugins.md). |
 | **Pages people outside can open** | A share link shows one project read-only to someone with no way into the hub, and **Show progress to someone** makes a page anyone opens on a phone, with steps that follow the board and never files, costs or errors. Both are off until an owner makes one. **Put it online** gives a web page an agent made an address anyone can open, on a domain apart from the hub's, once an owner sets one up; it stays as you put it there until you press **Update**, and one press takes it down. See [`docs/share-links.md`](docs/share-links.md), [`docs/progress-page.md`](docs/progress-page.md) and [`docs/put-it-online.md`](docs/put-it-online.md). |
 | **Open to the outside** | **Settings, Security, Open to the outside** lists every way into your hub that somebody opened, from share links and pages online to computer keys, with who opened it and when it was last used. Each can be closed there, and an owner can **Close every link and page** at once. See also [`docs/open-to-the-outside.md`](docs/open-to-the-outside.md). |
 | **Compliance evidence** | A report of what the hub's own settings and records show for SOC 2 and FedRAMP High (NIST SP 800-53), each control marked set up, partly, off or not built, to download as JSON, CSV or Markdown for an auditor. Evidence, not a verdict. See [`docs/compliance-evidence.md`](docs/compliance-evidence.md). |
@@ -227,6 +227,15 @@ python3 deploy/git_mirror.py /path/to/hub.sqlite3 PROJECT_ID /path/to/dedicated-
 The newest five versions are below; the full notes for each version are in [`docs/releases/`](docs/releases/), and texts for older versions that have no release notes are in [`docs/readme-archive.md`](docs/readme-archive.md).
 
 <details open>
+<summary><b>1.336.0</b>: agents add papers to the Research library and work with them as you do, client unchanged (aihub-1.106.0)</summary>
+
+<br>
+
+**Agents can now add papers to the Research library and work with them much as you do: fill in details, tag them, set what is read, highlight exact words and write notes, while what you made stays yours.** See [`docs/releases/1.336.0.md`](docs/releases/1.336.0.md).
+
+</details>
+
+<details>
 <summary><b>1.335.0</b>: people on a hub for a team download the client on their own page, without a key, client unchanged (aihub-1.106.0)</summary>
 
 <br>
@@ -259,15 +268,6 @@ The newest five versions are below; the full notes for each version are in [`doc
 <br>
 
 **A hub for more than one person can now invite somebody with a link: they make a passkey on their own device and sign in with it from then on, without a company sign-in, and an owner can take the link or the passkey back.** See [`docs/releases/1.332.0.md`](docs/releases/1.332.0.md).
-
-</details>
-
-<details>
-<summary><b>1.331.0</b>: say what you want to make and correct a short plan, or bring over work you already have from Notion, Trello, a spreadsheet or a list, client unchanged (aihub-1.106.0)</summary>
-
-<br>
-
-**Two ways in: a few plain questions and a short plan to correct before anything is made, and an import that turns a Notion or Trello export, a spreadsheet or a list into quick notes and paused tasks you pick.** See [`docs/releases/1.331.0.md`](docs/releases/1.331.0.md).
 
 </details>
 

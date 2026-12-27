@@ -26,7 +26,9 @@ PL_MANIFEST_MAX = 256 * 1024; PL_NAME_MAX = 80; PL_TEXT_MAX = 300; PL_INSTR_MAX 
 PX_VALUE_MAX = PX_TEXT_MAX = 256 * 1024; PX_TITLE_MAX = 300; PX_ITEMS_MAX = 100000; PX_MB = 50; PX_BATCH = 200; PX_PAGE = 500
 PC_TEXT_MAX = PC_PIECE = 2 * MIB; PC_SAVE_FILES = 50; PC_SAVE_BYTES = 40 * MIB; PC_ASK_TITLE = 200; PC_ASK_HEAD = 300; DETAIL_MAX = 8000
 PL_KEYS = 'format id name version description author homepage hub source default widgets agents jobs computer collect app'.split()
-APP_KEYS = 'api screens opens files data board previews sites parts code'.split()
+APP_KEYS = 'api screens opens files data board previews sites parts code guide'.split()
+ITEM_KEYS = 'about id under fields title text unique typed stamp first resets people'.split()
+KINDS = 'text number yes list names file'.split()
 MIME = dict(html='text/html; charset=utf-8', js='text/javascript; charset=utf-8', mjs='text/javascript; charset=utf-8', css='text/css; charset=utf-8', json='application/json', map='application/json',
             svg='image/svg+xml', png='image/png', jpg='image/jpeg', jpeg='image/jpeg', gif='image/gif', webp='image/webp', avif='image/avif', ico='image/x-icon', woff='font/woff', woff2='font/woff2',
             ttf='font/ttf', otf='font/otf', wasm='application/wasm', mp3='audio/mpeg', txt='text/plain; charset=utf-8', md='text/plain; charset=utf-8', csv='text/plain; charset=utf-8')
@@ -104,7 +106,14 @@ def manifest_problems(m):
             if not isinstance(p, str) or not PATTERN.fullmatch(p) or any(x in ('.', '..') for x in p.split('/')): say(f'app.files.{k}: {str(p)[:60]} is none of *, *.ext, folder/, folder/*.ext or the path of one file.')
     data = many(a.get('data'), 'app.data', PA_COLLECTIONS); keyed(data, 'app.data', 'name')
     for d in data:
-        if only(d, 'A collection', ['name', 'agents']).get('agents', 'none') not in ('none', 'read', 'write'): say('agents of a collection is none, read or write.')
+        d = only(d, 'A collection', ['name', 'agents', 'items']); shape = d.get('items')
+        if d.get('agents', 'none') not in ('none', 'read', 'write'): say('agents of a collection is none, read or write.')
+        if shape is not None:   # the hub looks closer: hubstore/plugin_shapes.py
+            only(shape, 'items of a collection', ITEM_KEYS); fields = shape.get('fields') if isinstance(shape, dict) else None
+            if not isinstance(fields, dict) or not 1 <= len(fields) <= 40 or any(not isinstance(f, dict) or f.get('kind') not in KINDS for f in fields.values()): say('items of a collection names 1 to 40 fields, each with a kind: ' + ', '.join(KINDS) + '.')
+            for k in ('about', 'title', 'text'):
+                if not isinstance(shape, dict) or not shape.get(k): say(f'items of a collection needs {k}.')
+    if a.get('guide') is not None: words(a['guide'], 'app.guide', 4000)
     for k in ('board', 'previews'):
         if not isinstance(a.get(k, False), bool): say(f'app.{k} is true or false.')
     hosts = []
@@ -345,7 +354,7 @@ class Mock:
     # -- data
     def coll(self, name):
         self.asked_for(self.app.get('data'), 'keep anything'); need(any(d['name'] == name for d in self.app['data']), 'bad', f'plugin.json names no collection {str(name)[:30]}'); return self.items.setdefault((self.here, name), {})
-    def view(self, id, r, body=False): d = {k: r[k] for k in ('title', 'value', 'rev', 'made', 'updated', 'by', 'agent')}; return dict(d, id=id, **(dict(text=r['text']) if body else {}))
+    def view(self, id, r, body=False): d = {k: r[k] for k in ('title', 'value', 'rev', 'made', 'updated', 'by', 'agent', 'made_by', 'made_agent')}; return dict(d, id=id, **(dict(text=r['text']) if body else {}))
     def usage(self): sizes = [r['size'] for (at, _), rows in self.items.items() if at == self.here for r in rows.values()]; return len(sizes), sum(sizes)
     def data_put_many(self, collection, items, who='You', agent=False):
         rows = self.coll(collection); self.change(); need(isinstance(items, list) and 1 <= len(items) <= PX_BATCH, 'bad', f'Save 1 to {PX_BATCH} items at once'); new = {}; count, used = self.usage()
@@ -356,9 +365,9 @@ class Mock:
             need(rev is None or rev == (old['rev'] if old else 0), 'changed', 'Somebody saved this meanwhile' if old else 'Somebody removed this meanwhile'); title = ' '.join(title.split())[:PX_TITLE_MAX]
             size = len(value.encode()) + len(text.encode()) + len(title.encode()) + len(id) + 120; used += size - (old['size'] if old else 0); count += not old; now = self.now()
             need(used <= PX_MB * MIB and count <= PX_ITEMS_MAX, 'full', f'This plugin keeps as much here as it may ({PX_MB} MB)')
-            new[id] = dict(title=title, text=text, value=json.loads(value), rev=(old['rev'] if old else 0) + 1, made=old['made'] if old else now, updated=now, by=who, agent=agent, size=size)
+            new[id] = dict(title=title, text=text, value=json.loads(value), rev=(old['rev'] if old else 0) + 1, made=old['made'] if old else now, updated=now, by=old['by'] if old and x.get('auto') else who, agent=old['agent'] if old and x.get('auto') else agent, made_by=old['made_by'] if old else who, made_agent=old['made_agent'] if old else agent, size=size)
         rows.update(new); return dict(saved=len(new))
-    def data_put(self, collection, id, value, title='', text='', rev=None): self.data_put_many(collection, [dict(id=id, value=value, title=title, text=text, rev=rev)]); return dict(rev=self.coll(collection)[id]['rev'])
+    def data_put(self, collection, id, value, title='', text='', rev=None, auto=False): self.data_put_many(collection, [dict(id=id, value=value, title=title, text=text, rev=rev, auto=auto)]); return dict(rev=self.coll(collection)[id]['rev'])
     def data_get(self, collection, id): r = self.coll(collection).get(id); return self.view(id, r, True) if r else None
     def data_list(self, collection, prefix='', after='', limit=100, since=None):
         rows = self.coll(collection); need(isinstance(prefix, str) and isinstance(after, str) and whole(limit), 'bad', 'prefix and after are text, limit a whole number'); limit = max(1, min(limit, PX_PAGE))

@@ -1,6 +1,6 @@
 # Writing plugins: the reference
 
-Hub 1.310.0, plugin api 1. This page is for people who write plugins. You need to know HTML and JavaScript, and nothing about the inside of the hub.
+Hub 1.336.0, plugin api 1. This page is for people who write plugins. You need to know HTML and JavaScript, and nothing about the inside of the hub.
 
 A plugin is a folder with a `plugin.json`, packed as a ZIP. It can bring screens of its own: web pages that show inside the hub, read and save project files, keep data and ask agents for work.
 It can also bring widgets, agents and repeating board jobs, and it can collect data for a program outside of the hub. Those older kinds need no code: [plugins.md](plugins.md) describes them.
@@ -98,7 +98,8 @@ The part `app`:
 | `screens` | Each has a `key`, a `title`, a `where` and an `entry`. `where` is `project` (a tab on the page of a project) or `hub` (a page of its own, for the whole hub). `entry` is the page it starts with, `index.html` when you leave it out. | 1 to 4. Key: 24 lowercase letters, digits and dashes. Title: 40 characters |
 | `opens` | Puts a button above the preview of a file with one of these endings. It opens the project screen named, with the parameter `file` set to the path. The plugin must read all files of that ending (`*.pdf` or `*`), or the button does not show. | 8 entries, 12 endings each, label 40 characters |
 | `files` | `read` and `write`: which project files it reaches, as patterns. | 20 patterns each |
-| `data` | The collections it keeps, each a `name` and `agents`: `none`, `read` or `write`. | 12. Name: like a key |
+| `data` | The collections it keeps, each a `name` and `agents`: `none`, `read` or `write`. `items` says how agents make an item, see [Agents and your data](#agents-and-your-data). | 12. Name: like a key |
+| `guide` | What an agent should know before it works with your data (hub 1.336.0). | 4000 characters |
 | `board` | `true` when it asks agents for work. | |
 | `previews` | `true` when it shows previews of a project's app, see [Previews](#previews). | |
 | `sites` | Sites its screens may call: `host`, `why`, `optional`. | 5. Why: 300 characters |
@@ -122,7 +123,8 @@ What you ask for in `plugin.json` turns into permissions. An owner ticks each on
 | `files_write[library/]` | `files.write` | Save, change and remove files in those projects, as the person who uses it: everything in library/ |
 | `data` | `data` | Keep what it works with in each project it may be used in, such as notes and marks, for everyone who may read the project |
 | `agent_read` | a collection with `"agents": "read"` or `"write"` | Let agents read what it keeps in a project |
-| `agent_data` | a collection with `"agents": "write"` | Let agents add to what it keeps |
+| `agent_data` | a collection with `"agents": "write"` | Let agents add to what it keeps, and change or remove what agents added |
+| `agent_change` | a collection with `"agents": "write"`, unless its `items` say `"people": "keep"` | Let agents change what people saved in it, where the plugin allows that |
 | `ask_board` | `board` | Prepare work for your agents. The hub shows the whole request, and nothing goes out before you press Send |
 | `previews` | `previews` | Ask the hub to run and show a preview of a project's app beside it, and learn what you click there while you pick something |
 | `site[host]` | a site that is not optional | Talk to host from the browser. It can send there whatever it can read here. Its reason: your `why` |
@@ -194,13 +196,13 @@ const found = await hub.data.search('beans good', { collection: 'papers' });
 | `hub.data.get(collection, id)` | The item with its `text`, or `null`. |
 | `hub.data.list(collection, {prefix, after, limit, since})` | `{items, next, now}`: a page of items by id. Pass `next` as `after` for the page that follows; it is `null` at the end. `since` gives only items saved after that time: pass the `now` of the last answer. Removed items are not reported. |
 | `hub.data.all(collection, {prefix})` | Every item as one list. It asks for page after page. |
-| `hub.data.put(collection, id, value, {title, text, rev})` | `{rev}` |
+| `hub.data.put(collection, id, value, {title, text, rev, auto})` | `{rev}`. Give `auto: true` (hub 1.336.0) when your screen saves on its own, such as a place it worked out, and not because the person changed something: `by` stays, and an agent's item stays the agent's. |
 | `hub.data.putMany(collection, [{id, value, title, text, rev}])` | `{saved}`. All are saved, or none. |
 | `hub.data.remove(collection, id)` | `{removed}`. Takes a list of ids too. |
 | `hub.data.search(q, {collection, limit})` | `[{collection, id, title, snippet, value, updated}]`, the best first. |
 | `hub.data.usage()` | `{items, bytes, limit}` for this project. |
 
-An item is `{id, title, value, rev, made, updated, by, agent}`. Times are seconds since 1970. `by` is the name of who saved it last, and `agent` is true when that was an agent; the hub sets both, so nobody can claim to be somebody else.
+An item is `{id, title, value, rev, made, updated, by, agent, made_by, made_agent}`. Times are seconds since 1970. `by` is the name of who saved it last, and `agent` is true when that was an agent; `made_by` and `made_agent` say the same of who made it (hub 1.336.0). The hub sets them all, so nobody can claim to be somebody else.
 
 - **title and text** are what search finds, for people and for agents. Each `put` sets them anew: leave them out and they are empty. `list` and `all` leave out the text, so `get` an item before you change it.
 - **rev** counts the saves of an item. Give the one you read, and the hub refuses with `changed` when somebody saved in between. Read again, put the two together and save. `rev: 0` means that the item must be new. Without `rev` the last one wins.
@@ -365,13 +367,14 @@ A large library somebody else wrote does not belong into your ZIP. Name it as a 
 
 ## Agents and your data
 
-A collection with `"agents": "read"` can be searched and read by the agents that work in the project, and one with `"write"` can be added to. They have three tools on the hub's MCP server:
+A collection with `"agents": "read"` can be searched and read by the agents that work in the project, and one with `"write"` can be added to. They have four tools on the hub's MCP server:
 
 | Tool | What it does |
 | --- | --- |
 | `plugin_data_search(project_id, query, plugin, collection, limit)` | Finds items by the words in title and text. `plugin` and `collection` narrow it. Gives the ids, titles and a snippet. |
-| `plugin_data_get(project_id, plugin, collection, id, prefix, after, limit)` | One item whole, or without `id` a page of a collection. |
-| `plugin_data_save(project_id, plugin, collection, id, value, title, text, rev)` | Adds or changes an item, where you allow it. |
+| `plugin_data_get(project_id, plugin, collection, id, prefix, after, limit)` | One item whole, or without `id` a page of a collection. Without `collection`: your `guide`, the collections, and how their items are made. |
+| `plugin_data_save(project_id, plugin, collection, id, value, title, text, rev, items)` | Adds or changes an item, where you allow it. `items` takes up to 200 `{id, value, rev}` at once, all or none. |
+| `plugin_data_remove(project_id, plugin, collection, ids)` | Takes out items that an agent made and no person changed since. |
 
 Agents have never seen your code. Make your items explain themselves:
 
@@ -380,7 +383,60 @@ Agents have never seen your code. Make your items explain themselves:
 - Use plain names in `value`: `{"paper": "paper7", "page": 3}` and not `{"p": "paper7", "x": 3}`.
 - Keep collections for the state of your screens at `"none"`. They only get in the way.
 - When you ask for work with `hub.board.ask`, say in the detail which plugin, collection and id to use, and what the value looks like.
-- Whatever an agent saved can be of any form. Check each field, and show it as text with `textContent`. Never put it into HTML.
+- Without `items` (below), whatever an agent saved can be of any form. Check each field in any case, and show it as text with `textContent`. Never put it into HTML.
+
+### How agents make an item
+
+Describe the items of a collection (hub 1.336.0), and agents can work with it as people do on your screen. The hub tells them the fields, checks what they send and makes the id, the title and the text. Your own screen is not held to it.
+
+```json
+"guide": "One item a book. Look with plugin_data_search before you add one.",
+"data": [
+  {"name": "books", "agents": "write", "items": {
+    "about": "One item a book.",
+    "fields": {
+      "title": {"kind": "text", "need": true, "max": 300},
+      "authors": {"kind": "names"},
+      "state": {"kind": "text", "one_of": ["toread", "read"]},
+      "tags": {"kind": "list", "max": 40},
+      "file": {"kind": "file", "about": "The book's PDF."}
+    },
+    "title": ["{title}"],
+    "text": ["{authors}", "Tags: {tags}", "File: {file.path}"],
+    "unique": ["file"], "typed": "typed", "stamp": "added"
+  }},
+  {"name": "notes", "agents": "write", "items": {
+    "about": "One item a note on a book.",
+    "under": {"collection": "books", "field": "book"},
+    "fields": {"book": {"kind": "text", "need": true}, "text": {"kind": "text", "need": true, "max": 20000}},
+    "title": ["Note on {^}"], "text": ["{text}"], "first": {"agent": true}, "people": "keep"
+  }}
+]
+```
+
+An agent names only the fields it means. The others stay, also those of your screen that are not listed here; `null` empties one; `{"add": [...], "remove": [...]}` changes a list. A field you did not list is refused.
+
+| Kind | What it holds | Settings |
+| --- | --- | --- |
+| `text` | Text. | `max` letters (2000), `one_of` a list, `cut` beginnings that are taken off, such as `https://doi.org/`, `drop` letters that are left out |
+| `number` | A whole number. | `min`, `max` |
+| `yes` | `true` or `false`. | |
+| `list` | Texts, each once. | `max` entries (200), `of`: the ids of items of that collection |
+| `names` | People: "Jane Doe", "Doe, Jane" or "{A group}". Kept as `{family, given, suffix}` or `{literal}`. | `max` |
+| `file` | A project file that your `files.read` names. Kept as `{path, hash}`. | |
+
+Each field can have an `about` for agents and `need`. Beside `about` and `fields`, `items` has:
+
+| Setting | What it does |
+| --- | --- |
+| `title`, `text` | What search finds. `title` is the first line whose fields are all filled, `text` all such lines. `{name}` is a field, `{file.path}` the path of a file field, `{^}` the title of the item it is under. |
+| `id` | `start`: letters before a random id. `file` and `file_start`: the id comes from the path of that file field, 16 hex digits that `hashOf` in the research library's `describe.mjs` gives too, so that your screen and an agent name a file's item alike. |
+| `under` | It belongs to an item of another `collection`, whose id stands in `field`. The id becomes that id, a dot and more; with `number` and `digits` the more is a number field, such as `00012`. |
+| `unique` | Fields no two items may share. A file that was moved counts as the same. |
+| `typed` | A list your screen keeps in the item: the fields a person typed. An agent's change to one is left out, and the answer says so. |
+| `first`, `stamp` | Values a new item starts with, and a field that gets the time in milliseconds. |
+| `resets` | Fields of your screen that go when a field changes: `{"quote": ["rects"]}`. |
+| `people` | `keep`: what a person made stays as it is. Else agents may change it, once an owner approved `agent_change`. |
 
 ## Trying it
 

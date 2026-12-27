@@ -34,7 +34,7 @@ def call(method,args=None,project='',id='shelf'): return po.plugin_call(id,metho
 
 class PluginAppManifestTests(unittest.TestCase):
  def test_kept_as_the_hub_reads_it(self):
-  m=pl._pl_manifest(APP); self.assertEqual(pl._pl_perms(m),['agents','screens','files_read[*.pdf,notes/]','files_write[notes/]','data','agent_read','agent_data','ask_board'])
+  m=pl._pl_manifest(APP); self.assertEqual(pl._pl_perms(m),['agents','screens','files_read[*.pdf,notes/]','files_write[notes/]','data','agent_read','agent_data','agent_change','ask_board'])
   self.assertEqual(pa.pa_perms(m,True),['site[api.crossref.org]']); self.assertEqual(pl._pl_manifest(m,code='c')['app'],dict(m['app'],code='c'))
   self.assertEqual(pl._pl_manifest(app(code='made up'))['app']['code'],'','a plugin.json never says what its files are')
   for k in pl._pl_perms(m)+['site[api.crossref.org]']: self.assertGreater(len(pl._pl_perm_text(k,m)),12,k)

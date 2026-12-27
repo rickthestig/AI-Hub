@@ -12,12 +12,17 @@ export const byline=p=>[p.authors?.length?short(p.authors)+(p.more&&p.authors.le
 export const paperItem=p=>({title:cut(titleOf(p),200),text:[(p.authors||[]).map(full).join(', '),[p.year,p.venue].filter(Boolean).join(', '),p.key&&'Citation key: '+p.key,p.doi&&'DOI: '+p.doi,p.arxiv&&'arXiv: '+p.arxiv,p.tags?.length&&'Tags: '+p.tags.join(', '),'State: '+stateName(p.state),p.file?.path&&'File: '+p.file.path,p.abstract].filter(Boolean).join('\n')});
 export const markItem=(h,p)=>({title:cut(`Highlight on page ${h.label||h.page} of ${titleOf(p)}`,200),text:[h.quote,h.note&&'Note: '+h.note].filter(Boolean).join('\n')});
 export const noteItem=(n,p)=>({title:cut(`Note on ${n.page?'page '+(n.label||n.page)+' of ':''}${titleOf(p)}`,200),text:noteText(n)});
-export const pageItem=(p,page,text)=>({id:`${p.id}.${String(page).padStart(5,'0')}`,value:{paper:p.id,page,text},title:cut(`Page ${page} of ${titleOf(p)}`,200),text});
+export const pageItem=(p,page,text)=>({id:`${p.id}.${String(page).padStart(5,'0')}`,value:{paper:p.id,page,text},title:cut(`Page ${page} of ${titleOf(p)}`,200),text,auto:true});
 /** A note's words, also when an agent saved it in another shape. */
 export const noteText=n=>typeof n==='string'?n:String(n?.text??n?.note??n?.markdown??n?.summary??'');
-/** Whether an agent wrote an item. by is what the hub says about who saved it. */
-export const byAgent=it=>{const b=it?.by;return !!it?.value?.agent||(typeof b==='object'&&b?b.kind==='agent'||!!b.agent:/^agent\b/i.test(String(b||'')))};
-export const byName=it=>{const b=it?.by;return String((typeof b==='object'&&b?b.name||b.agent||b.label:b)||'').replace(/^(?:agent|person|user):\s*/i,'')};
+/** Whether an agent made an item. The hub says who made it (made_by, made_agent) and who saved it last (by, agent). */
+export const byAgent=it=>{const b=it?.by;return !!it?.value?.agent||!!(it?.made_agent??it?.agent)||(typeof b==='object'&&b?b.kind==='agent'||!!b.agent:/^agent\b/i.test(String(b||'')))};
+export const byName=it=>{const b=it?.made_by||it?.by;return String((typeof b==='object'&&b?b.name||b.agent||b.label:b)||'').replace(/^(?:agent|person|user):\s*/i,'')};
+/** Who added an item and who changed it last, when an agent had a hand in it; else ''. */
+export const hands=it=>{
+  if(!it?.made_agent&&!it?.agent)return '';const who=(name,agent)=>agent?(name?`${name}, an agent`:'an agent'):name||'a person';
+  return `Added by ${who(it.made_by,it.made_agent)}.`+(it.rev>1&&(it.by!==it.made_by||!it.agent!==!it.made_agent)?` Last changed by ${who(typeof it.by==='string'?it.by:'',it.agent)}.`:'');
+};
 /* ---- finding in the list ---- */
 const hays=new WeakMap();
 const hay=p=>{let h=hays.get(p);if(!h){h=fold([titleOf(p),(p.authors||[]).map(full).join(' '),p.year,p.venue,p.key,(p.tags||[]).join(' '),p.doi,p.arxiv,p.file?.path,p.abstract].filter(Boolean).join(' ')).text;hays.set(p,h)}return h};

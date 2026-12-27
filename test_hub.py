@@ -320,6 +320,7 @@ from hub_tests.editor_tools_cases import *  # noqa: F401,F403  (hub 1.304.0: a b
 from hub_tests.plugin_app_cases import *  # noqa: F401,F403  (hub 1.310.0: plugins with screens, the hub's side)
 from hub_tests.plugin_host_cases import *  # noqa: F401,F403  (hub 1.310.0: plugins with screens, the browser's side)
 from hub_tests.research_library_cases import *  # noqa: F401,F403  (hub 1.311.0: the Research library plugin)
+from hub_tests.plugin_agents_cases import *  # noqa: F401,F403  (hub 1.336.0: agents add to what a plugin keeps)
 from hub_tests.plugin_starter_cases import *  # noqa: F401,F403  (hub 1.310.0: the starter plugin, plugin_dev.py and the plugin reference)
 from hub_tests.my_words_cases import *  # noqa: F401,F403  (hub 1.305.0: My words, drafts, Use again)
 from hub_tests.point_fix_cases import *  # noqa: F401,F403  (hub 1.312.0: Point and fix, and previews beside a plugin's screen)

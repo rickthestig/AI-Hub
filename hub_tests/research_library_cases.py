@@ -11,7 +11,7 @@ class ResearchLibraryTests(unittest.TestCase):
  def test_the_manifest_asks_for_little_and_is_off_at_first(self):
   self.assertEqual((self.m['format'],self.m['id'],self.m['default'],self.app['api']),(1,'research-library','off',1))
   self.assertEqual(self.app['files'],dict(read=['*.pdf','*.bib'],write=['library/'])); self.assertNotIn('previews',self.app)
-  self.assertEqual({d['name']:d['agents'] for d in self.app['data']},dict(papers='read',highlights='read',notes='write',pages='read',shelves='read',views='none',indexed='none',asks='none'))
+  self.assertEqual({d['name']:d['agents'] for d in self.app['data']},dict(papers='write',highlights='write',notes='write',pages='write',shelves='write',views='none',indexed='none',asks='none'))
   self.assertEqual([(s['host'],s['optional']) for s in self.app['sites']],[('api.crossref.org',True)]); self.assertIn('Only the DOI is sent',self.app['sites'][0]['why'])
   for s in self.app['screens']: self.assertTrue((_DIR/s['entry']).is_file())
   self.assertEqual({o['screen'] for o in self.app['opens']},{s['key'] for s in self.app['screens']})
