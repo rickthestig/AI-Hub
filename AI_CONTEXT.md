@@ -65,22 +65,22 @@ The hub does the rest by itself (merge setting tidy, [guide](docs/tidy-docs.md))
 <!-- aihub:start -->
 ## Where the work stands
 
-_Kept by AI Hub from the project's saves and board (revision 1705, 2026-12-27 06:27 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
+_Kept by AI Hub from the project's saves and board (revision 1707, 2026-12-27 07:58 UTC)._ Write your own notes outside the two marker lines. If anyone changes this part, the hub stops rewriting it until someone lets it take over again (the project's Overview, Start page).
 
-**Latest save (revision 1705, 2026-12-27):** Refresh the README for 1.336.0: changed README.md, release/template/README.md, 1.336.0.md
+**Latest save (revision 1707, 2026-12-27):** Hub 1.336.1: plugin screens open behind Cloudflare's Rocket Loader, and say why when they do not start. Part 1 of 1
 
-**Next steps (from revision 1675):** Try both with a real writer, a real agent and real exports (docs/pending/two-ways-in-2026-12-26.md).
+**Next steps:** See the Research library and Point and fix open on the live hub, on a phone and on a computer (docs/pending/plugin-screens-start-2026-12-27.md).
 
 **Earlier saves:**
+- Revision 1705, 2026-12-27: Refresh the README for 1.336.0: changed README.md, release/template/README.md, 1.336.0.md
 - Revision 1703, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 3 of 3
 - Revision 1702, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 2 of 3
 - Revision 1701, 2026-12-27: Hub 1.336.0: agents add papers to the Research library and work with them, part 1 of 3
 - Revision 1699, 2026-12-27: Refresh the README for 1.335.0: changed README.md, release/template/README.md, 1.335.0.md
-- Revision 1697, 2026-12-27: Refresh the README for 1.333.0: changed 1.333.0.md
 
 **Open on the board:** nothing.
 
-**Notes not merged yet:** 13 in docs/pending (they go into docs/history.md).
+**Notes not merged yet:** 14 in docs/pending (they go into docs/history.md).
 
 Locks, intents and open questions change by the minute: brief_me (or locks_list and scratchpad_read) gives them as they are now.
 <!-- /aihub:start -->
