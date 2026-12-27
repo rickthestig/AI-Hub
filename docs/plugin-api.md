@@ -1,6 +1,6 @@
 # Writing plugins: the reference
 
-Hub 1.336.0, plugin api 1. This page is for people who write plugins. You need to know HTML and JavaScript, and nothing about the inside of the hub.
+Hub 1.336.1, plugin api 1. This page is for people who write plugins. You need to know HTML and JavaScript, and nothing about the inside of the hub.
 
 A plugin is a folder with a `plugin.json`, packed as a ZIP. It can bring screens of its own: web pages that show inside the hub, read and save project files, keep data and ask agents for work.
 It can also bring widgets, agents and repeating board jobs, and it can collect data for a program outside of the hub. Those older kinds need no code: [plugins.md](plugins.md) describes them.
@@ -49,6 +49,8 @@ The smallest screen is two files. `index.html`:
 ```
 
 `_hub/aihub.js` and `_hub/aihub.css` come from the hub. Do not pack copies of them.
+
+The hub adds `data-cfasync="false"` to each `<script>` of your page when it sends it, so that Cloudflare leaves your scripts alone. A page that loads `aihub.js` and never starts shows **This screen did not start**, the reason where the hub can tell, and **Try again**. A page without `aihub.js` shows as it is.
 
 ## plugin.json
 

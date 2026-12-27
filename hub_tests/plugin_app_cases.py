@@ -199,13 +199,20 @@ class PluginAppWebTests(AdminBase):
   rule=lambda host: next(d for d in self.get(self.u,host=host).headers['content-security-policy'].split('; ') if d.startswith('script-src')).split(); at='/'+base
   if ORIGIN.startswith('https://'): self.assertEqual(rule(ORIGIN[8:])[1],f'{ORIGIN}{PREFIX}{at}'); self.assertEqual(len(rule(ORIGIN[8:])),4)
   self.assertIn('http://10.0.0.7:8787'+at,rule('10.0.0.7:8787')); self.assertFalse([x for x in rule('a b;c') if 'a b' in x or ';' in x]); self.assertLess(len(self.get(self.u,host='h'*60+'.example').headers['content-security-policy']),3600)
-  self.assertEqual(r.headers['cache-control'],'no-store'); self.assertNotIn('set-cookie',r.headers); r=self.get(base+'app.js',origin='null'); self.assertEqual((r.content,r.headers['access-control-allow-origin'],r.headers['content-type']),(b'1;','null','text/javascript; charset=utf-8')); self.assertNotIn('access-control-allow-origin',self.get(base+'app.js',origin='https://evil.example').headers)
+  self.assertEqual(r.headers['cache-control'],'no-store, no-transform'); self.assertNotIn('set-cookie',r.headers); r=self.get(base+'app.js',origin='null'); self.assertEqual((r.content,r.headers['access-control-allow-origin'],r.headers['content-type']),(b'1;','null','text/javascript; charset=utf-8')); self.assertNotIn('access-control-allow-origin',self.get(base+'app.js',origin='https://evil.example').headers)
   self.assertIn(b'aihub',self.get(base+'_hub/aihub.js').content); self.assertEqual(self.get(base+'plugin.json').status_code,404); self.assertEqual(self.get(base+'nope.js').status_code,404); self.assertEqual(self.get(base+'..%2f..%2fserver.py').status_code,404)
   self.assertEqual(self.get(self.u,**{'sec-fetch-dest':'document'}).status_code,404); self.assertEqual(self.get(self.u,**{'sec-fetch-dest':'iframe'}).status_code,200)
   store.plugin_update_put('shelf',zip_b64=zipped(files=dict(FILES,**{'p.svg':b'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'}))); store.plugin_update_apply('shelf'); self.u=self.admin('plugin_open',id='shelf',screen='main',project_id=self.w)['url']; base=self.u.rsplit('/',1)[0]+'/'
   r=self.get(base+'p.svg'); self.assertNotIn('allow-scripts',r.headers['content-security-policy']); self.assertIn("default-src 'none'",r.headers['content-security-policy']); self.assertEqual(self.get(base+'p.svg',**{'sec-fetch-dest':'document'}).status_code,404)
   store.plugin_settings_set('shelf',sites=['api.crossref.org']); self.assertIn('https://api.crossref.org',self.get(self.u).headers['content-security-policy'])
   with self.assertRaises(ValueError): store.plugin_settings_set('shelf',sites=['evil.example'])
+ def test_a_page_keeps_its_scripts_behind_cloudflare(self):
+  from hubweb.plugin_web import _as_written
+  page=b'<SCRIPT src="_hub/aihub.js"></script><script type="module" src="a.mjs"></script><script data-cfasync="false" src="b.js"></script><scripts></scripts><script>1</script>'
+  self.assertEqual(_as_written(page),b'<script data-cfasync="false" src="_hub/aihub.js"></script><script data-cfasync="false" type="module" src="a.mjs"></script><script data-cfasync="false" src="b.js"></script><scripts></scripts><script data-cfasync="false">1</script>')
+  self.assertNotRegex(self.get(self.u).text,r'<script(?! data-cfasync="false")')
+  for site,code in (('same-origin',200),('same-site',404),('cross-site',404),('none',404)):   # the hub's own page may read it to say why a screen did not start; a plugin's (cross-site) and any other may not
+   self.assertEqual(self.get(self.u,**{'sec-fetch-dest':'empty','sec-fetch-site':site}).status_code,code,site)
  def test_the_address_ends(self):
   self.assertEqual(self.get('oauth/plugin/'+'x'*43+'/index.html').status_code,404); store.plugin_turn_off('shelf'); self.assertEqual(self.get(self.u).status_code,404); store.plugin_turn_on('shelf',approve=row()['needs']); self.assertEqual(self.get(self.u).status_code,200)
   day=pa._pa_day()

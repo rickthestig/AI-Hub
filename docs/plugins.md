@@ -218,6 +218,15 @@ Hub 1.138.0 adds a marketplace, off by default: a hub publishes skills and plugi
 update them, with signatures and reviews. A plugin from another hub's marketplace is installed off, like an uploaded one. See
 [marketplace.md](marketplace.md).
 
+## When a screen does not start
+
+Hub 1.336.1 says so in place of the screen, with **Try again** and the reason it found:
+
+- **Its scripts were changed on the way.** Cloudflare's Rocket Loader does this. The hub asks it to leave these pages alone. If the message still comes, turn Rocket Loader off for the hub's address (a Configuration Rule can do it for that address alone).
+- **Its page came with more or other rules.** The web server in front adds a `Content-Security-Policy` of its own. Leave it off for `/oauth/plugin/` under the hub's address. The files in `deploy/` do.
+- **Another answer came back.** Something in front holds the address back, such as a login page or a check for robots. Let `/oauth/plugin/` pass as it is: its addresses are secret, end after a day or two and open no data.
+- **Its code did not run.** Look for a content blocker, or try another browser.
+
 ## Not done yet
 
 - HTML or script widgets in a sandbox. Screens can do this since 1.310.0; widgets cannot.

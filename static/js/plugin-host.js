@@ -69,6 +69,21 @@ function pluginHostDownload(name,data){
   const url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'})),a=el('a');
   a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
+/* Why a screen's page arrived and never said hello (hub 1.336.1): '' for a page that does not use aihub.js and so never will. The hub sends one policy and leaves the scripts
+   as they are; whatever else is there, something between the hub and this browser put in. */
+async function pluginHostWhy(url){
+  let r,text;
+  try{r=await fetch(url,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(10000)});text=r.ok?await r.text():''}
+  catch(e){return 'Its page could not be read again, so the hub cannot say why. Check your connection, then try again.'}
+  const front='the web server or the service in front of the hub (such as Cloudflare)';
+  if(!r.ok)return `Instead of the page, ${r.status?'the answer '+r.status:'a way to another page'} came back. If trying again does not help, ${front} may be holding it back. Addresses that start with /oauth/plugin/ have to pass as they are.`;
+  const rules=(r.headers.get('content-security-policy')||'').split(',').filter(x=>x.trim());
+  if(rules.length!==1||!/^\s*sandbox allow-scripts/.test(rules[0]))return `Its page came with ${rules.length>1?'more rules than':'other rules than'} the hub gave it (Content-Security-Policy), and they stop it. They come from ${front}. They have to be left off for addresses that start with /oauth/plugin/.`;
+  const tag=(text.match(/<script\b[^>]*_hub\/aihub\.js[^>]*>/i)||[''])[0];
+  if(!tag)return /_hub\/aihub\.js/.test(text)?'Its page was changed on the way. '+front[0].toUpperCase()+front.slice(1)+' did that.':'';
+  if(/\stype\s*=\s*["']?(?!(text|application)\/javascript\b|module\b)[^\s"'>]/i.test(tag)||/rocket-loader/i.test(text))return `Its scripts were changed on the way by ${front}. On Cloudflare that is Rocket Loader: turn it off for the hub's address, then try again.`;
+  return 'Its page arrived, but its code did not run. A content blocker or an extension in this browser may be stopping it, or the browser is too old. Try again, or try another browser.';
+}
 function pluginMount(box,{plugin,screen,project='',params={},mine=false,base='',onTitle,onParams,onScreens,onSaved,openFile,openTask}={}){
   const L=PLUGIN_HOST_LIMITS,pre=mine?'me_':'',where=project?{project_id:project}:{};
   const root=el('div',undefined,'ph'),state=el('div',undefined,'ph-state'),stage=el('div',undefined,'ph-stage');
@@ -129,7 +144,12 @@ function pluginMount(box,{plugin,screen,project='',params={},mine=false,base='',
     frame=document.createElement('iframe');
     frame.setAttribute('sandbox','allow-scripts allow-forms');frame.setAttribute('allow','');frame.setAttribute('referrerpolicy','no-referrer');
     frame.title=got.title+', a screen of the plugin '+name();frame.className='ph-frame';
-    const f=frame;f.addEventListener('load',()=>{if(f===frame&&!hi)setTimeout(()=>{if(f===frame&&!hi)say('')},1500)});   // a page without aihub.js shows too
+    const f=frame,quiet=()=>f===frame&&!hi&&!closed;
+    f.addEventListener('load',()=>{if(quiet())setTimeout(async()=>{
+      if(!quiet())return;
+      const why=await pluginHostWhy(base+a.url);if(!quiet())return;
+      clearTimeout(slow);if(why)say('This screen did not start',why,true);else say('');   // a page without aihub.js shows as it is
+    },1500)});
     f.src=base+a.url;stage.append(f);
     slow=setTimeout(()=>{if(f===frame&&!port)say('This screen is taking long','It has not started yet. It may still come, or you can try again.',true)},20000);
   }

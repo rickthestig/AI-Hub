@@ -35,6 +35,11 @@ def _bases(request,token):
  at=f'{AT}{token}/'; out=f'{ORIGIN}{PREFIX}{at}'; host=request.headers.get('host','')
  if not re.fullmatch(r'[A-Za-z0-9.-]{1,120}(:\d{1,5})?|\[[0-9A-Fa-f:]{2,45}\](:\d{1,5})?',host) or ORIGIN=='https://'+host: return out
  return ' '.join(dict.fromkeys((out,f'http://{host}{at}',f'http://{host}{PREFIX}{at}')))
+_SCRIPT=re.compile(rb'<script(?=[\s>/])(?![^>]*\bdata-cfasync\b)',re.I)
+def _as_written(page):
+ """A page as its scripts need it when Cloudflare stands in front (hub 1.336.1). Its Rocket Loader changes every <script> into something its own loader starts, and that
+ loader is not among what this page may load, so nothing of the screen would ever run. Cloudflare leaves a script alone that says this, before its src."""
+ return _SCRIPT.sub(b'<script data-cfasync="false"',page)
 CLOSED="sandbox; default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 def _cors(request,r):
  if request.headers.get('origin')=='null': r.headers['Access-Control-Allow-Origin']='null'; r.headers['Vary']='Origin'   # its modules, fonts and calls carry Origin: null; no other site may read them
@@ -48,10 +53,12 @@ async def plugin_file(request):
  if call: call.handled=True; call.throttle=False
  page=path.lower().endswith('.html')
  dest=request.headers.get('sec-fetch-dest','')
- if dest=='document' or page and dest not in ('','iframe'): return _gone(request)   # nothing of it by itself, a picture that holds scripts neither: a page of its own would look as if the hub said it
+ asks=dest=='empty' and request.headers.get('sec-fetch-site')=='same-origin'   # the hub's own page, which reads this one when it did not start, to say why (static/js/plugin-host.js)
+ if dest=='document' or page and dest not in ('','iframe') and not asks: return _gone(request)   # nothing of it by itself, a picture that holds scripts neither: a page of its own would look as if the hub said it
  if path in HUBS: data=await run_in_threadpool((_STATIC/HUBS[path]).read_bytes)
  else: data=await run_in_threadpool(pa.pa_file,opened,path)
  if data is None: return _gone(request)
+ if page: data=_as_written(data)
  return _cors(request,Response(data,headers={**HEADERS,'Content-Type':pa.pa_type(path) or 'application/octet-stream','Content-Security-Policy':CLOSED+"; style-src 'unsafe-inline'; img-src data:" if path.lower().endswith('.svg') else plugin_csp(_bases(request,token),opened['sites']),
-  'Cache-Control':'no-store' if page or path in HUBS else 'private, max-age=43200'}))   # a page holds the rules of the moment; the rest changes its address with its content
+  'Cache-Control':'no-store, no-transform' if page or path in HUBS else 'private, max-age=43200'}))   # a page holds the rules of the moment; the rest changes its address with its content
 ROUTES=[Route(AT+'{token:str}/{path:path}',plugin_file,methods=['GET'])]
